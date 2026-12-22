@@ -46,6 +46,8 @@ import {
 } from '../store';
 import { AttentionDot } from './AttentionDot';
 import { trackBrain } from './brain/brainActions';
+import { CommandsWaitLine } from './brain/project/CommandsReviewPanel';
+import { taskWaitSentence } from '../../shared/commandsReview';
 import { BrainTab } from './brain/BrainTab';
 import { DocsTab } from './docs/DocsTab';
 import { HtmlViewTab } from './HtmlViewTab';
@@ -839,6 +841,18 @@ export const TerminalTabs = memo(function TerminalTabs({
       )}
       {ready && !noRepo && <WorkspaceCommands task={task} offers={visible} />}
       {discarding && ready && <DiscardBar task={task} />}
+      {/* Why a repository's commands from the project did not run here, until a person accepts them. */}
+      {ready &&
+        [...new Set(inTask.map((w) => w.repoId))].map((repoId) => (
+          <CommandsWaitLine
+            key={`wait-${repoId}`}
+            repoId={repoId}
+            hidden={!visible}
+            className="ws-warning task-commands-wait"
+            sentence={taskWaitSentence}
+            role="status"
+          />
+        ))}
       {task.mainCheckoutEdits.map((e) => (
         <div key={e.repoPath} role="status" className="ws-warning">
           <Warning16Regular aria-hidden="true" />

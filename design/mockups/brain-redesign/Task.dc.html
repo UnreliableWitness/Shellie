@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The brain inside a task</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#faf9f8}
+a{color:#0063b1}a:hover{color:#004578}
+button,input,select,textarea{font-family:inherit}
+button{cursor:pointer}
+input[type=radio],input[type=checkbox]{accent-color:#0078d4}
+.sub{display:inline}@media(max-width:1300px){.sub{display:none}}
+:focus-visible{outline:2px solid #0078d4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: #faf9f8; color: #1a1a1a; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 20px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 32px; border-bottom: 1px solid #e3e2e1"><strong style="font-size: 18px; font-weight: 600">#231 Let customers return an order</strong><nav aria-label="Task" style="display: flex; flex-wrap: wrap; gap: 4px"><span style="padding: 6px 14px; border-radius: 2px; color: #5c5c5c">Claude Code</span><span style="padding: 6px 14px; border-radius: 2px; color: #5c5c5c">Terminal</span><span style="padding: 6px 14px; border-radius: 2px; color: #5c5c5c">Changes</span><span aria-current="page" style="padding: 6px 14px; border-radius: 2px; background: #e8f1fb; font-weight: 600">Brain</span></nav><div style="flex: 1; display: flex; justify-content: flex-end"><a href="Main.dc.html" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">Open the whole brain</a></div></header>
+<main style="flex: 1 0 auto; box-sizing: border-box; width: 100%; padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 24px">
+<div><h1 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 600">What the brain knows about this task</h1><p style="margin: 0; color: #5c5c5c">Your agent can read these pages too. It has looked in the brain 3 times so far.</p></div>
+<section style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px"><strong style="font-weight: 600">This task works on</strong><span style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0063b1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex: 0 0 auto"><path d="M3 5h18v14H3zM3 9h18M6 7h.01M8.5 7h.01"></path></svg>web</span><span style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0063b1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex: 0 0 auto"><path d="M4 5h16v6H4zM4 13h16v6H4zM7.5 8h.01M7.5 16h.01M11 8h6M11 16h6"></path></svg>api</span><span style="flex: 1 1 220px; color: #5c5c5c">Your agent can also look things up in the other 5 parts.</span><a href="Project.dc.html" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">See how they fit together</a></section>
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<section aria-label="Pages that fit" style="flex: 3 1 520px; min-width: 0"><ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px">
+<li style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px"><a href="Pages.dc.html" style="font-size: 16px; line-height: 22px; font-weight: 600">Returns</a><span>How a customer sends something back, and what it costs.</span><span style="color: #5c5c5c">Fits because of: return, order</span></li><li style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px"><a href="Pages.dc.html" style="font-size: 16px; line-height: 22px; font-weight: 600">We refund to the same card</a><span>A decision of 4 November: no vouchers, no other account.</span><span style="color: #5c5c5c">Fits because of: order, customer</span></li><li style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px"><a href="Pages.dc.html" style="font-size: 16px; line-height: 22px; font-weight: 600">Test returns with a real label</a><span>Learned in an earlier task: the test label is refused by the parcel service.</span><span style="color: #5c5c5c">Fits because of: return</span></li></ul>
+<div style="margin-top: 8px"><button type="button" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">Show 4 more</button></div></section>
+<div style="flex: 2 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<section style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600"><label for="tq">Ask about this task</label></h2><div style="display: flex; gap: 8px"><input id="tq" placeholder="For example: who approves a refund?" style="flex: 1; min-width: 0; height: 40px; padding: 0 12px; box-sizing: border-box; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px"><button type="button" style="height: 40px; box-sizing: border-box; padding: 0 14px; border: 1px solid #0078d4; border-radius: 2px; background: #0078d4; color: #ffffff; font-size: 14px; line-height: 38px; font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-block">Ask</button></div><span style="color: #5c5c5c">You can pass an answer on to your agent.</span></section>
+<section style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px"><div><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600">Learned something?</h2><p style="margin: 2px 0 0; color: #5c5c5c">Tell the brain, so the next task starts with it.</p></div><div style="display: flex; flex-wrap: wrap; gap: 8px"><a href="Sources.dc.html" style="height: 32px; box-sizing: border-box; padding: 0 14px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; line-height: 30px; font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-block">Write a note</a><a href="Sources.dc.html" style="height: 32px; box-sizing: border-box; padding: 0 14px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; line-height: 30px; font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-block">Choose a file</a></div>
+<label style="display: flex; gap: 10px; border-top: 1px solid #ebebeb; padding-top: 14px"><input type="checkbox" style="width: 16px; height: 16px; margin: 2px 0 0; flex: 0 0 auto"><span>When I finish this task, keep what it taught<span style="display: block; color: #5c5c5c">Shellie reads the conversation with your agent and writes down the lessons.</span></span></label></section>
+</div></div></main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":690}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

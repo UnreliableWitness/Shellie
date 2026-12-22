@@ -75,7 +75,7 @@ If the item raises a question nobody answered and the brain cannot answer either
 Propose little: one passage, in the page's own words and tone. Do not guess: leave out what you cannot point at.`;
 
 /**
- * The crew: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
+ * The bots' faces: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
  * no kind uses yet wait for theirs.
  */
 export const BOT_CREATURES = [
@@ -152,6 +152,12 @@ const TAKEN_ID = /^(brain|triag.*)$/;
 
 /** The bot that is being made on a computer and is not in the brain yet: where its draft is kept. No page has this id. */
 export const NEW_BOT = '+new';
+
+/** The name of a bot that is no longer in the brain, as a run of it says: the one it ran under, else a ready-made bot's. */
+export const removedBotName = (run: {
+  botId: string;
+  botName?: string;
+}): string => run.botName ?? readyBot(run.botId)?.name ?? 'A removed bot';
 
 /**
  * The id a new bot gets from its name: lower-case letters, digits and dashes, short enough for its lock tags, and
@@ -718,6 +724,10 @@ export const botModelLabel = (model: string): string =>
       : BOT_AGENT_LABELS.claude
     : model;
 
+/** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
+export const NO_PRICE =
+  'Your limit is in euros and Shellie has no price for this model. Change the limit to tokens first.';
+
 export const BotsSettingsSchema = z.object({
   /** Only `bot:switchOn` sets this, after the colleague's tick. */
   enabled: z.boolean().default(false),
@@ -744,6 +754,10 @@ export const BotsSettingsSchema = z.object({
    * kept: recorded at the next check.
    */
   onFor: z.string().nullable().default(null),
+  /** Bot id (or `NEW_BOT`) to the model that bot uses on this computer; only a model that passed `bot:test`. */
+  agents: z.record(z.string(), z.string()).default({}),
+  /** Bot id to the tokens a day that bot may use on this computer. */
+  limits: z.record(z.string(), z.number().int().positive()).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -774,6 +788,44 @@ export const botsPlace = (c: {
   project: string;
 }): string =>
   `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
+/** The default model, when it passed the test. */
+export const defaultModelOf = (s: BotsSettings): string | null =>
+  s.model !== null && s.testedModel === s.model ? s.model : null;
+/** The model a bot runs with here: its own, else the tested default, else none. */
+export const botModelOf = (s: BotsSettings, botId: string): string | null =>
+  s.agents[botId] ?? defaultModelOf(s);
+const without = <T>(r: Record<string, T>, k: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(r).filter(([key]) => key !== k));
+/** Settings with everything kept for the bot dropped. */
+export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
+  return {
+    ...s,
+    agents: without(s.agents, botId),
+    limits: without(s.limits, botId),
+    off: s.off.filter((id) => id !== botId),
+    accepted: without(s.accepted, botId),
+    acceptedSince: without(s.acceptedSince, botId),
+  };
+}
+/** The ids of the bots (and `NEW_BOT`) something is kept for in the settings. */
+export const keptBots = (s: BotsSettings): string[] => [
+  ...new Set([
+    ...[s.agents, s.limits, s.accepted, s.acceptedSince].flatMap((kept) =>
+      Object.keys(kept),
+    ),
+    ...s.off,
+  ]),
+];
+/** Moves a bot's own model to another id (the new bot got its id); no-op without one. */
+export function moveAgent(
+  s: BotsSettings,
+  from: string,
+  to: string,
+): BotsSettings {
+  const model = s.agents[from];
+  if (model === undefined) return s;
+  return { ...s, agents: { ...without(s.agents, from), [to]: model } };
+}
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 
@@ -783,16 +835,30 @@ const reachesBack = (s: BotsSettings, b: BotPage): boolean => {
   return was !== undefined && Date.parse(b.since) < Date.parse(was);
 };
 
+/** Whether the colleague's OK covers the bot as it is now. */
+const accepts = (s: BotsSettings, b: BotPage): boolean =>
+  s.accepted[b.id] === botGrant(b) && !reachesBack(s, b);
+
+/**
+ * Whether the OKs kept here were given for this organization and project (`botsPlace`). Null, from before it was
+ * kept, counts as the same project on purpose.
+ */
+export const okIsFor = (s: BotsSettings, place: string): boolean =>
+  s.onFor === null || s.onFor === place;
+
+/** Whether the colleague's OK stands for the bot as it is now, also while bots are off on this computer. */
+export const allowedHere = (
+  s: BotsSettings,
+  b: BotPage,
+  place: string,
+): boolean => okIsFor(s, place) && accepts(s, b);
+
 /**
  * The bots that wait for the colleague's tick before this computer runs them: new ones, ones that may write more
  * than was accepted, and ones whose `since` moved earlier than the one accepted.
  */
 export function waitingForTick(s: BotsSettings, bots: BotPage[]): BotPage[] {
-  return bots.filter(
-    (b) =>
-      !s.off.includes(b.id) &&
-      (s.accepted[b.id] !== botGrant(b) || reachesBack(s, b)),
-  );
+  return bots.filter((b) => !s.off.includes(b.id) && !accepts(s, b));
 }
 
 /** Accepted bots whose `since` was never recorded (accepted before Shellie kept it): their `since` as it is now. */

@@ -5,6 +5,8 @@ import {
   botsView,
   botTeam,
   fixerCard,
+  keeperCard,
+  MODEL,
   reviewerCard,
 } from '../../test-helpers/botFixtures';
 import {
@@ -13,21 +15,26 @@ import {
   limitWords,
   navMark,
   nowLine,
-  stripLine,
+  hereLines,
   outcomeWords,
   placeLine,
   shellieOf,
   theTeam,
-  thisComputer,
+  weekTotal,
+  doesWords,
   tryLabel,
   usageWords,
   waitingForYou,
-  weekWords,
-  botsDo,
+  weekOf,
+  AZURE_WORDS,
   GITHUB_WORDS,
-  mayWords,
+  chipOf,
+  holdWords,
+  inWords,
+  nowOf,
 } from './botWords';
-import { readyBot } from '../../../shared/bots';
+import { NO_PRICE, readyBot } from '../../../shared/bots';
+import type { BotCard } from '../../../shared/botView';
 import { itemName } from '../../../shared/botPr';
 import { prKey } from '../../../shared/botPr';
 
@@ -109,12 +116,12 @@ describe('how the bots are doing now, in the words of the boards', () => {
     const v = botsOff({ runners: [] });
     expect(nowLine(v, botTeam({ waiting: 3 }))).toMatchObject({
       tone: 'calm',
-      text: 'No computer is taking work right now. 3 new items wait.',
-      sub: 'The first Shellie that is switched on takes them, oldest first.',
-      action: { kind: 'setup' },
+      text: 'Bots are off here. 3 new items wait.',
+      sub: 'No computer runs them now, so new work waits. A bot starts here after you read what it may do and allow it.',
+      action: { kind: 'bots', label: 'See the bots' },
     });
     expect(nowLine(v, botTeam({ waiting: 1 })).text).toBe(
-      'No computer is taking work right now. 1 new item waits.',
+      'Bots are off here. 1 new item waits.',
     );
   });
   it('no brain, and no bots yet', () => {
@@ -129,15 +136,61 @@ describe('how the bots are doing now, in the words of the boards', () => {
       action: { kind: 'add', label: 'Add the Triage bot' },
     });
   });
-  it('not switched on here', () => {
-    expect(nowLine(botsOff(), null)).toMatchObject({
-      text: 'This computer does not run the project’s bots.',
-      sub: 'They run on 2 other computers.',
-      action: { kind: 'setup', label: 'Let this computer run them' },
+  it('off here: whose doing it was, and what starts again', () => {
+    const next =
+      'A bot starts here after you read what it may do and allow it.';
+    expect(nowLine(botsOff(), null)).toEqual({
+      tone: 'calm',
+      text: 'Bots are off here.',
+      sub: `They run on 2 other computers. ${next}`,
+      action: { kind: 'bots', label: 'See the bots' },
     });
-    expect(nowLine(botsOff({ runners: [] }), null).sub).toBe(
-      'They run on a computer only after its owner switches them on.',
+    // The page itself has no button then: the bots need an OK first.
+    expect(hereLines(botsOff())).toEqual([
+      expect.not.objectContaining({ action: expect.anything() }),
+    ]);
+    const stopped = botsOff({
+      settings: { ...botsView().settings, enabled: false },
+      bots: [botCard({ state: 'not-on', allowed: true })],
+    });
+    expect(hereLines(stopped)).toEqual([
+      {
+        tone: 'calm',
+        text: 'Bots are off here: you stopped them.',
+        sub: 'They run on 2 other computers. Triage starts again when you turn bots on here.',
+        action: { kind: 'turn-on', label: 'Turn bots on here' },
+      },
+    ]);
+    expect(nowLine(stopped, null)).toEqual(hereLines(stopped)[0]);
+  });
+  it('off here: a bot without a working agent does not start again by itself', () => {
+    const held = keeperCard({
+      state: 'not-on',
+      allowed: true,
+      hold: { why: 'agent-off', reason: null },
+    });
+    const stopped = (...bots: BotCard[]) =>
+      hereLines(
+        botsOff({
+          settings: { ...botsView().settings, enabled: false },
+          bots,
+        }),
+      )[0].sub;
+    expect(
+      stopped(botCard({ state: 'not-on', allowed: true }), held),
+    ).toContain(
+      'Triage starts again when you turn bots on here. Brain keeper needs a working agent first.',
     );
+    expect(stopped(held)).toBe(
+      'They run on 2 other computers. Brain keeper needs a working agent first.',
+    );
+  });
+  it('on, with only pages that cannot be run', () => {
+    expect(
+      hereLines(
+        botsView({ bots: [], broken: [{ id: 'x', reason: 'unreadable' }] }),
+      )[0].sub,
+    ).toBe('This Shellie can run none of them: below is why.');
   });
   it('the day’s limit is used', () => {
     expect(nowLine(botsView({ wait: 'limit' }), null)).toEqual({
@@ -153,37 +206,23 @@ describe('how the bots are doing now, in the words of the boards', () => {
       ).sub,
     ).toBe('It starts again at midnight.');
   });
-  it('bots switched themselves off', () => {
-    expect(
-      nowLine(
-        botsView({ off: 'Another model answered than the one you chose' }),
-        null,
-      ),
-    ).toEqual({
+  it('Shellie switched bots off', () => {
+    const off = (reason: string) => nowLine(botsView({ off: reason }), null);
+    const again = 'Triage starts again when you turn bots on here.';
+    expect(off('Another model answered than the one you chose')).toEqual({
       tone: 'bad',
-      text: 'Switched off on this computer: another model answered.',
-      sub: 'The run was thrown away and nothing was posted.',
-      action: { kind: 'test-model', label: 'Test the model' },
+      text: 'Shellie switched bots off here: another model answered.',
+      sub: `The run was thrown away and nothing was posted. ${again}`,
+      action: { kind: 'turn-on', label: 'Turn bots on here' },
     });
     expect(
-      nowLine(
-        botsView({ off: 'The Azure DevOps token is not allowed to do this' }),
-        null,
-      ),
+      off('The Azure DevOps token is not allowed to do this'),
     ).toMatchObject({
-      tone: 'warn',
-      text: 'Your Azure DevOps sign-in may not comment in Fenix Logistics.',
-      sub: 'Bots are paused on this computer. Nothing was lost.',
+      text: 'Shellie switched bots off here: your Azure DevOps sign-in may not comment in Fenix Logistics.',
+      sub: `Nothing was lost. ${again}`,
     });
-    expect(
-      nowLine(
-        botsView({
-          off: 'OpenCode went quiet: the model may be unreachable or out of usage',
-        }),
-        null,
-      ).text,
-    ).toBe(
-      'Switched off on this computer: openCode went quiet: the model may be unreachable or out of usage.',
+    expect(off('Git is not found.').text).toBe(
+      'Shellie switched bots off here. Git is not found.',
     );
   });
   it('paused here', () => {
@@ -195,50 +234,50 @@ describe('how the bots are doing now, in the words of the boards', () => {
       action: { kind: 'carry-on', label: 'Carry on' },
     });
   });
-  it('a bot waits for the tick', () => {
+  it('a bot needs an OK, on every place that says what waits', () => {
+    const line = {
+      tone: 'warn',
+      text: 'Triage needs your OK.',
+      sub: 'It runs on this computer only after you read what it may do and allow it.',
+      action: {
+        kind: 'open-bot',
+        label: 'Read what it may do',
+        botId: 'triage',
+      },
+    };
     const v = botsView({
       wait: 'needs-tick',
       bots: [botCard({ state: 'needs-tick' })],
     });
-    const line = {
-      tone: 'warn',
-      text: 'Triage waits for your tick.',
-      sub: 'It runs on this computer only after you have read what it may do.',
-      action: { kind: 'read-job', label: 'Read its job', botId: 'triage' },
-    };
     expect(nowLine(v, null)).toEqual(line);
     expect(waitingForYou(v)).toEqual([line]);
-    // The strip does not say it again; nothing else runs, so it says nothing.
-    expect(stripLine(v, null)).toBeNull();
+    // The page's top does not say it again, nor that nothing is new.
+    expect(hereLines(v)).toEqual([
+      expect.objectContaining({
+        tone: 'on',
+        sub: 'None of them runs here now: each needs your OK, or is off here.',
+      }),
+    ]);
+    // Also where no bots run: its OK is what starts them there.
+    expect(waitingForYou(botsOff())).toEqual([line]);
   });
-  it('only the changed bot waits: the others keep running, and the strip says how they do', () => {
+  it('only the changed bot waits: the others keep running, and the top says how they do', () => {
     const v = botsView({
-      bots: [
-        botCard(),
-        botCard({
-          state: 'needs-tick',
-          bot: { ...botCard().bot, id: 'keeper', name: 'Brain keeper' },
-        }),
-      ],
+      bots: [botCard(), keeperCard({ state: 'needs-tick' })],
     });
     expect(waitingForYou(v)).toEqual([
       expect.objectContaining({
-        text: 'Brain keeper waits for your tick.',
-        sub: 'It runs here after you read what it may do. The other bots keep running.',
+        text: 'Brain keeper needs your OK.',
+        sub: 'It runs on this computer only after you read what it may do and allow it. The other bots keep running.',
       }),
     ]);
-    expect(stripLine(v, null)?.text).not.toContain('tick');
-    expect(stripLine(v, null)).toEqual(
-      nowLine(v, null, { besideWaiting: true }),
-    );
-  });
-  it('the strip is the now line when nothing waits, and gone when it would repeat the first wait', () => {
-    expect(stripLine(botsView(), null)).toEqual(nowLine(botsView(), null));
-    const off = botsView({
-      off: 'Another model answered than the one you chose',
-    });
-    expect(stripLine(off, null)).toBeNull();
-    expect(stripLine(botsView({ wait: 'model-missing' }), null)).toBeNull();
+    expect(hereLines(v)).toEqual([
+      {
+        tone: 'on',
+        text: 'Bots are on, on this computer.',
+        sub: 'Nothing new for the bots. This computer looks every five minutes.',
+      },
+    ]);
   });
   it('waiting for an agent, mains power or a dream', () => {
     expect(nowLine(botsView({ wait: 'agents-busy' }), null)).toEqual({
@@ -285,28 +324,21 @@ describe('how the bots are doing now, in the words of the boards', () => {
 });
 
 describe('what waits for you', () => {
-  it('nothing while bots are not switched on here', () => {
-    expect(
-      waitingForYou(botsOff({ broken: [{ id: 'x', reason: 'unreadable' }] })),
-    ).toEqual([]);
-  });
-  it('an untested Claude Code model does not blame OpenCode', () => {
-    const v = botsView({ wait: 'model-missing' });
-    const lines = waitingForYou({
-      ...v,
-      settings: {
-        ...v.settings,
-        model: 'claude-code:sonnet',
-        testedModel: null,
-      },
+  it('a page that cannot run is said where bots are off too, without a mark in the left bar', () => {
+    const v = botsOff({
+      bots: [],
+      broken: [{ id: 'x', reason: 'unreadable' }],
     });
-    expect(lines.map((l) => l.text)).toEqual(['The model is not tested.']);
+    expect(waitingForYou(v).map((l) => l.text)).toEqual([
+      'The bot page bots/x.md cannot be read.',
+    ]);
+    expect(navMark(v)).toBeNull();
   });
-
-  it('a switch-off, an untested model and pages that cannot be run', () => {
+  it('a bot without a model and pages that cannot be run', () => {
     const lines = waitingForYou(
       botsView({
         wait: 'model-missing',
+        bots: [botCard({ hold: { why: 'no-model', reason: null } })],
         broken: [
           { id: 'prepare', reason: 'newer-shellie' },
           { id: 'odd', reason: 'unreadable' },
@@ -314,7 +346,7 @@ describe('what waits for you', () => {
       }),
     );
     expect(lines.map((l) => l.text)).toEqual([
-      'The model is not tested, or OpenCode no longer has it.',
+      'Triage cannot start on this computer now.',
       'The bot “prepare” needs a newer Shellie.',
       'The bot page bots/odd.md cannot be read.',
     ]);
@@ -322,19 +354,27 @@ describe('what waits for you', () => {
 });
 
 describe('the facts', () => {
-  it('this computer', () => {
-    expect(thisComputer(botsView())).toEqual({
-      text: 'Takes work while Shellie is open',
-      sub: 'never while one of your agents works · only on mains power',
-    });
-    expect(
-      thisComputer(
+  it('the week of all bots together', () => {
+    const f = botCard().figures;
+    const week = (...all: Partial<typeof f>[]) =>
+      weekTotal(
         botsView({
-          settings: { ...botsView().settings, when: 'open', mainsOnly: false },
+          bots: all.map((x) => botCard({ figures: { ...f, ...x } })),
         }),
-      ).sub,
-    ).toBe('also while your agents work');
-    expect(thisComputer(botsOff()).text).toBe('Does not take work');
+      );
+    expect(week({})).toBe('no runs');
+    expect(
+      week({ runs: 4, failed: 1, eur: 0.5 }, { runs: 1, eur: 1.26 }, {}),
+    ).toBe('5 runs, 1 failed, €1.76');
+    expect(week({ runs: 1, eur: 0.5 }, { runs: 2, unpriced: 2 })).toBe(
+      '3 runs, €0.50 and 2 runs without a known cost',
+    );
+    // One bot, as the project's page says it.
+    expect(weekOf([botCard({ figures: { ...f, runs: 2, eur: 0.5 } })])).toBe(
+      '2 runs, €0.50',
+    );
+    // Only tries: no run, and they did cost.
+    expect(week({ eur: 0.1 })).toBe('0 runs, €0.10');
   });
   it('the team', () => {
     expect(theTeam(botsView())).toEqual({
@@ -348,7 +388,7 @@ describe('the facts', () => {
       theTeam(botsView({ runners: botsView().runners.slice(1, 2) })),
     ).toEqual({ text: '1 computer takes work', sub: 'Anna' });
   });
-  it('usage, limit, a week and an outcome', () => {
+  it('usage, limit and an outcome', () => {
     expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens · €0.15');
     // A model without a price: the tokens only, never a made-up amount.
     expect(
@@ -356,25 +396,6 @@ describe('the facts', () => {
     ).toBe('41 200 of 500 000 tokens');
     expect(limitWords({ kind: 'none' })).toBe('no limit');
     expect(limitWords({ kind: 'eur', perDay: 2 })).toBe('€ 2.00');
-    expect(weekWords(botCard().week, botCard().bot)).toBe(
-      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
-    );
-    expect(weekWords({ ...botCard().week, eur: null }, botCard().bot)).toMatch(
-      /31k tokens$/,
-    );
-    // The card says what the bot's page says: a pull request bot reads pull requests, a fixer failed builds.
-    expect(weekWords(reviewerCard().week, reviewerCard().bot)).toMatch(
-      /^3 pull requests read this week/,
-    );
-    expect(weekWords(fixerCard().week, fixerCard().bot)).toMatch(
-      /^3 failed builds read this week/,
-    );
-    expect(
-      weekWords(
-        { posted: 0, failed: 0, highRisk: 0, tokens: 0, eur: null },
-        botCard().bot,
-      ),
-    ).toBe('Nothing on this computer this week');
     expect(outcomeWords({ outcome: 'failed', reason: 'No report' })).toBe(
       'No report',
     );
@@ -387,14 +408,20 @@ describe('the facts', () => {
 describe('the bots in a line of Home’s places', () => {
   it('what runs now, else how the bots stand on this computer', () => {
     expect(placeLine(botsView({ running }))).toBe('Triaging #418');
-    expect(placeLine(botsView())).toBe('On here');
-    expect(placeLine(botsOff())).toBe('Not on here');
+    expect(placeLine(botsView())).toBe('Live');
+    expect(placeLine(botsOff())).toBe('Needs your OK');
     expect(
       placeLine(botsView({ bots: [botCard({ state: 'needs-tick' })] })),
-    ).toBe('Waits for your tick');
+    ).toBe('Needs your OK');
     expect(placeLine(botsView({ bots: [] }))).toBe('None yet');
     expect(placeLine(botsView({ off: 'Another model answered' }))).toBe(
-      'Switched off here',
+      'Bots are off here',
+    );
+    const practising = botCard({ bot: { ...botCard().bot, shadow: true } });
+    expect(placeLine(botsView({ bots: [practising] }))).toBe('Practising');
+    // What the person can help speaks first, then what works.
+    expect(placeLine(botsView({ bots: [practising, keeperCard()] }))).toBe(
+      'Live',
     );
   });
 });
@@ -411,11 +438,16 @@ describe('the Bots line in the left bar', () => {
     expect(
       navMark(botsView({ bots: [botCard({ state: 'needs-tick' })] })),
     ).toEqual({ kind: 'wait', text: '', note: 'something waits for you' });
+    // As Home says it: the OK is the next step also where no bots run.
     expect(navMark(botsOff())).toEqual({
       kind: 'off',
-      text: 'Off here',
-      note: 'off on this computer',
+      text: 'Needs your OK',
+      note: 'a bot needs your OK',
     });
+    expect(
+      navMark(botsOff({ bots: [botCard({ state: 'not-on', allowed: true })] })),
+    ).toEqual({ kind: 'off', text: 'Off here', note: 'off here' });
+    expect(navMark(botsView({ off: 'x' }))?.kind).toBe('wait');
     // A project without bots has nothing to be off.
     expect(navMark(botsOff({ bots: [] }))).toBeNull();
   });
@@ -481,23 +513,23 @@ describe('words for a GitHub project', () => {
         null,
       ),
     ).toMatchObject({
-      text: 'Your GitHub sign-in may not comment in Fenix Logistics.',
+      text: 'Shellie switched bots off here: your GitHub sign-in may not comment in Fenix Logistics.',
     });
-    expect(botsDo(GITHUB_WORDS)).toBe(
-      'Bots read new issues, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.',
-    );
-    expect(botsDo()).toContain('new work items');
     const triage = readyBot('triage')!;
-    expect(mayWords(triage, GITHUB_WORDS)).toEqual({
-      reads: 'May read the brain, the repositories and issues.',
-      writes: 'May write one comment and three tags on a new issue.',
-    });
-    expect(mayWords(triage).writes).toBe(
-      'May write one comment and three tags on a new work item.',
+    expect(doesWords(triage, GITHUB_WORDS)).toMatch(/^Reads each new issue /);
+    expect(
+      inWords('Work items: a work item, the work item.', GITHUB_WORDS),
+    ).toBe('Issues: an issue, the issue.');
+    expect(inWords('Once on every work item.', AZURE_WORDS)).toBe(
+      'Once on every work item.',
     );
-    expect(mayWords(readyBot('wiki-keeper')!, GITHUB_WORDS).writes).toContain(
-      'wiki in GitHub',
-    );
+    // What the team wrote itself stays as it is.
+    expect(
+      doesWords(
+        { id: 'x', kind: 'custom', job: 'Read the work item.' },
+        GITHUB_WORDS,
+      ),
+    ).toBe('Read the work item.');
   });
 
   it('names the repository an item counts in, where it has one', () => {
@@ -512,5 +544,247 @@ describe('words for a GitHub project', () => {
         }),
       )?.note,
     ).toBe('working on web#3');
+  });
+});
+
+describe('holdWords: why a held bot waits', () => {
+  const words = (
+    why: NonNullable<BotCard['hold']>['why'],
+    reason: string | null,
+    model: string | null = 'claude-code:haiku',
+  ) => holdWords({ why, reason }, botCard({ agent: { own: null, model } }));
+  it.each([
+    [
+      words('no-model', 'Choose a model first', null),
+      'It waits: no agent is chosen for it on this computer yet.',
+    ],
+    [
+      words('models-unread', 'x', MODEL),
+      'It waits: Shellie has not read OpenCode’s models yet. If this stays, check that OpenCode works here.',
+    ],
+    [
+      words('model-gone', 'x', MODEL),
+      `It waits: OpenCode does not list ${MODEL} now. Choose another model if this stays.`,
+    ],
+    [
+      words('agent-off', 'No usage left.'),
+      'It waits: Claude Code · Haiku was switched off here after failing (No usage left). Test it again, or choose another.',
+    ],
+    [
+      words('agent-off', null),
+      'It waits: Claude Code · Haiku was switched off here after failing. Test it again, or choose another.',
+    ],
+    [
+      words('agent-waits', 'x'),
+      'It waits: Claude Code · Haiku failed the last times. It is tried again within an hour.',
+    ],
+    [
+      words('no-price', NO_PRICE),
+      'It waits: your limit is in euros and Shellie has no price for Claude Code · Haiku. Change the limit to tokens, or choose another model.',
+    ],
+    [
+      words('bot-limit', 'x'),
+      'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
+    ],
+  ])('%s', (said, want) => expect(said).toBe(want));
+});
+
+describe('bots that are held', () => {
+  type Why = NonNullable<BotCard['hold']>['why'];
+  const guardBot = readyBot('scope-guard')!;
+  const guard = (why: Why | null, own = 'opencode/gone') =>
+    botCard({
+      bot: { ...botCard().bot, ...guardBot, kind: 'custom' },
+      agent: { own, model: own },
+      hold: why && { why, reason: 'No usage left' },
+    });
+  const line = (sub: string) => ({
+    tone: 'warn',
+    text: `${guardBot.name} cannot start on this computer now.`,
+    sub,
+    action: { kind: 'open-bot', label: 'Open its page', botId: 'scope-guard' },
+  });
+
+  it.each(['agent-off', 'no-price', 'no-model', 'model-gone'] as const)(
+    '%s beside a bot that runs waits for the person, on every place',
+    (why) => {
+      const card = guard(why);
+      const v = botsView({ bots: [botCard(), card] });
+      const said = line(holdWords(card.hold!, card));
+      expect(waitingForYou(v)).toEqual([said]);
+      // The project band has no list beside it; the page's top does, and says how the other bot is doing.
+      expect(nowLine(v, null)).toEqual(said);
+      expect(hereLines(v)[0].sub).toMatch(/^Nothing new for the bots\./);
+      expect(navMark(v)?.kind).toBe('wait');
+      expect(placeLine(v)).toBe('Choose an agent');
+      expect(chipOf(v, card)).toEqual({
+        text: 'Choose an agent',
+        tag: 'tag-warn',
+      });
+    },
+  );
+  it.each(['agent-waits', 'bot-limit', 'models-unread'] as const)(
+    '%s goes over by itself: nothing waits for the person',
+    (why) => {
+      const v = botsView({ bots: [botCard(), guard(why)] });
+      expect(waitingForYou(v)).toEqual([]);
+      expect(navMark(v)).toBeNull();
+      expect(chipOf(v, v.bots[1]).text).toBe('Live');
+    },
+  );
+  it('a bot that is off here, or waits for its OK, is not said to be held', () => {
+    for (const state of ['off-here', 'needs-tick'] as const) {
+      const v = botsView({
+        bots: [{ ...guard('agent-off'), state, allowed: false }],
+      });
+      expect(chipOf(v, v.bots[0]).text).not.toBe('Choose an agent');
+    }
+  });
+  it('the only bot on a model OpenCode lost: its own reason and page, whatever the default', () => {
+    const card = guard('model-gone');
+    const v = botsView({ wait: 'model-missing', bots: [card] });
+    expect(v.settings.testedModel).toBe(MODEL);
+    expect(nowLine(v, null)).toEqual(line(holdWords(card.hold!, card)));
+    expect(waitingForYou(v)).toEqual([nowLine(v, null)]);
+    // The page's list has it: the top only says that nothing starts.
+    expect(hereLines(v)[0]).toEqual({
+      tone: 'on',
+      text: 'Bots are on, on this computer.',
+      sub: `${guardBot.name} cannot start on this computer now.`,
+    });
+  });
+  it('every bot held: says so and leads to one the person can help', () => {
+    const v = botsView({
+      wait: 'held',
+      bots: [
+        botCard({ hold: { why: 'bot-limit', reason: null } }),
+        guard('agent-off'),
+      ],
+    });
+    expect(nowLine(v, null)).toEqual({
+      tone: 'warn',
+      text: 'No bot can start on this computer now.',
+      sub: 'Each one waits for its own agent, model or limit.',
+      action: {
+        kind: 'open-bot',
+        label: `Open ${guardBot.name}`,
+        botId: 'scope-guard',
+      },
+    });
+    expect(waitingForYou(v)).toHaveLength(1);
+    // The list beside the strip has the way on.
+    expect(hereLines(v)[0]).toMatchObject({
+      tone: 'warn',
+      sub: 'No bot can start on this computer now. Each one waits for its own agent, model or limit.',
+    });
+    expect(hereLines(v)[0].action).toBeUndefined();
+  });
+  it('the only bot at its own limit says that', () => {
+    const v = botsView({
+      wait: 'held',
+      bots: [botCard({ hold: { why: 'bot-limit', reason: null } })],
+    });
+    expect(nowLine(v, null).sub).toContain('daily limit is used up');
+    expect(waitingForYou(v)).toEqual([]);
+  });
+  it('OpenCode’s models not read yet is a plain wait; a hold that is over says nothing any more', () => {
+    expect(
+      nowLine(botsView({ wait: 'held', bots: [guard('models-unread')] }), null),
+    ).toMatchObject({
+      tone: 'calm',
+      text: 'Waiting: reading OpenCode’s models.',
+    });
+    expect(nowLine(botsView({ wait: 'held' }), null).text).toBe(
+      'Nothing new to triage.',
+    );
+  });
+});
+
+describe('nowOf: what one bot does right now, on its own page', () => {
+  const now = new Date(2026, 11, 5, 14, 35);
+  const say = (over: Parameters<typeof botsView>[0], i = 0) => {
+    const v = botsView(over);
+    return nowOf(v, v.bots[i], now);
+  };
+  it('its own run or try, with the step and Stop; another bot’s run is a wait', () => {
+    expect(say({ running: { ...running, itemId: prKey(231) } })).toEqual({
+      tone: 'work',
+      text: 'Working on pull request 231',
+      sub: 'since 09:41',
+      action: { kind: 'stop', label: 'Stop' },
+    });
+    expect(
+      say({ running: { ...running, kind: 'try', step: 'Reading' } }),
+    ).toMatchObject({ text: 'Being tried on #418', sub: 'Reading' });
+    // A bot that is off here can be tried, and the try stopped.
+    expect(
+      say({ running, bots: [botCard({ state: 'off-here' })] })?.action?.kind,
+    ).toBe('stop');
+    expect(say({ running, bots: [botCard(), keeperCard()] }, 1)).toEqual({
+      tone: 'calm',
+      text: 'Waits: another bot is at work on #418.',
+    });
+  });
+  it('what holds this bot comes before what makes all of them wait', () => {
+    const held = botCard({ hold: { why: 'bot-limit', reason: null } });
+    expect(say({ wait: 'agents-busy', bots: [held] })?.text).toContain(
+      'this bot’s daily limit is used up',
+    );
+    expect(say({ wait: 'agents-busy' })?.text).toBe(
+      'Waiting: one of your agents is working.',
+    );
+    expect(say({ wait: 'limit' })).toMatchObject({
+      action: { kind: 'change-limit' },
+    });
+    expect(
+      say({ bots: [botCard({ lookFailed: 'needs Build: Read' })] })?.text,
+    ).toBe('It cannot look for work on this computer: needs Build: Read.');
+  });
+  it('nothing new, and when it looked', () => {
+    const looked = (d: number, h: number, m: number) =>
+      say({ lastLook: new Date(2026, 11, d, h, m).getTime() })?.text;
+    expect(looked(5, 14, 32)).toBe('Nothing new, looked at 14:32.');
+    expect(looked(4, 9, 5)).toBe('Nothing new, looked yesterday 09:05.');
+    expect(say({ lastLook: null })?.text).toBe(
+      'It has not looked for work yet.',
+    );
+  });
+  it('nothing where its state says it all, or a pause does', () => {
+    expect(say({ bots: [botCard({ state: 'off-here' })] })).toBeNull();
+    expect(say({ bots: [botCard({ state: 'needs-tick' })] })).toBeNull();
+    expect(
+      say({ settings: { ...botsView().settings, paused: true } }),
+    ).toBeNull();
+    // Why Shellie switched the bots off is more than the state says.
+    expect(say({ off: 'It kept failing' })?.text).toContain('It kept failing');
+  });
+  it('a practising bot that had its runs of the day goes on tomorrow, whatever the others wait for', () => {
+    const practice = (practiceToday: number, over: Partial<BotCard> = {}) =>
+      botCard({
+        bot: { ...botCard().bot, shadow: true },
+        practiceToday,
+        ...over,
+      });
+    const done = 'It had its 5 practice runs for today. It goes on tomorrow.';
+    expect(say({ bots: [practice(5)], wait: 'agents-busy' })?.text).toBe(done);
+    expect(say({ bots: [practice(4)] })?.text).not.toBe(done);
+    // Live since: it is looked for again.
+    expect(say({ bots: [botCard({ practiceToday: 5 })] })?.text).not.toBe(done);
+    // Paused: it does not go on tomorrow. A look that failed is said after it.
+    const paused = { ...botsView().settings, paused: true };
+    expect(say({ bots: [practice(5)], settings: paused })).toBeNull();
+    expect(say({ bots: [practice(5, { lookFailed: 'x' })] })?.text).toBe(done);
+    // What holds it says more.
+    const hold = { why: 'bot-limit' as const, reason: null };
+    expect(say({ bots: [practice(5, { hold })] })?.text).toContain(
+      'daily limit',
+    );
+    // All of them: the top of the Bots page does not say that nothing is new.
+    expect(nowLine(botsView({ bots: [practice(5)] }), null).text).toBe(
+      'The practice runs for today are done on this computer.',
+    );
+    expect(
+      nowLine(botsView({ bots: [practice(5), keeperCard()] }), null).text,
+    ).toBe('Nothing new for the bots.');
   });
 });

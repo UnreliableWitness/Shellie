@@ -15,9 +15,13 @@ import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
+import { botFigures, botJudged, isTry } from '../../shared/botFigures';
 import {
+  allowedHere,
   blocksOf,
+  BOT_ID,
   botGrant,
+  botModelOf,
   botSeen,
   checkBlocks,
   NEW_BOT,
@@ -25,13 +29,17 @@ import {
   starterBlocks,
   botsOf,
   botsPlace,
-  claudeModelOf,
   computerLimitOf,
+  defaultModelOf,
+  NO_PRICE,
   isBotModel,
+  moveAgent,
+  okIsFor,
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
   waitingForTick,
+  withoutBot,
   type BotBlocks,
   type BotPage,
   type BotsAll,
@@ -46,6 +54,7 @@ import {
   HAND_EDIT,
   redoAt,
   sameText,
+  savedText,
   spend,
   undoAt,
   type BotAskRow,
@@ -83,6 +92,7 @@ import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
+import { expectedBots } from '../brain/project/pages';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
 import {
   jobKey,
@@ -107,10 +117,27 @@ import {
 } from './keeper/store';
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
-import { readBotPages, readRunners, saveBot, setRunner } from './pages';
+import {
+  changeBot,
+  goneBots,
+  isGone,
+  readBotPages,
+  readRunners,
+  removeBot,
+  saveBot,
+  setRunner,
+  type BotPages,
+} from './pages';
+import { shadowDone } from './scheduler';
 import { readTeamPause, setTeamPause } from './teamPause';
-import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
-import { hasPrice } from '../dreams/limit';
+import {
+  isOwnDid,
+  readTeamWeek,
+  TEAM_WEEK_KEEP_MS,
+  type ReadWeek,
+} from './teamWeek';
+import { dayWindow } from '../dreams/limit';
+import { botModelPriced } from './limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
 
@@ -203,6 +230,7 @@ export type BotApi = {
 const rowOf = (r: BotRun): BotRunRow => ({
   id: r.id,
   botId: r.botId,
+  ...(r.botName ? { botName: r.botName } : {}),
   itemId: r.itemId,
   ...withRepo(r.repo ?? null),
   itemTitle: r.itemTitle,
@@ -210,7 +238,9 @@ const rowOf = (r: BotRun): BotRunRow => ({
   endedAt: r.endedAt,
   outcome: r.outcome,
   reason: r.reason,
+  model: r.model,
   tokens: r.tokens,
+  eur: r.eur,
   size: r.report?.size ?? null,
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
@@ -236,8 +266,6 @@ const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
 const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   ...rowOf(r),
-  model: r.model,
-  eur: r.eur,
   report: r.report,
   comment: r.comment,
   notes: r.notes,
@@ -256,6 +284,25 @@ export const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
       : waitingForTick(s, [b]).length > 0
         ? 'needs-tick'
         : 'on';
+
+/** Whether every bot that is on here has a model with a price, so its euros can be counted. */
+const allPriced = (s: BotsSettings, bots: BotPage[]): boolean =>
+  bots
+    .filter((b) => stateOf(s, b) === 'on')
+    .every((b) => {
+      const model = botModelOf(s, b.id);
+      return model !== null && botModelPriced(model);
+    });
+
+const tokensADay = (perDay: unknown): number => {
+  if (
+    typeof perDay !== 'number' ||
+    !Number.isSafeInteger(perDay) ||
+    perDay <= 0
+  )
+    throw new Error('Use a whole number of tokens above zero');
+  return perDay;
+};
 
 /** Runs a model's average is told from: fewer say too little. */
 export const MODEL_COST_RUNS = 3;
@@ -321,6 +368,24 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       : { bots: [], broken: [] };
     return { brain, ...pages };
   };
+  /** Drops everything kept for bots that are no longer in the brain (`goneBots`). */
+  const dropGone = async (
+    project: string,
+    before: BotsSettings,
+    pages: BotPages | null,
+  ): Promise<void> => {
+    const gone = goneBots(before, pages);
+    if (gone.length === 0) return;
+    await update(project, (s) => gone.reduce(withoutBot, s));
+  };
+  /**
+   * The number of the last choice of a model that was made, per bot (or the default): a test that was asked for
+   * before it and answers after it changes nothing.
+   */
+  const chosen = new Map<string, number>();
+  let choiceN = 0;
+  const choiceKey = (project: string, botId?: string) =>
+    `${project}:${botId ?? ''}`;
   /**
    * The bot that is being made here, before anyone said what it should do: no name, no job, the least a bot can be.
    * Its draft (kept under `NEW_BOT`) is laid over this as any draft is over a page.
@@ -334,16 +399,47 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
   });
   /** A custom bot's comment is known by the bot's name: two bots with one name would take each other's for their own. */
-  const nameFree = (bots: BotPage[], id: string, name: string): void => {
+  const nameFree = (
+    bots: BotPage[],
+    id: string,
+    name: string,
+    then = 'Ask for another name first.',
+  ): void => {
     const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
     if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
-      throw new Error(
-        `The crew already has a bot called ${name}. Ask for another name first.`,
-      );
+      throw new Error(`The project already has a bot called ${name}. ${then}`);
   };
   /** A bot of the project by id, or the one being made here. */
   const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
     botId === NEW_BOT ? blankBot(bots) : bots.find((b) => b.id === botId);
+  /** Writes a change to a bot's page for the whole team (`changeBot`). */
+  const change = async (
+    project: string,
+    botId: string,
+    fn: Parameters<typeof changeBot>[3],
+  ): Promise<void> => {
+    const c = connectionOf(project);
+    const brain = d.brainOf(project);
+    if (!brain) throw new Error(BOT_REFUSALS.brain);
+    try {
+      await changeBot(writer(c), brain.dir, botId, fn);
+      d.afterBrainCommit(brain.id);
+    } finally {
+      // Refused too: what the page has now is why.
+      d.changed();
+    }
+  };
+  /** Refuses a bot that is not in the brain; the one being made counts with `making`. */
+  const botHere = async (
+    project: string,
+    botId: unknown,
+    making: boolean,
+  ): Promise<void> => {
+    const { brain, bots } = await pagesOf(project);
+    if (!brain) throw new Error(BOT_REFUSALS.brain);
+    if (!(making && botId === NEW_BOT) && !bots.some((b) => b.id === botId))
+      throw new Error(BOT_REFUSALS.gone);
+  };
   /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
   const madeBot = async (
     project: string,
@@ -371,7 +467,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
 
   /** What the bots did on every computer this week, per project, kept for a few minutes (`bot:teamWeek`). */
-  const weeks = new Map<string, BotTeamWeek>();
+  const weeks = new Map<string, ReadWeek>();
 
   /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
   const tries = new Map<
@@ -454,6 +550,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       held.delete(project);
     }
   };
+  /** The model an ask about the bot runs with now; throws why there is none it may use. */
+  const askModel = (project: string, botId: string): string => {
+    const s = settingsOf(project);
+    const model = botModelOf(s, botId);
+    if (model === null) throw new Error(BOT_REFUSALS.model);
+    if (s.limit.kind === 'eur' && !botModelPriced(model))
+      throw new Error(NO_PRICE);
+    return model;
+  };
   /** Changes a bot's draft, unless an ask about that bot is going: its result would land on something else. */
   const changeDraft = async (
     project: string,
@@ -520,25 +625,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
   const cardOf = async (
-    project: string,
+    c: Connection,
     dir: string,
     s: BotsSettings,
     bot: BotPage,
     keeper: KeeperFile,
     draft: BotDraft | undefined,
   ): Promise<BotCard> => {
+    const project = c.id;
     const since = d.now() - WEEK_MS;
-    const mine = d.store
-      .runs(project)
-      .filter((r) => r.botId === bot.id && Date.parse(r.startedAt) >= since);
-    const posted = mine.filter((r) => r.outcome === 'posted');
+    const runs = d.store.runs(project).filter((r) => r.botId === bot.id);
+    const posted = runs.filter(
+      (r) => r.outcome === 'posted' && Date.parse(r.startedAt) >= since,
+    );
     const came = (...to: string[]) =>
       posted.filter((r) => r.keeper && to.includes(r.keeper.result)).length;
-    const eur = mine.reduce<number | null>(
-      (sum, r) => (r.eur === null ? sum : (sum ?? 0) + r.eur),
-      null,
-    );
     draft = fitted(draft, bot);
+    const held = d.bots()?.holdOfBot(project, bot);
     return {
       bot,
       draft: draft
@@ -554,18 +657,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
-      shadowRuns: d.store
-        .runs(project)
-        .filter((r) => r.botId === bot.id && r.shadow === true).length,
+      allowed: allowedHere(s, bot, botsPlace(c)),
+      agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
+      hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
+      limit: {
+        perDay: s.limits[bot.id] ?? null,
+        used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
+      },
+      figures: botFigures(runs, d.now()),
+      judged: botJudged(runs),
+      practiceToday: shadowDone(d.store, project, bot.id, d.now()).today,
       ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
-      week: {
-        posted: posted.length,
-        failed: mine.filter((r) => r.outcome === 'failed').length,
-        highRisk: posted.filter((r) => r.report?.risk === 'high').length,
-        tokens: mine.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
-        eur,
-      },
       ...(bot.kind === 'keeper'
         ? {
             keeper: {
@@ -603,8 +706,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   const getView = async (project: string): Promise<BotsView> => {
     const c = connectionOf(project);
+    const before = settingsOf(project);
+    const going = d.bots()?.running() ?? null;
+    const pages = await pagesOf(project);
+    const { brain, bots, broken } = pages;
+    const read = brain ? pages : null;
+    // Tidying up is no reason to show nothing: what is left goes with the next look.
+    await dropGone(project, before, read).catch(() => undefined);
+    // A colleague removed the bot that is at work here. The view does not wait for its end.
+    if (going?.project === project && isGone(read, going.botId))
+      void d
+        .bots()
+        ?.dropBot(project, going.botId)
+        .catch(() => undefined);
     const s = settingsOf(project);
-    const { brain, bots, broken } = await pagesOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
     const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
     // A keeper file a newer Shellie wrote is shown as nothing, and said so.
@@ -640,7 +755,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const making: BotsView['making'] = brain
       ? {
           ...(await cardOf(
-            project,
+            c,
             brain.dir,
             s,
             { ...(made ?? blankBot(bots)), id: NEW_BOT },
@@ -670,12 +785,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
-      // Claude's three families are all priced; a run of a model without a price counts as over a euro limit.
-      euroLimitOffered:
-        s.model !== null &&
-        (claudeModelOf(s.model) !== null || hasPrice(s.model)),
+      euroLimitOffered: allPriced(s, bots),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
+      lastLook: d.store.lastLook(project),
       off: d.store.setup(project).off,
       teamPause: paused
         ? {
@@ -688,9 +801,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       broken,
       bots: brain
         ? await Promise.all(
-            bots.map((b) =>
-              cardOf(project, brain.dir, s, b, file, drafts[b.id]),
-            ),
+            bots.map((b) => cardOf(c, brain.dir, s, b, file, drafts[b.id])),
           )
         : [],
       runners: runners.map((r) => ({
@@ -714,7 +825,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         perDay: computerLimitOf(d.settings.get().bots),
       },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
-      runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
+      runs: rowsOf(project, d.store.runs(project).slice(0, RUNS_SHOWN)),
       signedInAs: c.user,
       making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
@@ -740,6 +851,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ...(r.fix as FixResult),
           runId: r.id,
           botId: r.botId,
+          ...(r.botName ? { botName: r.botName } : {}),
           at: r.endedAt ?? r.startedAt,
         }))
         .reverse(),
@@ -969,6 +1081,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     newerRun(d.store.runs(project), { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
+  /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
+  const rowsOf = (project: string, runs: BotRun[]): BotRunRow[] =>
+    runs.map((r) => ({
+      ...rowOf(r),
+      ...(r.outcome === 'failed' &&
+      newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
+        null
+        ? { newer: true as const }
+        : {}),
+    }));
+
   /** Takes the bot's failed marks off the target and lets this computer look for it again. */
   const giveBack = async (
     project: string,
@@ -1042,6 +1165,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
           ).length
         : 0;
+      const triagedHere = new Set(
+        d.store
+          .runs(project)
+          .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
+          .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
+      );
       return {
         claims: recent
           .filter(
@@ -1074,6 +1203,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             at: i.changedDate,
             size: sizeOf(i.tags),
             risk: riskOf(i.tags),
+            ...(triagedHere.has(jobKey({ itemId: i.id, repo: i.repo ?? null }))
+              ? { mine: true as const }
+              : {}),
           })),
         waiting,
       };
@@ -1081,9 +1213,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:teamWeek': async (project) => {
       const c = connectionOf(project);
+      // Marked each time it is asked for: this computer may have run since the week was read.
+      const marked = (w: ReadWeek): BotTeamWeek => {
+        const runs = d.store.runs(project);
+        return {
+          ...w,
+          did: w.did.map(({ target, ...x }) => ({
+            ...x,
+            ...(isOwnDid({ ...x, target }, runs)
+              ? { mine: true as const }
+              : {}),
+          })),
+        };
+      };
       const kept = weeks.get(project);
       if (kept && d.now() - Date.parse(kept.readAt) < TEAM_WEEK_KEEP_MS)
-        return kept;
+        return marked(kept);
       const { bots } = await pagesOf(project);
       const week = await readTeamWeek(trackerOf(project), {
         place: c.project,
@@ -1093,7 +1238,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         itemUrl: (id, repo) => urlOf(c, id, repo),
       });
       weeks.set(project, week);
-      return week;
+      return marked(week);
     },
 
     'bot:add': async (project, which = 'triage') => {
@@ -1112,6 +1257,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
+      // Nothing kept for an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
+      await update(project, (s) => withoutBot(s, ready.id));
       // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
       await saveBot(writer(c), brain.dir, {
         id: ready.id,
@@ -1124,6 +1271,46 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       });
       d.afterBrainCommit(brain.id);
       d.changed();
+    },
+
+    'bot:remove': async (project, botId) => {
+      const c = connectionOf(project);
+      if (typeof botId !== 'string' || !BOT_ID.test(botId))
+        throw new Error(BOT_REFUSALS.gone);
+      let removed = false;
+      // Held: no ask about it starts and no draft of it is saved while its page goes.
+      const dir = await hold(project, async () => {
+        const pages = await pagesOf(project);
+        const { brain } = pages;
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        await removeBot(writer(c), brain.dir, botId);
+        removed = true;
+        // A colleague may have removed it already: then there is nothing to send.
+        if (!isGone(pages, botId)) d.afterBrainCommit(brain.id);
+        // The OK first: a look that is going cannot start the bot any more. A model test still out changes nothing.
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, botId), (choiceN += 1));
+          return withoutBot(s, botId);
+        });
+        const a = asks.get(project);
+        if (a?.botId === botId) {
+          a.abort.abort();
+          await a.end({ ok: false, reason: 'stopped', stopped: true });
+        }
+        await d.drafts
+          .update(project, botId, () => null)
+          .catch(() => undefined);
+        return brain.dir;
+      }).finally(async () => {
+        // Its page is gone: whatever failed after that, it does not go on here.
+        if (removed) await d.bots()?.dropBot(project, botId);
+        d.changed();
+      });
+      return {
+        expected: (await expectedBots(dir).catch((): string[] => [])).includes(
+          botId,
+        ),
+      };
     },
 
     'bot:proposal': async (project, id, answer) => {
@@ -1181,17 +1368,16 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return result;
     },
 
-    'bot:saveJob': async (project, botId, job) => {
-      const c = connectionOf(project);
-      const { brain, bots } = await pagesOf(project);
-      if (!brain) throw new Error(BOT_REFUSALS.brain);
-      const bot = bots.find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
+    'bot:saveJob': async (project, botId, job, from) => {
+      await botHere(project, botId, false);
       const text = typeof job === 'string' ? job.trim() : '';
       if (text === '') throw new Error(BOT_REFUSALS.emptyJob);
       if (text.length > JOB_MAX) throw new Error('The job is too long');
-      await saveBot(writer(c), brain.dir, { ...bot, job: text });
-      d.afterBrainCommit(brain.id);
+      await change(project, botId, (bot) => {
+        if (bot.job.trim() !== String(from).trim())
+          throw new Error(BOT_REFUSALS.newerJob);
+        return { ...bot, job: text };
+      });
       // Written by hand: whatever draft text was left (one that said what the page said) must not come back over it.
       await d.drafts
         .update(project, botId, (cur) =>
@@ -1201,18 +1387,63 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:test': async (project, model) => {
+    'bot:test': async (project, model, botId) => {
       connectionOf(project);
       if (typeof model !== 'string' || !isBotModel(model))
         return {
           ok: false,
           message: `${String(model)} is not a model a bot can run with`,
         };
+      const n = (choiceN += 1);
+      if (botId !== undefined) await botHere(project, botId, true);
+      if (settingsOf(project).limit.kind === 'eur' && !botModelPriced(model))
+        return { ok: false, message: NO_PRICE };
       const failure = await d.testModel(model, project);
       if (failure) return { ok: false, message: failure.message };
-      await d.store.clearOff(project);
-      await update(project, (s) => ({ ...s, model, testedModel: model }));
+      // It answers: whatever switched this model off here is over, for every bot that uses it.
+      await d.store.clearModel(project, model);
+      const key = choiceKey(project, botId);
+      await update(project, (s) => {
+        // Decided where the writes are in line, so two answers at once cannot pass each other.
+        if ((chosen.get(key) ?? 0) > n) return s;
+        chosen.set(key, n);
+        return {
+          ...s,
+          ...(botId === undefined || defaultModelOf(s) === null
+            ? { model, testedModel: model }
+            : {}),
+          ...(botId === undefined
+            ? {}
+            : { agents: { ...s.agents, [botId]: model } }),
+        };
+      });
       return { ok: true };
+    },
+
+    'bot:useDefault': async (project, botId) => {
+      connectionOf(project);
+      const n = (choiceN += 1);
+      await botHere(project, botId, true);
+      await update(project, (s) => {
+        const key = choiceKey(project, botId);
+        if ((chosen.get(key) ?? 0) > n) return s;
+        chosen.set(key, n);
+        const { [botId]: _own, ...agents } = s.agents;
+        return { ...s, agents };
+      });
+    },
+
+    'bot:limitOf': async (project, botId, perDay) => {
+      connectionOf(project);
+      const tokens = perDay === null ? null : tokensADay(perDay);
+      await botHere(project, botId, false);
+      await update(project, (s) => {
+        const { [botId]: _was, ...limits } = s.limits;
+        return {
+          ...s,
+          limits: tokens === null ? limits : { ...limits, [botId]: tokens },
+        };
+      });
     },
 
     'bot:save': async (project, next) => {
@@ -1222,6 +1453,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         when: true,
         mainsOnly: true,
       }).parse(next);
+      // Only when it turns to euros: a limit that is in euros already can be lowered whatever the bots run with.
+      if (
+        saved.limit.kind === 'eur' &&
+        settingsOf(project).limit.kind !== 'eur'
+      ) {
+        const { bots } = await pagesOf(project);
+        if (!allPriced(settingsOf(project), bots))
+          throw new Error(BOT_REFUSALS.euros);
+      }
       return update(project, (s) => ({
         ...s,
         limit: saved.limit,
@@ -1231,15 +1471,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:computerLimit': async (perDay) => {
-      if (
-        typeof perDay !== 'number' ||
-        !Number.isSafeInteger(perDay) ||
-        perDay <= 0
-      )
-        throw new Error('Use a whole number of tokens above zero');
+      const tokens = tokensADay(perDay);
       if (!d.saveComputerLimit)
         throw new Error('This computer’s limit cannot be saved here');
-      await d.saveComputerLimit(perDay);
+      await d.saveComputerLimit(tokens);
       d.changed();
       return computerLimitOf(d.settings.get().bots);
     },
@@ -1251,8 +1486,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
+      // The OK is for each bot as the page showed it: one that changed since (a brain sync between reading and
+      // allowing), or is gone, stops all of it before anything is written, so no other bot starts again unasked.
+      for (const id of Object.keys(seen)) {
+        const bot = bots.find((b) => b.id === id);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        if (seen[id] !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
+      }
       const cur = settingsOf(project);
-      if (!cur.model || cur.testedModel !== cur.model)
+      const shown = bots.filter(
+        (b) => !cur.off.includes(b.id) && Object.hasOwn(seen, b.id),
+      );
+      if (shown.some((b) => botModelOf(cur, b.id) === null))
         throw new Error(BOT_REFUSALS.model);
       await setRunner(
         writer(c),
@@ -1262,25 +1507,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       d.afterBrainCommit(brain.id);
       await d.store.clearOff(project);
-      // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
-      // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
-      const ticked = bots.filter(
-        (b) => !cur.off.includes(b.id) && seen[b.id] === botSeen(b),
-      );
-      const next = await update(project, (s) => ({
-        ...s,
-        enabled: true,
-        paused: false,
-        onFor: botsPlace(c),
-        accepted: {
-          ...s.accepted,
-          ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
-        },
-        acceptedSince: {
-          ...s.acceptedSince,
-          ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
-        },
-      }));
+      const place = botsPlace(c);
+      const next = await update(project, (s) => {
+        // An earlier OK stays, unless it was given for another project than the connection points at now.
+        const same = okIsFor(s, place);
+        return {
+          ...s,
+          enabled: true,
+          paused: false,
+          onFor: place,
+          accepted: {
+            ...(same ? s.accepted : {}),
+            ...Object.fromEntries(shown.map((b) => [b.id, botGrant(b)])),
+          },
+          acceptedSince: {
+            ...(same ? s.acceptedSince : {}),
+            ...Object.fromEntries(shown.map((b) => [b.id, b.since])),
+          },
+        };
+      });
       void d
         .bots()
         ?.lookNow(project)
@@ -1351,31 +1596,32 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:shadow': async (project, botId, shadow) => {
-      const c = connectionOf(project);
-      const { brain, bots } = await pagesOf(project);
-      if (!brain) throw new Error(BOT_REFUSALS.brain);
-      const bot = bots.find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
-      const { shadow: _was, ...live } = bot;
       // Nothing it may do changes (`botGrant` leaves shadow out), so nobody ticks again.
-      await saveBot(
-        writer(c),
-        brain.dir,
+      await change(project, botId, ({ shadow: _was, ...live }) =>
         shadow === true ? { ...live, shadow: true } : live,
       );
-      d.afterBrainCommit(brain.id);
-      d.changed();
+      if (shadow !== true) return;
+      // Its live run here would still post. A practice run posts nothing, and a try is the person's own.
+      const now = runningOf(project);
+      const going = d.bots()?.running();
+      if (now?.kind === 'run' && now.botId === botId && !going?.practice)
+        await d.bots()?.dropBot(project, botId);
     },
 
     'bot:botOff': async (project, botId, off) => {
       connectionOf(project);
-      return update(project, (s) => ({
+      const next = await update(project, (s) => ({
         ...s,
         off:
           off === true
             ? [...new Set([...s.off, botId])]
             : s.off.filter((id) => id !== botId),
       }));
+      // Its run stops too; a try is the person's own and goes on.
+      const now = runningOf(project);
+      if (off === true && now?.kind === 'run' && now.botId === botId)
+        await d.bots()?.dropBot(project, botId);
+      return next;
     },
 
     'bot:items': async (project, query, botId) => {
@@ -1426,15 +1672,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .map(pick);
     },
 
-    'bot:ask': async (project, botId, askText, quoteText) => {
+    'bot:ask': async (project, botId, askText, quoteText, briefed) => {
       const c = connectionOf(project);
-      const s = settingsOf(project);
-      const model = s.model;
-      if (!model || s.testedModel !== model)
-        throw new Error(BOT_REFUSALS.model);
+      const brief = briefed === true;
+      if (brief && botId !== NEW_BOT)
+        throw new Error('Only a new bot is filled in from a brief');
+      askModel(project, botId);
       const ask = typeof askText === 'string' ? askText.trim() : '';
-      if (ask === '') throw new Error('Type what should change first');
-      if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
+      if (ask === '')
+        throw new Error(
+          brief
+            ? 'Type what the bot should do first'
+            : 'Type what should change first',
+        );
+      if (ask.length > BOT_ASK_MAX)
+        throw new Error(
+          brief ? 'The brief is too long' : 'The ask is too long',
+        );
       const quote =
         (typeof quoteText === 'string'
           ? quoteText.trim().slice(0, BOT_QUOTE_MAX)
@@ -1449,8 +1703,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const b = scheduler();
         const draft = fitted(await d.drafts.get(project, botId), bot);
         const page = textOf(bot);
-        // The ask is about the bot as the person sees it: their draft when there is one.
-        const now = draft.text ?? page;
+        // The ask is about the bot as the person sees it: their draft when there is one. A brief is its job, also
+        // when the last keys were not kept yet, so Undo brings back what was typed.
+        const now = brief
+          ? { ...(draft.text ?? page), job: ask }
+          : (draft.text ?? page);
+        if (brief) {
+          // The agent keeps a typed name as it is, so it must pass the rules a name the agent gives passes.
+          const typed = now.name.replace(/\s+/g, ' ').trim();
+          if (typed.length > BOT_NAME_MAX)
+            throw new Error('The name is too long. Make it shorter first.');
+          if (typed !== '')
+            nameFree(bots, NEW_BOT, typed, 'Choose another name first.');
+        }
         const abort = new AbortController();
         const state: Asking = {
           botId,
@@ -1503,6 +1768,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             state.waits = false;
             state.startedAt = d.now();
             d.changed();
+            // As it is now: the ask may have waited for a run, and that run may have switched the model off.
+            const model = askModel(project, botId);
+            const held = b.holdOfBot(project, { id: botId });
+            if (held.hold === 'agent-off' || held.hold === 'model-gone')
+              throw new Error(held.reason ?? BOT_REFUSALS.model);
             await state.end(
               await askBot(
                 {
@@ -1514,7 +1784,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   id: bot.id === NEW_BOT ? 'new-bot' : bot.id,
                   blocks: now.blocks ?? blocksOf(bot),
                   custom: bot.kind === 'custom',
-                  make: bot.id === NEW_BOT && now.job === '',
+                  make: bot.id === NEW_BOT && (brief || now.job === ''),
+                  brief,
                   taken: bots.filter((o) => o.id !== bot.id).map((o) => o.name),
                   now,
                   ask,
@@ -1591,15 +1862,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         // Triage's and the Brain keeper's parts are Shellie's: only a bot made of blocks has a form.
         if (bot.kind !== 'custom') throw new Error(BOT_REFUSALS.fixed);
         const page = textOf(bot);
-        const face = blocksOf(bot).creature;
+        // The face is the form's too: a person changes it there, and saving writes it.
         const edited: BotText = {
           name: parsed.data.name.replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX),
           job: parsed.data.job.replaceAll('\r\n', '\n'),
-          blocks: {
-            ...(parsed.data.blocks ?? blocksOf(bot)),
-            // A bot in the crew keeps its face; one that is being made has the face its form shows.
-            ...(bot.id === NEW_BOT ? {} : { creature: face }),
-          },
+          blocks: parsed.data.blocks ?? blocksOf(bot),
         };
         await d.drafts.update(project, botId, (cur0) => {
           const cur = fitted(cur0, bot);
@@ -1638,40 +1905,38 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:draftSave': async (project, botId) => {
-      const c = connectionOf(project);
       if (asks.get(project)?.botId === botId)
         throw new Error(BOT_REFUSALS.asking);
       // Held until the rows are marked: an Undo that lands while the page is written would be lost on the team.
       await hold(project, async () => {
-        const { brain, bots } = await pagesOf(project);
-        if (!brain) throw new Error(BOT_REFUSALS.brain);
-        const bot = bots.find((b) => b.id === botId);
-        if (!bot) throw new Error(BOT_REFUSALS.gone);
-        const { text, base } = fitted(await d.drafts.get(project, botId), bot);
-        if (!text) throw new Error(BOT_REFUSALS.noDraft);
-        const name = text.name.replace(/\s+/g, ' ').trim();
-        const job = text.job.trim();
-        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
-        if (job.length > JOB_MAX) throw new Error('The job is too long');
-        nameFree(bots, bot.id, name);
-        let blocks = bot.blocks;
-        // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
-        const untouched =
-          base !== null &&
-          sameText({ ...text, ...base, blocks: text.blocks }, base);
-        if (bot.kind === 'custom' && text.blocks && !untouched) {
-          // Checked once more: this is the page every colleague's computer will run.
-          const checked = checkBlocks(bot.id, text.blocks);
-          if (!checked.ok) throw new Error(checked.why);
-          blocks = { ...checked.blocks, creature: blocksOf(bot).creature };
-        }
-        await saveBot(writer(c), brain.dir, {
-          ...bot,
-          name,
-          job,
-          ...(blocks ? { blocks } : {}),
+        const draft = await d.drafts.get(project, botId);
+        await change(project, botId, (bot, bots) => {
+          const { text, base } = fitted(draft, bot);
+          if (!text) throw new Error(BOT_REFUSALS.noDraft);
+          // Each part as a colleague made it, unless the draft changed it: what the page marked is what is written.
+          const saved = savedText(base, text, textOf(bot));
+          const name = saved.name.replace(/\s+/g, ' ').trim();
+          const job = saved.job.trim();
+          if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+          if (job.length > JOB_MAX) throw new Error('The job is too long');
+          nameFree(bots, bot.id, name);
+          let blocks = bot.blocks;
+          if (bot.kind === 'custom' && saved.blocks) {
+            const page = blocksOf(bot);
+            const grant = (b: BotBlocks) =>
+              botGrant({ kind: 'custom', blocks: b });
+            if (grant(saved.blocks) === grant(page))
+              blocks = { ...page, creature: saved.blocks.creature };
+            else {
+              // Checked once more: this is the page every colleague's computer will run.
+              const checked = checkBlocks(bot.id, saved.blocks);
+              if (!checked.ok) throw new Error(checked.why);
+              blocks = { ...checked.blocks, creature: saved.blocks.creature };
+            }
+          }
+          // Live or practising, and since when it looks, are not the draft's to change.
+          return { ...bot, name, job, ...(blocks ? { blocks } : {}) };
         });
-        d.afterBrainCommit(brain.id);
         // What the team has cannot be taken back from here.
         await d.drafts.update(project, botId, (cur) => ({
           text: null,
@@ -1706,6 +1971,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         // Checked once more, under the id it gets: this is the page every colleague's computer will run.
         const checked = checkBlocks(bot.id, blocks);
         if (!checked.ok) throw new Error(checked.why);
+        // Nothing of an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
+        await update(project, (s) => withoutBot(s, bot.id));
         await saveBot(writer(c), brain.dir, {
           ...bot,
           name,
@@ -1716,25 +1983,35 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         });
         d.afterBrainCommit(brain.id);
         await d.drafts.update(project, NEW_BOT, () => null);
-        d.changed();
+        // The model picked while making it is the bot's.
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, NEW_BOT), (choiceN += 1));
+          return moveAgent(s, NEW_BOT, bot.id);
+        });
         return bot.id;
       });
     },
 
-    'bot:draftDrop': (project, botId) =>
-      changeDraft(project, botId, (cur) => {
+    'bot:draftDrop': async (project, botId) => {
+      await changeDraft(project, botId, (cur) => {
         // The asks of the draft go with it; what led to the team's page stays as its history.
         const asked = cur.asks.filter((a) => a.saved);
         return asked.length > 0
           ? { text: null, base: null, asks: asked }
           : null;
-      }),
+      });
+      // The bot that was being made is no more: the next one starts without its model.
+      if (botId === NEW_BOT)
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, NEW_BOT), (choiceN += 1));
+          return withoutBot(s, NEW_BOT);
+        });
+    },
 
     'bot:try': async (project, botId, itemId, withDraft, repoOf) => {
-      const c = connectionOf(project);
+      connectionOf(project);
       const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
-      const s = settingsOf(project);
-      if (!s.model || s.testedModel !== s.model)
+      if (botModelOf(settingsOf(project), botId) === null)
         throw new Error(BOT_REFUSALS.model);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
@@ -1796,6 +2073,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:stop': async (project) => {
       const b = d.bots();
       if (b?.running()?.project === project) await b.stopRun();
+    },
+
+    'bot:runs': async (project, botId, o) => {
+      connectionOf(project);
+      const skip = Number.isSafeInteger(o?.skip) && o.skip > 0 ? o.skip : 0;
+      const runs = d.store.runs(project).filter(
+        (r) =>
+          r.botId === botId &&
+          // As the figures count failures: a person's failed try is not one of the bot's.
+          (o?.failed !== true || (r.outcome === 'failed' && !isTry(r))),
+      );
+      return {
+        rows: rowsOf(project, runs.slice(skip, skip + RUNS_SHOWN)),
+        more: runs.length > skip + RUNS_SHOWN,
+      };
     },
 
     'bot:run': async (project, runId) => {
@@ -1942,10 +2234,13 @@ const BOT_CHANNELS = [
   'bot:team',
   'bot:teamWeek',
   'bot:add',
+  'bot:remove',
   'bot:proposal',
   'bot:question',
   'bot:saveJob',
   'bot:test',
+  'bot:useDefault',
+  'bot:limitOf',
   'bot:save',
   'bot:computerLimit',
   'bot:switchOn',
@@ -1966,6 +2261,7 @@ const BOT_CHANNELS = [
   'bot:addMade',
   'bot:draftDrop',
   'bot:stop',
+  'bot:runs',
   'bot:run',
   'bot:log',
   'bot:teamRun',

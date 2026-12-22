@@ -31,6 +31,8 @@ const row = (
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const src = (path: string, type: SourceType): BrainSourceRow => ({
   path,

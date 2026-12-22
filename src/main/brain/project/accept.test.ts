@@ -76,6 +76,7 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
   dependsOnRepository: [],
   usesRepositoryAsReference: [],
   showsHowToUseRepository: [],
+  settings: null,
   ...over,
 });
 /** The page of an address in a brain with no other repository pages. */
@@ -1031,6 +1032,127 @@ describe('saveProjectPages', () => {
       ).rejects.toThrow('has a change that is not committed');
       expect(await read(API)).toContain('half typed');
     });
+  });
+});
+
+describe('saveProjectPages with the settings', () => {
+  const settingsOf = async () => {
+    const r = readRepositoryPage(await read(API));
+    if (!r.ok) throw new Error('page not read');
+    return r.facts.settings;
+  };
+  const start = {
+    setupCommands: ['npm ci', 'make'],
+    runCommands: { dev: 'npm run dev' },
+    copyFiles: ['.env'],
+  };
+  beforeEach(async () => {
+    await save({
+      repositories: [{ name: 'api', facts: facts({ settings: start }) }],
+    });
+  });
+  const saveSettings = (
+    base: RepositoryFacts['settings'],
+    next: RepositoryFacts['settings'],
+  ) =>
+    save({
+      repositories: [
+        {
+          name: 'api',
+          base: facts({ settings: base }),
+          facts: facts({ settings: next }),
+        },
+      ],
+    });
+
+  it('two saves from one view merge per field', async () => {
+    // Dana changes the setup; Ilse, from the same view, the copy list.
+    await saveSettings(start, { ...start, setupCommands: ['pnpm i'] });
+    await saveSettings(start, { ...start, copyFiles: ['.env', '.env.local'] });
+    expect(await settingsOf()).toEqual({
+      ...start,
+      setupCommands: ['pnpm i'],
+      copyFiles: ['.env', '.env.local'],
+    });
+  });
+
+  it('run commands merge per run name', async () => {
+    await saveSettings(start, {
+      ...start,
+      runCommands: { dev: 'npm run dev', test: 'npm test' },
+    });
+    await saveSettings(start, {
+      ...start,
+      runCommands: { dev: 'npm run dev', lint: 'npm run lint' },
+    });
+    expect((await settingsOf())?.runCommands).toEqual({
+      dev: 'npm run dev',
+      test: 'npm test',
+      lint: 'npm run lint',
+    });
+    // One removes a run, the other changes another: both stand.
+    const now = (await settingsOf())!;
+    await saveSettings(now, {
+      ...now,
+      runCommands: { dev: 'npm run dev', test: 'npm test' },
+    });
+    await saveSettings(now, {
+      ...now,
+      runCommands: { ...now.runCommands, dev: 'vite' },
+    });
+    expect((await settingsOf())?.runCommands).toEqual({
+      dev: 'vite',
+      test: 'npm test',
+    });
+  });
+
+  it('a real clash refuses with the sentence of any field', async () => {
+    await saveSettings(start, { ...start, setupCommands: ['pnpm i'] });
+    await expect(
+      saveSettings(start, { ...start, setupCommands: ['yarn'] }),
+    ).rejects.toThrow(
+      "api's setup commands changed while you were editing. Choose Load again to see it with your changes.",
+    );
+    await saveSettings(start, {
+      ...start,
+      runCommands: { dev: 'vite' },
+    });
+    await expect(
+      saveSettings(start, { ...start, runCommands: { dev: 'next dev' } }),
+    ).rejects.toThrow("api's run commands changed while you were editing.");
+    expect(await settingsOf()).toEqual({
+      ...start,
+      setupCommands: ['pnpm i'],
+      runCommands: { dev: 'vite' },
+    });
+  });
+
+  it('the order of commands counts: a reordered setup is a change', async () => {
+    await saveSettings(start, { ...start, setupCommands: ['make', 'npm ci'] });
+    expect((await settingsOf())?.setupCommands).toEqual(['make', 'npm ci']);
+    await expect(
+      saveSettings(start, { ...start, setupCommands: ['npm ci'] }),
+    ).rejects.toThrow("api's setup commands changed while you were editing.");
+  });
+
+  it('a save that does not touch the settings keeps a colleague’s', async () => {
+    await saveSettings(start, { ...start, agentPackages: false });
+    // An older view of the card: changes the role, sends the settings it saw.
+    await save({
+      repositories: [
+        {
+          name: 'api',
+          base: facts({ settings: start }),
+          facts: facts({ settings: start, role: 'reference' }),
+        },
+      ],
+    });
+    expect(await settingsOf()).toEqual({ ...start, agentPackages: false });
+  });
+
+  it('clearing every field removes the settings', async () => {
+    await saveSettings(start, null);
+    expect(await settingsOf()).toBeNull();
   });
 });
 

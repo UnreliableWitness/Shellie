@@ -34,6 +34,8 @@ function setup(
     gate?: Promise<void>;
     home?: string;
     platform?: NodeJS.Platform;
+    /** The home repository's commands wait for a person's yes (the commands gate). */
+    refusal?: string;
   } = {},
 ) {
   const task: RunTask = {
@@ -64,7 +66,10 @@ function setup(
     task: (id) => (id === task.id ? task : null),
     config: async (repoPath) =>
       repoPath === '/r/app'
-        ? config(o.run ?? { dev: 'npm run dev' })
+        ? {
+            ...config(o.run ?? { dev: 'npm run dev' }),
+            ...(o.refusal ? { refusal: o.refusal } : {}),
+          }
         : { ...config({ serve: 'dotnet run' }), setup: ['dotnet restore'] },
     openTab: async (taskId, spec, attach) => {
       if (o.failOpen) throw new Error(o.failOpen);
@@ -191,23 +196,23 @@ describe('RunHub.names', () => {
     const { hub } = setup({
       run: { dev: 'npm run dev', lint: 'npm run lint', test: 'npm test' },
     });
-    expect(await hub.names('task-1')).toEqual(['dev', 'lint', 'setup']);
+    expect((await hub.names('task-1')).names).toEqual(['dev', 'lint', 'setup']);
   });
   it('leaves out setup without commands', async () => {
     const { hub } = setup({ setupCommands: [] });
-    expect(await hub.names('task-1')).toEqual(['dev']);
+    expect((await hub.names('task-1')).names).toEqual(['dev']);
   });
   it("uses the workspace's own repo for a folder inside another worktree", async () => {
     const { hub } = setup();
-    expect(await hub.names('task-1', path.join(OTHER, 'src'))).toEqual([
+    expect((await hub.names('task-1', path.join(OTHER, 'src'))).names).toEqual([
       'serve',
       'setup',
     ]);
   });
   it('leaves out setup in a workspace whose repo has no setup commands', async () => {
     const { hub } = setup({ setupCommands: [] });
-    expect(await hub.names('task-1')).toEqual(['dev']);
-    expect(await hub.names('task-1', path.join(OTHER, 'src'))).toEqual([
+    expect((await hub.names('task-1')).names).toEqual(['dev']);
+    expect((await hub.names('task-1', path.join(OTHER, 'src'))).names).toEqual([
       'serve',
       'setup',
     ]);
@@ -355,6 +360,64 @@ describe('RunHub setup in another workspace', () => {
       workspaceId: 'home',
       setupCommands: ['npm ci'],
     });
+  });
+});
+
+describe('RunHub: a repository whose commands wait for a yes', () => {
+  const SENTENCE =
+    "app's commands changed in the project. A person must accept them in Shellie first.";
+  it('refuses every name with the sentence and exit 1, and starts nothing', async () => {
+    const { hub, tabs, run } = setup({ refusal: SENTENCE });
+    expect(await hub.names('task-1')).toEqual({
+      names: [],
+      refusal: SENTENCE,
+      fromPage: false,
+    });
+    for (const name of ['dev', 'setup', 'deploy']) {
+      const r = run(name);
+      expect(await r.done).toBe(1);
+      expect(r.text()).toBe(`${SENTENCE}\n`);
+    }
+    expect(tabs).toEqual([]);
+  });
+  it("another workspace's repository is not held back by it", async () => {
+    const { hub } = setup({ refusal: SENTENCE });
+    expect((await hub.names('task-1', path.join(OTHER, 'src'))).names).toEqual([
+      'serve',
+      'setup',
+    ]);
+  });
+});
+
+describe('RunHub: a repository whose settings come from the project', () => {
+  const pageHub = (run: Record<string, string>) => {
+    const { hub, task } = setup({ setupCommands: ['old', 'make'] });
+    hub.attach({
+      task: () => task,
+      config: async () => ({ ...config(run), setup: ['make'], fromPage: true }),
+      openTab: async () => {},
+      kill: () => {},
+      filter: (_o, text) => ({ text, carry: '' }),
+      pending: () => {},
+    });
+    return { hub, task };
+  };
+  it("setup of the home runs only the task's commands that may run here", async () => {
+    const { hub } = pageHub({});
+    expect(await hub.resolve('task-1', 'setup', [])).toMatchObject({
+      setupCommands: ['make'],
+    });
+  });
+  it('without commands does not point at .shellie.yml', async () => {
+    const { hub, task } = pageHub({});
+    task.setupCommands = ['old'];
+    const r = await hub.resolve('task-1', 'dev', []);
+    expect(r).toMatchObject({
+      error: expect.stringContaining(
+        "the repository's settings in the project",
+      ),
+    });
+    expect(JSON.stringify(r)).not.toContain('.shellie.yml');
   });
 });
 
@@ -632,7 +695,7 @@ describe('RunHub before main attached it', () => {
     let text = '';
     expect(await hub.start('t', 'dev', [], (c) => (text += c))).toBe(1);
     expect(text).toBe('Shellie is still starting; try again\n');
-    expect(await hub.names('t')).toEqual([]);
+    expect((await hub.names('t')).names).toEqual([]);
   });
 });
 

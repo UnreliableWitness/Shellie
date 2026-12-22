@@ -121,6 +121,7 @@ const viewRepo = (
         dependsOnRepository: [],
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
+        settings: null,
       },
   identity: r.problems.length ? null : remoteIdentity(r.address),
   summary: '',
@@ -332,7 +333,7 @@ describe('joining a brain with a project page', () => {
     ]);
     await userEvent.click(screen.getByRole('button', { name: 'Look at them' }));
     expect(useStore.getState().connectionId).toBe('made-1');
-    expect(useStore.getState().screen).toEqual({ kind: 'bot-setup' });
+    expect(useStore.getState().screen).toEqual({ kind: 'bots' });
   });
 
   it('after Set up it says what this computer lacks for the project, with See what is missing', async () => {

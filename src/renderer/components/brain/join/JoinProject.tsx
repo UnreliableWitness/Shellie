@@ -504,7 +504,7 @@ export function ProjectAfterJoin({
             className="btn btn-sm"
             onClick={() => {
               setConnectionId(connectionId);
-              go({ kind: 'bot-setup' });
+              go({ kind: 'bots' });
             }}
           >
             Look at them

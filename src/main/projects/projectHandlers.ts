@@ -7,10 +7,24 @@ import { remoteIdentity } from '../../shared/remoteIdentity';
 import type { KeepCheck } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
 import { readShelliePages } from '../brain/project/pages';
-import { readRemote, type RemoteUrl } from './remotes';
+import {
+  moveSettings,
+  repositorySettings,
+  saveSettings,
+  type SettingsDeps,
+} from '../brain/project/settingsMove';
+import {
+  acceptReviewed,
+  commandsReviewOf,
+  type CommandsReviewDeps,
+} from './commandsReview';
+import { limiter } from '../async';
+import { readRemote, REMOTE_READS_AT_ONCE, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import type { ProjectReports } from './projectReport';
+import { entrySegments } from '../copyEntry';
+import { keepChosen, keptEntries, localFilesOf } from './localFiles';
 import { isInsideWorkspaces } from './projectFolder';
 import { openTasksRefusal } from './repoRemoval';
 import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
@@ -48,6 +62,25 @@ export type ProjectHandlerDeps = {
    * one, the connection's project brain (`projectBrainOf`).
    */
   reportBrainOf: (connectionId: string, brainId?: string) => string | null;
+  /** The settings move and save on repository pages; absent: both refuse. */
+  settings?: SettingsDeps;
+  /** The Review of a repository's commands and its Accept; absent: nothing waits, and an accept refuses. */
+  commands?: CommandsReviewDeps;
+  /** Choosing the local files a clone Shellie keeps needs; absent: refused. */
+  localFiles?: {
+    repo: (id: string) => Repo | undefined;
+    /** The repository's `copy` list, wherever its settings come from. */
+    copy: (repo: Repo) => Promise<string[]>;
+    /** The person's choice in the system's picker, null when cancelled; `from`: where it opens, when known. */
+    pick: (o: {
+      kind: 'file' | 'folder';
+      entry: string;
+      name: string;
+      from?: string;
+    }) => Promise<string | null>;
+    /** A file was kept: the reports read them again. */
+    changed: () => void;
+  };
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -80,7 +113,13 @@ export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
   return out;
 }
 
+const NO_SETTINGS = 'Repository settings cannot be saved now.';
+const NO_FILES = 'Local files cannot be chosen now.';
+const NO_ACCEPT = 'Commands cannot be accepted now.';
+
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
+  /** The cards ask one by one: as many at a time as remotes are read. */
+  const forCard = limiter(REMOTE_READS_AT_ONCE);
   /** What the keep questions showed, so a confirm is compared with the folder as it is then. */
   const shown = new ShownWork();
   /** What the person's folder holds that Shellie's copy will not have; null when it cannot be read. */
@@ -184,6 +223,70 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
+    'project:settings': async (connectionId, repoId, brainId) => {
+      const s = d.settings;
+      return s
+        ? forCard(() => repositorySettings(s, connectionId, repoId, brainId))
+        : null;
+    },
+    'project:commands': async (repoId) => {
+      const c = d.commands;
+      return c ? forCard(() => commandsReviewOf(c, repoId)) : null;
+    },
+    'project:acceptCommands': async (repoId, seen) =>
+      d.commands
+        ? acceptReviewed(d.commands, repoId, seen)
+        : { ok: false, reason: NO_ACCEPT },
+    'project:keptFiles': async (repoId) => {
+      const l = d.localFiles;
+      const repo = l?.repo(IdSchema.parse(repoId));
+      if (!l || !repo || !localFilesOf(repo)) return [];
+      return forCard(async () => keptEntries(repo, await l.copy(repo)));
+    },
+    'project:chooseLocalFile': async (repoId, entry, kind, replace) => {
+      const l = d.localFiles;
+      const no = (reason: string) => ({ ok: false as const, reason });
+      if (!l) return no(NO_FILES);
+      const id = IdSchema.parse(repoId);
+      const asked = z.string().min(1).max(4000).parse(entry);
+      const folder = z.enum(['file', 'folder']).parse(kind);
+      const localOf = () => {
+        const repo = l.repo(id);
+        return repo && !repo.removing ? localFilesOf(repo) : null;
+      };
+      const repo = l.repo(id);
+      const local = localOf();
+      if (!repo || !local)
+        return no('Shellie does not keep this repository here.');
+      if (!(await l.copy(repo)).includes(asked))
+        return no(`${repo.name} no longer copies ${asked}.`);
+      // Before the picker: it is never written, whatever is chosen.
+      if (!entrySegments(asked))
+        return no(`${asked} is outside the repository.`);
+      const chosen = await l.pick({
+        kind: folder,
+        entry: asked,
+        name: repo.name,
+        ...(repo.keptFrom && { from: repo.keptFrom }),
+      });
+      if (chosen === null) return null;
+      // Removed or pointed at another folder while the picker was open.
+      if (localOf() !== local)
+        return no('Shellie does not keep this repository here.');
+      const kept = await keepChosen(local, asked, chosen, {
+        replace: replace === true,
+      });
+      if (kept.ok) l.changed();
+      return kept;
+    },
+    'project:moveSettings': async (connectionId, repoId, seen) =>
+      d.settings
+        ? moveSettings(d.settings, connectionId, repoId, seen)
+        : { ok: false, reason: NO_SETTINGS },
+    'project:saveSettings': async (connectionId, repoId, base, next) =>
+      d.settings
+        ? saveSettings(d.settings, connectionId, repoId, base, next)
+        : { ok: false, reason: NO_SETTINGS },
     'project:report': async (connectionId, o) => {
       const id = IdSchema.parse(connectionId);
       const ask = ReportAskSchema.parse(o ?? {});
@@ -217,6 +320,13 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:fetchStates': no,
     'project:keepCheck': no,
     'project:keep': no,
+    'project:settings': async () => null,
+    'project:commands': async () => null,
+    'project:acceptCommands': async () => ({ ok: false, reason: NO_ACCEPT }),
+    'project:keptFiles': async () => [],
+    'project:chooseLocalFile': async () => ({ ok: false, reason: NO_FILES }),
+    'project:moveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
+    'project:saveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     // No fetch queue, no report: as for a connection without a brain.
     'project:report': async () => null,
   };

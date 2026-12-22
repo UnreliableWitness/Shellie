@@ -407,13 +407,13 @@ describe('one triage', () => {
     expect(fake!.calls()).toHaveLength(1);
   });
 
-  it('OpenCode answered on another model: setup failure, claim released, nothing posted', async () => {
+  it('OpenCode answered on another model: the agent’s failure, claim released, nothing posted', async () => {
     play({ report });
     models = [MODEL, 'other/model'];
     const r = await triageItem(deps(), job());
     expect(r).toMatchObject({
       outcome: 'failed',
-      kind: 'setup',
+      kind: 'agent',
       reason: 'Another model answered than the one you chose',
     });
     expect(ado.tags(7)).toEqual([]);
@@ -421,10 +421,10 @@ describe('one triage', () => {
     expect(store.itemFailures('c1', 7)).toBeNull();
   });
 
-  it('OpenCode ends badly: a setup failure, not the item', async () => {
+  it('OpenCode ends badly: the agent’s failure, not the item’s', async () => {
     play({ exitCode: 1 });
     const r = await triageItem(deps(), job());
-    expect(r).toMatchObject({ outcome: 'failed', kind: 'setup' });
+    expect(r).toMatchObject({ outcome: 'failed', kind: 'agent' });
     expect(ado.tags(7)).toEqual([]);
     expect(store.itemFailures('c1', 7)).toBeNull();
   });

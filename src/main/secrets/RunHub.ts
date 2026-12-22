@@ -8,6 +8,7 @@ import {
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
 import { sameToken } from '../tokens';
+import { setupOf } from '../services/commandsFor';
 import { UseFailed, UseRefused } from '../workspaces/useRepository';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
@@ -25,6 +26,8 @@ export type RunTask = {
   environment: Environment;
   /** The task's setup commands (`setup` in the home; another workspace runs its repo's own `setup:`). */
   setupCommands: string[];
+  /** Its setup commands from the project waited for a yes when it was set up: `setup` is what is accepted now. */
+  setupWaited?: boolean;
   /** The task's active workspaces, home first. `repoPath` is the repo's main checkout. */
   workspaces: { id: string; repoPath: string; worktreePath: string }[];
   /** The task's agent tabs (Claude Code, Copilot, OpenCode). */
@@ -51,11 +54,32 @@ type Filter = (
   final: boolean,
 ) => { text: string; carry: string };
 
+/** What an agent can run by name; `refusal` when the repository's commands wait for a person's yes (no names then). */
+export type RunNames = {
+  names: string[];
+  refusal: string | null;
+  /** The settings come from the repository's page in the project, not from `.shellie.yml`. */
+  fromPage: boolean;
+};
+
+/** The names as one line, or where a person adds them. */
+export const runNamesLine = (r: Pick<RunNames, 'names' | 'fromPage'>): string =>
+  r.names.length > 0
+    ? `Commands for shellie run: ${r.names.join(', ')}`
+    : r.fromPage
+      ? "This task has no commands for shellie run; a person can add them to the repository's settings in the project"
+      : 'This task has no commands for shellie run; add them under run: in .shellie.yml';
+
 /** Main's side (handlers): the task, its config, the tabs, leak watch and the renderer. */
 export type RunBackend = {
   task(taskId: string): RunTask | null;
-  /** The repo's .shellie.yml (from its main checkout). */
-  config(repoPath: string): Promise<ShellieConfig>;
+  /**
+   * The repo's settings (from its main checkout) as they may run here. `refusal`: the repository's commands wait for a
+   * person's yes, and an agent asking by name gets this sentence and nothing runs.
+   */
+  config(
+    repoPath: string,
+  ): Promise<ShellieConfig & { refusal?: string | null; fromPage?: boolean }>;
   /**
    * Opens (or reuses) the visible run tab `agent · <name>` and spawns the command with the task environment's
    * secrets. Calls `attach` with the tab's id right before the spawn, so no output is missed; `attach` returns
@@ -181,10 +205,11 @@ export class RunHub {
   }
 
   /** The names an agent can run in the task (in the workspace `folder` is in, else the home). */
-  async names(taskId: string, folder?: string): Promise<string[]> {
+  async names(taskId: string, folder?: string): Promise<RunNames> {
     const task = this.backend?.task(taskId);
-    if (!task) return [];
-    return (await this.catalog(task, folder)).names;
+    if (!task) return { names: [], refusal: null, fromPage: false };
+    const { names, refusal, fromPage } = await this.catalog(task, folder);
+    return { names, refusal, fromPage };
   }
 
   /**
@@ -206,11 +231,10 @@ export class RunHub {
           "Tests do not run through shellie run: run the repo's test command (dotnet test, npm test) directly in your shell, without this project's secrets.",
         code: 2,
       };
-    const { names, ws, run, setupCommands } = await this.catalog(task, folder);
-    const list =
-      names.length > 0
-        ? `Commands for shellie run: ${names.join(', ')}`
-        : 'This task has no commands for shellie run; add them under run: in .shellie.yml';
+    const { names, ws, run, setupCommands, refusal, fromPage } =
+      await this.catalog(task, folder);
+    if (refusal) return { error: refusal, code: 1 };
+    const list = runNamesLine({ names, fromPage });
     if (!names.includes(name))
       return { error: `Unknown command "${name}". ${list}` };
     if (args.length > MAX_ARGS) return { error: 'Too many arguments' };
@@ -505,12 +529,26 @@ export class RunHub {
             .find((w) => inside(w.worktreePath, folder))
         : undefined) ?? home;
     const config = await this.backend!.config(ws.repoPath);
+    const refusal = config.refusal ?? null;
+    const fromPage = config.fromPage ?? false;
+    if (refusal)
+      return {
+        names: [] as string[],
+        ws,
+        run: {},
+        setupCommands: [],
+        refusal,
+        fromPage,
+      };
     const { [TESTS_NAME]: _tests, ...run } = config.run;
     // The home runs the task's own setup commands; another workspace its repo's `setup:`.
-    const setupCommands = ws === home ? task.setupCommands : config.setup;
+    const setupCommands =
+      ws === home
+        ? setupOf(config, task.setupCommands, !!task.setupWaited)
+        : config.setup;
     const names = Object.keys(run);
     if (setupCommands.length > 0 && !names.includes('setup'))
       names.push('setup');
-    return { names, ws, run, setupCommands };
+    return { names, ws, run, setupCommands, refusal, fromPage };
   }
 }

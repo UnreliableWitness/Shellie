@@ -12,18 +12,24 @@ export function RepoHeader({
   settings: RepoSettings;
 }) {
   const notify = useStore((s) => s.notify);
-  const { config, fileError } = settings;
+  const { config, fileError, pageUnread, fromProject } = settings;
   // A broken file is still a file: it can be opened, not created.
-  const hasFile = config
-    ? config.found || fileError !== null
-    : repo.configFound;
+  // With the settings in the project, the file is only what is still in the repository.
+  const hasFile =
+    config && !fromProject && !pageUnread
+      ? config.found || fileError !== null
+      : repo.configFound;
   const run = (fn: () => Promise<unknown>) => void tryInvoke(fn, notify);
   return (
     <div className="settings-repo-header">
       <div className="settings-repo-head">
         <span style={{ fontWeight: 600 }}>{repo.name}</span>{' '}
         <span className="mono small muted">{repo.path}</span>{' '}
-        {hasFile ? (
+        {fromProject ? (
+          <span className="tag tag-green">Settings from the project</span>
+        ) : pageUnread ? (
+          <span className="tag tag-warn">Settings could not be read</span>
+        ) : hasFile ? (
           <span className="tag tag-green">.shellie.yml found</span>
         ) : (
           <span className="tag tag-warn">No .shellie.yml, using defaults</span>
@@ -40,7 +46,7 @@ export function RepoHeader({
           >
             Open .shellie.yml
           </button>
-        ) : (
+        ) : fromProject || pageUnread ? null : (
           <button
             type="button"
             className="link"
@@ -64,9 +70,9 @@ export function RepoHeader({
       </div>
       {fileError !== null && (
         <div role="alert" className="settings-file-error">
-          .shellie.yml could not be read: {fileError}. Settings below show the
-          defaults with your changes; starting a task fails until the file is
-          fixed.
+          {pageUnread
+            ? `${fileError} Settings below show the defaults with your changes; no task starts until they can be read.`
+            : `.shellie.yml could not be read: ${fileError}. Settings below show the defaults with your changes; starting a task fails until the file is fixed.`}
         </div>
       )}
     </div>

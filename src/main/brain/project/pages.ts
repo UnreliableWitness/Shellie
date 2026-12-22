@@ -7,6 +7,7 @@ import {
   isPageNameOf,
   isShelliePagePath,
   PROJECT_PAGE,
+  readProjectPage,
   repositoryPageName,
 } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
@@ -17,22 +18,54 @@ import { absPath } from '../paths';
 export type ShelliePages = {
   project: string | null;
   repositories: Map<string, string>;
+  /** The pages that are there and could not be opened, by path. */
+  unread?: string[];
+  /** The folder of pages could not be read, or the brain's folder is gone: nothing is known of its pages. */
+  folderUnread?: boolean;
 };
 
 /** Shellie's pages in the brain folder (`wiki/shellie-project.md`, `wiki/shellie-repo-*.md`), read as they are now. */
 export async function readShelliePages(dir: string): Promise<ShelliePages> {
-  const names = await fs.readdir(absPath(dir, 'wiki')).catch(() => []);
+  let folderUnread = false as boolean;
+  const names = await fs
+    .readdir(absPath(dir, 'wiki'))
+    .catch(async (e: NodeJS.ErrnoException) => {
+      // A brain without a wiki folder yet has no pages; a brain that is not there says nothing about its pages.
+      folderUnread =
+        e.code !== 'ENOENT' ||
+        !(await fs.stat(dir).then(
+          () => true,
+          () => false,
+        ));
+      return [] as string[];
+    });
   const repositories = new Map<string, string>();
+  const unread: string[] = [];
   let project: string | null = null;
   for (const name of names.sort()) {
     const rel = `wiki/${name}`;
     if (!isShelliePagePath(rel)) continue;
     const text = await fs.readFile(absPath(dir, rel), 'utf8').catch(() => null);
-    if (text === null) continue;
+    if (text === null) {
+      unread.push(rel);
+      continue;
+    }
     if (rel === PROJECT_PAGE) project = text;
     else repositories.set(rel, text);
   }
-  return { project, repositories };
+  return {
+    project,
+    repositories,
+    ...(unread.length > 0 && { unread }),
+    ...(folderUnread && { folderUnread }),
+  };
+}
+
+/** The ids of the bots the project page lists; none when there is no page or it cannot be read. */
+export async function expectedBots(dir: string): Promise<string[]> {
+  const { project } = await readShelliePages(dir);
+  const read = project === null ? null : readProjectPage(project);
+  return read?.ok ? read.facts.bots : [];
 }
 
 /** A page's front matter field as text, or '' when it has none. */

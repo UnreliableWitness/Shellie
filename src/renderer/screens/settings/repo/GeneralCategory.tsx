@@ -7,6 +7,7 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import { useStore } from '../../../store';
+import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
 
 const EXAMPLE = {
@@ -96,15 +97,17 @@ export function GeneralCategory({
         keywords={['base', 'main', 'develop']}
         {...yamlRow(settings, 'base')}
       >
-        {config ? (
-          <CommitInput
-            label="Base branch"
-            value={config.base}
-            onCommit={(v) => void settings.set('base', v)}
-          />
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="base">
+          {config ? (
+            <CommitInput
+              label="Base branch"
+              value={config.base}
+              onCommit={(v) => void settings.set('base', v)}
+            />
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
       <SettingRow
         id="repo-general-branch"
@@ -115,24 +118,26 @@ export function GeneralCategory({
         keywords={['branch', 'naming', 'template']}
         {...yamlRow(settings, 'branch')}
       >
-        {config ? (
-          <>
-            <CommitInput
-              label="Branch name pattern"
-              value={config.branch}
-              onDraft={setPattern}
-              onCommit={(v) => void settings.set('branch', v)}
-            />
-            <div className="small muted">
-              For User Story 1234 &ldquo;Add login page&rdquo;:{' '}
-              <span className="mono">
-                {renderBranch(shownPattern, EXAMPLE)}
-              </span>
-            </div>
-          </>
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="branch">
+          {config ? (
+            <>
+              <CommitInput
+                label="Branch name pattern"
+                value={config.branch}
+                onDraft={setPattern}
+                onCommit={(v) => void settings.set('branch', v)}
+              />
+              <div className="small muted">
+                For User Story 1234 &ldquo;Add login page&rdquo;:{' '}
+                <span className="mono">
+                  {renderBranch(shownPattern, EXAMPLE)}
+                </span>
+              </div>
+            </>
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
       <SettingRow
         id="repo-general-connection"

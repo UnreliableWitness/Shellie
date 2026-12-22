@@ -21,6 +21,8 @@ const row = (path: string, linkedFrom: string[] = []): BrainPageRow => ({
   sources: [],
   linkedFrom,
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 
 describe('pageGraph', () => {

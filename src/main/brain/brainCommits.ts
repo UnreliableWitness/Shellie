@@ -30,6 +30,9 @@ export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';
 /** A person changed a bot's page (`bots/<id>.md`); the id follows. */
 export const BOT_COMMIT_PREFIX = 'Brain: bot ';
+/** A person removed a bot's page: `Brain: bot <id> removed`. An id has no spaces, so no other bot commit reads so. */
+export const botRemovedMessage = (id: string): string =>
+  `${BOT_COMMIT_PREFIX}${id} removed`;
 /** A computer started or stopped taking bot work (`brain/bots.json`). Housekeeping: not shown in History. */
 export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */

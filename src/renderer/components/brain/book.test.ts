@@ -28,6 +28,8 @@ const row = (path: string, pictures: string[]): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures,
+  repositories: [],
+  repository: null,
 });
 const el = (top: number, height = 0) =>
   ({

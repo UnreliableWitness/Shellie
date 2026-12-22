@@ -37,13 +37,18 @@ import {
   isJoinLink,
 } from './shared/brainShare';
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
-import type { Task } from './shared/types';
+import type { Repo, Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
 import { brainAgentPlugin } from './main/brain/taskAgent';
 import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
-import { agentReady, brainTaskId, type Brain } from './shared/brain';
+import {
+  agentReady,
+  brainTaskId,
+  projectReady,
+  type Brain,
+} from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
@@ -59,7 +64,14 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { neededLocalFiles } from './main/projects/localFiles';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
+import {
+  KnownRemotes,
+  PagesShare,
+  pageSettingsOf,
+  type ReadPages,
+} from './main/projects/pageSettings';
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
 import { pageIdentityOf } from './main/projects/repoint';
@@ -143,6 +155,10 @@ import {
   OPENCODE_PLUGIN_SOURCE,
   opencodeConfigContent,
 } from './main/attention/opencodePlugin';
+import {
+  opencodeAgents,
+  projectConfigDisabled,
+} from './main/attention/opencodeAgents';
 import { RunHub } from './main/secrets/RunHub';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
@@ -205,7 +221,12 @@ import {
   GithubSignInStore,
 } from './main/brain/share/githubSignIn';
 import { GITHUB_CLIENT_ID } from './shared/githubApp';
-import { loadEffectiveConfig } from './main/services/effectiveConfig';
+import { commandsFor } from './main/services/commandsFor';
+import {
+  configBaseOf,
+  copyLists,
+  loadEffectiveConfig,
+} from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
 import { opencodeModels, runProbe } from './main/services/agentDetector';
 import { RETRY_EVERY_MS as CLEANUP_RETRY_EVERY_MS } from './main/services/worktreeCleanup';
@@ -295,6 +316,7 @@ import {
 import { schemeOf } from './shared/theme';
 import { TITLE_BAR_HEIGHT, titleBarKind } from './shared/titleBar';
 import { errorMessage } from './shared/errors';
+import { visibleText } from './shared/visibleText';
 import { HtmlViews, serveView, VIEW_SCHEME } from './main/htmlView';
 import { applyProjectScopeMigration } from './main/migrate/projectScope';
 import { migrateOnboarding } from './main/onboardingMigration';
@@ -627,9 +649,13 @@ function brainFilesChanged(brainId: string): void {
   readerBrainChanged();
 }
 
+/** The brains' pages as the repository cards ask for them, one read for the asks of one moment. */
+const shownPages = new PagesShare();
+
 function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
   if (event === 'repos:changed') remoteCache?.clear();
+  if (event === 'brain:changed') shownPages.clear();
   // After the cache is cleared: a report built again reads the remotes anew.
   if (projectReports) reportsHear(projectReports, event, payload);
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
@@ -1578,6 +1604,7 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
+      asleep: (id) => brains.get(id)?.archived ?? true,
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
@@ -1959,6 +1986,51 @@ async function boot(): Promise<void> {
       taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
+    const knownRemotes = new KnownRemotes();
+    const settingsFrom = (pages: ReadPages = shownPages.read) =>
+      pageSettingsOf({
+        brainDirOf: (connectionId) =>
+          brainOfConnection(connectionId)?.path ?? null,
+        remoteUrl: registeredRemoteUrl,
+        // One read for the configs loaded in one moment; an accept and a write read the pages themselves.
+        pages,
+        known: knownRemotes,
+        seen: (repo, copy) => repos.setPageSeen(repo.id, copy),
+      });
+    /** What every effective config load reads: the repos, the tasks, and the settings on each repository's page. */
+    const configDeps = {
+      repos: () => repos.list(),
+      tasks: () => store.state.tasks,
+      pageSettings: settingsFrom(),
+    };
+    /** A repository's commands as they may run here, for the report's line, the Review and its Accept. */
+    const gatedCommands = (repo: Repo, pages?: ReadPages) =>
+      commandsFor(
+        repo,
+        {
+          loadConfig: (p, o) =>
+            loadEffectiveConfig(
+              p,
+              pages
+                ? { ...configDeps, pageSettings: settingsFrom(pages) }
+                : configDeps,
+              o,
+            ),
+          accept: (id, commands) => repos.acceptUnchanged(id, commands),
+          autoAccepted: () =>
+            telemetry.event('commands.accepted', { source: 'auto' }),
+        },
+        { lenient: true },
+      );
+    const copyListOf = copyLists(
+      (p, o) => loadEffectiveConfig(p, configDeps, o),
+      () => repos.list(),
+    );
+    /** The base branch bots and dreams work from; settings that cannot be read are a failure with the reason. */
+    const configBase = (p: string) =>
+      configBaseOf((f, o) => loadEffectiveConfig(f, configDeps, o), p);
+    /** A person's yes or a page's settings, stored; every screen that shows or runs the commands reads them again. */
+    const settingsChanged = () => broadcast('repos:changed', repos.list());
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
     const reportBrain = (brainId: string) => {
       const b = brains.get(brainId);
@@ -1999,10 +2071,45 @@ async function boot(): Promise<void> {
       setup: () => reportSources.setup(),
       // Each bot as its card shows it, read from the bot pages once per brain commit.
       bots: (brain) =>
-        botsHere(settings.get().bots, brain.connectionId, () =>
-          readBotPages(git, brain.path),
+        botsHere(
+          settings.get().bots,
+          brain.connectionId,
+          () => readBotPages(git, brain.path),
+          {
+            off: botStore.setup(brain.connectionId).off,
+            holdOf: (b) => {
+              const held = bots?.holdOfBot(brain.connectionId, b);
+              return held?.hold
+                ? { why: held.hold, reason: held.reason }
+                : null;
+            },
+          },
         ),
       recheckSetup: (id) => reportSources.recheck(id),
+      commandsWait: async (repo, brainId, pages) => {
+        // The settings are read from the connection's own brain; another brain's report says nothing of them.
+        if (
+          !repo.connectionId ||
+          brainOfConnection(repo.connectionId)?.id !== brainId
+        )
+          return null;
+        const { state } = (await gatedCommands(repo, async () => pages)).gate;
+        return state === 'waiting' || state === 'never' ? state : null;
+      },
+      localFiles: async (repo, brainId, pages) => {
+        if (
+          !repo.managed ||
+          repo.removing ||
+          !repo.connectionId ||
+          brainOfConnection(repo.connectionId)?.id !== brainId
+        )
+          return [];
+        const { copy } = await loadEffectiveConfig(repo.path, {
+          ...configDeps,
+          pageSettings: settingsFrom(async () => pages),
+        });
+        return neededLocalFiles(repo, copy);
+      },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
@@ -2056,10 +2163,74 @@ async function boot(): Promise<void> {
           remoteUrl: registeredRemoteUrl,
           dreams: (repo) => dreamApi.holding(repo),
           busy: (repo) => repoBusy(repo),
+          copySources: copyListOf,
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
         reports: projectReports,
+        settings: {
+          repo: (id) => repos.find(id),
+          brainOf: (connectionId) => {
+            const b = brainOfConnection(connectionId);
+            return b
+              ? { id: b.id, path: b.path, name: b.name, ready: projectReady(b) }
+              : null;
+          },
+          git,
+          remoteUrl: registeredRemoteUrl,
+          pages: shownPages.read,
+          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          event: (n, p) => telemetry.event(n, p),
+          saved: (brainId) => {
+            broadcast('brain:changed', { brainId });
+            // The settings every config load reads changed, whether a command was accepted or not.
+            settingsChanged();
+          },
+        },
+        commands: {
+          repo: (id) => repos.find(id),
+          // What an accept compares with is read from the pages as they are now.
+          gated: (repo) => gatedCommands(repo, readShelliePages),
+          shown: (repo) => gatedCommands(repo),
+          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          waited: (repoId) =>
+            store.state.tasks
+              .filter(
+                (t) =>
+                  t.status !== 'done' && t.setup.waitedRepos?.includes(repoId),
+              )
+              .map((t) => ({
+                name: t.workItem?.title ?? t.name,
+                // A tab whose workspace is gone runs in the home, as `terminalWorkspace` has it.
+                setupTab: t.terminals.some(
+                  (d) =>
+                    !!d.setupCommands &&
+                    (taskWorkspaces(t).find(
+                      (w) => w.id === d.workspaceId && !w.dropped,
+                    )?.repoId ?? t.repoId) === repoId,
+                ),
+              })),
+          event: (n, p) => telemetry.event(n, p),
+          changed: settingsChanged,
+        },
+        localFiles: {
+          repo: (id) => repos.find(id),
+          copy: (repo) => copyListOf(repo.path),
+          pick: async ({ kind, entry, name, from }) => {
+            const words = `Choose the ${kind} ${visibleText(entry)} for ${name}`;
+            const r = await dialog.showOpenDialog({
+              title: words,
+              message: words,
+              ...(from && existsSync(from) ? { defaultPath: from } : {}),
+              properties: [
+                kind === 'folder' ? 'openDirectory' : 'openFile',
+                'showHiddenFiles',
+              ],
+            });
+            return r.canceled ? null : (r.filePaths[0] ?? null);
+          },
+          changed: settingsChanged,
+        },
         reportBrainOf: (connectionId, brainId) =>
           reportBrainOf(connectionId, brainId),
       }),
@@ -2269,12 +2440,8 @@ async function boot(): Promise<void> {
       runner: new SetupRunner(git, platform, (repoId) => [
         ...new Set(secrets.list({ repoId }).map((v) => v.name)),
       ]),
-      loadConfig: (p, opts) =>
-        loadEffectiveConfig(
-          p,
-          { repos: () => repos.list(), tasks: () => store.state.tasks },
-          opts,
-        ),
+      loadConfig: (p, opts) => loadEffectiveConfig(p, configDeps, opts),
+      pageSettings: configDeps.pageSettings,
       pickFolder: async () => {
         const r = await dialog.showOpenDialog({
           properties: ['openDirectory'],
@@ -2348,6 +2515,12 @@ async function boot(): Promise<void> {
             ctx.worktrees,
             ctx.brainAgent,
             ctx.folders,
+            // OpenCode does not read the project's own agents then: an entry for one would make it.
+            opencodeAgents(
+              ctx.withoutProjectConfig || projectConfigDisabled()
+                ? []
+                : (ctx.worktrees ?? []),
+            ),
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (
@@ -2576,6 +2749,7 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
+        newDay: () => brainRunner.resumeNewDay(),
         passes: brainPasses({
           running: (id) => brainRunner.running(id),
           picture: {
@@ -2610,14 +2784,7 @@ async function boot(): Promise<void> {
         tasks: () => store.state.tasks,
         repos: () => repos.list(),
         sessionFile: (id) => claudeSessionFile(id),
-        configBase: async (p) =>
-          (
-            await loadEffectiveConfig(
-              p,
-              { repos: () => repos.list(), tasks: () => store.state.tasks },
-              { lenient: true },
-            )
-          ).base,
+        configBase,
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
         brainOf: dreamBrainOf,
@@ -2661,14 +2828,7 @@ async function boot(): Promise<void> {
           );
           return b && !shellieOutdated(b) ? { dir: b.path } : null;
         },
-        configBase: async (p) =>
-          (
-            await loadEffectiveConfig(
-              p,
-              { repos: () => repos.list(), tasks: () => store.state.tasks },
-              { lenient: true },
-            )
-          ).base,
+        configBase,
         models: dreamModels,
         onBattery: () => powerMonitor.isOnBatteryPower(),
         agentWorking: () =>

@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { SetupSummary } from '../../shared/types';
+import type { Repo, SetupSummary } from '../../shared/types';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { TaskSummaryCard } from './TaskSummaryCard';
@@ -156,6 +156,39 @@ describe('TaskSummaryCard', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toHaveTextContent(
       'config/local.json is missing in the main checkout',
+    );
+  });
+
+  it('a clone Shellie keeps says to choose a missing file in the Project view', () => {
+    useStore.setState({
+      repos: [
+        {
+          id: 'r1',
+          name: 'api',
+          path: '/w/workspaces/p/repos/api',
+          baseBranch: 'main',
+          connectionId: 'c1',
+          configFound: false,
+          discovered: false,
+          managed: true,
+          overrides: {},
+          workItemOnStart: {
+            moveToInProgress: true,
+            assignToMe: true,
+            stateOverrides: {},
+          },
+        } as Repo,
+      ],
+    });
+    render(
+      <TaskSummaryCard
+        summary={summary}
+        repoId="r1"
+        copyStates={[{ path: '.env', state: 'missing', folder: false }]}
+      />,
+    );
+    expect(within(line('Env')).getByRole('alert')).toHaveTextContent(
+      '.env is not on this computer yet, choose it in the Project view',
     );
   });
 

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1364,5 +1366,167 @@ describe('NewTaskScreen: from a dream', () => {
       });
       expect(await screen.findByTestId('nt-computer-line')).toBeInTheDocument();
     });
+  });
+
+  it('says when the repository’s commands wait, with the Review in place, and follows the accept', async () => {
+    let accepted = false;
+    const { calls, emit } = installFakeApi({
+      'repos:config': () =>
+        accepted
+          ? {
+              ...config,
+              config: { ...config.config, setup: ['npm ci', 'new'] },
+            }
+          : config,
+      'project:commands': () =>
+        accepted
+          ? null
+          : {
+              name: 'webshop',
+              state: 'waiting',
+              old: { setup: ['npm ci', 'npm run build'], run: {}, apm: null },
+              next: { setup: ['npm ci', 'new'], run: {}, apm: null },
+            },
+      'project:acceptCommands': () => {
+        accepted = true;
+        return { ok: true };
+      },
+    });
+    render(<NewTaskScreen />);
+    expect(
+      await screen.findByText("webshop's commands changed."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('npm ci'));
+    await userEvent.type(screen.getByLabelText('Title'), 'Kept');
+    await userEvent.click(
+      screen.getByRole('button', { name: "Review webshop's commands" }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Accept' }),
+    );
+    expect(
+      calls.find((c) => c.channel === 'project:acceptCommands')?.args,
+    ).toEqual(['r1', { setup: ['npm ci', 'new'], run: {}, apm: null }]);
+    act(() => emit('repos:changed', useStore.getState().repos));
+    // The new list, with what the person had typed and unticked.
+    expect(await screen.findByLabelText('new')).toBeChecked();
+    expect(screen.getByLabelText('npm ci')).not.toBeChecked();
+    expect(screen.queryByLabelText('npm run build')).toBeNull();
+    expect(screen.getByLabelText('Title')).toHaveValue('Kept');
+    await waitFor(() =>
+      expect(screen.queryByTestId('commands-wait')).toBeNull(),
+    );
+  });
+});
+
+describe('NewTaskScreen: where the setup comes from', () => {
+  const pageCommands = {
+    setup: ['npm ci'],
+    run: null,
+    apm: null,
+  };
+
+  it.each([
+    [
+      'the project',
+      { page: { commands: pageCommands, defaults: pageCommands, waits: [] } },
+    ],
+    ['.shellie.yml', {}],
+    ["Shellie's defaults", { config: { ...config.config, found: false } }],
+    // The page's setup waits for a yes here: what is listed is Shellie's own default, not the project's.
+    [
+      "Shellie's defaults",
+      {
+        config: { ...config.config, setup: ['npm ci'] },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: ['setup' as const],
+        },
+      },
+    ],
+    // A setup set in Settings on this computer.
+    [
+      'this computer',
+      {
+        config: { ...config.config, found: false, setup: ['make mine'] },
+        sources: { ...noOverrides.sources, setup: 'override' as const },
+      },
+    ],
+    [
+      'this computer',
+      {
+        config: { ...config.config, setup: ['make mine'] },
+        sources: { ...noOverrides.sources, setup: 'override' as const },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: [],
+        },
+      },
+    ],
+    // An older accepted setup is the project's.
+    [
+      'the project',
+      {
+        config: { ...config.config, setup: ['make old'] },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: ['setup' as const],
+        },
+      },
+    ],
+  ])('the legend names %s', async (source, over) => {
+    installFakeApi({ 'repos:config': () => ({ ...config, ...over }) });
+    render(<NewTaskScreen />);
+    expect(await screen.findByText(`Setup from ${source}`)).toBeInTheDocument();
+  });
+
+  it('reads the setup again when the brain changed, so a page broken or repaired in a sync shows', async () => {
+    let unread = true;
+    const { emit } = installFakeApi({
+      'repos:config': () =>
+        unread
+          ? {
+              ...config,
+              fileError:
+                "Shellie could not read webshop's settings in the project. Setup commands must be a list.",
+              pageUnread: true as const,
+            }
+          : config,
+    });
+    render(<NewTaskScreen />);
+    expect(
+      await screen.findByText(/Setup commands must be a list/),
+    ).toBeInTheDocument();
+    unread = false;
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Setup commands must be a list/)).toBeNull(),
+    );
+  });
+});
+
+describe('NewTaskScreen: long setup commands', () => {
+  it('wrap inside the setup list instead of scrolling the pane sideways', async () => {
+    const long = `/${'very-long-folder-name'.repeat(12)}/bootstrap.sh`;
+    installFakeApi({
+      'repos:config': () => ({
+        ...config,
+        config: { ...config.config, setup: [long] },
+      }),
+    });
+    render(<NewTaskScreen />);
+    const box = await screen.findByLabelText(long);
+    expect(box.closest('fieldset')).toHaveClass('newtask-setup');
+    // jsdom lays nothing out: the rule that makes it wrap is read from the style sheet.
+    const css = readFileSync(
+      path.join(__dirname, '..', 'styles', 'screens.css'),
+      'utf8',
+    );
+    const rule = /\.newtask-setup \.checkbox > span\s*\{([^}]*)\}/.exec(css);
+    expect(rule?.[1]).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule?.[1]).toMatch(/min-width:\s*0/);
   });
 });

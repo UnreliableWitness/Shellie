@@ -293,3 +293,81 @@ describe('after review', () => {
     ]);
   });
 });
+
+describe('pageRows repositories', () => {
+  let dir: string;
+  const put = (name: string, text: string) =>
+    fs.writeFile(path.join(dir, 'wiki', name), text);
+  const repo = (extra: string) =>
+    `---\ntitle: R\ntype: shellieRepository\n${extra}---\n\n# R\n`;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-browse-repo-'));
+    await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const row = async (p: string) =>
+    (await pageRows(dir)).find((r) => r.path === p)!;
+
+  it('reads livesInRepository as a list and as one text, tolerating spaces, ./ and #anchors', async () => {
+    await put('shellie-repo-api.md', repo(''));
+    await put('shellie-repo-web.md', repo(''));
+    await put(
+      'a.md',
+      '---\nlivesInRepository:\n  - " wiki/shellie-repo-web.md#top"\n  - ./wiki/shellie-repo-api.md\n---\n# A\n',
+    );
+    await put(
+      'b.md',
+      '---\nlivesInRepository: wiki/shellie-repo-api.md\n---\n# B\n',
+    );
+    expect((await row('wiki/a.md')).repositories).toEqual([
+      'wiki/shellie-repo-web.md',
+      'wiki/shellie-repo-api.md',
+    ]);
+    expect((await row('wiki/b.md')).repositories).toEqual([
+      'wiki/shellie-repo-api.md',
+    ]);
+    expect((await row('wiki/b.md')).repository).toBeNull();
+  });
+
+  it('leaves out targets that are missing, not repository pages, or repeated', async () => {
+    await put('shellie-repo-api.md', repo(''));
+    await put('other.md', '# O\n');
+    await put(
+      'a.md',
+      '---\nlivesInRepository: [wiki/shellie-repo-gone.md, wiki/other.md, wiki/shellie-repo-api.md, wiki/shellie-repo-api.md]\n---\n# A\n',
+    );
+    expect((await row('wiki/a.md')).repositories).toEqual([
+      'wiki/shellie-repo-api.md',
+    ]);
+  });
+
+  it('gives a repository page its role and relations, without itself', async () => {
+    await put(
+      'shellie-repo-api.md',
+      repo(
+        'role: work\ncallsRepository: [wiki/shellie-repo-web.md, wiki/shellie-repo-api.md, wiki/nope.md]\ndependsOnRepository: wiki/shellie-repo-web.md\n',
+      ),
+    );
+    await put('shellie-repo-web.md', repo('role: banana\n'));
+    const api = await row('wiki/shellie-repo-api.md');
+    expect(api.repository).toEqual({
+      role: 'work',
+      relations: [
+        { kind: 'callsRepository', to: 'wiki/shellie-repo-web.md' },
+        { kind: 'dependsOnRepository', to: 'wiki/shellie-repo-web.md' },
+      ],
+    });
+    expect(api.repositories).toEqual([]);
+    expect((await row('wiki/shellie-repo-web.md')).repository).toEqual({
+      role: null,
+      relations: [],
+    });
+  });
+
+  it('does not count a page with the repository type outside the repository path', async () => {
+    await put('fake.md', repo('role: work\n'));
+    expect((await row('wiki/fake.md')).repository).toBeNull();
+  });
+});

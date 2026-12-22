@@ -26,7 +26,7 @@ import type {
 } from './brain';
 import type { BrainUse } from './brainUse';
 import type { FetchState } from './projectFetch';
-import type { ProjectReport } from './projectReport';
+import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
@@ -70,6 +70,7 @@ import type { BotsSettings } from './bots';
 import type {
   BotPick,
   BotRunLog,
+  BotRunRow,
   BotRunView,
   BotSaved,
   BotsView,
@@ -93,7 +94,14 @@ import type {
 } from './secrets';
 import type { TrackerProvider } from './trackers';
 import type { TerminalFailure } from './terminalFailure';
-import type { ConfigSource, OverrideKey } from './repoConfig';
+import type {
+  CommandsReview,
+  RepositorySettings,
+  AcceptResult,
+  ShownCommands,
+} from './commandsReview';
+import type { ConfigSource, OverrideKey, PageCommands } from './repoConfig';
+import type { PageSettings } from './projectPages';
 import type { GitAuthHint } from './gitAuth';
 import type {
   AgentCommands,
@@ -195,10 +203,26 @@ export type GithubConnectState = {
   message: string | null;
 };
 
+/** Where a repository's settings are: on its page in the project (with the base branch it sets), or not. */
+export type PageState =
+  | { state: 'none' }
+  | { state: 'settings'; base: string | null }
+  | { state: 'unreadable'; reason: string };
+
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
   'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  /**
+   * Whether the settings of the repository in `folder` would come from its page in the project of `connectionId`;
+   * `unreadable`: that could not be read, with a sentence that says why. For Add a repository, before it is added.
+   */
+  'repos:pageState': {
+    args: [folder: string, connectionId: string | null];
+    result: PageState;
+  };
+  /** The added repositories whose settings are in their project, or may be there and cannot be read, by id. */
+  'repos:pageStates': { args: []; result: Record<string, PageState> };
   /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
   'repos:githubNames': {
     args: [connectionId: string];
@@ -250,7 +274,13 @@ export type Channels = {
      * `fork`: the folder's address, when it looks like a fork of the repository; call again with `acceptFork` set to
      * it to use the folder anyway (main accepts only while the folder still has that address).
      */
-    result: { ok: true } | { ok: false; reason: string; fork?: string };
+    result:
+      | {
+          ok: true;
+          /** The local files Shellie kept for its own copy, and where they stay. */
+          kept?: { folder: string; files: string[] };
+        }
+      | { ok: false; reason: string; fork?: string };
   };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
@@ -299,8 +329,20 @@ export type Channels = {
       worktreeRoot: string;
       sources: Record<OverrideKey, ConfigSource>;
       file: Partial<RepoOverrides>;
-      /** Why `.shellie.yml` could not be read; null when it was fine or there is none. */
+      /** Why `.shellie.yml` or the project's page could not be read; null when it was fine or there is none. */
       fileError: string | null;
+      /** `fileError` is about the settings in the project, not about `.shellie.yml`. */
+      pageUnread?: true;
+      /**
+       * Present when the settings come from the repository's page in the project. `config` then holds the commands
+       * that may run here; `commands` are the page's own (null: the page does not set it), `defaults` what Shellie does
+       * by itself for such a field, and `waits` the fields that wait for a yes on this computer.
+       */
+      page?: {
+        commands: PageCommands;
+        defaults: PageCommands;
+        waits: (keyof PageCommands)[];
+      };
     };
   };
   /** Masked views only; a repo id also returns the All repositories ones. */
@@ -1275,6 +1317,68 @@ export type Channels = {
     args: [connectionId: string, repoId: string, seen: string];
     result: void;
   };
+  /**
+   * "Move .shellie.yml into the project": writes the fields the repository's `.shellie.yml` sets (not the defaults) on
+   * its page in the connection's brain, with the page's save (one commit, as the person), and accepts those commands
+   * on this computer. Refused with a sentence when the page has settings already, has no page, or the file is missing,
+   * does not parse (its error) or sets nothing, or no longer sets `seen` (the fields the preview showed). Never
+   * deletes the file.
+   */
+  'project:moveSettings': {
+    args: [connectionId: string, repoId: string, seen?: PageSettings];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * Saves a repository's settings on its page: `base` as the card showed them (null: the page had none), `next` as
+   * the person left them (empty: none). Merged per field with the page now (run commands per run); a field both
+   * changed differently refuses with a sentence. Accepts on this computer only the commands `next` changed.
+   */
+  'project:saveSettings': {
+    args: [
+      connectionId: string,
+      repoId: string,
+      base: PageSettings | null,
+      next: PageSettings,
+    ];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * What a repository's card shows of its settings: the page's, what its `.shellie.yml` here sets, and the fields
+   * that differ. Null without a page, or when `brainId` is not the brain this computer reads the settings from.
+   */
+  'project:settings': {
+    args: [connectionId: string, repoId: string, brainId: string];
+    result: RepositorySettings | null;
+  };
+  /** The commands of a repository's page that wait for a yes on this computer; null when nothing waits. */
+  'project:commands': {
+    args: [repoId: string];
+    result: CommandsReview | null;
+  };
+  /**
+   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown.
+   * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`. `note`: what is left to do.
+   */
+  'project:acceptCommands': {
+    args: [repoId: string, seen: ShownCommands];
+    result: AcceptResult;
+  };
+  /**
+   * Asks the person for the file or folder of a `copy` entry a repository Shellie keeps still needs, and keeps a copy of
+   * it on this computer for the repository's tasks. Main opens the picker and reads the choice: no path or content
+   * reaches the window. `replace`: another one takes the place of the one that is kept. Null when cancelled; `links`: the links inside a chosen folder that were left out.
+   */
+  'project:chooseLocalFile': {
+    args: [
+      repoId: string,
+      entry: string,
+      kind: 'file' | 'folder',
+      replace?: boolean,
+    ];
+    result: { ok: true; links: number } | { ok: false; reason: string } | null;
+  };
+  /** The `copy` entries of a repository Shellie keeps whose file or folder it holds on this computer. Names only. */
+  'project:keptFiles': { args: [repoId: string]; result: KeptEntry[] };
   /** Where each repository asked for since the app started is, by identity. */
   'project:fetchStates': {
     args: [connectionId: string];
@@ -1565,6 +1669,15 @@ export type Channels = {
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
+  /**
+   * Takes a bot out of the project for the whole team: its page leaves the brain, and this computer drops its draft,
+   * agent, limit and OK and stops its run. Its past runs, their cost, the fixes it left waiting and the marks on
+   * items stay. `expected`: the project's page in the brain still lists it, which a person changes there.
+   */
+  'bot:remove': {
+    args: [connectionId: string, botId: string];
+    result: { expected: boolean };
+  };
   /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
   'bot:proposal': {
     args: [connectionId: string, id: string, answer: KeeperAnswer];
@@ -1575,14 +1688,29 @@ export type Channels = {
     args: [connectionId: string, id: string, answer: KeeperQuestionAnswer];
     result: 'ok' | 'answered';
   };
+  /** The job as written by hand. `from`: the job the edit began from; refused when the page has another one by now. */
   'bot:saveJob': {
-    args: [connectionId: string, botId: string, job: string];
+    args: [connectionId: string, botId: string, job: string, from: string];
     result: void;
   };
-  /** One small call with the model; on success it is saved as chosen and tested. */
+  /**
+   * One small call with the model. When it answers it is kept: with a bot (also the one being made, `NEW_BOT`) as
+   * that bot's own, and as the default too when there is no tested one; without a bot as the default. A test that
+   * fails changes nothing, and of two for the same bot the one asked for last wins.
+   */
   'bot:test': {
-    args: [connectionId: string, model: string];
+    args: [connectionId: string, model: string, botId?: string];
     result: { ok: true } | { ok: false; message: string };
+  };
+  /** The bot follows this computer's default model again. */
+  'bot:useDefault': {
+    args: [connectionId: string, botId: string];
+    result: void;
+  };
+  /** The tokens a day the bot may use on this computer, on top of the other limits; null: no limit of its own. */
+  'bot:limitOf': {
+    args: [connectionId: string, botId: string, perDay: number | null];
+    result: void;
   };
   /** Saves the limit and when to run; never `enabled`, the model or what was accepted. */
   'bot:save': {
@@ -1590,8 +1718,9 @@ export type Channels = {
     result: BotsSettings;
   };
   /**
-   * The only way this computer starts running a project's bots: with a tested model and the colleague's tick. `seen`
-   * is `botSeen` of every bot the page showed; a bot that no longer matches is not accepted and keeps waiting.
+   * The only way this computer starts running a project's bots, also after Shellie switched them off here. `seen` is
+   * `botSeen` of every bot the colleague allows, each with a model to run with; when one of them changed since or is
+   * gone, all of it is refused and nothing is written. What was accepted earlier stays so: with `{}` those bots run again.
    */
   'bot:switchOn': {
     args: [connectionId: string, seen: Record<string, string>];
@@ -1656,6 +1785,8 @@ export type Channels = {
       botId: string,
       ask: string,
       quote: string | null,
+      /** Only for `NEW_BOT`: the ask is the brief typed on the New bot page, and the agent fills in the whole bot. */
+      brief?: boolean,
     ];
     result: void;
   };
@@ -1682,6 +1813,15 @@ export type Channels = {
     result: void;
   };
   'bot:stop': { args: [connectionId: string]; result: void };
+  /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed, tries left out. */
+  'bot:runs': {
+    args: [
+      connectionId: string,
+      botId: string,
+      o: { failed?: boolean; skip: number },
+    ];
+    result: { rows: BotRunRow[]; more: boolean };
+  };
   'bot:run': {
     args: [connectionId: string, runId: string];
     result: BotRunView | null;

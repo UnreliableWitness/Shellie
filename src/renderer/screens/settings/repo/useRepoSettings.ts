@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { Channels } from '../../../../shared/ipc';
 import type { ConfigSource, OverrideKey } from '../../../../shared/repoConfig';
 import type { RepoOverrides, ShellieConfig } from '../../../../shared/types';
+import { projectBrainOf } from '../../../../shared/brain';
 import { api, tryInvoke } from '../../../api';
+import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 
 export type RepoSettings = {
-  /** The effective config; null until the first load. */
+  /** The config to show (`shownConfig`); null until the first load. */
   config: ShellieConfig | null;
   sources: Record<OverrideKey, ConfigSource> | null;
   file: Partial<RepoOverrides>;
   fileError: string | null;
+  /** `fileError` is about the settings in the project: whether the file is read is not known. */
+  pageUnread: boolean;
+  /** The settings come from the repository's page in the project; `.shellie.yml` is not read. */
+  fromProject: boolean;
+  /** The command fields whose page value waits for a yes on this computer. */
+  commandsWait: OverrideKey[];
+  /** Opens the repository's card in the Project view; null when its project has no brain here. */
+  openCard: (() => void) | null;
   /** Stores an override (null resets it to the file's or the default value). */
   set<K extends OverrideKey>(
     key: K,
@@ -17,6 +28,29 @@ export type RepoSettings = {
   ): Promise<void>;
   reload(): Promise<void>;
 };
+
+/**
+ * The config to show: for settings from the project, each command field this computer does not override is the page's
+ * own or, when the page does not set it, Shellie's default; never the ones that may run here until a yes.
+ */
+function shownConfig({
+  config,
+  sources,
+  page,
+}: Channels['repos:config']['result']): ShellieConfig {
+  if (!page) return config;
+  const { commands, defaults } = page;
+  const out = { ...config };
+  if (sources.setup !== 'override')
+    out.setup = commands.setup ?? defaults.setup ?? [];
+  if (sources.run !== 'override') out.run = commands.run ?? defaults.run ?? {};
+  if (sources.apm !== 'override') {
+    const apm = commands.apm ?? defaults.apm;
+    if (apm === null) delete out.apm;
+    else out.apm = apm;
+  }
+  return out;
+}
 
 /**
  * A repo's merged `.shellie.yml` settings with their sources, read while `enabled` (the scope is shown) and again on
@@ -29,7 +63,26 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     sources: Record<OverrideKey, ConfigSource> | null;
     file: Partial<RepoOverrides>;
     fileError: string | null;
-  }>({ config: null, sources: null, file: {}, fileError: null });
+    pageUnread: boolean;
+    fromProject: boolean;
+    commandsWait: OverrideKey[];
+  }>({
+    config: null,
+    sources: null,
+    file: {},
+    fileError: null,
+    pageUnread: false,
+    fromProject: false,
+    commandsWait: [],
+  });
+  const go = useStore((s) => s.go);
+  const connectionId = useStore(
+    (s) => s.repos.find((r) => r.id === repoId)?.connectionId ?? null,
+  );
+  const project = useStore(
+    (s) => s.connections.find((c) => c.id === connectionId)?.project ?? null,
+  );
+  const brain = projectBrainOf(useActiveBrains(), connectionId, project);
 
   const reload = useCallback(async () => {
     const result = await tryInvoke(
@@ -38,10 +91,13 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     );
     if (result)
       setState({
-        config: result.config,
+        config: shownConfig(result),
         sources: result.sources,
         file: result.file,
         fileError: result.fileError,
+        pageUnread: !!result.pageUnread,
+        fromProject: !!result.page,
+        commandsWait: result.page?.waits ?? [],
       });
   }, [repoId, notify]);
 
@@ -65,7 +121,15 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     [repoId, notify, reload],
   );
 
-  return { ...state, set, reload };
+  const brainId = brain?.id;
+  return {
+    ...state,
+    openCard: brainId
+      ? () => go({ kind: 'brain', brainId, focus: 'project', repoId })
+      : null,
+    set,
+    reload,
+  };
 }
 
 /** SettingRow props for a `.shellie.yml` key: the blue bar off the default, Reset only for your override. */

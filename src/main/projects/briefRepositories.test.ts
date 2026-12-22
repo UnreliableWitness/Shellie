@@ -34,6 +34,7 @@ const page = (
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
       ...rel,
     },
     { summary, body: '', today: '2026-12-21' },

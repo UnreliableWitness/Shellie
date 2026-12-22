@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -17,9 +18,10 @@ import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { sleepCmd, testPlatform, writeLineCmd } from '../test-helpers/shell';
 import { GitClient } from '../services/GitClient';
+import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
-import { UseFailed } from '../workspaces/useRepository';
+import { UseFailed, UseRefused } from '../workspaces/useRepository';
 import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import {
@@ -41,6 +43,7 @@ const page = (address: string, role: 'work' | 'reference' | 'sample') =>
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
     },
     { summary: 'A repository.', body: '', today: '2026-12-21' },
   );
@@ -68,7 +71,7 @@ async function useSetup(
     attach: (x) => {
       backend = x;
     },
-    names: async () => [],
+    names: async () => ({ names: [], refusal: null, fromPage: false }),
     data: () => {},
     exit: () => {},
     tabGone: () => {},
@@ -612,6 +615,260 @@ describe('handlers: shellie use', () => {
     expect((await use(t.id, 'api').run).path).toBe(wt);
     expect(git(wt, 'branch', '--show-current').trim()).toBe(t.branch);
     await hx.terminals.killAllForTask(t.id);
+  });
+});
+
+describe('handlers: shellie use and the commands gate', () => {
+  /** The api repository's page in the project names its own setup command. */
+  const gatedApi = async () => {
+    const u = await useSetup();
+    u.hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => u.hx.services.repos.list(),
+          tasks: () => u.hx.store.state.tasks,
+          pageSettings: (r) =>
+            r.id === u.apiRepo.id
+              ? { setupCommands: [writeLineCmd('from the page', 'page.txt')] }
+              : null,
+        },
+        opts,
+      );
+    return u;
+  };
+  const SENTENCE =
+    "api's commands changed in the project. A person must accept them in Shellie first.";
+  /** Nothing was ever accepted here: nothing changed, the commands wait. */
+  const NEVER = "api's commands wait for a person to accept them in Shellie.";
+
+  it('never: an agent is refused with the sentence, and no worktree is made', async () => {
+    const { hx, create, use, task, tel } = await gatedApi();
+    const t = await create();
+    await expect(use(t.id, 'api').run).rejects.toThrow(NEVER);
+    expect(task(t.id).extraWorkspaces).toEqual([]);
+    expect(tel.named('task.useRepository').at(-1)?.[1]).toEqual({
+      outcome: 'refused',
+      via: 'agent',
+    });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('settings that cannot be read: an agent and a person are refused with the reason', async () => {
+    const { hx, apiRepo, create, use, task } = await gatedApi();
+    const t = await create();
+    const load = hx.services.loadConfig;
+    const why = "Shellie could not read api's settings in the project. X.";
+    hx.services.loadConfig = (p, opts) =>
+      p === apiRepo.path
+        ? loadEffectiveConfig(
+            p,
+            {
+              repos: () => [apiRepo],
+              tasks: () => [],
+              pageSettings: () => ({ unreadable: why }),
+            },
+            opts,
+          )
+        : load(p, opts);
+    // The agent's run ends with this sentence (`RunHub.use` says a refusal's own words).
+    await expect(use(t.id, 'api').run).rejects.toEqual(new UseRefused(why));
+    await expect(hx.h['tasks:useRepository'](t.id, apiRepo.id)).rejects.toThrow(
+      why,
+    );
+    expect(task(t.id).extraWorkspaces).toEqual([]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('waiting: an agent is refused; a person gets the accepted old commands', async () => {
+    const { hx, apiRepo, create, use, task } = await gatedApi();
+    const old = writeLineCmd('old', 'old.txt');
+    await hx.services.repos.acceptCommands(apiRepo.id, {
+      setup: [old],
+      run: null,
+      apm: null,
+    });
+    const t = await create();
+    await expect(use(t.id, 'api').run).rejects.toThrow(SENTENCE);
+    const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+    expect(r.already).toBe(false);
+    const tab = task(t.id).terminals.find((d) => d.label === 'setup · api');
+    expect(tab?.setupCommands).toEqual([old]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it.each([
+    ['never', false],
+    ['waiting with only runs accepted', true],
+  ])(
+    '%s: a person adds it without the page setup, and is told why',
+    async (_, runs) => {
+      const { hx, apiRepo, create, task } = await gatedApi();
+      if (runs) await hx.services.repos.acceptCommands(apiRepo.id, { run: {} });
+      const t = await create();
+      const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+      expect(r.already).toBe(false);
+      expect(task(t.id).terminals.some((d) => d.label === 'setup · api')).toBe(
+        false,
+      );
+      expect(existsSync(path.join(r.path, 'page.txt'))).toBe(false);
+      expect(hx.broadcasts).toContainEqual({
+        event: 'notice',
+        payload: {
+          level: 'warn',
+          message: "api's commands wait for someone to accept them in Shellie.",
+        },
+      });
+      await hx.terminals.killAllForTask(t.id);
+    },
+  );
+});
+
+describe('handlers: the local files of a clone Shellie keeps', () => {
+  /** The api repository as Shellie's own clone, its `.env` kept in the project's local folder. */
+  async function clonedApi() {
+    const u = await useSetup();
+    await u.hx.h['repos:remove'](u.apiRepo.id);
+    const project = path.join(u.root, 'workspaces', 'shellie');
+    const repos = path.join(project, 'repos');
+    mkdirSync(repos, { recursive: true });
+    git(
+      repos,
+      'clone',
+      '-q',
+      path.join(path.dirname(u.api), 'origin.git'),
+      'api',
+    );
+    const clone = path.join(repos, 'api');
+    // A runner with no global git identity (Windows CI) cannot commit in a fresh clone.
+    git(clone, 'config', 'user.email', 'tests@shellie.local');
+    git(clone, 'config', 'user.name', 'Shellie tests');
+    const apiRepo = await u.hx.services.repos.addManaged(clone, u.c.id);
+    await u.hx.services.repos.setWorkItemOnStart(apiRepo.id, {
+      moveToInProgress: false,
+      assignToMe: false,
+      stateOverrides: {},
+    });
+    const local = path.join(project, 'local', 'api');
+    mkdirSync(local, { recursive: true });
+    writeFileSync(path.join(local, '.env'), 'KEPT=1');
+    return { ...u, apiRepo, clone, local };
+  }
+
+  it('a task in it, its use and its reopen all copy from there', async () => {
+    const { hx, apiRepo, create, use, task } = await clonedApi();
+    const envIn = (folder: string) =>
+      readFileSync(path.join(folder, '.env'), 'utf8');
+    const home = await create({ repoId: apiRepo.id });
+    expect(envIn(home.worktreePath)).toBe('KEPT=1');
+    await hx.terminals.killAllForTask(home.id);
+    const t = await create({ branch: 'feature/other' });
+    const { path: wt } = await use(t.id, 'api').run;
+    expect(envIn(wt)).toBe('KEPT=1');
+    // Finished with work on the branch, then reopened.
+    commitFile(t.worktreePath, 'home.txt', 'a\n');
+    commitFile(wt, 'work.txt', 'a\n');
+    await hx.terminals.killAllForTask(t.id);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+      workspaces: [
+        { workspaceId: 'home', action: 'keep' },
+        { workspaceId: task(t.id).extraWorkspaces[0].id, action: 'keep' },
+      ],
+    });
+    expect(existsSync(wt)).toBe(false);
+    const done = hx.setupDone();
+    await hx.h['tasks:reopen'](t.id);
+    expect((await done).ok).toBe(true);
+    expect(envIn(wt)).toBe('KEPT=1');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('Settings and the secrets status read the kept files, not the clone', async () => {
+    const { hx, apiRepo, clone, local } = await clonedApi();
+    const entry = async () =>
+      (await hx.h['repos:copyEntries'](apiRepo.id)).entries[0];
+    expect(await entry()).toMatchObject({ path: '.env', size: 6 });
+    await hx.services.secrets.save({
+      scope: { repoId: apiRepo.id },
+      name: 'KEPT',
+      givenTo: ['run'],
+      values: { development: { value: 'a-stored-value' } },
+    });
+    expect((await hx.h['secrets:status'](apiRepo.id)).reasons).toContainEqual({
+      kind: 'copy',
+      files: ['.env'],
+      count: 1,
+    });
+    expect(await entry()).toMatchObject({ path: '.env', state: 'notIgnored' });
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), '.env\n');
+    expect(await entry()).toMatchObject({ state: 'holdsSecrets' });
+    rmSync(path.join(local, '.env'));
+    expect(await entry()).toMatchObject({ path: '.env', state: 'missing' });
+    // The clone's own file, when nothing is kept.
+    writeFileSync(path.join(clone, '.env'), 'KEPT=longer');
+    expect(await entry()).toMatchObject({ state: 'holdsSecrets', size: 11 });
+    expect((await hx.h['secrets:status'](apiRepo.id)).reasons).toContainEqual({
+      kind: 'copy',
+      files: ['.env'],
+      count: 1,
+    });
+  });
+
+  it('the removal question names them, refuses new ones, and deletes them once confirmed', async () => {
+    const { hx, apiRepo, clone, local } = await clonedApi();
+    const first = await hx.h['repos:removeCheck'](apiRepo.id);
+    expect(first.localFiles).toEqual(['.env']);
+    writeFileSync(path.join(local, 'later.pem'), 'x');
+    await expect(
+      hx.h['repos:remove'](apiRepo.id, {
+        deleteFolder: true,
+        seen: first.seen,
+      }),
+    ).rejects.toThrow(
+      'Shellie keeps more local files for api than it showed. Look at it again.',
+    );
+    expect(existsSync(path.join(local, '.env'))).toBe(true);
+    const { seen } = await hx.h['repos:removeCheck'](apiRepo.id);
+    await hx.h['repos:remove'](apiRepo.id, { deleteFolder: true, seen });
+    expect(existsSync(clone)).toBe(false);
+    expect(existsSync(local)).toBe(false);
+  });
+
+  it('names the ignored files the project page lists, not the ones .shellie.yml does', async () => {
+    const { hx, apiRepo, clone } = await clonedApi();
+    hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => hx.services.repos.list(),
+          tasks: () => hx.store.state.tasks,
+          pageSettings: () => ({ copyFiles: ['app.local'] }),
+        },
+        opts,
+      );
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), 'app.*\n');
+    writeFileSync(path.join(clone, 'app.local'), 'x');
+    const { work } = await hx.h['repos:removeCheck'](apiRepo.id);
+    expect(work?.ignored.names).toEqual(['app.local']);
+  });
+
+  it('Use another folder leaves them, and says where they are', async () => {
+    const { hx, api, apiRepo, clone, local } = await clonedApi();
+    for (const folder of [api, clone])
+      git(folder, 'remote', 'set-url', 'origin', 'https://github.com/acme/api');
+    expect(await hx.h['repos:usePath'](apiRepo.id, api)).toEqual({
+      ok: true,
+      kept: { folder: local, files: ['.env'] },
+    });
+    expect(existsSync(path.join(local, '.env'))).toBe(true);
+    // An own folder has none.
+    expect(
+      (await hx.h['repos:removeCheck'](apiRepo.id)).localFiles,
+    ).toBeUndefined();
   });
 });
 

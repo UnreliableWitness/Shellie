@@ -1,4 +1,7 @@
+import { projectBrainOf } from '../../../../shared/brain';
+import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
+import { CommandsWaitLine } from './CommandsReviewPanel';
 import { newTaskComputerNote } from './projectComputerLines';
 import { useKeptProjectReport } from './useKeptProjectReport';
 
@@ -30,5 +33,27 @@ export function NewTaskComputerLine({
         See what is missing
       </button>
     </p>
+  );
+}
+
+/** The New task screen's line for a repository whose commands wait for a yes, with the Review in place. */
+export function NewTaskCommandsLine({
+  connectionId,
+  repoId,
+}: {
+  /** The repository's own project: its brain holds the commands. */
+  connectionId: string | null;
+  repoId: string;
+}) {
+  const project = useStore(
+    (s) => s.connections.find((c) => c.id === connectionId)?.project,
+  );
+  const brain = projectBrainOf(useActiveBrains(), connectionId, project);
+  return (
+    <CommandsWaitLine
+      repoId={repoId}
+      brainId={brain?.id}
+      className="form-grid-full"
+    />
   );
 }

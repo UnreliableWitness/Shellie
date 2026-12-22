@@ -11,6 +11,7 @@ const node = (repoId: string, over: Partial<GraphNode> = {}): GraphNode => ({
   openTasks: 0,
   prOpen: false,
   setupMissing: false,
+  settingsUnread: false,
   projectName: null,
   foundByClaude: false,
   ...over,

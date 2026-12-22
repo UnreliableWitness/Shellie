@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
-import { workWords, type RemovalCheck } from '../../../../shared/workAtRisk';
+import {
+  localFilesWords,
+  workWords,
+  type RemovalCheck,
+} from '../../../../shared/workAtRisk';
 import type { Repo } from '../../../../shared/types';
 import { api, tryInvoke } from '../../../api';
 import {
@@ -63,7 +67,10 @@ export function DangerCategory({ repo, title }: { repo: Repo; title: string }) {
   const deletes = check === 'reading' ? repo.managed : !!check?.deletesFolder;
   const work =
     check !== null && check !== 'reading'
-      ? workWords(check.work, 'remove')
+      ? [
+          ...workWords(check.work, 'remove'),
+          localFilesWords(check.localFiles),
+        ].filter((w) => w !== null)
       : [];
   const said =
     check !== null && check !== 'reading'

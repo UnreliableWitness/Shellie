@@ -5,6 +5,7 @@ import { workItemSection } from '../../shared/naming';
 import type { ItemDetails } from '../../shared/tracker';
 import { unattendedConfig } from '../dreams/dreamGit';
 import type { BotItem, ItemPullRequest } from '../../shared/botTracker';
+import { PageSettingsUnread } from '../services/effectiveConfig';
 import type { GitClient } from '../services/GitClient';
 import {
   firstLines,
@@ -294,8 +295,12 @@ export async function prepareRun(
         notes.push(`${repo.name} could not be fetched; read as it was`);
       placed.push(name);
       paths.set(name, repo.path);
-    } catch {
-      notes.push(`${repo.name} could not be read`);
+    } catch (e) {
+      notes.push(
+        e instanceof PageSettingsUnread
+          ? e.message
+          : `${repo.name} could not be read`,
+      );
       await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
     }
   }

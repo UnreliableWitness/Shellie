@@ -43,3 +43,11 @@ export const SHELLIE_KIND_WORDS: Record<ShelliePageType, string> = {
   shellieProject: 'the project page',
   shellieRepository: 'a repository page',
 };
+
+/** The front-matter keys that relate a repository page to other repository pages. */
+export const RELATIONS = [
+  'callsRepository',
+  'dependsOnRepository',
+  'usesRepositoryAsReference',
+  'showsHowToUseRepository',
+] as const;

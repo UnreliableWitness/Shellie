@@ -1,3 +1,4 @@
+import type { PageState } from './ipc';
 import type { Connection, Repo, Task } from './types';
 import { taskWorkspaces } from './workspaces';
 
@@ -11,6 +12,8 @@ export type GraphNode = {
   openTasks: number;
   prOpen: boolean;
   setupMissing: boolean;
+  /** Its settings may be in the project and could not be read. */
+  settingsUnread: boolean;
   projectName: string | null;
   foundByClaude: boolean;
 };
@@ -76,22 +79,34 @@ export function projectGraph(input: {
   connections: Pick<Connection, 'id' | 'project'>[];
   connectionId: string;
   now: Date;
+  /** The repositories whose settings are in their project, by id (`repos:pageStates`). */
+  pages?: Record<string, PageState>;
 }): ProjectGraph {
   const { repos, connections, connectionId, now } = input;
   const tasks = projectTasks(input.tasks, repos, connectionId, now);
   const open = tasks.filter((t) => t.status !== 'done');
 
-  const node = (r: Repo): GraphNode => ({
-    repoId: r.id,
-    name: r.name,
-    baseBranch: r.baseBranch,
-    openTasks: 0,
-    prOpen: false,
-    setupMissing: !r.configFound && r.overrides.setup === undefined,
-    projectName:
-      connections.find((c) => c.id === r.connectionId)?.project ?? null,
-    foundByClaude: false,
-  });
+  const node = (r: Repo): GraphNode => {
+    const page = input.pages?.[r.id] ?? { state: 'none' };
+    return {
+      repoId: r.id,
+      name: r.name,
+      baseBranch:
+        r.overrides.base ??
+        (page.state === 'settings' && page.base ? page.base : r.baseBranch),
+      openTasks: 0,
+      prOpen: false,
+      // Settings on the repository's page in the project count as found: its file is not read then.
+      setupMissing:
+        page.state === 'none' &&
+        !r.configFound &&
+        r.overrides.setup === undefined,
+      settingsUnread: page.state === 'unreadable',
+      projectName:
+        connections.find((c) => c.id === r.connectionId)?.project ?? null,
+      foundByClaude: false,
+    };
+  };
 
   const linked = repos.filter((r) => r.connectionId === connectionId).map(node);
   for (const t of open) {

@@ -49,7 +49,7 @@ import {
   cleanAll,
   cleanWorktree,
   computeStatus,
-  holding,
+  holdingSources,
   storedNames,
   trackedIn,
 } from '../secrets/status';
@@ -58,6 +58,7 @@ import {
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
   type CopyEntry,
+  folderDenyRules,
   denyTargets,
   editDenyRulesFor,
   inWorktree,
@@ -136,6 +137,7 @@ import type {
   RepoOverrides,
   SetupEvent,
   SetupState,
+  SetupStepDef,
   Task,
   TaskStatus,
   TaskSummary,
@@ -157,7 +159,25 @@ import {
   setupAgents,
   setupTabLabels,
 } from '../../shared/setupSummary';
-import type { EffectiveConfig } from '../services/effectiveConfig';
+import type { PageState } from '../../shared/ipc';
+import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
+import {
+  configBaseOf,
+  copyLists,
+  PageSettingsUnread,
+  type EffectiveConfig,
+} from '../services/effectiveConfig';
+import {
+  agentRefusalOf,
+  commandsFor as gatedCommands,
+  refusesAgents,
+  runnableOf,
+  setupOf,
+  setupWaitLineOf,
+  setupWaitOf,
+  setupWaits,
+} from '../services/commandsFor';
+import { fieldsWaiting } from '../../shared/commandsGate';
 import {
   activeHome,
   activeWorkspaces,
@@ -288,6 +308,7 @@ import type { RepoRegistry } from '../services/RepoRegistry';
 import { inspectRepo } from '../services/repoInspect';
 import {
   planSteps,
+  resumeSteps,
   type ExtraRestore,
   type SetupPlan,
   type SetupRunner,
@@ -398,11 +419,15 @@ import {
   deletesFolder,
   removalCheck,
   removalRefusal,
-  removalWork,
+  removalFiles,
+  removalSeenRefusal,
+  removeLocalFiles,
   removeWorktreeFolder,
   type RemovalDeps,
 } from '../projects/repoRemoval';
-import { seenRefusal, ShownWork } from '../projects/workAtRisk';
+import { entryParts } from '../copyEntry';
+import { localFilesOf, rootOf } from '../projects/localFiles';
+import { ShownWork } from '../projects/workAtRisk';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -496,8 +521,10 @@ export type Services = {
       denyPaths?: string[];
       brainDir?: string;
       worktrees?: string[];
+      /** This OpenCode start leaves the project's own config out. */
+      withoutProjectConfig?: boolean;
       /** A task-folder task's folders: those its agents may read, and those they may not edit. */
-      folders?: { read: string[]; denyEdit: string[] };
+      folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
       context?: string;
       /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
       brainAgent?: OpencodeBrainAgent;
@@ -539,6 +566,8 @@ export type Services = {
     repoPath: string,
     opts?: { lenient?: boolean },
   ) => Promise<EffectiveConfig>;
+  /** The settings on a repository's page in its project (`pageSettingsOf`); absent: none has any. */
+  pageSettings?: (repo: Repo) => Promise<PageSettingsRead>;
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
@@ -904,11 +933,55 @@ export function createHandlers(s: Services): Handlers {
     s.broadcast('connections:changed', s.connections.list());
   const discovery = new DiscoveryHold();
   const statusRuns = new Map<string, Promise<SecretsStatus>>();
-  const copyOf = (repoPath: string) =>
-    s
-      .loadConfig(repoPath)
-      .then((c) => c.copy)
-      .catch(() => [] as string[]);
+  /**
+   * The repository's config with setup, run and apm as they may run on this computer (the commands gate): every
+   * reader that runs them takes them from here, never from `loadConfig` alone.
+   */
+  const commandsFor = (repo: Repo, opts?: { lenient?: boolean }) =>
+    gatedCommands(
+      repo,
+      {
+        loadConfig: (p, o) => s.loadConfig(p, o),
+        accept: (id, commands) => s.repos.acceptUnchanged(id, commands),
+        autoAccepted: () => tel.event('commands.accepted', { source: 'auto' }),
+      },
+      opts,
+    );
+  /**
+   * A repository's `copy:` list; rejects with a sentence when its settings in the project cannot be read and no
+   * page list was stored before.
+   */
+  const copyOf = copyLists(
+    (p, o) => s.loadConfig(p, o),
+    () => s.repos.list(),
+  );
+  /** The same for what is only shown: none when they cannot be read (the settings themselves say why). */
+  const shownCopyOf = (repoPath: string) =>
+    copyOf(repoPath).catch(() => [] as string[]);
+  /** Whether a repository's settings are in its project; `folder` for one that is not added yet. */
+  const pageStateOf = async (
+    of: { repo: Repo } | { folder: string; connectionId: string | null },
+  ): Promise<PageState> => {
+    const repo: Repo =
+      'repo' in of
+        ? of.repo
+        : {
+            id: `folder:${of.folder}`,
+            name: path.basename(of.folder),
+            path: of.folder,
+            baseBranch: '',
+            connectionId: of.connectionId,
+            configFound: false,
+            discovered: false,
+            managed: false,
+            overrides: {},
+          };
+    const read = (await s.pageSettings?.(repo)) ?? null;
+    if (read === null) return { state: 'none' };
+    return isPageUnread(read)
+      ? { state: 'unreadable', reason: read.unreadable }
+      : { state: 'settings', base: read.baseBranch ?? null };
+  };
   /** Open (not done) tasks' worktrees of a repo that still exist, with the task id. */
   const openWorktrees = (repoId: string) =>
     s.store.state.tasks
@@ -937,6 +1010,7 @@ export function createHandlers(s: Services): Handlers {
     tasks: () => s.store.state.tasks,
     terminalCwds: () => s.terminals.cwds(),
     busy: (repo) => s.repoBusy?.(repo) ?? null,
+    copySources: copyOf,
   });
   /** What the removal questions showed, so a confirm is compared with the folder as it is then. */
   const shownRemovals = new ShownWork();
@@ -1729,7 +1803,7 @@ export function createHandlers(s: Services): Handlers {
           source: ready.branch,
           // The repo's PR target, as a dream branches from it.
           target: targetBranch(
-            (await s.loadConfig(ready.repoPath, { lenient: true })).base,
+            await configBaseOf(s.loadConfig, ready.repoPath),
             remotes,
           ),
           title: dreamPrTitle(ready.kept.map((p) => p.title)),
@@ -1741,6 +1815,7 @@ export function createHandlers(s: Services): Handlers {
       tel.event(existing ? 'pr.linked' : 'pr.created');
       return { as: 'pr', pr: { id: pr.id, url: pr.url } };
     } catch (e) {
+      if (e instanceof PageSettingsUnread) throw dreamRefusal(e.message);
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
     }
@@ -1919,28 +1994,32 @@ export function createHandlers(s: Services): Handlers {
   const LS_FILES_LIMIT_MS = 10_000;
   /**
    * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
-   * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
+   * is kept from them in a worktree `shellie use` makes after it started, and in a clone that has its own (`copyRoots`).
+   * An entry any of those repositories tracks
    * is left out. Empty for a task made before task folders.
    */
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
+    /** The kinds an entry may have: both while nothing is there to tell. */
+    const kindsOf = async (r: Repo, entry: string): Promise<boolean[]> => {
+      if (/[\\/]$/.test(entry)) return [true];
+      const at = path.join(await rootOf(r, entry), entry);
+      return fs.stat(at).then(
+        (st) => [st.isDirectory()],
+        () => [false, true],
+      );
+    };
     const lists = await Promise.all(
       taskFolderRepos(task).map(async (r) =>
         Promise.all(
-          (await copyOf(r.path)).map(async (entry) => ({
-            path: entry,
-            dir:
-              /[\\/]$/.test(entry) ||
-              (await fs
-                .stat(path.join(r.path, entry))
-                .then((st) => st.isDirectory())
-                .catch(() => false)),
-          })),
+          (await copyOf(r.path)).map(async (entry) =>
+            (await kindsOf(r, entry)).map((dir) => ({ path: entry, dir })),
+          ),
         ),
       ),
     );
     const seen = new Set<string>();
-    const entries = lists.flat().filter((e) => {
+    const entries = lists.flat(2).filter((e) => {
       const key = `${e.dir}:${e.path}`;
       if (seen.has(key)) return false;
       seen.add(key);
@@ -1968,41 +2047,59 @@ export function createHandlers(s: Services): Handlers {
       ),
     );
     const files = tracked.flat();
-    const norm = (p: string) =>
-      p
-        .replace(/\\/g, '/')
-        .replace(/^(\.\/)+/, '')
-        .replace(/\/+$/, '');
     return entries.filter((e) => {
-      const p = norm(e.path);
+      const p = entryParts(e.path)?.join('/');
       return !files.some((f) => f === p || f.startsWith(`${p}/`));
     });
   };
+
+  /** The project folders of a task folder: its own, and those of other projects' clones the task works in; real too. */
+  const projectFoldersOf = (task: Task): string[] => [
+    ...new Set(
+      [
+        path.dirname(path.dirname(task.taskFolder!)),
+        ...taskFolderRepos(task).flatMap((r) => {
+          const local = localFilesOf(r);
+          return local ? [path.dirname(path.dirname(local))] : [];
+        }),
+      ].flatMap((p) => folderPaths(p)),
+    ),
+  ];
+
+  /** The folders whose subfolders may hold copied files: the task folder's worktrees, and the projects' clones. */
+  const copyRoots = (task: Task): string[] => [
+    task.taskFolder!,
+    ...projectFoldersOf(task).map((p) => path.join(p, 'repos')),
+  ];
 
   /**
    * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
    * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
    * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
    * task folder stays readable. A folder that holds the task folder is never denied (a data folder inside a checkout).
+   * The local files Shellie keeps for its clones (`localFilesOf`) they may neither read nor edit, whether the folder is
+   * there yet or not: of the project, and of another project's clone the task works in.
    */
   const taskFolderAccess = (
     task: Task,
-  ): { read: string[]; denyEdit: string[] } | null => {
+  ): { read: string[]; denyEdit: string[]; denyRead: string[] } | null => {
     const folder = task.taskFolder;
     if (!folder) return null;
     const own = taskFolderRepos(task).map((r) => r.path);
     const unique = (list: string[]) =>
       list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
-    const denyEdit = unique([
-      path.join(path.dirname(path.dirname(folder)), 'repos'),
-      ...own,
-    ]).filter((d) => !isInside(d, folder));
+    const project = path.dirname(path.dirname(folder));
+    const denyRead = projectFoldersOf(task).map((p) => path.join(p, 'local'));
+    const readOnly = unique([path.join(project, 'repos'), ...own]).filter(
+      (d) => !isInside(d, folder),
+    );
     const outside = activeWorkspaces(task)
       .map((w) => w.worktreePath)
       .filter((p) => !isInside(folder, p) && existsSync(p));
     return {
-      read: unique([folder, ...denyEdit.filter(existsSync), ...outside]),
-      denyEdit,
+      read: unique([folder, ...readOnly.filter(existsSync), ...outside]),
+      denyEdit: [...readOnly, ...denyRead],
+      denyRead,
     };
   };
 
@@ -2047,7 +2144,10 @@ export function createHandlers(s: Services): Handlers {
             ? {
                 deny: [
                   ...deny,
-                  ...taskFolderCopyDenyRules(task.taskFolder!, copyEntries),
+                  ...copyRoots(task).flatMap((f) =>
+                    taskFolderCopyDenyRules(f, copyEntries),
+                  ),
+                  ...folders.denyRead.flatMap(folderDenyRules),
                   ...editDenyRulesFor(folders.denyEdit),
                 ],
                 additionalDirectories: folders.read,
@@ -2112,11 +2212,14 @@ export function createHandlers(s: Services): Handlers {
       return { env: {}, def };
     const command =
       def.kind === 'run' && !def.setupCommands ? def.command : undefined;
-    const repoPath = s.repos.find(ws.repoId)?.path ?? ws.worktreePath;
+    const repo = s.repos.find(ws.repoId);
     // An unreadable .shellie.yml only means the tab is not known as the tests tab.
     const testCommand = command
-      ? await s
-          .loadConfig(repoPath)
+      ? await (
+          repo
+            ? commandsFor(repo).then((g) => g.config)
+            : s.loadConfig(ws.worktreePath)
+        )
           .then((c) => testCommandFor(ws.worktreePath, c))
           .catch(() => null)
       : null;
@@ -2204,7 +2307,10 @@ export function createHandlers(s: Services): Handlers {
     const ws = terminalWorkspace(task, def);
     if (!s.runs || tabRepoSecrets(task, def).length === 0) return undefined;
     // An unreadable .shellie.yml only means the agent is not told the names.
-    return s.runs.names(task.id, ws.worktreePath).catch(() => undefined);
+    return s.runs.names(task.id, ws.worktreePath).then(
+      (r) => r.names,
+      () => undefined,
+    );
   };
 
   /** The tab's secrets; a failure to read them is the tab's start failure. */
@@ -2217,10 +2323,14 @@ export function createHandlers(s: Services): Handlers {
     if (isAgentKind(def.kind)) {
       await leakWatch.prepare(task.id).catch(() => undefined);
       const runNames = await agentRunNames(task, def);
+      // Copied files that cannot be told: the tab does not start, rather than with fewer files kept from its agent.
       const [denyPaths, copyEntries] = await Promise.all([
         agentDenyPaths(task, def),
         taskFolderCopyEntries(task),
-      ]);
+      ]).catch((e: unknown) => {
+        s.terminalFailures?.spawnFailed(def.id, def.kind, e);
+        throw e;
+      });
       return {
         env: {},
         def,
@@ -2302,7 +2412,9 @@ export function createHandlers(s: Services): Handlers {
       const denyPaths = [
         ...(secrets.denyPaths ?? []),
         ...(folders && secrets.copyEntries
-          ? taskFolderCopyTargets(task.taskFolder!, secrets.copyEntries)
+          ? copyRoots(task).flatMap((f) =>
+              taskFolderCopyTargets(f, secrets.copyEntries!),
+            )
           : []),
       ];
       started = s.terminals.spawn({
@@ -2322,7 +2434,15 @@ export function createHandlers(s: Services): Handlers {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(denyPaths.length > 0 ? { denyPaths } : {}),
-            ...(brainDir || folders ? { worktrees: folderPaths(cwd) } : {}),
+            // OpenCode also looks in the tab's folder for the developer's own agents, to deny the files to each.
+            ...(brainDir ||
+            folders ||
+            (def.kind === 'opencode' && denyPaths.length > 0)
+              ? { worktrees: folderPaths(cwd) }
+              : {}),
+            ...(extraEnv.OPENCODE_DISABLE_PROJECT_CONFIG
+              ? { withoutProjectConfig: true }
+              : {}),
             ...(brainDir ? { brainDir } : {}),
             ...(folders ? { folders } : {}),
             ...(brain
@@ -2439,6 +2559,7 @@ export function createHandlers(s: Services): Handlers {
           ready: t.status === 'ready',
           environment: t.environment,
           setupCommands: t.setup.commands,
+          setupWaited: homeWaited(t),
           workspaces: [
             home,
             ...activeWorkspaces(t).filter((w) => w.id !== home.id),
@@ -2452,7 +2573,23 @@ export function createHandlers(s: Services): Handlers {
             .map((d) => d.id),
         };
       },
-      config: (repoPath) => s.loadConfig(repoPath),
+      config: async (repoPath) => {
+        const repo = s.repos.list().find((r) => samePath(r.path, repoPath));
+        if (!repo) return s.loadConfig(repoPath);
+        // An agent asking by name never acts on commands a person has not accepted, old ones included.
+        try {
+          const { config, gate } = await commandsFor(repo);
+          return refusesAgents(gate)
+            ? { ...config, refusal: agentRefusalOf(repo.name, gate) }
+            : config;
+        } catch (e) {
+          if (!(e instanceof PageSettingsUnread)) throw e;
+          return {
+            ...(await s.loadConfig(repoPath, { lenient: true })),
+            refusal: e.message,
+          };
+        }
+      },
       openTab: openRunTab,
       kill: (id) => void stopTab(id),
       // The agent reads what comes back masked: it never sees a value, so no notice and no Production pause.
@@ -2649,6 +2786,26 @@ export function createHandlers(s: Services): Handlers {
     setupCommands: commands,
   });
 
+  /**
+   * The commands a Setup tab runs now when they are others than it was opened with: only for a repository whose
+   * commands from the project waited for a yes when the task set it up. Null: run it as it is.
+   */
+  const acceptedSetupOf = async (
+    task: Task,
+    def: TerminalDef,
+  ): Promise<string[] | null> => {
+    if (!def.setupCommands || runArgs.has(def.id)) return null;
+    const { repoId } = terminalWorkspace(task, def);
+    const repo = s.repos.find(repoId);
+    if (!repo || !(task.setup.waitedRepos ?? []).includes(repoId)) return null;
+    const { config, gate } = await commandsFor(repo);
+    if (!config.fromPage || refusesAgents(gate) || config.setup.length === 0)
+      return null;
+    return JSON.stringify(config.setup) === JSON.stringify(def.setupCommands)
+      ? null
+      : config.setup;
+  };
+
   /** A task's tabs without its Setup tab: setup commands never run again by themselves. */
   const withoutSetupTab = (defs: TerminalDef[]) =>
     defs.filter((d) => !d.setupCommands);
@@ -2731,12 +2888,20 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /** The other repos a reopen makes again, each with its own .shellie.yml copies and setup commands. */
-  const extraRestores = async (task: Task): Promise<ExtraRestore[]> => {
+  const extraRestores = async (
+    task: Task,
+    waits: string[],
+    waitedRepos: string[],
+  ): Promise<ExtraRestore[]> => {
     const out: ExtraRestore[] = [];
     for (const w of task.extraWorkspaces) {
       if (w.dropped || w.reopen === null) continue;
       const repo = s.repos.get(w.repoId);
-      const config = await s.loadConfig(repo.path);
+      const { config, gate } = await commandsFor(repo);
+      if (setupWaits(repo, gate)) {
+        waits.push(setupWaitOf(repo.name));
+        waitedRepos.push(repo.id);
+      }
       out.push({
         workspaceId: w.id,
         repoId: repo.id,
@@ -2747,6 +2912,7 @@ export function createHandlers(s: Services): Handlers {
         from: w.reopen.from,
         copy: task.setup.copy ? config.copy : [],
         copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
+        localFiles: localFilesOf(repo),
         commands: config.setup,
       });
     }
@@ -3081,9 +3247,29 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  /** The setup plan, with the work item read behind its label for the update step to reuse. */
+  /** The home's setup commands from the project waited for a yes when the task was set up. */
+  const homeWaited = (task: Task): boolean =>
+    task.repoId !== null &&
+    (task.setup.waitedRepos ?? []).includes(task.repoId);
+
+  /** Remembers that these repositories' setup waited for a yes in the task: a setup by hand then runs what is accepted. */
+  const setupWaited = async (taskId: string, repoIds: string[]) => {
+    const known = taskById(taskId).setup.waitedRepos ?? [];
+    if (repoIds.every((id) => known.includes(id))) return;
+    await mutateTask(taskId, (t) => {
+      t.setup.waitedRepos = [
+        ...new Set([...(t.setup.waitedRepos ?? []), ...repoIds]),
+      ];
+    });
+  };
+
+  /**
+   * The setup plan, with the work item read behind its label for the update step to reuse. `first`: the task's first
+   * setup, not a retry.
+   */
   const buildPlan = async (
     task: Task,
+    first: boolean,
   ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
     // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
     // Read beside the work item and the config: a slow remote must not hold Start up twice.
@@ -3093,8 +3279,8 @@ export function createHandlers(s: Services): Handlers {
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
     // Side by side, so Start waits for the slowest read and not for all of them.
-    const [config, details, read, repositories] = await Promise.all([
-      s.loadConfig(repo.path),
+    const [{ config, gate }, details, read, repositories] = await Promise.all([
+      commandsFor(repo),
       workItemDetails(task, repo),
       reopening ? undefined : startRead(task, repo, startSettings),
       listing,
@@ -3114,6 +3300,26 @@ export function createHandlers(s: Services): Handlers {
       }),
     );
     const updateDetail = read?.detail;
+    // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
+    const homeRuns = !(reopening && task.reopen === null);
+    const waitedRepos: string[] = [];
+    if (homeRuns && setupWaits(repo, gate)) waitedRepos.push(repo.id);
+    const commands = setupOf(config, task.setup.commands, homeWaited(task));
+    // Only the home repository installs agent packages, so only its line names them.
+    const homeLine = homeRuns ? setupWaitLineOf(repo, gate) : null;
+    const waits = homeLine ? [homeLine] : [];
+    // Once per task, when it first starts. Counts per state only: no repository, command or name.
+    if (first && !reopening)
+      tel.event('commands.gate', undefined, {
+        file: gate.state === 'file' ? 1 : 0,
+        accepted: gate.state === 'accepted' ? 1 : 0,
+        waiting: gate.state === 'waiting' ? 1 : 0,
+        never: gate.state === 'never' ? 1 : 0,
+      });
+    const restores = reopening
+      ? await extraRestores(task, waits, waitedRepos)
+      : undefined;
+    await setupWaited(task.id, waitedRepos);
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d, repositories);
     const plan: SetupPlan = {
@@ -3125,10 +3331,11 @@ export function createHandlers(s: Services): Handlers {
       baseRef: task.baseRef,
       copy: task.setup.copy ? config.copy : [],
       copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
-      commands: task.setup.commands,
+      localFiles: localFilesOf(repo),
+      commands,
       cloneNodeModules:
         Boolean(s.platform.cloneDir) &&
-        task.setup.commands.some((c) => c.trim() === 'npm ci'),
+        commands.some((c) => c.trim() === 'npm ci'),
       apmTargets: hasApm
         ? config.apm
           ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
@@ -3158,16 +3365,20 @@ export function createHandlers(s: Services): Handlers {
         ? {
             // Only workspaces Reopen marked are made again; the home's mark is absent when dropped or kept.
             skipHome: task.reopen === null,
-            extraRestores: await extraRestores(task),
+            extraRestores: restores,
           }
         : {}),
+      ...(waits.length > 0 ? { commandsWait: waits } : {}),
       ...(brainOfTask ? { brain: brainOfTask } : {}),
     };
     return read ? { plan, read } : { plan };
   };
 
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
-  const runSetup = async (taskId: string, fromStep?: number): Promise<void> => {
+  const runSetup = async (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ): Promise<void> => {
     let state: SetupState | undefined;
     let finishedEvent: SetupEvent | null = null;
     const t0 = Date.now();
@@ -3177,7 +3388,7 @@ export function createHandlers(s: Services): Handlers {
         'setup.finished',
         {
           ok,
-          retry: fromStep !== undefined,
+          retry: finished !== undefined,
           failedStep:
             failedStep === null
               ? 'none'
@@ -3187,13 +3398,18 @@ export function createHandlers(s: Services): Handlers {
       );
     try {
       const task = taskById(taskId);
-      const built = await buildPlan(task);
+      const built = await buildPlan(task, finished === undefined);
       const { plan } = built;
       // A retry reads the item again: its state may have changed since.
-      let preread = fromStep === undefined ? built.read : undefined;
+      let preread = finished === undefined ? built.read : undefined;
       steps = planSteps(plan);
+      const resume = finished ? resumeSteps(steps, finished) : null;
       const current: SetupState = {
-        steps: steps.map((def) => ({ def, status: 'todo' })),
+        // Done before stays done, also behind a step that fails again: the next retry does not run it twice.
+        steps: steps.map((def, i) => ({
+          def,
+          status: resume?.done.has(i) ? 'done' : 'todo',
+        })),
         log: [],
         finished: false,
         ok: null,
@@ -3202,7 +3418,7 @@ export function createHandlers(s: Services): Handlers {
       state = current;
       setupStates.set(taskId, current);
       const result = await s.runner.run(plan, {
-        fromStep,
+        ...resume,
         onEvent: (e) => {
           applySetupEvent(current, e);
           if (e.type === 'step' && e.ms !== undefined)
@@ -3350,8 +3566,11 @@ export function createHandlers(s: Services): Handlers {
     if (finishedEvent) s.broadcast('setup', finishedEvent);
   };
 
-  const startSetupInBackground = (taskId: string, fromStep?: number) => {
-    void runSetup(taskId, fromStep);
+  const startSetupInBackground = (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ) => {
+    void runSetup(taskId, finished);
   };
 
   /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
@@ -3529,6 +3748,15 @@ export function createHandlers(s: Services): Handlers {
       const why = useRefusal(task, target);
       if (why) refuse(why);
     }
+    const { gate: now } = await commandsFor(s.repos.get(target.repoId)).catch(
+      (e: unknown) => {
+        if (e instanceof PageSettingsUnread) return refuse(e.message);
+        throw e;
+      },
+    );
+    // An agent never sets up a repository whose commands wait for a person's yes, not even with the old ones.
+    if (via === 'agent' && refusesAgents(now))
+      refuse(agentRefusalOf(target.name, now));
     if (signal?.aborted) throw new Error('Cancelled');
     // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
     if (inFlight.has(taskId))
@@ -3537,6 +3765,16 @@ export function createHandlers(s: Services): Handlers {
     try {
       const made = await makeUsed(taskId, target, repos, out, have ?? null);
       outcome('made');
+      // The button has no setup page of its own to say it on.
+      const repo = s.repos.get(target.repoId);
+      const { gate } = await commandsFor(repo).catch(() => ({ gate: null }));
+      if (via === 'button' && gate && setupWaits(repo, gate)) {
+        await setupWaited(taskId, [repo.id]);
+        s.broadcast('notice', {
+          level: 'warn',
+          message: setupWaitOf(target.name),
+        });
+      }
       return made;
     } catch (e) {
       outcome('failed');
@@ -3566,7 +3804,7 @@ export function createHandlers(s: Services): Handlers {
     const task = taskById(taskId);
     const taskFolder = task.taskFolder!;
     const repo = s.repos.get(target.repoId);
-    const config = await s.loadConfig(repo.path);
+    const { config } = await commandsFor(repo);
     const promote = !resume && hasNoRepo(task);
     const isHome = promote || resume?.id === HOME_ID;
     let worktreePath: string;
@@ -3614,6 +3852,7 @@ export function createHandlers(s: Services): Handlers {
           worktreePath,
           copy: copy ? config.copy : [],
           copyAgentConfig: copy && config.copyAgentConfig !== false,
+          localFiles: localFilesOf(repo),
           cloneNodeModules:
             Boolean(s.platform.cloneDir) &&
             commands.some((c) => c.trim() === 'npm ci'),
@@ -5273,7 +5512,31 @@ export function createHandlers(s: Services): Handlers {
       });
       return { ...r, secretsFound };
     },
+    'repos:pageState': (folder, connectionId) =>
+      pageStateOf({ folder, connectionId }),
+    'repos:pageStates': async () => {
+      const states = await Promise.all(
+        s.repos
+          .list()
+          .map(async (r) => [r.id, await pageStateOf({ repo: r })] as const),
+      );
+      return Object.fromEntries(
+        states.filter(([, now]) => now.state !== 'none'),
+      );
+    },
     'repos:add': async (folder, options) => {
+      // Shellie does not read the file of a repository whose settings are in the project: it writes none either.
+      if (options?.writeConfig !== undefined) {
+        const now = await pageStateOf({
+          folder,
+          connectionId: options.connectionId ?? null,
+        });
+        if (now.state === 'unreadable') throw new Error(now.reason);
+        if (now.state === 'settings')
+          throw new Error(
+            `${path.basename(folder)}'s settings come from the project. Shellie does not write a .shellie.yml for it.`,
+          );
+      }
       // A new repo inherits its project's on-start options until it gets its own.
       const repo = await s.repos.add(folder, options);
       reposChanged();
@@ -5300,9 +5563,11 @@ export function createHandlers(s: Services): Handlers {
         if (refusal) throw new Error(refusal);
         // What the folder holds now against what the person saw; a removal that stopped half way was confirmed then.
         if (!repo.removing) {
-          const seen = seenRefusal(
-            shownRemovals.get(options.seen, `remove:${repo.id}`),
-            await removalWork(d, repo),
+          const seen = await removalSeenRefusal(
+            d,
+            repo,
+            shownRemovals,
+            options.seen,
           );
           if (seen) throw new Error(seen);
         }
@@ -5314,7 +5579,10 @@ export function createHandlers(s: Services): Handlers {
         await s.repos.remove(id, {
           deleteFolder: true,
           root,
-          alsoDelete: () => removeWorktreeFolder(root, repo),
+          alsoDelete: async () => {
+            await removeWorktreeFolder(root, repo);
+            await removeLocalFiles(root, repo);
+          },
         });
       } else await s.repos.remove(id);
       reposChanged();
@@ -5368,6 +5636,7 @@ export function createHandlers(s: Services): Handlers {
         .max(500)
         .optional()
         .parse(o?.acceptFork);
+      const before = s.repos.find(repoId);
       const result = await repointRepo(
         {
           repo: (x) => s.repos.find(x),
@@ -5391,8 +5660,13 @@ export function createHandlers(s: Services): Handlers {
         { acceptFork },
       );
       if (result.ok) reposChanged();
+      // What Shellie kept for its own copy stays where it is: said, never deleted unasked.
+      const keptIn = result.ok && before ? localFilesOf(before) : null;
+      const files = keptIn ? await removalFiles(before!) : [];
       tel.event('repo.usePath', { ok: result.ok });
-      return result;
+      return keptIn && files.length > 0
+        ? { ok: true, kept: { folder: keptIn, files } }
+        : result;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),
@@ -5424,16 +5698,39 @@ export function createHandlers(s: Services): Handlers {
       const repo = s.repos.get(repoId).configFound
         ? s.repos.get(repoId)
         : await s.repos.refresh(repoId);
-      const { sources, file, fileError, ...config } = await s.loadConfig(
-        repo.path,
-        { lenient: true },
-      );
+      // New task, quick start, the run tabs and the palette offer only the commands that may run here.
+      const {
+        config: gated,
+        gate,
+        defaults,
+      } = await commandsFor(repo, {
+        lenient: true,
+      });
+      const {
+        sources,
+        file,
+        fileError,
+        pageUnread,
+        fromPage,
+        pageCommands,
+        ...config
+      } = gated;
       return {
         config,
         worktreeRoot: worktreeRoot(repo.path),
         sources,
         file,
         fileError,
+        ...(pageUnread && { pageUnread }),
+        ...(fromPage &&
+          pageCommands &&
+          defaults && {
+            page: {
+              commands: pageCommands,
+              defaults,
+              waits: fieldsWaiting(gate, repo.overrides),
+            },
+          }),
       };
     },
 
@@ -5513,15 +5810,20 @@ export function createHandlers(s: Services): Handlers {
       if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
+      let unread: string | null = null;
+      // None when the config cannot be read: nothing says they may run here.
+      let commands: string[] = [];
       try {
-        const config = await s.loadConfig(repo.path, { lenient: true });
+        const { config } = await commandsFor(repo, { lenient: true });
+        if (config.pageUnread) unread = config.fileError;
+        commands = runnableOf(config, input.commands);
         summary = buildSetupSummary({
           repoId: repo.id,
           branch,
           base: input.baseRef,
           config,
           copy: input.copy,
-          commands: input.commands,
+          commands,
           tabs: setupTabLabels(input, s.platform.shellLabel),
           agents: setupAgents(input),
           workItem: input.workItem,
@@ -5536,6 +5838,10 @@ export function createHandlers(s: Services): Handlers {
       } catch {
         // The summary is for display; a config that cannot be read now shows up in setup itself.
       }
+      if (unread !== null) {
+        for (const k of keys) creating.delete(k);
+        throw new Error(unread);
+      }
       const task = newTask(input, {
         repoId: repo.id,
         slug,
@@ -5543,7 +5849,7 @@ export function createHandlers(s: Services): Handlers {
         worktreePath,
         baseRef: input.baseRef,
         copy: input.copy,
-        commands: input.commands,
+        commands,
         summary,
         connectionId: taskFolder ? connectionId : repo.connectionId,
         environment,
@@ -5578,14 +5884,22 @@ export function createHandlers(s: Services): Handlers {
     'tasks:setupState': async (taskId) => setupStates.get(taskId) ?? null,
     'tasks:retrySetup': async (taskId) => {
       claim(taskId, ['setup-failed'], 'retry the setup of');
-      const from = setupStates.get(taskId)?.failedStep ?? 0;
+      const before = setupStates.get(taskId);
+      // Every step that is done, also after the one that failed: a retry before this one may have left it out.
+      const finished = (before?.steps ?? [])
+        .filter(
+          (x, i) =>
+            x.status === 'done' ||
+            (x.status === 'warn' && i < (before?.failedStep ?? 0)),
+        )
+        .map((x) => x.def);
       try {
         await patchTask(taskId, { status: 'setting-up' });
       } catch (e) {
         release(taskId);
         throw e;
       }
-      startSetupInBackground(taskId, from);
+      startSetupInBackground(taskId, finished);
       tel.event('setup.retried');
     },
     'tasks:cancelSetup': (taskId) =>
@@ -6206,7 +6520,12 @@ export function createHandlers(s: Services): Handlers {
       const owner = s.store.state.tasks.find((t) =>
         t.terminals.some((x) => x.id === id),
       );
-      const def = owner?.terminals.find((x) => x.id === id);
+      const listed = owner?.terminals.find((x) => x.id === id);
+      // A Setup tab of a repository whose commands waited for a yes runs what is accepted by now.
+      const accepted =
+        owner && listed ? await acceptedSetupOf(owner, listed) : null;
+      const def =
+        listed && accepted ? { ...listed, setupCommands: accepted } : listed;
       const known = s.terminals.has(id);
       // Claude Code resumes its conversation instead of starting a new one. OpenCode gets its env built again, so
       // a start without the project config (#109) lasts until the next Restart only.
@@ -6217,6 +6536,7 @@ export function createHandlers(s: Services): Handlers {
       if (
         known &&
         !stale &&
+        !accepted &&
         def?.kind !== 'claude' &&
         def?.kind !== 'opencode'
       ) {
@@ -6225,6 +6545,10 @@ export function createHandlers(s: Services): Handlers {
         return;
       }
       if (!owner || !def) throw new Error(`Unknown terminal ${id}`);
+      if (accepted)
+        await updateTerminals(owner.id, (list) =>
+          list.map((x) => (x.id === id ? def : x)),
+        );
       // After an app relaunch the manager is empty while the task still lists its terminals.
       if (!known && owner.status !== 'ready')
         throw new Error(
@@ -6294,10 +6618,7 @@ export function createHandlers(s: Services): Handlers {
           git: s.git,
           repoPath: repo.path,
           worktrees: async () => {
-            const copy = await s
-              .loadConfig(repo.path)
-              .then((c) => c.copy)
-              .catch(() => [] as string[]);
+            const copy = await shownCopyOf(repo.path);
             return s.store.state.tasks
               .filter((t) => t.status !== 'done')
               .flatMap((t) => activeWorkspaces(t))
@@ -6336,7 +6657,8 @@ export function createHandlers(s: Services): Handlers {
         return computeStatus({
           repoId,
           repoPath: repo.path,
-          copy: await copyOf(repo.path),
+          rootOf: (entry) => rootOf(repo, entry),
+          copy: await shownCopyOf(repo.path),
           store: s.secrets,
           git: s.git,
           userSecretsDir: discoverDeps.userSecretsDir,
@@ -6590,15 +6912,17 @@ export function createHandlers(s: Services): Handlers {
       // Read-only, like secrets:status: a removed repo answers empty.
       const repo = s.repos.find(repoId);
       if (!repo) return { entries: [], suggestions: [] };
-      const copy = await copyOf(repo.path);
+      const copy = await shownCopyOf(repo.path);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,
+        rootOf: (entry) => rootOf(repo, entry),
         secretFiles: async (repoPath) => {
           const tracked = await trackedIn(s.git, repoPath);
           if (!tracked) return [];
           return (
-            await holding(
+            await holdingSources(
               repoPath,
+              (entry) => rootOf(repo, entry),
               copy,
               storedNames(s.secrets, repoId),
               tracked,
@@ -6617,7 +6941,9 @@ export function createHandlers(s: Services): Handlers {
     },
     'repos:reveal': async (repoId, rel) => {
       const repo = s.repos.get(repoId);
-      const target = rel === null ? repo.path : insideDir(repo.path, rel);
+      // A copied file of a clone Shellie keeps may be in its local folder.
+      const target =
+        rel === null ? repo.path : insideDir(await rootOf(repo, rel), rel);
       if (target === null) throw new Error('That path is outside the repo');
       if (rel === null && s.openPath) {
         await openFolder(target);
@@ -6650,6 +6976,12 @@ export function createHandlers(s: Services): Handlers {
     'repos:createConfigFile': async (repoId) => {
       const repo = await s.repos.refresh(repoId);
       const effective = await s.loadConfig(repo.path, { lenient: true });
+      if (effective.pageUnread) throw new Error(effective.fileError ?? '');
+      // Written to the file, the page's commands would count as this computer's own and be accepted unseen.
+      if (effective.fromPage)
+        throw new Error(
+          `${repo.name}'s settings are in the project. Shellie does not read .shellie.yml for it.`,
+        );
       const text = configDiffYaml(
         effective,
         await shellieDefaults(repo.path, false, s.git),

@@ -361,7 +361,11 @@ export class FetchQueue {
   /** The folder name of the connection's project, chosen once; null when the connection is gone. */
   private async projectOf(connectionId: string): Promise<string | null> {
     const slug = await this.projectName(connectionId);
-    if (slug !== null) this.projects[connectionId] = slug;
+    if (slug !== null && this.projects[connectionId] !== slug) {
+      this.projects[connectionId] = slug;
+      // Kept at once: else the next start finds the folder on disk and picks another name.
+      this.save();
+    }
     return slug;
   }
 
@@ -517,6 +521,11 @@ export class FetchQueue {
     for (const n of onDisk) taken.add(n.replace(/\.worktrees$/i, ''));
     for (const f of held)
       if (path.dirname(f) === repos.toLowerCase()) taken.add(path.basename(f));
+    // Local files left for a clone that is gone may be another repository's secrets: its name is never given again.
+    for (const n of await fs
+      .readdir(path.join(path.dirname(repos), 'local'))
+      .catch(() => [] as string[]))
+      taken.add(n);
     return repositoryFolder(this.d.root, project, identity, taken);
   }
 

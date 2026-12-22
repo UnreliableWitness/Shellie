@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { type GraphEdge, projectGraph } from '../../../shared/projectGraph';
 import type { Connection } from '../../../shared/types';
 import { Band } from '../../components/home/Band';
+import { api } from '../../api';
+import { useProjectRead } from '../../components/brain/project/useProjectRead';
 import { PopupMenu, StateDot } from '../../components/ui';
 import { taskLabel } from '../../format';
 import { useStore } from '../../store';
@@ -21,6 +23,11 @@ export function ReposBand({ connection }: { connection: Connection }) {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
+  const { value: pages } = useProjectRead(
+    () => api().invoke('repos:pageStates'),
+    {},
+    [],
+  );
   const graph = useMemo(
     () =>
       projectGraph({
@@ -29,8 +36,9 @@ export function ReposBand({ connection }: { connection: Connection }) {
         connections,
         connectionId: id,
         now: new Date(),
+        pages: pages ?? {},
       }),
-    [tasks, repos, connections, id],
+    [tasks, repos, connections, id, pages],
   );
   // A list by default; the graph when asked for, remembered.
   const [view, setView] = useState<'list' | 'graph'>(() =>
@@ -109,10 +117,16 @@ export function ReposBand({ connection }: { connection: Connection }) {
                   </span>
                   <span
                     className={
-                      n.setupMissing ? 'small text-warn' : 'small text-green'
+                      n.setupMissing || n.settingsUnread
+                        ? 'small text-warn'
+                        : 'small text-green'
                     }
                   >
-                    {n.setupMissing ? 'no .shellie.yml' : 'setup ready'}
+                    {n.settingsUnread
+                      ? 'settings not readable'
+                      : n.setupMissing
+                        ? 'no .shellie.yml'
+                        : 'setup ready'}
                   </span>
                 </button>
               </li>

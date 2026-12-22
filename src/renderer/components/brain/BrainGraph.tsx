@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { BrainPageRow } from '../../../shared/brain';
 import {
   fitLayout,
   neighbours,
@@ -7,6 +6,7 @@ import {
   pageGraph,
   seedLayout,
   settleLayout,
+  type GraphRow,
 } from './pageGraph';
 import { plural } from '../../../shared/text';
 
@@ -23,7 +23,7 @@ const DRIFT_MS = 1600;
  * float; hovering or focusing a page lights its links and names its neighbours, a click or Enter opens it. Pages in
  * `newPaths` get a ring. Positions are written straight to the SVG each frame, not through React. With reduced
  * motion the dots are drawn in place and nothing moves. `focus` lights a page and its links as hovering does, and
- * `matches` dims every other page (the Explore view without 3D uses both); `height` replaces the default 300 px.
+ * `matches` dims every other page (the sky without 3D uses both); `height` replaces the default 300 px.
  */
 export function BrainGraph({
   rows,
@@ -31,13 +31,16 @@ export function BrainGraph({
   onOpen,
   focus = null,
   matches = null,
+  ringed,
   height = HEIGHT,
 }: {
-  rows: BrainPageRow[];
+  rows: GraphRow[];
   newPaths: Set<string>;
   onOpen: (path: string) => void;
   focus?: string | null;
   matches?: ReadonlySet<string> | null;
+  /** Pages there is a question about. */
+  ringed?: ReadonlySet<string>;
   height?: number;
 }) {
   const graph = useMemo(() => pageGraph(rows), [rows]);
@@ -247,6 +250,9 @@ export function BrainGraph({
                 <title>{n.title}</title>
                 {newPaths.has(n.path) && (
                   <circle r={r + 5} className="brain-graph-new" />
+                )}
+                {ringed?.has(n.path) && (
+                  <circle r={r + 8} className="brain-graph-ringed" />
                 )}
                 <circle r={r} className="brain-graph-dot" />
                 {(labelled.has(i) || (lit?.has(i) ?? false)) && (

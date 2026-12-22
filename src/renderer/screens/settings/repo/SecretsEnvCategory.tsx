@@ -19,6 +19,7 @@ import { useStore } from '../../../store';
 import { StatusPanel } from '../../SecretsScreen';
 import { SECRETS_KEYWORDS } from '../SecretsCategory';
 import { Loading } from './GeneralCategory';
+import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
 
 /** A repo can default to Development or Test only. */
@@ -201,109 +202,113 @@ export function SecretsEnvCategory({
         keywords={['copy', '.env', 'env', 'appsettings', 'local', 'worktree']}
         {...yamlRow(settings, 'copy')}
       >
-        {!settings.config ? (
-          <Loading />
-        ) : (
-          <>
-            <ul
-              className="settings-copy-list"
-              aria-label="Files copied into each worktree"
-            >
-              {(copy?.entries ?? []).map((e) => (
-                <li key={e.path}>
-                  <span className="mono">{e.path}</span>
-                  <span className={`tag ${STATE[e.state].tag}`}>
-                    {STATE[e.state].label}
-                  </span>
-                  {e.state === 'holdsSecrets' && (
-                    <button
-                      type="button"
-                      className="link"
-                      onClick={() => go({ kind: 'secrets', repoId: repo.id })}
-                    >
-                      Manage
-                    </button>
-                  )}
-                  <span className="settings-copy-actions">
-                    <button
-                      type="button"
-                      className="btn btn-subtle btn-sm"
-                      aria-label={`Reveal ${e.path}`}
-                      disabled={e.state === 'missing' || e.state === 'outside'}
-                      onClick={() =>
-                        void tryInvoke(
-                          () => api().invoke('repos:reveal', repo.id, e.path),
-                          notify,
-                        )
-                      }
-                    >
-                      Reveal
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-subtle btn-sm"
-                      aria-label={`Remove ${e.path}`}
-                      onClick={() =>
-                        setCopyList(list.filter((p) => p !== e.path))
-                      }
-                    >
-                      Remove
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {copy && copy.entries.length === 0 && (
-              <div className="muted">No files are copied.</div>
-            )}
-            <span ref={setAddAnchor}>
-              <button
-                type="button"
-                className="btn btn-subtle"
-                aria-haspopup="menu"
-                aria-expanded={adding}
-                onClick={() => setAdding((o) => !o)}
+        <PageField settings={settings} k="copy">
+          {!settings.config ? (
+            <Loading />
+          ) : (
+            <>
+              <ul
+                className="settings-copy-list"
+                aria-label="Files copied into each worktree"
               >
-                <Add16Regular /> Add file&hellip;
-              </button>
-            </span>
-            <PopupMenu
-              label="Add a file to copy"
-              anchor={addAnchor}
-              open={adding}
-              align="start"
-              onClose={() => setAdding(false)}
-            >
-              {suggestions.map((s) => (
+                {(copy?.entries ?? []).map((e) => (
+                  <li key={e.path}>
+                    <span className="mono">{e.path}</span>
+                    <span className={`tag ${STATE[e.state].tag}`}>
+                      {STATE[e.state].label}
+                    </span>
+                    {e.state === 'holdsSecrets' && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => go({ kind: 'secrets', repoId: repo.id })}
+                      >
+                        Manage
+                      </button>
+                    )}
+                    <span className="settings-copy-actions">
+                      <button
+                        type="button"
+                        className="btn btn-subtle btn-sm"
+                        aria-label={`Reveal ${e.path}`}
+                        disabled={
+                          e.state === 'missing' || e.state === 'outside'
+                        }
+                        onClick={() =>
+                          void tryInvoke(
+                            () => api().invoke('repos:reveal', repo.id, e.path),
+                            notify,
+                          )
+                        }
+                      >
+                        Reveal
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-subtle btn-sm"
+                        aria-label={`Remove ${e.path}`}
+                        onClick={() =>
+                          setCopyList(list.filter((p) => p !== e.path))
+                        }
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {copy && copy.entries.length === 0 && (
+                <div className="muted">No files are copied.</div>
+              )}
+              <span ref={setAddAnchor}>
                 <button
-                  key={s}
+                  type="button"
+                  className="btn btn-subtle"
+                  aria-haspopup="menu"
+                  aria-expanded={adding}
+                  onClick={() => setAdding((o) => !o)}
+                >
+                  <Add16Regular /> Add file&hellip;
+                </button>
+              </span>
+              <PopupMenu
+                label="Add a file to copy"
+                anchor={addAnchor}
+                open={adding}
+                align="start"
+                onClose={() => setAdding(false)}
+              >
+                {suggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="menu-item mono"
+                    onClick={() => {
+                      setAdding(false);
+                      add(s);
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+                <button
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  className="menu-item mono"
+                  className="menu-item"
                   onClick={() => {
                     setAdding(false);
-                    add(s);
+                    void choose();
                   }}
                 >
-                  {s}
+                  Choose a file&hellip;
                 </button>
-              ))}
-              <button
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                className="menu-item"
-                onClick={() => {
-                  setAdding(false);
-                  void choose();
-                }}
-              >
-                Choose a file&hellip;
-              </button>
-            </PopupMenu>
-          </>
-        )}
+              </PopupMenu>
+            </>
+          )}
+        </PageField>
       </SettingRow>
       <SettingRow
         id="repo-secrets-agent-config"
@@ -314,17 +319,19 @@ export function SecretsEnvCategory({
         keywords={['copyAgentConfig', 'mcp', 'opencode', 'agent']}
         {...yamlRow(settings, 'copyAgentConfig')}
       >
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            disabled={!settings.config}
-            checked={settings.config?.copyAgentConfig ?? true}
-            onChange={(e) =>
-              void settings.set('copyAgentConfig', e.target.checked)
-            }
-          />{' '}
-          Copy agent config
-        </label>
+        <PageField settings={settings} k="copyAgentConfig">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              disabled={!settings.config}
+              checked={settings.config?.copyAgentConfig ?? true}
+              onChange={(e) =>
+                void settings.set('copyAgentConfig', e.target.checked)
+              }
+            />{' '}
+            Copy agent config
+          </label>
+        </PageField>
       </SettingRow>
     </SettingsCategory>
   );

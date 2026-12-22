@@ -190,11 +190,6 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
         sub: "Keeps a copy of your team's wiki in the brain",
         tone: 'off',
         state: 'Not set up',
-        needs: {
-          text: 'Choose the wiki this brain follows.',
-          button: 'Open settings',
-          action: 'open-settings',
-        },
       },
       brain,
     );
@@ -637,6 +632,26 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
   );
 }
 
+/**
+ * What of the Brain keeper waits for a person; null when this brain has no keeper, or its work cannot be read here. The
+ * project's bots (`bot:get`) are this brain's when their brain is this one.
+ */
+export function keeperOpen(
+  bots: BotsView,
+  brainId: string,
+): { proposals: number; questions: number } | null {
+  if (
+    bots.brain?.id !== brainId ||
+    bots.keeperUnreadable ||
+    !bots.bots.some((c) => c.bot.kind === 'keeper')
+  )
+    return null;
+  return {
+    proposals: bots.proposals.filter((p) => p.state === 'open').length,
+    questions: bots.questions.filter((q) => q.state === 'open').length,
+  };
+}
+
 function keeperRow(input: SourcesInput, log: Log): SourceRow {
   const { brain, now } = input;
   const row: SourceRow = {
@@ -696,8 +711,10 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
     last: last ? when(last.at, now) : '',
     lines,
   };
-  const open = bots.proposals.filter((p) => p.state === 'open').length;
-  const asked = bots.questions.filter((q) => q.state === 'open').length;
+  const { proposals: open, questions: asked } = keeperOpen(bots, brain.id) ?? {
+    proposals: 0,
+    questions: 0,
+  };
   if (asked > 0) {
     const waiting = `${open + asked} proposals and questions wait for you`;
     return {

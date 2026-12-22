@@ -2,8 +2,6 @@
 @import 'highlight.js/styles/github-dark.css' (prefers-color-scheme: dark);
 
 .doc-md {
-  max-width: 860px;
-  margin: 0 auto;
   padding: 24px 32px;
   font-size: 14px;
   line-height: 1.6;
@@ -267,7 +265,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A document takes the width of the pane, its type grows with it as in the brain's Read view (headings in em follow). */
+.docs-scroll .doc-md {
+  font-size: clamp(14px, calc(14px + (100cqw - 860px) * 0.017), 22px);
+}
+.docs-scroll .doc-md h1 {
+  font-size: 1.43em;
+}
+.docs-scroll .doc-md h2 {
+  font-size: 1.14em;
+}
+.docs-scroll .doc-md h3,
+.docs-scroll .doc-md h4 {
+  font-size: 1em;
+}
 .docs-scroll {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
