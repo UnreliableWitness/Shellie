@@ -304,7 +304,6 @@ export function BrainProject({
           brainId={brainId}
           fetches={fetches}
           onLeaveOut={(id) => editor.leaveById(id, true)}
-          settingUp
         />
         <ProjectFirstTime
           view={view}

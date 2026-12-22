@@ -110,8 +110,6 @@ type Props = {
   fetches: Record<string, FetchState>;
   /** Leave out on a failed download's card: the screen's editor does it, so the map and the part follow. */
   onLeaveOut: (identity: string) => void;
-  /** The project is still being set up (the first time): a ready computer does not invite a task yet. */
-  settingUp?: boolean;
 };
 
 /**
@@ -129,13 +127,7 @@ export function ComputerTodos(props: Props) {
 const isDownload = (t: Todo) =>
   t.lines[0].about === 'repository' && t.lines[0].fix?.kind !== 'confirm-fork';
 
-function Todos({
-  connectionId,
-  brainId,
-  fetches,
-  onLeaveOut,
-  settingUp = false,
-}: Props) {
+function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
   const { report, failed, checking, againFailed, again } = useProjectReport(
     connectionId,
     brainId,
