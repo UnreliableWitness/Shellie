@@ -10,12 +10,16 @@ import { GitMissing, gitStep } from '../guide/gitStep';
 import { Guide } from '../guide/Guide';
 import { shareKey, useGuideCount } from '../guide/guideCount';
 import { ordered } from '../guide/guideSteps';
-import { orgName } from '../sharing';
+import { ShareAccess } from './ShareAccess';
 import { ShareFooter, ShareNow, SourcesLine } from './ShareParts';
-import { atWork, useShareRun, type Where } from './shareWait';
+import { atWork, useShareRun } from './shareWait';
+import { ShareWhere, whereOf, type WherePick } from './ShareWhere';
 import { useStepFocus } from './useStepFocus';
 
-/** The guide for sharing through a git repo: where it lives, a token when nothing here opens it, the check, the link. */
+/**
+ * The guide for sharing through a git repo: where it lives, a token when nothing here opens it, the check, the link,
+ * and for a repo with a GitHub project who gets access to it.
+ */
 export function ShareGit({
   brain,
   entered,
@@ -43,12 +47,16 @@ export function ShareGit({
   const [saved] = useState(() =>
     run?.target.way === 'git' ? run.target : undefined,
   );
-  const [picked, setPicked] = useState<Where | null>(saved?.where ?? null);
+  const [pick, setPick] = useState<WherePick>(saved?.where ?? 'customer');
   const [repoName, setRepoName] = useState(saved?.repoName ?? brain.name);
   const [repoUrl, setRepoUrl] = useState(saved?.repoUrl ?? '');
   const [repoToken, setRepoToken] = useState(saved?.repoToken ?? '');
-  /** "Where the repo lives" is answered. */
+  /** "Where it lives" is answered. */
   const [placed, setPlaced] = useState(saved !== undefined);
+  /** "Use a repo someone made" was pressed: the step opens at the address. */
+  const [toAddress, setToAddress] = useState(false);
+  /** Access is being given: the card stays until it shows how that went. */
+  const [giving, setGiving] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -63,19 +71,17 @@ export function ShareGit({
     };
   }, []);
 
-  // A GitHub project cannot hold a shared brain: its own repo is the way, or the company home.
-  const viaProject = connection ? azureOnly(connection) : true;
-  const where: Where =
-    picked ?? (home ? 'company' : viaProject ? 'customer' : 'repo');
-  const customerOrg = connection ? orgName(connection.organizationUrl) : '';
-  const org =
-    where === 'company' && home ? orgName(home.organizationUrl) : customerOrg;
+  const where = whereOf(pick, home);
+  /** The repo Shellie makes is on GitHub, where nobody comes in with the project by itself. */
+  const github = where === 'customer' && !!connection && !azureOnly(connection);
 
   const share = () =>
     sharing.share({ way: 'git', where, repoName, repoUrl, repoToken });
   const result = run?.result ?? null;
   const shared =
     result?.status === 'shared' && 'joinLink' in result ? result : null;
+  const refused = result?.status === 'cannotCreate' ? result : null;
+  const asksAccess = github && shared !== null && !run?.accessOver;
   const needs = result?.status === 'needsToken' ? result : null;
   // A typed token that did not open the repo, or is tried now: the field stays, for another one.
   const trying =
@@ -88,7 +94,7 @@ export function ShareGit({
 
   const steps = ordered([
     gitStep(setup, under || shared !== null),
-    { id: 'where', title: 'Where the repo lives', ok: placed },
+    { id: 'where', title: 'Where it lives', ok: placed },
     // The other two homes are made by Shellie: there is nothing to open before.
     ...(where === 'repo'
       ? [
@@ -127,7 +133,7 @@ export function ShareGit({
   });
   const { guide, pressed } = useStepFocus(
     // The token field is new to the person, as another step is.
-    asksToken && open ? `${open.id}:token` : open?.id,
+    asksToken && open ? `${open.id}:token` : asksAccess ? 'access' : open?.id,
     entered,
     setup.checking || (!!run?.byPress && atWork(run)),
   );
@@ -165,97 +171,30 @@ export function ShareGit({
         return <GitMissing setup={setup} onAgain={pressed} />;
       case 'where':
         return (
-          <>
-            <fieldset className="brain-share-where">
-              <legend className="small muted">Where it lives</legend>
-              {home && (
-                <label className="checkbox">
-                  <input
-                    type="radio"
-                    name="share-where"
-                    checked={where === 'company'}
-                    onChange={() => setPicked('company')}
-                  />
-                  Company brain home ({orgName(home.organizationUrl)})
-                </label>
-              )}
-              {viaProject ? (
-                <label className="checkbox">
-                  <input
-                    type="radio"
-                    name="share-where"
-                    checked={where === 'customer'}
-                    onChange={() => setPicked('customer')}
-                  />
-                  This customer project ({customerOrg}/{connection?.project})
-                </label>
-              ) : (
-                <p className="small muted">
-                  A GitHub project cannot hold a shared brain. Share it through
-                  a repo you made.
-                </p>
-              )}
-              <label className="checkbox">
-                <input
-                  type="radio"
-                  name="share-where"
-                  checked={where === 'repo'}
-                  onChange={() => setPicked('repo')}
-                />
-                A repo I made (GitHub or another git host)
-              </label>
-            </fieldset>
-            {where === 'repo' ? (
-              <>
-                <label htmlFor="share-repo-url">Repo address</label>
-                <input
-                  id="share-repo-url"
-                  className="field mono"
-                  placeholder="https://github.com/acme/project-brain"
-                  value={repoUrl}
-                  onChange={(e) => {
-                    setRepoUrl(e.target.value);
-                    // A token is for the address it was typed for.
-                    setRepoToken('');
-                  }}
-                />
-                <p className="small muted">
-                  An empty private repo (made without a README). Shellie signs
-                  in as git does on this machine, or as the GitHub CLI account
-                  that can open the repo.
-                </p>
-              </>
-            ) : (
-              <>
-                <label htmlFor="share-repo">Name</label>
-                <input
-                  id="share-repo"
-                  className="field"
-                  value={repoName}
-                  onChange={(e) => setRepoName(e.target.value)}
-                />
-                <p className="small muted">
-                  Everyone with access to {org} sees this name.
-                </p>
-              </>
-            )}
-            <div className="share-row">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={
-                  home === undefined ||
-                  !(where === 'repo' ? repoUrl.trim() : repoName.trim())
-                }
-                onClick={() => {
-                  setPlaced(true);
-                  pressed();
-                }}
-              >
-                Continue
-              </button>
-            </div>
-          </>
+          <ShareWhere
+            connection={connection}
+            home={home}
+            pick={pick}
+            onPick={(next) => {
+              setPick(next);
+              // The person chooses again: the address does not take the focus from the choices.
+              setToAddress(false);
+            }}
+            repoName={repoName}
+            onRepoName={setRepoName}
+            repoUrl={repoUrl}
+            onRepoUrl={(url) => {
+              setRepoUrl(url);
+              // A token is for the address it was typed for.
+              setRepoToken('');
+            }}
+            toAddress={toAddress}
+            onContinue={() => {
+              setPlaced(true);
+              setToAddress(false);
+              pressed();
+            }}
+          />
         );
       case 'opens':
         return (
@@ -305,6 +244,28 @@ export function ShareGit({
                 {run.error}
               </p>
             )}
+            {refused && (
+              <>
+                <p role="alert" className="conn-status-bad">
+                  {refused.message}
+                </p>
+                <div className="share-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      sharing.putAway();
+                      setPick('repo');
+                      setPlaced(false);
+                      // Not `pressed`: that would take the focus to the step's first choice.
+                      setToAddress(true);
+                    }}
+                  >
+                    Use a repo someone made
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </Guide>
@@ -313,7 +274,7 @@ export function ShareGit({
           <p className="small">Shared. Colleagues join with this link:</p>
           <CopyField label="Join link" value={shared.joinLink} />
           <p className="small muted">
-            {where === 'repo'
+            {where === 'repo' || github
               ? 'They need access to the repo.'
               : 'They need access to the project in Azure DevOps.'}{' '}
             When the brain describes its project, the join sets the project up
@@ -322,8 +283,19 @@ export function ShareGit({
           </p>
         </div>
       )}
+      {asksAccess && (
+        <ShareAccess
+          brainId={brain.id}
+          onGiving={setGiving}
+          onDone={() => {
+            sharing.endAccess();
+            pressed();
+          }}
+        />
+      )}
       <ShareFooter
         sharing={sharing}
+        stay={giving}
         onClose={onClose}
         onBack={onBack}
         other={onTeams && { label: 'Share through Teams instead', go: onTeams }}

@@ -123,9 +123,16 @@ export function useTeamBrains(connectionIds: readonly string[]): TeamBrain[] {
     looks ? folders.brains : NONE,
   );
   const local = useBrains();
+  /** The shared brains here: main offers one of them for no other project. */
+  const here = local
+    .filter((b) => b.sharing && !b.archived)
+    .map((b) => `${b.id} ${b.sharing?.remoteUrl}`)
+    .sort()
+    .join('\n');
+  useEffect(() => setFound({}), [key]);
+  // Asked again when a brain was shared, joined or left, which may end an offer; what is shown stays until the answer.
   useEffect(() => {
     let live = true;
-    setFound({});
     for (const id of key === '' ? [] : key.split('\n')) {
       const answer = (brain: TeamBrain['brain'] | null) =>
         live && setFound((f) => ({ ...f, [id]: brain }));
@@ -142,7 +149,7 @@ export function useTeamBrains(connectionIds: readonly string[]): TeamBrain[] {
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, here]);
   const offers = useMemo(
     () =>
       connectionIds.flatMap((connectionId) => {

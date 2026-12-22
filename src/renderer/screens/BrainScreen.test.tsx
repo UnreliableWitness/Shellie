@@ -1215,6 +1215,25 @@ describe('BrainScreen sharing', () => {
       ),
     );
   });
+  it('asks a colleague of a GitHub project for access to the repo, not to Azure DevOps', async () => {
+    const b = sharedBrain();
+    setup({
+      ...b,
+      sharing: {
+        ...b.sharing!,
+        home: 'customer',
+        homeOrganizationUrl: 'https://github.com/acme',
+      },
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Join link' }),
+    );
+    expect(
+      await screen.findByText(/They need access to the repo\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Azure DevOps/)).not.toBeInTheDocument();
+  });
   it('lights up when a colleague added pages, and History marks them new', async () => {
     const entry = (over: Partial<BrainActivityEntry>): BrainActivityEntry => ({
       id: 'c0',

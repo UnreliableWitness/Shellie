@@ -45,8 +45,11 @@ import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
 import type {
+  AccessGiven,
+  AccessList,
   BrainActivityEntry,
   BrainHome,
+  BrainReaders,
   BrainHomeInput,
   DiscoveredBrain,
   FolderInspect,
@@ -1537,9 +1540,11 @@ export type Channels = {
       | { status: 'syncing' }
       | { status: 'changed' }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
-      | { status: 'needsToken'; host: string; tried: string[] };
+      | { status: 'needsToken'; host: string; tried: string[] }
+      /** This person cannot have the repo made in the GitHub project (`message` says why); nothing was changed. */
+      | { status: 'cannotCreate'; message: string };
   };
-  /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home it carries the repo's address. */
+  /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home and GitHub it carries the repo's address. */
   'brain:joinLink': { args: [brainId: string]; result: string | null };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
@@ -1661,10 +1666,28 @@ export type Channels = {
     args: [link: string];
     result: { project: boolean } | null;
   };
-  /** The shared brains in a connection's project (the Join card), kept for the app session; `refresh` looks again. */
+  /**
+   * The shared brains in a connection's project (the Join card), kept for the app session; none found is looked up again
+   * after some minutes, and `refresh` looks again at once.
+   */
   'brain:discover': {
     args: [connectionId: string, refresh?: boolean];
     result: DiscoveredBrain[];
+  };
+  /** Who can open a brain shared with this connection's project without being given access; before a share. */
+  'brain:readers': { args: [connectionId: string]; result: BrainReaders };
+  /**
+   * The teams and people of a GitHub project's repos, and what each has on the brain's repo. For the keeper of a brain
+   * that lives with a GitHub project; refused for any other.
+   */
+  'brain:access': { args: [brainId: string]; result: AccessList };
+  /**
+   * Gives these of `brain:access`'s rows (`AccessRow.id`) the right to write in the brain's repo, one result each.
+   * Main reads the list anew: an id that is not in it gets nothing.
+   */
+  'brain:giveAccess': {
+    args: [brainId: string, ids: string[]];
+    result: AccessGiven[];
   };
   /** The brain's sources (the wiki mirror's pages included), newest first, with whether each was captured. */
   'brain:sources': { args: [brainId: string]; result: BrainSourceRow[] };

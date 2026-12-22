@@ -6,7 +6,11 @@
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { BrainRepoSignIn } from '../../../shared/brain';
-import { repoFullName, type RepoAddress } from '../../../shared/brainShare';
+import {
+  repoFullName,
+  type RepoAddress,
+  isGithubUrl,
+} from '../../../shared/brainShare';
 import type {
   GithubSignInState,
   JoinGithub,
@@ -299,10 +303,6 @@ export type GithubSignIn = GithubAccess & {
   acceptInvitation(invitationId: number): Promise<void>;
 };
 
-/** Only GitHub's own pages are opened: the address comes from a network answer. */
-const isGithubPage = (url: string): boolean =>
-  /^https:\/\/github\.com\//i.test(url);
-
 /** The sign-in as the IPC handlers drive it. The token stays in main: states and events never carry it. */
 export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
   /**
@@ -316,7 +316,8 @@ export function createGithubSignIn(d: GithubSignInDeps): GithubSignIn {
     d.event('brain.githubSignIn', { outcome });
   };
   const open = async (url: string) => {
-    if (isGithubPage(url)) await d.openExternal(url).catch(() => undefined);
+    // Only GitHub's own pages are opened: the address comes from a network answer.
+    if (isGithubUrl(url)) await d.openExternal(url).catch(() => undefined);
   };
   return {
     store: d.store,

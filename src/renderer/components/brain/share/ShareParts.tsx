@@ -269,11 +269,14 @@ export function OpenSetup() {
  */
 export function ShareFooter({
   sharing,
+  stay = false,
   onClose,
   onBack,
   other,
 }: {
   sharing: ShareRun;
+  /** The shared card has something under way that it must show the end of: Done waits. */
+  stay?: boolean;
   onClose: () => void;
   /** Back to the choice; null when there was none. */
   onBack: (() => void) | null;
@@ -298,7 +301,12 @@ export function ShareFooter({
   if (run?.result?.status === 'shared')
     return (
       <div className="share-row">
-        <button type="button" className="btn btn-sm" onClick={leave(onClose)}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={stay}
+          onClick={leave(onClose)}
+        >
           Done
         </button>
       </div>

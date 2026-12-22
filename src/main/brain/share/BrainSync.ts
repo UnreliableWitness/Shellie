@@ -44,6 +44,7 @@ import {
 import { mergeServer } from './merge';
 import { gitDirOnDisk, headOnDisk, inStepOnDisk, noRefOnDisk } from './onDisk';
 import { unsentSecretFile } from './secretScan';
+import { hostKind } from '../../../shared/brainShare';
 
 export const RAN_AGAIN =
   'Ran again: a colleague changed the brain at the same time';
@@ -200,9 +201,12 @@ export class BrainSync {
       replays: number;
     },
   ) {
-    const home = this.d.brains.get(id)?.sharing?.home;
+    const sharing = this.d.brains.get(id)?.sharing;
     this.d.event?.('brain.sync', {
-      ...(home && { home }),
+      ...(sharing && {
+        home: sharing.home,
+        host: hostKind(sharing.remoteUrl),
+      }),
       outcome: r.outcome,
       replays: r.replays,
     });
