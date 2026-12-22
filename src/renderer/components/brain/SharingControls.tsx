@@ -3,9 +3,10 @@ import type { BrainSharing, BrainView } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { isFolderHome, sharedOnGithub } from '../../../shared/brainShare';
 import { api } from '../../api';
+import { ShareAccess } from './share/ShareAccess';
 import { orgName } from './sharing';
 
-type Step = null | 'ask' | 'stop' | 'take' | 'leave';
+type Step = null | 'ask' | 'stop' | 'take' | 'leave' | 'access';
 
 /** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
@@ -206,6 +207,15 @@ export function SharingControls({ brain }: { brain: BrainView }) {
             </button>
           </>
         )}
+        {keeper.me && sharedOnGithub(sharing) && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setStep('access')}
+          >
+            Give people access
+          </button>
+        )}
         {!keeper.me && (
           <button
             type="button"
@@ -233,6 +243,9 @@ export function SharingControls({ brain }: { brain: BrainView }) {
           </button>
         )}
       </div>
+      {step === 'access' && (
+        <ShareAccess brainId={brain.id} onDone={() => setStep(null)} />
+      )}
       {step === 'ask' && (
         <HandOverFirst
           brain={brain}

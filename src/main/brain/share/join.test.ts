@@ -1805,6 +1805,27 @@ describe('a brain of a GitHub project', () => {
       expect(await brainFolders()).toEqual([]);
     });
 
+    it.each([
+      ['nobody is signed in through Shellie', null, true],
+      ['someone is, whom GitHub refuses', 'bert', undefined],
+    ])("offers Shellie's own sign-in when %s", async (_, user, canSignIn) => {
+      const github = {
+        store: {
+          user: () => user,
+          token: async () => (user ? 'shellie-token' : null),
+          clear: async () => undefined,
+        },
+        api: { diagnose: async () => ({ kind: 'noAccess' }) },
+      } as unknown as NonNullable<JoinDeps['github']>;
+      const p = await previewJoin({ ...readers([]), github }, LINK);
+      expect(p.github).toEqual({
+        repo: 'acme/webshop-brain',
+        user: 'ann',
+        problem: { kind: 'readOnly' },
+        ...(canSignIn && { canSignIn }),
+      });
+    });
+
     it('lives with the project when it may write, or GitHub could not say', async () => {
       const writes = readers([], () => true);
       expect((await joinBrain(writes, LINK)).sharing?.home).toBe('customer');

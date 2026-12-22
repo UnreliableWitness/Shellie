@@ -35,6 +35,9 @@ const goOn = async () => {
 };
 const pickRepo = async (url: string) => {
   await userEvent.click(
+    await screen.findByRole('radio', { name: 'Somewhere else' }),
+  );
+  await userEvent.click(
     await screen.findByRole('radio', {
       name: 'A repo I made (GitHub or another git host)',
     }),
@@ -42,6 +45,26 @@ const pickRepo = async (url: string) => {
   await userEvent.clear(screen.getByLabelText('Repo address'));
   await userEvent.type(screen.getByLabelText('Repo address'), url);
 };
+
+const connection = {
+  id: 'c1',
+  name: 'acme',
+  organizationUrl: 'https://github.com/acme',
+  project: 'Webshop board',
+  user: 'dries',
+  status: 'ok' as const,
+  checkedAt: null,
+  userUniqueName: null,
+  provider: 'github' as const,
+  github: { owner: 'acme', ownerKind: 'organization' as const, board: null },
+  workItemOnStart: {
+    moveToInProgress: true,
+    assignToMe: true,
+    stateOverrides: {},
+  },
+};
+const shares = (a: { calls: { channel: string; args: unknown[] }[] }) =>
+  a.calls.filter((c) => c.channel === 'brain:share').map((c) => c.args[0]);
 
 beforeEach(() => {
   forgetShareWaiting();
@@ -57,11 +80,11 @@ describe('the git guide', () => {
     expect(step(/Git is installed/)).toHaveTextContent(
       /\(Done\)\s*git 2\.47\.1/,
     );
-    expect(step(/Where the repo lives/)).toHaveTextContent('(Now)');
+    expect(step(/Where it lives/)).toHaveTextContent('(Now)');
     // The customer project's repo is made by Shellie: nothing to open.
     expect(step(/The repo opens from this computer/)).toBeUndefined();
     await goOn();
-    expect(step(/Where the repo lives/)).toHaveTextContent('(Done)');
+    expect(step(/Where it lives/)).toHaveTextContent('(Done)');
     expect(step(/Check the brain/)).toHaveTextContent('(Now)');
     expect(step(/Check the brain/)).toContainElement(
       document.activeElement as HTMLElement,
@@ -123,7 +146,7 @@ describe('the git guide', () => {
     state = 'ok';
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await screen.findByRole('button', { name: 'Continue' });
-    expect(step(/Where the repo lives/)).toContainElement(
+    expect(step(/Where it lives/)).toContainElement(
       document.activeElement as HTMLElement,
     );
     act(() => (document.activeElement as HTMLElement).blur());
@@ -189,20 +212,6 @@ describe('the git guide', () => {
       expect(step(/The repo opens from this computer/)).toHaveTextContent(
         '(Done)',
       ),
-    );
-  });
-
-  it('shows why the repo cannot be made where the error of a share shows', async () => {
-    open({
-      'brain:share': () => ({
-        status: 'cannotCreate',
-        message: "Your account can't create repos in acme.",
-      }),
-    });
-    await goOn();
-    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Your account can't create repos in acme.",
     );
   });
 
@@ -284,5 +293,144 @@ describe('the git guide', () => {
       channel: 'brain:share',
       args: [{ brainId: 'b1', home: 'customer', repoName: 'Acme' }],
     });
+  });
+});
+
+describe('sharing with a GitHub project', () => {
+  beforeEach(() => useStore.setState({ connections: [connection] }));
+
+  const NOT_KNOWN =
+    'People you give access can read it, and anyone acme lets read all its repos.';
+  it.each([
+    ['everyone', () => ({ everyone: 'acme' }), 'Everyone in acme can read it.'],
+    [
+      'only the invited',
+      () => ({ invited: true as const }),
+      'People you give access can read it.',
+    ],
+    ['not told', () => ({ unknown: 'acme' }), NOT_KNOWN],
+    [
+      'no owner known',
+      () => ({ unknown: '' }),
+      'People you give access can read it.',
+    ],
+    ['still asked', () => new Promise<never>(() => undefined), NOT_KNOWN],
+    [
+      'failed',
+      () => {
+        throw new Error('offline');
+      },
+      NOT_KNOWN,
+    ],
+  ])('says who can read it: %s', async (_, readers, line) => {
+    const a = open({ 'brain:readers': readers });
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(a.calls).toContainEqual({ channel: 'brain:readers', args: ['c1'] });
+  });
+
+  it('shows the name GitHub will give it, and wants one that is left', async () => {
+    open();
+    const name = await screen.findByLabelText('Name');
+    expect(screen.queryByText(/It will be called/)).toBeNull();
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Café & brain');
+    expect(
+      screen.getByText('It will be called Cafe-brain.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    await userEvent.clear(name);
+    await userEvent.type(name, '&&&');
+    expect(screen.queryByText(/It will be called/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+
+  const refused = {
+    status: 'cannotCreate' as const,
+    message: "Your account can't create repos in acme.",
+  };
+  const useAnother = { name: 'Use a repo someone made' };
+
+  it('may not make a repo: says why, and goes to the address with the name kept', async () => {
+    const a = open({
+      'brain:share': (i) =>
+        i.home === 'customer'
+          ? refused
+          : { status: 'shared', joinLink: 'shellie://join?x' },
+    });
+    const name = await screen.findByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'shop-brain');
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(refused.message);
+    await userEvent.click(screen.getByRole('button', useAnother));
+    expect(step(/Where it lives/)).toHaveTextContent('(Now)');
+    expect(await screen.findByLabelText('Repo address')).toHaveFocus();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.keyboard('https://github.com/acme/made');
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByLabelText('Join link')).toBeInTheDocument();
+    expect(shares(a)[1]).toEqual({
+      brainId: 'b1',
+      home: 'repo',
+      repoName: 'shop-brain',
+      repoUrl: 'https://github.com/acme/made',
+    });
+    // A repo of the person's own: Shellie gives nobody access there.
+    expect(screen.queryByText('Who can use this brain')).toBeNull();
+  });
+
+  it('left and opened again it shows the same: during the share, and after it was refused', async () => {
+    let end: (r: typeof refused) => void = () => undefined;
+    installFakeApi({
+      'setup:check': () => report('ok', '2.47.1'),
+      'brain:share': () => new Promise<typeof refused>((r) => (end = r)),
+    });
+    const card = () =>
+      render(
+        <ShareDialog
+          brain={brainView()}
+          onClose={vi.fn()}
+          onSources={vi.fn()}
+        />,
+      );
+    const first = card();
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    first.unmount();
+    const second = card();
+    expect(screen.getByRole('button', { name: 'Sharing…' })).toBeDisabled();
+    await act(async () => end(refused));
+    expect(screen.getByRole('alert')).toHaveTextContent(refused.message);
+    second.unmount();
+    card();
+    expect(screen.getByRole('alert')).toHaveTextContent(refused.message);
+    expect(screen.getByRole('button', useAnother)).toBeInTheDocument();
+  });
+
+  it('asks once who gets access; Not now ends it, also for a card opened again', async () => {
+    installFakeApi({
+      'setup:check': () => report('ok', '2.47.1'),
+      'brain:share': () => ({ status: 'shared', joinLink: 'shellie://join?x' }),
+    });
+    const { unmount } = render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(
+      await screen.findByText('Who can use this brain'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Join link')).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByText('Who can use this brain')).toBeNull();
+    expect(screen.getByLabelText('Join link')).toHaveFocus();
+    unmount();
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    expect(screen.getByLabelText('Join link')).toBeInTheDocument();
+    expect(screen.queryByText('Who can use this brain')).toBeNull();
   });
 });

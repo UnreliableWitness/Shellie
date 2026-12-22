@@ -31,13 +31,7 @@ export type Target =
 
 type Answer = Channels['brain:share']['result'] | FolderShareResult;
 type Result =
-  | Exclude<
-      Answer,
-      | { status: 'syncing' }
-      | { status: 'changed' }
-      // Kept as the run's error.
-      | { status: 'cannotCreate' }
-    >
+  | Exclude<Answer, { status: 'syncing' } | { status: 'changed' }>
   /** Looked at once more after the sync: the team has a brain of this project in one of its folders. */
   | { status: 'teamBrain' };
 
@@ -64,6 +58,8 @@ export type Run = {
   error: string | null;
   /** A card showed how it ended. */
   seen: boolean;
+  /** Who gets access to the shared brain was answered (`ShareAccess`): a card that opens does not ask again. */
+  accessOver: boolean;
   /** The `brain:list` calls made before it ended: their answers say nothing of how it ended. */
   listsBefore: number;
 };
@@ -111,9 +107,16 @@ export const shareWaiting = (brainId: string): boolean => {
   const run = runs.get(brainId);
   return !!run && (run.phase !== 'ended' || !run.seen || isShared(run));
 };
-/** The run a card that opens goes on with. An end that was seen (an error, possible secrets) does not come back. */
+/**
+ * The run a card that opens goes on with. An end that was seen (an error, possible secrets) does not come back, save
+ * that the repo cannot be made: sharing the same way again would only end there.
+ */
 export const runToOpen = (brainId: string): Run | undefined => {
-  if (!shareWaiting(brainId)) forget(brainId);
+  if (
+    !shareWaiting(brainId) &&
+    runs.get(brainId)?.result?.status !== 'cannotCreate'
+  )
+    forget(brainId);
   return runs.get(brainId);
 };
 /** Tests only. */
@@ -258,10 +261,6 @@ async function share(brainId: string, id: number, again: boolean) {
       });
       return;
     }
-    if (r.status === 'cannotCreate') {
-      end({ opened: true, error: r.message });
-      return;
-    }
     end({
       result: r,
       opened: r.status !== 'needsToken',
@@ -300,6 +299,7 @@ function startShare(brain: BrainView, target: Target) {
     result: null,
     error: null,
     seen: false,
+    accessOver: false,
     listsBefore: 0,
   });
   offs.set(brain.id, listen(brain.id, id));
@@ -349,6 +349,8 @@ export type ShareRun = {
   scrub: () => void;
   /** The team has a brain now: there is nothing to wait for. */
   teamHasBrain: () => void;
+  /** The person is done with who gets access. */
+  endAccess: () => void;
   /** Puts the share away: one that ended, or the wait on its sync (the sync goes on: Stop it in Activity). */
   putAway: () => void;
 };
@@ -396,6 +398,9 @@ export function useShareRun(brain: BrainView): ShareRun {
     scrub: () => void scrubFound(brain.id),
     teamHasBrain: () =>
       endWait(brain.id, { result: { status: 'teamBrain' }, error: null }),
+    endAccess: () => {
+      if (run) patch(brain.id, run.id, { accessOver: true });
+    },
     putAway: () => {
       if (atWork(runs.get(brain.id))) return;
       forget(brain.id);

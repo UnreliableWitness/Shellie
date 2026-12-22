@@ -464,6 +464,7 @@ async function inspectOwnRepo(
       repo: repoFullName(repo),
       user: readOnly.who,
       problem: { kind: 'readOnly' },
+      ...(github && !github.user ? { canSignIn: true as const } : {}),
     };
   if (found.needsToken || github?.problem)
     return {

@@ -41,4 +41,6 @@ export type JoinGithub = {
   repo: string;
   user: string | null;
   problem?: JoinProblem;
+  /** `user` is the project's account, and nobody is signed in through Shellie: that sign-in is another way in. */
+  canSignIn?: true;
 };

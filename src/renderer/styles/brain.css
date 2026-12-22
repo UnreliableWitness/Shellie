@@ -4296,6 +4296,50 @@ button.brain-reads-row:hover {
   margin-bottom: 4px;
 }
 
+/* What "Somewhere else" holds, under its own line. */
+.brain-share-elsewhere {
+  margin-left: 24px;
+}
+/* A choice or a person with what goes with it: beside the name, or under it when there is no room. */
+.share-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brain-share-where .checkbox > input,
+.share-access .checkbox > input {
+  flex: none;
+}
+
+/* Who gets access to a brain on GitHub; a long list scrolls, so the button under it stays near. */
+.share-access {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.share-access h3,
+.share-access p {
+  margin: 0;
+}
+.share-access-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+.share-access-result {
+  margin-left: 24px;
+  overflow-wrap: anywhere;
+}
+
 /* The two ways to share, side by side; one under the other when there is no room. */
 .share-ways {
   display: flex;

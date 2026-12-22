@@ -708,6 +708,39 @@ describe('BrainsForConnection, shared brains', () => {
       ),
     ).toBeInTheDocument();
   });
+  it.each([
+    ['the keeper, on GitHub', true, 'customer', 'https://github.com/acme', 1],
+    ['a member', false, 'customer', 'https://github.com/acme', 0],
+    ['Azure DevOps', true, 'customer', 'https://dev.azure.com/acme', 0],
+    ['a pasted address', true, 'repo', 'https://github.com/acme', 0],
+  ] as const)(
+    'Give people access opens the list of people: %s',
+    async (_, me, home, homeOrganizationUrl, shown) => {
+      const b = shared(me);
+      const a = installFakeApi({
+        'brain:list': () => [
+          { ...b, sharing: { ...b.sharing!, home, homeOrganizationUrl } },
+        ],
+      });
+      render(<BrainsForConnection connection={conn} />);
+      await screen.findByRole('button', {
+        name: me ? 'Stop sharing' : 'Leave',
+      });
+      const give = screen.queryAllByRole('button', {
+        name: 'Give people access',
+      });
+      expect(give).toHaveLength(shown);
+      expect(a.calls.some((c) => c.channel === 'brain:access')).toBe(false);
+      if (!shown) return;
+      await userEvent.click(give[0]);
+      expect(
+        await screen.findByText('Who can use this brain'),
+      ).toBeInTheDocument();
+      expect(a.calls).toContainEqual({ channel: 'brain:access', args: ['b1'] });
+      await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+      expect(screen.queryByText('Who can use this brain')).toBeNull();
+    },
+  );
   it('lets the keeper hand over to a member and stop sharing', async () => {
     const a = installFakeApi({
       'brain:list': () => [shared(true)],
