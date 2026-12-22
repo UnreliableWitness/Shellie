@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainBook, BrainState } from '../../../shared/brain';
 import type { Members, SharedFacts } from '../../../shared/brainShare';
+import {
+  PageLinksFileSchema,
+  type PageLinksFile,
+} from '../../../shared/pageLinks';
 import type { ConflictsFile } from '../conflicts';
 import {
   mergeBook,
@@ -8,6 +12,7 @@ import {
   mergeKeyedMap,
   mergeLog,
   mergeMembers,
+  mergePageLinks,
   mergeShared,
   mergeState,
 } from './jsonMerge';
@@ -263,5 +268,84 @@ describe('mergeMembers', () => {
       { installId: 'a', name: 'A2', joinedAt: '2026-11-01' },
       { installId: 'b', name: 'B', joinedAt: '2026-11-03' },
     ]);
+  });
+});
+
+describe('mergePageLinks', () => {
+  const file = (o: Partial<PageLinksFile> = {}): PageLinksFile =>
+    PageLinksFileSchema.parse(o);
+  const why = (reason: string, at = '2026-12-01') => ({
+    reason,
+    quote: null,
+    at,
+    pass: null,
+  });
+
+  it('unions reasons, removals and answered pages; the later reason wins', () => {
+    const ours = file({
+      reasons: { p: { a: why('old', '2026-12-01') } },
+      removed: { q: ['a'] },
+      answered: ['p'],
+    });
+    const theirs = file({
+      reasons: { p: { a: why('new', '2026-12-02'), b: why('b') } },
+      removed: { q: ['b'] },
+      answered: ['r'],
+    });
+    const m = mergePageLinks(ours, theirs, null);
+    expect(m.reasons.p.a.reason).toBe('new');
+    expect(Object.keys(m.reasons.p)).toEqual(['a', 'b']);
+    expect(m.removed.q.sort()).toEqual(['a', 'b']);
+    expect(m.answered.sort()).toEqual(['p', 'r']);
+  });
+
+  it('drops an unsure question the other side linked or took back', () => {
+    const q = (page: string, repository: string) => ({
+      page,
+      repository,
+      reason: '?',
+    });
+    const ours = file({ unsure: [q('p', 'a'), q('p', 'b'), q('p', 'c')] });
+    const theirs = file({
+      reasons: { p: { a: why('You said so') } },
+      removed: { p: ['b'] },
+      unsure: [q('p', 'c'), q('p', 'd')],
+    });
+    const m = mergePageLinks(ours, theirs, null);
+    expect(m.unsure.map((u) => u.repository).sort()).toEqual(['c', 'd']);
+  });
+
+  it('keeps a reason one side took out (an Undo) out', () => {
+    const base = file({ reasons: { p: { a: why('x') } } });
+    const ours = file();
+    const theirs = file({ reasons: { p: { a: why('x') } } });
+    expect(mergePageLinks(ours, theirs, base).reasons).toEqual({});
+  });
+
+  it('merges passes by id: undone stays undone, a finished one is not left running', () => {
+    const pass = (ended: 'running' | 'done', undone = false) => ({
+      id: 'x',
+      at: '2026-12-01',
+      repositories: [],
+      pages: [],
+      linked: [],
+      ended,
+      undone,
+      computer: null,
+    });
+    const m = mergePageLinks(
+      file({ passes: [pass('running', true)] }),
+      file({ passes: [pass('done'), { ...pass('done'), id: 'y' }] }),
+      null,
+    );
+    expect(m.passes.map((p) => p.id).sort()).toEqual(['x', 'y']);
+    const x = m.passes.find((p) => p.id === 'x')!;
+    expect(x.ended).toBe('done');
+    expect(x.undone).toBe(true);
+  });
+
+  it('keeps a key it does not know from the other side', () => {
+    const m = mergePageLinks(file(), file({ future: 1 } as never), null);
+    expect((m as Record<string, unknown>).future).toBe(1);
   });
 });

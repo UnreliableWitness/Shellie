@@ -20,6 +20,12 @@ import {
   isOntologyApply,
   JOIN_MESSAGE,
   LEAVE_MESSAGE,
+  LINK_ANSWERED_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
   ONTOLOGY_ACCEPTED_MESSAGE,
   ONTOLOGY_EDITED_MESSAGE,
   ONTOLOGY_ASKED_AGAIN_MESSAGE,
@@ -126,6 +132,15 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     return { kind: 'changed', subject: null };
   }
   if (s === TIDY_TAKEN_BACK_MESSAGE) return { kind: 'tookback', subject: null };
+  // Connecting pages to the parts: the record alone is housekeeping; a change to pages' parts is a change.
+  if (s === LINKS_ASKED_MESSAGE || s === LINKS_ENDED_MESSAGE) return null;
+  if (
+    s === LINKS_NOTED_MESSAGE ||
+    s === LINKS_TAKEN_BACK_MESSAGE ||
+    s === LINK_REMOVED_MESSAGE ||
+    s === LINK_ANSWERED_MESSAGE
+  )
+    return pages ? { kind: 'changed', subject: null } : null;
   if (s === BOT_RUNNERS_MESSAGE || s === BOT_KEEPER_MESSAGE) return null;
   const gone = /^(\S+) removed$/.exec(
     s.startsWith(BOT_COMMIT_PREFIX) ? s.slice(BOT_COMMIT_PREFIX.length) : '',

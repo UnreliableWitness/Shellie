@@ -3,10 +3,10 @@ import { plural } from '../../../../shared/text';
 
 /** One line of what waits for the person, and where it is answered. */
 export type HomeWait = {
-  id: 'conflicts' | 'keeper' | 'ontology' | 'files' | 'limit';
+  id: 'conflicts' | 'keeper' | 'ontology' | 'links' | 'files' | 'limit';
   text: string;
   detail: string;
-  action: 'settle' | 'bots' | 'ontology' | 'add';
+  action: 'settle' | 'bots' | 'ontology' | 'links' | 'add';
   /** How many questions it holds; 0 for what is only told. */
   questions: number;
 };
@@ -16,6 +16,7 @@ export function homeWaiting({
   conflicts,
   proposals,
   ontology,
+  links = 0,
   files,
   limit,
 }: {
@@ -24,6 +25,8 @@ export function homeWaiting({
   proposals: number;
   /** Whether an ontology proposal waits. */
   ontology: boolean;
+  /** Questions about which part a page belongs with (a page may have one per part). */
+  links?: number;
   /** Files no job has read or is reading. */
   files: number;
   /** Whether today's limit stopped the queue. */
@@ -59,6 +62,14 @@ export function homeWaiting({
       action: 'ontology',
       questions: 1,
     });
+  if (links > 0)
+    rows.push({
+      id: 'links',
+      text: `${plural(links, 'question')} about which part a page belongs with`,
+      detail: 'Shellie was not sure',
+      action: 'links',
+      questions: links,
+    });
   if (files > 0)
     rows.push({
       id: 'files',
@@ -86,11 +97,21 @@ export const homeQuestions = ({
   conflicts,
   proposals,
   ontology,
+  links = 0,
 }: {
   conflicts: BrainConflictRow[];
   proposals: number;
   ontology: boolean;
+  /** Questions about which part a page belongs with. */
+  links?: number;
 }): number =>
   questionCount(
-    homeWaiting({ conflicts, proposals, ontology, files: 0, limit: false }),
+    homeWaiting({
+      conflicts,
+      proposals,
+      ontology,
+      links,
+      files: 0,
+      limit: false,
+    }),
   );

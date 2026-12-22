@@ -199,6 +199,14 @@ describe('windowsPlatform', () => {
     });
   });
 
+  it('keeps a job with no tools at all as `--tools=` through an npm shim: no empty argument to lose', () => {
+    expect(
+      make({ claude: 'C:\\npm\\claude.cmd' })
+        .claudeCommand(null, ['-p', '--tools=', '--strict-mcp-config'])
+        .args.at(-1),
+    ).toBe("& claude '-p' '--tools=' '--strict-mcp-config'");
+  });
+
   it('starts an npm shim through PowerShell with the context in an env var', () => {
     const prompt = `it's "quoted" & <b> | 50% ^x`;
     expect(

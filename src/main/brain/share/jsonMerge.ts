@@ -12,6 +12,7 @@ import {
   type Members,
   type SharedFacts,
 } from '../../../shared/brainShare';
+import type { PageLinksFile } from '../../../shared/pageLinks';
 import type { ConflictsFile } from '../conflicts';
 
 /** True when `later` is strictly after `earlier`; a missing time is the earliest. */
@@ -204,4 +205,83 @@ export function mergeMembers(
     if (!have || after(have.joinedAt, m.joinedAt)) byId.set(m.installId, m);
   }
   return { format: 1, members: [...byId.values()] };
+}
+
+const pairKey = (page: string, repository: string) => `${page}\0${repository}`;
+
+/**
+ * brain/page-links.json: reasons, removals and answered pages are unions (the later `at` wins for a reason); a reason
+ * one side took out (an Undo or Remove) that the other left as it was in the base stays out. An unsure question
+ * is dropped once either side linked the pair or took it back. Passes by id: once undone anywhere stays undone, and
+ * a pass that ended on either side is not left running.
+ */
+export function mergePageLinks(
+  ours: PageLinksFile,
+  theirs: PageLinksFile,
+  base: PageLinksFile | null = null,
+): PageLinksFile {
+  const removedByOne = (
+    page: string,
+    repo: string,
+    mine: PageLinksFile,
+    other: PageLinksFile,
+  ) =>
+    !!base?.reasons[page]?.[repo] &&
+    !mine.reasons[page]?.[repo] &&
+    !!other.reasons[page]?.[repo] &&
+    other.reasons[page][repo].at === base.reasons[page][repo].at;
+  const reasons: PageLinksFile['reasons'] = {};
+  for (const [a, b] of [
+    [ours, theirs],
+    [theirs, ours],
+  ] as const)
+    for (const [page, repos] of Object.entries(a.reasons))
+      for (const [repo, r] of Object.entries(repos)) {
+        if (removedByOne(page, repo, b, a)) continue;
+        const have = reasons[page]?.[repo];
+        if (!have || after(r.at, have.at)) (reasons[page] ??= {})[repo] = r;
+      }
+  const removed: PageLinksFile['removed'] = {};
+  for (const side of [theirs, ours])
+    for (const [page, repos] of Object.entries(side.removed))
+      removed[page] = [...new Set([...(removed[page] ?? []), ...repos])];
+  const taken = (page: string, repo: string) =>
+    !!reasons[page]?.[repo] || !!removed[page]?.includes(repo);
+  const inBase = new Set(
+    (base?.unsure ?? []).map((u) => pairKey(u.page, u.repository)),
+  );
+  const unsure = new Map<string, PageLinksFile['unsure'][number]>();
+  for (const [mine, other] of [
+    [theirs, ours],
+    [ours, theirs],
+  ] as const)
+    for (const u of mine.unsure) {
+      const k = pairKey(u.page, u.repository);
+      // Asked in the base, answered on the other side: not asked again.
+      const gone =
+        inBase.has(k) &&
+        !other.unsure.some((x) => pairKey(x.page, x.repository) === k);
+      if (!taken(u.page, u.repository) && !gone) unsure.set(k, u);
+    }
+  const passes = new Map<string, PageLinksFile['passes'][number]>();
+  for (const p of [...theirs.passes, ...ours.passes]) {
+    const have = passes.get(p.id);
+    passes.set(
+      p.id,
+      have
+        ? {
+            ...(have.ended === 'running' ? p : have),
+            undone: have.undone || p.undone,
+          }
+        : p,
+    );
+  }
+  return {
+    ...theirs,
+    reasons,
+    removed,
+    answered: [...new Set([...theirs.answered, ...ours.answered])],
+    unsure: [...unsure.values()],
+    passes: [...passes.values()],
+  };
 }

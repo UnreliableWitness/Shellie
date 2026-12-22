@@ -1255,6 +1255,16 @@ describe('a job’s own rights', () => {
     expect(r.jobs('b1')[0]).toMatchObject({ model: 'haiku', modelFixed: true });
   });
 
+  it('gives no tools at all as one argument, `--tools=`, never the default set', async () => {
+    const r = runner({ rights: () => rights({ claudeTools: '' }) });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    const args = calls[0].cmd.args;
+    expect(args).toContain('--tools=');
+    expect(args).not.toContain('--tools');
+    expect(args).not.toContain('');
+  });
+
   it('OpenCode keeps the brain’s own OpenCode model', async () => {
     run = async () => oc('DONE');
     const r = runner({

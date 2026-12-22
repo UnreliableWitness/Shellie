@@ -204,6 +204,49 @@ describe('BrainScreen', () => {
     expect(screen.queryByText(/Nothing has been added/)).toBeNull();
   });
 
+  it('never reads the links of a brain without parts', async () => {
+    const api = setup(brainView(), {
+      'brain:pages': () => [page('wiki/a.md', 'Page A')],
+    });
+    render(<BrainScreen brainId="b1" />);
+    await waitFor(() => expect(names(api)).toContain('brain:pages'));
+    await screen.findByRole('tab', { name: /^Home/ });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(names(api)).not.toContain('brain:links:view');
+  });
+
+  it('counts the pages Shellie was unsure about in the Home tab', async () => {
+    setup(brainView(), {
+      'brain:pages': () => [
+        page('wiki/a.md', 'A'),
+        {
+          ...page('wiki/web.md', 'web'),
+          repository: { role: 'work' as const, relations: [] },
+        },
+      ],
+      'brain:links:view': () => ({
+        ready: true,
+        offer: null,
+        running: null,
+        runningElsewhere: false,
+        last: null,
+        unsure: [
+          {
+            page: 'wiki/a.md',
+            title: 'A',
+            repository: 'wiki/web.md',
+            repositoryTitle: 'web',
+            reason: '',
+          },
+        ],
+        reasons: {},
+      }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    const home = await screen.findByRole('tab', { name: /^Home/ });
+    await waitFor(() => expect(home).toHaveTextContent('1'));
+  });
+
   it('counts open conflicts in the Add badge and settles them from Add', async () => {
     const conflicts = {
       open: [

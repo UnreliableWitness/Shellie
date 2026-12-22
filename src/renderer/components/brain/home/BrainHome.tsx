@@ -31,10 +31,13 @@ import { SkyView, type SkyControls, type SkyPick } from '../sky/SkyView';
 import { useBrainSearch } from '../useBrainSearch';
 import { useFileDrop } from '../useFileDrop';
 import { badgeCount } from '../waiting';
+import { ConnectCard } from './ConnectCard';
 import { HomeAsk } from './HomeAsk';
 import { HomeLegend } from './HomeLegend';
 import { HomePanel } from './HomePanel';
 import { homeResults } from './homeResults';
+import { LinkQuestions } from './LinkQuestions';
+import type { PageLinks } from './usePageLinks';
 import { HomeSide, type HomeActivity } from './HomeSide';
 import { homeWaiting, type HomeWait } from './homeWaiting';
 
@@ -82,6 +85,7 @@ export function BrainHome({
   ontologyWaits,
   proposals,
   offersProject,
+  links,
   activity,
   fresh,
   titles,
@@ -99,6 +103,7 @@ export function BrainHome({
   onHistory,
   onTakeBack,
   onTerminal,
+  onUpdateSkills,
   loadScene,
 }: {
   brain: BrainView;
@@ -111,6 +116,8 @@ export function BrainHome({
   proposals: number;
   /** Shellie found parts of the project the brain does not describe. */
   offersProject: boolean;
+  /** Connecting the pages to the parts; the screen reads it, as the Home tab counts its questions. */
+  links: PageLinks;
   activity: HomeActivity;
   /** The history's entries that were new when it was opened, and the titles of its pages. */
   fresh: ReadonlySet<string>;
@@ -137,6 +144,8 @@ export function BrainHome({
   onHistory(): void;
   onTakeBack(commit: string): void;
   onTerminal(def: TerminalDef): void;
+  /** Opens where the brain's skills are updated. */
+  onUpdateSkills(): void;
   /** How the scene is made; a test gives one that draws nothing. */
   loadScene?: ComponentProps<typeof SkyView>['loadScene'];
 }) {
@@ -292,10 +301,26 @@ export function BrainHome({
 
   const { dropping, dropProps } = useFileDrop(onAdd);
 
+  const [asked, setAsked] = useState(false);
+  const side = useRef<HTMLElement>(null);
+  /** Back from the questions: the keyboard goes to their row, or to the column's first heading. */
+  const comingBack = useRef(false);
+  useEffect(() => {
+    if (asked || !comingBack.current) return;
+    comingBack.current = false;
+    const row = side.current?.querySelector<HTMLElement>('[data-wait="links"]');
+    const heading = side.current?.querySelector<HTMLElement>('h2');
+    if (row) row.focus();
+    else if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  }, [asked]);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
     proposals,
     ontology: ontologyWaits,
+    links: links.view?.unsure.length ?? 0,
     files: badgeCount(sources, brain.jobs, conflicts.answers),
     limit: brain.health?.queuePaused === 'cap',
   });
@@ -308,6 +333,8 @@ export function BrainHome({
         return onBots();
       case 'ontology':
         return onOntology();
+      case 'links':
+        return setAsked(true);
       case 'add':
         return onAdd();
     }
@@ -518,12 +545,14 @@ export function BrainHome({
             )}
           </div>
         </section>
-        <aside className="bhome-side" aria-label="Beside the brain">
+        <aside ref={side} className="bhome-side" aria-label="Beside the brain">
           {pick && page ? (
             <HomePanel
               sky={sky}
               pick={pick}
               page={page}
+              rows={rows}
+              links={links}
               onAnswer={question ? () => onSettle(question.id) : null}
               onChoose={(path) => choose(path, 'link')}
               onOpen={() =>
@@ -531,9 +560,26 @@ export function BrainHome({
               }
               onClose={close}
             />
+          ) : asked ? (
+            <LinkQuestions
+              links={links}
+              onBack={() => {
+                comingBack.current = true;
+                setAsked(false);
+              }}
+            />
           ) : (
             <HomeSide
               waiting={waiting}
+              card={
+                <ConnectCard
+                  brainId={brain.id}
+                  cap={brain.options.dailyTokenCap}
+                  links={links}
+                  onLook={() => setAsked(true)}
+                  onUpdateSkills={onUpdateSkills}
+                />
+              }
               ringed={ringed.size + ringedParts.size > 0}
               activity={activity}
               onAct={act}
