@@ -1,17 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { relativePath, splitByTime, timingsFor } from './shards.mjs';
+import {
+  PER_FILE_SECONDS,
+  relativePath,
+  splitByTime,
+  timingsFor,
+} from './shards.mjs';
 import { repoPath, secondsFromReports, systemOf } from './test-timings.mjs';
 import { windowsTestsNeeded } from './windows-tests-needed.mjs';
 import table from './test-timings.json';
 
 describe('splitByTime', () => {
-  it('balances parts by measured time, not by count', () => {
-    const seconds = { a: 10, b: 6, c: 4, d: 1, e: 1, f: 1, g: 1 };
+  it('balances parts by measured time plus a start-up cost per file, not by count', () => {
+    const seconds = { a: 20, b: 12, c: 2, d: 1, e: 1, f: 1, g: 1, h: 1 };
     const parts = splitByTime(Object.keys(seconds), seconds, 2);
     const total = (p: string[]) =>
-      p.reduce((s, f) => s + seconds[f as keyof typeof seconds], 0);
-    expect(parts.map(total)).toEqual([12, 12]);
-    expect(parts[0][0]).toBe('a');
+      p.reduce(
+        (s, f) => s + seconds[f as keyof typeof seconds] + PER_FILE_SECONDS,
+        0,
+      );
+    expect(parts.map(total)).toEqual([23, 24]);
+    expect(parts[0]).toEqual(['a', 'g']);
   });
 
   it('gives every file to exactly one part, whatever the input order', () => {
@@ -81,6 +89,16 @@ describe('timings', () => {
         tracked,
       ),
     ).toEqual({ 'src/a.test.ts': 815.8, 'tools/b.test.ts': 1.2 });
+  });
+
+  it('takes the mean of a file over several runs', () => {
+    const tracked = new Set(['src/a.test.ts']);
+    const report = (ms: number) => ({
+      testResults: [{ name: '/r/src/a.test.ts', startTime: 0, endTime: ms }],
+    });
+    expect(
+      secondsFromReports([report(600000), report(700000)], tracked),
+    ).toEqual({ 'src/a.test.ts': 650 });
   });
 
   it('knows the system from the artifact folder', () => {

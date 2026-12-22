@@ -3,8 +3,14 @@
 // system; tools/ci/test-timings.mjs rewrites it from a CI run's reports.
 
 /**
- * Splits files into `count` parts of about the same measured time: the longest file first, each into the part with
- * the least time so far (ties: the lowest part). Files without a measured time (new ones) are then dealt out one per
+ * What a file costs beyond its measured time: starting its worker and environment (jsdom for the renderer) is not in
+ * vitest's report. Without it the part that got the ~400 small renderer files was the slowest every run (2026-12-22).
+ */
+export const PER_FILE_SECONDS = 1;
+
+/**
+ * Splits files into `count` parts of about the same time: the longest file first, each into the part with the least
+ * time so far (ties: the lowest part); a file's time is its measured seconds plus PER_FILE_SECONDS. Files without a measured time (new ones) are then dealt out one per
  * part in turn, so they spread by count. Every part computes the same split, because the input is sorted by path
  * first.
  * @param {string[]} files paths relative to the repo, with forward slashes
@@ -22,7 +28,7 @@ export function splitByTime(files, seconds, count) {
     let best = parts[0];
     for (const p of parts) if (p.total < best.total) best = p;
     best.files.push(f);
-    best.total += seconds[f];
+    best.total += seconds[f] + PER_FILE_SECONDS;
   }
   unique
     .filter((f) => !Object.hasOwn(seconds, f))
