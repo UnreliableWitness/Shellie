@@ -117,6 +117,50 @@ export function writeSprintChoice(
   }
 }
 
+/** What the Sprint page's header narrows its list to; an empty string leaves that part open. */
+export type SprintFilter = { query: string; state: string; assignee: string };
+export const NO_SPRINT_FILTER: SprintFilter = {
+  query: '',
+  state: '',
+  assignee: '',
+};
+const sprintFilterKey = (connectionId: string) =>
+  `shellie.ui.sprintFilter.${connectionId}`;
+
+/** The filters last set on the Sprint page of this connection; a part that is absent or unreadable is open. */
+export function readSprintFilter(
+  connectionId: string,
+  storage: Storage | undefined = local(),
+): SprintFilter {
+  try {
+    const raw = storage?.getItem(sprintFilterKey(connectionId));
+    const v = (raw ? JSON.parse(raw) : null) as Record<string, unknown> | null;
+    const text = (part: unknown) => (typeof part === 'string' ? part : '');
+    return {
+      query: text(v?.query),
+      state: text(v?.state),
+      assignee: text(v?.assignee),
+    };
+  } catch {
+    return NO_SPRINT_FILTER;
+  }
+}
+
+/** Stores the Sprint page's filters; all open forgets them. */
+export function writeSprintFilter(
+  connectionId: string,
+  filter: SprintFilter,
+  storage: Storage | undefined = local(),
+): void {
+  try {
+    if (filter.query || filter.state || filter.assignee)
+      storage?.setItem(sprintFilterKey(connectionId), JSON.stringify(filter));
+    else storage?.removeItem(sprintFilterKey(connectionId));
+  } catch {
+    /* preferences are best effort */
+  }
+}
+
 const prKey = (repoId: string) => `shellie.ui.pr.${repoId}`;
 const pushKey = (repoId: string) => `shellie.ui.push.${repoId}`;
 
