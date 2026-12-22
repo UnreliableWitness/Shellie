@@ -2114,6 +2114,9 @@ button.brain-front-chapter:hover {
   flex: 1;
   min-width: 0;
 }
+.brain-added-info {
+  display: block;
+}
 
 /* Settling conflicts (spec 2026-11-10-brain-settle-conflicts). */
 .tag-accent {

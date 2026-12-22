@@ -458,6 +458,39 @@ describe('Composer', () => {
       ).toBeInTheDocument();
     });
 
+    it('an attachment already in the brain is told as information beside what was added', async () => {
+      installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': () => [
+          ok('sources/q3.md'),
+          {
+            ok: false,
+            reason: 'duplicate',
+            message:
+              'q3.pdf (in q3.eml): Already in the brain as sources/q3-pdf.md',
+            existing: 'sources/q3-pdf.md',
+          },
+          {
+            ok: false,
+            reason: 'secret',
+            message: 'plan.xlsx (in q3.eml): looks like it holds a password',
+          },
+        ],
+      });
+      render(<Host />);
+      attach(file('q3.eml'));
+      await userEvent.click(
+        await screen.findByRole('button', {
+          name: 'Add 1 mail and 2 attachments',
+        }),
+      );
+      const status = await screen.findByRole('status');
+      expect(status).toHaveTextContent(
+        'q3.pdf (in q3.eml): Already in the brain as sources/q3-pdf.md',
+      );
+      expect(status).not.toHaveTextContent('plan.xlsx');
+    });
+
     it('a mail that cannot be read shows why, and Add leaves it', async () => {
       const a = installFakeApi({
         'brain:mailPeek': () => ({

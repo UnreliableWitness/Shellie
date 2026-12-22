@@ -17,13 +17,17 @@ import {
 } from './draft';
 import { fileKind, isEditorText, titleFor } from './text';
 
-/** What the last add brought in: the text's title (null without text), how many files, mails and their attachments, and per source its lines. */
+/**
+ * What the last add brought in: the text's title (null without text), how many files, mails and their attachments,
+ * per source its lines, and what is worth knowing but went fine (an attachment already in the brain).
+ */
 type ComposerAdded = {
   title: string | null;
   files: number;
   mails: number;
   attachments: number;
   sources: AddedSource[];
+  info: string[];
 };
 
 type FileRow = {
@@ -279,6 +283,7 @@ export function useComposer(brain: BrainView) {
     }
     const filesStay = d.files.some((f) => !sent.has(f.path));
     const failed: string[] = [];
+    const info: string[] = [];
     if (textResult && !textResult.ok) failed.push(textResult.message);
     // A refusal names its file, so it is clear which chip stayed and why (an attachment's names its mail already).
     for (const { file, result, attachments: more } of fileResults) {
@@ -288,7 +293,9 @@ export function useComposer(brain: BrainView) {
             ? result.message
             : `${file.name}: ${result.message}`,
         );
-      for (const r of more) if (!r.ok) failed.push(r.message);
+      // An attachment already in the brain is in it: the mail names that source.
+      for (const r of more)
+        if (!r.ok) (r.reason === 'duplicate' ? info : failed).push(r.message);
     }
     setProblems(failed);
     const sources = addedOf([
@@ -306,6 +313,7 @@ export function useComposer(brain: BrainView) {
             mails,
             attachments,
             sources,
+            info,
           }
         : null,
     );

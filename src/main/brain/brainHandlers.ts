@@ -203,8 +203,14 @@ import {
 } from './share/folder/scrubMarker';
 import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
-import { secretValues } from './secrets';
-import { addSource, countSources, listSources, removeSource } from './sources';
+import { findSecrets, secretMessage, secretValues } from './secrets';
+import {
+  addSource,
+  countSources,
+  listSources,
+  noteMailAttachments,
+  removeSource,
+} from './sources';
 import {
   NOT_CHOSEN_REASON,
   attachmentChoices,
@@ -213,7 +219,7 @@ import {
 } from './mailAttachments';
 import { NOT_A_MAIL_MESSAGE } from './convert';
 import { readMail } from './convert/mail';
-import { guessSourceType } from './sourceFile';
+import { guessSourceType, type MailAttachmentNote } from './sourceFile';
 import { recordRun, type RunRecorder } from './runRecorder';
 import type { RunLog } from './runLog';
 import { withTokens } from './runTokens';
@@ -223,6 +229,23 @@ import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
 import { oneLine } from '../../shared/text';
 import { taskFileOf } from '../docs/worktreeFiles';
+
+/** A mail Shellie could not read at all (gone, broken); never the library's own words. */
+const CANT_READ_MAIL_MESSAGE = "Shellie can't read this mail.";
+/** A file that is no mail was asked to go in as one. */
+const MAIL_TYPE_ONLY_MESSAGE =
+  'only an Outlook mail (.eml or .msg) can go in as a mail; pick another type';
+/** Why a ticked attachment stayed out, in plain words, for the mail's front matter. */
+const LEFT_OUT_REASON: Record<
+  Exclude<AddSourceResult, { ok: true }>['reason'],
+  string
+> = {
+  unsupported: "Shellie can't read this kind of file",
+  duplicate: 'Already in the brain',
+  'needs-ocr': 'It has no text Shellie can read',
+  secret: 'It looks like it holds a password or key',
+  error: 'Shellie could not read this file',
+};
 
 /** After a scrub of a brain in a Teams folder that had sent the value already. */
 const SENT_BEFORE =
@@ -1476,8 +1499,10 @@ export function createBrainHandlers(
         note: string | undefined,
         extra: {
           attachedTo?: string;
-          mailAttachments?: { name: string; added: boolean; reason?: string }[];
+          mailAttachments?: MailAttachmentNote[];
+          keepOriginal?: boolean;
         } = {},
+        queue = true,
       ) => {
         const r = await addSource(
           d.git,
@@ -1492,20 +1517,47 @@ export function createBrainHandlers(
           () => 0,
         );
         sourceAdded(type, formatOf(file), bytes, r, !!note?.trim());
-        if (r.ok) capture(id, r.path);
+        if (r.ok && queue) capture(id, r.path);
         return r;
       };
+      const isMailPath = (p: string) => /^\.(eml|msg)$/i.test(path.extname(p));
       for (const f of files) {
-        const type = SourceTypeSchema.parse(f.type);
-        const isMail = /^\.(eml|msg)$/i.test(path.extname(f.path));
-        const msg = isMail
-          ? await readMail(
-              await fs.readFile(f.path),
-              path.extname(f.path),
-            ).catch(() => 'not-a-mail' as const)
-          : 'not-a-mail';
-        if (msg === 'not-a-mail') {
+        const name = path.basename(f.path);
+        const isMail = isMailPath(f.path);
+        if (!isMail && f.type === 'mail') {
+          out.push({
+            ok: false,
+            reason: 'unsupported',
+            message: `${name}: ${MAIL_TYPE_ONLY_MESSAGE}`,
+          });
+          continue;
+        }
+        // A mail file always goes in as a mail, whatever type a draft kept for it.
+        const type: SourceType = isMail
+          ? 'mail'
+          : SourceTypeSchema.parse(f.type);
+        if (!isMail) {
           out.push(await add(f.path, type, f.note));
+          continue;
+        }
+        const format = path.extname(f.path).slice(1).toLowerCase();
+        const msg = await fs
+          .readFile(f.path)
+          .then((buf) => readMail(buf, path.extname(f.path)))
+          .catch(() => null);
+        if (msg === null || msg === 'not-a-mail') {
+          out.push({
+            ok: false,
+            reason: 'unsupported',
+            message: `${name}: ${msg === null ? CANT_READ_MAIL_MESSAGE : NOT_A_MAIL_MESSAGE}`,
+          });
+          d.event('brain.mail.added', {
+            format,
+            outcome: 'unsupported',
+            offered: imagesBucket(0),
+            ticked: imagesBucket(0),
+            added: imagesBucket(0),
+          });
           continue;
         }
         // The ticks the person left: the names asked for, else what Shellie offered ticked.
@@ -1514,49 +1566,109 @@ export function createBrainHandlers(
         const going = choices.filter(
           (a) => !a.reason && (asked ? asked.has(a.name) : a.ticked),
         );
-        const mail = await add(f.path, type, f.note, {
-          mailAttachments: choices.map((a) => {
-            const added = going.includes(a);
-            return {
-              name: a.name,
-              added,
-              ...(added ? {} : { reason: a.reason ?? NOT_CHOSEN_REASON }),
-            };
-          }),
-        });
-        out.push(mail);
         let attached = 0;
-        const mailAdded = () =>
+        const mailAdded = (outcome: string) =>
           d.event('brain.mail.added', {
-            format: path.extname(f.path).slice(1).toLowerCase(),
-            outcome: mail.ok ? 'ok' : mail.reason,
+            format,
+            outcome,
             offered: imagesBucket(choices.length),
             ticked: imagesBucket(going.length),
             added: imagesBucket(attached),
           });
-        // A mail that did not go in takes none of its attachments with it.
-        if (!mail.ok || !going.length) {
-          mailAdded();
+        // What the Markdown leaves out (hidden HTML, the plain-text part) is scanned too: the file itself is kept.
+        const hidden = [msg.text, msg.html].flatMap((t) =>
+          t ? findSecrets(t) : [],
+        );
+        if (hidden.length) {
+          out.push({
+            ok: false,
+            reason: 'secret',
+            message: secretMessage(hidden, { name, converted: false }),
+          });
+          mailAdded('secret');
           continue;
         }
+        // The mail's own file waits until its attachments are in: it carries every one of them.
+        const mail = await add(
+          f.path,
+          type,
+          f.note,
+          {
+            mailAttachments: choices.map((a) =>
+              going.includes(a)
+                ? { name: a.name, added: true }
+                : {
+                    name: a.name,
+                    added: false,
+                    reason: a.reason ?? NOT_CHOSEN_REASON,
+                  },
+            ),
+            ...(choices.length ? { keepOriginal: false } : {}),
+          },
+          false,
+        );
+        out.push(mail);
+        // A mail that did not go in takes none of its attachments with it.
+        if (!mail.ok) {
+          mailAdded(mail.reason);
+          continue;
+        }
+        const queued: string[] = [];
+        const notes = new Map<string, MailAttachmentNote>(
+          choices
+            .filter((a) => !going.includes(a))
+            .map((a) => [
+              a.name,
+              {
+                name: a.name,
+                added: false,
+                reason: a.reason ?? NOT_CHOSEN_REASON,
+              },
+            ]),
+        );
         const bytesOf = new Map(
           namedAttachments(msg).map((a) => [a.name, a.bytes]),
         );
-        const mailName = path.basename(f.path);
-        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-mail-'));
+        const dir = going.length
+          ? await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-mail-'))
+          : null;
         try {
           for (const [i, a] of going.entries()) {
-            const label = `${a.name} (in ${mailName}): `;
+            const label = `${a.name} (in ${name}): `;
             // Its own folder, so the source keeps the attachment's real name.
             const tmpName = safeFileName(a.name, i + 1);
             try {
-              await fs.mkdir(path.join(dir, String(i)));
-              const tmp = path.join(dir, String(i), tmpName);
+              await fs.mkdir(path.join(dir!, String(i)));
+              const tmp = path.join(dir!, String(i), tmpName);
               await fs.writeFile(tmp, bytesOf.get(a.name) ?? Buffer.alloc(0));
-              const r = await add(tmp, guessSourceType(tmpName), f.note, {
-                attachedTo: mail.path,
-              });
-              if (r.ok) attached += 1;
+              const r = await add(
+                tmp,
+                guessSourceType(tmpName),
+                f.note,
+                { attachedTo: mail.path },
+                false,
+              );
+              if (r.ok) {
+                attached += 1;
+                queued.push(r.path);
+                notes.set(a.name, {
+                  name: a.name,
+                  added: true,
+                  source: r.path,
+                });
+              } else if (r.reason === 'duplicate' && r.existing) {
+                notes.set(a.name, {
+                  name: a.name,
+                  added: true,
+                  source: r.existing,
+                });
+              } else {
+                notes.set(a.name, {
+                  name: a.name,
+                  added: false,
+                  reason: LEFT_OUT_REASON[r.reason],
+                });
+              }
               out.push(
                 r.ok
                   ? r
@@ -1571,6 +1683,11 @@ export function createBrainHandlers(
               );
             } catch {
               // One attachment that cannot be written never loses the rest of the batch.
+              notes.set(a.name, {
+                name: a.name,
+                added: false,
+                reason: LEFT_OUT_REASON.error,
+              });
               out.push({
                 ok: false,
                 reason: 'error',
@@ -1579,9 +1696,29 @@ export function createBrainHandlers(
             }
           }
         } finally {
-          await fs.rm(dir, { recursive: true, force: true });
+          if (dir) await fs.rm(dir, { recursive: true, force: true });
         }
-        mailAdded();
+        // The mail's front matter now says what became of each attachment, and its own file goes in only when all did.
+        if (choices.length) {
+          try {
+            await noteMailAttachments(
+              d.git,
+              b.path,
+              mail.path,
+              choices.map((a) => notes.get(a.name)!),
+              {
+                buf: await fs.readFile(f.path),
+                ext: path.extname(f.path),
+              },
+            );
+          } catch (e) {
+            console.warn('[brain] mail attachments not noted', errorMessage(e));
+          }
+        }
+        // The mail is captured first, then its attachments.
+        capture(id, mail.path);
+        for (const p of queued) capture(id, p);
+        mailAdded('ok');
       }
       changed(id);
       return out;

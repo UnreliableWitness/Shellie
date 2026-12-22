@@ -94,7 +94,7 @@ A page may say which repository (or repositories) it is about: \`livesInReposito
 
 ## Mails
 
-A source with \`content_type: mail\` is a mail. Its front matter adds \`from\` (the sender, \`Name <address>\` or the bare address), \`to\` and \`cc\` (lists, the same way), \`sent\` (when it was sent, ISO), \`subject\` and \`attachments\` (each by \`name\`, \`added\` true or false, and a \`reason\` when it was left out). An attachment that was added is a source of its own whose front matter has \`attached_to\`: the path of the mail's source.
+A source with \`content_type: mail\` is a mail. Its front matter adds \`from\` (the sender, \`Name <address>\` or the bare address), \`to\` and \`cc\` (lists, the same way), \`sent\` (when it was sent, ISO), \`subject\` and \`attachments\` (each by \`name\`, \`added\` true or false, the \`source\` it is in the brain when added, and a \`reason\` when it was left out). An attachment that was added is a source of its own whose front matter has \`attached_to\`: the path of the mail's source. When an attachment was left out, so is the mail's own file (\`original_kept: false\`): read the mail from its source.
 
 - Only the newest message, the part above \`## Earlier in this thread\`, is said by its sender. The messages under \`## Earlier in this thread\` are context. A decision in one of them is credited only to the sender its own header shows, and as an earlier mail, with that header's date; a message whose header shows no sender is credited to no one.
 - Being in copy (\`cc\`) is not knowing about something: never write that a person or role knew, agreed or was told because they were in copy.

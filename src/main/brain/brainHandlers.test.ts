@@ -41,6 +41,7 @@ import { acquireLock, releaseLock } from './state';
 import { brainHealth } from './health';
 import { isBrainFolder, scaffoldBrain } from './scaffold';
 import { TEMPLATES_VERSION } from './templates';
+import { parseSourceFrontmatter } from './sourceFile';
 import {
   readMembers,
   readOrigin,
@@ -2049,6 +2050,211 @@ describe('brain handlers', () => {
       ]);
       expect(again).toHaveLength(1);
       expect(!again[0].ok && again[0].reason).toBe('duplicate');
+    });
+
+    const fmOf = async (dir: string, rel: string) => {
+      const text = await fs.readFile(path.join(dir, rel), 'utf8');
+      return parseSourceFrontmatter(text);
+    };
+    const originals = async (dir: string) =>
+      (await fs.readdir(path.join(dir, 'sources'))).filter((n) =>
+        /\.(eml|msg)$/.test(n),
+      );
+    const everInGit = (dir: string) =>
+      sh(dir, 'log', '--all', '--name-only', '--format=');
+
+    it('leaves the mail file out when an attachment is refused for a secret, and says what became of each', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        'ok.md': '# Ok\n\nfine\n',
+        'keys.md': 'key AKIAIOSFODNN7EXAMPLE\n',
+        'later.md': '# Later\n\nnot now\n',
+      });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail', attachments: ['ok.md', 'keys.md'] },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true, false]);
+      const mail = out[0].ok ? out[0].path : '';
+      const ok = out[1].ok ? out[1].path : '';
+      const fm = await fmOf(v.path, mail);
+      expect(fm?.attachments).toEqual([
+        { name: 'ok.md', added: true, source: ok },
+        {
+          name: 'keys.md',
+          added: false,
+          reason: 'It looks like it holds a password or key',
+        },
+        {
+          name: 'later.md',
+          added: false,
+          reason: 'Not chosen when the mail was added',
+        },
+      ]);
+      expect(fm?.original_kept).toBe(false);
+      expect(await originals(v.path)).toEqual([]);
+      // Never committed at all, not only gone from the tree.
+      expect(everInGit(v.path)).not.toMatch(/\.eml/);
+      expect(sh(v.path, 'log', '-1', '--format=%s').trim()).toBe(
+        'Brain: mail attachments noted',
+      );
+      expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
+    });
+
+    it('keeps the mail file when every attachment went in', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      const mail = out[0].ok ? out[0].path : '';
+      const fm = await fmOf(v.path, mail);
+      expect(fm?.original_kept).toBeUndefined();
+      expect(fm?.attachments).toEqual([
+        { name: 'a.md', added: true, source: out[1].ok ? out[1].path : '' },
+      ]);
+      expect(await originals(v.path)).toEqual([
+        path.basename(mail).replace(/\.md$/, '.eml'),
+      ]);
+      expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
+    });
+
+    it('keeps the mail file of a mail without attachments, in its own add', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({});
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true]);
+      expect(await originals(v.path)).toHaveLength(1);
+      expect(sh(v.path, 'log', '-1', '--format=%s')).toMatch(
+        /^Brain: add source /,
+      );
+    });
+
+    it('notes a duplicate attachment as in the brain, and one with no text as left out', async () => {
+      const v = await h['brain:create'](NEW);
+      const own = path.join(userData, 'a.md');
+      await fs.writeFile(own, '# A\n\nalpha\n');
+      const [first] = await h['brain:addFiles'](v.id, [
+        { path: own, type: 'doc' },
+      ]);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n', 'blank.md': '' });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, false, false]);
+      expect(!out[1].ok && out[1].reason).toBe('duplicate');
+      expect(!out[2].ok && out[2].reason).toBe('needs-ocr');
+      const fm = await fmOf(v.path, out[0].ok ? out[0].path : '');
+      expect(fm?.attachments).toEqual([
+        { name: 'a.md', added: true, source: first.ok ? first.path : '' },
+        {
+          name: 'blank.md',
+          added: false,
+          reason: 'It has no text Shellie can read',
+        },
+      ]);
+      expect(fm?.original_kept).toBe(false);
+    });
+
+    it('refuses a mail whose secret hides where the Markdown does not reach', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = path.join(userData, 'hidden.eml');
+      await fs.writeFile(
+        file,
+        [
+          'From: Anna Example <anna@customer.example>',
+          'Subject: Hi',
+          'Message-ID: <hidden-1@customer.example>',
+          'Content-Type: text/html; charset=utf-8',
+          '',
+          '<p>Hello</p><!-- AKIAIOSFODNN7EXAMPLE -->',
+          '',
+        ].join('\r\n'),
+      );
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out).toHaveLength(1);
+      expect(!out[0].ok && out[0].reason).toBe('secret');
+      expect(!out[0].ok && out[0].message).toMatch(/^hidden\.eml: looks like/);
+      expect(await fs.readdir(path.join(v.path, 'sources'))).toEqual([
+        '.gitkeep',
+      ]);
+      expect(enqueued).toEqual([]);
+    });
+
+    it('queues the captures after the attachments are noted: the mail first, then its attachments', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        'a.md': '# A\n\nalpha\n',
+        'b.md': '# B\n\nbeta\n',
+      });
+      const heads: string[] = [];
+      const push = enqueued.push.bind(enqueued);
+      enqueued.push = (...items) => {
+        heads.push(sh(v.path, 'log', '-1', '--format=%s').trim());
+        return push(...items);
+      };
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(enqueued.map((e) => e[2])).toEqual(
+        out.map((r) => (r.ok ? r.path : '')),
+      );
+      expect(heads).toEqual([
+        'Brain: mail attachments noted',
+        'Brain: mail attachments noted',
+        'Brain: mail attachments noted',
+      ]);
+    });
+
+    it('a mail file always goes in as a mail; another file never does', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({});
+      const other = path.join(userData, 'n.md');
+      await fs.writeFile(other, '# N\n\nnote\n');
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'doc' },
+        { path: other, type: 'mail' },
+      ]);
+      expect(out[0].ok).toBe(true);
+      expect(
+        (await fmOf(v.path, out[0].ok ? out[0].path : ''))?.content_type,
+      ).toBe('mail');
+      expect(out[1]).toEqual({
+        ok: false,
+        reason: 'unsupported',
+        message:
+          'n.md: only an Outlook mail (.eml or .msg) can go in as a mail; pick another type',
+      });
+    });
+
+    it('says in plain words when a mail cannot be read, and counts it', async () => {
+      const v = await h['brain:create'](NEW);
+      events.length = 0;
+      const out = await h['brain:addFiles'](v.id, [
+        { path: path.join(userData, 'gone.msg'), type: 'mail' },
+      ]);
+      expect(out).toEqual([
+        {
+          ok: false,
+          reason: 'unsupported',
+          message: "gone.msg: Shellie can't read this mail.",
+        },
+      ]);
+      expect(events.filter((e) => e[0] === 'brain.mail.added')).toEqual([
+        [
+          'brain.mail.added',
+          {
+            format: 'msg',
+            outcome: 'unsupported',
+            offered: '0',
+            ticked: '0',
+            added: '0',
+          },
+        ],
+      ]);
     });
 
     it('peeks at a mail: header and the attachments worth offering', async () => {

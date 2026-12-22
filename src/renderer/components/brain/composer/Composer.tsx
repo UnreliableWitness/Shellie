@@ -204,6 +204,11 @@ export function Composer({
               c.added.mails,
               c.added.attachments,
             )}
+            {c.added.info.map((line) => (
+              <span key={line} className="brain-added-info small muted">
+                {line}
+              </span>
+            ))}
           </span>
           <button
             type="button"

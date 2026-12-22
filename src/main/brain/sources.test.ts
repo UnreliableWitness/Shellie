@@ -5,7 +5,13 @@ import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import { scaffoldBrain } from './scaffold';
-import { addSource, listSources, removeSource } from './sources';
+import {
+  EMPTY_MAIL_MESSAGE,
+  addSource,
+  listSources,
+  normalMessageId,
+  removeSource,
+} from './sources';
 import { readState, writeState } from './state';
 
 const VTT = `WEBVTT
@@ -124,6 +130,34 @@ describe('brain sources', () => {
     ]);
   });
 
+  it('compares Message-IDs without blanks, angle brackets or case', () => {
+    expect(normalMessageId(' <A@Example.com> ')).toBe('a@example.com');
+    expect(normalMessageId('a@example.com')).toBe('a@example.com');
+    expect(normalMessageId('  ')).toBeNull();
+    expect(normalMessageId(null)).toBeNull();
+  });
+
+  it('says in plain words that an empty mail has no text', async () => {
+    const f = path.join(root, 'empty.eml');
+    await fs.writeFile(
+      f,
+      [
+        'From: Anna Example <anna@customer.example>',
+        'Subject: Nothing',
+        'Message-ID: <empty-1@customer.example>',
+        'Content-Type: text/plain',
+        '',
+        '',
+      ].join('\r\n'),
+    );
+    expect(await addSource(git, dir, { file: f }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'needs-ocr',
+      message: EMPTY_MAIL_MESSAGE,
+    });
+    expect(EMPTY_MAIL_MESSAGE).toBe('This mail has no text.');
+  });
+
   it('adds a mail with its fields, keeps the original and refuses the same mail again', async () => {
     const fixtures = path.join(__dirname, 'convert', '__fixtures__', 'mail');
     const f = path.join(root, 'quote.eml');
@@ -152,6 +186,21 @@ describe('brain sources', () => {
       ok: false,
       reason: 'duplicate',
       message: `Already in the brain as ${r.path}`,
+      existing: r.path,
+    });
+    // The id is compared without blanks, angle brackets or case.
+    const shouted = path.join(root, 'shouted.eml');
+    await fs.writeFile(
+      shouted,
+      (await fs.readFile(f, 'utf8'))
+        .replace('<reply-en-2@example.com>', '  REPLY-EN-2@Example.com ')
+        .replace('Wed, 23 Dec', 'Wed,   23 Dec'),
+    );
+    expect(await addSource(git, dir, { file: shouted }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${r.path}`,
+      existing: r.path,
     });
     expect((await listSources(dir, null)).map((s) => s.type)).toEqual(['mail']);
 
@@ -307,6 +356,7 @@ describe('brain sources', () => {
       ok: false,
       reason: 'duplicate',
       message: 'Already in the brain as sources/2026-11-03-note.md',
+      existing: 'sources/2026-11-03-note.md',
     });
     expect(await clean()).toBe('');
   });

@@ -3,8 +3,16 @@ import { createHash } from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { SourceTypeSchema, type SourceType } from '../../shared/brain';
 
-/** What happened to one attachment of a mail: put in the brain as its own source, or left out and why. */
-type MailAttachmentNote = { name: string; added: boolean; reason?: string };
+/**
+ * What happened to one attachment of a mail: put in the brain as its own source (`source`, the path of that source,
+ * also when it was already in the brain), or left out and why.
+ */
+export type MailAttachmentNote = {
+  name: string;
+  added: boolean;
+  source?: string;
+  reason?: string;
+};
 
 type SourceFrontmatter = {
   source_url: string;
@@ -27,6 +35,8 @@ type SourceFrontmatter = {
   in_reply_to?: string;
   /** Mail only: its attachments by name, each added as its own source or left out with a reason. */
   attachments?: MailAttachmentNote[];
+  /** Mail only: false when the mail's own file (.eml/.msg) was left out of the brain because an attachment stayed out. */
+  original_kept?: boolean;
   /** An attachment's source names the source of the mail it came with. */
   attached_to?: string;
 };
@@ -61,6 +71,7 @@ export function renderSource(fm: SourceFrontmatter, body: string): string {
     ...(fm.message_id ? { message_id: fm.message_id } : {}),
     ...(fm.in_reply_to ? { in_reply_to: fm.in_reply_to } : {}),
     ...(fm.attachments?.length ? { attachments: fm.attachments } : {}),
+    ...(fm.original_kept === false ? { original_kept: false } : {}),
     ...(fm.attached_to ? { attached_to: fm.attached_to } : {}),
   };
   return `---\n${stringify(ordered)}---\n\n${body}`;
@@ -84,6 +95,7 @@ function attachmentNotes(v: unknown): MailAttachmentNote[] | undefined {
     out.push({
       name: a.name,
       added: a.added,
+      ...(typeof a.source === 'string' && a.source ? { source: a.source } : {}),
       ...(typeof a.reason === 'string' && a.reason ? { reason: a.reason } : {}),
     });
   }
@@ -129,6 +141,7 @@ export function parseSourceFrontmatter(text: string): SourceFrontmatter | null {
     ...(attachmentNotes(d.attachments)
       ? { attachments: attachmentNotes(d.attachments) }
       : {}),
+    ...(d.original_kept === false ? { original_kept: false } : {}),
     ...(str(d.attached_to) ? { attached_to: str(d.attached_to) } : {}),
   };
 }

@@ -77,6 +77,14 @@ export const LINK_ANSWERED_MESSAGE = 'Brain: link answered';
  */
 export const MAIL_DECISIONS_MESSAGE = 'Brain: mail decisions noted';
 
+/**
+ * A mail's attachments noted: after they went in, the mail's front matter names what became of each, and the mail's
+ * own file is added when all of them went in. `Brain: …` so Health and /sync never take it for a hand edit; not a job
+ * subject `parseJobSubject` reads back (`mail` is no job kind), so a clash never runs anything again. Not person-free:
+ * like `Brain: add source …`, a clash keeps it as an outside edit. Housekeeping: not shown in History.
+ */
+export const MAIL_ATTACHMENTS_MESSAGE = 'Brain: mail attachments noted';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */

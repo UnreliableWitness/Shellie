@@ -77,9 +77,14 @@ describe('sourceFile', () => {
       message_id: '<1@customer.example>',
       in_reply_to: '<0@example.com>',
       attachments: [
-        { name: 'quote.pdf', added: true },
+        {
+          name: 'quote.pdf',
+          added: true,
+          source: 'sources/2026-12-22-quote.md',
+        },
         { name: 'logo.png', added: false, reason: 'A picture' },
       ],
+      original_kept: false,
       attached_to: 'sources/2026-12-22-parent.md',
     };
     const text = renderSource(fm, 'Body\n');
@@ -94,6 +99,10 @@ describe('sourceFile', () => {
     expect(parsed?.attachments).toBeUndefined();
     expect(parsed?.cc).toEqual(fm.cc);
     expect(parsed?.message_id).toBe(fm.message_id);
+    // Kept is the default: only a left-out original is written.
+    const kept = renderSource({ ...fm, original_kept: true }, 'Body\n');
+    expect(kept).not.toContain('original_kept');
+    expect(parseSourceFrontmatter(kept)?.original_kept).toBeUndefined();
   });
 
   it('returns null without usable frontmatter', () => {

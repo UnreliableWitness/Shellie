@@ -876,6 +876,8 @@ export type AddSourceResult =
       ok: false;
       reason: 'unsupported' | 'duplicate' | 'needs-ocr' | 'secret' | 'error';
       message: string;
+      /** A duplicate: the path of the source already in the brain. */
+      existing?: string;
     };
 
 export type RefreshResult =
