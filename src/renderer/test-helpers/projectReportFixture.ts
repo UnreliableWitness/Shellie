@@ -70,7 +70,7 @@ export const apiCommands = line({
   identity: API,
   repoIds: ['r-api'],
   state: 'refused',
-  text: "api's commands changed. Review.",
+  text: "api's commands changed.",
   fix: { kind: 'review-commands', repoId: 'r-api' },
 });
 /** Pinned against main's builder in src/main/projects/projectReport.test.ts ("the local files a repository still needs"). */

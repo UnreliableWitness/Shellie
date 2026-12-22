@@ -1392,7 +1392,7 @@ describe('NewTaskScreen: from a dream', () => {
     });
     render(<NewTaskScreen />);
     expect(
-      await screen.findByText("webshop's commands changed. Review."),
+      await screen.findByText("webshop's commands changed."),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText('npm ci'));
     await userEvent.type(screen.getByLabelText('Title'), 'Kept');

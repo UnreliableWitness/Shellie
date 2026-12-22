@@ -44,7 +44,7 @@ describe('Review', () => {
   it('shows the old and the new side by side and accepts exactly what it shows', async () => {
     const t = setup(waiting);
     expect(
-      await screen.findByText("api's commands changed. Review."),
+      await screen.findByText("api's commands changed."),
     ).toBeTruthy();
     await t.open();
     await screen.findByRole('button', { name: 'Accept' });
@@ -89,7 +89,7 @@ describe('Review', () => {
   it('never accepted here: only the new', async () => {
     const t = setup({ ...waiting, state: 'never', old: null });
     expect(
-      await screen.findByText("api's commands wait for you. Review."),
+      await screen.findByText("api's commands wait for you."),
     ).toBeTruthy();
     await t.open();
     await screen.findByRole('button', { name: 'Accept' });

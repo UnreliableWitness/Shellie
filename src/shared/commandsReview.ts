@@ -31,14 +31,14 @@ export type AcceptResult =
 export const CHANGED_AGAIN =
   "The project's commands changed again. Look again.";
 
-/** The one sentence on the project report, New task and the repository's card. */
+/** The one sentence on the project report, New task and the repository's card; a Review button always follows it. */
 export const commandsWaitSentence = (
   name: string,
   state: CommandsReview['state'],
 ): string =>
   state === 'waiting'
-    ? `${name}'s commands changed. Review.`
-    : `${name}'s commands wait for you. Review.`;
+    ? `${name}'s commands changed.`
+    : `${name}'s commands wait for you.`;
 
 /** A repository's settings on its card: the page's, and what its `.shellie.yml` on this computer says beside them. */
 export type RepositorySettings = {

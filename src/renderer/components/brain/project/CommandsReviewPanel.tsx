@@ -171,8 +171,8 @@ export function CommandsReviewPanel({
 }
 
 /**
- * "<repo>'s commands changed. Review." where the person is (New task, the repository's card), with the Review in
- * place. Nothing when nothing waits.
+ * "<repo>'s commands changed." and a Review button where the person is (New task, the repository's card, the task
+ * page), with the Review in place. Nothing when nothing waits.
  */
 export function CommandsWaitLine({
   repoId,

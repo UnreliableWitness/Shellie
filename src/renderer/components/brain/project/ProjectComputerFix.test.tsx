@@ -454,7 +454,7 @@ describe('This computer: commands that wait', () => {
     });
     const s = await t.section();
     expect(await within(s).findByText('1 thing needs you.')).toBeTruthy();
-    const row = lineOf(s, "api's commands changed. Review.");
+    const row = lineOf(s, "api's commands changed.");
     expect(row.className).toContain('is-problem');
     expect(within(row).getByText(/^Needs you: /)).toBeTruthy();
     await userEvent.click(

@@ -2193,7 +2193,7 @@ describe('the commands that wait for a yes', () => {
       identity: API_ID,
       repoIds: ['r1'],
       state: 'refused',
-      text: "api's commands changed. Review.",
+      text: "api's commands changed.",
       fix: { kind: 'review-commands', repoId: 'r1' },
     });
     expect(r?.summary).toEqual({
@@ -2207,7 +2207,7 @@ describe('the commands that wait for a yes', () => {
   it('says it differently when nothing was accepted here yet', async () => {
     const { r } = await here(async () => 'never');
     expect(line(r, 'commands:r1').text).toBe(
-      "api's commands wait for you. Review.",
+      "api's commands wait for you.",
     );
   });
 
