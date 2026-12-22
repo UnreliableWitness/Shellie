@@ -74,6 +74,10 @@ export function PartCard({
   onPick(): void;
   onHover(on: boolean): void;
 }) {
+  /** The start it shares with other parts, and what we do with it. */
+  const sub = [title.group, part.role && ROLE_WORDS[part.role]]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <button
       type="button"
@@ -95,9 +99,9 @@ export function PartCard({
       onBlur={() => onHover(false)}
     >
       <PartIcon icon={iconOf(part)} />
-      <span className="sky-part-title">
-        <span>{title.head}</span>
-        {title.tail && <span>{title.tail}</span>}
+      <span className="sky-part-text">
+        <span className="sky-part-name">{title.name}</span>
+        {sub && <span className="sky-part-sub">{sub}</span>}
       </span>
     </button>
   );

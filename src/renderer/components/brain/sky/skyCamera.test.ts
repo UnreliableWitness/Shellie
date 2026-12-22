@@ -14,12 +14,12 @@ import {
 const part = (x: number, y: number) => ({ at: { x, y } }) as SkyPart;
 /** Seven cards in three columns, the largest three high. */
 const SEVEN = partsBlock(
-  [-145, 0, 145].flatMap((x) => [part(x, -74), part(x, 74)]),
+  [-188, 0, 188].flatMap((x) => [part(x, -74), part(x, 74)]),
   false,
 );
 /** Eight cards in four columns. */
 const FOUR_COLUMNS = partsBlock(
-  [-217.5, -72.5, 72.5, 217.5].flatMap((x) => [part(x, -37), part(x, 37)]),
+  [-282, -94, 94, 282].flatMap((x) => [part(x, -37), part(x, 37)]),
   false,
 );
 const input = (over: Partial<RingInput> = {}): RingInput => ({
@@ -32,7 +32,10 @@ const input = (over: Partial<RingInput> = {}): RingInput => ({
   block: SEVEN,
   ...over,
 });
-const small = { left: 300, above: 260, below: 260, height: 520 };
+/** The smallest sky: a 960 x 600 window (its least) with the navigation open, 740 px wide. */
+const small = { left: 370, above: 260, below: 260, height: 520 };
+/** The smallest sky four columns of cards fit in, with the ring passing them: 840 px wide. */
+const smallForFour = { ...small, left: 420 };
 
 /** Whether a point of the ring lies on the block of cards. */
 const onBlock = (
@@ -45,10 +48,13 @@ describe('ringFit', () => {
     ['a wide window', input()],
     ['a wide window, four columns', input({ block: FOUR_COLUMNS })],
     ['a small window', input(small)],
-    ['a small window, four columns', input({ ...small, block: FOUR_COLUMNS })],
+    [
+      'a small window, four columns',
+      input({ ...smallForFour, block: FOUR_COLUMNS }),
+    ],
     [
       'a small window and a big ring',
-      input({ ...small, radius: 263, reach: 61, block: FOUR_COLUMNS }),
+      input({ ...smallForFour, radius: 263, reach: 61, block: FOUR_COLUMNS }),
     ],
   ])('%s: the whole ring is in view and passes the cards', (_name, i) => {
     const ring = ringOnScreen(i, ringFit(i));
@@ -89,8 +95,11 @@ describe('partsBlock', () => {
   it('is the cards around the middle, with the card that counts the rest under them', () => {
     expect(partsBlock([], false)).toEqual({ x: 0, above: 0, below: 0 });
     const b = partsBlock([part(-145, 37), part(145, -37)], false);
-    expect(b).toEqual({ x: 209, above: 54, below: 54 });
-    expect(partsBlock([part(0, 0)], true).below).toBeGreaterThan(17 + 34);
+    expect(b).toEqual({ x: 145 + 88, above: 37 + 30, below: 37 + 30 });
+    // Clear of the lowest card, whose half is 30 px, and of its own, 23 px.
+    expect(partsBlock([part(0, 0)], true).below).toBeGreaterThanOrEqual(
+      30 + 23 + 30,
+    );
   });
 });
 

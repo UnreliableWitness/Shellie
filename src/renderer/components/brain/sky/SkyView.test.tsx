@@ -201,6 +201,33 @@ describe('SkyView', () => {
     expect(card('web, we work on it')).toHaveAttribute('title', 'web');
   });
 
+  it('writes each name whole, with the start it shares and its role on a small line', async () => {
+    await show({
+      sky: skyOf([
+        repo('LCNX.Platform.Template', 'work'),
+        repo('LCNX.Platform.Configuration', null),
+        repo('DXP', 'work'),
+      ]),
+    });
+    const lines = (name: string) =>
+      [...card(name).querySelectorAll('.sky-part-name, .sky-part-sub')].map(
+        (el) => el.textContent,
+      );
+    expect(lines('LCNX.Platform.Template, we work on it')).toEqual([
+      'Template',
+      'LCNX Platform · we work on it',
+    ]);
+    expect(lines('LCNX.Platform.Configuration')).toEqual([
+      'Configuration',
+      'LCNX Platform',
+    ]);
+    expect(lines('DXP, we work on it')).toEqual(['DXP', 'we work on it']);
+    expect(card('LCNX.Platform.Template, we work on it')).toHaveAttribute(
+      'title',
+      'LCNX.Platform.Template',
+    );
+  });
+
   it('draws one icon per role, and one for a part others depend on', async () => {
     await show();
     const icon = (name: string) =>
@@ -352,7 +379,10 @@ describe('SkyView', () => {
     await show({
       sky: skyOf([repo('acme-shop-web', null), repo('acme-shop-worker', null)]),
     });
-    expect(cards().map((c) => c.textContent)).toEqual(['web', 'worker']);
+    expect(cards().map((c) => c.textContent)).toEqual([
+      'webacme shop',
+      'workeracme shop',
+    ]);
     expect(card('acme-shop-web')).toHaveAttribute('title', 'acme-shop-web');
   });
 

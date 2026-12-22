@@ -73,20 +73,20 @@
 .sky-part {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   box-sizing: border-box;
-  height: 34px;
-  max-width: 128px;
-  padding: 0 12px 0 9px;
+  width: 176px;
+  min-height: 46px;
+  padding: 6px 12px 6px 10px;
   border: 1px solid var(--sky-part-line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-card);
   box-shadow: 0 1px 10px var(--sky-part-shadow);
   color: var(--text);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+  text-align: start;
 }
 .sky-parts > .sky-part {
   position: absolute;
@@ -101,18 +101,28 @@ button.sky-part {
   flex: none;
   color: var(--link);
 }
-/* The head gives way and the tail stays, so a long title is cut in the middle. */
-.sky-part-title {
+/* The name whole, on up to two lines; only past that is it cut, at its end. */
+.sky-part-text {
   display: flex;
+  flex-direction: column;
   min-width: 0;
-  white-space: pre;
 }
-.sky-part-title > :first-child {
+.sky-part-name {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
-.sky-part-title > :not(:first-child) {
-  flex: none;
+.sky-part-sub {
+  overflow: hidden;
+  color: var(--sky-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sky-part.is-lit,
 button.sky-part:hover,

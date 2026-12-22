@@ -13,7 +13,7 @@ const SKY_MAX_STARS = 2000;
 /** At most this many repositories stand in the middle; `Sky.moreParts` counts the rest. */
 const MAX_PARTS = 8;
 /** From one card to the next, in card units: columns, and rows inside a column. */
-const COLUMN_STEP = 145;
+const COLUMN_STEP = 188;
 const ROW_STEP = 74;
 /** More cards than this above each other do not fit a small window. */
 const MAX_ROWS = 4;

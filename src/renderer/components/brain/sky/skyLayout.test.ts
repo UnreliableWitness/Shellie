@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainBook, BrainPageRow } from '../../../../shared/brain';
 import { newPathsSince } from '../newPaths';
+import { CARD_HALF } from './skyCamera';
 import { skyFacts, skyLayout, skyMatches } from './skyLayout';
 
 const TODAY = Date.parse('2026-11-26');
@@ -329,10 +330,10 @@ describe('skyLayout with repository pages', () => {
     ]);
     // In column order, top to bottom.
     expect(s.parts.map((x) => [x.title, x.at.x, x.at.y])).toEqual([
-      ['admin', -145, -37],
-      ['web', -145, 37],
+      ['admin', -188, -37],
+      ['web', -188, 37],
       ['api', 0, 0],
-      ['kit', 145, 0],
+      ['kit', 188, 0],
     ]);
     expect(s.parts.filter((x) => x.needed).map((x) => x.title)).toEqual([
       'api',
@@ -346,7 +347,7 @@ describe('skyLayout with repository pages', () => {
       { x: 0, y: 37 },
     ]);
     const two = sky([repo('a'), repo('kit', 'reference')]);
-    expect(two.parts.map((x) => x.at.x)).toEqual([-72.5, 72.5]);
+    expect(two.parts.map((x) => x.at.x)).toEqual([-94, 94]);
   });
 
   it('stands more than four parts of a column in card columns side by side', () => {
@@ -354,14 +355,14 @@ describe('skyLayout with repository pages', () => {
       s.parts.map((x) => [x.title, x.at.x, x.at.y]);
     const eight = ['1', '2', '3', '4', '5', '6', '7', '8'];
     expect(places(sky(eight.map((n) => repo(n))))).toEqual([
-      ['1', -72.5, -111],
-      ['2', -72.5, -37],
-      ['3', -72.5, 37],
-      ['4', -72.5, 111],
-      ['5', 72.5, -111],
-      ['6', 72.5, -37],
-      ['7', 72.5, 37],
-      ['8', 72.5, 111],
+      ['1', -94, -111],
+      ['2', -94, -37],
+      ['3', -94, 37],
+      ['4', -94, 111],
+      ['5', 94, -111],
+      ['6', 94, -37],
+      ['7', 94, 37],
+      ['8', 94, 111],
     ]);
     // Five on the left as three and two, beside the one in the middle.
     const six = sky([
@@ -370,12 +371,12 @@ describe('skyLayout with repository pages', () => {
       repo('api'),
     ]);
     expect(places(six)).toEqual([
-      ['1', -145, -74],
-      ['2', -145, 0],
-      ['3', -145, 74],
+      ['1', -188, -74],
+      ['2', -188, 0],
+      ['3', -188, 74],
       ['4', 0, -37],
       ['5', 0, 37],
-      ['api', 145, 0],
+      ['api', 188, 0],
     ]);
     // Four stay one column.
     const four = sky(eight.slice(0, 4).map((n) => repo(n)));
@@ -421,7 +422,7 @@ describe('skyLayout with repository pages', () => {
       repo('kit', 'reference', {}, [['callsRepository', '1']]),
     ]);
     // The only part that calls "1" is not shown, so nothing says why it would stand apart.
-    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([-72.5, 72.5]));
+    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([-94, 94]));
   });
 
   const chapters = (n: number, pages: number) => {
@@ -566,5 +567,30 @@ describe('newPathsSince', () => {
 
   it('names none without a last visit', () => {
     expect(newPathsSince(log, rows, null).size).toBe(0);
+  });
+});
+
+describe('part cards', () => {
+  it.each([2, 6, 8])('never overlap, with %i parts', (n) => {
+    const rows = Array.from({ length: n }, (_, i) =>
+      repo(
+        `part-${i}`,
+        i % 3 === 0 ? 'reference' : 'work',
+        {},
+        i % 2 ? [['callsRepository', 'part-0']] : [],
+      ),
+    );
+    const at = sky(rows).parts.map((x) => x.at);
+    expect(at).toHaveLength(n);
+    at.forEach((a, i) =>
+      at
+        .slice(i + 1)
+        .forEach((b) =>
+          expect(
+            Math.abs(a.x - b.x) >= 2 * CARD_HALF.x + 8 ||
+              Math.abs(a.y - b.y) >= 2 * CARD_HALF.y + 8,
+          ).toBe(true),
+        ),
+    );
   });
 });

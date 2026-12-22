@@ -439,8 +439,11 @@ export function PartMap({
                   onKeyDown={(e) => move(e, ci, ri)}
                 >
                   <span className="part-map-title">
-                    <span>{title.head}</span>
-                    {title.tail && <span>{title.tail}</span>}
+                    {/* The shared start gives way first; the part's own name stays whole. */}
+                    <span>
+                      {title.group ? `${title.group} · ` : title.name}
+                    </span>
+                    {title.group && <span>{title.name}</span>}
                   </span>
                   <span id={`${words}-line`} className="part-map-line-words">
                     {p.line}

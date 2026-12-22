@@ -85,7 +85,7 @@ describe('PartMap', () => {
     expect(onPick).toHaveBeenCalledWith('admin');
   });
 
-  it('cuts a long name in the middle, keeping its end, with the whole name as its tooltip', () => {
+  it('writes the own name whole, the shared start before it, with the whole name as its tooltip', () => {
     show(
       [
         part('shop-customer-portal-frontend-12', {
@@ -102,8 +102,10 @@ describe('PartMap', () => {
     });
     expect(card.getAttribute('title')).toBe('shop-customer-portal-frontend-12');
     expect(
-      card.querySelector('.part-map-title')!.lastElementChild!.textContent,
-    ).toBe('-12');
+      [...card.querySelector('.part-map-title')!.children].map(
+        (c) => c.textContent,
+      ),
+    ).toEqual(['shop customer portal · ', 'frontend-12']);
   });
 
   it('says every line as a sentence for a screen reader', () => {
