@@ -2910,6 +2910,8 @@ async function boot(): Promise<void> {
         reader: openCodeSessions,
         trackers: botTrackers,
         teamMembers: botTeamMembers,
+        tasks: () => store.state.tasks,
+        remotes: { remoteUrl: registeredRemoteUrl },
         onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),
         repos: () => repos.list(),

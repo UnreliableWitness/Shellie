@@ -195,10 +195,12 @@ export async function lookTriaged(
     postedHere: ReadonlySet<string>;
     /** Keys of the items a person picked on this computer whose questions were posted. */
     pickedHere: ReadonlySet<string>;
+    /** Only answers to questions: a practising bot had its runs of the day, and an answer is none of those. */
+    onlyAnswers?: boolean;
     /** Item key to the revision at which it was not eligible; kept by the caller from look to look. */
     seen: Map<string, number>;
   },
-): Promise<{ found: (BotFound & { live?: true })[]; note?: string }> {
+): Promise<{ found: BotFound[]; note?: string }> {
   const note = await lookBlocked(d);
   if (note) return { found: [], note };
 
@@ -223,11 +225,13 @@ export async function lookTriaged(
   // Asked for on their own, so that no number of other items can push an answered one out of the list. Without
   // Triage's tags: a picked item need not have them.
   const asked = await tagged([IMPLEMENTER_MARKS.asked], [], askedSince);
-  const fresh = await tagged(
-    [BOT_TAGS.done],
-    [IMPLEMENTER_MARKS.asked, ...TOO_MUCH],
-    since,
-  );
+  const fresh = o.onlyAnswers
+    ? []
+    : await tagged(
+        [BOT_TAGS.done],
+        [IMPLEMENTER_MARKS.asked, ...TOO_MUCH],
+        since,
+      );
   // The claimed ones are left out above; those a computer left behind are asked for here.
   const stale = (
     await d.tracker.marks.staleBotClaims(
@@ -236,7 +240,7 @@ export async function lookTriaged(
       new Date(d.now() - STALE_CLAIM_MS).toISOString(),
       IMPLEMENTER_TAGS,
     )
-  ).filter((i) => !o.skip.includes(keyOf(i)));
+  ).filter((i) => !o.skip.includes(keyOf(i)) && (!o.onlyAnswers || isAsked(i)));
   const items = [
     ...[...asked, ...stale.filter(isAsked)].filter(inReach).sort(oldestFirst),
     ...[...fresh, ...stale.filter((i) => !isAsked(i) && inReach(i))].sort(
@@ -244,7 +248,7 @@ export async function lookTriaged(
     ),
   ];
 
-  const found: (BotFound & { live?: true })[] = [];
+  const found: BotFound[] = [];
   for (const item of items) {
     if (found.length === FOUND_MAX) break;
     const key = keyOf(item);

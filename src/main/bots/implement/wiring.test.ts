@@ -1,0 +1,434 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RepositoryRole } from '../../../shared/projectPages';
+import { writeRepositoryPage } from '../../../shared/projectPages';
+import type { BotPage } from '../../../shared/bots';
+import type { Connection, Repo, Task } from '../../../shared/types';
+import { GitClient } from '../../services/GitClient';
+import {
+  cleanupTempRepos,
+  commitFile,
+  makeRepo,
+} from '../../test-helpers/gitRepo';
+import type { Tracker } from '../../trackers/Tracker';
+import { BotStore } from '../BotStore';
+import { prepareRun } from '../prepare';
+import type { BotJob } from '../run/driver';
+import type { TriageDeps } from '../triage';
+import {
+  createImplementWiring,
+  PRIVATE_KEPT_MS,
+  type ImplementWiringDeps,
+} from './wiring';
+
+const NOW = Date.parse('2026-12-22T12:00:00Z');
+const bot: BotPage = {
+  id: 'implementer',
+  name: 'Implementer',
+  kind: 'implementer',
+  since: '2026-12-01T00:00:00Z',
+  job: 'Work as we do here.',
+};
+const ado = {
+  id: 'c1',
+  organizationUrl: 'https://dev.azure.com/acme',
+  project: 'Shop',
+  userUniqueName: 'an@example.com',
+} as Connection;
+const github = {
+  id: 'c1',
+  provider: 'github',
+  organizationUrl: 'https://github.com/Acme',
+  project: 'Roadmap',
+  userUniqueName: 'an',
+  github: { owner: 'Acme' },
+} as Connection;
+
+let data: string;
+let brain: string;
+let store: BotStore;
+let time: number;
+let conn: Connection;
+let repos: Repo[];
+let tasks: Task[];
+/** A folder to its remote. */
+let remotes: Record<string, string>;
+let asked: string[];
+let visibility: boolean | null;
+let assignedTo: string | null;
+/** The number of the one item, and its repository on GitHub. */
+let itemRepo: string | null;
+let folders: { work: string; repos: string[] }[];
+let ids: number;
+
+const item = () => ({
+  id: 7,
+  rev: 1,
+  project: 'Shop',
+  repo: itemRepo,
+  type: 'Bug',
+  title: 'The total is wrong',
+  state: 'To Do',
+  tags: ['triaged', 'size-s', 'risk-low'],
+  createdDate: '2026-12-10T00:00:00Z',
+  changedDate: '2026-12-10T00:00:00Z',
+  changedBy: null,
+  closedDate: null,
+});
+const tracker = {
+  items: {
+    forBot: async () => item(),
+    forStart: async () => ({ type: 'Bug', state: 'To Do', assignedTo }),
+    typeStates: async () => [{ name: 'To Do', category: 'todo' }],
+    pullRequests: async () => [],
+    comments: async () => [],
+    recent: async () => [],
+    details: async () => ({
+      title: 'The total is wrong',
+      place: 'Shop',
+      headline: [],
+      texts: [],
+      other: [],
+      url: null,
+      links: [],
+      comments: [],
+    }),
+  },
+  marks: {
+    taggedItems: async (_p: string, o: { all: string[] }) =>
+      o.all.includes('triaged') ? [item()] : [],
+    staleBotClaims: async () => [],
+  },
+  repos: {
+    isPublic: async (place: string, repo: string) => {
+      asked.push(`${place}/${repo}`);
+      return visibility;
+    },
+  },
+} as unknown as Tracker;
+
+const wiring = (over: Partial<ImplementWiringDeps> = {}) =>
+  createImplementWiring({
+    git: new GitClient(),
+    remotes: { remoteUrl: async (p) => remotes[p] ?? null },
+    baseBranch: async () => 'main',
+    connection: () => conn,
+    tracker: () => tracker,
+    brainOf: () => ({ dir: brain }),
+    repos: () => repos,
+    tasks: () => tasks,
+    triageDeps: () =>
+      ({
+        store,
+        call: async (o: { work: string; out: string }) => {
+          folders.push({
+            work: o.work,
+            repos: fs.readdirSync(path.join(o.work, 'repos')),
+          });
+          fs.writeFileSync(
+            path.join(o.out, 'report.json'),
+            JSON.stringify({ verdict: 'feature' }),
+          );
+          return { sessionId: 's', others: [] };
+        },
+        usage: () => ({ tokens: 1, eur: 0 }),
+        wait: async () => undefined,
+        random: () => 0,
+        now: () => time,
+        newId: () => `r${(ids += 1)}`,
+      }) as unknown as TriageDeps,
+    rootOf: (project) => path.join(data, 'bots', project),
+    now: () => time,
+    ...over,
+  });
+type Wiring = ReturnType<typeof wiring>;
+const look = (w: Wiring) =>
+  w.look({
+    project: 'c1',
+    place: 'Shop',
+    bot,
+    skip: [],
+    postedHere: new Set(),
+    pickedHere: new Set(),
+    seen: new Map(),
+  });
+const job = (over: Partial<BotJob> = {}): BotJob => ({
+  project: 'c1',
+  place: 'Shop',
+  bot,
+  itemId: 7,
+  repo: itemRepo,
+  model: 'opencode/x',
+  signal: new AbortController().signal,
+  ...over,
+});
+/** A clone on this computer, linked to the project. */
+const clone = (name: string, url: string): string => {
+  const dir = makeRepo(name);
+  repos.push({ id: name, name, path: dir, connectionId: 'c1' } as Repo);
+  remotes[dir] = url;
+  return dir;
+};
+const page = (name: string, address: string, role: RepositoryRole) =>
+  fs.writeFileSync(
+    path.join(brain, 'wiki', `shellie-repo-${name}.md`),
+    writeRepositoryPage(
+      name,
+      {
+        address,
+        role,
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      { summary: 'A repository.', body: '', today: '2026-12-22' },
+    ),
+  );
+const WEB = 'https://dev.azure.com/acme/Shop/_git/web';
+const DOCS = 'https://dev.azure.com/acme/Shop/_git/docs';
+const FOUND = { found: [{ itemId: 7, takeOver: false }] };
+
+beforeEach(async () => {
+  data = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-implwiring-')),
+  );
+  brain = path.join(data, 'brain');
+  fs.mkdirSync(path.join(brain, 'wiki'), { recursive: true });
+  fs.writeFileSync(path.join(brain, 'index.md'), '# Index\n');
+  store = new BotStore(data);
+  await store.load();
+  time = NOW;
+  conn = ado;
+  repos = [];
+  tasks = [];
+  remotes = {};
+  asked = [];
+  visibility = false;
+  assignedTo = null;
+  itemRepo = null;
+  folders = [];
+  ids = 0;
+});
+afterEach(() => {
+  cleanupTempRepos();
+  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10 });
+});
+
+describe('the repositories the Implementer works in', () => {
+  it('without pages, all of the connection', async () => {
+    clone('web', WEB);
+    clone('docs', DOCS);
+    expect(await look(wiring())).toEqual(FOUND);
+    expect(asked.sort()).toEqual(['shop/docs', 'shop/web']);
+  });
+
+  it('with pages, those with role work', async () => {
+    clone('web', WEB);
+    clone('docs', DOCS);
+    clone('tool', 'https://dev.azure.com/acme/Shop/_git/tool');
+    page('web', WEB, 'work');
+    page('docs', DOCS, 'reference');
+    expect(await look(wiring())).toEqual(FOUND);
+    expect(asked).toEqual(['shop/web']);
+  });
+
+  it('one on the pages that this computer does not have is not here', async () => {
+    clone('web', WEB);
+    page('web', WEB, 'work');
+    page('api', 'https://dev.azure.com/acme/Shop/_git/api', 'work');
+    expect(await look(wiring())).toEqual({
+      found: [],
+      note: 'api is not on this computer. Fetch it in the Project view.',
+    });
+  });
+
+  it('pages that cannot be read do not make every repository work', async () => {
+    clone('web', WEB);
+    // A folder with a page's name: it is there and does not open.
+    fs.mkdirSync(path.join(brain, 'wiki', 'shellie-repo-web.md'));
+    expect((await look(wiring())).note).toBe(
+      'The project has no repository to work in.',
+    );
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      'its own Azure DevOps project, also when it is not the connection’s',
+      () => clone('web', 'git@ssh.dev.azure.com:v3/acme/Other%20Team/web'),
+      'other team/web',
+    ],
+    [
+      'the repository, on GitHub',
+      () => {
+        conn = github;
+        itemRepo = 'web';
+        clone('web', 'https://github.com/acme/web.git');
+      },
+      'web/web',
+    ],
+  ])('asks who sees it by %s', async (_name, given, place) => {
+    given();
+    expect((await look(wiring())).note).toBeUndefined();
+    expect(asked).toEqual([place]);
+  });
+
+  it.each<[string, Connection, string]>([
+    ['another organization', ado, 'https://dev.azure.com/other/Shop/_git/web'],
+    ['another host', ado, 'https://github.com/acme/web'],
+    ['another owner', github, 'https://github.com/other/web'],
+  ])(
+    'of %s nobody here can tell, so it counts as public',
+    async (_name, c, url) => {
+      conn = c;
+      clone('web', url);
+      const r = await look(wiring());
+      expect(r.found).toEqual([]);
+      expect(r.note).toContain('web is public');
+      expect(asked).toEqual([]);
+    },
+  );
+});
+
+describe('whether a repository is private', () => {
+  it('is kept for ten minutes for the look, and asked again before every run', async () => {
+    clone('web', WEB);
+    const w = wiring();
+    await look(w);
+    time += PRIVATE_KEPT_MS - 1;
+    await look(w);
+    expect(asked).toHaveLength(1);
+    await w.tryRun(job({ shadow: true }));
+    expect(asked).toHaveLength(2);
+    await w.tryRun(job());
+    expect(asked).toHaveLength(3);
+    visibility = true;
+    // The kept answer says private; the run is not taken in by it.
+    expect(await w.run(job())).toMatchObject({
+      outcome: 'lost-claim',
+      runId: null,
+    });
+    expect(asked).toHaveLength(4);
+    expect((await look(w)).note).toContain('web is public');
+  });
+
+  it('is asked at the next look when the ten minutes are over', async () => {
+    clone('web', WEB);
+    const w = wiring();
+    await look(w);
+    time += PRIVATE_KEPT_MS;
+    await look(w);
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([true, null])('%s is never kept', async (answer) => {
+    clone('web', WEB);
+    visibility = answer;
+    const w = wiring();
+    await look(w);
+    expect((await look(w)).note).toContain('web is public');
+    expect(asked).toHaveLength(2);
+    visibility = false;
+    expect(await look(w)).toEqual(FOUND);
+  });
+});
+
+describe('whose an item is', () => {
+  const task = (over: Partial<Task>, of: object = {}) =>
+    ({
+      id: 't',
+      repoId: 'web',
+      connectionId: null,
+      status: 'done',
+      workItem: { id: '7', type: 'Bug', title: 'x', url: null, ...of },
+      ...over,
+    }) as Task;
+
+  it('the signed-in person’s own item is taken, a colleague’s is not', async () => {
+    clone('web', WEB);
+    assignedTo = 'An@example.com';
+    expect(await look(wiring())).toEqual(FOUND);
+    assignedTo = 'bo@example.com';
+    expect(await look(wiring())).toEqual({ found: [] });
+  });
+
+  it.each<[string, Connection, Task, boolean]>([
+    ['a finished task', ado, task({}), true],
+    ['a task of the connection', ado, task({ connectionId: 'c1' }), true],
+    ['another connection’s task', ado, task({ connectionId: 'c2' }), false],
+    ['another item’s task', ado, task({}, { id: '8' }), false],
+    ['a task without an item', ado, task({ workItem: null }), false],
+    ['the issue in its repository', github, task({}, { project: 'Web' }), true],
+    [
+      'the number in another repository',
+      github,
+      task({}, { project: 'api' }),
+      false,
+    ],
+    [
+      'an issue typed by hand, of no known repository',
+      github,
+      task({}, { project: null }),
+      true,
+    ],
+  ])('%s', async (_name, c, t, taken) => {
+    conn = c;
+    if (c === github) {
+      itemRepo = 'web';
+      clone('web', 'https://github.com/acme/web');
+    } else clone('web', WEB);
+    tasks = [t];
+    expect((await look(wiring())).found).toHaveLength(taken ? 0 : 1);
+  });
+});
+
+describe('the run folder', () => {
+  it('holds the work repositories only, and leaves the other bots’ folder as it is', async () => {
+    const web = clone('web', WEB);
+    const docs = clone('docs', DOCS);
+    commitFile(web, 'sum.ts', 'one\n');
+    page('web', WEB, 'work');
+    page('docs', DOCS, 'reference');
+    const root = path.join(data, 'bots', 'c1');
+    const triage = () =>
+      prepareRun(
+        { git: new GitClient(), baseBranch: async () => 'main' },
+        {
+          root,
+          item: {
+            title: 'x',
+            place: 'Shop',
+            headline: [],
+            texts: [],
+            other: [],
+            url: null,
+            links: [],
+            comments: [],
+          } as never,
+          itemId: 7,
+          brainDir: brain,
+          repos: [
+            { name: 'web', path: web },
+            { name: 'docs', path: docs },
+          ],
+          recent: [],
+        },
+      );
+    await triage();
+    const w = wiring();
+    expect((await w.tryRun(job({ shadow: true }))).outcome).toBe('tried');
+    expect(folders).toEqual([
+      { work: path.join(root, 'implement', 'work'), repos: ['web'] },
+    ]);
+    const there = (...p: string[]) => fs.existsSync(path.join(root, ...p));
+    expect(there('work', 'repos', 'web', 'sum.ts')).toBe(true);
+    expect(there('work', 'repos', 'docs', 'README.md')).toBe(true);
+    expect((await triage()).repos).toEqual(['web', 'docs']);
+    expect(there('implement', 'work', 'repos', 'web', 'sum.ts')).toBe(true);
+  });
+});

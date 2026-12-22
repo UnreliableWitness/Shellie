@@ -16,6 +16,7 @@ import {
   NEW_BOT,
   parseBotPage,
   renderBotPage,
+  starterBlocks,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -2691,6 +2692,102 @@ describe('the Brain keeper on the screens', () => {
     expect(await state('implementer')).toBe('left');
     await h()['bot:retry'](P, 23, 'implementer');
     expect(ado.tags(23)).toEqual(['triaged']);
+  });
+
+  it('adds the Implementer once, practising', async () => {
+    await h()['bot:add'](P, 'implementer');
+    expect(page('implementer')).toMatchObject({
+      ok: true,
+      bot: { id: 'implementer', kind: 'implementer', shadow: true },
+    });
+    expect((await h()['bot:get'](P)).addable).not.toContain('implementer');
+    await expect(h()['bot:add'](P, 'implementer')).rejects.toThrow(
+      BOT_REFUSALS.exists,
+    );
+  });
+
+  it.each([
+    'implementer-asked',
+    'implementer-clear',
+    'Implementer-Check-Failed; implementer-asked; implementer-clear',
+  ])('Try again of the Implementer takes off %s', async (tags) => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    ado.retag(23, `triaged; size-s; ${tags}; implementer-working`);
+    await store.itemFailed(P, 23);
+    await h()['bot:retry'](P, 23, 'implementer');
+    expect(ado.tags(23)).toEqual(['triaged', 'size-s', 'implementer-working']);
+    expect(store.itemFailures(P, 23)).toBeNull();
+    expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
+    expect(scheduler.s.looked).toEqual([P]);
+  });
+
+  it('Try again of another bot leaves the Implementer’s marks', async () => {
+    ado.add(23);
+    ado.retag(23, 'triage-failed; implementer-asked');
+    await h()['bot:retry'](P, 23);
+    expect(ado.tags(23)).toEqual(['implementer-asked']);
+  });
+
+  it('gives the Implementer an item, and only its name and job can be drafted', async () => {
+    tested();
+    await h()['bot:add'](P, 'implementer');
+    await expect(
+      h()['bot:draftEdit'](P, 'implementer', { name: 'X', job: 'y' }),
+    ).rejects.toThrow(BOT_REFUSALS.fixed);
+    await deps().drafts.update(P, 'implementer', () => ({
+      text: {
+        name: 'Builder',
+        job: 'Else.',
+        blocks: starterBlocks([]),
+      },
+      base: null,
+      asks: [],
+    }));
+    expect(await h()['bot:try'](P, 'implementer', 23, true)).toEqual({
+      queued: false,
+    });
+    expect(scheduler.s.tries).toEqual([
+      { project: P, botId: 'implementer', itemId: 23 },
+    ]);
+    expect(scheduler.s.drafts).toEqual([{ name: 'Builder', job: 'Else.' }]);
+  });
+
+  it('shows what the Implementer’s check came to, and why it does not look', async () => {
+    await h()['bot:add'](P, 'implementer');
+    const said = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: ['web'],
+      approach: null,
+      questions: [{ question: 'Which list?', why: 'w', otherwise: 'o' }],
+      round: 1,
+      asked: true,
+    };
+    ado.add(23, { 'System.Tags': 'triaged' });
+    await store.start(
+      P,
+      run({
+        id: 'im',
+        botId: 'implementer',
+        kind: 'implementer',
+        itemId: 23,
+        implement: { ...said, given: { comments: 'abc', assignedTo: 'bo' } },
+      }),
+    );
+    Object.assign(scheduler.bots, {
+      status: () => ({
+        wait: 'nothing-new',
+        broken: [],
+        lookFailed: [{ id: 'implementer', reason: 'web is public.' }],
+      }),
+    });
+    const v = await h()['bot:get'](P);
+    expect(v.runs[0].implement).toEqual(said);
+    expect(v.bots[0].lookFailed).toBe('web is public.');
+    expect((await h()['bot:run'](P, 'im'))?.run.implement).toEqual(said);
+    // Checked here is not triaged here.
+    expect((await h()['bot:team'](P)).triaged[0].mine).toBeUndefined();
   });
 
   it('shows what waits, with the page’s title and whether it still fits', async () => {

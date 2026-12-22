@@ -426,13 +426,23 @@ const isPicked = (
   o: Pick<BotJob, 'project' | 'itemId' | 'repo'>,
 ) => pickedHere(d.store.runs(o.project)).has(jobKey(o));
 
+/**
+ * The project changed between the look and the run. That is no failure: as one it would count towards switching off
+ * every bot of the project, and the next look says why this one waits.
+ */
+const leftAlone = (reason: string): BotResult => ({
+  outcome: 'lost-claim',
+  reason,
+  runId: null,
+});
+
 /** Checks an item the look found: a question goes on it, or the tag that says what the check came to. */
 export async function clearItem(
   d: ImplementDeps,
   job: BotJob,
 ): Promise<BotResult> {
   const reason = await lookBlocked(d);
-  if (reason) return { outcome: 'failed', kind: 'setup', reason, runId: null };
+  if (reason) return leftAlone(reason);
   return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
 }
 
@@ -442,14 +452,10 @@ export async function tryClear(
   job: BotJob,
 ): Promise<BotResult> {
   const reason = await lookBlocked(d);
-  // As the driver's own: only a practising run says whose failure it is.
   if (reason)
-    return {
-      outcome: 'failed',
-      ...(job.shadow ? { kind: 'setup' as const } : {}),
-      reason,
-      runId: null,
-    };
+    return job.shadow
+      ? leftAlone(reason)
+      : { outcome: 'failed', reason, runId: null };
   const picked = !job.shadow || isPicked(d, job);
   return tryBot(d, clearPath(d, job.place, picked), job);
 }

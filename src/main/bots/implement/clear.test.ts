@@ -404,15 +404,14 @@ describe('where the bot may not run', () => {
     isPublic = true;
     const reason =
       'web is public, so anyone could give this bot work. It does not run here.';
-    const failed = { outcome: 'failed', reason, runId: null };
-    expect(await clearItem(deps(), job())).toEqual({
-      ...failed,
-      kind: 'setup',
-    });
-    expect(await tryClear(deps(), job())).toEqual(failed);
-    expect(await tryClear(deps(), job({ shadow: true }))).toEqual({
-      ...failed,
-      kind: 'setup',
+    // Nobody's failure when the scheduler started it: the next look says why. A person who did is told.
+    const left = { outcome: 'lost-claim', reason, runId: null };
+    expect(await clearItem(deps(), job())).toEqual(left);
+    expect(await tryClear(deps(), job({ shadow: true }))).toEqual(left);
+    expect(await tryClear(deps(), job())).toEqual({
+      outcome: 'failed',
+      reason,
+      runId: null,
     });
     expect(calls).toEqual([]);
     expect(writes()).toEqual([]);

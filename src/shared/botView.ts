@@ -1,4 +1,5 @@
 import type { FixResult } from './botFix';
+import type { ImplementResult } from './botImplement';
 import type { PrResult } from './botPr';
 import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
@@ -154,6 +155,11 @@ export type BotRunRow = {
   keeperAnswer?: KeeperReply;
   /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
   custom: CustomResult | null;
+  /**
+   * An Implementer's run: what its check came to, and the questions; absent for another bot's, or while it runs.
+   * `asked` is true once the questions are on the item.
+   */
+  implement?: Omit<ImplementResult, 'given'>;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
   /** A run of the bot in shadow: on real work, nothing posted unless a person posted it. */

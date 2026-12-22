@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   botGrant,
   defaultBots,
@@ -10,7 +10,20 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { GitClient } from '../services/GitClient';
-import { commitFile, makeRepo } from '../test-helpers/gitRepo';
+import { AdoClient } from '../services/AdoClient';
+import { adoItems, type AdoItems } from '../test-helpers/adoItems';
+import {
+  startAdoServer,
+  type AdoServer,
+  type Recorded,
+} from '../test-helpers/adoServer';
+import {
+  addOrigin,
+  cleanupTempRepos,
+  commitFile,
+  makeRepo,
+} from '../test-helpers/gitRepo';
+import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
 import { buildKey } from '../../shared/botFix';
@@ -57,6 +70,7 @@ const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
       } as never,
     ],
     repos: () => [],
+    tasks: () => [],
     brainOf: () => {
       asked.push('brain');
       return null;
@@ -360,6 +374,239 @@ describe('one bot’s own agent and limit', () => {
     const r = await s.tryItem('c1', 'triage', 9);
     expect(r).toMatchObject({ outcome: 'failed', reason: BOT_USED_UP });
     expect(asked).not.toContain('run');
+  });
+});
+
+describe('the Implementer, on the app’s services', () => {
+  const MODEL = 'claude-code:haiku';
+  const HOUR = 60 * 60_000;
+  const READY = ['triaged', 'size-s', 'risk-low'];
+  let server: AdoServer;
+  let ado: AdoItems;
+  let brain: string;
+  let web: string;
+  let report: unknown;
+  /** The folders the agent worked in. */
+  let agentIn: string[];
+  let visibility: string;
+
+  const isWrite = (r: Recorded) =>
+    r.method === 'PATCH' ||
+    (r.method === 'POST' && r.path.includes('/comments'));
+  const writes = () => server.requests.filter(isWrite).length;
+  const page = (shadow: boolean) => {
+    fs.mkdirSync(path.join(brain, 'bots'), { recursive: true });
+    commitFile(
+      brain,
+      'bots/implementer.md',
+      renderBotPage({
+        id: 'implementer',
+        name: 'Implementer',
+        kind: 'implementer',
+        since: new Date(Date.now() - 24 * HOUR).toISOString(),
+        job: 'Work as we do here.',
+        ...(shadow ? { shadow } : {}),
+      }),
+    );
+  };
+  const begin = () =>
+    start({
+      git: new GitClient(),
+      brainOf: () => ({ dir: brain }),
+      trackers: {
+        tracker: () =>
+          new AzureDevOpsTracker(
+            new AdoClient(server.url, async () => 'pat'),
+            server.url,
+          ),
+      },
+      repos: () => [
+        { id: 'web', name: 'web', path: web, connectionId: 'c1' } as never,
+      ],
+      // Its real origin is a folder beside it: nothing here goes to the network.
+      remotes: {
+        remoteUrl: async () => 'https://dev.azure.com/acme/Shop/_git/web',
+      },
+      platform: {
+        claudeCommand: () => ({ file: 'claude', args: [] }),
+      } as never,
+      run: (async () => {
+        const root = path.join(botsDirOf(dir), 'c1', 'implement');
+        agentIn.push(root);
+        fs.writeFileSync(
+          path.join(root, 'out', 'report.json'),
+          JSON.stringify(report),
+        );
+        return JSON.stringify({
+          type: 'result',
+          subtype: 'success',
+          session_id: 's-1',
+          modelUsage: { 'claude-haiku-5-5': { outputTokens: 1200 } },
+        });
+      }) as never,
+    });
+  beforeEach(async () => {
+    // A real run waits up to twenty seconds first, so that computers claim apart.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    server = await startAdoServer();
+    ado = adoItems(server, { org: '', project: 'Shop', now: Date.now });
+    server.route('GET', '/Shop/_apis/wit/workitemtypes', {
+      body: { value: [{ name: 'To Do', category: 'Proposed' }] },
+    });
+    visibility = 'private';
+    server.route('GET', '/_apis/projects/', () => ({ body: { visibility } }));
+    ado.add(7, {
+      'System.WorkItemType': 'Bug',
+      'System.Tags': READY.join('; '),
+    });
+    brain = makeRepo('brain');
+    web = makeRepo('web');
+    addOrigin(web);
+    page(true);
+    agentIn = [];
+    report = {
+      verdict: 'unclear',
+      questions: [{ question: 'Which list?', why: 'Two.', otherwise: 'One.' }],
+    };
+    bots = {
+      projects: {
+        c1: {
+          ...defaultBots(),
+          enabled: true,
+          when: 'open',
+          model: MODEL,
+          testedModel: MODEL,
+          accepted: { implementer: botGrant('implementer') },
+        },
+      },
+    };
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+    cleanupTempRepos();
+  });
+
+  it('practises, posts when a person says so, and then runs on the answer for real', async () => {
+    const s = await begin();
+    await tick();
+    const [tried] = store.runs('c1');
+    expect(tried).toMatchObject({
+      kind: 'implementer',
+      outcome: 'tried',
+      shadow: true,
+      tokens: 1200,
+      implement: { result: 'asked', asked: false },
+    });
+    expect(agentIn).toHaveLength(1);
+    expect(writes()).toBe(0);
+    expect(ado.tags(7)).toEqual(READY);
+
+    expect(await s.postTry('c1', tried.id)).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual([...READY, 'implementer-asked']);
+    // Nobody answered yet.
+    await s.lookNow('c1');
+    expect(agentIn).toHaveLength(1);
+
+    const item = ado.items.get(7)!;
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    item.comments[0].at = ago(HOUR);
+    item.comments.push({ text: 'The second', by: 'Dries', at: ago(HOUR / 2) });
+    item.rev += 1;
+    report = {
+      verdict: 'clear',
+      criteria: [{ text: 'The total is right', from: { item: true } }],
+      repositories: ['web'],
+      approach: 'Change the sum.',
+      questions: [],
+    };
+    await s.lookNow('c1');
+    expect(agentIn).toHaveLength(2);
+    expect(ado.tags(7)).toEqual([...READY, 'implementer-clear']);
+    expect(store.runs('c1')[0]).toMatchObject({
+      outcome: 'posted',
+      implement: { result: 'clear' },
+    });
+    expect(store.runs('c1')[0].shadow).toBeUndefined();
+  });
+
+  it('live, it asks on the item at once', async () => {
+    page(false);
+    await begin();
+    await tick();
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual([...READY, 'implementer-asked']);
+  });
+
+  it('Give it an item writes nothing until it is posted, and works on any item', async () => {
+    page(false);
+    bots.projects.c1.enabled = false;
+    ado.retag(7, 'size-l');
+    const s = await begin();
+    const r = await s.tryItem('c1', 'implementer', 7);
+    expect(r.outcome).toBe('tried');
+    expect(writes()).toBe(0);
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      try: true,
+      implement: { picked: true },
+    });
+    expect(await s.postTry('c1', r.runId!)).toEqual({ ok: true });
+    expect(ado.tags(7)).toEqual(['size-l', 'implementer-asked']);
+  });
+
+  it('says with the bot why it does not look', async () => {
+    visibility = 'public';
+    const s = await begin();
+    await tick();
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'implementer',
+        reason:
+          'web is public, so anyone could give this bot work. It does not run here.',
+      },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(agentIn).toEqual([]);
+  });
+
+  it('after a crash its own claim comes off', async () => {
+    page(false);
+    ado.retag(
+      7,
+      [...READY, 'implementer-checking', 'implementer-checking-00c1a1'].join(
+        '; ',
+      ),
+    );
+    await store.load();
+    await store.start('c1', {
+      id: 'lost',
+      botId: 'implementer',
+      kind: 'implementer',
+      itemId: 7,
+      itemTitle: 'x',
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      outcome: 'running',
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      claimRev: ado.items.get(7)!.rev,
+      feedback: null,
+    });
+    // Nothing is looked for: only the claim is at stake.
+    visibility = 'public';
+    await begin();
+    await tick();
+    expect(ado.tags(7)).toEqual(READY);
+    expect(store.run('c1', 'lost')?.outcome).toBe('stopped');
   });
 });
 

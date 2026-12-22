@@ -288,6 +288,11 @@ let results: (TriageResult | Error | (() => Promise<TriageResult>))[];
 let released: string[];
 let closed: number[];
 let keeperJobs: TriageJob[];
+let implementJobs: TriageJob[];
+let tryImplementJobs: TriageJob[];
+/** What the Implementer’s look finds. */
+let implementFinds: Awaited<ReturnType<BotSchedulerDeps['implementLook']>>;
+let implementLooks: Parameters<BotSchedulerDeps['implementLook']>[0][];
 let customJobs: TriageJob[];
 let prJobs: TriageJob[];
 let fixJobs: TriageJob[];
@@ -382,6 +387,18 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
       keeperLooks.push(o);
       return closed.map((itemId) => ({ itemId, takeOver: false }));
     },
+    implement: async (job) => {
+      implementJobs.push(job);
+      return { outcome: 'posted', runId: 'i' };
+    },
+    tryImplement: async (job) => {
+      tryImplementJobs.push(job);
+      return { outcome: 'tried', runId: 'itry' };
+    },
+    implementLook: async (o) => {
+      implementLooks.push(o);
+      return implementFinds;
+    },
     custom: async (job) => {
       customJobs.push(job);
       runOrder.push(`${job.bot.id} ${job.itemId}`);
@@ -473,6 +490,10 @@ beforeEach(async () => {
   pages = [{ ok: true, bot }];
   closed = [];
   keeperJobs = [];
+  implementJobs = [];
+  tryImplementJobs = [];
+  implementFinds = { found: [] };
+  implementLooks = [];
   customJobs = [];
   prJobs = [];
   fixJobs = [];
@@ -509,38 +530,307 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-describe('a bot of a kind that has no run yet', () => {
+describe('the Implementer', () => {
   const implementer: BotPage = {
     ...bot,
     id: 'implementer',
     name: 'Implementer',
     kind: 'implementer',
   };
+  const practising: BotPage = { ...implementer, shadow: true };
+  const ok = (b: BotPage) => ({ ok: true as const, bot: b });
+  const find = (itemId: number, live = false) => ({
+    itemId,
+    takeOver: false,
+    ...(live ? { live: true as const } : {}),
+  });
+  let n = 0;
+  /** A run of the bot this computer keeps; `asked`: its question is on the item. */
+  const kept = async (
+    itemId: number,
+    over: Partial<BotRun> & { asked?: boolean; picked?: true } = {},
+  ) => {
+    const { asked: isAsked = false, picked, ...run } = over;
+    const id = `i${(n += 1)}`;
+    await store.start('c1', {
+      id,
+      botId: 'implementer',
+      kind: 'implementer',
+      itemId,
+      itemTitle: 'x',
+      startedAt: new Date(now).toISOString(),
+      endedAt: new Date(now).toISOString(),
+      outcome: isAsked ? 'posted' : 'tried',
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: isAsked,
+      feedback: null,
+      shadow: true,
+      implement: {
+        result: 'asked',
+        criteria: [],
+        repositories: [],
+        approach: null,
+        questions: [],
+        round: 1,
+        asked: isAsked,
+        ...(picked ? { picked } : {}),
+      },
+      ...run,
+    });
+    return id;
+  };
+  const nextLook = async () => {
+    now += LOOK_MS;
+    await tick();
+  };
   beforeEach(() => {
     settings = {
-      c1: on({ accepted: { implementer: botGrant('implementer') } }),
+      c1: on({
+        accepted: {
+          triage: botGrant('triage'),
+          implementer: botGrant('implementer'),
+        },
+      }),
     };
+    pages = [ok(implementer)];
+    // Work for Triage, which this bot must never take.
     candidates = [7];
+  });
+  afterEach(() => {
+    expect(jobs).toEqual([]);
+    expect(customJobs).toEqual([]);
+  });
+
+  it('live: what its look finds runs as a real run', async () => {
+    implementFinds = { found: [{ itemId: 9, takeOver: true }] };
+    start();
+    await tick();
+    expect(implementLooks).toMatchObject([
+      { project: 'c1', place: 'Shellie', bot: implementer, skip: [] },
+    ]);
+    expect(implementJobs).toMatchObject([
+      { itemId: 9, takeOver: true, model: MODEL },
+    ]);
+    expect(implementJobs[0].shadow).toBeUndefined();
+    expect(tryImplementJobs).toEqual([]);
+  });
+
+  it('practising: a new item runs as its try, once, and at most five a day', async () => {
+    pages = [ok(practising)];
+    implementFinds = { found: [1, 2, 3, 4, 5, 6].map((i) => find(i)) };
+    start({
+      tryImplement: async (job) => {
+        tryImplementJobs.push(job);
+        await kept(job.itemId);
+        return { outcome: 'tried', runId: 'itry' };
+      },
+    });
+    for (let i = 0; i < 8; i += 1) await nextLook();
+    expect(tryImplementJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5]);
+    expect(tryImplementJobs.every((j) => j.shadow === true)).toBe(true);
+    expect(tryImplementJobs[0].takeOver).toBeUndefined();
+    expect(implementJobs).toEqual([]);
+    // No question of this computer waits for an answer, so there is nothing to look for any more today.
+    expect(implementLooks).toHaveLength(5);
+  });
+
+  it('practising: an answer to its posted question is a real run, outside the runs of the day', async () => {
+    pages = [ok(practising)];
+    await kept(9, { asked: true });
+    for (const id of [1, 2, 3, 4]) await kept(id);
+    expect(shadowDone(store, 'c1', 'implementer', now)).toMatchObject({
+      today: 5,
+    });
+    implementFinds = { found: [find(9, true), find(6)] };
+    let practice: unknown = 'not asked';
+    const s = start({
+      implement: async (job) => {
+        implementJobs.push(job);
+        practice = s.running()?.practice;
+        await kept(job.itemId, { asked: true, shadow: undefined });
+        return { outcome: 'posted', runId: 'i' };
+      },
+    });
+    await tick();
+    expect(implementJobs).toMatchObject([{ itemId: 9, takeOver: false }]);
+    expect(implementJobs[0].shadow).toBeUndefined();
+    expect(practice).toBeUndefined();
+    // Its own item is not left out; the ones it only practised on are. The day is full, so it asks for answers only.
+    expect(implementLooks[0].onlyAnswers).toBe(true);
+    expect([...implementLooks[0].skip].sort()).toEqual(['1', '2', '3', '4']);
+    now += TICK_MS;
+    await tick();
+    // The new item waits for another day.
+    expect(tryImplementJobs).toEqual([]);
+    expect(shadowDone(store, 'c1', 'implementer', now).today).toBe(5);
+    // And a next answer on the same item runs again.
+    await nextLook();
+    expect(implementJobs).toHaveLength(2);
+  });
+
+  it('practising: an item it asked about that is new again is not practised on twice', async () => {
+    pages = [ok(practising)];
+    await kept(9, { asked: true });
+    implementFinds = { found: [find(9)] };
+    start();
+    await tick();
+    expect(implementJobs).toEqual([]);
+    expect(tryImplementJobs).toEqual([]);
+  });
+
+  it('the bot’s own limit holds an answer too', async () => {
+    pages = [ok(practising)];
+    settings.c1.limits = { implementer: 1000 };
+    const id = await kept(9, { asked: true, endedAt: null });
+    await store.finish('c1', id, {
+      endedAt: new Date(now).toISOString(),
+      tokens: 1000,
+    });
+    implementFinds = { found: [find(9, true)] };
+    const s = start();
+    await tick();
+    expect(s.status('c1').held).toMatchObject([{ hold: 'bot-limit' }]);
+    expect(implementLooks).toEqual([]);
   });
 
   it.each([false, true])(
-    'is never looked for or run as Triage (practising: %s)',
+    'Give it an item runs its try, not as practice (practising: %s)',
     async (shadow) => {
-      pages = [{ ok: true, bot: { ...implementer, shadow } }];
-      start();
-      await tick();
-      expect(looks).toEqual([]);
-      expect(jobs).toEqual([]);
+      pages = [ok(shadow ? practising : implementer)];
+      const s = start();
+      const draft = { name: 'Builder', job: 'Else.' };
+      await s.tryItem('c1', 'implementer', 7, draft);
+      expect(tryImplementJobs).toMatchObject([
+        { itemId: 7, bot: draft, draft: true },
+      ]);
+      expect(tryImplementJobs[0].shadow).toBeUndefined();
+      expect(implementJobs).toEqual([]);
     },
   );
 
-  it('cannot be tried on an item', async () => {
-    pages = [{ ok: true, bot: implementer }];
+  it('its look is told what was asked and picked here', async () => {
+    await kept(8, { asked: true });
+    await kept(9, { asked: true, picked: true });
+    await kept(10);
+    start();
+    await tick();
+    expect(implementLooks[0].postedHere).toEqual(new Set(['8', '9']));
+    expect(implementLooks[0].pickedHere).toEqual(new Set(['9']));
+  });
+
+  it('keeps what was not eligible from look to look, until something here changes', async () => {
     const s = start();
-    await expect(s.tryItem('c1', 'implementer', 7)).rejects.toThrow(
-      'This bot cannot be tried on an item yet',
-    );
-    expect(jobs).toEqual([]);
+    const seenNow = async () => {
+      await nextLook();
+      return implementLooks.at(-1)!.seen;
+    };
+    const mark = (seen: Map<string, number>) => seen.set('50', 1);
+    mark(await seenNow());
+    expect((await seenNow()).size).toBe(1);
+    // Try again.
+    s.forget('c1', 'implementer', { itemId: 9, repo: null });
+    expect((await seenNow()).size).toBe(0);
+    mark(await seenNow());
+    // Another bot's Try again says nothing about it.
+    s.forget('c1', 'triage', { itemId: 9, repo: null });
+    expect((await seenNow()).size).toBe(1);
+    // Its practising switch, both ways.
+    pages = [ok(practising)];
+    expect((await seenNow()).size).toBe(0);
+    mark(await seenNow());
+    pages = [ok(implementer)];
+    expect((await seenNow()).size).toBe(0);
+    mark(await seenNow());
+    // A question posted here.
+    await kept(11, { asked: true });
+    expect((await seenNow()).size).toBe(0);
+    mark(await seenNow());
+    expect((await seenNow()).size).toBe(1);
+  });
+
+  it('Try again: an item it practised on is practised on once more', async () => {
+    pages = [ok(practising)];
+    implementFinds = { found: [find(9)] };
+    const s = start({
+      tryImplement: async (job) => {
+        tryImplementJobs.push(job);
+        await kept(job.itemId, { outcome: 'failed' });
+        return { outcome: 'failed', kind: 'item', runId: 'itry' };
+      },
+    });
+    await nextLook();
+    await nextLook();
+    expect(tryImplementJobs).toHaveLength(1);
+    s.forget('c1', 'implementer', { itemId: 9, repo: null });
+    await nextLook();
+    await nextLook();
+    expect(tryImplementJobs).toHaveLength(2);
+  });
+
+  it('why it does not look shows with the bot, stops nobody and is no failure', async () => {
+    const second: BotPage = { ...bot, id: 'keeper', kind: 'keeper' };
+    pages = [ok(implementer), ok(second)];
+    settings.c1.accepted.keeper = botGrant('keeper');
+    closed = [5];
+    implementFinds = { found: [], note: 'web is not on this computer.' };
+    const s = start();
+    for (let i = 0; i < 7; i += 1) await nextLook();
+    expect(s.status('c1').lookFailed).toEqual([
+      { id: 'implementer', reason: 'web is not on this computer.' },
+    ]);
+    expect(keeperJobs.length).toBeGreaterThan(0);
+    // Alone too: the project's bots stay on.
+    pages = [ok(implementer)];
+    for (let i = 0; i < 7; i += 1) await nextLook();
+    expect(store.setup('c1')).toEqual({ failures: 0, lastAt: null, off: null });
+    implementFinds = { found: [] };
+    await nextLook();
+    expect(s.status('c1').lookFailed).toEqual([]);
+  });
+
+  it('an item that changed during its run is nobody’s failure, and waits an hour the second time', async () => {
+    implementFinds = { found: [find(9)] };
+    const s = start({
+      implement: async (job) => {
+        implementJobs.push(job);
+        const runId = await kept(job.itemId, {
+          outcome: 'lost-claim',
+          shadow: undefined,
+          reason: 'The item changed',
+        });
+        return { outcome: 'lost-claim', reason: 'The item changed', runId };
+      },
+      // The look leaves out what it is told to.
+      implementLook: async (o) => {
+        implementLooks.push(o);
+        return { found: o.skip.includes('9') ? [] : [find(9)] };
+      },
+    });
+    await tick();
+    // Not before the next look.
+    now += TICK_MS;
+    await tick();
+    expect(implementJobs).toHaveLength(1);
+    await nextLook();
+    expect(implementJobs).toHaveLength(2);
+    await nextLook();
+    await nextLook();
+    expect(implementJobs).toHaveLength(2);
+    now += ITEM_SKIP_MS;
+    await tick();
+    expect(implementJobs).toHaveLength(3);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+    expect(store.itemFailures('c1', 9)).toBeNull();
+    expect(s.status('c1').wait).toBe('nothing-new');
   });
 });
 

@@ -596,6 +596,24 @@ describe('a practising bot', () => {
     expect(seen.size).toBe(0);
   });
 
+  it('takes only the answers once it had its runs of the day, and reads nothing else', async () => {
+    const { d, tracker } = setup([
+      ...fakes,
+      {
+        id: 4,
+        tags: [...READY, 'implementer-checking'],
+        changedDate: ago(60),
+      },
+    ]);
+    const r = await look(d, {
+      bot,
+      postedHere: new Set(['3']),
+      onlyAnswers: true,
+    });
+    expect(r.found).toEqual([{ itemId: 3, takeOver: false, live: true }]);
+    expect(tracker.items.forStart).toHaveBeenCalledTimes(1);
+  });
+
   it('marks nothing live when the bot is real', async () => {
     const { d } = setup(fakes);
     const r = await look(d, { postedHere: new Set(['3']) });

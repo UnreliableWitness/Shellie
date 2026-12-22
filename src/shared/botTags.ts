@@ -164,6 +164,14 @@ export function withCheck(
   );
 }
 
+/** The item as the Implementer never saw it, for a fresh check: what a check came to comes off. */
+export const withoutCheck = (tags: string[]): string[] =>
+  [
+    IMPLEMENTER_TAGS.failed,
+    IMPLEMENTER_MARKS.asked,
+    IMPLEMENTER_MARKS.clear,
+  ].reduce(without, tags);
+
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
 /**

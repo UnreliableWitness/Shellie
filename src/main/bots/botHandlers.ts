@@ -63,6 +63,7 @@ import {
   type BotText,
 } from '../../shared/botAsk';
 import { isTriageComment } from '../../shared/botComment';
+import type { ImplementResult } from '../../shared/botImplement';
 import {
   BOT_TAGS,
   customTags,
@@ -72,6 +73,7 @@ import {
   riskOf,
   sizeOf,
   tagOps,
+  withoutCheck,
   type KindTags,
 } from '../../shared/botTags';
 import {
@@ -253,6 +255,7 @@ const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
     ? { keeperAnswer: keeperAnswerOf(file, r.keeper.ref) }
     : {}),
   custom: r.custom ?? null,
+  ...(r.implement ? { implement: withoutGiven(r.implement) } : {}),
   draft: r.draft === true,
   shadow: r.shadow === true,
   pr: r.pr ?? null,
@@ -268,6 +271,9 @@ const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
       }
     : null,
 });
+
+/** What the run was given is only for telling whether the item changed since. */
+const withoutGiven = ({ given: _given, ...said }: ImplementResult) => said;
 
 const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
@@ -539,8 +545,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         title: r.itemTitle,
         outcome:
           r.outcome === 'posted'
-            ? r.keeper
-              ? `checked, came to: ${r.keeper.result}`
+            ? r.keeper || r.implement
+              ? `checked, came to: ${(r.keeper ?? r.implement)?.result}`
               : 'posted a comment'
             : r.outcome === 'tried'
               ? 'a try, nothing posted'
@@ -1106,7 +1112,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : {}),
     }));
 
-  /** Takes the bot's failed marks off the target and lets this computer look for it again. */
+  /** Takes the bot's marks that keep it off the target and lets this computer look for it again. */
   const giveBack = async (
     project: string,
     target: { itemId: number; repo: string | null },
@@ -1150,11 +1156,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     }
     const tags = await tagsOfBot(project, botId);
     const item = await t.items.forBot(c.project, itemId, repo);
-    if (item && hasTag(item.tags, tags.failed)) {
+    // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
+    const fresh =
+      item &&
+      (tags === IMPLEMENTER_TAGS
+        ? withoutCheck(item.tags)
+        : tagOps(tags).withoutFailed(item.tags));
+    if (item && fresh && fresh.length < item.tags.length) {
       const r = await t.marks.updateItemTags(
         item.id,
         item.rev,
-        tagOps(tags).withoutFailed(item.tags),
+        fresh,
         item.repo,
       );
       if (r === 'moved')
@@ -1183,7 +1195,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const triagedHere = new Set(
         d.store
           .runs(project)
-          .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
+          .filter(
+            (r) =>
+              r.outcome === 'posted' && !r.custom && !r.keeper && !r.implement,
+          )
           .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
       );
       return {

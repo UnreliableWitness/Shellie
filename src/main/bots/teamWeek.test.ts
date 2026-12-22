@@ -204,6 +204,41 @@ describe('what the bots did on every computer this week', () => {
     ]);
   });
 
+  it('the Implementer’s items, each once whatever its checks came to', async () => {
+    const at = (id: number, tags: string[]) => ({
+      id,
+      title: `Item ${id}`,
+      tags,
+      changedDate: iso(id),
+    });
+    const asked: string[][] = [];
+    const { t } = fake({
+      markedItems: async (_p: string, tags: string[]) => {
+        asked.push(tags);
+        return [
+          at(1, ['triaged', 'implementer-checked', 'Implementer-Clear']),
+          at(2, ['implementer-asked']),
+          at(3, ['implementer-check-failed']),
+          at(4, ['implementer-clear']),
+          at(5, ['implementer-checking']),
+        ];
+      },
+    });
+    const week = await read([page('implementer')], t);
+    expect(asked).toEqual([
+      [
+        'implementer-checked',
+        'implementer-clear',
+        'implementer-asked',
+        'implementer-check-failed',
+      ],
+    ]);
+    const items = week.did.filter((d) => d.kind === 'item-checked');
+    expect(items.map((d) => [d.botId, d.target?.itemId])).toEqual(
+      [1, 2, 3, 4].map((id) => ['implementer', id]),
+    );
+  });
+
   it('asks a bounded number of times however busy the project is', async () => {
     const many = Array.from({ length: 80 }, (_, i) => pr(i + 1));
     const repos = Array.from({ length: 30 }, (_, i) => ({

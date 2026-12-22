@@ -21,7 +21,16 @@ export const jobKey = (t: BotTarget): string =>
   t.repo === null ? String(t.itemId) : `${t.repo}#${t.itemId}`;
 
 /** A target as a bot's look hands it on: the repository only where there is one, so Azure DevOps finds look as they did. */
-export type BotFound = { itemId: number; takeOver: boolean; repo?: string };
+export type BotFound = {
+  itemId: number;
+  takeOver: boolean;
+  repo?: string;
+  /**
+   * The answer to a question a person posted from here: a practising bot runs it for real, as they were told when they
+   * posted it.
+   */
+  live?: true;
+};
 
 /** `{ repo }` where there is one, nothing on Azure DevOps. */
 export const withRepo = (repo: string | null): { repo?: string } =>

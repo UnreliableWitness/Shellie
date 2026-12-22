@@ -17,6 +17,7 @@ import {
   withFailed,
   withCheck,
   withTriage,
+  withoutCheck,
   withoutClaim,
   withoutFailed,
 } from './botTags';
@@ -168,6 +169,18 @@ describe('the Implementer’s tags', () => {
       'triaged',
       'implementer-asked',
     ]);
+  });
+
+  it('takes off what a check came to, and nothing else', () => {
+    const other = ['triaged', 'implementer-checked', 'implementer-working'];
+    expect(
+      withoutCheck([
+        ...other,
+        'Implementer-Asked',
+        'implementer-clear',
+        'implementer-check-failed',
+      ]),
+    ).toEqual(other);
   });
 
   it('knows its claim marks', () => {
