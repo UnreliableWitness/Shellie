@@ -130,7 +130,7 @@ export function RepositoryFetch({
         // The card can no longer be kept (an open task, a removal, Shellie's copy already): said, never asked.
         else
           setError(
-            `Shellie cannot keep its own copy of ${name} now. Finish its open tasks first, or look at the repository in Settings.`,
+            `Shellie cannot keep its own copy of ${name} now. Finish its open tasks first, or look at it in Settings.`,
           );
       }}
     >
@@ -252,11 +252,12 @@ export function RepositoryFetch({
           message={`Let Shellie keep its own copy of ${name}?`}
           details={
             asking === 'reading' ? (
-              'Shellie fetches a copy into the project’s folder and uses it from then on. Your folder stays as it is.'
+              `Shellie ${download ? 'downloads' : 'fetches'} a copy into the project’s folder and uses it from then on. Your folder stays as it is.`
             ) : (
               <>
-                Shellie fetches a copy into the project’s folder and uses it
-                from then on. Your folder stays as it is.
+                Shellie {download ? 'downloads' : 'fetches'} a copy into the
+                project’s folder and uses it from then on. Your folder stays as
+                it is.
                 {asking.unreadable &&
                   ' Shellie could not check what is only in your folder.'}
                 {workWords(asking.work, 'keep').length > 0 && (

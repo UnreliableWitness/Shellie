@@ -2,18 +2,8 @@ import { act, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { ProjectReport } from '../../shared/projectReport';
 import { ComputerTodos } from '../components/brain/project/ComputerTodos';
-import { ProjectComputer } from '../components/brain/project/ProjectComputer';
 import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from './fakeApi';
-
-/** The Project view's "This computer" on its own, with main's report given and followed. */
-export function setupSection(
-  report: ProjectReport | null,
-  handlers: FakeHandlers = {},
-  fetches: Parameters<typeof ProjectComputer>[0]['fetches'] = {},
-) {
-  return mount(ProjectComputer, report, handlers, fetches);
-}
 
 /** The Project screen's to-dos (`ComputerTodos`) on their own, the same way; the connection's project is Shop. */
 export function setupTodos(
@@ -25,10 +15,10 @@ export function setupTodos(
 }
 
 function mount(
-  Section: typeof ProjectComputer,
+  Section: typeof ComputerTodos,
   report: ProjectReport | null,
   handlers: FakeHandlers,
-  fetches: Parameters<typeof ProjectComputer>[0]['fetches'],
+  fetches: Parameters<typeof ComputerTodos>[0]['fetches'],
 ) {
   let current = report;
   const fake = installFakeApi({

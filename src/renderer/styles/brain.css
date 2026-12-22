@@ -3582,32 +3582,6 @@ button.brain-reads-row:hover {
 .project-good p.project-good-wait {
   margin-top: 4px;
 }
-/* The Project view's This computer: the setup check's list look, each repository with its needs under it. */
-.project-computer-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.project-computer-lines .setup-line-body {
-  overflow-wrap: anywhere;
-}
-.project-computer-repository + .project-computer-repository {
-  border-top: 1px solid var(--line);
-}
-.project-computer-needs {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-/* A need sits under its repository's line, set in by the mark's width. */
-.project-computer-needs > .setup-line + .setup-line {
-  border-top: 0;
-  padding-left: 48px;
-}
-.project-computer-lines .brain-project-fetch {
-  margin-top: 6px;
-}
 /* The Project screen's top: what is left to set up on this computer, one card per to-do (ComputerTodos). */
 .computer-todos {
   display: flex;
@@ -3695,11 +3669,6 @@ button.brain-reads-row:hover {
 .computer-todos-checked > p {
   grid-column: 1 / -1;
   margin: 0;
-}
-/* "Check this yourself": the person's own check, never a problem. */
-.setup-mark.is-self {
-  border-style: dashed;
-  color: var(--muted);
 }
 /* A repository's settings on its card, and the Review of its commands: every value whole, as plain text. */
 .project-settings {

@@ -80,17 +80,17 @@ export function ProjectFirstTime({
   );
   const label =
     on.length === 1
-      ? 'Add 1 repository to the project'
-      : `Add ${on.length} repositories to the project`;
+      ? 'Add 1 part to the project'
+      : `Add ${on.length} parts to the project`;
 
   return (
     <section className="brain-first-time" aria-labelledby="brain-first-time-h">
       <div className="brain-first-time-head">
         <h2 id="brain-first-time-h">Which code belongs to {name}?</h2>
         <p className="muted">
-          Shellie found these repositories (folders of code) on your computer.
-          Tick the ones that belong, and say what you do with each. Colleagues
-          who join get the same set.
+          Shellie found these parts on your computer. Each part is a repository:
+          a folder of code with its own history. Tick the ones that belong, and
+          say what you do with each. Colleagues who join get the same set.
         </p>
       </div>
       <div className="brain-first-time-list">
@@ -101,7 +101,7 @@ export function ProjectFirstTime({
             <div
               key={r.path}
               role="group"
-              aria-label={`Repository ${r.name}`}
+              aria-label={`Part ${r.name}`}
               className="brain-first-time-row"
             >
               <label className="brain-first-time-tick">
@@ -165,7 +165,7 @@ export function ProjectFirstTime({
             className="btn btn-ghost btn-sm"
             onClick={onAddRepository}
           >
-            Add a repository
+            Add a part
           </button>
         </div>
       </div>

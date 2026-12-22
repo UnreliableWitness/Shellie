@@ -18,7 +18,7 @@ import { AdoTokenField, adoTokensPage } from '../../connect/AdoTokenField';
 import { GithubSignInStep } from '../../connect/GithubSignInStep';
 import { loadLeftOut } from '../project/leftOut';
 import { RepositoryFetch } from '../project/RepositoryFetch';
-import { ComputerSummary } from '../project/ProjectComputer';
+import { ComputerSummary } from '../project/ComputerSummary';
 import { useProjectFetches } from '../project/useProjectFetches';
 import type { Check } from '../guide/guideSteps';
 

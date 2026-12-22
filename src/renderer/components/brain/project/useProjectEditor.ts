@@ -474,7 +474,7 @@ export function useProjectEditor({
         else delete next[key];
         if (out.dropped.length)
           said[key] = droppedWords(
-            out.dropped.map((p) => what.names.get(p) ?? 'A repository'),
+            out.dropped.map((p) => what.names.get(p) ?? 'A part'),
           );
       } else delete next[key];
     }

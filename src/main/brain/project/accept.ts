@@ -136,7 +136,23 @@ const LOAD_AGAIN = ' Choose Load their version, keep my changes.';
 export const INDEX_NOT_UPDATED =
   "The brain's index has a change that is not committed, so it does not list these pages yet.";
 
-/** A writer's refusal as a sentence that names the repository (or the project); its problems name fields in words. */
+/**
+ * A field as the Project screen words it in a refusal (the screen says "part" and plain relations; the page's keys do
+ * not change). `fieldWords` stays for the Health view, which shows the page's own words.
+ */
+const SCREEN_WORDS: Readonly<Record<string, string>> = {
+  callsRepository: '"gets its data from"',
+  dependsOnRepository: '"cannot work without"',
+  usesRepositoryAsReference: '"looks things up in"',
+  showsHowToUseRepository: '"is an example of how to use"',
+  role: 'what we do with it',
+  needs: 'what must be installed to run it',
+  signIns: 'accounts you need',
+};
+const screenWords = (key: string): string =>
+  SCREEN_WORDS[key] ?? fieldWords(key);
+
+/** A writer's refusal as a sentence that names the part (or the project); its problems name fields in words. */
 function built(label: string, write: () => string): string {
   try {
     return write();
@@ -224,7 +240,7 @@ function mergeFacts<F extends object>(
     }
     if (!sameValue(next[key], now[key]))
       throw new Error(
-        `${label}'s ${fieldWords(key)} changed while you were editing.${LOAD_AGAIN}`,
+        `${label}'s ${screenWords(key)} changed while you were editing.${LOAD_AGAIN}`,
       );
   }
   return out;
@@ -277,7 +293,7 @@ export function mergeSettings(
   for (const key of SETTINGS_KEYS) {
     const clash = (): never => {
       throw new Error(
-        `${label}'s ${fieldWords(key)} changed while you were editing.${LOAD_AGAIN}`,
+        `${label}'s ${screenWords(key)} changed while you were editing.${LOAD_AGAIN}`,
       );
     };
     const b = base?.[key];
@@ -360,7 +376,7 @@ export function saveProjectPages(
     // Each repository's address and identity, before anything is named or built.
     const items = save.repositories.map((r) => {
       // Before the address is known to be clean, only the name the view gave: an address may hold a secret.
-      const given = r.name.trim() || 'this repository';
+      const given = r.name.trim() || 'this part';
       const check = checkAddress(r.facts.address);
       if (!check.ok)
         throw new Error(`The address of ${given} ${check.problem}.`);
@@ -369,7 +385,7 @@ export function saveProjectPages(
       const label = r.label?.trim() || repositoryDisplayName(identity);
       if (r.facts.role === null)
         throw new Error(
-          `Choose a role for ${label}: work, reference or sample.`,
+          `Choose what we do with ${label}: we work on it, we only look things up in it, or it is an example.`,
         );
       return {
         ...r,
@@ -412,7 +428,7 @@ export function saveProjectPages(
         for (const target of i.facts[key])
           if (!targets.has(target))
             throw new Error(
-              `${i.label}'s ${fieldWords(key)} names a repository the brain has no page for. Add that repository to the brain first, or untick it under ${fieldWords(key)}.`,
+              `${i.label}'s ${screenWords(key)} names a part the brain has no page for. Add that part first, or take that line out.`,
             );
 
     const paths = [
@@ -430,7 +446,7 @@ export function saveProjectPages(
     ]);
     if (edited.trim())
       throw new Error(
-        'A project or repository page has a change that is not committed; keep or undo it first.',
+        'A page of the project or of a part has a change that is not committed; keep or undo it first.',
       );
 
     // Every page built before any is written. Roles as written, after a colleague's changes are kept.

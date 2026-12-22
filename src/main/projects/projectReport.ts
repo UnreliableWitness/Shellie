@@ -204,22 +204,22 @@ function pagesLine(
       text:
         fitting === 0
           ? 'The project page fits its form.'
-          : `The project page and its ${fitting === 1 ? 'repository page' : `${fitting} repository pages`} fit their form.`,
+          : `The project page and its ${fitting === 1 ? 'part page' : `${fitting} part pages`} fit their form.`,
       fix: null,
     };
   const repos =
     broken.length === 0
       ? null
       : broken.length === 1
-        ? `${broken[0]}'s repository page`
-        : `the repository pages of ${andList(broken)}`;
+        ? `${broken[0]}'s page`
+        : `the pages of ${andList(broken)}`;
   const text = !projectFits
     ? repos
       ? `The project page and ${repos} do not fit their form.`
       : 'The project page does not fit its form.'
     : broken.length === 1
-      ? `${broken[0]}'s repository page does not fit its form.`
-      : `The repository pages of ${andList(broken)} do not fit their form.`;
+      ? `${broken[0]}'s page does not fit its form.`
+      : `The pages of ${andList(broken)} do not fit their form.`;
   return {
     ...base,
     state: 'refused',
@@ -511,12 +511,12 @@ function repositoryLine(
   // be checked".
   if (o.fetch?.state === 'waiting')
     return {
-      line: make('fetching', `${p.name} waits to be fetched.`),
+      line: make('fetching', `${p.name} waits to be downloaded.`),
       here: false,
     };
   if (o.fetch?.state === 'fetching')
     return {
-      line: make('fetching', `${p.name} is being fetched.`),
+      line: make('fetching', `${p.name} is being downloaded.`),
       here: false,
     };
   if (o.here.unsure)
@@ -758,7 +758,7 @@ async function localFileLines(
           state: 'refused' as const,
           text:
             state === 'outside'
-              ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
+              ? `${repo.name} needs ${shown}, which is not inside the part, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
               : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
           fix: null,
         };

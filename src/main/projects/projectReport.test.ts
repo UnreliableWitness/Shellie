@@ -243,7 +243,7 @@ describe('buildProjectReport', () => {
     });
     expect(r?.at).toBe('2026-12-21T12:00:00.000Z');
     expect(line(r, 'pages').text).toBe(
-      'The project page and its repository page fit their form.',
+      'The project page and its part page fit their form.',
     );
     expect(line(r, 'sign-in').text).toBe(
       'Signed in to contoso/Shop on Azure DevOps.',
@@ -303,7 +303,7 @@ describe('buildProjectReport', () => {
       ]);
       expect(line(r, 'pages')).toMatchObject({
         state: 'refused',
-        text: "web's repository page does not fit its form.",
+        text: "web's page does not fit its form.",
         fix: { kind: 'open-project-view' },
       });
       expect(line(r, `repo:${API_ID}`).text).toBe('api is here.');
@@ -328,7 +328,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(r, 'pages').text).toBe(
-        'The repository pages of acme-tool and my-api do not fit their form.',
+        'The pages of acme-tool and my-api do not fit their form.',
       );
     });
 
@@ -344,7 +344,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(two, 'pages').text).toBe(
-        'The repository pages of tool and web do not fit their form.',
+        'The pages of tool and web do not fit their form.',
       );
       const withProject = await buildProjectReport(
         deps({
@@ -355,7 +355,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(withProject, 'pages').text).toBe(
-        "The project page and web's repository page do not fit their form.",
+        "The project page and web's page do not fit their form.",
       );
       // The project page does not fit: nothing that depends on it is said.
       expect(withProject?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
@@ -684,7 +684,7 @@ describe('buildProjectReport', () => {
         repository: 'api',
         identity: API_ID,
         state: 'fetching',
-        text: 'api is being fetched.',
+        text: 'api is being downloaded.',
         fix: null,
       });
       expect(line(b, `repo:${WEB_ID}`)).toEqual({
@@ -693,7 +693,7 @@ describe('buildProjectReport', () => {
         repository: 'web',
         identity: WEB_ID,
         state: 'fetching',
-        text: 'web waits to be fetched.',
+        text: 'web waits to be downloaded.',
         fix: null,
       });
       expect(b!.summary.text).toBe('2 repositories are being fetched.');
@@ -2253,7 +2253,7 @@ describe('the local files a repository still needs', () => {
     expect(lines.map((l) => [l.state, l.text, l.fix])).toEqual([
       [
         'refused',
-        'api needs ../<U+202E>x, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of api.',
+        'api needs ../<U+202E>x, which is not inside the part, so Shellie cannot keep it. Change it in the settings of api.',
         null,
       ],
       [

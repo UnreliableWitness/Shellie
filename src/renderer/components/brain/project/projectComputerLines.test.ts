@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agent,
   allOk,
   apiFork,
-  apiGo,
-  apiHere,
   apiMaven,
   apiNode,
-  botsOn,
   botsWait,
   missing,
   pages,
@@ -18,12 +14,6 @@ import {
   webMissing,
   webWaiting,
 } from '../../../test-helpers/projectReportFixture';
-import {
-  groupLines,
-  markOf,
-  spokenText,
-  stateWord,
-} from './projectComputerLines';
 import {
   reportSummary,
   type ProjectReport,
@@ -95,68 +85,5 @@ describe('the summary', () => {
     expect(summaryOf(reportOf([pages, botsWait])).text).toBe(
       'Ready to work on this project.',
     );
-  });
-});
-
-describe('marks and state words', () => {
-  it('ticks only an ok line with nothing to do', () => {
-    expect(markOf(apiHere)).toBe('ok');
-    expect(markOf(botsOn)).toBe('ok');
-    expect(markOf(botsWait)).toBe('quiet');
-    expect(markOf(apiMaven)).toBe('self');
-    expect(markOf(apiNode)).toBe('problem');
-    expect(markOf(webFetching)).toBe('ring');
-    expect(markOf({ ...signIn, state: 'unknown' })).toBe('ring');
-  });
-
-  it('gives every line its state in words', () => {
-    expect(
-      [
-        apiHere,
-        botsWait,
-        apiNode,
-        { ...signIn, state: 'signed-out' as const },
-        apiFork,
-        webWaiting,
-        apiMaven,
-        { ...agent, state: 'unreachable' as const },
-      ].map(stateWord),
-    ).toEqual([
-      'Ready',
-      'Yours to look at',
-      'Missing',
-      'Signed out',
-      'Needs you',
-      'Being fetched',
-      'To check yourself',
-      'Not checked',
-    ]);
-  });
-});
-
-describe('words a screen reader hears', () => {
-  it('a refused sign-in is Signed out; a line to check yourself says its prefix once; Checking right after launch', () => {
-    expect(stateWord({ ...signIn, state: 'refused' })).toBe('Signed out');
-    expect(stateWord({ ...apiFork })).toBe('Needs you');
-    expect(stateWord({ ...agent, state: 'checking', text: 'Checking…' })).toBe(
-      'Checking',
-    );
-    expect(spokenText(apiMaven)).toBe('maven 3.9.');
-    expect(spokenText(apiNode)).toBe(apiNode.text);
-  });
-});
-
-describe('groupLines', () => {
-  it('puts each repository once with its needs under it, in groups', () => {
-    const g = groupLines(missing.lines);
-    expect(g.project.map((l) => l.id)).toEqual(['pages', 'sign-in']);
-    expect(
-      g.repositories.map((r) => [r.line?.id, r.needs.map((n) => n.id)]),
-    ).toEqual([
-      [apiHere.id, [apiNode.id, apiGo.id, apiMaven.id]],
-      [webMissing.id, []],
-    ]);
-    expect(g.agent).toEqual([agent]);
-    expect(g.bots).toEqual([botsWait]);
   });
 });

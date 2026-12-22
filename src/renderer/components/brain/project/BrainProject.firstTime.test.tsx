@@ -87,14 +87,14 @@ function setup(
 }
 
 const row = (name: string) =>
-  screen.getByRole('group', { name: `Repository ${name}` });
+  screen.getByRole('group', { name: `Part ${name}` });
 const tick = (name: string) =>
   within(row(name)).getByRole('checkbox', { name }) as HTMLInputElement;
 const choice = (name: string, words: RegExp) =>
   within(row(name)).getByRole('radio', { name: words }) as HTMLInputElement;
 const addButton = () =>
   screen.getByRole('button', {
-    name: /^Add \d+ repositor(y|ies) to the project$/,
+    name: /^Add \d+ parts? to the project$/,
   }) as HTMLButtonElement;
 
 describe('BrainProject the first time', () => {
@@ -131,7 +131,7 @@ describe('BrainProject the first time', () => {
   it('keeps the button off until each ticked one has a choice, and with nothing ticked', async () => {
     setup(firstView());
     await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
-    expect(addButton().textContent).toBe('Add 3 repositories to the project');
+    expect(addButton().textContent).toBe('Add 3 parts to the project');
     expect(addButton().disabled).toBe(true);
     expect(
       screen.getByText('First say what you do with design-kit.'),
@@ -140,11 +140,11 @@ describe('BrainProject the first time', () => {
     expect(
       within(row('design-kit')).getByText('Not part of this project'),
     ).toBeTruthy();
-    expect(addButton().textContent).toBe('Add 2 repositories to the project');
+    expect(addButton().textContent).toBe('Add 2 parts to the project');
     expect(addButton().disabled).toBe(false);
     expect(screen.getByText('You can change all of this later.')).toBeTruthy();
     await userEvent.click(tick('api'));
-    expect(addButton().textContent).toBe('Add 1 repository to the project');
+    expect(addButton().textContent).toBe('Add 1 part to the project');
     await userEvent.click(tick('web'));
     expect(addButton().disabled).toBe(true);
     expect(screen.getByText('Tick at least one.')).toBeTruthy();
@@ -250,7 +250,7 @@ describe('BrainProject the first time', () => {
     ]);
   });
 
-  it('lists the folders that cannot be added, and Add a repository opens the add screen and comes back', async () => {
+  it('lists the folders that cannot be added, and Add a part opens the add screen and comes back', async () => {
     const t = setup(
       firstView({
         notProposed: [
@@ -262,9 +262,7 @@ describe('BrainProject the first time', () => {
     const not = screen.getByRole('region', { name: 'Not proposed' });
     expect(within(not).getByText('notes')).toBeTruthy();
     expect(within(not).getByText('It has no remote.')).toBeTruthy();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add a repository' }),
-    );
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
     expect(t.go).toHaveBeenCalledWith({
       kind: 'add-repo',
       from: 'settings',

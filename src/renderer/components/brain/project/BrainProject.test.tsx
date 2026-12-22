@@ -305,7 +305,7 @@ describe('BrainProject', () => {
     setup(projectView({ repositories: [viewRepo()] }), undefined, {
       'brain:project:save': () => {
         throw new Error(
-          "Error invoking remote method 'brain:project:save': Error: A project or repository page has a change that is not committed; keep or undo it first.",
+          "Error invoking remote method 'brain:project:save': Error: A page of the project or of a part has a change that is not committed; keep or undo it first.",
         );
       },
     });
@@ -315,7 +315,7 @@ describe('BrainProject', () => {
     );
     await userEvent.click(api.getByRole('button', { name: 'Save' }));
     expect((await api.findByRole('alert')).textContent).toBe(
-      'A project or repository page has a change that is not committed; keep or undo it first.',
+      'A page of the project or of a part has a change that is not committed; keep or undo it first.',
     );
     // Reading the page again does not help here: no Load again, and the edit stays.
     expect(

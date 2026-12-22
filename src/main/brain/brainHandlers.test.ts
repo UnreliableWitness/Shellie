@@ -517,7 +517,7 @@ describe('brain handlers', () => {
       withClone();
       pending = [{ ...job(v.id, 'relate', null), status: 'paused' }];
       await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
-        'Shellie is already working out how these repositories relate.',
+        'Shellie is already working out how the parts fit.',
       );
       pending = [];
       await writeOrigin(v.path, {
