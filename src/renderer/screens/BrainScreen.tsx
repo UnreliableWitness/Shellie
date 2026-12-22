@@ -217,8 +217,10 @@ export function BrainScreen({
     { id: brainId, connectionId: brain?.connectionId ?? '' },
     !!brain,
   );
-  // Read here too: the Home tab counts the pages Shellie was unsure about, also while another view is in front.
-  const links = usePageLinks(brainId, !!brain);
+  // Read here too: the Home tab counts the pages Shellie was unsure about, also while another view is in front. Only
+  // for a brain with parts (repository pages): without them there is nothing to connect, ask or explain.
+  const hasParts = pages.rows.some((r) => r.repository !== null);
+  const links = usePageLinks(brainId, !!brain && hasParts);
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),

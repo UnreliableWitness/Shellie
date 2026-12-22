@@ -14,7 +14,7 @@ import { mapAtOnce } from '../fileCache';
 import { pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { listPageFiles, parsePage, type WikiPage } from '../pages';
 import { absPath } from '../paths';
-import { addRepositories } from './frontMatter';
+import { canNoteRepositories } from './frontMatter';
 
 /** How much of a page's text the agent is given. */
 export const MAX_PAGE_CHARS = 6000;
@@ -109,7 +109,7 @@ export function candidatesOf(
     if (hasRelation(p) || answered.has(p.path)) continue;
     const removed = new Set(record.removed[p.path] ?? []);
     if (repos.length && repos.every((r) => removed.has(r))) continue;
-    if (addRepositories(text, []) === null) continue;
+    if (!canNoteRepositories(text, p.data)) continue;
     out.push({
       page: p.path,
       title: pageTitle(p),

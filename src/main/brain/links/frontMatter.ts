@@ -13,8 +13,14 @@ const target = (raw: string) =>
 const scalar = (v: string) =>
   /^[\w./-]+$/.test(v) && !/^(?:-|\.)$/.test(v) ? v : JSON.stringify(v);
 
-/** The front matter's lines, its end of line, and where the key's lines are (start, count), or null when unreadable. */
-function locate(text: string): {
+/**
+ * The front matter's lines, its end of line, and where the key's lines are (start, count), or null when unreadable.
+ * `data`: the front matter as `splitFrontmatter` read it already (null: unreadable), so it is not parsed again.
+ */
+function locate(
+  text: string,
+  data?: Record<string, unknown> | null,
+): {
   m: RegExpExecArray;
   lines: string[];
   eol: string;
@@ -25,7 +31,11 @@ function locate(text: string): {
   const m = FRONTMATTER.exec(text);
   if (!m) return null;
   // A block with nothing in it is readable: the key can be added to it again.
-  if (m[1].trim() !== '' && splitFrontmatter(text).data === null) return null;
+  if (
+    m[1].trim() !== '' &&
+    (data === undefined ? splitFrontmatter(text).data : data) === null
+  )
+    return null;
   const eol = text.startsWith('---\r\n') ? '\r\n' : '\n';
   const lines = m[1].split(/\r?\n/);
   const at = lines.findIndex((l) => KEY_LINE.test(l));
@@ -69,6 +79,15 @@ function rebuild(
     text.slice(0, open) + lines.join(s.eol) + text.slice(open + s.m[1].length)
   );
 }
+
+/**
+ * Whether Shellie can write `livesInRepository` into the page (`addRepositories` would not give null), from the front
+ * matter `parsePage` read already (`WikiPage.data`).
+ */
+export const canNoteRepositories = (
+  text: string,
+  data: Record<string, unknown> | null,
+): boolean => locate(text, data) !== null;
 
 /**
  * The page with `repos` added to `livesInRepository`, only that key's lines changed (a string or a block list becomes
