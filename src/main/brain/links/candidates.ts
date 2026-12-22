@@ -173,8 +173,8 @@ const WAITING_AGAIN = 10;
 
 /**
  * "Connect your pages to the parts", or null: the first time with one repository page and one page to ask about;
- * after a pass, when a repository page was added since it, or at least 10 pages wait, or it stopped or failed with
- * pages of it left. `euros`: the tokens' price.
+ * after a pass, when a repository page was added since it, or at least 10 pages wait, or it stopped, failed or was
+ * taken back with pages of it left. `euros`: the tokens' price.
  */
 export function linkOffer(
   read: { repositories: LinkRepository[]; candidates: LinkCandidate[] },
@@ -184,10 +184,11 @@ export function linkOffer(
   const { repositories, candidates } = read;
   if (!repositories.length || !candidates.length) return null;
   const last = record.passes.at(-1);
-  // A pass that stopped or failed before it was done: the pages it left are offered again, however few.
+  // A pass that stopped or failed before it was done, or was taken back (Undo): the pages it left or gave back are
+  // offered again, however few.
   const left =
     !!last &&
-    (last.ended === 'stopped' || last.ended === 'failed') &&
+    (last.ended === 'stopped' || last.ended === 'failed' || last.undone) &&
     candidates.some((c) => last.pages.includes(c.page));
   if (last && !left) {
     const before = new Set(last.repositories);

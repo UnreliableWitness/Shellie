@@ -219,6 +219,25 @@ describe('when the pass is offered', () => {
     ).toBeNull();
   });
 
+  it('after Undo: the pages it took back are offered again, however few', () => {
+    const undone = {
+      ...pass(['r1']),
+      pages: ['wiki/p0.md', 'wiki/p1.md'],
+      undone: true,
+    };
+    expect(
+      linkOffer(read(['r1'], 2), record({ passes: [undone] }), euros),
+    ).toMatchObject({ pages: 2 });
+    // Not one that was not taken back.
+    expect(
+      linkOffer(
+        read(['r1'], 2),
+        record({ passes: [{ ...undone, undone: false }] }),
+        euros,
+      ),
+    ).toBeNull();
+  });
+
   it('gives null euros without a price', () => {
     expect(linkOffer(read(['r1'], 1), record(), () => null)?.euros).toBeNull();
   });
