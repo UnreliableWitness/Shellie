@@ -23,7 +23,16 @@ export type FixContext = {
   /** The fetch queue's states of the connection's repositories, by identity. */
   fetches: Record<string, FetchState>;
   setup: ReturnType<typeof useSetupFix>;
+  /**
+   * The fix is a to-do card's (`ComputerTodos`): its one button has the primary look, the screen's words (Download,
+   * Yes, Add another folder), and a failed download offers Leave out on this computer through `leaveOut`.
+   */
+  card?: { leaveOut: (identity: string) => void };
 };
+
+/** A fix's button: the primary look on a to-do card. */
+const buttonLook = (ctx: FixContext) =>
+  ctx.card ? 'btn btn-primary btn-sm' : 'btn btn-sm';
 
 const counted = (kind: string) =>
   trackBrain('project-computer-fix', { fix: kind });
@@ -58,12 +67,14 @@ function ForkQuestion({
       setBusy(false);
     }
   };
+  // On a to-do card the card's title asks the question.
+  const card = !!ctx.card;
   return (
     <div className="setup-line-fix small">
-      <span>Is this the right folder?</span>
+      {!card && <span>Is this the right folder?</span>}
       <button
         type="button"
-        className="btn btn-sm"
+        className={buttonLook(ctx)}
         disabled={busy}
         onClick={() =>
           void call(async () => {
@@ -72,7 +83,7 @@ function ForkQuestion({
           })
         }
       >
-        This is the right folder
+        {card ? 'Yes' : 'This is the right folder'}
       </button>
       <button
         type="button"
@@ -97,7 +108,9 @@ function ForkQuestion({
           })
         }
       >
-        Add the folder that has the address of {name}
+        {card
+          ? 'Add another folder'
+          : `Add the folder that has the address of ${name}`}
       </button>
       {error && (
         <span className="brain-error" role="alert">
@@ -115,9 +128,11 @@ function ForkQuestion({
 function LocalFileChoice({
   line,
   fix,
+  look,
 }: {
   line: ReportLine;
   fix: Extract<ReportFix, { kind: 'choose-file' }>;
+  look: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,7 +172,7 @@ function LocalFileChoice({
     <div className="setup-line-fix small">
       <button
         type="button"
-        className="btn btn-sm"
+        className={look}
         disabled={busy}
         aria-label={`Choose the ${guess} ${what}`}
         onClick={() => void choose(guess)}
@@ -194,6 +209,7 @@ function fetchRow(line: ReportLine, ctx: FixContext): ReactNode {
   const shown =
     isFetch || (state && (isUnderWay(state) || state.state === 'failed'));
   if (!shown) return null;
+  const card = ctx.card;
   return (
     <RepositoryFetch
       name={line.repository ?? repositoryDisplayName(identity)}
@@ -201,6 +217,14 @@ function fetchRow(line: ReportLine, ctx: FixContext): ReactNode {
       connectionId={ctx.connectionId}
       state={state}
       notHere
+      download={!!card}
+      primary={!!card}
+      // A card offers Leave out only once a download failed: until then Download is its one button.
+      onLeaveOut={
+        card && state?.state === 'failed'
+          ? (out) => out && card.leaveOut(identity)
+          : undefined
+      }
     />
   );
 }
@@ -266,7 +290,7 @@ export function useLineFix(
         action: (
           <button
             type="button"
-            className="btn btn-sm"
+            className={buttonLook(ctx)}
             onClick={() => {
               counted('sign-in');
               go({
@@ -325,7 +349,7 @@ export function useLineFix(
         action: (
           <button
             type="button"
-            className="btn btn-sm"
+            className={buttonLook(ctx)}
             aria-label={`Review ${line.repository ?? 'the repository'}'s commands`}
             aria-expanded={reviewing}
             onClick={() => {
@@ -346,7 +370,7 @@ export function useLineFix(
     case 'choose-file':
       return {
         action: null,
-        below: <LocalFileChoice line={line} fix={fix} />,
+        below: <LocalFileChoice line={line} fix={fix} look={buttonLook(ctx)} />,
       };
     case 'confirm-fork':
       return {
@@ -368,7 +392,7 @@ export function useLineFix(
           action: (
             <button
               type="button"
-              className="btn btn-sm"
+              className={buttonLook(ctx)}
               disabled={s.busy}
               onClick={() => {
                 counted('setup-fix');
@@ -394,7 +418,7 @@ export function useLineFix(
         action: (
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className={ctx.card ? buttonLook(ctx) : 'btn btn-sm btn-ghost'}
             onClick={() => {
               counted('setup-fix');
               go({ kind: 'computer', from: 'home' });

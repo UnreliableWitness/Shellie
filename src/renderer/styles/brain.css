@@ -3151,6 +3151,94 @@ button.brain-reads-row:hover {
 .project-computer-lines .brain-project-fetch {
   margin-top: 6px;
 }
+/* The Project screen's top: what is left to set up on this computer, one card per to-do (ComputerTodos). */
+.computer-todos {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.computer-todos-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.computer-todos-words {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.computer-todos-words h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.computer-todos-words h2:focus {
+  outline: none;
+}
+.computer-todos-words h2:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.computer-todos-words p {
+  margin: 0;
+}
+.computer-todos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+.computer-todo {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 20px;
+  background: var(--bg-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-1);
+}
+.computer-todo-words {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.computer-todo-words h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.computer-todo-words p {
+  margin: 0;
+}
+/* The card's gap spaces its fix; the setup list's top margin is not needed. */
+.computer-todo .setup-line-fix {
+  margin-top: 0;
+}
+.computer-todos-all {
+  align-self: flex-start;
+}
+.computer-todos-checked:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 6px 24px;
+}
+.computer-todos-rest h3 {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+.computer-todos-rest ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.computer-todos-checked > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 /* "Check this yourself": the person's own check, never a problem. */
 .setup-mark.is-self {
   border-style: dashed;
