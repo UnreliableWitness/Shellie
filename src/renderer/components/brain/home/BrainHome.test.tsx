@@ -21,6 +21,11 @@ import {
 } from '../../../test-helpers/fakeApi';
 import { NO_CONFLICTS } from '../settle/useBrainConflicts';
 import { BrainHome } from './BrainHome';
+import {
+  ANSWERED_ALREADY,
+  type PageLinksView,
+} from '../../../../shared/pageLinks';
+import { usePageLinks } from './usePageLinks';
 import { FakeScene, pagesOf, repo, row, SHOP } from './homeFixture';
 
 const conflict: BrainConflictRow = {
@@ -54,6 +59,15 @@ const entry = (
   morePages: 0,
   ...over,
 });
+const NO_LINKS: PageLinksView = {
+  ready: true,
+  offer: null,
+  running: null,
+  runningElsewhere: false,
+  last: null,
+  unsure: [],
+  reasons: {},
+};
 const healthy = brainView({ name: 'Shop', health: null });
 const fns = {
   onOpenPage: vi.fn(),
@@ -66,12 +80,23 @@ const fns = {
   onHistory: vi.fn(),
   onTakeBack: vi.fn(),
   onTerminal: vi.fn(),
+  onUpdateSkills: vi.fn(),
 };
 type Props = Partial<Parameters<typeof BrainHome>[0]>;
 
+/** Home as the screen gives it: with the links it reads once for the brain. */
+function WithLinks(props: Omit<Parameters<typeof BrainHome>[0], 'links'>) {
+  const links = usePageLinks(props.brain.id, true);
+  return <BrainHome {...props} links={links} />;
+}
+
 async function show(props: Props = {}, handlers: FakeHandlers = {}) {
-  const api = installFakeApi({ 'brain:search': () => [], ...handlers });
-  const all: Parameters<typeof BrainHome>[0] = {
+  const api = installFakeApi({
+    'brain:search': () => [],
+    'brain:links:view': () => NO_LINKS,
+    ...handlers,
+  });
+  const all: Omit<Parameters<typeof BrainHome>[0], 'links'> = {
     brain: healthy,
     pages: pagesOf(SHOP),
     conflicts: NO_CONFLICTS,
@@ -87,7 +112,7 @@ async function show(props: Props = {}, handlers: FakeHandlers = {}) {
     loadScene: FakeScene.load,
     ...fns,
   };
-  const view = render(<BrainHome {...all} {...props} />);
+  const view = render(<WithLinks {...all} {...props} />);
   if (
     (props.pages ?? all.pages).loaded &&
     (props.pages ?? all.pages).rows.length
@@ -96,7 +121,7 @@ async function show(props: Props = {}, handlers: FakeHandlers = {}) {
   return {
     api,
     rerender: (next: Props) =>
-      view.rerender(<BrainHome {...all} {...props} {...next} />),
+      view.rerender(<WithLinks {...all} {...props} {...next} />),
   };
 }
 const box = () =>
@@ -428,7 +453,8 @@ describe('BrainHome, a chosen star or part', () => {
     )
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(names).toEqual(['Refunds', 'Shipping', 'web']);
+    // The line to the part it lives in has a Remove beside its reason.
+    expect(names).toEqual(['Refunds', 'Shipping', 'web', 'Remove']);
     // It takes the place of the column beside the sky.
     expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull();
     await userEvent.click(within(panel()).getByRole('button', { name: 'web' }));
@@ -713,5 +739,311 @@ describe('BrainHome, the legend and the sky', () => {
     expect(scene().running).toBe(false);
     fireEvent.keyDown(document.body, { key: '/' });
     expect(box()).not.toHaveFocus();
+  });
+});
+
+describe('BrainHome, connecting the pages to the parts', () => {
+  const UNSURE = [
+    {
+      page: 'wiki/shipping.md',
+      title: 'Shipping',
+      repository: 'wiki/web.md',
+      repositoryTitle: 'web',
+      reason: 'It talks about the checkout',
+    },
+    {
+      page: 'wiki/refunds.md',
+      title: 'Refunds',
+      repository: 'wiki/api.md',
+      repositoryTitle: 'api',
+      reason: '',
+    },
+  ];
+
+  it('counts the pages Shellie was unsure about, not the questions', async () => {
+    const unsure = [
+      ...UNSURE,
+      { ...UNSURE[0], repository: 'wiki/api.md', repositoryTitle: 'api' },
+    ];
+    await show({}, { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) });
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /3 questions about which part/,
+      }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Shellie was unsure about 2 pages' }),
+    ).toBeInTheDocument();
+  });
+
+  it('puts the card above What changed', async () => {
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({
+          ...NO_LINKS,
+          offer: { pages: 5, repositories: 2, tokens: 9000, euros: null },
+        }),
+      },
+    );
+    const head = await screen.findByRole('heading', {
+      name: 'Connect your pages to the parts',
+    });
+    const changed = screen.getByRole('heading', { name: 'What changed' });
+    expect(
+      head.compareDocumentPosition(changed) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('lists the unsure pages as a waiting row, opens the questions, and answers them', async () => {
+    let unsure = UNSURE;
+    const { api } = await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure }),
+        'brain:links:answer': (_b, page) => {
+          unsure = unsure.filter((q) => q.page !== page);
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /2 questions about which part a page belongs with/,
+      }),
+    );
+    expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull();
+    expect(screen.getByText('Shipping')).toBeInTheDocument();
+    expect(screen.getByText('It talks about the checkout')).toBeInTheDocument();
+    const yes = screen.getAllByRole('button', { name: 'Yes, it is' });
+    await userEvent.click(yes[0]);
+    expect(
+      api.calls.find((c) => c.channel === 'brain:links:answer')?.args,
+    ).toEqual([healthy.id, 'wiki/shipping.md', 'wiki/web.md', true]);
+    await waitFor(() => expect(screen.queryByText('Shipping')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect(
+      api.calls.findLast((c) => c.channel === 'brain:links:answer')?.args,
+    ).toEqual([healthy.id, 'wiki/refunds.md', 'wiki/api.md', false]);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'What changed' })).toBeVisible();
+  });
+
+  it('shows one line with Try again when an answer fails, and does it again', async () => {
+    let n = 0;
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }),
+        'brain:links:answer': () => {
+          if (n++ === 0) throw new Error('The disk is full.');
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
+    );
+    await userEvent.click(screen.getAllByRole('button', { name: 'No' })[0]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The disk is full.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('says an answered question so, with Close and no Try again', async () => {
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }),
+        'brain:links:answer': () => {
+          throw new Error(ANSWERED_ALREADY);
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
+    );
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Yes, it is' })[0],
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      ANSWERED_ALREADY,
+    );
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('refetches when the brain changes', async () => {
+    let unsure: typeof UNSURE = [];
+    const { api } = await show(
+      {},
+      { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) },
+    );
+    expect(
+      screen.queryByText(/about which part a page belongs with/),
+    ).toBeNull();
+    unsure = UNSURE;
+    act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
+    expect(
+      await screen.findByText(
+        /2 questions about which part a page belongs with/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the reason under a part a page lives in, and Remove takes them apart', async () => {
+    const { api } = await show(
+      {},
+      {
+        'brain:links:view': () => ({
+          ...NO_LINKS,
+          reasons: {
+            'wiki/returns.md': { 'wiki/web.md': 'It is about the web shop' },
+          },
+        }),
+      },
+    );
+    pickStar('Returns');
+    await waitFor(() =>
+      expect(panel()).toHaveTextContent('It is about the web shop'),
+    );
+    await userEvent.click(
+      within(panel()).getByRole('button', { name: 'Remove the line to web' }),
+    );
+    expect(
+      api.calls.find((c) => c.channel === 'brain:links:remove')?.args,
+    ).toEqual([healthy.id, 'wiki/returns.md', 'wiki/web.md']);
+  });
+
+  it('says it was noted when the page was written, on a part too, and gives text links no Remove', async () => {
+    await show();
+    pickStar('Returns');
+    expect(panel()).toHaveTextContent('Noted when this page was written');
+    // Refunds and Shipping are links in text.
+    expect(
+      within(panel()).getAllByRole('button', { name: /^Remove/ }),
+    ).toHaveLength(1);
+    await userEvent.click(within(panel()).getByRole('button', { name: 'web' }));
+    expect(panel()).toHaveTextContent('Noted when this page was written');
+    expect(
+      within(panel()).getByRole('button', {
+        name: 'Remove the line to Returns',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows one line with Try again in the panel when Remove fails', async () => {
+    let n = 0;
+    await show(
+      {},
+      {
+        'brain:links:remove': () => {
+          if (n++ === 0) throw new Error('The disk is full.');
+        },
+      },
+    );
+    pickStar('Returns');
+    await userEvent.click(
+      within(panel()).getByRole('button', { name: 'Remove the line to web' }),
+    );
+    expect(await within(panel()).findByRole('alert')).toHaveTextContent(
+      'The disk is full.',
+    );
+    await userEvent.click(
+      within(panel()).getByRole('button', { name: 'Try again' }),
+    );
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() =>
+      expect(within(panel()).queryByRole('alert')).toBeNull(),
+    );
+  });
+
+  it('moves the keyboard to the next question after an answer, to the heading after the last, and back to the row', async () => {
+    let unsure = UNSURE;
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure }),
+        'brain:links:answer': (_b, page) => {
+          unsure = unsure.filter((q) => q.page !== page);
+        },
+      },
+    );
+    const row = await screen.findByRole('button', {
+      name: /2 questions about which part/,
+    });
+    await userEvent.click(row);
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Yes, it is' })[0],
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Yes, it is' }),
+      ).toHaveLength(1),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Yes, it is' }),
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { name: 'Nothing left to say' }),
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen
+          .getByRole('heading', { name: 'What changed' })
+          .closest('section')
+          ?.parentElement?.querySelector('h2') ?? null,
+      ),
+    );
+  });
+
+  it('goes back to the waiting row when questions remain', async () => {
+    await show(
+      {},
+      { 'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }) },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: /2 questions about which part/ }),
+      ),
+    );
+  });
+
+  it('draws again, with the links changing from none to some and back, without a hook error', async () => {
+    let unsure: typeof UNSURE = [];
+    const { api, rerender } = await show(
+      {},
+      { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) },
+    );
+    unsure = UNSURE;
+    act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
+    await screen.findByText(/2 questions about which part a page belongs with/);
+    rerender({ pages: pagesOf([]) });
+    rerender({ pages: pagesOf(SHOP) });
+    unsure = [];
+    act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/about which part a page belongs with/),
+      ).toBeNull(),
+    );
   });
 });

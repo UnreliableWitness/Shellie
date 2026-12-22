@@ -59,13 +59,14 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
     // The tools a skill uses and no others: every tool a run has is described to the model on each request, and the
     // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
     // commands the brain's settings allow.
-    '--tools',
-    tools,
+    // No tools at all is one argument, `--tools=`: an empty argument of its own is lost on Windows through an npm
+    // shim's PowerShell command line (checked with the real CLI on 2026-12-22: `--tools=` gives none).
+    ...(tools === '' ? ['--tools='] : ['--tools', tools]),
     '--strict-mcp-config',
   ];
 }
 
-/** A job that brings its own rights (a relate job's), and the hook that gives them was not wired: it never runs. */
+/** A job that brings its own rights (a relate or link job's), and the hook that gives them was not wired: it never runs. */
 const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
 /** A headless job's own variables on top of the telemetry env: the brain's pseudo task id, as a brain terminal has. */
@@ -305,8 +306,8 @@ const prompt = (j: BrainJob) =>
     ? '/sync book'
     : j.kind === 'ontology'
       ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
-      : j.kind === 'relate'
-        ? `/relate ${j.input ?? ''}`.trim()
+      : j.kind === 'relate' || j.kind === 'link'
+        ? `/${j.kind} ${j.input ?? ''}`.trim()
         : j.source
           ? `/${j.kind} ${j.source}`
           : `/${j.kind}`;
@@ -821,7 +822,8 @@ export class BrainJobRunner {
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
     const ownRights = d.rights?.(job);
-    if (job.kind === 'relate' && !ownRights) throw new Error(NO_RIGHTS);
+    if ((job.kind === 'relate' || job.kind === 'link') && !ownRights)
+      throw new Error(NO_RIGHTS);
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;

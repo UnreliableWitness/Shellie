@@ -12,6 +12,12 @@ import {
 import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
 import type { GitClient } from '../../services/GitClient';
 import {
+  LINK_ANSWERED_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
   ONTOLOGY_PREFIX,
   PROJECT_PAGES_MESSAGE,
   SQUASH_MESSAGE,
@@ -111,13 +117,19 @@ export async function taggablePages(dir: string): Promise<string[]> {
 }
 
 /**
- * Commits that start with `Brain:` but are no job's work on a page: the fold of changes, a tidy taken back, and a
- * person's save of the project and repository pages.
+ * Commits that start with `Brain:` but are no job's work on a page: the fold of changes, a tidy taken back, a
+ * person's save of the project and repository pages, and connecting pages to the parts (one front matter line).
  */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
   PROJECT_PAGES_MESSAGE,
+  LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINK_ANSWERED_MESSAGE,
 ]);
 
 /** Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. */

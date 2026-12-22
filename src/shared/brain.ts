@@ -266,6 +266,11 @@ export const PROJECT_TEMPLATES = 20;
 /** Whether the brain has Shellie's project module (templates v20 or later): the project and its repositories need it. */
 export const projectReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= PROJECT_TEMPLATES;
+/** The skills version that has `/link`: connecting pages to the parts (their repository pages) needs it. */
+export const LINK_TEMPLATES = 21;
+/** Whether the brain's skills can connect pages to the parts (templates v21 or later). */
+export const linkReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= LINK_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -498,6 +503,11 @@ export const BRAIN_JOB_KINDS = [
    * writes `brain/project-relations.json` and nothing else.
    */
   'relate',
+  /**
+   * Which repository each page is about, on a person's word (`/link`, the repositories and a batch of page texts over
+   * stdin): the agent has no tools and answers with JSON; Shellie writes only `livesInRepository` itself.
+   */
+  'link',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([

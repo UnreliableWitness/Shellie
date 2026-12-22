@@ -11,6 +11,7 @@ import {
   BrainWikiSchema,
   picturesReady,
   tidyReady,
+  linkReady,
   TIDY_KINDS,
   findingKey,
   bookReady,
@@ -63,6 +64,8 @@ import {
 } from './share/join';
 import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
 import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
+import { createLinkActions } from './links/linkActions';
+import { SKILLS_NOT_READY } from '../../shared/pageLinks';
 import {
   leaveBrain,
   shareBrain,
@@ -263,6 +266,12 @@ type BrainChannels =
   | 'brain:project:relate'
   | 'brain:project:suggestions'
   | 'brain:project:dismissSuggestions'
+  | 'brain:links:view'
+  | 'brain:links:start'
+  | 'brain:links:stop'
+  | 'brain:links:undo'
+  | 'brain:links:remove'
+  | 'brain:links:answer'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -444,6 +453,8 @@ export type BrainHandlerDeps = {
   ) => ReturnType<NonNullable<ShareDeps['ado']>> &
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
+  /** The euros of a link pass's tokens (`haikuEuros`, from the price table); tests give their own. */
+  linkEuros?: (tokens: number) => number | null;
   /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
   ontology?: Pick<
     ReturnType<typeof createOntologyPass>,
@@ -1085,6 +1096,14 @@ export function createBrainHandlers(
       unfit?: ReadonlySet<string>;
     }
   >();
+  /** Connecting pages to the parts: the view and a person's actions on it (`links/linkActions.ts`). */
+  const links = createLinkActions({
+    git: d.git,
+    runner: d.runner,
+    now,
+    ...(d.linkEuros && { euros: d.linkEuros }),
+    installId: () => myInstall(),
+  });
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
@@ -1745,6 +1764,46 @@ export function createBrainHandlers(
       });
       if (done) changed(id);
     },
+    'brain:links:view': (id) => {
+      const b = brainOf(id);
+      return links.view(id, b.path, linkReady(b));
+    },
+    'brain:links:start': async (id) => {
+      const b = live(id);
+      // A member of a shared brain may start it: it runs on this computer, under its own limit.
+      if (!linkReady(b)) throw new Error(SKILLS_NOT_READY);
+      const r = await links.start(id, b.path);
+      d.event('brain.links', { action: 'started', ...r });
+      changed(id);
+      return r;
+    },
+    'brain:links:stop': async (id) => {
+      const r = await links.stop(id, brainOf(id).path);
+      if (r) d.event('brain.links', { action: 'stopped', ...r });
+      changed(id);
+      return r;
+    },
+    'brain:links:undo': async (id, passId) => {
+      const b = live(id);
+      if (typeof passId !== 'string')
+        throw new Error('The pass to take back could not be read.');
+      const taken = await links.undo(id, b.path, passId);
+      d.event('brain.links', { action: 'undone', links: taken });
+      changed(id);
+      return taken;
+    },
+    'brain:links:remove': async (id, page, repository) => {
+      const b = live(id);
+      await links.remove(id, b.path, page, repository);
+      d.event('brain.links', { action: 'removed' });
+      changed(id);
+    },
+    'brain:links:answer': async (id, page, repository, yes) => {
+      const b = live(id);
+      await links.answer(id, b.path, page, repository, yes === true);
+      d.event('brain.links', { action: 'answered', yes: yes === true ? 1 : 0 });
+      changed(id);
+    },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
@@ -1762,6 +1821,9 @@ export function createBrainHandlers(
       // The repositories' pass is asked for on the Project view (brain:project:relate), with its repositories.
       if ((kind as string) === 'relate')
         throw new Error('Ask for this on the Project view');
+      // Connecting pages to the parts is asked for on Home (brain:links:start), which prepares its batches.
+      if ((kind as string) === 'link')
+        throw new Error('Ask for this on the brain’s Home');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);
@@ -2494,6 +2556,10 @@ export const TEAMS_FAILED_PUBLIC =
 export const PROJECT_FAILED_PUBLIC =
   'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
 
+/** What telemetry gets when a `brain:links:*` call fails: its reason can name a page or a repository page. */
+export const LINKS_FAILED_PUBLIC =
+  'A call about connecting pages to the parts failed; its reason can name pages or repositories, so it is not sent.';
+
 /** What telemetry gets when a join fails: its reason can name an organization, owner, project or keeper. */
 export const JOIN_FAILED_PUBLIC =
   'A join call failed; its reason can name an organization, owner, project or person, so it is not sent.';
@@ -2515,11 +2581,13 @@ function privateErrors<H extends object>(handlers: H): H {
       ? ONTOLOGY_FAILED_PUBLIC
       : channel.startsWith('brain:project:')
         ? PROJECT_FAILED_PUBLIC
-        : TEAMS_CHANNEL.test(channel)
-          ? TEAMS_FAILED_PUBLIC
-          : JOIN_CHANNEL.test(channel)
-            ? JOIN_FAILED_PUBLIC
-            : null;
+        : channel.startsWith('brain:links:')
+          ? LINKS_FAILED_PUBLIC
+          : TEAMS_CHANNEL.test(channel)
+            ? TEAMS_FAILED_PUBLIC
+            : JOIN_CHANNEL.test(channel)
+              ? JOIN_FAILED_PUBLIC
+              : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

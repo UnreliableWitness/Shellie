@@ -12,6 +12,12 @@ import {
   outsideEdits,
 } from './health';
 import { applyTemplates, scaffoldBrain } from './scaffold';
+import {
+  LINK_ANSWERED_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
+} from './brainCommits';
 import { loadOntology, typeOfPage } from './ontology/modules';
 import { validateOntology } from './ontology/validate';
 import { readPages } from './pages';
@@ -410,6 +416,23 @@ describe('brainHealth', () => {
     await write('wiki/after.md', 'after\n');
     await commit('Fix a typo');
     expect(await outsideEdits(dir, git)).toEqual(['wiki/after.md']);
+  });
+
+  it('never lists the pages of a link batch or a person’s link answer as outside edits', async () => {
+    await write('wiki/a.md', 'a\n');
+    await commit('First edit');
+    await write('wiki/linked.md', '---\nlivesInRepository: [wiki/r.md]\n---\n');
+    await commit(LINKS_NOTED_MESSAGE);
+    await write('wiki/removed.md', '---\nlivesInRepository: []\n---\n');
+    await commit(LINK_REMOVED_MESSAGE);
+    await write(
+      'wiki/answered.md',
+      '---\nlivesInRepository: [wiki/r.md]\n---\n',
+    );
+    await commit(LINK_ANSWERED_MESSAGE);
+    await write('wiki/back.md', 'back\n');
+    await commit(LINKS_TAKEN_BACK_MESSAGE);
+    expect(await outsideEdits(dir, git)).toEqual(['wiki/a.md']);
   });
 
   it('lists every outside wiki edit when there was no sync', async () => {

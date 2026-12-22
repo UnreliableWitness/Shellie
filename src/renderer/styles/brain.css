@@ -4364,3 +4364,86 @@ button.brain-reads-row:hover {
   overflow: visible;
   padding: 16px 32px 24px;
 }
+
+/* Connecting the pages to the parts: the card in Home's column, the questions, and a line's reason in the panel. */
+.bhome-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 16px;
+}
+.bhome-connect p,
+.bhome-connect ul {
+  margin: 0;
+}
+.bhome-connect-lead {
+  margin: 2px 0 0;
+}
+.bhome-connect-cost {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bhome-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.bhome-progress {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+  appearance: none;
+}
+.bhome-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.bhome-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.bhome-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.bhome-counts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bhome-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.bhome-question-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bhome-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  overflow-wrap: anywhere;
+}
+.bhome-near li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.bhome-card .link:disabled {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+}
