@@ -2,8 +2,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PageLinksFileSchema } from '../../../shared/pageLinks';
 import { pageRows } from '../browse';
-import { addRepositories, removeRepository } from './frontMatter';
+import { parsePage } from '../pages';
+import { candidatesOf, readLinkPages } from './candidates';
+import {
+  addRepositories,
+  canNoteRepositories,
+  removeRepository,
+} from './frontMatter';
 
 const A = 'wiki/shellie-repo-a.md';
 const B = 'wiki/shellie-repo-b.md';
@@ -131,5 +138,46 @@ describe('removeRepository', () => {
     expect(addRepositories(emptied, [B])).toBe(
       page(`\nlivesInRepository: [${B}]`),
     );
+  });
+});
+
+describe('a page that starts with a byte order mark', () => {
+  // The app's page reading (`splitFrontmatter`, `parsePage`) finds no front matter after a BOM: Shellie neither reads
+  // nor writes `livesInRepository` there, so a pass never asks about the page and its bytes stay as they are.
+  const bom = `\uFEFF${page(`type: note\nlivesInRepository: [${A}]`)}`;
+
+  it('has no front matter for the app', () => {
+    expect(parsePage('wiki/bom.md', bom).hasFrontmatter).toBe(false);
+  });
+
+  it('is never changed: adding, removing and the pass’s check all give it up', () => {
+    expect(addRepositories(bom, [B])).toBeNull();
+    expect(removeRepository(bom, A)).toBeNull();
+    expect(canNoteRepositories(bom, null)).toBe(false);
+  });
+
+  it('is not a page a pass asks about', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'link-bom-'));
+    try {
+      await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'wiki', 'shellie-repo-a.md'),
+        '---\ntype: shellieRepository\ntitle: a\n---\n# a\n',
+      );
+      await fs.writeFile(
+        path.join(dir, 'wiki', 'bom.md'),
+        `\uFEFF${page('type: note')}`,
+      );
+      await fs.writeFile(
+        path.join(dir, 'wiki', 'plain.md'),
+        page('type: note'),
+      );
+      const read = await readLinkPages(dir);
+      expect(
+        candidatesOf(read, PageLinksFileSchema.parse({})).map((c) => c.page),
+      ).toEqual(['wiki/plain.md']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

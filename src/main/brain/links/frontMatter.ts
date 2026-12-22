@@ -2,6 +2,8 @@ import { parse } from 'yaml';
 import { splitFrontmatter } from '../pages';
 
 const KEY = 'livesInRepository';
+// As `splitFrontmatter` reads a page: a page that starts with a byte order mark has no front matter, so it is never
+// changed here (its bytes stay as they are).
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const KEY_LINE = new RegExp(`^${KEY}\\s*:`);
 
