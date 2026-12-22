@@ -74,10 +74,8 @@ export function PartCard({
   onPick(): void;
   onHover(on: boolean): void;
 }) {
-  /** The start it shares with other parts, and what we do with it. */
-  const sub = [title.group, part.role && ROLE_WORDS[part.role]]
-    .filter(Boolean)
-    .join(' · ');
+  /** The start it shares with other parts, else what we do with it: the icon says that too, and the card is narrow. */
+  const sub = title.group || (part.role ? ROLE_WORDS[part.role] : '');
   return (
     <button
       type="button"

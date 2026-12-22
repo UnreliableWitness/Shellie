@@ -201,7 +201,7 @@ describe('SkyView', () => {
     expect(card('web, we work on it')).toHaveAttribute('title', 'web');
   });
 
-  it('writes each name whole, with the start it shares and its role on a small line', async () => {
+  it('writes each name whole, with the start it shares, else its role, on a small line', async () => {
     await show({
       sky: skyOf([
         repo('LCNX.Platform.Template', 'work'),
@@ -215,7 +215,7 @@ describe('SkyView', () => {
       );
     expect(lines('LCNX.Platform.Template, we work on it')).toEqual([
       'Template',
-      'LCNX Platform · we work on it',
+      'LCNX Platform',
     ]);
     expect(lines('LCNX.Platform.Configuration')).toEqual([
       'Configuration',
@@ -334,6 +334,7 @@ describe('SkyView', () => {
     });
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [],
         size: SIZE,
         middle: { x: 300, y: 200.4 },
@@ -342,11 +343,17 @@ describe('SkyView', () => {
     expect(group.style.left).toBe('300px');
     expect(group.style.top).toBe('200px');
     act(() =>
-      scene().handlers.onFrame({ labels: [], size: SIZE, middle: null }),
+      scene().handlers.onFrame({
+        clusters: [],
+        labels: [],
+        size: SIZE,
+        middle: null,
+      }),
     );
     expect(group.hidden).toBe(true);
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [],
         size: SIZE,
         middle: { x: 1, y: 1 },
@@ -359,6 +366,7 @@ describe('SkyView', () => {
     await show();
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [
           { kind: 'page', index: 0, x: 10, y: 10, alpha: 1, up: false },
           { kind: 'chapter', index: 0, x: 99, y: 90, alpha: 0.9, up: true },
@@ -479,6 +487,7 @@ describe('SkyView', () => {
       act(() => scene().handlers.onHover(2));
       act(() =>
         scene().handlers.onFrame({
+          clusters: [],
           labels: [page(0), page(1), page(2)],
           // Room for one line.
           size: { w: 800, h: 20 },
@@ -503,6 +512,7 @@ describe('SkyView', () => {
       for (let i = 0; i < 3; i++)
         act(() =>
           scene().handlers.onFrame({
+            clusters: [],
             labels: [page(0), page(1, 10, 200)],
             size: SIZE,
             middle: null,
@@ -516,6 +526,7 @@ describe('SkyView', () => {
       await show({ sky: skyOf([row('Checkout')]), addParts: onAdd });
       act(() =>
         scene().handlers.onFrame({
+          clusters: [],
           labels: [page(0, 288, 310)],
           size: SIZE,
           middle: { x: 350, y: 310 },
@@ -534,6 +545,7 @@ describe('SkyView', () => {
       const frame = (middle: { x: number; y: number } | null) =>
         act(() =>
           scene().handlers.onFrame({
+            clusters: [],
             labels: [page(0, 288, 310)],
             size: SIZE,
             middle,
