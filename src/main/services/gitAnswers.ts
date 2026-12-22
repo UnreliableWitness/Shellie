@@ -6,9 +6,9 @@
  * stamp, and git is asked every time.
  */
 import { promises as fs } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { gitCommand } from './gitBinary';
+import { gitHomes, homeDriveAnswers } from './gitHomes';
 
 /** Answers kept at most; past it everything is forgotten and asked again. */
 const MAX_KEPT = 2000;
@@ -115,17 +115,6 @@ const uniq = (xs: (string | undefined)[]) => [
   ...new Set(xs.filter((x): x is string => !!x)),
 ];
 
-/** Every folder git may take as the home folder. */
-const homes = () =>
-  uniq([
-    process.env.HOME,
-    process.env.HOMEDRIVE &&
-      process.env.HOMEPATH &&
-      process.env.HOMEDRIVE + process.env.HOMEPATH,
-    process.env.USERPROFILE,
-    os.homedir(),
-  ]);
-
 /** The settings files of the user and of the computer, wherever git may read them; most do not exist. */
 function sharedConfigs(): string[] {
   const { env } = process;
@@ -134,7 +123,7 @@ function sharedConfigs(): string[] {
     env.GIT_CONFIG_GLOBAL,
     env.GIT_CONFIG_SYSTEM,
     env.XDG_CONFIG_HOME && path.join(env.XDG_CONFIG_HOME, 'git', 'config'),
-    ...homes().flatMap((h) => [
+    ...gitHomes().flatMap((h) => [
       path.join(h, '.gitconfig'),
       path.join(h, '.config', 'git', 'config'),
     ]),
@@ -171,7 +160,7 @@ export function includesOf(file: string, text: string): string[] | null {
     const value = m[1].replace(/^"(.*)"$/, '$1').replace(/\\\\/g, '/');
     if (!value || /["\\#;]|^%\(|^~[^/]/.test(value)) return null;
     if (value.startsWith('~/'))
-      out.push(...homes().map((h) => path.join(h, value.slice(2))));
+      out.push(...gitHomes().map((h) => path.join(h, value.slice(2))));
     else out.push(path.resolve(path.dirname(file), value));
   }
   return out;
@@ -201,15 +190,17 @@ async function configStamp(
   ]);
 }
 
-/** Every settings file git reads in the repository. */
-const configs = (p: Place) =>
-  allOf(
-    [
-      path.join(p.commonDir, 'config'),
-      path.join(p.gitDir, 'config.worktree'),
-      ...sharedConfigs(),
-    ].map((f) => configStamp(f)),
-  );
+/** Every settings file git reads in the repository; null while the home drive does not answer. */
+const configs = async (p: Place) =>
+  (await homeDriveAnswers())
+    ? allOf(
+        [
+          path.join(p.commonDir, 'config'),
+          path.join(p.gitDir, 'config.worktree'),
+          ...sharedConfigs(),
+        ].map((f) => configStamp(f)),
+      )
+    : null;
 
 const packed = (p: Place) => fileStamp(path.join(p.commonDir, 'packed-refs'));
 
