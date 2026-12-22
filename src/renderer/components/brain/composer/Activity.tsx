@@ -15,7 +15,7 @@ import { openBrainTerminal, trackBrain } from '../brainActions';
 import { stepCount } from '../jobProgress';
 import { writeLabel } from '../longReads';
 import { pagesChangedBy } from '../recent';
-import { activityRows, type ActivityRow } from './activityRows';
+import { activityRows, mailWords, type ActivityRow } from './activityRows';
 import { JobFailure } from '../JobFailure';
 import { modelLabel } from './ModelPicker';
 import { loadLeftOut } from '../project/leftOut';
@@ -202,6 +202,7 @@ export function Activity({
                     key={r.key}
                     brain={brain}
                     row={r}
+                    sources={sources}
                     changed={r.job ? pagesChangedBy(r.job, log, pages) : []}
                     onCapture={(path, model) => {
                       trackBrain(r.job ? 'retry' : 'capture');
@@ -223,6 +224,7 @@ export function Activity({
 function ActivityLine({
   brain,
   row,
+  sources,
   changed,
   onCapture,
   onTerminal,
@@ -230,6 +232,8 @@ function ActivityLine({
 }: {
   brain: BrainView;
   row: ActivityRow;
+  /** Every source, to name the mail an attachment came with. */
+  sources: BrainSourceRow[];
   /** The pages a done capture changed, from log.md. */
   changed: { label: string; path: string | null }[];
   onCapture(path: string, model: string | null): void;
@@ -238,6 +242,9 @@ function ActivityLine({
 }) {
   const notify = useStore((s) => s.notify);
   const { job, source, reason, sourceRow } = row;
+  const mail = sourceRow
+    ? mailWords(sourceRow, sources)
+    : { title: null, attachmentOf: null };
   const first = changed.find((p) => p.path)?.path;
   const status = job?.status ?? 'waiting';
   const retry = () => {
@@ -322,20 +329,30 @@ function ActivityLine({
       </span>
       <div className="grow">
         <span>
-          {source ? fileName(source) : <strong>{job && jobTitle(job)}</strong>}
+          {source ? (
+            (mail.title ?? fileName(source))
+          ) : (
+            <strong>{job && jobTitle(job)}</strong>
+          )}
           {source && job && job.kind !== 'capture' && (
             <span className="muted"> · {job.kind}</span>
           )}
           {job?.kind === 'write' && job.target && (
             <span className="muted"> · {writeLabel(job.target)}</span>
           )}
-          {sourceRow && (
+          {/* A mail's row already says Mail from: its type would say it twice. */}
+          {sourceRow && !mail.title && (
             <span className="muted small"> · {sourceRow.type}</span>
           )}
           {job?.model && (
             <span className="muted small"> · {modelLabel(job.model)}</span>
           )}
         </span>
+        {mail.attachmentOf && (
+          <span className="muted small brain-contents">
+            {mail.attachmentOf}
+          </span>
+        )}
         {job?.status === 'running' && <LiveStep jobId={job.id} />}
         {failed && job && (
           <JobFailure job={job} connectionId={brain.connectionId} inActivity />

@@ -11,6 +11,7 @@ import {
   mergeConflicts,
   mergeKeyedMap,
   mergeLog,
+  mergeMailDecisions,
   mergeMembers,
   mergePageLinks,
   mergeShared,
@@ -347,5 +348,42 @@ describe('mergePageLinks', () => {
   it('keeps a key it does not know from the other side', () => {
     const m = mergePageLinks(file(), file({ future: 1 } as never), null);
     expect((m as Record<string, unknown>).future).toBe(1);
+  });
+});
+
+describe('mergeMailDecisions', () => {
+  const d = (page: string, by: string, at: string) => ({
+    page,
+    by,
+    source: `sources/${at}.md`,
+    at,
+  });
+  it('is the union by page, the later at wins, theirs on a tie, sorted by page', () => {
+    const ours = {
+      version: 1 as const,
+      decisions: [
+        d('wiki/decision-b.md', 'ours@example.com', '2026-12-20'),
+        d('wiki/decision-c.md', 'ours@example.com', '2026-12-10'),
+        d('wiki/decision-d.md', 'ours@example.com', '2026-12-10'),
+      ],
+    };
+    const theirs = {
+      version: 1 as const,
+      decisions: [
+        d('wiki/decision-a.md', 'theirs@example.com', '2026-12-01'),
+        d('wiki/decision-b.md', 'theirs@example.com', '2026-12-10'),
+        d('wiki/decision-c.md', 'theirs@example.com', '2026-12-15'),
+        d('wiki/decision-d.md', 'theirs@example.com', '2026-12-10'),
+      ],
+    };
+    expect(mergeMailDecisions(ours, theirs)).toEqual({
+      version: 1,
+      decisions: [
+        d('wiki/decision-a.md', 'theirs@example.com', '2026-12-01'),
+        d('wiki/decision-b.md', 'ours@example.com', '2026-12-20'),
+        d('wiki/decision-c.md', 'theirs@example.com', '2026-12-15'),
+        d('wiki/decision-d.md', 'theirs@example.com', '2026-12-10'),
+      ],
+    });
   });
 });

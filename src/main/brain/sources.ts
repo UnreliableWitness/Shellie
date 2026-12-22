@@ -12,13 +12,16 @@ import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import {
   ASSETS_PLACEHOLDER,
+  NOT_A_MAIL_MESSAGE,
   convertFile,
   describeContents,
   type ConvertOptions,
   type ConvertedImage,
   type Converted,
+  type ConvertedMail,
 } from './convert';
 import { fileCache, mapAtOnce } from './fileCache';
+import { MAIL_ATTACHMENTS_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath, relUnder } from './paths';
 import { DROPPED_FILE, readDropped, writeDropped } from './pictures';
@@ -28,6 +31,7 @@ import { readState, writeState } from './state';
 import {
   parseSourceFrontmatter,
   renderSource,
+  type MailAttachmentNote,
   sha256,
   slugify,
   sourceFileName,
@@ -35,7 +39,16 @@ import {
 
 /** `note` is what the person adding the source says about it (context, weight, what is outdated); blank is dropped. */
 type AddSourceInput =
-  | { file: string; note?: string }
+  | {
+      file: string;
+      note?: string;
+      /** An attachment's source names the source of the mail it came with. */
+      attachedTo?: string;
+      /** A mail's attachments and what is done with each, written with the mail. */
+      mailAttachments?: MailAttachmentNote[];
+      /** False: the original file (.eml/.msg) is not written now (a mail's, written once its attachments are in). */
+      keepOriginal?: boolean;
+    }
   | { text: string; title: string; url?: string; note?: string };
 export type { AddSourceResult };
 
@@ -94,6 +107,9 @@ export async function addSource(
   let dropped: ConvertedDrop[] = [];
   let tiny = 0;
   let contents: string;
+  let mail: ConvertedMail | undefined;
+  let attachedTo: string | undefined;
+  let mailAttachments: MailAttachmentNote[] = [];
   const note = input.note?.trim() || undefined;
 
   if ('file' in input) {
@@ -116,11 +132,16 @@ export async function addSource(
         message: `Unsupported file type: ${ext || base}`,
       };
     }
+    if (converted === 'not-a-mail') {
+      return { ok: false, reason: 'unsupported', message: NOT_A_MAIL_MESSAGE };
+    }
     if (converted.empty) {
       return {
         ok: false,
         reason: 'needs-ocr',
-        message: 'No text layer and no images; needs OCR',
+        message: converted.mail
+          ? EMPTY_MAIL_MESSAGE
+          : 'No text layer and no images; needs OCR',
       };
     }
     const buf = await fs.readFile(input.file);
@@ -130,11 +151,18 @@ export async function addSource(
     slugBase = base;
     body = converted.markdown.trimEnd() + '\n';
     for (const w of converted.warnings) body += `\n> Note: ${w}\n`;
-    if (!['.md', '.txt'].includes(ext.toLowerCase())) original = { buf, ext };
+    if (
+      !['.md', '.txt'].includes(ext.toLowerCase()) &&
+      input.keepOriginal !== false
+    )
+      original = { buf, ext };
     images = converted.images;
     warnings = converted.warnings;
     dropped = converted.dropped;
     tiny = converted.tiny;
+    mail = converted.mail;
+    attachedTo = input.attachedTo;
+    mailAttachments = input.mailAttachments ?? [];
     contents = describeContents(
       converted.markdown,
       images.length,
@@ -188,8 +216,71 @@ export async function addSource(
       tiny,
       contents,
       note,
+      mail,
+      attachedTo,
+      mailAttachments,
     }),
   );
+}
+
+/** What the person is told when a mail has no words and nothing attached. */
+export const EMPTY_MAIL_MESSAGE = 'This mail has no text.';
+
+/** A Message-ID as compared: no blanks, no angle brackets, lower case. Null when there is none. */
+export function normalMessageId(id: string | null | undefined): string | null {
+  const v = id?.trim().replace(/^<|>$/g, '').trim().toLowerCase();
+  return v || null;
+}
+
+/** The front matter fields of a mail; none for any other source. */
+function mailFields(
+  mail: ConvertedMail | undefined,
+): Partial<Parameters<typeof renderSource>[0]> {
+  if (!mail) return {};
+  return {
+    from: mail.from ?? undefined,
+    to: mail.to,
+    cc: mail.cc,
+    sent: mail.sent ?? undefined,
+    subject: mail.subject,
+    message_id: mail.messageId ?? undefined,
+    in_reply_to: mail.inReplyTo ?? undefined,
+  };
+}
+
+const GITATTRIBUTES = '.gitattributes';
+const MAIL_ATTRIBUTES = ['*.eml -text', '*.msg binary'];
+
+/** A mail original's extension (.eml/.msg): the files whose bytes git must never rewrite (core.autocrlf on Windows). */
+function isMailOriginal(ext: string | undefined): boolean {
+  return /^\.(eml|msg)$/i.test(ext ?? '');
+}
+
+/**
+ * Makes sure the brain's own .gitattributes holds the lines that keep mail originals byte for byte, keeping any other
+ * line. Returns what was there before (null: no file), so a rollback can put it back; the caller stages and commits it
+ * with the original, before that is added.
+ */
+async function ensureMailAttributes(brainDir: string): Promise<string | null> {
+  const file = absPath(brainDir, GITATTRIBUTES);
+  const before = await fs.readFile(file, 'utf8').catch(() => null);
+  const have = new Set((before ?? '').split(/\r?\n/).map((l) => l.trim()));
+  const missing = MAIL_ATTRIBUTES.filter((l) => !have.has(l));
+  if (missing.length) {
+    const head =
+      before === null || before === '' ? '' : before.replace(/\r?\n?$/, '\n');
+    await fs.writeFile(file, `${head}${missing.join('\n')}\n`);
+  }
+  return before;
+}
+
+async function restoreAttributes(
+  brainDir: string,
+  before: string | null,
+): Promise<void> {
+  const file = absPath(brainDir, GITATTRIBUTES);
+  if (before === null) await fs.rm(file, { force: true });
+  else await fs.writeFile(file, before);
 }
 
 async function writeSource(
@@ -210,6 +301,9 @@ async function writeSource(
     tiny: number;
     contents: string;
     note?: string;
+    mail?: ConvertedMail;
+    attachedTo?: string;
+    mailAttachments: MailAttachmentNote[];
   },
 ): Promise<AddSourceResult> {
   const { title, sourceUrl, hash, slugBase, original, images, warnings } = src;
@@ -221,6 +315,21 @@ async function writeSource(
       ok: false,
       reason: 'duplicate',
       message: `Already in the brain as ${dup.path}`,
+      existing: dup.path,
+    };
+  }
+
+  // The same mail dropped again, from the same or another file format, is told apart by its id.
+  const mailId = normalMessageId(src.mail?.messageId);
+  const sameMail = mailId
+    ? existing.find((s) => normalMessageId(s.fm.message_id) === mailId)
+    : undefined;
+  if (sameMail) {
+    return {
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${sameMail.path}`,
+      existing: sameMail.path,
     };
   }
 
@@ -231,6 +340,7 @@ async function writeSource(
   let staged = false;
   let before: string | null = null;
   let droppedWritten = false;
+  let attrsBefore: string | null | undefined;
   try {
     const sourcesDir = path.join(brainDir, 'sources');
     await fs.mkdir(sourcesDir, { recursive: true });
@@ -266,11 +376,20 @@ async function writeSource(
           sha256: hash,
           contents: src.contents,
           note: src.note,
+          ...mailFields(src.mail),
+          ...(src.mail && src.mailAttachments.length
+            ? { attachments: src.mailAttachments }
+            : {}),
+          ...(src.attachedTo ? { attached_to: src.attachedTo } : {}),
         },
         body,
       ),
     );
     if (original) {
+      if (isMailOriginal(original.ext)) {
+        attrsBefore = await ensureMailAttributes(brainDir);
+        rels.push(GITATTRIBUTES);
+      }
       const copyName = name.replace(/\.md$/, original.ext.toLowerCase());
       written.push(path.join(sourcesDir, copyName));
       rels.push(`sources/${copyName}`);
@@ -311,6 +430,8 @@ async function writeSource(
     };
   } catch (e) {
     for (const f of written) await fs.rm(f, { recursive: true, force: true });
+    if (attrsBefore !== undefined)
+      await restoreAttributes(brainDir, attrsBefore);
     if (droppedWritten) {
       const file = absPath(brainDir, DROPPED_FILE);
       if (before === null) await fs.rm(file, { force: true });
@@ -325,6 +446,71 @@ async function writeSource(
       message: errorMessage(e),
     };
   }
+}
+
+/**
+ * After a mail's attachments went in: its front matter names what became of each (the source it is, or why it stayed
+ * out), and the mail's own file (.eml/.msg) goes in only when every offered attachment did, since it carries them all
+ * (a refused secret, a file the person did not tick). One commit, `MAIL_ATTACHMENTS_MESSAGE`: no job, no hand edit.
+ * Throws when the mail's source is gone or the commit fails (nothing is left staged).
+ */
+export async function noteMailAttachments(
+  git: GitClient,
+  brainDir: string,
+  mailPath: string,
+  notes: MailAttachmentNote[],
+  original: { buf: Buffer; ext: string },
+): Promise<{ originalKept: boolean }> {
+  const keep = notes.every((n) => n.added);
+  return withBrainGit(brainDir, async () => {
+    const file = absPath(brainDir, mailPath);
+    const text = await fs.readFile(file, 'utf8');
+    const fm = parseSourceFrontmatter(text);
+    if (!fm) throw new Error(`${mailPath} has no front matter`);
+    const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)\r?\n?/, '');
+    const rels = [mailPath];
+    const copy = mailPath.replace(/\.md$/, original.ext.toLowerCase());
+    const before = text;
+    await fs.writeFile(
+      file,
+      renderSource(
+        {
+          ...fm,
+          ...(notes.length ? { attachments: notes } : {}),
+          ...(keep ? {} : { original_kept: false }),
+        },
+        body,
+      ),
+    );
+    let attrsBefore: string | null | undefined;
+    if (keep) {
+      if (isMailOriginal(original.ext)) {
+        attrsBefore = await ensureMailAttributes(brainDir);
+        rels.push(GITATTRIBUTES);
+      }
+      rels.push(copy);
+      await fs.writeFile(absPath(brainDir, copy), original.buf);
+    }
+    try {
+      await git.run(brainDir, ['add', '--', ...rels]);
+      await git.run(brainDir, [
+        'commit',
+        '-q',
+        '-m',
+        MAIL_ATTACHMENTS_MESSAGE,
+        '--',
+        ...rels,
+      ]);
+    } catch (e) {
+      await fs.writeFile(file, before);
+      if (keep) await fs.rm(absPath(brainDir, copy), { force: true });
+      if (attrsBefore !== undefined)
+        await restoreAttributes(brainDir, attrsBefore);
+      await git.run(brainDir, ['reset', '-q', '--', ...rels]).catch(() => '');
+      throw e;
+    }
+    return { originalKept: keep };
+  });
 }
 
 /** How many sources the brain has: the rows `listSources` would list, without their state or originals. */
@@ -369,6 +555,9 @@ export async function listSources(
       original: sibling ? `${path.posix.dirname(s.path)}/${sibling}` : null,
       contents: s.fm.contents ?? null,
       note: s.fm.note ?? null,
+      ...(s.fm.from ? { from: s.fm.from } : {}),
+      ...(s.fm.subject ? { subject: s.fm.subject } : {}),
+      ...(s.fm.attached_to ? { attachedTo: s.fm.attached_to } : {}),
     });
   }
   return rows.sort(

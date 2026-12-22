@@ -31,14 +31,16 @@ export function PendingFiles({ drop }: { drop: BrainDrop }) {
               className="field"
               aria-label={`Type of ${f.name}`}
               value={f.type}
-              disabled={adding}
+              disabled={adding || f.type === 'mail'}
               onChange={(e) => setType(f.path, e.target.value as SourceType)}
             >
-              {SOURCE_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
+              {(f.type === 'mail' ? (['mail'] as const) : SOURCE_TYPES).map(
+                (t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ),
+              )}
             </select>
             <input
               className="field brain-pending-note"

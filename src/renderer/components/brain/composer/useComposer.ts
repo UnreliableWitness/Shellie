@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AddSourceResult,
   BrainView,
@@ -13,15 +13,43 @@ import {
   draftIsEmpty,
   useComposerDraft,
   type DraftFile,
+  type DraftMail,
 } from './draft';
-import { isEditorText, titleFor } from './text';
+import { fileKind, isEditorText, titleFor } from './text';
 
-/** What the last add brought in: the text's title (null without text), how many files, and per source its lines. */
+/**
+ * What the last add brought in: the text's title (null without text), how many files, mails and their attachments,
+ * per source its lines, and what is worth knowing but went fine (an attachment already in the brain).
+ */
 type ComposerAdded = {
   title: string | null;
   files: number;
+  mails: number;
+  attachments: number;
   sources: AddedSource[];
+  info: string[];
 };
+
+type FileRow = {
+  path: string;
+  type: SourceType;
+  note?: string;
+  attachments?: string[];
+};
+
+/** A .eml or .msg file: it is read for its header and attachments, and goes in with the attachments ticked. */
+export const isMailFile = (f: { name: string }) => fileKind(f.name) === 'mail';
+
+/** A mail that could not be read: Add leaves it in the composer. */
+export const mailFailed = (f: DraftFile) => !!f.mail && 'error' in f.mail;
+
+/** The attachments a mail sends as it is ticked now: none that are greyed out. */
+export const tickedAttachments = (f: DraftFile): string[] =>
+  f.mail && !('error' in f.mail)
+    ? f.mail.attachments.filter((a) => a.ticked && !a.reason).map((a) => a.name)
+    : [];
+
+const CANT_READ = "Shellie can't open this mail.";
 
 /** Drops trailing undefined arguments, so an add without a note or model sends what it did before. */
 const args = <T extends unknown[]>(...a: T): T => {
@@ -51,6 +79,41 @@ export function useComposer(brain: BrainView) {
   // Two clicks before a render must not send the same add twice.
   const busy = useRef(false);
   const [added, setAdded] = useState<ComposerAdded | null>(null);
+  // Mails being read now, so a render does not read one twice.
+  const peeking = useRef(new Set<string>());
+
+  const setMail = (path: string, mail: DraftMail) =>
+    update((d) => ({
+      ...d,
+      files: d.files.map((f) => (f.path === path ? { ...f, mail } : f)),
+    }));
+
+  // Every mail without its header is read: one just attached, or one in a draft kept before it was read.
+  useEffect(() => {
+    for (const f of draft.files) {
+      if (!isMailFile(f) || f.mail || peeking.current.has(f.path)) continue;
+      const path = f.path;
+      peeking.current.add(path);
+      void api()
+        .invoke('brain:mailPeek', path)
+        .then(
+          (r): DraftMail =>
+            r.ok
+              ? {
+                  from: r.from,
+                  sent: r.sent,
+                  subject: r.subject,
+                  attachments: r.attachments,
+                }
+              : { error: r.message || CANT_READ },
+          (): DraftMail => ({ error: CANT_READ }),
+        )
+        .then((mail) => {
+          peeking.current.delete(path);
+          setMail(path, mail);
+        });
+    }
+  });
 
   /** A Markdown or text file fills an empty editor (the first one only); every other file becomes a chip. */
   const addFiles = async (files: File[]) => {
@@ -105,6 +168,24 @@ export function useComposer(brain: BrainView) {
       ...d,
       files: d.files.map((f) => (f.path === path ? { ...f, ...patch } : f)),
     }));
+  /** Ticks or unticks one attachment of a mail that was read. */
+  const tickAttachment = (path: string, name: string, ticked: boolean) =>
+    update((d) => ({
+      ...d,
+      files: d.files.map((f) =>
+        f.path === path && f.mail && !('error' in f.mail)
+          ? {
+              ...f,
+              mail: {
+                ...f.mail,
+                attachments: f.mail.attachments.map((a) =>
+                  a.name === name ? { ...a, ticked } : a,
+                ),
+              },
+            }
+          : f,
+      ),
+    }));
   const removeFile = (path: string) =>
     update((d) => ({ ...d, files: d.files.filter((f) => f.path !== path) }));
 
@@ -112,26 +193,67 @@ export function useComposer(brain: BrainView) {
   const add = async (): Promise<boolean> => {
     const d = draft;
     const text = d.text.trim() ? d.text : null;
-    if ((!text && d.files.length === 0) || busy.current) return false;
+    // A mail that could not be read stays in the composer with its problem.
+    const going = d.files.filter((f) => !mailFailed(f));
+    if ((!text && going.length === 0) || busy.current) return false;
     busy.current = true;
     const note = d.note.trim() || undefined;
     const model = d.model ?? undefined;
     trackBrainAdd({
       text: !!text,
-      files: d.files.length,
+      files: going.length,
       note: !!note,
-      ownNotes: d.files.filter((f) => f.ownNote !== null && f.ownNote.trim())
+      ownNotes: going.filter((f) => f.ownNote !== null && f.ownNote.trim())
         .length,
       model: modelKind(brain, d.model),
       overridden: d.model !== null,
     });
     const title = text ? titleFor(d.title, text) : '';
-    const rows = d.files.map((f) => {
+    const rowOf = (f: DraftFile): FileRow => {
       const n = (f.ownNote ?? d.note).trim();
-      return n
-        ? { path: f.path, type: f.type, note: n }
-        : { path: f.path, type: f.type };
-    });
+      // A mail file goes in as a mail, whatever type a draft kept for it.
+      const type = isMailFile(f) ? 'mail' : f.type;
+      const row: FileRow = n
+        ? { path: f.path, type, note: n }
+        : { path: f.path, type };
+      // A mail still being read goes with the ticks Shellie offers (no `attachments`).
+      if (f.mail && !('error' in f.mail))
+        row.attachments = tickedAttachments(f);
+      return row;
+    };
+    // Main answers a mail with its own result and then one per attachment, so each mail goes in a call of its own:
+    // the other files first, together, then the mails one by one.
+    const plain = going.filter((f) => !isMailFile(f));
+    const batches = [
+      ...(plain.length ? [plain] : []),
+      ...going.filter(isMailFile).map((f) => [f]),
+    ];
+    const sendFiles = async () => {
+      const out: {
+        file: DraftFile;
+        result: AddSourceResult | undefined;
+        attachments: AddSourceResult[];
+      }[] = [];
+      for (const batch of batches) {
+        const rows = batch.map(rowOf);
+        const results = await tryInvoke(
+          () => api().invoke('brain:addFiles', ...args(brainId, rows, model)),
+          notify,
+        );
+        if (!results) continue;
+        if (isMailFile(batch[0]) && batch.length === 1)
+          out.push({
+            file: batch[0],
+            result: results[0],
+            attachments: results.slice(1),
+          });
+        else
+          batch.forEach((file, i) =>
+            out.push({ file, result: results[i], attachments: [] }),
+          );
+      }
+      return out;
+    };
     setAdding(true);
     const [textResult, fileResults] = await Promise.all([
       text
@@ -144,40 +266,57 @@ export function useComposer(brain: BrainView) {
             notify,
           )
         : Promise.resolve(null),
-      rows.length
-        ? tryInvoke(
-            () => api().invoke('brain:addFiles', ...args(brainId, rows, model)),
-            notify,
-          )
-        : Promise.resolve([] as AddSourceResult[]),
+      sendFiles(),
     ]);
     setAdding(false);
     busy.current = false;
     const textIn = textResult?.ok === true;
     const textStays = !!text && !textIn;
     const sent = new Set<string>();
-    (fileResults ?? []).forEach((r, i) => {
-      if (r.ok) sent.add(rows[i].path);
-    });
+    let files = 0;
+    let mails = 0;
+    let attachments = 0;
+    for (const { file, result, attachments: more } of fileResults) {
+      if (!result?.ok) continue;
+      sent.add(file.path);
+      if (isMailFile(file)) mails++;
+      else files++;
+      attachments += more.filter((r) => r.ok).length;
+    }
     const filesStay = d.files.some((f) => !sent.has(f.path));
     const failed: string[] = [];
+    const info: string[] = [];
     if (textResult && !textResult.ok) failed.push(textResult.message);
-    // A refusal names its file, so it is clear which chip stayed and why.
-    (fileResults ?? []).forEach((r, i) => {
-      if (r.ok) return;
-      const name = d.files[i]?.name;
-      failed.push(
-        name && !r.message.includes(name) ? `${name}: ${r.message}` : r.message,
-      );
-    });
+    // A refusal names its file, so it is clear which chip stayed and why (an attachment's names its mail already).
+    for (const { file, result, attachments: more } of fileResults) {
+      if (result && !result.ok)
+        failed.push(
+          result.message.includes(file.name)
+            ? result.message
+            : `${file.name}: ${result.message}`,
+        );
+      // An attachment already in the brain is in it: the mail names that source.
+      for (const r of more)
+        if (!r.ok) (r.reason === 'duplicate' ? info : failed).push(r.message);
+    }
     setProblems(failed);
     const sources = addedOf([
       ...(textResult ? [textResult] : []),
-      ...(fileResults ?? []),
+      ...fileResults.flatMap((r) => [
+        ...(r.result ? [r.result] : []),
+        ...r.attachments,
+      ]),
     ]);
     setAdded(
       textIn || sent.size
-        ? { title: textIn ? title : null, files: sent.size, sources }
+        ? {
+            title: textIn ? title : null,
+            files,
+            mails,
+            attachments,
+            sources,
+            info,
+          }
         : null,
     );
     // Only what this add sent leaves the draft: text typed or files attached while it ran stay.
@@ -223,6 +362,7 @@ export function useComposer(brain: BrainView) {
     dismissAdded: () => setAdded(null),
     addFiles,
     setFile,
+    tickAttachment,
     removeFile,
     setText,
     setTitle,

@@ -68,4 +68,13 @@ describe('describeContents', () => {
     expect(line.length).toBeLessThanOrEqual(180);
     expect(line).toContain('…');
   });
+
+  it("counts a mail's earlier messages under its thread heading only", () => {
+    const md =
+      'Hi,\n\n### Our plan\n\nGo live.\n\n## Earlier in this thread\n\n### From: A · Sent: x\n\nOne.\n\n### From: B · Sent: y\n\nTwo.';
+    expect(describeContents(md, 0, 'eml')).toMatch(/· 2 earlier messages$/);
+    expect(describeContents('Hi\n\n### Our plan\n\nGo.', 0, 'msg')).not.toMatch(
+      /earlier/,
+    );
+  });
 });

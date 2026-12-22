@@ -35,6 +35,23 @@ describe('scrubBrain', () => {
   const subjects = async (n: number) =>
     (await git.run(dir, ['log', `--format=%s`, `-${n}`])).trim().split('\n');
 
+  it("reads a mail's .eml original and Shellie's mail decisions record", async () => {
+    const address = 'jan.maes@customer.example';
+    await write(
+      'sources/2026-12-14-go-live.eml',
+      `From: Jan Maes <${address}>\r\nSubject: Go-live\r\n\r\nRegards, ${address}\r\n`,
+    );
+    await write(
+      'brain/mail-decisions.json',
+      `${JSON.stringify({ version: 1, decisions: [{ page: 'wiki/decision-x.md', by: address, source: 'sources/2026-12-14-go-live.md', at: '2026-12-14T10:00:00Z' }] })}\n`,
+    );
+    await commit('Brain: add source go-live.eml');
+    const r = await scrubBrain(git, dir, [address]);
+    expect(r.files).toBe(2);
+    expect(await read('sources/2026-12-14-go-live.eml')).not.toContain(address);
+    expect(await read('brain/mail-decisions.json')).not.toContain(address);
+  });
+
   it('redacts the value and its encoded forms in text files and commits only those', async () => {
     const secret = 'Sup3r/Secret+Value';
     await write('sources/2026-11-04-notes.md', `Use ${secret} here.\n`);

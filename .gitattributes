@@ -3,3 +3,6 @@
 *.png binary
 *.jpg binary
 *.ico binary
+# Mails are kept byte for byte: an .eml has CRLF line ends by its standard, an .msg is a binary file.
+*.eml -text
+*.msg binary

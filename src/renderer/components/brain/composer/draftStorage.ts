@@ -2,13 +2,35 @@ import { z } from 'zod';
 import { SourceTypeSchema, type SourceType } from '../../../../shared/brain';
 import { local } from '../../../localStorage';
 
-/** A file in the composer: `ownNote` null takes the shared note; a string (even empty) is its Own note field. */
+/** An attachment a mail offers: `reason` greys it out (it cannot go in); `ticked` goes in with the mail. */
+export type DraftMailAttachment = {
+  name: string;
+  bytes: number;
+  ticked: boolean;
+  reason?: string;
+};
+
+/** What a mail's peek found: its header and attachments, or why it cannot be read (Add leaves it out). */
+export type DraftMail =
+  | {
+      from: string | null;
+      sent: string | null;
+      subject: string;
+      attachments: DraftMailAttachment[];
+    }
+  | { error: string };
+
+/**
+ * A file in the composer: `ownNote` null takes the shared note; a string (even empty) is its Own note field. A mail
+ * (.eml, .msg) has `mail` once it was read; none while it is being read (or in a draft kept before mails).
+ */
 export type DraftFile = {
   name: string;
   path: string;
   bytes: number;
   type: SourceType;
   ownNote: string | null;
+  mail?: DraftMail;
 };
 
 /** What the Add view's composer holds for one brain until Add or Discard; `model` null is the brain's model. */
@@ -44,6 +66,24 @@ const Stored = z.object({
       bytes: z.number(),
       type: SourceTypeSchema,
       ownNote: z.string().nullable(),
+      mail: z
+        .union([
+          z.object({
+            from: z.string().nullable(),
+            sent: z.string().nullable(),
+            subject: z.string(),
+            attachments: z.array(
+              z.object({
+                name: z.string(),
+                bytes: z.number(),
+                ticked: z.boolean(),
+                reason: z.string().optional(),
+              }),
+            ),
+          }),
+          z.object({ error: z.string() }),
+        ])
+        .optional(),
     }),
   ),
 });

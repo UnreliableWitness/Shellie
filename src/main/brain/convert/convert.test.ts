@@ -1018,7 +1018,7 @@ describe('convertFile', () => {
       );
       const r = await convertFile(vtt);
       expect(r).not.toBe('unsupported');
-      if (r !== 'unsupported') expect(r.markdown).toContain('Hi there');
+      if (typeof r !== 'string') expect(r.markdown).toContain('Hi there');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

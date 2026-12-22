@@ -71,6 +71,32 @@ beforeEach(() => useStore.setState({ notices: [], askProgress: {} }));
 afterEach(cleanup);
 
 describe('Activity', () => {
+  it('names a mail by its sender address and subject, and an attachment by its mail', () => {
+    installFakeApi({});
+    const mail: BrainSourceRow = {
+      ...source('sources/2026-12-01-q3-numbers.md'),
+      type: 'mail',
+      from: 'Ann Example <ann@customer.example>',
+      subject: 'Q3 numbers',
+    };
+    const att: BrainSourceRow = {
+      ...source('sources/2026-12-01-q3.md'),
+      attachedTo: mail.path,
+    };
+    show(brainView(), { sources: [mail, att] });
+    const rows = within(
+      screen.getByRole('list', { name: 'Needs you' }),
+    ).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent(
+      'Mail from ann@customer.example · Q3 numbers',
+    );
+    expect(rows[0]).not.toHaveTextContent('Ann Example');
+    expect(rows[0]).not.toHaveTextContent('· mail');
+    expect(rows[1]).toHaveTextContent('· doc');
+    expect(rows[1]).toHaveTextContent('2026-12-01-q3.md');
+    expect(rows[1]).toHaveTextContent('Attachment of Q3 numbers');
+  });
+
   it('lists finished jobs newest first with Retry and Continue in terminal', async () => {
     const a = installFakeApi({
       'brain:run': () => brainJob({ id: 'j3', status: 'queued' }),

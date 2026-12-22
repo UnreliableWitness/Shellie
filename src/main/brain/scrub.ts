@@ -28,6 +28,8 @@ const TEXT = new Set([
   '.html',
   '.yml',
   '.yaml',
+  // A mail's original: its headers and words are text (a .msg is binary, the scrub cannot change it).
+  '.eml',
 ]);
 /** git pathspecs that take in every file whose text a scrub reads. */
 export const TEXT_SPECS = [...TEXT].map((ext) => `:(icase)*${ext}`);
@@ -41,6 +43,7 @@ const OWN_FILES = [
   'brain/book.json',
   'brain/conflicts.json',
   'brain/reads.json',
+  'brain/mail-decisions.json',
 ];
 
 /** Whether a scrub renames the file at `rel` (repo-relative) when a name in it holds the value. */

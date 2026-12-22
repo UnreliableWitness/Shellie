@@ -23,7 +23,7 @@ import {
 import { loadMonaco } from '../../../review/loadMonaco';
 import { MarkdownView } from '../../docs/MarkdownView';
 import { trackBrain } from '../brainActions';
-import { htmlToMarkdown, isRichHtml } from './htmlToMarkdown';
+import { htmlToMarkdown, isRichHtml } from '../../../../shared/htmlToMarkdown';
 import { applyFormat, type Format } from './text';
 
 export type EditorView = 'write' | 'split' | 'preview';

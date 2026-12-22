@@ -173,6 +173,7 @@ const defaults: FakeHandlers = {
   'brain:wikis': () => [],
   'brain:wikiPages': () => [],
   'brain:addFiles': () => [],
+  'brain:mailPeek': () => ({ ok: false, message: '' }),
   'brain:sources': () => [],
   'brain:counts': () => ({ pages: 0, sources: 0 }),
   'brain:files': () => [],
@@ -571,6 +572,8 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
       tracked.push(message);
     },
     titleBar: 'native',
+    dropLog: false,
+    logDrop: () => {},
   };
   window.shellie = fake;
   const emit = <K extends keyof Events>(event: K, payload: Events[K]) =>

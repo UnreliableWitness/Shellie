@@ -6,9 +6,15 @@ import { trackBrain } from './brainActions';
 
 /** The same rule as main's `guessSourceType`: by extension, not by content. */
 export const guessType = (name: string): SourceType =>
-  /\.vtt$/i.test(name) ? 'transcript' : /\.pptx$/i.test(name) ? 'deck' : 'doc';
+  /\.vtt$/i.test(name)
+    ? 'transcript'
+    : /\.pptx$/i.test(name)
+      ? 'deck'
+      : /\.(eml|msg)$/i.test(name)
+        ? 'mail'
+        : 'doc';
 
-/** The types a person can give a dropped file or pasted text. */
+/** The types a person can give a dropped file or pasted text. A mail is no choice: a mail file always goes in as one. */
 export const SOURCE_TYPES: SourceType[] = [
   'doc',
   'note',

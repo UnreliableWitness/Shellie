@@ -13,6 +13,7 @@ import type { AddSourceResult, BrainView } from '../../../../shared/brain';
 import { useStore } from '../../../store';
 import { brainView } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { dateTime } from '../../../format';
 import { Composer } from './Composer';
 import { useComposer } from './useComposer';
 
@@ -313,6 +314,309 @@ describe('Composer', () => {
       screen.getByRole('button', { name: 'Discard draft' }),
     );
     expect(text()).toHaveValue('');
+  });
+
+  describe('a mail', () => {
+    const SENT = '2026-12-01T09:30:00.000Z';
+    const peeked = {
+      ok: true as const,
+      from: 'Ann Example <ann@customer.example>',
+      to: ['team@example.com'],
+      cc: [],
+      sent: SENT,
+      subject: 'Q3 numbers for the steering committee',
+      attachments: [
+        { name: 'q3.pdf', bytes: 2048, ticked: true },
+        { name: 'plan.xlsx', bytes: 4096, ticked: true },
+        {
+          name: 'photo.png',
+          bytes: 90000,
+          ticked: false,
+          reason: "Pictures can't go in on their own yet",
+        },
+      ],
+    };
+    const mailOk = (path: string, n: number) => [
+      ok(path),
+      ...Array.from({ length: n }, (_, i) => ok(`sources/att-${i}.md`)),
+    ];
+
+    it('shows its subject, sender, date and attachments, and adds the ticked ones', async () => {
+      const a = installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': () => mailOk('sources/q3.md', 2),
+      });
+      render(<Host />);
+      attach(file('q3.eml', 'x', 900));
+      const card = await screen.findByRole('group', { name: 'q3.eml' });
+      expect(
+        await within(card).findByText('Q3 numbers for the steering committee'),
+      ).toBeInTheDocument();
+      // As dates read everywhere in the app (Health's Last check): "1 Dec 2026, 10:30" in local time.
+      const when = dateTime(SENT);
+      expect(when).toMatch(/^\d{1,2} Dec 2026, \d{2}:\d{2}$/);
+      const from = within(card).getByText('From Ann Example');
+      expect(from).toHaveAttribute(
+        'title',
+        'Ann Example <ann@customer.example>',
+      );
+      expect(from.parentElement).toHaveTextContent(
+        `From Ann Example · ${when} · 900 B · Own note`,
+      );
+      expect(
+        within(card).getByText('Attachments · 2 of 3 go in'),
+      ).toBeInTheDocument();
+      expect(
+        within(card).getByRole('checkbox', { name: 'q3.pdf' }),
+      ).toBeChecked();
+      expect(
+        within(card).getByRole('checkbox', { name: 'plan.xlsx' }),
+      ).toBeChecked();
+      const photo = within(card).getByRole('checkbox', { name: 'photo.png' });
+      expect(photo).toBeDisabled();
+      expect(photo).not.toBeChecked();
+      // The reason is on the screen, not only in a tooltip.
+      expect(
+        within(card).getByText("Pictures can't go in on their own yet"),
+      ).toBeVisible();
+      expect(photo).toHaveAccessibleDescription(
+        "Pictures can't go in on their own yet",
+      );
+      // A mail has no type to pick: it goes in as a mail.
+      expect(within(card).queryByRole('combobox')).toBeNull();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add 1 mail and 2 attachments' }),
+      );
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')).toEqual([
+          [
+            'b1',
+            [
+              {
+                path: '/dl/q3.eml',
+                type: 'mail',
+                attachments: ['q3.pdf', 'plan.xlsx'],
+              },
+            ],
+          ],
+        ]),
+      );
+      expect(
+        await screen.findByText(
+          /^Added 1 mail and 2 attachments\. Capturing now/,
+        ),
+      ).toBeInTheDocument();
+      expect(useStore.getState().brainDrafts.b1.files).toEqual([]);
+    });
+
+    it('unticking an attachment changes the label and what is sent', async () => {
+      const a = installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': (_id, rows) =>
+          rows[0]?.path.endsWith('.eml')
+            ? mailOk('sources/q3.md', 1)
+            : rows.map((r) => ok(`sources/${r.path.slice(4)}`)),
+        'brain:addText': () => ok('sources/t.md'),
+      });
+      render(<Host />);
+      attach(file('q3.eml'), file('a.pdf'));
+      const plan = await screen.findByRole('checkbox', { name: 'plan.xlsx' });
+      await userEvent.click(plan);
+      expect(plan).not.toBeChecked();
+      expect(
+        screen.getByText('Attachments · 1 of 3 go in'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Add 1 mail and 2 files' }),
+      ).toBeInTheDocument();
+      fireEvent.change(text(), { target: { value: 'notes' } });
+      fireEvent.change(screen.getByLabelText('Note for the agent'), {
+        target: { value: 'Context' },
+      });
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add text, 1 mail and 2 files' }),
+      );
+      // The other files go together, each mail in a call of its own (its attachments' results follow it).
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')).toEqual([
+          ['b1', [{ path: '/dl/a.pdf', type: 'doc', note: 'Context' }]],
+          [
+            'b1',
+            [
+              {
+                path: '/dl/q3.eml',
+                type: 'mail',
+                note: 'Context',
+                attachments: ['q3.pdf'],
+              },
+            ],
+          ],
+        ]),
+      );
+      expect(
+        await screen.findByText(/^Added notes, 1 mail and 2 files\./),
+      ).toBeInTheDocument();
+    });
+
+    it('an attachment already in the brain is told as information beside what was added', async () => {
+      installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': () => [
+          ok('sources/q3.md'),
+          {
+            ok: false,
+            reason: 'duplicate',
+            message:
+              'q3.pdf (in q3.eml): Already in the brain as sources/q3-pdf.md',
+            existing: 'sources/q3-pdf.md',
+          },
+          {
+            ok: false,
+            reason: 'secret',
+            message: 'plan.xlsx (in q3.eml): looks like it holds a password',
+          },
+        ],
+      });
+      render(<Host />);
+      attach(file('q3.eml'));
+      await userEvent.click(
+        await screen.findByRole('button', {
+          name: 'Add 1 mail and 2 attachments',
+        }),
+      );
+      const status = await screen.findByRole('status');
+      expect(status).toHaveTextContent(
+        'q3.pdf (in q3.eml): Already in the brain as sources/q3-pdf.md',
+      );
+      expect(status).not.toHaveTextContent('plan.xlsx');
+    });
+
+    it('a mail that cannot be read shows why, and Add leaves it', async () => {
+      const a = installFakeApi({
+        'brain:mailPeek': () => ({
+          ok: false,
+          message: 'This file is not a mail Shellie can read.',
+        }),
+        'brain:addFiles': () => [ok('sources/a.pdf')],
+      });
+      render(<Host />);
+      attach(file('broken.msg'));
+      const card = await screen.findByRole('group', { name: 'broken.msg' });
+      expect(
+        await within(card).findByText(
+          'This file is not a mail Shellie can read.',
+        ),
+      ).toBeInTheDocument();
+      expect(card).toHaveAccessibleDescription(
+        'This file is not a mail Shellie can read.',
+      );
+      expect(
+        within(card).getByRole('button', { name: 'Remove broken.msg' }),
+      ).toHaveAccessibleDescription(
+        'This file is not a mail Shellie can read.',
+      );
+      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+      attach(file('a.pdf'));
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Add 1 file' }),
+      );
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')).toEqual([
+          ['b1', [{ path: '/dl/a.pdf', type: 'doc' }]],
+        ]),
+      );
+      expect(
+        screen.getByRole('group', { name: 'broken.msg' }),
+      ).toBeInTheDocument();
+    });
+
+    it('a mail still being read says so and goes with the ticks Shellie offers', async () => {
+      const a = installFakeApi({
+        'brain:mailPeek': () => new Promise<never>(() => undefined),
+        'brain:addFiles': () => [ok('sources/q3.md')],
+      });
+      render(<Host />);
+      attach(file('q3.eml'));
+      const card = await screen.findByRole('group', { name: 'q3.eml' });
+      expect(within(card).getByText('Reading the mail…')).toBeInTheDocument();
+      expect(within(card).getByText('q3.eml')).toBeInTheDocument();
+      // Its attachments are not counted yet: the label does not say there are none.
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add 1 mail…' }),
+      );
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')).toEqual([
+          ['b1', [{ path: '/dl/q3.eml', type: 'mail' }]],
+        ]),
+      );
+    });
+
+    it('a mail kept in a draft with another type goes in as a mail', async () => {
+      localStorage.setItem(
+        'shellie.brain.draft.b1',
+        JSON.stringify({
+          title: '',
+          text: '',
+          textType: 'note',
+          note: '',
+          files: [
+            {
+              name: 'q3.eml',
+              path: '/dl/q3.eml',
+              bytes: 10,
+              type: 'doc',
+              ownNote: null,
+            },
+          ],
+        }),
+      );
+      const a = installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': () => mailOk('sources/q3.md', 2),
+      });
+      render(<Host />);
+      await userEvent.click(
+        await screen.findByRole('button', {
+          name: 'Add 1 mail and 2 attachments',
+        }),
+      );
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')[0]?.[1]).toEqual([
+          {
+            path: '/dl/q3.eml',
+            type: 'mail',
+            attachments: ['q3.pdf', 'plan.xlsx'],
+          },
+        ]),
+      );
+    });
+
+    it('a mail in a draft kept before mails is read again', async () => {
+      localStorage.setItem(
+        'shellie.brain.draft.b1',
+        JSON.stringify({
+          title: '',
+          text: '',
+          textType: 'note',
+          note: '',
+          files: [
+            {
+              name: 'q3.eml',
+              path: '/dl/q3.eml',
+              bytes: 10,
+              type: 'mail',
+              ownNote: null,
+            },
+          ],
+        }),
+      );
+      const a = installFakeApi({ 'brain:mailPeek': () => peeked });
+      render(<Host />);
+      expect(
+        await screen.findByText('Q3 numbers for the steering committee'),
+      ).toBeInTheDocument();
+      expect(calls(a, 'brain:mailPeek')).toEqual([['/dl/q3.eml']]);
+    });
   });
 
   it('names no agent outside the model choice', () => {

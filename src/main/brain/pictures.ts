@@ -371,7 +371,7 @@ export async function rebuildDrops(
     try {
       const c = await convertFile(absPath(brainDir, s.original), opts);
       found[s.path] =
-        c === 'unsupported'
+        typeof c === 'string'
           ? { dropped: [], tiny: 0 }
           : {
               dropped: c.dropped.map((d) => ({ ...d, accepted: null })),

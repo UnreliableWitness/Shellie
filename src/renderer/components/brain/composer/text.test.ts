@@ -85,6 +85,8 @@ describe('files', () => {
     expect(fileKind('a.xlsx')).toBe('sheet');
     expect(fileKind('a.drawio')).toBe('drawio');
     expect(fileKind('a.vtt')).toBe('transcript');
+    expect(fileKind('a.eml')).toBe('mail');
+    expect(fileKind('A.MSG')).toBe('mail');
     expect(fileKind('a.md')).toBe('text');
     expect(fileKind('a.png')).toBe('picture');
     expect(fileKind('a.zip')).toBe('other');

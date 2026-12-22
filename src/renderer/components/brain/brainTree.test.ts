@@ -102,6 +102,7 @@ describe('sourceGroup', () => {
     ]);
     expect(sourceTypeLabel('dream')).toBe('Dream note');
     expect(sourceTypeLabel('sow')).toBe('sow');
+    expect(sourceTypeLabel('mail')).toBe('Mail');
   });
 
   it('has no DevOps wiki subgroup without wiki sources', () => {

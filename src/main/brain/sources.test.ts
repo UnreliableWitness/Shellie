@@ -5,7 +5,13 @@ import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import { scaffoldBrain } from './scaffold';
-import { addSource, listSources, removeSource } from './sources';
+import {
+  EMPTY_MAIL_MESSAGE,
+  addSource,
+  listSources,
+  normalMessageId,
+  removeSource,
+} from './sources';
 import { readState, writeState } from './state';
 
 const VTT = `WEBVTT
@@ -124,6 +130,123 @@ describe('brain sources', () => {
     ]);
   });
 
+  it('compares Message-IDs without blanks, angle brackets or case', () => {
+    expect(normalMessageId(' <A@Example.com> ')).toBe('a@example.com');
+    expect(normalMessageId('a@example.com')).toBe('a@example.com');
+    expect(normalMessageId('  ')).toBeNull();
+    expect(normalMessageId(null)).toBeNull();
+  });
+
+  it('says in plain words that an empty mail has no text', async () => {
+    const f = path.join(root, 'empty.eml');
+    await fs.writeFile(
+      f,
+      [
+        'From: Anna Example <anna@customer.example>',
+        'Subject: Nothing',
+        'Message-ID: <empty-1@customer.example>',
+        'Content-Type: text/plain',
+        '',
+        '',
+      ].join('\r\n'),
+    );
+    expect(await addSource(git, dir, { file: f }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'needs-ocr',
+      message: EMPTY_MAIL_MESSAGE,
+    });
+    expect(EMPTY_MAIL_MESSAGE).toBe('This mail has no text.');
+  });
+
+  it('adds a mail with its fields, keeps the original and refuses the same mail again', async () => {
+    const fixtures = path.join(__dirname, 'convert', '__fixtures__', 'mail');
+    const f = path.join(root, 'quote.eml');
+    await fs.copyFile(path.join(fixtures, 'reply-en.eml'), f);
+    const r = await addSource(git, dir, { file: f }, 'mail', now);
+    if (!r.ok) throw new Error(r.message);
+    const text = await fs.readFile(path.join(dir, r.path), 'utf8');
+    expect(text).toMatch(/^content_type: mail$/m);
+    expect(text).toMatch(/^from: Bob Example <bob@example.com>$/m);
+    expect(text).toMatch(/^subject: "?RE: Quote for the new portal"?$/m);
+    expect(text).toMatch(/^message_id: "?<reply-en-2@example.com>"?$/m);
+    expect(text).toMatch(/^in_reply_to: "?<reply-en-1@customer.example>"?$/m);
+    expect(text).not.toMatch(/^attachments:/m);
+    expect(text).toContain('## Earlier in this thread');
+    expect(r.contents).toMatch(/2 earlier messages/);
+    await fs.access(path.join(dir, r.path.replace(/\.md$/, '.eml')));
+    expect(await clean()).toBe('');
+
+    // The same mail saved again under another name has another hash but the same id.
+    const again = path.join(root, 'copy.eml');
+    await fs.writeFile(
+      again,
+      (await fs.readFile(f, 'utf8')).replace('Wed, 23 Dec', 'Wed,  23 Dec'),
+    );
+    expect(await addSource(git, dir, { file: again }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${r.path}`,
+      existing: r.path,
+    });
+    // The id is compared without blanks, angle brackets or case.
+    const shouted = path.join(root, 'shouted.eml');
+    await fs.writeFile(
+      shouted,
+      (await fs.readFile(f, 'utf8'))
+        .replace('<reply-en-2@example.com>', '  REPLY-EN-2@Example.com ')
+        .replace('Wed, 23 Dec', 'Wed,   23 Dec'),
+    );
+    expect(await addSource(git, dir, { file: shouted }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${r.path}`,
+      existing: r.path,
+    });
+    expect((await listSources(dir, null)).map((s) => s.type)).toEqual(['mail']);
+
+    // Activity names a mail by its sender and subject, and an attachment by its mail.
+    const att = path.join(root, 'kickoff.vtt');
+    await fs.writeFile(att, VTT);
+    const a = await addSource(
+      git,
+      dir,
+      { file: att, attachedTo: r.path },
+      'transcript',
+      now,
+    );
+    if (!a.ok) throw new Error(a.message);
+    const rows = await listSources(dir, null);
+    expect(rows.find((s) => s.path === r.path)).toMatchObject({
+      from: 'Bob Example <bob@example.com>',
+      subject: 'RE: Quote for the new portal',
+    });
+    const attRow = rows.find((s) => s.path === a.path);
+    expect(attRow?.attachedTo).toBe(r.path);
+    expect(attRow).not.toHaveProperty('from');
+  });
+
+  it("refuses Outlook's page with the plain words and writes nothing", async () => {
+    const f = path.join(root, 'page.eml');
+    await fs.copyFile(
+      path.join(
+        __dirname,
+        'convert',
+        '__fixtures__',
+        'mail',
+        'outlook-page.eml',
+      ),
+      f,
+    );
+    expect(await addSource(git, dir, { file: f }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'unsupported',
+      message:
+        "This file is Outlook's page, not the mail. In Outlook choose Save as, then drop the file.",
+    });
+    expect(await clean()).toBe('');
+    expect(await listSources(dir, null)).toEqual([]);
+  });
+
   it('copies the original beside a converted file', async () => {
     const f = path.join(root, 'Kickoff.vtt');
     await fs.writeFile(f, VTT);
@@ -233,6 +356,7 @@ describe('brain sources', () => {
       ok: false,
       reason: 'duplicate',
       message: 'Already in the brain as sources/2026-11-03-note.md',
+      existing: 'sources/2026-11-03-note.md',
     });
     expect(await clean()).toBe('');
   });

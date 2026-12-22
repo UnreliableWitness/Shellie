@@ -158,6 +158,7 @@ import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
 import type { RendererTelemetry } from './telemetry';
 import type { TitleBarKind } from './titleBar';
+import type { DropLogRecord } from './dropLog';
 import type { LocalItemTime, TaskTime, WeekTime } from './time';
 import type { AttentionSnapshot, AttentionView } from './attention';
 import type { Vendor } from './budget';
@@ -1121,11 +1122,37 @@ export type Channels = {
   'brain:addFiles': {
     args: [
       brainId: string,
-      files: { path: string; type: SourceType; note?: string }[],
+      files: {
+        path: string;
+        type: SourceType;
+        note?: string;
+        /** A mail only: the names of the attachments to add with it; absent means the ticks Shellie offered. */
+        attachments?: string[];
+      }[],
       /** Capture with: the model for these captures only; none is the brain's. */
       model?: string,
     ];
     result: AddSourceResult[];
+  };
+  /** A mail file's header and the attachments worth offering (signature pictures left out); nothing is added. */
+  'brain:mailPeek': {
+    args: [path: string];
+    result:
+      | {
+          ok: true;
+          from: string | null;
+          to: string[];
+          cc: string[];
+          sent: string | null;
+          subject: string;
+          attachments: {
+            name: string;
+            bytes: number;
+            ticked: boolean;
+            reason?: string;
+          }[];
+        }
+      | { ok: false; message: string };
   };
   'brain:addText': {
     args: [
@@ -2166,6 +2193,10 @@ export type ShellieApi = {
   track(message: RendererTelemetry): void;
   /** How the window draws its title bar, so the header keeps room for the window controls (#49). */
   titleBar: TitleBarKind;
+  /** True when the app was started with SHELLIE_DROP_LOG=1: drops on Brain › Add are then logged (a debug aid). */
+  dropLog: boolean;
+  /** One drop for the drop log; main ignores it unless started with SHELLIE_DROP_LOG=1. */
+  logDrop(record: DropLogRecord): void;
 };
 
 export const EVENT_PREFIX = 'shellie-event:';

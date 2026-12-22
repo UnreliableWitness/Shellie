@@ -500,6 +500,7 @@
   color: var(--warn);
 }
 .brain-chip-kind.is-transcript,
+.brain-chip-kind.is-mail,
 .brain-chip-kind.is-picture {
   background: var(--green-bg);
   color: var(--green);
@@ -518,6 +519,90 @@
 .brain-chip-note .field {
   width: 100%;
   box-sizing: border-box;
+}
+/* A mail: a file chip on a row of its own, with who sent it and when, and its attachments to tick. */
+.brain-chip.brain-mail {
+  flex-basis: 100%;
+  width: auto;
+}
+.brain-mail-meta {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.brain-mail-meta-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brain-mail-meta-fixed {
+  flex: none;
+}
+.brain-mail-problem {
+  margin: 0;
+  color: var(--red);
+}
+.brain-mail-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain-mail-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brain-mail-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  font-size: 12px;
+  line-height: 20px;
+}
+.brain-mail-file:not(.is-off):hover {
+  border-color: var(--line-strong);
+}
+.brain-mail-file:has(input:focus-visible) {
+  border-color: var(--accent);
+}
+.brain-mail-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.brain-mail-file-row:has(input:disabled) {
+  cursor: default;
+}
+.brain-mail-file-row input {
+  flex: none;
+  margin: 0;
+}
+.brain-mail-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-mail-file.is-off .brain-mail-file-name {
+  color: var(--disabled);
+}
+.brain-mail-file-size {
+  flex: none;
+  color: var(--muted);
+}
+/* Under the name: the checkbox (13 px) and the gap. */
+.brain-mail-file-reason {
+  padding-left: 21px;
+  color: var(--muted);
 }
 .field.brain-pill {
   height: 28px;
@@ -1245,16 +1330,17 @@
   margin: 0;
   color: var(--muted);
 }
-.brain-chips {
+/* A page head's rows of tags (Sources, Linked from, Original); the Add composer's `.brain-chips` is its own. The font
+   comes from the global button rule and `.tag`. */
+.brain-page-head .brain-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
-.brain-chip {
+.brain-page-head .brain-chip {
   border: 0;
   cursor: pointer;
-  font: inherit;
 }
 .brain-page-body .doc-md {
   margin: 0;
@@ -2027,6 +2113,9 @@ button.brain-front-chapter:hover {
 .brain-added .grow {
   flex: 1;
   min-width: 0;
+}
+.brain-added-info {
+  display: block;
 }
 
 /* Settling conflicts (spec 2026-11-10-brain-settle-conflicts). */

@@ -18,6 +18,26 @@ export type Converted = {
   tiny: number;
   /** No text and no images: nothing Claude can read. */
   empty: boolean;
+  /** Mail only: the header fields and the attachments (without their bytes). */
+  mail?: ConvertedMail;
+};
+
+export type ConvertedMail = {
+  from: string | null;
+  to: string[];
+  cc: string[];
+  /** ISO time. */
+  sent: string | null;
+  subject: string;
+  messageId: string | null;
+  inReplyTo: string | null;
+  attachments: {
+    name: string;
+    contentType: string;
+    inline: boolean;
+    contentId: string | null;
+    size: number;
+  }[];
 };
 
 /** Where image references point before the source has a name. */

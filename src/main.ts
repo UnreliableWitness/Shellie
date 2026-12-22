@@ -86,6 +86,7 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
+import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
@@ -310,6 +311,8 @@ import { phoneFiles, type PhoneFiles } from './main/reader/build';
 import { ReaderStore } from './main/reader/ReaderStore';
 import { ReaderSync } from './main/reader/ReaderSync';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
+import { DROP_LOG_ARG, DROP_LOG_CHANNEL } from './shared/dropLog';
+import { appendDropLog, dropLogEnabled } from './main/dropLog';
 import {
   type AutoUpdate,
   fetchFeedState,
@@ -701,6 +704,7 @@ function createWindow(): BrowserWindow {
     ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: dropLogEnabled(process.env) ? [DROP_LOG_ARG] : [],
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -896,6 +900,11 @@ async function boot(): Promise<void> {
       console.error('[telemetry] disabled:', e);
     }
   }
+  // Debug aid: one line per drop on Brain › Add, only when started with SHELLIE_DROP_LOG=1.
+  ipcMain.on(DROP_LOG_CHANNEL, (e, payload: unknown) => {
+    if (trustedSender(e, isMainPage))
+      appendDropLog(userData, process.env, payload);
+  });
   ipcMain.on(TELEMETRY_CHANNEL, (e, payload: unknown) => {
     if (trustedSender(e, isMainPage))
       forwardRendererTelemetry(payload, telemetry);
@@ -1540,6 +1549,12 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
+    const mailDecisionsHooks = createMailDecisionsHooks({
+      git,
+      brainDir: (id) => brains.get(id)?.path ?? null,
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     const ontologyPass = createOntologyPass({
       brains,
       runner: () => brainRunner,
@@ -1647,6 +1662,8 @@ async function boot(): Promise<void> {
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
+        // A mail capture's decisions line is Shellie's, never shown: out of the result before it is first sent.
+        mailDecisionsHooks.take(job);
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'relate') return relateHooks.commit(job, message);
         if (job.kind === 'link') return linkHooks.commit(job, message);
@@ -1703,6 +1720,7 @@ async function boot(): Promise<void> {
         void tidyHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
+        void mailDecisionsHooks.afterJob(j);
         ontologyHooks.afterJob(j);
         const relateEvent = relateHooks.afterJob(j);
         if (relateEvent) telemetry.event('brain.project', relateEvent);

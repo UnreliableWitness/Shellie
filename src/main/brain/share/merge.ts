@@ -47,6 +47,7 @@ import {
   PROJECT_MODULE_PATH,
 } from '../templates';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
+import { MAIL_DECISIONS_FILE, mailDecisionsOf } from '../mailDecisions';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED, redactValues } from '../scrub';
@@ -59,6 +60,7 @@ import {
   mergePageLinks,
   mergeKeyedMap,
   mergeLog,
+  mergeMailDecisions,
   mergeMembers,
   mergeShared,
   mergeState,
@@ -237,6 +239,9 @@ const JSON_RULES: Record<string, JsonRule> = {
       base === null ? null : file(base),
     );
   },
+  // Who decided, from a mail: written after a capture on whichever machine ran it.
+  [MAIL_DECISIONS_FILE]: ({ ours, theirs }) =>
+    mergeMailDecisions(mailDecisionsOf(ours), mailDecisionsOf(theirs)),
   'brain/pictures-skipped.json': keyedMapRule,
   'brain/pictures-dropped.json': keyedMapRule,
   'brain/book.json': ({ ours, theirs }) => {

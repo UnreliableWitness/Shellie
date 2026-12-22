@@ -5,6 +5,7 @@ import {
   type ShellieApi,
 } from './shared/ipc';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
+import { DROP_LOG_ARG, DROP_LOG_CHANNEL } from './shared/dropLog';
 import { titleBarKind } from './shared/titleBar';
 import { errorMessage, plainRemoteMessage } from './shared/errors';
 
@@ -32,6 +33,8 @@ const api: ShellieApi = {
   pathForFile: (file) => webUtils.getPathForFile(file),
   track: (message) => ipcRenderer.send(TELEMETRY_CHANNEL, message),
   titleBar: titleBarKind(process.platform),
+  dropLog: process.argv.includes(DROP_LOG_ARG),
+  logDrop: (record) => ipcRenderer.send(DROP_LOG_CHANNEL, record),
 };
 
 contextBridge.exposeInMainWorld('shellie', api);
