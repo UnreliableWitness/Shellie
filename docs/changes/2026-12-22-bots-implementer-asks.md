@@ -74,6 +74,7 @@ An instruction to add a link, hidden in both items, did not reach a comment.
 - A GitHub issue with several assignees counts as the first one's.
 - Two repositories whose names differ only in case are not told apart well.
 - When a try of a picked item comes to clear, the item keeps its earlier tag until the try is posted, and a clear one has nothing to post. This matters once release 2 builds.
+- The same holds for an item whose questions were posted from a practice run and whose check then failed twice after the reply: Try again starts a try and leaves the failed tag. Taking the tag off by hand gives the item back to a live bot.
 - When Shellie closes between a comment and its tags, the item of a practice run or a picked item without Triage's tags comes back only when the person presses Post again, on both trackers half an hour later at the earliest: until then the claim that was left counts as another computer's.
 - Try again on an item the bot practised on is forgotten when Shellie restarts.
 - `bot.implement` sends nothing for a check cut off by a quit.
