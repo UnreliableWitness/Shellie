@@ -17,6 +17,7 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
+import { partOf } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 
 const API_ADDRESS = 'https://dev.azure.com/acme/Shop/_git/api';
@@ -108,8 +109,7 @@ function setup(
   );
   return fake;
 }
-const card = (name: string) =>
-  screen.findByRole('region', { name: `Repository ${name}` });
+const card = (name: string) => partOf(name);
 const calls = (fake: ReturnType<typeof installFakeApi>, channel: string) =>
   fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
 

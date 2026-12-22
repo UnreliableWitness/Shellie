@@ -3125,6 +3125,295 @@ button.brain-reads-row:hover {
   align-items: baseline;
   gap: 4px 10px;
 }
+/* The Project screen: the map of its parts beside the chosen part, two columns down to 680 px of its own width. */
+.brain-project {
+  container-type: inline-size;
+}
+.brain-project-head-words {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+.brain-project-head-words p {
+  margin: 2px 0 0;
+}
+.brain-project-split {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+@container (min-width: 680px) {
+  .brain-project-split {
+    display: grid;
+    /* On a wide window the room goes to the chosen part. */
+    grid-template-columns: minmax(0, 760px) minmax(300px, 1fr);
+    align-items: start;
+  }
+}
+.brain-project-map,
+.part-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 20px;
+  background: var(--bg-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-1);
+}
+.part-detail[hidden] {
+  display: none;
+}
+.brain-project-chosen {
+  min-width: 0;
+}
+/* Today's form, in the place of the part's detail: no card in a card. */
+.part-detail .brain-project-card {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.part-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.part-map-field {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  column-gap: 44px;
+  align-items: start;
+}
+/* More than twelve parts: the columns scroll as one. */
+.part-map.is-many .part-map-field {
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  padding-right: 8px;
+}
+.part-map-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.part-map-line {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+.part-map-line.is-looks {
+  stroke-dasharray: 6 5;
+}
+.part-map-line.is-on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.part-map-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+.part-map-arrow path {
+  fill: var(--line-strong);
+}
+.part-map-arrow.is-on path {
+  fill: var(--accent);
+}
+.part-map-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.part-map-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.part-map-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.part-map-card:hover {
+  background: var(--bg-hover);
+}
+.part-map-card[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-bg);
+}
+.part-map-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+/* A long name is cut in the middle: its head shortens, its end stays readable. */
+.part-map-title {
+  display: flex;
+  max-width: 100%;
+  font-weight: 600;
+  white-space: pre;
+}
+.part-map-title > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.part-map-title > :not(:first-child) {
+  flex: none;
+}
+.part-map-line-words,
+.part-map-flag {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.part-map-line-words {
+  color: var(--muted);
+}
+.part-map-flag,
+.part-detail-flag {
+  color: var(--warn);
+}
+.part-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+.part-map-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.part-map-swatch {
+  width: 22px;
+  border-top: 2px solid var(--muted);
+}
+.part-map-swatch.is-looks {
+  border-top-style: dashed;
+}
+.part-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.part-detail-words {
+  flex: 1;
+  min-width: 0;
+}
+.part-detail-words h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.part-detail-words p,
+.part-detail-flag {
+  margin: 2px 0 0;
+}
+.part-detail-facts {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.part-detail-facts dt {
+  color: var(--muted);
+}
+.part-detail-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.part-detail-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.part-detail-block h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.part-detail-block p {
+  margin: 0;
+}
+.part-detail-pages,
+.part-detail-fits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.part-detail-block > [id]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+}
+/* Under the map: what the project page says around the parts. */
+.project-good {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.project-good-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.project-good-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 28px;
+}
+.project-good-items h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.project-good p {
+  margin: 0;
+}
+.project-good-state {
+  color: var(--warn);
+}
+.project-good-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.project-good p.project-good-wait {
+  margin-top: 4px;
+}
 /* The Project view's This computer: the setup check's list look, each repository with its needs under it. */
 .project-computer-lines {
   display: flex;

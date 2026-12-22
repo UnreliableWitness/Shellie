@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectFacts } from '../../../../shared/projectPages';
@@ -8,6 +8,7 @@ import {
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
 import { projectView } from '../../../test-helpers/projectViewFixture';
+import { projectForm } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 
 const BOTS = [
@@ -55,8 +56,7 @@ const saves = (fake: ReturnType<typeof installFakeApi>) =>
   fake.calls
     .filter((c) => c.channel === 'brain:project:save')
     .map((c) => (c.args as [string, ProjectSave])[1]);
-const projectCard = async () =>
-  within(await screen.findByRole('region', { name: 'Project' }));
+const projectCard = async () => within(await projectForm());
 
 describe('the project card: sign-ins and bots', () => {
   it('ticks bots by their names from the brain’s bots, and saves through the same three-way save', async () => {

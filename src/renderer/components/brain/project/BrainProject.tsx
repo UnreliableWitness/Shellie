@@ -3,7 +3,10 @@ import {
   projectReady,
   type BrainAgent,
   type BrainJob,
+  type BrainPageRow,
 } from '../../../../shared/brain';
+import { isUnderWay } from '../../../../shared/projectFetch';
+import type { RepositorySuggestion } from '../../../../shared/projectRelations';
 import type {
   ProjectView,
   ProjectViewRepository,
@@ -17,7 +20,15 @@ import { RepositoryFetch } from './RepositoryFetch';
 import { RepositorySettingsSection } from './RepositorySettingsSection';
 import { KeptLocalFiles } from './KeptLocalFiles';
 import { UseAnotherFolder } from './UseAnotherFolder';
-import { ProjectComputer } from './ProjectComputer';
+import { ComputerTodos } from './ComputerTodos';
+import { firstChoice, keptChoice } from './partChoice';
+import { PartDetail, pagesAbout } from './PartDetail';
+import { flagOf, flagWords } from './partFlag';
+import { linksOf, type Link } from './partLinks';
+import { mapOrder, PartMap, type MapPart } from './PartMap';
+import { ROLE_PHRASE } from './partWords';
+import { botsWaiting, ProjectGoodToKnow } from './ProjectGoodToKnow';
+import { useProjectReport } from './useProjectReport';
 import { fetchingCount } from './useProjectFetches';
 import { useStore } from '../../../store';
 import { isLeftOut } from './leftOut';
@@ -25,12 +36,22 @@ import { repositoryNames } from './repositoryNames';
 import { RelatePass, RepositorySuggestions } from './ProjectSuggestions';
 import { PROJECT, targetsOf, useProjectEditor } from './useProjectEditor';
 
+/** How many questions a part's suggestions ask: one per thing they suggest. */
+const questionCount = (s: RepositorySuggestion | null): number =>
+  s
+    ? (s.role !== null ? 1 : 0) +
+      (s.summary !== null ? 1 : 0) +
+      s.needs.length +
+      s.relations.length
+    : 0;
+
 /**
- * The brain's Project view: its project page and one card per repository page, each either in the brain, proposed by
- * Shellie from this computer ("Not in the brain yet", added with Add to the brain) or broken (its problems and Open the
- * page). A person chooses a repository's role, what it is for, its needs and its relations to the repositories in the
- * brain; Shellie's own code writes the pages. A repository's settings are moved and edited on its card; the commands
- * they hold run on a computer only once a person accepted them there.
+ * The brain's Project screen. On top, what is left to set up on this computer (`ComputerTodos`). Then the map of the
+ * project's parts in three columns (`PartMap`), each part a repository page: in the brain, found on this computer
+ * ("Found on this computer", added with Add to the brain) or one whose page does not fit its form. Beside the map the
+ * chosen part (`PartDetail`): read first, Change opens its form in the same place, and an unsaved form is kept when
+ * another part is chosen. Under the map, "Good to know": work items, accounts and bots, whose form opens beside it.
+ * Shellie's own code writes the pages; a part's commands run on a computer only once a person accepted them there.
  */
 export function BrainProject({
   brainId,
@@ -43,6 +64,8 @@ export function BrainProject({
   agent = 'claude',
   hidden = false,
   showRepoId,
+  part,
+  pageRows,
 }: {
   brainId: string;
   /** The agent the brain's jobs run on: the line before the pass says when it cannot run here. */
@@ -61,8 +84,12 @@ export function BrainProject({
    * shows again, and the cards keep what they showed; the view itself is still read, for the header's offer.
    */
   hidden?: boolean;
-  /** The repository whose card is brought into view once, when the view opens. */
+  /** The repository (Settings › Repository) chosen and brought into view once, when the view opens. */
   showRepoId?: string;
+  /** The part (its page path) chosen when it is there: Home's "See how it fits in". */
+  part?: string;
+  /** The brain's pages, when the screen has them: the chosen part lists the pages about it. */
+  pageRows?: BrainPageRow[];
 }) {
   const ready = projectReady({ templatesVersion });
   const editor = useProjectEditor({
@@ -93,8 +120,83 @@ export function BrainProject({
   const [showLeftOut, setShowLeftOut] = useState(false);
   const repos = useStore((s) => s.repos);
   const tasks = useStore((s) => s.tasks);
+  const go = useStore((s) => s.go);
+  const { report } = useProjectReport(shownOnce ? connectionId : null, brainId);
+  // The part chosen (its page path); null until the map has parts. What shows beside the map: that part, or the
+  // project's form (Change these).
+  const [chosen, setChosen] = useState<string | null>(part ?? null);
+  const [pane, setPane] = useState<'part' | 'project'>('part');
+  // The parts chosen once: their detail stays mounted, hidden, so what it holds is kept.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
+  // The parts whose form was opened with Change.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const order = useRef<string[]>([]);
+  useEffect(() => {
+    if (part) {
+      setChosen(part);
+      setPane('part');
+    }
+  }, [part]);
 
-  // Opened for one repository (Settings › Repository): its card, once.
+  const names = view ? repositoryNames(view.repositories) : new Map();
+  const repositories = (view?.repositories ?? []).map((r) => ({
+    ...r,
+    name: names.get(r.path) ?? r.name,
+  }));
+  const original = new Map(view?.repositories.map((r) => [r.path, r]) ?? []);
+  // Proposed repositories left out fold away; a page in the brain left out here stays, with Download after all.
+  const onMap = repositories.filter(
+    (r) => !(r.state === 'proposed' && isLeftOut(r, leftOut) && !showLeftOut),
+  );
+  const flagOfPart = (r: ProjectViewRepository) => {
+    const questions = questionCount(relate.suggestionOf(r));
+    const fetch = r.identity ? fetches[r.identity] : undefined;
+    const flag = flagOf({
+      broken: r.state === 'broken' || r.problems.length > 0,
+      unsaved: !!edits[r.path],
+      downloading: !!fetch && isUnderWay(fetch),
+      // Left out here is the person's choice, not something missing.
+      missing:
+        r.state === 'there' && r.here === 'not-here' && !isLeftOut(r, leftOut),
+      questions: questions > 0,
+      leftOut: isLeftOut(r, leftOut),
+      found: r.state === 'proposed',
+    });
+    return flag && flagWords(flag, questions);
+  };
+  const mapParts: MapPart[] = onMap.map((r) => ({
+    path: r.path,
+    name: r.name,
+    line:
+      r.summary.trim() ||
+      (r.facts?.role ? ROLE_PHRASE[r.facts.role].we : '') ||
+      'Nothing written down yet.',
+    role: r.facts?.role ?? null,
+    flag: flagOfPart(r),
+  }));
+  const shownRaw = onMap.map((r) => original.get(r.path)!);
+  const links: Link[] = onMap.flatMap((r) => linksOf(shownRaw, r.path).outs);
+  const now = mapOrder(mapParts, links);
+  const asked =
+    part ??
+    (showRepoId
+      ? repositories.find((r) => r.repoId === showRepoId)?.path
+      : undefined);
+  const flagged = new Set(mapParts.filter((p) => p.flag).map((p) => p.path));
+  const choice = !view
+    ? chosen
+    : chosen && now.includes(chosen)
+      ? chosen
+      : chosen && order.current.includes(chosen)
+        ? keptChoice(chosen, order.current, now)
+        : firstChoice(now, flagged, chosen ?? asked);
+  if (view && choice !== chosen) setChosen(choice);
+  if (choice && !visited.has(choice)) setVisited((v) => new Set(v).add(choice));
+  useEffect(() => {
+    if (view) order.current = now;
+  });
+
+  // Opened for one repository (Settings › Repository): its part, once.
   const root = useRef<HTMLDivElement>(null);
   const cardShown = useRef(false);
   useEffect(() => {
@@ -133,10 +235,22 @@ export function BrainProject({
   };
   const targets = targetsOf(view);
   const failure = relate.failure;
+  const project = view.project;
+  // A relation can name only a repository whose page Shellie reads.
+  const inBrain = repositories.filter((r) => r.state === 'there');
+  const outHere = repositories.filter(
+    (r) => r.state === 'proposed' && isLeftOut(r, leftOut),
+  );
+  const nameOf = (path: string) =>
+    repositories.find((r) => r.path === path)?.name ?? path;
+  const pick = (path: string) => {
+    setChosen(path);
+    setPane('part');
+  };
 
   /**
-   * A card's fetch, for a page that fits its form: Fetch when it is not here; "Let Shellie keep it" for the person's
-   * own repository with no open task (main checks again, and refuses a folder that is Shellie's already).
+   * A part's download, for a page that fits its form: Download when it is not here; "Let Shellie keep it" for the
+   * person's own repository with no open task (main checks again, and refuses a folder that is Shellie's already).
    */
   const fetchFor = (
     r: ProjectViewRepository,
@@ -153,6 +267,7 @@ export function BrainProject({
     return (
       <RepositoryFetch
         name={name}
+        download
         identity={identity}
         connectionId={connectionId}
         state={fetches[identity]}
@@ -172,60 +287,197 @@ export function BrainProject({
     );
   };
 
-  const project = view.project;
-  const names = repositoryNames(view.repositories);
-  const repositories = view.repositories.map((r) => ({
-    ...r,
-    name: names.get(r.path) ?? r.name,
-  }));
-  // A relation can name only a repository whose page Shellie reads.
-  const inBrain = repositories.filter((r) => r.state === 'there');
-  // Proposed repositories left out fold away; a page in the brain left out here stays, with Fetch after all.
-  const outHere = repositories.filter(
-    (r) => r.state === 'proposed' && isLeftOut(r, leftOut),
-  );
-  const original = new Map(view.repositories.map((r) => [r.path, r]));
+  /** Today's form of a part, in the place of its detail while the person changes it. */
+  const formFor = (r: (typeof repositories)[number]) => {
+    const raw = original.get(r.path)!;
+    const edit = edits[r.path];
+    const draft = edit?.draft ?? draftOf(r);
+    const suggestion = relate.suggestionOf(raw);
+    const out = isLeftOut(r, leftOut);
+    return (
+      <>
+        <ProjectRepository
+          repo={r}
+          draft={draft}
+          edited={!!edit}
+          others={inBrain
+            .filter((o) => o.path !== r.path)
+            .map((o) => ({ name: o.name, path: o.path }))}
+          hiddenOthers={repositories.some(
+            (o) => o.path !== r.path && o.state === 'proposed',
+          )}
+          busy={busy !== null}
+          error={problems[r.path] ?? null}
+          note={notes[r.path] ?? null}
+          onEdit={(next) => editor.editPart(raw, next)}
+          onUndo={() => editor.undoPart(r.path)}
+          onSave={() => editor.savePart(raw, r.name)}
+          suggestions={
+            suggestion &&
+            draft && (
+              <RepositorySuggestions
+                suggestion={suggestion}
+                name={r.name}
+                nameOf={(id) => {
+                  const o = repositories.find((x) => x.identity === id);
+                  return o ? o.name : null;
+                }}
+                targets={targets}
+                summaryNow={draft.summary}
+                busy={busy !== null}
+                onUseSummary={(line) => editor.useSummary(raw, line)}
+                onDismiss={() => relate.dismiss([raw])}
+              />
+            )
+          }
+          leftOut={r.state === 'proposed' ? out : undefined}
+          onLeaveOut={(o) => leave(raw, o)}
+          onOpenPage={() => open(r.path)}
+          onLoadAgain={loadAgainFor(r.path)}
+        />
+        {!edit && r.state !== 'proposed' && (
+          <div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() =>
+                setOpened((o) => {
+                  const next = new Set(o);
+                  next.delete(r.path);
+                  return next;
+                })
+              }
+            >
+              Close
+            </button>
+          </div>
+        )}
+      </>
+    );
+  };
+
+  const detailFor = (r: (typeof repositories)[number]) => {
+    const raw = original.get(r.path)!;
+    const fits = r.state !== 'broken' && !!r.facts;
+    const editing =
+      fits && (opened.has(r.path) || !!edits[r.path] || r.state === 'proposed');
+    const here = !!r.repoId && r.here !== 'not-here';
+    const startable =
+      r.state === 'there' && r.facts?.role === 'work' && here && !!r.repoId;
+    return (
+      <PartDetail
+        key={r.path}
+        part={r}
+        chosen={pane === 'part' && r.path === choice}
+        flag={flagOfPart(raw)}
+        form={editing ? formFor(r) : null}
+        links={linksOf(shownRaw, r.path)}
+        nameOf={nameOf}
+        pages={pageRows && pagesAbout(pageRows, r.path)}
+        actions={
+          <>
+            {fetchFor(raw, r.name, isLeftOut(r, leftOut))}
+            {r.repoId && here && (
+              <>
+                <UseAnotherFolder repoId={r.repoId} name={r.name} />
+                <KeptLocalFiles
+                  repoId={r.repoId}
+                  name={r.name}
+                  hidden={hidden}
+                />
+              </>
+            )}
+            {!editing && r.state === 'proposed' && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => leave(raw, !isLeftOut(r, leftOut))}
+              >
+                {isLeftOut(r, leftOut) ? 'Propose again' : 'Leave out'}
+              </button>
+            )}
+          </>
+        }
+        settings={
+          connectionId && r.state === 'there' && r.repoId && here ? (
+            <RepositorySettingsSection
+              connectionId={connectionId}
+              brainId={brainId}
+              repoId={r.repoId}
+              name={r.name}
+              hidden={hidden}
+            />
+          ) : undefined
+        }
+        onChange={
+          fits ? () => setOpened((o) => new Set(o).add(r.path)) : undefined
+        }
+        onPick={pick}
+        onOpenPage={open}
+        onOpenOwnPage={() => open(r.path)}
+        onStartTask={
+          startable
+            ? () => {
+                trackBrain('project-start-task');
+                go({
+                  kind: 'new-task',
+                  repoId: r.repoId,
+                  ...(connectionId ? { connectionId } : {}),
+                });
+              }
+            : undefined
+        }
+      />
+    );
+  };
+
+  const count = mapParts.length;
+  const projectName = project.facts?.name ?? 'this project';
 
   return (
     <div className="brain-project" ref={root}>
-      <div className="brain-project-head">
-        <h2>Project</h2>
-        <span className="muted">
-          the project and its repositories, as pages in the brain
-        </span>
-      </div>
       {failed && <Stale what="the project" at={at} onRetry={reload} />}
-      <ProjectComputer
+      <ComputerTodos
         connectionId={shownOnce ? connectionId : null}
         brainId={brainId}
         fetches={fetches}
       />
-      <p className="brain-project-note muted small">
-        Shellie proposes what it finds on this computer; you choose what goes
-        into the brain. A repository&rsquo;s commands run on a computer only
-        after a person accepts them there.
-      </p>
 
-      <ProjectCard
-        project={project}
-        bots={view.bots}
-        draft={projectEdit?.draft ?? project.facts}
-        edited={!!projectEdit}
-        busy={busy !== null}
-        note={notes[PROJECT] ?? null}
-        error={problems[PROJECT] ?? null}
-        onEdit={(next) => editor.editProject(next)}
-        onUndo={editor.undoProject}
-        onSave={editor.saveProject}
-        onOpenPage={() => open(project.path)}
-        onLoadAgain={loadAgainFor(PROJECT)}
-      />
+      <div className="brain-project-head">
+        <div className="brain-project-head-words">
+          <h2>What {projectName} is made of</h2>
+          <p className="muted">
+            {count === 0
+              ? ''
+              : count === 1
+                ? '1 part. '
+                : `${count} parts that work together. `}
+            Each part is a repository: a folder of code with its own history.
+            Click one to see what it does.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            trackBrain('project-add-part');
+            go({
+              kind: 'add-repo',
+              from: 'settings',
+              ...(connectionId ? { connectionId } : {}),
+              returnTo: { kind: 'brain', brainId, focus: 'project' },
+            });
+          }}
+        >
+          Add a part
+        </button>
+      </div>
 
       {fetchingCount(fetches) > 0 && (
         <p className="brain-project-note muted small" role="status">
           {fetchingCount(fetches) === 1
-            ? 'Fetching 1 repository'
-            : `Fetching ${fetchingCount(fetches)} repositories`}
+            ? 'Downloading 1 part'
+            : `Downloading ${fetchingCount(fetches)} parts`}
         </p>
       )}
 
@@ -249,106 +501,84 @@ export function BrainProject({
         />
       )}
 
-      {repositories.length === 0 && view.notProposed.length === 0 && (
-        <p className="muted small">
-          No repositories yet. Add a repository of this project in Settings and
-          it is proposed here.
-        </p>
-      )}
-      {repositories.map((r) => {
-        const out = isLeftOut(r, leftOut);
-        if (out && r.state === 'proposed' && !showLeftOut) return null;
-        const edit = edits[r.path];
-        const draft = edit?.draft ?? draftOf(r);
-        const others = inBrain
-          .filter((o) => o.path !== r.path)
-          .map((o) => ({ name: o.name, path: o.path }));
-        const raw = original.get(r.path)!;
-        const suggestion = relate.suggestionOf(raw);
-        return (
-          <ProjectRepository
-            key={r.path}
-            repo={r}
-            draft={draft}
-            edited={!!edit}
-            others={others}
-            hiddenOthers={repositories.some(
-              (o) => o.path !== r.path && o.state === 'proposed',
-            )}
-            busy={busy !== null}
-            error={problems[r.path] ?? null}
-            note={notes[r.path] ?? null}
-            onEdit={(next) => editor.editPart(raw, next)}
-            onUndo={() => editor.undoPart(r.path)}
-            onSave={() => editor.savePart(raw, r.name)}
-            suggestions={
-              suggestion &&
-              draft && (
-                <RepositorySuggestions
-                  suggestion={suggestion}
-                  name={r.name}
-                  nameOf={(id) => {
-                    const o = repositories.find((x) => x.identity === id);
-                    return o ? o.name : null;
-                  }}
-                  targets={targets}
-                  summaryNow={draft.summary}
-                  busy={busy !== null}
-                  onUseSummary={(line) => editor.useSummary(raw, line)}
-                  onDismiss={() => relate.dismiss([raw])}
-                />
-              )
-            }
-            fetch={fetchFor(raw, r.name, out)}
-            folder={
-              r.repoId && r.here !== 'not-here' ? (
-                <>
-                  <UseAnotherFolder repoId={r.repoId} name={r.name} />
-                  <KeptLocalFiles
-                    repoId={r.repoId}
-                    name={r.name}
-                    hidden={hidden}
-                  />
-                </>
-              ) : undefined
-            }
-            settings={
-              connectionId &&
-              r.state === 'there' &&
-              r.repoId &&
-              r.here !== 'not-here' ? (
-                <RepositorySettingsSection
-                  connectionId={connectionId}
-                  brainId={brainId}
-                  repoId={r.repoId}
-                  name={r.name}
-                  hidden={hidden}
-                />
-              ) : undefined
-            }
-            leftOut={r.state === 'proposed' ? out : undefined}
-            onLeaveOut={(o) => leave(raw, o)}
-            onOpenPage={() => open(r.path)}
-            onLoadAgain={loadAgainFor(r.path)}
-          />
-        );
-      })}
+      <div className="brain-project-split">
+        <section
+          className="brain-project-map"
+          aria-label="How the parts fit together"
+        >
+          {count === 0 ? (
+            <p className="muted small">
+              No parts yet. Add a part and Shellie proposes it here.
+            </p>
+          ) : (
+            <PartMap
+              parts={mapParts}
+              links={links}
+              chosen={pane === 'part' ? choice : null}
+              onPick={pick}
+            />
+          )}
+          {outHere.length > 0 && (
+            <p className="brain-project-note muted small">
+              {outHere.length === 1
+                ? '1 part left out.'
+                : `${outHere.length} parts left out.`}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-expanded={showLeftOut}
+                onClick={() => setShowLeftOut((v) => !v)}
+              >
+                {showLeftOut ? 'Hide' : 'Show'}
+              </button>
+            </p>
+          )}
+        </section>
+        <div className="brain-project-chosen">
+          {repositories
+            .filter(
+              (r) =>
+                visited.has(r.path) && onMap.some((m) => m.path === r.path),
+            )
+            .map(detailFor)}
+          {pane === 'project' && (
+            <div className="part-detail">
+              <ProjectCard
+                project={project}
+                bots={view.bots}
+                draft={projectEdit?.draft ?? project.facts}
+                edited={!!projectEdit}
+                busy={busy !== null}
+                note={notes[PROJECT] ?? null}
+                error={problems[PROJECT] ?? null}
+                onEdit={editor.editProject}
+                onUndo={editor.undoProject}
+                onSave={editor.saveProject}
+                onOpenPage={() => open(project.path)}
+                onLoadAgain={loadAgainFor(PROJECT)}
+              />
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPane('part')}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
-      {outHere.length > 0 && (
-        <p className="brain-project-note muted small">
-          {outHere.length === 1
-            ? '1 repository left out.'
-            : `${outHere.length} repositories left out.`}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            aria-expanded={showLeftOut}
-            onClick={() => setShowLeftOut((v) => !v)}
-          >
-            {showLeftOut ? 'Hide' : 'Show'}
-          </button>
-        </p>
-      )}
+      <ProjectGoodToKnow
+        project={project}
+        bots={view.bots}
+        edited={!!projectEdit}
+        connectionId={connectionId}
+        botsWait={botsWaiting(report?.lines)}
+        onChange={() => setPane('project')}
+      />
 
       {view.notProposed.length > 0 && (
         <section className="brain-project-card" aria-label="Not proposed">

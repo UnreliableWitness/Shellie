@@ -13,6 +13,12 @@ import {
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
 import { useStore } from '../../../store';
+import {
+  partMap,
+  partOf,
+  projectForm,
+  runsIt,
+} from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 import { ProjectOfferChip, useProjectOffer } from './ProjectOffer';
 
@@ -42,8 +48,7 @@ const saves = (fake: ReturnType<typeof installFakeApi>) =>
   fake.calls
     .filter((c) => c.channel === 'brain:project:save')
     .map((c) => c.args as [string, ProjectSave]);
-const card = (name: string) =>
-  screen.findByRole('region', { name: `Repository ${name}` });
+const card = (name: string) => partOf(name);
 
 const web = viewRepo({
   name: 'web',
@@ -67,7 +72,7 @@ describe('BrainProject', () => {
         ],
       }),
     );
-    const project = await screen.findByRole('region', { name: 'Project' });
+    const project = await projectForm();
     expect(within(project).getByText('Shop')).toBeTruthy();
     expect(within(project).getByText('Azure DevOps: acme / Shop')).toBeTruthy();
     expect(within(project).getByText('Azure DevOps (acme)')).toBeTruthy();
@@ -111,12 +116,9 @@ describe('BrainProject', () => {
     expect(text).not.toMatch(/callsRepository|dependsOnRepository/);
   });
 
-  it('says what Needs means and that commands run only after a person accepts them', async () => {
+  it('says what Needs means', async () => {
     setup(projectView({ repositories: [viewRepo()] }));
     await card('api');
-    expect(
-      screen.getByText(/only after a person accepts them there/),
-    ).toBeTruthy();
     await userEvent.hover(
       screen.getByRole('button', { name: 'Help: what needs are' }),
     );
@@ -129,7 +131,7 @@ describe('BrainProject', () => {
     const view = projectView();
     view.project.state = 'proposed';
     const { fake } = setup(view);
-    const project = await screen.findByRole('region', { name: 'Project' });
+    const project = await projectForm();
     expect(within(project).getByText('Not in the brain yet')).toBeTruthy();
     await userEvent.click(
       within(project).getByRole('button', { name: 'Add to the brain' }),
@@ -155,7 +157,7 @@ describe('BrainProject', () => {
       ],
     };
     setup(view);
-    const project = await screen.findByRole('region', { name: 'Project' });
+    const project = await projectForm();
     expect(
       within(project).getByText(
         "The project's connection is not on this computer.",
@@ -527,10 +529,15 @@ describe('BrainProject', () => {
     const { fake } = setup(view);
     const c = within(await card('scratch'));
     await userEvent.click(c.getByRole('button', { name: 'Leave out' }));
+    // Folded away: off the map, and the choice moves on to the part left.
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Part scratch' })).toBeNull(),
+    );
     expect(
-      screen.queryByRole('region', { name: 'Repository scratch' }),
+      within(await partMap()).queryByRole('button', { name: 'scratch' }),
     ).toBeNull();
-    expect(screen.getByText('1 repository left out.')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Part api' })).toBeTruthy();
+    expect(screen.getByText('1 part left out.')).toBeTruthy();
     await waitFor(() =>
       expect(
         fake.calls
@@ -564,9 +571,10 @@ describe('BrainProject', () => {
       facts: repoFacts({ address: 'https://github.com/contoso/api.git' }),
     });
     const { fake } = setup(projectView({ repositories: [acme, contoso, web] }));
+    const map = within(await partMap());
+    expect(map.getByRole('button', { name: 'contoso/api' })).toBeTruthy();
+    expect(map.getByRole('button', { name: 'web' })).toBeTruthy();
     const a = within(await card('acme/api'));
-    expect(screen.getByRole('region', { name: 'Repository contoso/api' }));
-    expect(screen.getByRole('region', { name: 'Repository web' }));
     expect(a.getByRole('checkbox', { name: 'Calls contoso/api' })).toBeTruthy();
     // A new page's title is still the repository's own name.
     await userEvent.click(a.getByRole('radio', { name: /^Sample/ }));
@@ -601,7 +609,7 @@ describe('BrainProject', () => {
     await card('api');
     act(() => fake.emit('brain:changed', { brainId: 'b1' }));
     expect(await screen.findByText(/Showing the project as of/)).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Repository api' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Part api' })).toBeTruthy();
   });
 
   it('names a repository by its own name, from its address, and titles a new page with it', async () => {
@@ -632,13 +640,18 @@ describe('BrainProject', () => {
       ],
     });
     const { onOpenPage } = setup(projectView({ repositories: [broken] }));
+    expect(
+      within(await partMap()).getByRole('button', { name: 'api' }),
+    ).toHaveAccessibleDescription(expect.stringContaining('Needs fixing'));
     const api = within(await card('api'));
-    expect(api.getByText('Does not fit the form')).toBeTruthy();
+    expect(api.getByText('Needs fixing')).toBeTruthy();
     expect(
       api.getByText('role must be work, reference or sample.'),
     ).toBeTruthy();
+    // No form to open for a page that does not fit it.
+    expect(api.queryByRole('button', { name: 'Change' })).toBeNull();
     expect(api.queryByRole('radio')).toBeNull();
-    await userEvent.click(api.getByRole('button', { name: 'Open the page' }));
+    await userEvent.click(api.getByRole('button', { name: 'Open its page' }));
     expect(onOpenPage).toHaveBeenCalledWith('wiki/shellie-repo-api.md');
   });
 
@@ -886,19 +899,26 @@ describe('BrainProject after the app walk', () => {
         ],
       }),
     );
-    // Same repository twice: both named by its whole address.
-    const cards = await screen.findAllByRole('region', {
-      name: /^Repository .*api$/,
+    // Same repository twice: both named by its whole address, both flagged.
+    const cards = within(await partMap()).getAllByRole('button', {
+      name: 'dev.azure.com/acme/shop/api',
     });
     expect(cards).toHaveLength(2);
-    for (const c of cards) {
+    for (const card of cards) {
+      expect(card).toHaveAccessibleDescription(
+        expect.stringContaining('Needs fixing'),
+      );
+      await userEvent.click(card);
+      const c = screen.getByRole('region', {
+        name: 'Part dev.azure.com/acme/shop/api',
+      });
       expect(
         within(c).getByText(
           'Another page is for this repository. Keep one of them first.',
         ),
       ).toBeTruthy();
       expect(
-        within(c).getByRole('button', { name: 'Open the page' }),
+        within(c).getByRole('button', { name: 'Open its page' }),
       ).toBeTruthy();
     }
   });
@@ -940,7 +960,7 @@ describe('BrainProject after the app walk', () => {
         boardTitle: 'Shellie Test',
       },
     });
-    const project = await screen.findByRole('region', { name: 'Project' });
+    const project = await projectForm();
     expect(
       within(project).getByText(
         'GitHub: UnreliableWitness, board Shellie Test',
@@ -1106,10 +1126,17 @@ describe('a repository’s settings on its card', () => {
       viewRepo({ repoId: 'r1' }),
       { ...web, here: 'not-here' },
     ]);
+    const api = await partOf('api', { change: false });
+    // Folded under How Shellie runs it, with what a command needs to run.
     expect(
-      await within(await card('api')).findByRole('region', {
-        name: 'Settings of api',
-      }),
+      within(api).queryByRole('region', { name: 'Settings of api' }),
+    ).toBeNull();
+    await runsIt(api);
+    expect(
+      await within(api).findByRole('region', { name: 'Settings of api' }),
+    ).toBeTruthy();
+    expect(
+      within(api).getByText(/only after a person accepts them there/),
     ).toBeTruthy();
     expect(
       fake.calls

@@ -1,0 +1,376 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BrainPageRow } from '../../../../shared/brain';
+import type { ProjectView } from '../../../../shared/projectView';
+import { useStore } from '../../../store';
+import { installFakeApi } from '../../../test-helpers/fakeApi';
+import {
+  projectView,
+  repoFacts,
+  viewRepo,
+} from '../../../test-helpers/projectViewFixture';
+import {
+  partMap,
+  partOf,
+  projectForm,
+} from '../../../test-helpers/projectScreen';
+import { BrainProject } from './BrainProject';
+
+const API = 'wiki/shellie-repo-api.md';
+const WEB = 'wiki/shellie-repo-web.md';
+const KIT = 'wiki/shellie-repo-design-kit.md';
+
+const api = viewRepo({
+  repoId: 'r-api',
+  facts: repoFacts({ needs: [{ tool: 'node', range: '>= 22' }] }),
+});
+const web = viewRepo({
+  name: 'web',
+  path: WEB,
+  repoId: 'r-web',
+  summary: 'The shop front.',
+  facts: repoFacts({
+    address: 'https://dev.azure.com/acme/Shop/_git/web',
+    callsRepository: [API],
+    dependsOnRepository: [KIT],
+  }),
+});
+const kit = viewRepo({
+  name: 'design-kit',
+  path: KIT,
+  summary: 'Buttons and colours.',
+  facts: repoFacts({
+    address: 'https://dev.azure.com/acme/Shop/_git/design-kit',
+    role: 'reference',
+  }),
+});
+
+afterEach(() => useStore.setState({ repos: [], tasks: [] }));
+
+function setup(
+  first: ProjectView,
+  over: {
+    part?: string;
+    showRepoId?: string;
+    pageRows?: BrainPageRow[];
+    next?: () => ProjectView;
+  } = {},
+) {
+  let reads = 0;
+  const go = vi.fn();
+  useStore.setState({ go });
+  const fake = installFakeApi({
+    'brain:project:get': () => {
+      reads += 1;
+      return reads > 1 && over.next ? over.next() : first;
+    },
+  });
+  const props = {
+    brainId: 'b1',
+    connectionId: 'c1',
+    templatesVersion: 20,
+    onOpenPage: vi.fn(),
+    onUpdateSkills: vi.fn(),
+    part: over.part,
+    showRepoId: over.showRepoId,
+    pageRows: over.pageRows,
+  };
+  render(<BrainProject {...props} />);
+  /** The brain changed: the view is read again. */
+  const changed = async () => {
+    const before = reads;
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(reads).toBe(before + 1));
+  };
+  const chosen = async () =>
+    within(await partMap())
+      .getAllByRole('button')
+      .filter((b) => b.getAttribute('aria-pressed') === 'true')
+      .map((b) => b.getAttribute('aria-label'));
+  return { fake, go, props, changed, chosen };
+}
+
+const row = (path: string, title: string, about: string[]): BrainPageRow =>
+  ({
+    path,
+    title,
+    summary: '',
+    type: 'subject',
+    lastUpdated: null,
+    confidence: null,
+    verified: null,
+    changedSinceVerified: false,
+    sources: [],
+    linkedFrom: [],
+    pictures: [],
+    repositories: about,
+    repository: null,
+  }) as BrainPageRow;
+
+describe('the Project screen: the map and the chosen part', () => {
+  it('opens on the first part in the map, or on the first one with a flag', async () => {
+    const t = setup(projectView({ repositories: [kit, api, web] }));
+    // The map's order: web (people use it), api (the work behind it), design-kit (looked up in).
+    expect(await t.chosen()).toEqual(['web']);
+    document.body.innerHTML = '';
+    const t2 = setup(
+      projectView({
+        repositories: [kit, { ...api, here: 'not-here' }, web],
+      }),
+    );
+    expect(await t2.chosen()).toEqual(['api']);
+  });
+
+  it('opens on the part asked for from outside, by page or by repository', async () => {
+    const t = setup(projectView({ repositories: [kit, api, web] }), {
+      part: KIT,
+    });
+    expect(await t.chosen()).toEqual(['design-kit']);
+    document.body.innerHTML = '';
+    const t2 = setup(projectView({ repositories: [kit, api, web] }), {
+      showRepoId: 'r-api',
+    });
+    expect(await t2.chosen()).toEqual(['api']);
+  });
+
+  it('keeps the chosen part when the view is read again, and moves to the next when it goes', async () => {
+    let now = projectView({ repositories: [kit, api, web] });
+    const t = setup(now, { next: () => now });
+    await partOf('api', { change: false });
+    await t.changed();
+    expect(await t.chosen()).toEqual(['api']);
+    now = projectView({ repositories: [kit, web] });
+    await t.changed();
+    await waitFor(async () => expect(await t.chosen()).toEqual(['design-kit']));
+    expect(
+      screen.getByRole('region', { name: 'Part design-kit' }),
+    ).toBeTruthy();
+  });
+
+  it('flags each part in words: not downloaded, found here, left out here, not saved', async () => {
+    localStorage.clear();
+    const found = viewRepo({
+      name: 'mobile',
+      path: 'wiki/shellie-repo-mobile.md',
+      state: 'proposed',
+      here: 'discovered',
+      summary: '',
+      facts: repoFacts({
+        address: 'https://dev.azure.com/acme/Shop/_git/mobile',
+        role: null,
+      }),
+    });
+    const t = setup(
+      projectView({
+        repositories: [
+          api,
+          { ...web, here: 'not-here', repoId: undefined },
+          found,
+        ],
+      }),
+    );
+    const map = within(await partMap());
+    const said = (name: string) =>
+      map.getByRole('button', { name }).getAttribute('aria-describedby') &&
+      map.getByRole('button', { name });
+    expect(said('web')).toHaveAccessibleDescription(
+      'The shop front. Not downloaded',
+    );
+    expect(said('mobile')).toHaveAccessibleDescription(
+      'Nothing written down yet. Found on this computer',
+    );
+    expect(said('api')).toHaveAccessibleDescription('The shop backend.');
+
+    const form = within(await partOf('api'));
+    await userEvent.click(form.getByRole('radio', { name: /^Sample/ }));
+    expect(said('api')).toHaveAccessibleDescription(
+      'The shop backend. Not saved',
+    );
+
+    // A page in the brain left out here keeps its place, flagged.
+    const w = within(await partOf('web'));
+    await userEvent.click(
+      w.getByRole('button', { name: 'Leave web out on this computer' }),
+    );
+    await waitFor(() =>
+      expect(said('web')).toHaveAccessibleDescription(
+        'The shop front. Left out here',
+      ),
+    );
+    expect(
+      t.fake.calls.some((c) => c.channel === 'brain:project:setLeftOut'),
+    ).toBe(true);
+  });
+
+  it('reads a part in plain words, with how it fits as sentences whose parts choose them', async () => {
+    setup(projectView({ repositories: [kit, api, web] }));
+    const w = within(await partOf('web', { change: false }));
+    expect(w.getByRole('heading', { name: 'web' })).toBeTruthy();
+    expect(w.getByText('The shop front.')).toBeTruthy();
+    expect(w.getByText('We work on it.')).toBeTruthy();
+    expect(w.getByText('Tasks change this part.')).toBeTruthy();
+    expect(w.getByText('On this computer')).toBeTruthy();
+    expect(
+      w.getByText('https://dev.azure.com/acme/Shop/_git/web'),
+    ).toBeTruthy();
+    const fits = w.getAllByRole('listitem').map((l) => l.textContent);
+    expect(fits).toEqual([
+      'web gets its data from api',
+      'web cannot work without design-kit',
+    ]);
+    // No form until Change.
+    expect(w.queryByRole('radio')).toBeNull();
+
+    await userEvent.click(w.getByRole('button', { name: 'api' }));
+    const a = within(screen.getByRole('region', { name: 'Part api' }));
+    expect(a.getByText('Node 22 or newer')).toBeTruthy();
+    expect(a.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+      'web gets its data from api',
+    ]);
+    expect(screen.queryByRole('region', { name: 'Part web' })).toBeNull();
+  });
+
+  it('says so when nothing is written down about how a part fits', async () => {
+    setup(projectView({ repositories: [api] }));
+    const a = within(await partOf('api', { change: false }));
+    expect(a.getAllByText('Nothing written down yet.').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('keeps an unsaved form when another part is chosen and when the view is read again', async () => {
+    const t = setup(projectView({ repositories: [kit, api, web] }), {
+      next: () => projectView({ repositories: [kit, api, web] }),
+    });
+    const a = within(await partOf('api'));
+    await userEvent.click(a.getByRole('radio', { name: /^Sample/ }));
+    await partOf('web', { change: false });
+    await t.changed();
+    // Back on api: its form is still open, with the change.
+    const again = within(await partOf('api', { change: false }));
+    expect(
+      (again.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(again.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+    // No Close while it holds a change; Undo changes, then Close reads it again.
+    expect(again.queryByRole('button', { name: 'Close' })).toBeNull();
+    await userEvent.click(again.getByRole('button', { name: 'Undo changes' }));
+    await userEvent.click(again.getByRole('button', { name: 'Close' }));
+    expect(again.queryByRole('radio')).toBeNull();
+    expect(again.getByRole('button', { name: 'Change' })).toBeTruthy();
+  });
+
+  it('moves the focus into the form on Change, and back to Change on Close', async () => {
+    setup(projectView({ repositories: [api] }));
+    const a = await partOf('api', { change: false });
+    await userEvent.click(within(a).getByRole('button', { name: 'Change' }));
+    expect(a.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.tagName).toBe('INPUT');
+    await userEvent.click(within(a).getByRole('button', { name: 'Close' }));
+    expect(document.activeElement).toBe(
+      within(a).getByRole('button', { name: 'Change' }),
+    );
+  });
+
+  it('starts a task on a part we work on that is here, and only there', async () => {
+    const t = setup(
+      projectView({
+        repositories: [
+          kit,
+          api,
+          { ...web, here: 'not-here', repoId: undefined },
+        ],
+      }),
+    );
+    const a = within(await partOf('api', { change: false }));
+    await userEvent.click(
+      a.getByRole('button', { name: 'Start a task on api' }),
+    );
+    expect(t.go).toHaveBeenCalledWith({
+      kind: 'new-task',
+      repoId: 'r-api',
+      connectionId: 'c1',
+    });
+    expect(JSON.stringify(t.fake.tracked)).toContain('project-start-task');
+    expect(JSON.stringify(t.fake.tracked)).not.toMatch(/api|r-api/);
+    for (const name of ['web', 'design-kit'])
+      expect(
+        within(await partOf(name, { change: false })).queryByRole('button', {
+          name: /^Start a task/,
+        }),
+      ).toBeNull();
+  });
+
+  it('lists what the brain knows about the chosen part, and opens a page', async () => {
+    const rows = [
+      row('wiki/checkout.md', 'Checkout', [API]),
+      row('wiki/payments.md', 'Payments', [API, WEB]),
+      row('wiki/cart.md', 'Cart', [WEB]),
+      row('wiki/stock.md', 'Stock', [API]),
+      row('wiki/returns.md', 'Returns', [API]),
+      row('wiki/shipping.md', 'Shipping', [API]),
+    ];
+    const t = setup(projectView({ repositories: [api, web] }), {
+      pageRows: rows,
+    });
+    const a = within(await partOf('api', { change: false }));
+    const pages = () =>
+      a
+        .getAllByRole('button')
+        .map((b) => b.textContent)
+        .filter((x) =>
+          [
+            'Checkout',
+            'Payments',
+            'Cart',
+            'Stock',
+            'Returns',
+            'Shipping',
+          ].includes(x ?? ''),
+        );
+    expect(pages()).toEqual(['Checkout', 'Payments', 'Stock', 'Returns']);
+    await userEvent.click(a.getByRole('button', { name: 'Show all 5' }));
+    expect(pages()).toHaveLength(5);
+    await userEvent.click(a.getByRole('button', { name: 'Payments' }));
+    expect(t.props.onOpenPage).toHaveBeenCalledWith('wiki/payments.md');
+  });
+
+  it('says what is good to know, and Change these opens the project’s form beside the map', async () => {
+    setup(projectView({ repositories: [api] }));
+    const good = within(
+      await screen.findByRole('region', { name: 'Good to know' }),
+    );
+    expect(good.getByText('Azure DevOps: acme / Shop')).toBeTruthy();
+    expect(good.getByText('Azure DevOps (acme)')).toBeTruthy();
+    expect(good.getByText('Scope guard')).toBeTruthy();
+    const form = within(await projectForm());
+    expect(form.getByRole('checkbox', { name: 'Scope guard' })).toBeTruthy();
+    // The part steps aside while the project's form is open, and comes back with Close.
+    expect(screen.queryByRole('region', { name: 'Part api' })).toBeNull();
+    await userEvent.click(
+      within(
+        screen.getByRole('region', { name: 'Project' }).parentElement!,
+      ).getByRole('button', { name: 'Close' }),
+    );
+    expect(screen.queryByRole('region', { name: 'Project' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Part api' })).toBeTruthy();
+  });
+
+  it('heads the map with the project’s name, and Add a part opens the add screen and comes back', async () => {
+    const t = setup(projectView({ repositories: [kit, api, web] }));
+    expect(
+      await screen.findByRole('heading', { name: 'What Shop is made of' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/^3 parts that work together\./)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
+    expect(t.go).toHaveBeenCalledWith({
+      kind: 'add-repo',
+      from: 'settings',
+      connectionId: 'c1',
+      returnTo: { kind: 'brain', brainId: 'b1', focus: 'project' },
+    });
+    expect(JSON.stringify(t.fake.tracked)).toContain('project-add-part');
+  });
+});

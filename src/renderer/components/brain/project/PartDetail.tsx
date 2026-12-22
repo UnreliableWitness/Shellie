@@ -1,0 +1,293 @@
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { BrainPageRow } from '../../../../shared/brain';
+import { knownTool, rangeWords } from '../../../../shared/projectNeeds';
+import type { RepositoryFacts } from '../../../../shared/projectPages';
+import type {
+  ProjectViewRepository,
+  RepositoryHere,
+} from '../../../../shared/projectView';
+import type { Link } from './partLinks';
+import { RELATION_PHRASE, ROLE_PHRASE } from './partWords';
+
+const HERE_WORDS: Record<RepositoryHere, string> = {
+  added: 'On this computer',
+  discovered: 'On this computer, found by Shellie',
+  'not-here': 'Not on this computer',
+};
+
+/** How many of the pages about a part show before "Show all N". */
+const FIRST_PAGES = 4;
+
+/** What must be installed to run a part, in words: "Node 22 or newer, .NET 9". */
+export const needsWords = (needs: RepositoryFacts['needs']): string =>
+  needs.length
+    ? needs
+        .map((n) => {
+          const tool = knownTool(n.tool)?.name ?? n.tool.trim();
+          const range = n.range.trim();
+          return range ? `${tool} ${rangeWords(range)}` : tool;
+        })
+        .join(', ')
+    : 'Nothing written down';
+
+/** The pages that say they are about a part (`repositories` of the brain's page rows), its own page left out. */
+export const pagesAbout = (
+  rows: readonly BrainPageRow[],
+  path: string,
+): BrainPageRow[] =>
+  rows.filter((r) => r.path !== path && r.repositories.includes(path));
+
+/**
+ * The chosen part, read: its name and what it does, Change, Start a task on it, the pages about it, what we do with
+ * it, what must be installed, whether it is here and its address; then how it fits with the other parts in sentences,
+ * each other part a button that chooses it. A page that does not fit its form says what is wrong and opens the page.
+ * `form` takes this place while the person changes it; `actions` (download, folder) and `settings` stay under it.
+ */
+export function PartDetail({
+  part,
+  chosen,
+  flag,
+  form,
+  links,
+  nameOf,
+  pages,
+  actions,
+  settings,
+  onChange,
+  onPick,
+  onOpenPage,
+  onOpenOwnPage,
+  onStartTask,
+}: {
+  /** The part, with the name it is shown by. */
+  part: ProjectViewRepository;
+  /** Shown; the others stay mounted and hidden, so what they hold is kept. */
+  chosen: boolean;
+  /** Its flag in words, or null. */
+  flag: string | null;
+  /** Today's form while the person changes the part; null while it is read. */
+  form: ReactNode;
+  links: { ins: Link[]; outs: Link[] };
+  nameOf: (path: string) => string;
+  /** The pages about it; undefined when the screen has none to give. */
+  pages?: BrainPageRow[];
+  actions?: ReactNode;
+  settings?: ReactNode;
+  /** Opens the form; absent when there is none (a page that does not fit it). */
+  onChange?: () => void;
+  onPick: (path: string) => void;
+  onOpenPage: (path: string) => void;
+  onOpenOwnPage: () => void;
+  /** Absent when no task can start on it here. */
+  onStartTask?: () => void;
+}) {
+  const id = useId();
+  const [allPages, setAllPages] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // The form opened or closed and took the focus with it: it goes to the form's first field, or back to Change.
+  const section = useRef<HTMLElement>(null);
+  const formShown = !!form;
+  const wasShown = useRef(formShown);
+  useLayoutEffect(() => {
+    if (wasShown.current === formShown) return;
+    wasShown.current = formShown;
+    const at = document.activeElement;
+    const el = section.current;
+    if (!el || !chosen || (at && at !== document.body && el.contains(at)))
+      return;
+    const to = formShown
+      ? (el.querySelector<HTMLElement>('input, select, textarea') ??
+        el.querySelector<HTMLElement>('button'))
+      : el.querySelector<HTMLElement>('button[data-change]');
+    to?.focus();
+  }, [formShown, chosen]);
+  const facts = part.facts;
+  const broken = part.state === 'broken' || !facts;
+  const shownPages = pages
+    ? allPages
+      ? pages
+      : pages.slice(0, FIRST_PAGES)
+    : [];
+  const other = (path: string) => (
+    <button type="button" className="link" onClick={() => onPick(path)}>
+      {nameOf(path)}
+    </button>
+  );
+
+  return (
+    <section
+      ref={section}
+      className="part-detail"
+      aria-label={`Part ${part.name}`}
+      data-repo-id={part.repoId}
+      hidden={!chosen}
+    >
+      {form ?? (
+        <>
+          <div className="part-detail-head">
+            <div className="part-detail-words">
+              <h2>{part.name}</h2>
+              <p>
+                {part.summary.trim() || (
+                  <span className="muted">
+                    Nothing written down yet about what it does.
+                  </span>
+                )}
+              </p>
+            </div>
+            {onChange && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                data-change
+                onClick={onChange}
+              >
+                Change
+              </button>
+            )}
+          </div>
+          {flag && <p className="part-detail-flag small">{flag}</p>}
+          {onStartTask && (
+            <div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onStartTask}
+              >
+                Start a task on {part.name}
+              </button>
+            </div>
+          )}
+
+          {part.problems.length > 0 && (
+            <div className="part-detail-block">
+              <h3>What is wrong with its page</h3>
+              <ul className="brain-problems small">
+                {part.problems.map((p, i) => (
+                  <li key={i}>{p.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {pages && pages.length > 0 && (
+            <div className="part-detail-block">
+              <h3>What the brain knows about it</h3>
+              <ul className="part-detail-pages">
+                {shownPages.map((p) => (
+                  <li key={p.path}>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => onOpenPage(p.path)}
+                    >
+                      {p.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {pages.length > FIRST_PAGES && !allPages && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => setAllPages(true)}
+                >
+                  Show all {pages.length}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!broken && (
+            <dl className="part-detail-facts">
+              <dt>What we do</dt>
+              <dd>
+                {facts.role ? (
+                  <>
+                    {ROLE_PHRASE[facts.role].we}.{' '}
+                    <span className="muted">
+                      {ROLE_PHRASE[facts.role].meaning}
+                    </span>
+                  </>
+                ) : (
+                  <span className="muted">Not chosen yet</span>
+                )}
+              </dd>
+              <dt>Needs</dt>
+              <dd>{needsWords(facts.needs)}</dd>
+              <dt>Here</dt>
+              <dd>{HERE_WORDS[part.here]}</dd>
+              <dt>Address</dt>
+              <dd className="brain-project-address">{facts.address}</dd>
+              <dt>Main branch</dt>
+              <dd>{facts.defaultBranch}</dd>
+            </dl>
+          )}
+
+          {!broken && (
+            <div className="part-detail-block">
+              <h3>How it fits</h3>
+              {links.ins.length + links.outs.length === 0 ? (
+                <p className="muted">Nothing written down yet.</p>
+              ) : (
+                <ul className="part-detail-fits">
+                  {links.ins.map((l) => (
+                    <li key={`in ${l.from} ${l.relation}`}>
+                      {other(l.from)} {RELATION_PHRASE[l.relation]} {part.name}
+                    </li>
+                  ))}
+                  {links.outs.map((l) => (
+                    <li key={`out ${l.to} ${l.relation}`}>
+                      {part.name} {RELATION_PHRASE[l.relation]} {other(l.to)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {part.state !== 'proposed' && (
+            <div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onOpenOwnPage}
+              >
+                Open its page
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {actions}
+
+      {settings && (
+        <div className="part-detail-block">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm part-detail-fold"
+            aria-expanded={settingsOpen}
+            aria-controls={`${id}-settings`}
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            How Shellie runs it
+          </button>
+          <div id={`${id}-settings`} hidden={!settingsOpen}>
+            <p className="muted small">
+              A part&rsquo;s commands run on a computer only after a person
+              accepts them there.
+            </p>
+            {settings}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

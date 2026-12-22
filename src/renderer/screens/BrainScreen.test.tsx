@@ -1,3 +1,4 @@
+import { partOf } from '../test-helpers/projectScreen';
 import {
   act,
   cleanup,
@@ -1734,9 +1735,7 @@ describe('BrainScreen Project', () => {
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(names(a)).toContain('brain:project:get');
-    const card = within(
-      await screen.findByRole('region', { name: 'Repository api' }),
-    );
+    const card = within(await partOf('api'));
     await userEvent.click(card.getByRole('radio', { name: /^Sample/ }));
     await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
     await userEvent.click(screen.getByRole('tab', { name: 'Project' }));
