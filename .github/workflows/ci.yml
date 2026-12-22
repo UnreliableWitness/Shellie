@@ -79,10 +79,12 @@ jobs:
           if-no-files-found: ignore
 
   # One check named like the old single macOS job, so required checks and the agents' merge rule keep working.
+  # always(), also in a cancelled run: a skipped required check counts as passed (branch protection, and
+  # summarizeChecks in tools/agents/pr.mjs), so this job must run and be red unless every part passed.
   test:
     name: test (macos-latest)
     needs: [macos-build, test-macos]
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -143,10 +145,11 @@ jobs:
           if-no-files-found: ignore
 
   # One check named like the old Windows job, so required checks and the agents' merge rule keep working.
+  # always(), as test (macos-latest): red unless every part passed, or the changes job said Windows is not needed.
   test-windows-result:
     name: test (windows-latest)
     needs: [changes, test-windows]
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
