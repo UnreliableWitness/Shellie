@@ -27,9 +27,14 @@ import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import {
   brainServices,
   harness,
+  realGit,
   routeHealthyOrg,
   telemetryEvents,
+  realGitFor,
 } from './handlersHarness';
+
+// real git: a clone Shellie keeps is cloned with git
+realGitFor('handlers: the local files of a clone Shellie keeps');
 
 const page = (address: string, role: 'work' | 'reference' | 'sample') =>
   writeRepositoryPage(
@@ -203,6 +208,8 @@ async function useSetup(
 
 describe('handlers: shellie use', () => {
   it('makes the worktree in the task folder on the task branch from the default branch, stores it as used, copies and opens its setup tab', async () => {
+    // real git: clones the repository with git
+    realGit();
     const { hx, api, apiRepo, create, task, tel } = await useSetup();
     const t = await create();
     // origin is ahead of the local main: the base is origin's.

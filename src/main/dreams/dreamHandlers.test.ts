@@ -39,6 +39,7 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
+import { realGitFor } from '../test-helpers/useFakeGit';
 import { brainDream, makeBrain } from '../test-helpers/brainDream';
 import { testPlatform } from '../test-helpers/shell';
 import { commitFiles } from './dreamGit';
@@ -54,6 +55,19 @@ import { opencodeModelList } from './models';
 import { dreamArgs } from './opencodeDream';
 import type { DreamStatus } from './scheduler';
 import { ASK_LEFT_BY_QUIT } from './startDreams';
+
+// real git: a dream's proposals are commits picked, compared and applied as patches by git
+// Real git for these: a dream's proposals are commits that git picks, compares and applies as patches (dreamGit.ts,
+// tested with real git in dreamGit.test.ts and taskCode.test.ts).
+realGitFor(
+  'a dream result',
+  'dream:diff and dream:file',
+  'sending a dream (Create pull request)',
+  'asking for a change to a proposal',
+  'the brain side of a dream',
+  'dream.result carries kept, dropped and how the result was closed',
+  'Open as task keeps what the agent is told: each kept proposal with its reason, files and evidence',
+);
 
 const MODEL = 'zai/glm-5';
 const OTHER = 'zai/glm-6';

@@ -1,6 +1,10 @@
 /**
  * What the FolderSync tests share (FolderSync.*.test.ts): laptops with a real brain in a shared folder, a runner
  * that records, a clock that stands still. Importing it gives each test a fresh folder and stops every syncer after it.
+ *
+ * Each test file mocks `./exchange` so `syncFolder` is a spy that runs the real exchange unless a test gives it a
+ * result: most tests are about FolderSync's own decisions (when it syncs, what it says of a result), and a real
+ * exchange costs dozens of git processes. The exchange has its own tests (exchange.test.ts, simulation.test.ts).
  */
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -17,13 +21,15 @@ import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../../brainHandlers';
 import { BrainStore } from '../../BrainStore';
 import type { RunInput } from '../../runRecorder';
 import type { SyncRunner } from '../BrainSync';
-import type { FolderBrain } from './changeFiles';
+import { HEADS, unsentOf, type FolderBrain } from './changeFiles';
+import { syncFolder, type SyncOptions, type SyncResult } from './exchange';
 import { FolderSync } from './FolderSync';
-import { CHANGES_DIR, listChangeFiles } from './layout';
+import { CHANGES_DIR, listChangeFiles, type ChangeFile } from './layout';
 import { MarkerReads } from './markers';
 import {
   commit,
   git as plainGit,
+  head,
   info,
   joinerIn,
   starterIn,
@@ -204,17 +210,61 @@ export type Laptop = Awaited<ReturnType<typeof laptop>>;
 export const outcomes = (l: Laptop) =>
   l.events.map((e) => (e as [string, { outcome: string }])[1].outcome);
 
-/** How often git looked into the change file `name`. */
-export const opened = (l: Laptop, name: string) =>
-  l.run.mock.calls.filter(
-    ([, args]) =>
-      args.includes('verify') && args[args.length - 1].endsWith(name),
-  ).length;
-
-/** How many exchanges ran: each looks once for commits a move had to step over. */
+/** The exchange as the test files mock it: the real one, unless a test gives it what to return. */
+export const exchange = vi.mocked(syncFolder);
+/** How many exchanges `l` ran. */
 export const exchanges = (l: Laptop) =>
-  l.run.mock.calls.filter(([, args]) => args.includes('refs/shellie/kept/'))
-    .length;
+  exchange.mock.calls.filter(([b]) => b.dir === l.b.dir).length;
+
+/** The options of the last exchange `l` ran. */
+export const lastAsked = (l: Laptop): SyncOptions => {
+  const calls = exchange.mock.calls.filter(([b]) => b.dir === l.b.dir);
+  return calls[calls.length - 1][1];
+};
+
+/** What an exchange that found nothing to do returns. */
+export const IDLE: SyncResult = {
+  outcome: 'ok',
+  sent: 0,
+  read: 0,
+  moved: false,
+  line: null,
+  waiting: [],
+  timedOut: [],
+  missing: 0,
+  losses: [],
+};
+
+/** A change file of somebody else's, as the exchange names it in a result. */
+export const changeFile = (installDir: string, seq = 1): ChangeFile => ({
+  rel: `${installDir}/${String(seq).padStart(6, '0')}-aaaaaaaaaaaa.bundle`,
+  installDir,
+  seq,
+  tip: 'aaaaaaaaaaaa',
+  whole: false,
+});
+
+/** Marks HEAD as sent, as the exchange does once it wrote its change file: nothing is unsent after it. */
+export const markSent = async (b: FolderBrain) => {
+  const at = await head(b.dir);
+  await plainGit.run(b.dir, ['update-ref', `${HEADS}${at}`, at]);
+};
+
+/**
+ * An exchange that sends what is unsent when FolderSync lets it (`mayStillSend`), and reads nothing: held
+ * otherwise, as the real one.
+ */
+export const sends = async (
+  b: FolderBrain,
+  o: SyncOptions,
+): Promise<SyncResult> => {
+  const unsent = await unsentOf(b);
+  if (!unsent.length) return IDLE;
+  if (!(await o.mayStillSend(await head(b.dir))))
+    return { ...IDLE, outcome: 'held' };
+  await markSent(b);
+  return { ...IDLE, sent: unsent.length };
+};
 
 /**
  * Waits until the syncer has nothing waiting to be sent and its git has been still for a second, at most 20 s: what
@@ -279,6 +329,8 @@ export const clash = async (
 };
 
 beforeEach(async () => {
+  // back to the real exchange, with no calls counted
+  if (vi.isMockFunction(syncFolder)) exchange.mockReset();
   tmp = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-folder-sync-')),
   );

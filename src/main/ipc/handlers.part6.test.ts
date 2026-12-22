@@ -19,7 +19,15 @@ import {
   testPlatform,
 } from '../test-helpers/shell';
 import { type Services } from './handlers';
-import { PTY_WAIT, telemetryEvents, harness } from './handlersHarness';
+import {
+  PTY_WAIT,
+  harness,
+  telemetryEvents,
+  realGitFor,
+} from './handlersHarness';
+
+// real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+realGitFor('handlers: leak watch');
 
 describe('handlers: environment per task', () => {
   const T0 = Date.parse('2026-10-23T10:00:00Z');
