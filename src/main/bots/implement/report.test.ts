@@ -80,6 +80,88 @@ describe('checking whether an item is clear', () => {
     expect(r.dropped).toBe(8);
   });
 
+  it('refuses a page or file whose name carries more than a path', () => {
+    // As the run folder looks a file up: `..` is resolved away before anything is opened.
+    const lenient = {
+      ...world,
+      hasPage: () => true,
+      fileLines: () => 100,
+    };
+    const names = [
+      'see http:example.com\nand @bob/../src/total.ts',
+      'x/../src/total.ts',
+      'x\\..\\src\\total.ts',
+      '..',
+      'src/to\ttal.ts',
+      'src/\u2028total.ts',
+      'src/\u202etotal.ts',
+    ];
+    const sources = (from: object[]) => {
+      const r = checkClearReport(
+        {
+          verdict: 'feature',
+          criteria: from.map((f) => ({ text: 'x', from: f })),
+        },
+        lenient,
+      );
+      if ('failed' in r) throw new Error(r.failed);
+      return r.criteria.map((c) => c.from);
+    };
+    for (const name of names)
+      expect(
+        sources([{ repo: 'shop-api', file: name }, { page: name }]),
+        name,
+      ).toEqual([]);
+    // Dots inside a name are no way up.
+    expect(sources([{ repo: 'shop-api', file: 'src/[...all].ts' }])).toEqual([
+      'shop-api/src/[...all].ts',
+    ]);
+  });
+
+  it('keeps where a criterion comes from on one line, cut at its length', () => {
+    const r = checkClearReport(
+      {
+        ...clear,
+        criteria: [
+          { text: 'x', from: { page: 'wiki/orders.md' } },
+          { text: 'x', from: { repo: 'shop-api', file: 'y'.repeat(500) } },
+        ],
+      },
+      {
+        ...world,
+        pageTitle: () => `How\norders ${'x'.repeat(500)}`,
+        fileLines: () => 1,
+      },
+    );
+    if ('failed' in r) throw new Error(r.failed);
+    expect(r.criteria[0].from).toMatch(/^How orders x+…$/);
+    for (const c of r.criteria)
+      expect(c.from).toHaveLength(CLEAR_LIMITS.source);
+  });
+
+  it('looks up no more criteria than it may keep, also when none is there', () => {
+    let looked = 0;
+    const r = checkClearReport(
+      {
+        ...clear,
+        verdict: 'feature',
+        criteria: Array.from({ length: 500 }, () => ({
+          text: 'x',
+          from: { repo: 'shop-api', file: 'src/none.ts' },
+        })),
+      },
+      {
+        ...world,
+        fileLines: () => {
+          looked += 1;
+          return null;
+        },
+      },
+    );
+    expect(looked).toBe(CLEAR_LIMITS.criteria);
+    expect(r).toMatchObject({ criteria: [], dropped: 500 });
+  });
+
   it('keeps each repository of the project once, in the order given', () => {
     const r = ok({
       ...clear,
@@ -104,10 +186,20 @@ describe('checking whether an item is clear', () => {
     expect(check({ ...clear, questions: [question()] })).toEqual({
       failed: 'questions on a clear item',
     });
-    // Half a question is still something the agent did not know.
-    expect(check({ ...clear, questions: [{ question: 'Which?' }] })).toEqual({
-      failed: 'questions on a clear item',
-    });
+    // Whatever its shape, a question is something the agent did not know.
+    for (const questions of [
+      [{ question: 'Which?' }],
+      question(),
+      {},
+      'Which?',
+      '',
+      false,
+    ])
+      expect(check({ ...clear, questions })).toEqual({
+        failed: 'questions on a clear item',
+      });
+    for (const questions of [undefined, null, []])
+      expect(ok({ ...clear, questions }).questions).toEqual([]);
   });
 
   it('keeps the first five questions of an unclear item', () => {

@@ -82,21 +82,23 @@ export function answerState(
   return { rounds, state: quiet ? 'answered' : 'settling' };
 }
 
-/** How much a check may say: the number of questions, and the characters of each text. */
+/** How much a check may say: the number of questions and criteria, and the characters of each text. */
 export const CLEAR_LIMITS = {
   questions: 5,
+  criteria: 12,
   question: 300,
   why: 240,
   otherwise: 240,
   criterion: 240,
+  source: 240,
   approach: 1000,
 } as const;
 
 /** What the check of an item found, after Shellie checked the agent's report against what it could really read. */
 export type ClearReport = {
   /**
-   * `feature`: it asks for something new. `too-big`: larger or riskier than the bot takes on. `person`: somebody
-   * answered that a person does it.
+   * `feature`: it asks for something new. `too-big`: larger or riskier than the bot takes on. `person`: a comment
+   * leaves it to a person.
    */
   verdict: 'clear' | 'unclear' | 'feature' | 'too-big' | 'person';
   /** What "done" means; `from` says in words where that stands. */

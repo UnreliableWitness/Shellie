@@ -41,15 +41,19 @@ describe('what the Implementer is told for its check', () => {
     expect(again).toContain(`\`${IMPLEMENTER_SIGNATURE}\``);
   });
 
-  it('can leave the item to a person only when it asked before', () => {
-    expect(prompt()).not.toContain('`person`');
-    expect(prompt()).not.toContain('| person');
-    const [verdicts, asked] = prompt({ round: 1 })
-      .split('## Your verdict')[1]
-      .split('## Asked before');
-    expect(verdicts).toContain('- `person`:');
-    expect(asked).toContain('`person`');
-    expect(asked).toContain('"clear | unclear | feature | too-big | person"');
+  it('offers every verdict in every round', () => {
+    for (const round of [0, 1]) {
+      const p = prompt({ round });
+      for (const v of ['person', 'feature', 'too-big', 'unclear', 'clear'])
+        expect(p).toContain(`\n- \`${v}\`:`);
+      expect(p).toContain('"clear | unclear | feature | too-big | person"');
+    }
+  });
+
+  it('keeps the bar for asking when the team changed the job', () => {
+    expect(prompt({ job: 'j' })).toContain(
+      'Ask only when two readings would give different software',
+    );
   });
 
   it('gives the rating Triage gave, or what stands in for it', () => {

@@ -29,16 +29,36 @@ const short = (v: unknown, max: number): string | null => {
 export const isClearReport = (r: Record<string, unknown>): boolean =>
   'verdict' in r;
 
+/**
+ * A page or file as the agent named it; null when the name holds more than a path. The lookup resolves `..` away, so
+ * any words before one would pass it and then stand in the report.
+ */
+function named(v: unknown): string | null {
+  const name = text(v);
+  return name === null ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) ||
+    name.split(/[\\/]/).includes('..')
+    ? null
+    : name;
+}
+
 /** Where a criterion comes from, in words; null when that is not there. A page or file named is always looked up. */
 function sourceOf(raw: unknown, world: ClearWorld): string | null {
   const from = obj(raw);
   if (!from) return null;
-  const page = text(from.page);
-  if (page) return world.hasPage(page) ? world.pageTitle(page) : null;
+  if (text(from.page)) {
+    const page = named(from.page);
+    return page && world.hasPage(page)
+      ? short(world.pageTitle(page), CLEAR_LIMITS.source)
+      : null;
+  }
   const repo = text(from.repo);
-  const file = text(from.file);
-  if (repo && file)
-    return world.fileLines(repo, file) !== null ? `${repo}/${file}` : null;
+  if (repo && text(from.file)) {
+    const file = named(from.file);
+    return file && world.fileLines(repo, file) !== null
+      ? short(`${repo}/${file}`, CLEAR_LIMITS.source)
+      : null;
+  }
   if (from.item === true) return 'the item';
   return from.comment === true ? 'a comment' : null;
 }
@@ -55,18 +75,20 @@ export function checkClearReport(
   if (!r) return { failed: 'no report' };
   const { verdict } = r;
   if (!isVerdict(verdict)) return { failed: 'no verdict' };
-  if (verdict === 'clear' && list(r.questions).length > 0)
+  // Whatever shape a question has: one that cannot be read must not be lost behind a "clear".
+  const asked = r.questions ?? [];
+  if (verdict === 'clear' && !(Array.isArray(asked) && asked.length === 0))
     return { failed: 'questions on a clear item' };
 
   let dropped = 0;
   /** What passes, up to `max`; everything else is counted. */
   const keep = <T>(
-    v: unknown,
+    given: unknown[],
     max: number,
     pick: (x: unknown, kept: T[]) => T | null,
   ): T[] => {
     const kept: T[] = [];
-    for (const x of list(v)) {
+    for (const x of given) {
       const t = kept.length < max ? pick(x, kept) : null;
       if (t === null) dropped += 1;
       else kept.push(t);
@@ -74,9 +96,11 @@ export function checkClearReport(
     return kept;
   };
 
+  const given = list(r.criteria);
   const criteria = keep<ClearReport['criteria'][number]>(
-    r.criteria,
-    Infinity,
+    // Not one past these is looked at: each can cost a file read on the main process.
+    given.slice(0, CLEAR_LIMITS.criteria),
+    CLEAR_LIMITS.criteria,
     (x) => {
       const c = obj(x);
       const says = short(c?.text, CLEAR_LIMITS.criterion);
@@ -84,14 +108,19 @@ export function checkClearReport(
       return says && from ? { text: says, from } : null;
     },
   );
-  const repositories = keep<string>(r.repositories, Infinity, (x, kept) => {
-    const repo = text(x);
-    return repo && world.repos.includes(repo) && !kept.includes(repo)
-      ? repo
-      : null;
-  });
+  dropped += given.length - Math.min(given.length, CLEAR_LIMITS.criteria);
+  const repositories = keep<string>(
+    list(r.repositories),
+    world.repos.length,
+    (x, kept) => {
+      const repo = text(x);
+      return repo && world.repos.includes(repo) && !kept.includes(repo)
+        ? repo
+        : null;
+    },
+  );
   const questions = keep<ClearReport['questions'][number]>(
-    r.questions,
+    list(r.questions),
     QUESTIONS[verdict],
     (x) => {
       const q = obj(x);
