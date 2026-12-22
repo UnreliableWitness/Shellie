@@ -80,6 +80,7 @@ const click = (name: string) =>
 const tried = { outcome: 'tried', posted: false } as const;
 const practised = { ...tried, shadow: true };
 const nothing = { questions: [], round: 0, asked: false };
+const practisingBot = { ...implementerCard().bot, shadow: true };
 
 describe('a run of the Implementer', () => {
   it('that asked leads with it, then the comment, what done means, how, and the side', async () => {
@@ -269,7 +270,7 @@ describe('questions that were not posted', () => {
         run: posted
           ? implementRun({}, { shadow: true })
           : implementRun({ asked: false }, practised),
-        bot: implementerCard().bot,
+        bot: practisingBot,
         itemUrl: null,
       }),
       'bot:postTry': () => {
@@ -327,6 +328,17 @@ describe('questions that were not posted', () => {
     ).toBeEnabled();
   });
 
+  it.each([
+    ['is live now', implementerCard().bot],
+    ['is no longer in the brain', null],
+  ])('says that the bot was practising when it %s', async (_name, bot) => {
+    await open(implementRun({ asked: false }, practised), {}, { bot });
+    says(
+      'It would ask two questions',
+      'The bot was practising, so nothing was posted.',
+    );
+  });
+
   it('counts one question as one, and a person’s try as a try', async () => {
     const [first] = implementRun().implement!.questions;
     await open(implementRun({ asked: false, questions: [first] }, tried));
@@ -348,6 +360,8 @@ describe('questions that were not posted', () => {
   it('nothing to post when it was clear; the comment that gives up is no question', async () => {
     const clear = await open(
       implementRun({ ...nothing, result: 'clear' }, practised),
+      {},
+      { bot: practisingBot },
     );
     says(
       'Clear',

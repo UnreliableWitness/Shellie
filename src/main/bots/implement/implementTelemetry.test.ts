@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import type { ImplementResult } from '../../../shared/botImplement';
+import type { BotRun } from '../BotStore';
+import { checkProps } from './implementTelemetry';
+
+const said = (
+  result: ImplementResult['result'],
+  round: number,
+): ImplementResult => ({
+  result,
+  criteria: [{ text: 'SECRET criterion', from: 'SECRET page' }],
+  repositories: ['SECRET-repo'],
+  approach: 'SECRET approach',
+  questions: [{ question: 'SECRET?', why: 'SECRET', otherwise: 'SECRET' }],
+  round,
+  asked: false,
+});
+const run = (over: Partial<BotRun> = {}): BotRun => ({
+  id: 'SECRET-run',
+  botId: 'implementer',
+  botName: 'SECRET bot',
+  kind: 'implementer',
+  itemId: 1423,
+  repo: 'SECRET-repo',
+  itemTitle: 'SECRET title',
+  startedAt: '2026-12-22T12:00:00.000Z',
+  endedAt: '2026-12-22T12:01:30.000Z',
+  outcome: 'posted',
+  reason: null,
+  sessionId: 'SECRET-session',
+  model: 'claude-code:haiku',
+  tokens: 84_000,
+  eur: 0.06,
+  report: null,
+  comment: 'SECRET comment',
+  notes: ['SECRET note'],
+  read: [],
+  posted: true,
+  feedback: null,
+  ...over,
+});
+
+describe('checkProps', () => {
+  it.each<[ImplementResult['result'], number]>([
+    ['clear', 0],
+    ['asked', 2],
+    ['feature', 0],
+    ['too-big', 1],
+    ['person', 0],
+    ['gave-up', 0],
+  ])(
+    'says what a check came to: %s, and nothing of the item',
+    (result, round) => {
+      const props = checkProps(run({ implement: said(result, round) }));
+      expect(props).toEqual({
+        step: 'clear',
+        outcome: result,
+        round,
+        ms: 90_000,
+        tokens: 84_000,
+      });
+      expect(JSON.stringify(props)).not.toMatch(/SECRET|1423|haiku/);
+    },
+  );
+
+  it.each<BotRun['outcome']>(['failed', 'lost-claim', 'stopped'])(
+    'says how a run ended that came to nothing: %s, without its reason',
+    (outcome) => {
+      expect(
+        checkProps(run({ outcome, reason: 'SECRET reason', tokens: null })),
+      ).toEqual({ step: 'clear', outcome, ms: 90_000 });
+    },
+  );
+
+  it('sends no tokens and no time that are not known', () => {
+    expect(
+      checkProps(
+        run({ endedAt: null, tokens: null, implement: said('clear', 0) }),
+      ),
+    ).toEqual({ step: 'clear', outcome: 'clear', round: 0 });
+  });
+});

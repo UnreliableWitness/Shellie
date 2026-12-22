@@ -45,6 +45,7 @@ import {
   type KeeperDeps,
 } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
+import type { ImplementEvent } from './implement/implementTelemetry';
 import { createImplementWiring } from './implement/wiring';
 import { listBots, readBotPages } from './pages';
 import { readTeamPause } from './teamPause';
@@ -157,6 +158,8 @@ export type StartBotsDeps = {
   onLine?: (project: string, runId: string, line: string) => void;
   /** The identity ids of the project's team members (cached); throws when they cannot be read. */
   teamMembers?: (connectionId: string) => Promise<Set<string>>;
+  /** Sends a usage event; left out, nothing is counted. */
+  event?: ImplementEvent;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
@@ -519,6 +522,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     triageDeps,
     rootOf: (project) => path.join(botsDirOf(d.userData), project),
     now: Date.now,
+    event: d.event,
   });
 
   const scheduler = startBotScheduler({

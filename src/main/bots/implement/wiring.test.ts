@@ -67,6 +67,10 @@ let assignedTo: string | null;
 let itemRepo: string | null;
 let folders: { work: string; repos: string[] }[];
 let ids: number;
+/** The item's, as the last write left them. */
+let tags: string[];
+/** What happens while the agent reads. */
+let during: () => void;
 
 const item = () => ({
   id: 7,
@@ -76,7 +80,7 @@ const item = () => ({
   type: 'Bug',
   title: 'The total is wrong',
   state: 'To Do',
-  tags: ['triaged', 'size-s', 'risk-low'],
+  tags,
   createdDate: '2026-12-10T00:00:00Z',
   changedDate: '2026-12-10T00:00:00Z',
   changedBy: null,
@@ -102,6 +106,10 @@ const tracker = {
     }),
   },
   marks: {
+    updateItemTags: async (_id: number, _rev: number, to: string[]) => {
+      tags = to;
+      return 'ok';
+    },
     taggedItems: async (_p: string, o: { all: string[] }) =>
       o.all.includes('triaged') ? [item()] : [],
     staleBotClaims: async () => [],
@@ -131,6 +139,7 @@ const wiring = (over: Partial<ImplementWiringDeps> = {}) =>
       ({
         store,
         call: async (o: { work: string; out: string }) => {
+          during();
           folders.push({
             work: o.work,
             repos: fs.readdirSync(path.join(o.work, 'repos')),
@@ -229,6 +238,8 @@ beforeEach(async () => {
   itemRepo = null;
   folders = [];
   ids = 0;
+  tags = ['triaged', 'size-s', 'risk-low'];
+  during = () => undefined;
 });
 afterEach(() => {
   cleanupTempRepos();
@@ -406,6 +417,59 @@ describe('an issue in a public repository of the project', () => {
     expect(folders).toHaveLength(1);
     // From then on the look passes it over, without a note: the rest of the project goes on.
     expect(await look(w)).toEqual({ found: [] });
+  });
+});
+
+describe('what a run sends to telemetry', () => {
+  let sent: [string, unknown][];
+  const measured = () =>
+    wiring({ event: (name, props) => sent.push([name, props]) });
+  const CHECK = { step: 'clear', ms: 0, tokens: 1 };
+  beforeEach(() => {
+    sent = [];
+    clone('web', WEB);
+  });
+
+  it.each<[string, (w: Wiring) => Promise<unknown>]>([
+    ['a run', (w) => w.run(job())],
+    ['a practising run', (w) => w.tryRun(job({ shadow: true }))],
+    ['a try', (w) => w.tryRun(job())],
+  ])(
+    'is one event for %s with what it came to, and none for a look',
+    async (_name, go) => {
+      const w = measured();
+      await look(w);
+      expect(sent).toEqual([]);
+      await go(w);
+      expect(sent).toEqual([
+        ['bot.implement', { ...CHECK, outcome: 'feature', round: 0 }],
+      ]);
+    },
+  );
+
+  it.each<[string, () => void]>([
+    ['failed', () => (report = {})],
+    ['lost-claim', () => (during = () => (assignedTo = 'bo@example.com'))],
+  ])('is there too for a run that ended %s', async (outcome, given) => {
+    given();
+    expect((await measured().run(job())).outcome).toBe(outcome);
+    expect(sent).toEqual([['bot.implement', { ...CHECK, outcome }]]);
+  });
+
+  it('is nothing for a check that never started', async () => {
+    visibility = true;
+    await measured().run(job());
+    await measured().tryRun(job());
+    expect(sent).toEqual([]);
+  });
+
+  it('never fails the run', async () => {
+    const w = wiring({
+      event: () => {
+        throw new Error('no telemetry');
+      },
+    });
+    expect((await w.tryRun(job())).outcome).toBe('tried');
   });
 });
 

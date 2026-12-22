@@ -17,7 +17,10 @@ import {
 } from './botWords';
 import { useBotActions } from './useBotActions';
 
-type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'>;
+type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {
+  /** The bot as it is now; left out where no practising run is shown. */
+  bot?: BotRunView['bot'];
+};
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
 export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
@@ -47,13 +50,14 @@ function why({ run, askedBefore, newer }: Shown): string | null {
 }
 
 /** That nothing was posted, and why not; null where the page need not say it. */
-function notPosted(run: BotRunDetail): string | null {
+function notPosted({ run, bot }: Shown): string | null {
   if (run.outcome !== 'tried')
     return run.implement?.result === 'feature' ? 'Nothing was posted.' : null;
   if (run.draft)
     return 'This was a try with a draft of the bot, so it cannot be posted.';
+  // The run stays as it was; the bot may have gone live since.
   return run.shadow
-    ? 'The bot is practising, so nothing was posted.'
+    ? `The bot ${bot?.shadow ? 'is' : 'was'} practising, so nothing was posted.`
     : isPostable(run)
       ? 'This was a try, so nothing was posted.'
       : 'This was a try: there is nothing to post, and the item stays as it was.';
@@ -91,7 +95,7 @@ export function ImplementOutcome({
   const { head, words } = run.implement
     ? {
         head: implementSaid(run),
-        words: [why(shown), notPosted(run)].filter(Boolean).join(' '),
+        words: [why(shown), notPosted(shown)].filter(Boolean).join(' '),
       }
     : cameToNothing(shown);
   return (
@@ -389,6 +393,7 @@ export function ImplementResult({
         </p>
         <ImplementOutcome
           run={run}
+          bot={bot}
           askedBefore={view.askedBefore}
           newer={newer}
           next={view.next}

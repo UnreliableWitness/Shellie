@@ -2929,6 +2929,7 @@ async function boot(): Promise<void> {
           ),
         dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
         changed: () => broadcast('bot:changed', {}),
+        event: (name, props) => telemetry.event(name, props),
       }).then(
         (b) => {
           bots = b;

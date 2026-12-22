@@ -11,6 +11,7 @@ import { prepareRun } from '../prepare';
 import type { BotJob, BotResult } from '../run/driver';
 import type { TriageDeps } from '../triage';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
+import { checkProps, type ImplementEvent } from './implementTelemetry';
 import { lookTriaged } from './look';
 
 /** How long a repository that was private is taken for private by the look. */
@@ -34,6 +35,8 @@ export type ImplementWiringDeps = {
   /** The project's folder for bot runs. */
   rootOf: (project: string) => string;
   now: () => number;
+  /** Counts the checks that ran (`docs/telemetry.md`). */
+  event?: ImplementEvent;
 };
 
 type WorkRepository = {
@@ -173,16 +176,36 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     };
   };
 
+  /** Counts a check once it ended, however it did. One that got no claim or was not allowed never began. */
+  const counted = async (
+    { project }: BotJob,
+    deps: ImplementDeps,
+    result: Promise<BotResult>,
+  ): Promise<BotResult> => {
+    const { runId } = await result;
+    const run = runId === null ? null : deps.store.run(project, runId);
+    try {
+      if (run) d.event?.('bot.implement', checkProps(run));
+    } catch {
+      /* counting never fails a run */
+    }
+    return result;
+  };
+
   return {
     look: async ({
       project,
       ...o
     }: { project: string } & Parameters<typeof lookTriaged>[1]) =>
       lookTriaged(await depsOf(project, true), o),
-    run: async (job: BotJob): Promise<BotResult> =>
-      clearItem(await depsOf(job.project, false), job),
-    tryRun: async (job: BotJob): Promise<BotResult> =>
-      tryClear(await depsOf(job.project, false), job),
+    run: async (job: BotJob): Promise<BotResult> => {
+      const deps = await depsOf(job.project, false);
+      return counted(job, deps, clearItem(deps, job));
+    },
+    tryRun: async (job: BotJob): Promise<BotResult> => {
+      const deps = await depsOf(job.project, false);
+      return counted(job, deps, tryClear(deps, job));
+    },
     post: async (o: { project: string; place: string; runId: string }) =>
       postClearTry(await depsOf(o.project, false), o),
   };
