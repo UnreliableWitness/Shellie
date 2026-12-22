@@ -41,7 +41,7 @@ export function implementerTurns(store: Pick<BotStore, 'runs'>) {
           r.shadow === true &&
           isPractised(r) &&
           r.botId === botId &&
-          jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === key,
+          jobKey(r) === key,
       );
 
   return {

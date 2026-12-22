@@ -51,9 +51,6 @@ export type RunRow = {
   state: 'running' | 'posted' | 'failed' | 'other';
 };
 
-const keyOf = (t: { itemId: number; repo?: string | null }) =>
-  jobKey({ itemId: t.itemId, repo: t.repo ?? null });
-
 /** The same runs from several reads as one list, newest first. */
 export const knownRuns = (...lists: BotRunRow[][]): BotRunRow[] =>
   [...new Map(lists.flat().map((r) => [r.id, r])).values()].sort((a, b) =>
@@ -125,7 +122,7 @@ export function ownRows(v: BotsView, runs: BotRunRow[]): RunRow[] {
         !isBuildKey(r.itemId) &&
         !r.newer &&
         !r.byTry &&
-        !(going?.botId === r.botId && keyOf(going) === keyOf(r))
+        !(going?.botId === r.botId && jobKey(going) === jobKey(r))
           ? target
           : null,
       state:
@@ -158,7 +155,7 @@ export function triageRows(team: BotTeam): RunRow[] {
   return [
     ...team.claims.map((c): RunRow => ({
       ...UNKNOWN,
-      key: `claim:${keyOf(c)}`,
+      key: `claim:${jobKey(c)}`,
       at: c.since,
       itemId: c.itemId,
       repo: c.repo ?? null,
@@ -171,7 +168,7 @@ export function triageRows(team: BotTeam): RunRow[] {
       .filter((t) => !t.mine)
       .map((t): RunRow => ({
         ...UNKNOWN,
-        key: `item:${keyOf(t)}`,
+        key: `item:${jobKey(t)}`,
         at: t.at,
         itemId: t.itemId,
         repo: t.repo ?? null,

@@ -4,6 +4,7 @@ import {
   answerState,
   COMMENT_ONLY,
   isAnyBotComment,
+  isAsking,
   isQuestion,
   MAX_ROUNDS,
   renderGaveUp,
@@ -41,11 +42,13 @@ import { ITEM_FAILURES, itemLock, writeTags } from '../run/itemLock';
 import type { Lock } from '../run/lock';
 import { RECENT_ITEMS, type TriageDeps } from '../triage';
 import {
+  DONE_WITH,
   isSameUser,
   lookBlocked,
   readTarget,
   type ImplementLookDeps,
   type ImplementTarget,
+  type WorkRepository,
 } from './look';
 import { clearPrompt } from './prompts';
 import { checkClearReport, isClearReport } from './report';
@@ -67,9 +70,11 @@ import { checkClearReport, isClearReport } from './report';
  */
 export type ImplementDeps = Omit<TriageDeps, 'prepare'> &
   ImplementLookDeps & {
-    /** As Triage's, with only these of the project's repositories in the folder: the `work` ones, by name. */
+    /** As Triage's, with only these of the project's repositories in the folder: the `work` ones. */
     prepare: (
-      o: Parameters<TriageDeps['prepare']>[0] & { repositories: string[] },
+      o: Parameters<TriageDeps['prepare']>[0] & {
+        repositories: WorkRepository[];
+      },
     ) => ReturnType<TriageDeps['prepare']>;
   };
 
@@ -98,9 +103,7 @@ type KeptRun = Pick<
 >;
 const keysOf = (runs: KeptRun[], which: (r: ImplementResult) => boolean) =>
   new Set(
-    runs
-      .filter((r) => r.implement && which(r.implement))
-      .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
+    runs.filter((r) => r.implement && which(r.implement)).map((r) => jobKey(r)),
   );
 
 /** The items this computer asked about, by key, from the runs it keeps. Only an Implementer's run has `implement`. */
@@ -124,7 +127,7 @@ export function heldHere(runs: KeptRun[]): Set<string> {
   const told = new Set<string>();
   for (const r of runs) {
     if (!r.implement || r.outcome !== 'posted') continue;
-    const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+    const key = jobKey(r);
     if (!told.has(key) && r.implement.asked && byHand.has(key)) held.add(key);
     told.add(key);
   }
@@ -186,11 +189,7 @@ function worded(
 
 /** What stands on the item once the check is done. */
 const outcomeOf = (r: ImplementResult): Parameters<typeof withCheck>[1] =>
-  r.result === 'clear'
-    ? 'clear'
-    : r.result === 'asked' || r.result === 'too-big'
-      ? 'asked'
-      : 'failed';
+  r.result === 'clear' ? 'clear' : isAsking(r) ? 'asked' : 'failed';
 
 /**
  * The bot's path through the driver, for one run. `picked`: a person picked the item. `trying` is the run of a try
@@ -298,13 +297,7 @@ function clearPath(
         (await d.tracker.items.forBot(o.place, o.itemId, o.repo));
       if (!item) return null;
       return {
-        ...(target ?? {
-          item,
-          stage: 'new',
-          rounds: 0,
-          fromPerson: picked,
-          assignedTo: null,
-        }),
+        ...(target ?? { item, assignedTo: null }),
         refused: await refusedFor(trying, item, target),
       };
     },
@@ -335,7 +328,7 @@ function clearPath(
         recent: recent.filter(
           (i) => i.repo === null || known.includes(i.repo.toLowerCase()),
         ),
-        repositories: names,
+        repositories,
         signal: job.signal,
       });
       // Without any code nothing can be found clear, and what the code would settle is asked: no fault of the item.
@@ -366,7 +359,7 @@ function clearPath(
         risk: riskOf(item.tags),
       }),
     isReport: isClearReport,
-    async decide(written, folder, { item, fromPerson, assignedTo }) {
+    async decide(written, folder, { item, assignedTo }) {
       const report = checkClearReport(written, {
         itemId: item.id,
         hasPage: folder.hasPage,
@@ -387,7 +380,7 @@ function clearPath(
             result: verdict === 'unclear' ? 'asked' : verdict,
             round: 0,
             asked: false,
-            ...(fromPerson ? { picked: true as const } : {}),
+            ...(picked ? { picked: true as const } : {}),
             ...(isOpen(there) && marks.includes(IMPLEMENTER_MARKS.asked)
               ? { waits: true as const }
               : {}),
@@ -517,14 +510,6 @@ export async function tryClear(
   return tryBot(d, clearPath(d, job.place, picked, { past }), job);
 }
 
-/** The tags that end the check of an item. */
-const ENDED = [
-  IMPLEMENTER_MARKS.clear,
-  IMPLEMENTER_MARKS.working,
-  IMPLEMENTER_TAGS.done,
-  IMPLEMENTER_TAGS.failed,
-];
-
 /**
  * Whether a try is on the item, comment and tag, and only its record here does not say so: Shellie was gone right
  * after. Without the record a practising bot would never look at the answer.
@@ -546,7 +531,7 @@ async function isFinished(
   )
     return false;
   const asks = outcomeOf(run.implement) === 'asked';
-  const right = asks ? [...ENDED, IMPLEMENTER_MARKS.asked] : ENDED;
+  const right = asks ? [...DONE_WITH, IMPLEMENTER_MARKS.asked] : DONE_WITH;
   const own = asks ? IMPLEMENTER_MARKS.asked : IMPLEMENTER_TAGS.failed;
   const old = (run.implement.given?.marks ?? []).filter((tag) => tag !== own);
   const repo = run.repo ?? null;

@@ -11,7 +11,12 @@ import { andList } from '../../../../shared/text';
 import { useStore, type BotQuestion } from '../../../store';
 import { AgentPicker } from '../AgentPicker';
 import { startsWhen } from '../BotTable';
-import { inWords, trackerWords, type TrackerWords } from '../botWords';
+import {
+  inSentence,
+  inWords,
+  trackerWords,
+  type TrackerWords,
+} from '../botWords';
 
 type Step = { what: string; more: string };
 
@@ -23,7 +28,7 @@ export function stepsOf(
   const b = blocksOf(bot);
   const names = b.reads.map((r, i) => {
     const name = readMenu(r, b.starts).name;
-    return i === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1);
+    return i === 0 ? name : inSentence(name);
   });
   const tags = `Its tags: ${b.tags.join(', ')}.`;
   // What only the bots Shellie brought itself do is not on the menu.
@@ -60,7 +65,7 @@ export function stepsOf(
       what: andList(
         writes.map((x, i) => {
           const name = WRITE_MENU[x].name;
-          return i === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1);
+          return i === 0 ? name : inSentence(name);
         }),
       ),
       more: writes

@@ -26,12 +26,15 @@ import { STALE_CLAIM_MS } from '../run/itemLock';
  */
 export type ImplementTarget = {
   item: BotItem;
-  stage: 'new' | 'answered';
-  /** The questions asked so far. */
-  rounds: number;
-  /** A person picked the item. */
-  fromPerson: boolean;
   assignedTo: string | null;
+};
+
+/** A repository to work in: `here` when it is on this computer, `place` as `repos.isPublic` takes it. */
+export type WorkRepository = {
+  name: string;
+  here: boolean;
+  place: string;
+  path: string;
 };
 
 export type ImplementLookDeps = {
@@ -51,10 +54,8 @@ export type ImplementLookDeps = {
   brain: boolean;
   /** A Shellie task on this computer has the item: somebody is on it. */
   hasTask: (repo: string | null, itemId: number) => boolean;
-  /** The project's repositories with role `work`, and whether each is on this computer. */
-  workRepositories: () => Promise<
-    { name: string; here: boolean; place: string }[]
-  >;
+  /** The project's repositories with role `work`. */
+  workRepositories: () => Promise<WorkRepository[]>;
   now: () => number;
 };
 
@@ -62,7 +63,7 @@ export type ImplementLookDeps = {
 const FOUND_MAX = 5;
 const TYPES = ['bug', 'task', 'issue'];
 /** The tags that end the look at an item. A claim does not, for it goes stale. */
-const DONE_WITH = [
+export const DONE_WITH = [
   IMPLEMENTER_MARKS.clear,
   IMPLEMENTER_MARKS.working,
   IMPLEMENTER_TAGS.done,
@@ -90,6 +91,8 @@ async function judge(
   fromPerson: boolean,
   claimed = false,
   past: readonly string[] = [],
+  statesOf: ItemsPart['typeStates'] = (at, type) =>
+    d.tracker.items.typeStates(at, type),
 ): Promise<Judged> {
   const has = (tag: string) => hasTag(item.tags, tag);
   if (item.closedDate !== null) return 'changed';
@@ -121,23 +124,20 @@ async function judge(
     return d.me === null ? 'later' : 'changed';
   // Only GitHub numbers items per repository, and there a status on the board is not part of the issue.
   const github = item.repo !== null;
-  const states = await d.tracker.items.typeStates(place, current.type);
+  const states = await statesOf(place, current.type);
   if (stateCategoryOf(current.state, states, github) !== 'todo')
     return github ? 'later' : 'changed';
   const prs = await d.tracker.items.pullRequests(place, item.id, item.repo);
   // An open pull request can close without anything happening to the item.
   if (prs.some((p) => !p.merged && p.closedDate === null)) return 'later';
 
-  if (!has(IMPLEMENTER_MARKS.asked))
-    return { item, stage: 'new', rounds: 0, fromPerson, assignedTo };
-  const comments = await d.tracker.items.comments(key, { strict: true });
-  const { rounds, state } = answerState(comments, d.now());
-  if (state !== 'answered') {
-    if (past.includes(IMPLEMENTER_MARKS.asked))
-      return { item, stage: 'new', rounds, fromPerson, assignedTo };
-    return state === 'settling' ? 'later' : 'changed';
+  if (has(IMPLEMENTER_MARKS.asked)) {
+    const comments = await d.tracker.items.comments(key, { strict: true });
+    const { state } = answerState(comments, d.now());
+    if (state !== 'answered' && !past.includes(IMPLEMENTER_MARKS.asked))
+      return state === 'settling' ? 'later' : 'changed';
   }
-  return { item, stage: 'answered', rounds, fromPerson, assignedTo };
+  return { item, assignedTo };
 }
 
 /** One item as the run takes it; null when it is gone or not for the bot. */
@@ -161,18 +161,16 @@ export async function readTarget(
   return typeof judged === 'string' ? null : judged;
 }
 
-/** Where whoever can see an item is decided: on GitHub its repository, on Azure DevOps its project. */
-const homeOf = (place: string, repo: string | null) => ({
-  place: repo ?? place,
-  name: repo ?? place,
-});
-
-/** Null when the tracker does not say, or does not find the repository. */
+/**
+ * Whether anyone can see it. For an item GitHub decides that by its repository, Azure DevOps by its project (`place`).
+ * Null when the tracker does not say, or does not find it.
+ */
 const publicOf = (
   d: Pick<ImplementLookDeps, 'tracker'>,
-  r: { place: string; name: string },
+  place: string,
+  name = place,
 ): Promise<boolean | null> =>
-  d.tracker.repos.isPublic(r.place, r.name).catch((e: unknown) => {
+  d.tracker.repos.isPublic(place, name).catch((e: unknown) => {
     // Renamed, gone or not for this sign-in: asking again gives the same answer until a person acts.
     if (e instanceof TrackerError && e.kind === 'not-found') return null;
     throw e;
@@ -194,12 +192,14 @@ export async function lookBlocked(
     return `${missing.join(', ')} ${are} not on this computer. Fetch ${them} in the Project view.`;
   }
   if (repos.length === 0) return 'The project has no repository to work in.';
-  const home = at && homeOf(at.place, at.repo);
+  const home = at && (at.repo ?? at.place);
   const isAsked = repos.some(
-    (r) => r.place.toLowerCase() === home?.place.toLowerCase(),
+    (r) => r.place.toLowerCase() === home?.toLowerCase(),
   );
-  for (const r of home && !isAsked ? [...repos, home] : repos) {
-    const isPublic = await publicOf(d, r);
+  const all =
+    home && !isAsked ? [...repos, { place: home, name: home }] : repos;
+  for (const r of all) {
+    const isPublic = await publicOf(d, r.place, r.name);
     if (isPublic === true)
       return `${r.name} is public, so anyone could give this bot work. It does not run here.`;
     // Only a known no will do: what follows runs commands on the word of whoever wrote the item.
@@ -218,7 +218,7 @@ async function projectBlocked(
   place: string,
 ): Promise<string | null> {
   if (d.github) return null;
-  const isPublic = await publicOf(d, homeOf(place, null));
+  const isPublic = await publicOf(d, place);
   if (isPublic === true)
     return 'The project is public, so anyone could give this bot work. It does not run here.';
   return isPublic === false
@@ -284,7 +284,11 @@ export async function lookTriaged(
     isPicked(i) || Date.parse(i.createdDate) >= Date.parse(since);
   // Asked for on their own, so that no number of other items can push an answered one out of the list. Without
   // Triage's tags: a picked item need not have them.
-  const asked = await tagged([IMPLEMENTER_MARKS.asked], [], askedSince, o.skip);
+  const asked =
+    // A practising bot takes only answers to what was posted here.
+    o.bot.shadow && o.postedHere.size === 0
+      ? []
+      : await tagged([IMPLEMENTER_MARKS.asked], [], askedSince, o.skip);
   const fresh = o.onlyAnswers
     ? []
     : await tagged(
@@ -315,6 +319,13 @@ export async function lookTriaged(
 
   /** By home, for this look: one public repository can have many items. */
   const isPrivate = new Map<string, boolean>();
+  /** By type, for this look: a request each on Azure DevOps, and the same for every item of a type. */
+  const states = new Map<string, ReturnType<ItemsPart['typeStates']>>();
+  const statesOf: ItemsPart['typeStates'] = (place, type) => {
+    const known = states.get(type) ?? d.tracker.items.typeStates(place, type);
+    states.set(type, known);
+    return known;
+  };
   const found: BotFound[] = [];
   for (const item of items) {
     if (found.length === FOUND_MAX) break;
@@ -323,11 +334,19 @@ export async function lookTriaged(
     const live = o.bot.shadow === true && isAsked(item);
     if (live && !o.postedHere.has(key)) continue;
     // An item anyone could have written. Not kept in `seen`: its repository can become private.
-    const home = homeOf(o.place, item.repo);
-    if (!isPrivate.has(home.place))
-      isPrivate.set(home.place, (await publicOf(d, home)) === false);
-    if (!isPrivate.get(home.place)) continue;
-    const judged = await judge(d, o.place, item, isPicked(item));
+    const home = item.repo ?? o.place;
+    if (!isPrivate.has(home))
+      isPrivate.set(home, (await publicOf(d, home)) === false);
+    if (!isPrivate.get(home)) continue;
+    const judged = await judge(
+      d,
+      o.place,
+      item,
+      isPicked(item),
+      false,
+      [],
+      statesOf,
+    );
     if (judged === 'changed') o.seen.set(key, item.rev);
     if (typeof judged === 'string') continue;
     found.push({

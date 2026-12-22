@@ -1,5 +1,6 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
 import { isShellieTarget } from '../../brain/projectGuard';
+import { obj } from '../report';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
 export const KEEPER_LIMITS = {
@@ -39,10 +40,6 @@ export type KeeperWorld = {
   item: { by: string | null; text: string }[];
 };
 
-const obj = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 

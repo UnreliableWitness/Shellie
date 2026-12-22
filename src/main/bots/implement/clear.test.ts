@@ -95,7 +95,9 @@ const deps = (over: Partial<ImplementDeps> = {}): ImplementDeps => ({
   github: false,
   brain: true,
   hasTask: () => taskHere,
-  workRepositories: async () => [{ name: 'web', here: true, place: 'Shellie' }],
+  workRepositories: async () => [
+    { name: 'web', here: true, place: 'Shellie', path: '/code' },
+  ],
   prepare: async (o) => {
     prepared.push(o);
     const out = path.join(data, 'out');
@@ -364,13 +366,13 @@ describe('what the agent gets', () => {
     await clearItem(
       deps({
         workRepositories: async () => [
-          { name: 'web', here: true, place: 'Shellie' },
-          { name: 'api', here: true, place: 'Shellie' },
+          { name: 'web', here: true, place: 'Shellie', path: '/code' },
+          { name: 'api', here: true, place: 'Shellie', path: '/code' },
         ],
       }),
       job(),
     );
-    expect(prepared[0].repositories).toEqual(['web', 'api']);
+    expect(prepared[0].repositories.map((r) => r.name)).toEqual(['web', 'api']);
     expect(calls[0].prompt).toContain('`repos/web`');
     expect(calls[0].prompt).toContain('## Asked before');
     expect(calls[0].prompt).toContain('size S, risk low');
@@ -410,7 +412,9 @@ describe('what the agent gets', () => {
     const d = deps();
     const r = await clearItem(
       deps({
-        workRepositories: async () => [{ name, here: true, place: 'Shellie' }],
+        workRepositories: async () => [
+          { name, here: true, place: 'Shellie', path: '/code' },
+        ],
         prepare: async (o) => ({ ...(await d.prepare(o)), repos }),
       }),
       job(),
@@ -429,7 +433,12 @@ describe('what the agent gets', () => {
       const d = deps();
       const none = deps({
         workRepositories: async () =>
-          names.map((name) => ({ name, here: true, place: 'Shellie' })),
+          names.map((name) => ({
+            name,
+            here: true,
+            place: 'Shellie',
+            path: '/code',
+          })),
         prepare: async (o) => ({ ...(await d.prepare(o)), repos: [] }),
       });
       for (const run of [
@@ -465,7 +474,7 @@ describe('what the agent gets', () => {
           github: repo !== null,
           // Its name here need not be its name on GitHub: the place is.
           workRepositories: async () => [
-            { name: 'web', here: true, place: 'site' },
+            { name: 'web', here: true, place: 'site', path: '/code' },
           ],
           tracker: {
             ...real.tracker,
@@ -512,7 +521,9 @@ describe('where the bot may not run', () => {
 
 describe('a public Azure DevOps project with its code in a private one', () => {
   const over: Partial<ImplementDeps> = {
-    workRepositories: async () => [{ name: 'web', here: true, place: 'Code' }],
+    workRepositories: async () => [
+      { name: 'web', here: true, place: 'Code', path: '/code' },
+    ],
   };
   const reason =
     'Shellie is public, so anyone could give this bot work. It does not run here.';

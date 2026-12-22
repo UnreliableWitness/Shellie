@@ -15,7 +15,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { SHADOW_PER_DAY } from '../../shared/bots';
-import { BOT_TAGS, customTags } from '../../shared/botTags';
+import { kindTags } from '../../shared/botTags';
 import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
 import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
@@ -23,7 +23,8 @@ import { dayWindow } from '../dreams/limit';
 import type { BotRun, BotStore, ModelSetup } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
 import { postedHere } from './implement/clear';
-import { implementerTurns, isPractised, type Known } from './implement/turns';
+import type { lookTriaged } from './implement/look';
+import { implementerTurns, isPractised } from './implement/turns';
 import { goneBots, isGone, type BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
@@ -276,15 +277,8 @@ export type BotSchedulerDeps = {
   implement: (job: BotJob) => Promise<BotResult>;
   tryImplement: (job: BotJob) => Promise<BotResult>;
   implementLook: (
-    o: {
-      project: string;
-      place: string;
-      bot: BotPage;
-      skip: string[];
-      skipNew?: string[];
-      onlyAnswers?: boolean;
-    } & Known,
-  ) => Promise<{ found: BotFound[]; note?: string }>;
+    o: { project: string } & Parameters<typeof lookTriaged>[1],
+  ) => ReturnType<typeof lookTriaged>;
   releaseOwnClaims: (o: { project: string; place: string }) => Promise<void>;
   now: () => number;
   /** Calls `fn` every `ms`; returns how to stop. */
@@ -302,10 +296,6 @@ export type BotSchedulerDeps = {
 };
 
 type Queued = BotFound & { botId: string };
-
-/** The key a queued or stopped target is kept under (`jobKey`). */
-const keyOf = (t: { itemId: number; repo?: string | null }): string =>
-  jobKey({ repo: t.repo ?? null, itemId: t.itemId });
 
 /** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
 const dayStart = (now: number): number => {
@@ -331,7 +321,7 @@ export function shadowDone(
     .filter((r) => r.shadow === true && r.botId === botId && !r.unread);
   const from = dayStart(now);
   return {
-    targets: [...new Set(mine.filter(isPractised).map(keyOf))],
+    targets: [...new Set(mine.filter(isPractised).map(jobKey))],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
@@ -450,7 +440,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     project: string,
     botId: string,
     t: { itemId: number; repo?: string | null },
-  ) => `${project}:${botId}:${keyOf(t)}`;
+  ) => `${project}:${botId}:${jobKey(t)}`;
   /** Projects whose last look failed: the next look that works takes that failure back. */
   const lookFailed = new Set<string>();
   /** Per project, how many looks it had: which bot's items go first in the next one. */
@@ -616,7 +606,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return mine(looked.found);
     }
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
-    const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
+    const tags = kindTags(bot);
     const closed = blocksOf(bot).starts === 'closed-work-item';
     const fresh = closed
       ? await tracker.marks.keeperCandidates(place, bot.since, skip, tags)
@@ -637,7 +627,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         botId: bot.id,
       })),
       ...stale
-        .filter((i) => !skip.includes(keyOf({ itemId: i.id, repo: i.repo })))
+        .filter((i) => !skip.includes(jobKey({ itemId: i.id, repo: i.repo })))
         .map((i) => ({
           itemId: i.id,
           takeOver: true,
@@ -806,7 +796,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       if (!b) return true;
       if (!b.shadow || q.live) return false;
       const done = doneInShadow(project, b, now);
-      return done.full || done.targets.includes(keyOf(q));
+      return done.full || done.targets.includes(jobKey(q));
     };
     // An item of a bot that is held keeps its place, and the others pass it.
     let at = 0;
@@ -913,14 +903,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       r.id !== result.runId &&
       r.botId === bot.id &&
       r.outcome === 'lost-claim' &&
-      keyOf(r) === keyOf(next) &&
+      jobKey(r) === jobKey(next) &&
       Date.parse(r.startedAt) > now - ITEM_SKIP_MS;
     if (
       result.outcome === 'lost-claim' &&
       result.runId !== null &&
       d.store.runs(project).some(lostBefore)
     )
-      leaveAlone(project, bot.id, keyOf(next));
+      leaveAlone(project, bot.id, jobKey(next));
     const why = result.reason ?? 'It could not run';
     if (result.outcome === 'failed' && result.kind === 'limit') {
       // Nobody's failure: the item is next again as soon as the limit has room. (One that is too big for the limit
@@ -936,7 +926,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         project,
         queue.filter((q) => botModelOf(now, q.botId) !== model),
       );
-      leaveAlone(project, bot.id, keyOf(next));
+      leaveAlone(project, bot.id, jobKey(next));
       // Another model than the chosen one may cost money the colleague never agreed to: off at once.
       if (why === WRONG_MODEL) await d.store.modelOff(project, model, why);
       else await d.store.modelFailed(project, model, why);
@@ -945,7 +935,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       queues.set(project, []);
       // And the item is left for an hour: if it is this one item that goes badly, the others still get
       // their turn, and a run that posts takes the failure back.
-      leaveAlone(project, null, keyOf(next));
+      leaveAlone(project, null, jobKey(next));
       await d.store.setupFailed(project, why);
     }
     say('nothing-new');
@@ -1092,7 +1082,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
       if (current && !current.isTry)
-        leaveAlone(current.project, null, keyOf(current));
+        leaveAlone(current.project, null, jobKey(current));
       abortRun();
       await chain;
     },
@@ -1104,8 +1094,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       target: { itemId: number; repo: string | null },
     ): void {
       for (const bot of [null, botId])
-        stopped.delete(stopKey(project, bot, keyOf(target)));
-      implementer.forget(project, botId, keyOf(target));
+        stopped.delete(stopKey(project, bot, jobKey(target)));
+      implementer.forget(project, botId, jobKey(target));
       // Whoever gives it back may have put the repository right.
       resting.delete(restKey(project, botId));
       given.add(givenKey(project, botId, target));
@@ -1120,7 +1110,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         botId: string;
         itemId: number;
         repo?: string | null;
-      }) => t.botId === botId && keyOf(t) === keyOf(target);
+      }) => t.botId === botId && jobKey(t) === jobKey(target);
       return (
         given.has(givenKey(project, botId, target)) ||
         (queues.get(project) ?? []).some(same) ||

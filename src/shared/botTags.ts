@@ -181,6 +181,16 @@ export const CHECK_MARKS = [
 export const withoutCheck = (tags: string[]): string[] =>
   CHECK_MARKS.reduce(without, tags);
 
+/** The tags of a bot, or of a stored run's bot; a run without a kind is Triage's. */
+export const kindTags = (b: { kind?: string; id: string }): KindTags =>
+  b.kind === 'custom'
+    ? customTags(b.id)
+    : b.kind === 'keeper'
+      ? KEEPER_TAGS
+      : b.kind === 'implementer'
+        ? IMPLEMENTER_TAGS
+        : BOT_TAGS;
+
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
 /**

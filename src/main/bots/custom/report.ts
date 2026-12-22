@@ -4,14 +4,7 @@ import {
   type CustomPoint,
   type CustomReport,
 } from '../../../shared/botCustom';
-import type { ReportWorld } from '../report';
-
-const obj = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
-const text = (v: unknown): string | null =>
-  typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+import { obj, text, type ReportWorld } from '../report';
 
 /** Whether an object a model said is a custom bot's report (and not some other JSON it happened to print). */
 export const isCustomReport = (r: Record<string, unknown>): boolean =>

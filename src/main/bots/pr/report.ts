@@ -3,13 +3,7 @@ import {
   type PrFinding,
   type PrReport,
 } from '../../../shared/botPr';
-
-const obj = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
-const text = (v: unknown): string | null =>
-  typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+import { obj, text } from '../report';
 
 /** Whether an object a model said is a pull request bot's report. */
 export const isPrReport = (r: Record<string, unknown>): boolean =>

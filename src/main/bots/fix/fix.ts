@@ -40,6 +40,7 @@ import {
   type FixStep,
 } from './prepare';
 import { fixPrompt } from './prompt';
+import { obj } from '../report';
 
 /**
  * A run of a bot that starts on a failed build: once per build, across computers.
@@ -258,10 +259,6 @@ const find = async (
     )
   ).find((b) => b.id === buildOfKey(o.itemId)) ?? null;
 
-const obj = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
 /** Whether an object a model said is a fix's report. */
 export const isFixReport = (r: Record<string, unknown>): boolean =>
   typeof r.why === 'string' || r.nothing === true;

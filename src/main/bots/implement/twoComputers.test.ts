@@ -78,7 +78,7 @@ async function computer(
     brain: true,
     hasTask: () => false,
     workRepositories: async () => [
-      { name: 'web', here: true, place: 'Shellie' },
+      { name: 'web', here: true, place: 'Shellie', path: '/code' },
     ],
     prepare: async () => ({
       work: dir,
