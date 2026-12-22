@@ -103,6 +103,37 @@ const statusOf = (gh: ReturnType<typeof fake>) =>
   parseStatus(gh.comments[4][0].body);
 
 describe('runNotify', () => {
+  it('releases an issue the agents opened themselves without a comment for a reporter', async () => {
+    const gh = fake({
+      state: 'open',
+      releases: [
+        {
+          tag_name: 'v1.53.0',
+          published_at: '2026-10-26T11:40:00Z',
+          contains: true,
+        },
+      ],
+    });
+    gh.issue.user = { login: bot };
+    await runNotify(opts(gh) as never);
+    expect(gh.writes.filter((w) => w.startsWith('comment'))).toEqual([]);
+    expect(gh.writes).toContain('close #4');
+    expect(statusOf(gh)).toMatchObject({
+      state: 'released',
+      release: 'v1.53.0',
+    });
+  });
+
+  it('closes a bot-opened issue with no app change without a comment', async () => {
+    const gh = fake({ state: 'open' });
+    gh.issue.user = { login: bot };
+    gh.files = ['docs/a.md'];
+    await runNotify(opts(gh) as never);
+    expect(gh.writes.filter((w) => w.startsWith('comment'))).toEqual([]);
+    expect(gh.writes).toContain('close #4');
+    expect(statusOf(gh)).toMatchObject({ state: 'released' });
+  });
+
   it('tells the reporter the first release that has the fix, and closes the issue', async () => {
     const gh = fake({
       state: 'open',

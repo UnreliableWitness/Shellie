@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseConfig } from './config.mjs';
-import { createGitHub, readTokenFile } from './github.mjs';
+import { createGitHub, readTokenFile, withRetry } from './github.mjs';
 import { COLUMNS } from './project-columns.mjs';
 import { planSync, readyRank } from './project-sync.mjs';
 
@@ -30,7 +30,7 @@ const COLORS = {
 /** GraphQL through gh, with the project token in gh's own environment only. */
 export function createGraphQL(token) {
   const env = { ...process.env, GH_TOKEN: token };
-  return (query, variables = {}) =>
+  const once = (query, variables) =>
     new Promise((resolve, reject) => {
       const child = execFile(
         'gh',
@@ -50,6 +50,11 @@ export function createGraphQL(token) {
         },
       );
       child.stdin.end(JSON.stringify({ query, variables }));
+    });
+  // GitHub briefly unavailable: tried again; a mutation only when nothing can have happened (withRetry)
+  return (query, variables = {}) =>
+    withRetry(() => once(query, variables), {
+      write: /^\s*mutation\b/.test(query),
     });
 }
 

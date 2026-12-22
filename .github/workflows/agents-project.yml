@@ -4,17 +4,10 @@
 # a personal account's projects. No agent runs here.
 name: Agents · project board
 on:
-  workflow_run:
-    workflows:
-      [
-        'Agents · triage',
-        'Agents · implement',
-        'Agents · PR',
-        'Agents · notify',
-        'Agents · nightly',
-      ]
-    types: [completed]
-  # GitHub has no event for a card moved on a personal account's board: the poll picks those up
+  # the pollers start it (workflow_dispatch) right after they changed an issue's labels or state, or an agent PR's
+  # labels; no workflow_run, which started it after every poll of every agent workflow, changed or not.
+  # GitHub has no event for a card moved on a personal account's board: the poll picks those up, and whatever
+  # the nightly agent opens.
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:

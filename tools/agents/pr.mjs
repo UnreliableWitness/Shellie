@@ -15,7 +15,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
-import { createGitHub, readTokenFile } from './github.mjs';
+import {
+  createGitHub,
+  readTokenFile,
+  setOutputs,
+  startsImplement,
+} from './github.mjs';
 import { bundleGit, runAgentJob, workDir } from './implement.mjs';
 import { needsRelease } from '../release/needs-release.mjs';
 import { carriedReview, carriedVerification, isMergeOfMain } from './carry.mjs';
@@ -142,7 +147,7 @@ const byHuman = (commit, bot) => {
 };
 
 /** The issue side of a merged PR, whoever merged it. */
-async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr }) {
+async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr, author }) {
   const { comment, status } = await statusOf(gh, n, bot);
   await gh.addLabels(n, ['agent:merged']);
   for (const l of ['agent:pr-open', 'claude-working'])
@@ -154,6 +159,8 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr }) {
     { ...status, state: 'merged', mergeSha, mergedAt },
     `**Merged** in #${pr}. The reporter is told here when a release has it.`,
   );
+  // an issue the agents opened themselves (the nightly agent's) has no reporter to tell
+  if (author === bot) return;
   // releases are bundled (twice a day): say when to expect it, unless the change has no app files at all,
   // which the notifier closes at once
   let files = null;
@@ -181,7 +188,9 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr }) {
  * @param {{ gh: any, config: any, trusted: any, mode: string, now: Date, summary: (l: string) => void,
  *   rerun?: (runId: number) => Promise<void> }} o
  *   rerun: re-runs a workflow run's failed jobs (the workflow's own token; the App may only read Actions)
- * @returns {Promise<{ fix: FixTask | null, verify: VerifyTask | null }>} at most one of each per poll
+ * @returns {Promise<{ fix: FixTask | null, verify: VerifyTask | null, failures: number, startImplement: boolean }>}
+ *   at most one fix and one verify per poll; failures: PRs or issues whose handling threw; startImplement: an agent
+ *   PR merged, closed or was parked for the owner, so a new issue may be picked
  */
 export async function runDecide({
   gh,
@@ -194,11 +203,15 @@ export async function runDecide({
 }) {
   if (!LIVE_MODES.includes(mode)) {
     summary(`PR poller is off (AGENTS_MODE=${mode || 'unset'}).`);
-    return { fix: null, verify: null };
+    return { fix: null, verify: null, failures: 0, startImplement: false };
   }
   const bot = config.botLogin;
   const trustedHuman = (login) => login !== bot && isTrusted(trusted, login);
 
+  // handling that threw (reported in the summary, the rest still handled): the run fails at the end
+  let failures = 0;
+  // an agent PR merged, closed or parked for the owner: the implementer may take the next issue now
+  let startImplement = false;
   // issues whose agent PR was merged or closed since the last poll; open or closed, since a merge with
   // "Fixes #n" closes the issue at once
   for (const issue of await gh.listIssuesByLabel('agent:pr-open')) {
@@ -206,8 +219,13 @@ export async function runDecide({
       const { comment, status } = await statusOf(gh, issue.number, bot);
       if (!status?.pr) continue;
       const done = prBookkeeping(await gh.getPull(status.pr));
+      if (done) startImplement = true;
       if (done?.outcome === 'merged') {
-        await markMerged(gh, issue.number, bot, { ...done, pr: status.pr });
+        await markMerged(gh, issue.number, bot, {
+          ...done,
+          pr: status.pr,
+          author: issue.user?.login,
+        });
         summary(`#${issue.number}: PR #${status.pr} was merged`);
       } else if (done?.outcome === 'closed') {
         await gh.addLabels(issue.number, ['agent:needs-owner']);
@@ -225,6 +243,7 @@ export async function runDecide({
         );
       }
     } catch (e) {
+      failures++;
       summary(`#${issue.number}: bookkeeping failed: ${e.message}`);
     }
   }
@@ -455,22 +474,29 @@ export async function runDecide({
           : d.reason?.startsWith('owner silent for')
             ? `Merged: nobody objected for ${Number(config.silentMergeHours)} hours.${v?.question ? ` The verifier's open question was: ${verifierText(v.question)}` : ''}`
             : '';
-      if (why)
-        try {
-          await gh.comment(pr.number, why);
-        } catch (e) {
-          summary(
-            `PR #${pr.number}: the merge comment could not be posted: ${e.message}`,
-          );
-        }
+      // in the status comment, edited in place: GitHub already tells everyone watching that it merged
+      try {
+        await savePr(`**Agent PR status:** ${why || 'Merged.'}`);
+      } catch (e) {
+        summary(
+          `PR #${pr.number}: the merge reason could not be written: ${e.message}`,
+        );
+      }
       await gh.deleteBranch(pr.head.ref).catch(() => {});
       const after = await gh.getPull(pr.number);
+      startImplement = true;
+      const author = await gh
+        .getIssue(prState.issue)
+        .then((i) => i?.user?.login)
+        .catch(() => undefined);
       await markMerged(gh, prState.issue, bot, {
         mergeSha: after.merge_commit_sha,
         mergedAt: after.merged_at ?? now.toISOString(),
         pr: pr.number,
+        author,
       });
     } else if (d.action === 'awaits-owner') {
+      startImplement = true;
       const v = prState.verify?.[sha];
       let mergesOn = '';
       if (d.timerHours !== undefined) {
@@ -519,6 +545,7 @@ export async function runDecide({
           : `**Agent PR status:** waiting for the owner (${d.reasons.join('; ')}).`,
       );
     } else if (d.action === 'give-up') {
+      startImplement = true;
       await gh.addLabels(pr.number, ['agent:hold-merge']);
       await gh.addLabels(prState.issue, ['agent:needs-owner']);
       await gh.comment(
@@ -747,6 +774,7 @@ export async function runDecide({
     try {
       await handle(listed);
     } catch (e) {
+      failures++;
       summary(`PR #${listed.number}: failed: ${e.message}`);
     }
   }
@@ -754,10 +782,11 @@ export async function runDecide({
     try {
       await handleDependabot(listed);
     } catch (e) {
+      failures++;
       summary(`Dependabot PR #${listed.number}: failed: ${e.message}`);
     }
   }
-  return { fix: task, verify: verifyTask };
+  return { fix: task, verify: verifyTask, failures, startImplement };
 }
 
 /** The verifier's words in a comment: sliced, and escaped like the verifier's own comment (no mention, HTML or heading). */
@@ -959,8 +988,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       repo,
       readTokenFile(process.env.AGENTS_ACTIONS_TOKEN_FILE),
     );
-    const { fix, verify } = await runDecide({
-      gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
+    const gh = createGitHub(
+      repo,
+      readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+    );
+    const { fix, verify, failures, startImplement } = await runDecide({
+      gh,
       rerun: (id) => actions.rerunFailedJobs(id),
       config,
       trusted,
@@ -978,11 +1011,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         join(workDir(), 'verify-task.json'),
         JSON.stringify(verify, null, 2),
       );
-    if (process.env.GITHUB_OUTPUT)
-      appendFileSync(
-        process.env.GITHUB_OUTPUT,
-        `pr=${fix?.pr ?? ''}\nverify_pr=${verify?.pr ?? ''}\n`,
-      );
+    // the workflow starts the board sync and the implementer only when something changed, and fails the
+    // run after its other steps when a PR's handling threw
+    setOutputs({
+      pr: fix?.pr ?? '',
+      verify_pr: verify?.pr ?? '',
+      board: gh.changes().board,
+      implement: startImplement,
+      failed: failures,
+    });
   } else if (step === 'run') {
     const task = readJson(join(workDir(), 'fix-task.json'));
     task.images = await downloadImages(
@@ -1013,14 +1050,20 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     );
   } else if (step === 'publish') {
     const token = readTokenFile(process.env.AGENTS_GH_TOKEN_FILE);
+    const gh = createGitHub(repo, token);
     await runPublishFix({
-      gh: createGitHub(repo, token),
+      gh,
       config,
       task: readJson(join(workDir(), 'fix-task.json')),
       result: readJson(join(workDir(), 'result', 'result.json')),
       git: bundleGit(join(workDir(), 'result', 'branch.bundle'), repo, token),
       now: new Date(),
       summary,
+    });
+    // a fixer that gave up parks the PR (agent:hold-merge): the board shows it, and the implementer may go on
+    setOutputs({
+      board: gh.changes().board,
+      implement: startsImplement(gh.changes()),
     });
   } else {
     console.error('usage: pr.mjs decide | run | publish');
