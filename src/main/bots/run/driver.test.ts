@@ -13,6 +13,7 @@ import {
   runBot,
   setupReason,
   STOPPED,
+  TargetGone,
   TOO_BIG,
   tryBot,
   WRONG_MODEL,
@@ -253,6 +254,26 @@ describe('one rule when it goes wrong', () => {
       reason: 'OpenCode is not installed',
     });
     expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('a target that is gone by the time of the post is nobody’s failure', async () => {
+    const gone = toy({
+      post: async () => {
+        throw new TargetGone('Somebody closed the note');
+      },
+    });
+    expect(await runBot(deps(), gone, job())).toEqual({
+      outcome: 'lost-claim',
+      runId: 'run-1',
+    });
+    expect(steps.at(-1)).toBe('release');
+    expect(store.run('c1', 'run-1')).toMatchObject({
+      outcome: 'lost-claim',
+      reason: 'Somebody closed the note',
+      posted: false,
+      tokens: 10,
+    });
     expect(store.itemFailures('c1', 7)).toBeNull();
   });
 

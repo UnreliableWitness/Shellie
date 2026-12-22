@@ -28,6 +28,7 @@ import type { Lock } from './lock';
  *            against the target. A target that is too big for the limit (`tooBig`) is a failure of its own
  *   agent    the agent's (not installed, signed out, gone quiet, another model answered): the same
  *   setup    this computer's other reasons (the tracker, its sign-in, git), or anything after the bot wrote: the same
+ *   gone     the target is not the run's any more (`TargetGone`): the same, and the run ends `lost-claim`
  *   target   the target's own (no usable report, commits that cannot be fetched): counted on this computer, which
  *            leaves it for an hour, and the lock leaves what says how often computers may still try it
  *
@@ -46,6 +47,11 @@ export class SetupFailure extends Error {}
 /** A setup failure of the agent itself: it is the model's the run went with. */
 export class AgentFailure extends SetupFailure {}
 export class ItemFailure extends Error {}
+/**
+ * The target is not this run's any more (closed, or taken by someone, while the agent read), found before anything was
+ * written. Nobody's failure: the claim is given back and the run ends as one that lost its claim.
+ */
+export class TargetGone extends Error {}
 
 export function setupReason(e: unknown): string | null {
   if (e instanceof SetupFailure) return e.message;
@@ -446,6 +452,11 @@ export async function runBot<T, F extends Folder, M extends Made>(
       ...(noAgent ? { noAgent } : {}),
     };
   } catch (e) {
+    if (e instanceof TargetGone && !wrote) {
+      await held.release(false);
+      await end(d, job, run, { outcome: 'lost-claim', reason: e.message });
+      return { outcome: 'lost-claim', runId: run.id };
+    }
     const big = tooBig(d, job, run.id, e);
     const f = failure(job.signal, e, wrote, big);
     if (f.outcome === 'failed' && f.kind === 'item')

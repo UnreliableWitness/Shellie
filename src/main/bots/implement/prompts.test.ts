@@ -52,7 +52,7 @@ describe('what the Implementer is told for its check', () => {
 
   it('keeps the bar for asking when the team changed the job', () => {
     expect(prompt({ job: 'j' })).toContain(
-      'Ask only when two readings would give different software',
+      'Apart from asking whether it can be closed, ask only when two readings would give different software',
     );
   });
 

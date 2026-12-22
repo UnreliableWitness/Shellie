@@ -7,6 +7,9 @@ import {
   isQuestion,
   MAX_ROUNDS,
   REPLY_LINE,
+  renderGaveUp,
+  renderQuestions,
+  saidGaveUp,
 } from './botImplement';
 
 const NOW = Date.parse('2026-12-22T12:00:00Z');
@@ -179,5 +182,51 @@ describe('answerState', () => {
     ],
   ])('%s', (_name, comments, rounds, state) => {
     expect(answerState(comments, NOW)).toEqual({ rounds, state });
+  });
+});
+
+describe('the comments it posts', () => {
+  const q = (question: string) => ({
+    question,
+    why: 'Two lists show it.',
+    otherwise: 'The first list.',
+  });
+
+  it('asks in one fixed shape', () => {
+    const one = renderQuestions({
+      questions: [q('Which list?')],
+      approach: 'a',
+    });
+    expect(one).toBe(
+      [
+        'Before this can be built, one thing needs an answer.',
+        '1. **Which list?**',
+        '   Why it matters: Two lists show it.',
+        '   If nobody minds: The first list.',
+        'Reply here and I will look again.',
+        'Implementer, by Shellie',
+      ].join('\n\n'),
+    );
+    expect(isQuestion(one)).toBe(true);
+    const five = renderQuestions({
+      questions: ['a', 'b', 'c', 'd', 'e'].map(q),
+      approach: null,
+    });
+    expect(five).toContain('five things need an answer.');
+    expect(five).toContain('5. **e**');
+  });
+
+  it('is known when it gave up, until a person says more', () => {
+    const at = (text: string) => ({ text });
+    const gaveUp = renderGaveUp();
+    expect(gaveUp).toBe(
+      'I asked three times and this is still not clear enough to build. A person should take it from here.\n\nImplementer, by Shellie',
+    );
+    expect(isAnyBotComment(gaveUp)).toBe(true);
+    expect(isQuestion(gaveUp)).toBe(false);
+    expect(saidGaveUp([])).toBe(false);
+    expect(saidGaveUp([at('Go'), at(gaveUp)])).toBe(true);
+    expect(saidGaveUp([at(gaveUp), at('Triage, by Shellie')])).toBe(true);
+    expect(saidGaveUp([at(gaveUp), at('The second')])).toBe(false);
   });
 });

@@ -15,6 +15,7 @@ import {
   TRIAGE_OPS,
   withClaim,
   withFailed,
+  withCheck,
   withTriage,
   withoutClaim,
   withoutFailed,
@@ -141,6 +142,31 @@ describe('the Implementer’s tags', () => {
       'triaged',
       'implementer-checking',
       'implementer-checking-00c1a1',
+    ]);
+  });
+
+  it('says what a check came to, in place of the claim and an open question', () => {
+    const claimed = [
+      'triaged',
+      'Implementer-Asked',
+      'implementer-checking',
+      'implementer-checking-00c1a1',
+    ];
+    expect(withCheck(claimed, 'asked')).toEqual([
+      'triaged',
+      'Implementer-Asked',
+    ]);
+    expect(withCheck(claimed, 'clear')).toEqual([
+      'triaged',
+      'implementer-clear',
+    ]);
+    expect(withCheck(claimed, 'failed')).toEqual([
+      'triaged',
+      'implementer-check-failed',
+    ]);
+    expect(withCheck(['triaged'], 'asked')).toEqual([
+      'triaged',
+      'implementer-asked',
     ]);
   });
 

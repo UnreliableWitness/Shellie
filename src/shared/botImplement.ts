@@ -1,5 +1,6 @@
 /** The Implementer's rules that need no tracker: how its comments are known, and when a question has an answer. */
 
+import { plain } from './botComment';
 import { linesOf } from './botCustom';
 
 /** The last line of every comment of the Implementer. */
@@ -123,4 +124,44 @@ export type ImplementResult = {
   round: number;
   /** The question comment is on the item. */
   asked: boolean;
+  /** A person picked the item: its answer is looked at outside the rules of the look. */
+  picked?: true;
 };
+
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];
+
+/**
+ * The comment that asks. Shellie writes it, and the model's words go in as plain text only. The approach stays on the
+ * run's page: it names files, and the questions are for people who know the product.
+ */
+export function renderQuestions(
+  o: Pick<ImplementResult, 'questions' | 'approach'>,
+): string {
+  const n = o.questions.length;
+  return [
+    `Before this can be built, ${NUMBERS[n] ?? n} ${n === 1 ? 'thing needs' : 'things need'} an answer.`,
+    ...o.questions.flatMap((q, i) => [
+      // In bold, so that a question that starts with a `#` or a `-` makes no heading or list.
+      `${i + 1}. **${plain(q.question, CLEAR_LIMITS.question)}**`,
+      `   Why it matters: ${plain(q.why, CLEAR_LIMITS.why)}`,
+      `   If nobody minds: ${plain(q.otherwise, CLEAR_LIMITS.otherwise)}`,
+    ]),
+    REPLY_LINE,
+    IMPLEMENTER_SIGNATURE,
+  ].join('\n\n');
+}
+
+const GAVE_UP =
+  'I asked three times and this is still not clear enough to build. A person should take it from here.';
+
+/** The comment that leaves an item to a person after the last round. */
+export const renderGaveUp = (): string =>
+  `${GAVE_UP}\n\n${IMPLEMENTER_SIGNATURE}`;
+
+/** Whether the bot said that it gave up and no person wrote since. `comments` come oldest first. */
+export function saidGaveUp(comments: { text: string }[]): boolean {
+  const last = comments.findLast(
+    (c) => !isAnyBotComment(c.text) || ownLines(c.text).at(-2) === GAVE_UP,
+  );
+  return last !== undefined && isAnyBotComment(last.text);
+}

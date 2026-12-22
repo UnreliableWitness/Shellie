@@ -80,6 +80,7 @@ async function judge(
   place: string,
   item: BotItem,
   fromPerson: boolean,
+  claimed = false,
 ): Promise<Judged> {
   const has = (tag: string) => hasTag(item.tags, tag);
   if (item.closedDate !== null) return 'changed';
@@ -93,6 +94,7 @@ async function judge(
     if (risk !== 'low' && risk !== 'medium') return 'changed';
   }
   if (
+    !claimed &&
     has(IMPLEMENTER_TAGS.claim) &&
     d.now() - Date.parse(item.changedDate) <= STALE_CLAIM_MS
   )
@@ -134,11 +136,13 @@ export async function readTarget(
     repo: string | null;
     /** A person picked it: triaged or not, any size, risk, type and assignee. */
     asked: boolean;
+    /** The run that asks holds the claim on it. */
+    claimed?: boolean;
   },
 ): Promise<ImplementTarget | null> {
   const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
   if (!item) return null;
-  const judged = await judge(d, o.place, item, o.asked);
+  const judged = await judge(d, o.place, item, o.asked, o.claimed);
   return typeof judged === 'string' ? null : judged;
 }
 

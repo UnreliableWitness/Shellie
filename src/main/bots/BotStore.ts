@@ -26,7 +26,7 @@ const RunSchema = z.object({
   endedAt: z.string().nullable(),
   /**
    * `posted`: the comment and tags are on the item. `tried`: a try, nothing posted. `lost-claim`: another computer
-   * was first. `stopped`: stopped by the person, a quit or sleep.
+   * was first, or the item changed during the run. `stopped`: stopped by the person, a quit or sleep.
    */
   outcome: z.enum([
     'running',
@@ -84,6 +84,7 @@ const RunSchema = z.object({
       ),
       round: z.number().int(),
       asked: z.boolean(),
+      picked: z.literal(true).optional(),
     })
     .optional() satisfies z.ZodType<ImplementResult | undefined>,
   /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */

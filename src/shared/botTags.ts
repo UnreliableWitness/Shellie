@@ -151,6 +151,19 @@ export const TRIAGE_OPS = tagOps(BOT_TAGS);
 export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 export const IMPLEMENTER_OPS = tagOps(IMPLEMENTER_TAGS);
 
+/** The tags of an item after the Implementer's check: the claim comes off, and so does an answered question. */
+export function withCheck(
+  tags: string[],
+  outcome: 'asked' | 'clear' | 'failed',
+): string[] {
+  const free = IMPLEMENTER_OPS.withoutClaim(tags);
+  if (outcome === 'asked') return withTag(free, IMPLEMENTER_MARKS.asked);
+  return withTag(
+    without(free, IMPLEMENTER_MARKS.asked),
+    outcome === 'clear' ? IMPLEMENTER_MARKS.clear : IMPLEMENTER_TAGS.failed,
+  );
+}
+
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
 /**

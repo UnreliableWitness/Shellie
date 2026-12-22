@@ -85,7 +85,7 @@ ${before}
 
 Only \`unclear\` and \`too-big\` have questions. They go on the work item, to people who know the product and not the code.
 
-- First look in the item, its comments, the brain and the code. Ask only when two readings would give different software and none of these settles it. How to build it is yours to choose.
+- First look in the item, its comments, the brain and the code. Apart from asking whether it can be closed, ask only when two readings would give different software and none of these settles it. How to build it is yours to choose.
 - Ask one thing per question, in plain words, without file names or code terms.
 - \`otherwise\` is what happens if nobody minds: one definite choice, as close as you can to how it works today. When you ask whether the item can be closed, it is that a person closes it.
 - \`unclear\`: at most ${CLEAR_LIMITS.questions}, the one that changes most first. \`too-big\`: exactly one, whether to split the item or let a person do it; \`why\` says what makes it too big, \`otherwise\` which of the two you advise.

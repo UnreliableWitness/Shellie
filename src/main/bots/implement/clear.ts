@@ -1,0 +1,382 @@
+import { randomBytes } from 'node:crypto';
+import {
+  answerState,
+  isQuestion,
+  MAX_ROUNDS,
+  renderGaveUp,
+  renderQuestions,
+  saidGaveUp,
+  type AnswerState,
+  type ImplementResult,
+} from '../../../shared/botImplement';
+import {
+  hasTag,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
+  IMPLEMENTER_TAGS,
+  riskOf,
+  sizeOf,
+  withCheck,
+} from '../../../shared/botTags';
+import { botItemKey, jobKey, type BotItem } from '../../../shared/botTracker';
+import type { BotRun } from '../BotStore';
+import type { RunFolder } from '../prepare';
+import {
+  ItemFailure,
+  postTried,
+  runBot,
+  SetupFailure,
+  TargetGone,
+  tryBot,
+  type BotJob,
+  type BotPath,
+  type BotResult,
+} from '../run/driver';
+import { ITEM_FAILURES, itemLock, writeTags } from '../run/itemLock';
+import type { Lock } from '../run/lock';
+import { RECENT_ITEMS, type TriageDeps } from '../triage';
+import {
+  lookBlocked,
+  readTarget,
+  type ImplementLookDeps,
+  type ImplementTarget,
+} from './look';
+import { clearPrompt } from './prompts';
+import { checkClearReport, isClearReport } from './report';
+
+/**
+ * The Implementer's check: whether an item is clear enough to build. Its run is the driver's (`run/driver.ts`):
+ *
+ *   claim    `implementer-checking` behind the item's revision (`run/itemLock.ts`)
+ *   run      read-only agent in a folder with the item, its comments, the brain and the `work` repositories
+ *   check    what it hands back, against what is there (`report.ts`)
+ *   post     the item and its comments are read again first: one that somebody closed, started or took is left as
+ *            it is. Then the questions (or that it gave up), if any, and the tag that says what the check came to
+ *
+ * No question is posted beside one that is still open, nor a second "I gave up": when a computer was lost between
+ * the comment and the tags, the next run finds the comment and only finishes the tags.
+ */
+export type ImplementDeps = Omit<TriageDeps, 'prepare'> &
+  ImplementLookDeps & {
+    /** As Triage's, with only these of the project's repositories in the folder: the `work` ones, by name. */
+    prepare: (
+      o: Parameters<TriageDeps['prepare']>[0] & { repositories: string[] },
+    ) => ReturnType<TriageDeps['prepare']>;
+  };
+
+type Folder = RunFolder & {
+  /** The questions on the item before this run. */
+  before: AnswerState;
+};
+type Made = {
+  implement: ImplementResult;
+  /** Null when the check has nothing to say on the item. */
+  comment: string | null;
+  notes: string[];
+};
+/** `refused`: why a try cannot be posted on the item as it is now. */
+type Target = ImplementTarget & { refused?: string | null };
+
+const CHANGED = 'The item changed during the run, so nothing was posted';
+const NOT_FREE =
+  'The bot cannot take this item: it is gone or closed, somebody is working on it, or the bot already asked about it or is done with it';
+const ONLY_TAGS = 'The comment was already there; only the tags were finished';
+
+type KeptRun = Pick<BotRun, 'itemId' | 'repo' | 'implement'>;
+const keysOf = (runs: KeptRun[], which: (r: ImplementResult) => boolean) =>
+  new Set(
+    runs
+      .filter((r) => r.implement && which(r.implement))
+      .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
+  );
+
+/** The items this computer asked about, by key, from the runs it keeps. Only an Implementer's run has `implement`. */
+export const postedHere = (runs: KeptRun[]): Set<string> =>
+  keysOf(runs, (r) => r.asked);
+/** Those of them that a person picked. */
+export const pickedHere = (runs: KeptRun[]): Set<string> =>
+  keysOf(runs, (r) => r.asked && r.picked === true);
+
+/** Somebody still has to answer, or is answering. */
+const isOpen = (s: AnswerState) =>
+  s.state === 'waiting' || s.state === 'settling';
+
+/** What stands on the item once the check is done. */
+const outcomeOf = (r: ImplementResult): Parameters<typeof withCheck>[1] =>
+  r.result === 'clear'
+    ? 'clear'
+    : r.result === 'asked' || r.result === 'too-big'
+      ? 'asked'
+      : 'failed';
+
+/**
+ * The bot's path through the driver, for one run. `picked`: a person picked the item. `trying` is the run of a try
+ * that is being posted.
+ */
+function clearPath(
+  d: ImplementDeps,
+  place: string,
+  picked: boolean,
+  trying?: BotRun,
+): BotPath<Target, Folder, Made> {
+  const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
+  // Strict: a read that failed must never pass for "nothing was asked".
+  const commentsOf = (item: BotItem) =>
+    d.tracker.items.comments(botItemKey(place, item.repo, item.id), {
+      strict: true,
+    });
+
+  // The mark is known here, so that this run can tell its claim from another computer's.
+  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
+  const isMine = (tags: string[]) => IMPLEMENTER_OPS.claimIs(tags, token);
+  const items = itemLock(
+    { tracker: d.tracker, now: d.now, claimToken: () => token },
+    place,
+    IMPLEMENTER_OPS,
+  );
+  const lock: Lock<Target> = {
+    jitterMs: items.jitterMs,
+    async claim({ item }, o) {
+      const held = await items.claim(item, o);
+      if (!held) return null;
+      // The item lock leaves its claim on an item that changed since. Here a changed item is one a person may just
+      // have closed or taken, and nobody would ever take the claim off that.
+      const off = (change: (tags: string[]) => string[]) =>
+        writeTags(d, at(item), (tags) =>
+          isMine(tags) ? change(tags) : tags,
+        ).then(
+          () => undefined,
+          // It is taken over when it is old enough.
+          () => undefined,
+        );
+      return {
+        record: held.record,
+        release: () => off(IMPLEMENTER_OPS.withoutClaim),
+        failed: (count) =>
+          off(
+            count >= ITEM_FAILURES
+              ? (tags) => withCheck(tags, 'failed')
+              : IMPLEMENTER_OPS.withoutClaim,
+          ),
+      };
+    },
+  };
+
+  /** Why the questions of the try cannot go on the item as it is now; null when they can. */
+  async function refusedFor(
+    run: BotRun,
+    item: BotItem,
+    free: boolean,
+  ): Promise<string | null> {
+    const has = (tag: string) => hasTag(item.tags, tag);
+    if (item.closedDate !== null) return 'The item was closed in the meantime';
+    if (has(IMPLEMENTER_TAGS.done))
+      return 'The item was finished in the meantime';
+    if (has(IMPLEMENTER_MARKS.clear))
+      return 'The item was found clear in the meantime';
+    if (has(IMPLEMENTER_MARKS.working)) return 'The item is being built';
+    if (has(IMPLEMENTER_TAGS.failed))
+      return 'The item was left to a person in the meantime';
+    if (!free) {
+      if (has(IMPLEMENTER_TAGS.claim))
+        return 'Another computer is checking the item now';
+      return has(IMPLEMENTER_MARKS.asked)
+        ? 'The item already has questions that wait for an answer'
+        : 'Somebody is working on the item now';
+    }
+    const now = answerState(await commentsOf(item), d.now());
+    // Zero for a run that gave up: it asked nothing after the last round.
+    const round = run.implement?.round || MAX_ROUNDS + 1;
+    // An open question without its tag is what an earlier press left halfway: posting again finishes it.
+    return !isOpen(now) && now.rounds >= round
+      ? 'The item was asked about and answered in the meantime; try it again'
+      : null;
+  }
+
+  return {
+    async find(o) {
+      const target = await readTarget(d, { ...o, asked: picked });
+      if (!trying) return target;
+      const item =
+        target?.item ??
+        (await d.tracker.items.forBot(o.place, o.itemId, o.repo));
+      if (!item) return null;
+      return {
+        ...(target ?? { item, stage: 'new', rounds: 0, fromPerson: picked }),
+        refused: await refusedFor(trying, item, target !== null),
+      };
+    },
+    gone: trying ? 'The work item is gone' : NOT_FREE,
+    lock,
+    about: ({ item }) => ({ title: item.title }),
+    async prepare({ item }, job) {
+      const comments = await commentsOf(item);
+      const [details, recent, repositories] = await Promise.all([
+        d.tracker.items.details(botItemKey(place, item.repo, item.id)),
+        d.tracker.items.recent(place, RECENT_ITEMS),
+        d.workRepositories(),
+      ]);
+      // This read leaves comments out when it cannot get them, and without the answers the same is asked again.
+      if (comments.length > 0 && details.comments.length === 0)
+        throw new SetupFailure('The comments of the item could not be read');
+      const folder = await d.prepare({
+        item: details,
+        itemId: item.id,
+        recent,
+        repositories: repositories.map((r) => r.name),
+        signal: job.signal,
+      });
+      // Without any code nothing can be found clear, and what the code would settle is asked: no fault of the item.
+      if (folder.repos.length === 0)
+        throw new SetupFailure(
+          'None of the project’s repositories could be read',
+        );
+      return { folder: { ...folder, before: answerState(comments, d.now()) } };
+    },
+    prompt: (folder, { item }, job) =>
+      clearPrompt({
+        job: job.bot.job,
+        out: folder.out,
+        repos: folder.repos,
+        brain: folder.brain,
+        round: folder.before.rounds,
+        size: sizeOf(item.tags),
+        risk: riskOf(item.tags),
+      }),
+    isReport: isClearReport,
+    async decide(written, folder, { item, fromPerson }) {
+      const report = checkClearReport(written, {
+        itemId: item.id,
+        hasPage: folder.hasPage,
+        fileLines: folder.fileLines,
+        hasItem: folder.hasItem,
+        repos: folder.repos,
+        pageTitle: folder.pageTitle,
+      });
+      if ('failed' in report)
+        throw new ItemFailure(`The bot handed back ${report.failed}`);
+      const { verdict, dropped, ...said } = report;
+      const { before } = folder;
+      const asks = verdict === 'unclear' || verdict === 'too-big';
+      const gaveUp = asks && !isOpen(before) && before.rounds >= MAX_ROUNDS;
+      const implement: ImplementResult = {
+        ...said,
+        result: gaveUp ? 'gave-up' : verdict === 'unclear' ? 'asked' : verdict,
+        // An open question is still that round's.
+        round: asks && !gaveUp ? before.rounds + (isOpen(before) ? 0 : 1) : 0,
+        asked: false,
+        ...(fromPerson ? { picked: true as const } : {}),
+      };
+      return {
+        implement,
+        comment: gaveUp
+          ? renderGaveUp()
+          : asks
+            ? renderQuestions(implement)
+            : null,
+        notes:
+          dropped > 0
+            ? [
+                `Shellie left out ${dropped} ${dropped === 1 ? 'part' : 'parts'} that did not check out.`,
+              ]
+            : [],
+      };
+    },
+    record: ({ implement, comment }) => ({ implement, comment }),
+    async post({ item }, made, wrote) {
+      // Asked again here: the run took minutes, and a person or another computer may have taken the item.
+      const now = await readTarget(d, {
+        ...at(item),
+        asked: picked,
+        claimed: true,
+      });
+      if (!now || !isMine(now.item.tags)) throw new TargetGone(CHANGED);
+      let { implement, comment } = made;
+      const notes: string[] = [];
+      if (comment !== null) {
+        const comments = await commentsOf(item);
+        const state = answerState(comments, d.now());
+        if (isOpen(state)) {
+          // The questions on the item are not the ones of this run: its comment is what says them.
+          implement = {
+            ...implement,
+            result: implement.result === 'too-big' ? 'too-big' : 'asked',
+            round: state.rounds,
+            questions: [],
+          };
+          comment = comments.findLast((c) => isQuestion(c.text))?.text ?? null;
+          notes.push(ONLY_TAGS);
+        } else if (implement.result === 'gave-up' && saidGaveUp(comments)) {
+          notes.push(ONLY_TAGS);
+        } else {
+          await d.tracker.items.addComment(
+            botItemKey(place, item.repo, item.id),
+            comment,
+          );
+          wrote();
+        }
+      }
+      const outcome = outcomeOf(implement);
+      await writeTags(d, at(item), (tags) => withCheck(tags, outcome));
+      return {
+        record: {
+          implement: { ...implement, asked: outcome === 'asked' },
+          comment,
+        },
+        notes,
+      };
+    },
+    tried: {
+      made: (run) =>
+        run.implement && run.comment !== null
+          ? { implement: run.implement, comment: run.comment, notes: [] }
+          : null,
+      check: (target) => target.refused ?? null,
+      lost: async () => 'The item changed just now; try again',
+    },
+  };
+}
+
+/** Whether a person picked the item of this job on this computer, now or when its questions were posted. */
+const isPicked = (
+  d: Pick<ImplementDeps, 'store'>,
+  o: Pick<BotJob, 'project' | 'itemId' | 'repo'>,
+) => pickedHere(d.store.runs(o.project)).has(jobKey(o));
+
+/** Checks an item the look found: a question goes on it, or the tag that says what the check came to. */
+export async function clearItem(
+  d: ImplementDeps,
+  job: BotJob,
+): Promise<BotResult> {
+  const reason = await lookBlocked(d);
+  if (reason) return { outcome: 'failed', kind: 'setup', reason, runId: null };
+  return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
+}
+
+/** Checks an item and writes nothing: a practising run (`shadow`), or one a person started on any item. */
+export async function tryClear(
+  d: ImplementDeps,
+  job: BotJob,
+): Promise<BotResult> {
+  const reason = await lookBlocked(d);
+  // As the driver's own: only a practising run says whose failure it is.
+  if (reason)
+    return {
+      outcome: 'failed',
+      ...(job.shadow ? { kind: 'setup' as const } : {}),
+      reason,
+      runId: null,
+    };
+  const picked = !job.shadow || isPicked(d, job);
+  return tryBot(d, clearPath(d, job.place, picked), job);
+}
+
+/** Posts the questions of a try: from then on their answer is looked at as that of any other question. */
+export async function postClearTry(
+  d: ImplementDeps,
+  o: { project: string; place: string; runId: string },
+): ReturnType<typeof postTried> {
+  const run = d.store.run(o.project, o.runId) ?? undefined;
+  const picked = run?.implement?.picked === true;
+  return postTried(d, clearPath(d, o.place, picked, run), o);
+}
