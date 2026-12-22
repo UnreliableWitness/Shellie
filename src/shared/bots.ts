@@ -14,10 +14,11 @@ export const BOT_JOB_TITLE = 'Shellie bot';
 export const BOT_SIGNATURE = 'Triage, by Shellie';
 
 /**
- * `triage` and `keeper` are the two bots Shellie brought itself: what they start on, read and write is fixed here.
+ * `triage`, `keeper` and `implementer` are the bots Shellie brought itself: what they start on, read and write is
+ * fixed here.
  * `custom` is a bot whose page names its own blocks from the menu below.
  */
-export type BotKind = 'triage' | 'keeper' | 'custom';
+export type BotKind = 'triage' | 'keeper' | 'implementer' | 'custom';
 export type FixedKind = Exclude<BotKind, 'custom'>;
 
 /** The menu a bot is made from. A value that is not on it makes a page "made by a newer Shellie". */
@@ -27,6 +28,8 @@ export const BOT_STARTS = [
   'pull-request',
   'merged-pull-request',
   'failed-build',
+  /** The Implementer's alone: no custom bot may name it. */
+  'triaged-work-item',
 ] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
 export const BOT_READS = [
@@ -73,6 +76,16 @@ Find the brain pages about that area and compare. If the brain already says it, 
 If the item raises a question nobody answered and the brain cannot answer either, ask that one question.
 
 Propose little: one passage, in the page's own words and tone. Do not guess: leave out what you cannot point at.`;
+
+const IMPLEMENTER_JOB = `Work as a senior developer of this team on a small, low-risk bug or task.
+
+Read the brain and the code before asking anybody.
+
+Ask only when two readings would give different software and nothing at hand settles it.
+
+Name what "done" means as things a person or a test can check.
+
+Keep to what the item asks. Do not guess: leave out what you cannot point at.`;
 
 /**
  * The bots' faces: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
@@ -124,6 +137,14 @@ export const BOT_KINDS: Record<
     // Slow and careful, and it leaves a trail.
     creature: 'snail',
   },
+  implementer: {
+    name: 'Implementer',
+    trigger: 'triaged-work-item',
+    reads: ['brain', 'repos', 'work-items'],
+    writes: ['comment', 'tags'],
+    defaultJob: IMPLEMENTER_JOB,
+    creature: 'jelly',
+  },
 };
 
 /**
@@ -142,13 +163,13 @@ export const BOT_TAGS_MAX = 12;
 const BOT_TAG = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /**
  * Tags no bot may be given as its own: the locks of any bot (`…-checking`, its mark, `…-checked`,
- * `…-check-failed`), and what Triage and the Brain keeper write.
+ * `…-check-failed`), and what Triage, the Brain keeper and the Implementer write.
  */
 const TAKEN_TAG =
-  /^(triag.*|brain-check.*|size-.*|risk-.*|.*-checking(-[0-9a-f]{6})?|.*-checked|.*-check-failed)$/;
+  /^(triag.*|brain-check.*|implementer-.*|size-.*|risk-.*|.*-checking(-[0-9a-f]{6})?|.*-checked|.*-check-failed)$/;
 
-/** `brain-checking` and its two sisters are the Brain keeper's: no custom bot is called `brain`. */
-const TAKEN_ID = /^(brain|triag.*)$/;
+/** `brain-checking` and its two sisters are the Brain keeper's: no custom bot is called `brain`, nor `implementer`. */
+const TAKEN_ID = /^(brain|implementer|triag.*)$/;
 
 /** The bot that is being made on a computer and is not in the brain yet: where its draft is kept. No page has this id. */
 export const NEW_BOT = '+new';
@@ -277,6 +298,7 @@ const START_WORDS: Record<BotStart, string> = {
   'pull-request': 'a pull request',
   'merged-pull-request': 'a merged pull request',
   'failed-build': 'a failed build',
+  'triaged-work-item': 'a triaged work item',
 };
 const READ_WORDS: Record<BotRead, string> = {
   brain: 'the brain',
@@ -385,6 +407,8 @@ export function checkBlocks(
       `It starts on something this Shellie does not know: ${starts}`,
       true,
     );
+  if (starts === 'triaged-work-item')
+    return bad('Only the Implementer starts on a triaged work item');
   const reads = listOf(raw.reads);
   const writes = listOf(raw.writes);
   const tags = listOf(raw.tags ?? '');
@@ -584,8 +608,8 @@ Look at what the pull request changed. If it changes how the product behaves for
 Leave the wiki alone for refactors, tests, renames, dependency updates, and anything a reader of the wiki would not notice. When in doubt, change nothing.`;
 
 /**
- * The bots a project can add with one click, in the order the crew offers them. Triage and the Brain keeper are
- * kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
+ * The bots a project can add with one click, in the order the crew offers them. Triage, the Implementer and the Brain
+ * keeper are kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
  */
 export const READY_BOTS: readonly {
   id: string;
@@ -602,6 +626,13 @@ export const READY_BOTS: readonly {
     kind: 'triage',
     job: TRIAGE_JOB,
     does: 'Reads each new work item against the brain and the code, and says what it found in one comment.',
+  },
+  {
+    id: 'implementer',
+    name: BOT_KINDS.implementer.name,
+    kind: 'implementer',
+    job: IMPLEMENTER_JOB,
+    does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not.',
   },
   {
     id: 'keeper',

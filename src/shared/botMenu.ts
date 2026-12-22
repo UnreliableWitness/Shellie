@@ -110,12 +110,32 @@ const MENU: Record<
       wiki: 'no',
     },
   },
+  // The Implementer's alone, with what its kind fixes; no form offers it (`MENU_STARTS`).
+  'triaged-work-item': {
+    reads: {
+      'work-items': 'always',
+      brain: 'may',
+      repos: 'may',
+      'pull-requests': 'no',
+      'build-log': 'no',
+      wiki: 'no',
+    },
+    writes: {
+      comment: 'may',
+      tags: 'may',
+      'pr-comment': 'no',
+      fix: 'no',
+      wiki: 'no',
+    },
+  },
 };
 
 export const menuFor = (starts: BotStart) => MENU[starts];
 
 /** The starts, reads and writes in the order a form lists them. */
-export const MENU_STARTS: readonly BotStart[] = BOT_STARTS;
+export const MENU_STARTS: readonly BotStart[] = BOT_STARTS.filter(
+  (s) => s !== 'triaged-work-item',
+);
 export const MENU_READS: readonly BotRead[] = BOT_READS;
 export const MENU_WRITES: readonly MenuWrite[] = BOT_WRITES;
 
@@ -140,6 +160,10 @@ export const START_MENU: Record<BotStart, { name: string; when: string }> = {
   'failed-build': {
     name: 'A failed build',
     when: 'When a build of a main branch, or of a pull request by a member of the team, fails.',
+  },
+  'triaged-work-item': {
+    name: 'A triaged work item',
+    when: 'On each small, low-risk bug or task once it was triaged.',
   },
 };
 

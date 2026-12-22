@@ -8,6 +8,9 @@ import {
   riskOf,
   sizeOf,
   claimIs,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
+  IMPLEMENTER_TAGS,
   TRIAGE_OPS,
   withClaim,
   withFailed,
@@ -118,5 +121,30 @@ describe('bot tags', () => {
       'double-checking-abcdef',
     ])
       expect(isClaimMark(t, claims)).toBe(false);
+  });
+});
+
+describe('the Implementer’s tags', () => {
+  it('has names of its own for the lock and for what a check came to', () => {
+    expect(IMPLEMENTER_TAGS).toEqual({
+      claim: 'implementer-checking',
+      done: 'implementer-checked',
+      failed: 'implementer-check-failed',
+    });
+    expect(IMPLEMENTER_MARKS).toEqual({
+      asked: 'implementer-asked',
+      clear: 'implementer-clear',
+      working: 'implementer-working',
+    });
+    expect(IMPLEMENTER_OPS.withClaim(['triaged'], '00c1a1')).toEqual([
+      'triaged',
+      'implementer-checking',
+      'implementer-checking-00c1a1',
+    ]);
+  });
+
+  it('knows its claim marks', () => {
+    expect(KIND_CLAIMS).toContain('implementer-checking');
+    expect(isClaimMark('implementer-checking-00c1a1', KIND_CLAIMS)).toBe(true);
   });
 });

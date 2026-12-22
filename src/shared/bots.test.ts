@@ -27,6 +27,7 @@ import {
   NEW_BOT,
   BOT_ID,
   checkBlocks,
+  BOT_STARTS,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -751,5 +752,86 @@ describe('agent and limit per bot', () => {
     expect(NEW_BOT in r.agents).toBe(false);
     const none = base();
     expect(moveAgent(none, NEW_BOT, 'c')).toEqual(none);
+  });
+});
+
+describe('the Implementer', () => {
+  const page: BotPage = {
+    id: 'implementer',
+    name: 'Implementer',
+    kind: 'implementer',
+    since: '2026-12-22T09:00:00.000Z',
+    job: BOT_KINDS.implementer.defaultJob,
+  };
+
+  it('has its blocks fixed by its kind', () => {
+    expect(blocksOf({ kind: 'implementer' })).toEqual({
+      starts: 'triaged-work-item',
+      reads: ['brain', 'repos', 'work-items'],
+      writes: ['comment', 'tags'],
+      tags: [],
+      creature: 'jelly',
+    });
+    expect(botGrant('implementer')).toBe('implementer:comment,tags');
+    expect(BOT_STARTS).toContain('triaged-work-item');
+  });
+
+  it('is offered after Triage, saying what it does', () => {
+    expect(READY_BOTS.map((r) => r.id).slice(0, 2)).toEqual([
+      'triage',
+      'implementer',
+    ]);
+    expect(readyBot('implementer')).toMatchObject({
+      name: 'Implementer',
+      kind: 'implementer',
+      does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not.',
+    });
+  });
+
+  it('has a page that reads and writes back, also practising', () => {
+    for (const b of [page, { ...page, shadow: true }])
+      expect(parseBotPage('implementer', renderBotPage(b))).toEqual({
+        ok: true,
+        bot: b,
+      });
+  });
+
+  it('keeps its id and its tags from a custom bot', () => {
+    const raw = {
+      starts: 'new-work-item',
+      reads: 'work-items',
+      writes: 'comment',
+      creature: 'crab',
+    };
+    expect(checkBlocks('implementer', raw)).toMatchObject({
+      ok: false,
+      newer: false,
+    });
+    for (const tag of ['implementer-asked', 'implementer-anything'])
+      expect(
+        checkBlocks('some-bot', { ...raw, writes: 'tags', tags: tag }),
+      ).toMatchObject({
+        ok: false,
+        why: `A tag that is a bot’s own mark: ${tag}`,
+      });
+    const id = newBotId('Implementer', []);
+    expect(id).not.toBe('implementer');
+    expect(checkBlocks(id, raw).ok).toBe(true);
+    expect(newBotId('Implementer', [id])).not.toBe(id);
+  });
+
+  it('is the only bot that starts on a triaged work item', () => {
+    expect(
+      checkBlocks('some-bot', {
+        starts: 'triaged-work-item',
+        reads: 'work-items',
+        writes: 'comment',
+        creature: 'crab',
+      }),
+    ).toEqual({
+      ok: false,
+      newer: false,
+      why: 'Only the Implementer starts on a triaged work item',
+    });
   });
 });

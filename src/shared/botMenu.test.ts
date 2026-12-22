@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOT_READS,
-  BOT_STARTS,
   BOT_WRITES,
   checkBlocks,
   starterBlocks,
@@ -12,6 +11,7 @@ import {
   draftProblems,
   fitBlocks,
   menuFor,
+  MENU_STARTS,
   tagOf,
   whyNot,
   type MenuWrite,
@@ -22,7 +22,7 @@ const subsets = <T>(all: readonly T[]): T[][] =>
 
 describe('the bot menu', () => {
   it('says exactly what checkBlocks accepts, for every start and every choice of reads and writes', () => {
-    for (const starts of BOT_STARTS) {
+    for (const starts of MENU_STARTS) {
       const menu = menuFor(starts);
       for (const reads of subsets<BotRead>(BOT_READS))
         for (const writes of subsets<MenuWrite>(BOT_WRITES)) {
@@ -53,8 +53,13 @@ describe('the bot menu', () => {
     }
   });
 
+  it('does not offer the Implementer’s start', () => {
+    expect(MENU_STARTS).toContain('new-work-item');
+    expect(MENU_STARTS).not.toContain('triaged-work-item');
+  });
+
   it('gives a reason for every part a start cannot have, and none for one it can', () => {
-    for (const starts of BOT_STARTS) {
+    for (const starts of MENU_STARTS) {
       const menu = menuFor(starts);
       for (const read of BOT_READS)
         expect(whyNot(starts, { read }) === null).toBe(
@@ -86,7 +91,7 @@ describe('the bot menu', () => {
       },
     ];
     for (const b of from)
-      for (const starts of BOT_STARTS) {
+      for (const starts of MENU_STARTS) {
         const moved = fitBlocks(b, starts);
         expect(
           checkBlocks('some-bot', moved).ok,

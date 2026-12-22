@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TRIAGE_OPS } from '../../../shared/botTags';
 import type { BotItem } from '../../../shared/botTracker';
-import { itemLock } from './itemLock';
+import type { BotStore } from '../BotStore';
+import { itemLock, releaseOwnClaims } from './itemLock';
 
 const tokenOf = (who: 'A' | 'B') => (who === 'A' ? 'aaaaaa' : 'bbbbbb');
 
@@ -128,5 +129,49 @@ describe('itemLock on a tracker that tests and writes apart', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect([await a, await b].map((h) => h !== null)).toEqual([true, false]);
     expect(r.issue.tags).toEqual(['triaging', 'triaging-aaaaaa']);
+  });
+});
+
+describe('a claim left by a quit', () => {
+  it('comes off under the Implementer’s own tags for its run', async () => {
+    const writes: string[][] = [];
+    const item = {
+      id: 3,
+      rev: 7,
+      repo: null,
+      tags: ['triaged', 'implementer-checking', 'implementer-checking-00c1a1'],
+    } as BotItem;
+    const store = {
+      unfinished: () => [
+        {
+          project: 'c1',
+          run: {
+            id: 'r1',
+            botId: 'implementer',
+            kind: 'implementer',
+            itemId: 3,
+            claimRev: 7,
+          },
+        },
+      ],
+      finish: async () => undefined,
+    } as unknown as BotStore;
+    await releaseOwnClaims(
+      {
+        tracker: {
+          items: { forBot: async () => item },
+          marks: {
+            updateItemTags: async (_id, _rev, tags) => {
+              writes.push(tags);
+              return 'ok';
+            },
+          },
+        },
+        store,
+        now: () => 0,
+      },
+      { project: 'c1', place: 'Shellie' },
+    );
+    expect(writes).toEqual([['triaged']]);
   });
 });

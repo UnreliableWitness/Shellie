@@ -17,6 +17,20 @@ export const KEEPER_TAGS = {
   failed: 'brain-check-failed',
 } as const;
 
+/** The Implementer's tags on a triaged work item, for the lock on a check. */
+export const IMPLEMENTER_TAGS: KindTags = {
+  claim: 'implementer-checking',
+  done: 'implementer-checked',
+  failed: 'implementer-check-failed',
+};
+
+/** What a check came to, and that work on the item is under way. */
+export const IMPLEMENTER_MARKS = {
+  asked: 'implementer-asked',
+  clear: 'implementer-clear',
+  working: 'implementer-working',
+} as const;
+
 export type BotSize = 's' | 'm' | 'l';
 export type BotRisk = 'low' | 'medium' | 'high';
 
@@ -125,6 +139,7 @@ export function tagOps(t: KindTags) {
 export type TagOps = ReturnType<typeof tagOps>;
 export const TRIAGE_OPS = tagOps(BOT_TAGS);
 export const KEEPER_OPS = tagOps(KEEPER_TAGS);
+export const IMPLEMENTER_OPS = tagOps(IMPLEMENTER_TAGS);
 
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
@@ -144,6 +159,7 @@ export function isClaimMark(tag: string, claims: Iterable<string>): boolean {
 export const KIND_CLAIMS: readonly string[] = [
   BOT_TAGS.claim,
   KEEPER_TAGS.claim,
+  IMPLEMENTER_TAGS.claim,
 ];
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */

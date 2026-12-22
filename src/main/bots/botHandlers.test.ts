@@ -2257,6 +2257,7 @@ describe('the Brain keeper on the screens', () => {
   it('adds a bot of a kind, once, and says which kinds are still to add', async () => {
     expect((await h()['bot:get'](P)).addable).toEqual([
       'triage',
+      'implementer',
       'keeper',
       'scope-guard',
       'ci-fixer',
@@ -2277,6 +2278,7 @@ describe('the Brain keeper on the screens', () => {
     const v = await h()['bot:get'](P);
     expect(v.addable).toEqual([
       'triage',
+      'implementer',
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
@@ -2314,6 +2316,7 @@ describe('the Brain keeper on the screens', () => {
     let v = await h()['bot:get'](P);
     expect(v.addable).toEqual([
       'triage',
+      'implementer',
       'keeper',
       'ci-fixer',
       'pr-reviewer',
@@ -2677,6 +2680,17 @@ describe('the Brain keeper on the screens', () => {
     expect(await state(22)).toBe('triaged');
     await h()['bot:retry'](P, 22, 'scope-guard');
     expect(ado.tags(22)).toEqual(['triaged']);
+  });
+
+  it('the Implementer’s items go by its own marks, never Triage’s', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23, { 'System.Title': 'Left by the Implementer' });
+    ado.retag(23, 'triaged; implementer-check-failed');
+    const state = async (botId?: string) =>
+      (await h()['bot:items'](P, '#23', botId))[0].state;
+    expect(await state('implementer')).toBe('left');
+    await h()['bot:retry'](P, 23, 'implementer');
+    expect(ado.tags(23)).toEqual(['triaged']);
   });
 
   it('shows what waits, with the page’s title and whether it still fits', async () => {

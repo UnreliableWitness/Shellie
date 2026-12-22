@@ -332,6 +332,13 @@ type StartWiring = {
   tryRun: (job: BotJob) => Promise<BotResult>;
 };
 
+/**
+ * A kind that has no look, run or try of its own yet. Left to the work-item way it would be run as Triage, so it
+ * gets none.
+ */
+const hasNoRun = (bot: Pick<BotPage, 'kind'>): boolean =>
+  bot.kind === 'implementer';
+
 /** The tracker answers nobody now: its network, or its request limit. */
 const answersNobody = (e: unknown): boolean =>
   e instanceof TrackerRateLimited ||
@@ -530,6 +537,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   ): Promise<Queued[]> {
     const mine = (found: BotFound[]) =>
       found.map((q) => ({ ...q, botId: bot.id }));
+    if (hasNoRun(bot)) return [];
     if (bot.kind === 'keeper')
       return mine(
         await d.keeperLook({
@@ -757,7 +765,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const { bots: pagesNow } = await pages(project);
     const bot = pagesNow.find((b) => b.id === looked.id);
     // Removed, let go live or put back to practising since: the next look finds what it is to do now.
-    if (!bot || (bot.shadow === true) !== (looked.shadow === true)) {
+    // Or made a kind with no run since its items were queued.
+    if (
+      !bot ||
+      hasNoRun(bot) ||
+      (bot.shadow === true) !== (looked.shadow === true)
+    ) {
       say('nothing-new');
       return false;
     }
@@ -1118,8 +1131,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const { info, bots } = await pages(project);
         const bot = fresh ?? bots.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
-        // A try is a run without the post; a keeper has no such run yet.
-        if (bot.kind === 'keeper')
+        // A try is a run without the post; a keeper and an Implementer have no such run yet.
+        if (bot.kind === 'keeper' || hasNoRun(bot))
           throw new Error('This bot cannot be tried on an item yet');
         // A person may try a bot whose agent failed twice: only then the hour does not count.
         const facts = holdFacts(project, kept);

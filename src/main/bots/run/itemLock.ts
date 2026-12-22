@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   customTags,
   hasTag,
+  IMPLEMENTER_OPS,
   KEEPER_OPS,
   tagOps,
   TRIAGE_OPS,
@@ -214,9 +215,11 @@ export function itemLock(
 const opsOf = (run: { kind?: string; botId: string }): TagOps =>
   run.kind === 'keeper'
     ? KEEPER_OPS
-    : run.kind === 'custom'
-      ? tagOps(customTags(run.botId))
-      : TRIAGE_OPS;
+    : run.kind === 'implementer'
+      ? IMPLEMENTER_OPS
+      : run.kind === 'custom'
+        ? tagOps(customTags(run.botId))
+        : TRIAGE_OPS;
 
 /**
  * After a quit or a crash: the claims of runs still marked running come off, and the runs are closed. Only a work

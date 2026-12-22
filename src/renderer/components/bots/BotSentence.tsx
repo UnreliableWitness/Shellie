@@ -17,6 +17,7 @@ const STARTS: Record<BotStart, string> = {
   'pull-request': 'a pull request is opened or changed',
   'merged-pull-request': 'a pull request is merged',
   'failed-build': 'a build fails',
+  'triaged-work-item': 'a work item was triaged',
 };
 
 /** What it started on, which every bot of that start reads: "it". */
@@ -26,6 +27,7 @@ const SUBJECT: Record<BotStart, BotRead> = {
   'pull-request': 'pull-requests',
   'merged-pull-request': 'pull-requests',
   'failed-build': 'build-log',
+  'triaged-work-item': 'work-items',
 };
 
 function readWords(read: BotRead, starts: BotStart): string {

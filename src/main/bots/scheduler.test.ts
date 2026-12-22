@@ -509,6 +509,41 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+describe('a bot of a kind that has no run yet', () => {
+  const implementer: BotPage = {
+    ...bot,
+    id: 'implementer',
+    name: 'Implementer',
+    kind: 'implementer',
+  };
+  beforeEach(() => {
+    settings = {
+      c1: on({ accepted: { implementer: botGrant('implementer') } }),
+    };
+    candidates = [7];
+  });
+
+  it.each([false, true])(
+    'is never looked for or run as Triage (practising: %s)',
+    async (shadow) => {
+      pages = [{ ok: true, bot: { ...implementer, shadow } }];
+      start();
+      await tick();
+      expect(looks).toEqual([]);
+      expect(jobs).toEqual([]);
+    },
+  );
+
+  it('cannot be tried on an item', async () => {
+    pages = [{ ok: true, bot: implementer }];
+    const s = start();
+    await expect(s.tryItem('c1', 'implementer', 7)).rejects.toThrow(
+      'This bot cannot be tried on an item yet',
+    );
+    expect(jobs).toEqual([]);
+  });
+});
+
 describe('a bot in shadow', () => {
   /** What the driver keeps of a shadow run: a try, marked. */
   const kept = async (job: TriageJob, over: Partial<BotRun> = {}) => {

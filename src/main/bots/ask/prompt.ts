@@ -17,6 +17,8 @@ const STARTS = {
     'when a build of a main branch, or of a pull request by a member of the project’s team, fails, once per build',
   'merged-pull-request':
     'when a pull request is completed (merged), once per pull request',
+  'triaged-work-item':
+    'when a small, low-risk bug or task was triaged, once per work item',
 } as const;
 const READS = {
   brain: 'the team’s brain',

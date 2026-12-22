@@ -67,6 +67,7 @@ import {
   BOT_TAGS,
   customTags,
   hasTag,
+  IMPLEMENTER_TAGS,
   KEEPER_TAGS,
   riskOf,
   sizeOf,
@@ -1068,7 +1069,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ? customTags(bot.id)
       : bot.kind === 'keeper'
         ? KEEPER_TAGS
-        : BOT_TAGS;
+        : bot.kind === 'implementer'
+          ? IMPLEMENTER_TAGS
+          : BOT_TAGS;
   };
 
   /** Try-agains under way, by project, bot and target. */
