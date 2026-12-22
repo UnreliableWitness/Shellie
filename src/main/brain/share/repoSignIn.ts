@@ -116,6 +116,34 @@ export type FoundSignIn = {
 /** Nothing here opens the repo; `tried` names what was tried, for the person to read. */
 type NeedsToken = { needsToken: true; tried: string[] };
 
+/** The repo's heads as `env` signs git in; nothing asks the person. */
+const headsOf = (
+  git: GitClient,
+  cwd: string,
+  repo: RepoAddress,
+  env: Record<string, string>,
+) =>
+  git.run(cwd, ['ls-remote', '--heads', '--', repo.remoteUrl], {
+    timeoutMs: git.fetchTimeoutMs,
+    env: { ...NO_PROMPT, ...env },
+  });
+
+/** Opens an https repo with that token alone; null when it may not. Any other failure throws, in words. */
+export async function openWithToken(
+  git: GitClient,
+  cwd: string,
+  repo: RepoAddress,
+  token: string,
+): Promise<Pick<FoundSignIn, 'env' | 'heads'> | null> {
+  const env = tokenEnv(repo, token);
+  try {
+    return { env, heads: await headsOf(git, cwd, repo, env) };
+  } catch (e) {
+    if (isAccessFailure(e)) return null;
+    throw new Error(cantReach(repo, e));
+  }
+}
+
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
  * GitHub CLI account of the host, then (github.com) the sign-in made inside Shellie. `needsToken`: an https repo nothing here can open, so the person types a token.
@@ -128,11 +156,7 @@ export async function findSignIn(
   repo: RepoAddress,
   token?: string,
 ): Promise<(FoundSignIn & { needsToken?: false }) | NeedsToken> {
-  const heads = (env: Record<string, string>) =>
-    git.run(cwd, ['ls-remote', '--heads', '--', repo.remoteUrl], {
-      timeoutMs: git.fetchTimeoutMs,
-      env: { ...NO_PROMPT, ...env },
-    });
+  const heads = (env: Record<string, string>) => headsOf(git, cwd, repo, env);
   const typed = token?.trim();
   const https = scopeOf(repo) !== null;
   if (typed && https) {

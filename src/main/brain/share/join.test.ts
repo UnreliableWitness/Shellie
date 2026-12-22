@@ -4,9 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema } from '../../../shared/brain';
-import { joinLink, type BrainHome } from '../../../shared/brainShare';
+import {
+  joinLink,
+  repoJoinLink,
+  type BrainHome,
+  type Origin,
+} from '../../../shared/brainShare';
 import { AdoError, CODE_READ_DENIED } from '../../services/AdoClient';
-import { GitClient } from '../../services/GitClient';
+import { GitClient, GitError } from '../../services/GitClient';
+import { TrackerError } from '../../trackers/TrackerError';
 import type {
   JoinPreview,
   JoinProjectChoice,
@@ -545,29 +551,6 @@ describe('discoverCustomerBrains', () => {
     await discoverCustomerBrains(deps(), 'c1', { cache, refresh: true });
     expect(listed()).toBe(2);
   });
-
-  it('finds none in a GitHub project, and asks nothing', async () => {
-    const d = deps();
-    const github = {
-      ...d,
-      connections: {
-        ...d.connections,
-        list: () => [
-          {
-            id: 'g1',
-            organizationUrl: 'https://github.com/acme',
-            project: 'Roadmap',
-            user: null,
-            provider: 'github' as const,
-          },
-        ],
-      },
-    };
-    expect(
-      await discoverCustomerBrains(github, 'g1', { cache: new Map() }),
-    ).toEqual([]);
-    expect(calls).toEqual([]);
-  });
 });
 
 describe("a brain in a repo of the keeper's own", () => {
@@ -1074,6 +1057,103 @@ describe('a brain with a project page', () => {
     );
   });
 
+  describe('of a GitHub project, in a repo of its owner', () => {
+    const ADDRESS = 'https://github.com/acme/webshop-brain.git';
+
+    beforeEach(async () => {
+      await writeOrigin(path.join(root, 'keeper'), {
+        format: 1,
+        organizationUrl: 'https://github.com/acme',
+        project: 'Shop',
+        name: 'Webshop brain',
+        keeper: { installId: 'install-1', name: 'Dries' },
+        sharedAt: '2026-11-13T10:00:00.000Z',
+        board: 3,
+      });
+      await keeperDescribes({
+        tracker: { kind: 'github', owner: 'acme', board: 3 },
+        name: 'Shop',
+      });
+    });
+    /** Git whose GitHub is the local server: it notes whether each call to it carried a token. */
+    const localGithub = (signedIn: boolean[]) => {
+      const g = new GitClient();
+      const run = g.run.bind(g);
+      vi.spyOn(g, 'run').mockImplementation(async (cwd, args, opts) => {
+        if (args.includes(ADDRESS))
+          signedIn.push('GIT_CONFIG_COUNT' in (opts?.env ?? {}));
+        return run(
+          cwd,
+          args.map((a) => (a === ADDRESS ? server : a)),
+          opts,
+        );
+      });
+      return g;
+    };
+
+    it('lives with the project when its connection is there', async () => {
+      conns = [
+        conn({
+          id: 'g1',
+          provider: 'github',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Shop board',
+          github: {
+            owner: 'acme',
+            ownerKind: 'organization',
+            board: { id: 'b3', number: 3, title: 'Shop board' },
+          } as Connection['github'],
+        }),
+      ];
+      const signedIn: boolean[] = [];
+      const d = projectDeps({ git: localGithub(signedIn) });
+      const p = await previewJoin(d, ADDRESS);
+      expect(p).toMatchObject({ connectionId: 'g1', alreadyHave: false });
+      const b = await joinBrain(d, ADDRESS, { project: choose(p) });
+      expect(b).toMatchObject({
+        connectionId: 'g1',
+        project: 'Shop board',
+        sharing: { home: 'customer' },
+      });
+      expect(new Set(signedIn)).toEqual(new Set([true]));
+    });
+
+    it('stays a repo of its own when the join makes the connection', async () => {
+      const signedIn: boolean[] = [];
+      const d = projectDeps({ git: localGithub(signedIn) });
+      // The GitHub the page's connection is checked against: the person's own account with the page's board.
+      d.project!.connection.githubFetch = async (url) => {
+        const at = String(url);
+        const board = {
+          number: 3,
+          id: 'b3',
+          title: 'Shop board',
+          closed: false,
+          fields: { nodes: [] },
+        };
+        const answer = at.endsWith('/user')
+          ? { login: 'acme' }
+          : at.endsWith('/graphql')
+            ? {
+                data: { repositoryOwner: { projectsV2: { nodes: [board] } } },
+              }
+            : [];
+        return new Response(JSON.stringify(answer));
+      };
+      const p = await previewJoin(d, ADDRESS);
+      const b = await joinBrain(d, ADDRESS, {
+        project: choose(p, { signInForTracker: { pat: PAT } }),
+      });
+      expect(b).toMatchObject({
+        connectionId: 'made-1',
+        project: 'Shop board',
+        sharing: { home: 'repo' },
+      });
+      expect(b.sharing).not.toHaveProperty('signIn');
+      expect(new Set(signedIn)).toEqual(new Set([false]));
+    });
+  });
+
   it('joins a brain with older skills as today, and needs the project added first', async () => {
     await keeperDescribes({ templatesVersion: 19 });
     const d = projectDeps();
@@ -1257,6 +1337,380 @@ describe('a brain with a project page', () => {
     expect(await waitingFolders()).toEqual([p.joinKey]);
     await waiting.abandon(p.joinKey ?? '');
     expect(await waitingFolders()).toEqual([]);
+    expect(brains.list()).toEqual([]);
+  });
+});
+
+describe('a brain of a GitHub project', () => {
+  const ADDRESS = 'https://github.com/acme/webshop-brain.git';
+  const LINK = repoJoinLink(ADDRESS);
+  type GithubConn = ReturnType<JoinDeps['connections']['list']>[number];
+
+  const conn = (over: {
+    id?: string;
+    owner?: string;
+    project?: string;
+    board?: number | null;
+  }): GithubConn => {
+    const { id = 'g1', owner = 'acme', project = 'Roadmap', board = 3 } = over;
+    return {
+      id,
+      organizationUrl: `https://github.com/${owner}`,
+      project,
+      user: 'ann',
+      provider: 'github',
+      github: {
+        owner,
+        ownerKind: 'organization',
+        board:
+          board === null
+            ? null
+            : {
+                number: board,
+                id: `b${board}`,
+                title: project,
+                statusFieldId: null,
+                iterationFieldId: null,
+              },
+      },
+    };
+  };
+  const originOf = (over: Partial<Origin> = {}): Origin => ({
+    format: 1,
+    organizationUrl: 'https://github.com/Acme',
+    project: 'Roadmap',
+    name: 'Webshop brain',
+    keeper: { installId: 'install-1', name: 'Dries' },
+    sharedAt: '2026-11-13T10:00:00.000Z',
+    board: 3,
+    ...over,
+  });
+  /** Puts `origin` in the brain on the server. */
+  async function serve(origin: Origin) {
+    const keeper = path.join(root, 'keeper');
+    await writeOrigin(keeper, origin);
+    await git.run(keeper, ['commit', '-qam', 'origin']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+  }
+
+  /** Every git call to the server: the token it carried ('' for git as it is on the machine) and where it may go. */
+  let asked: { command: string; token: string; scope: string }[];
+  let commands: string[];
+  beforeEach(() => {
+    asked = [];
+    commands = [];
+  });
+
+  /** Git whose GitHub is the local server, open only to `opens` ('' is the machine's own sign-in). */
+  function githubGit(...opens: string[]): GitClient {
+    const g = new GitClient();
+    const run = g.run.bind(g);
+    vi.spyOn(g, 'run').mockImplementation(async (cwd, args, opts) => {
+      commands.push(args.join(' '));
+      if (!args.includes(ADDRESS)) return run(cwd, args, opts);
+      const value = (prefix: string) =>
+        Object.entries(opts?.env ?? {}).find(([k]) =>
+          k.startsWith(prefix),
+        )?.[1];
+      const header = value('GIT_CONFIG_VALUE_')?.split('Basic ')[1] ?? '';
+      const token = Buffer.from(header, 'base64')
+        .toString()
+        .replace('x-access-token:', '');
+      asked.push({
+        command: args[0],
+        token,
+        scope: value('GIT_CONFIG_KEY_') ?? '',
+      });
+      if (!opens.includes(token))
+        throw new GitError(args, 'remote: Repository not found.', 128);
+      return run(
+        cwd,
+        args.map((a) => (a === ADDRESS ? server : a)),
+        opts,
+      );
+    });
+    return g;
+  }
+  const on = (
+    connections: GithubConn[],
+    g: GitClient,
+    over: Partial<JoinDeps> = {},
+  ): JoinDeps =>
+    deps({
+      git: g,
+      ado: undefined,
+      connections: {
+        list: () => connections,
+        token: async (id) => `token-${id}`,
+      },
+      ...over,
+    });
+  /** The machine's GitHub CLI, signed in as `cli` with `gh-token`. */
+  const gh: JoinDeps['signIn'] = {
+    gh: { accounts: async () => ['cli'], token: async () => 'gh-token' },
+    tokens: {
+      get: async () => null,
+      set: async () => undefined,
+      delete: async () => undefined,
+    },
+  };
+  const localBrain = (over: { connectionId: string; project: string }) =>
+    brains.add(
+      BrainSchema.parse({
+        id: 'mine',
+        name: 'Mine',
+        path: path.join(root, 'mine'),
+        createdAt: '2026-11-01T09:00:00.000Z',
+        ...over,
+      }),
+    );
+
+  describe('found by a teammate', () => {
+    /** A GitHub with these repos: `origin` a text for origin.json, null for no such file, an error for no access. */
+    const githubProject = (
+      repos: {
+        name: string;
+        topics?: string[];
+        origin: string | null | Error;
+      }[],
+      read: string[] = [],
+    ): JoinDeps['githubProject'] => {
+      const client = {
+        rest: async (_method: string, at: string) => {
+          const name = at.split('/')[3];
+          read.push(name);
+          const origin = repos.find((r) => r.name === name)?.origin;
+          if (origin instanceof Error) throw origin;
+          if (!origin) throw new TrackerError('not-found', 'Not Found', 404);
+          return { content: Buffer.from(origin).toString('base64') };
+        },
+        restAll: async () =>
+          repos.map((r) => ({
+            name: r.name,
+            clone_url: `https://github.com/acme/${r.name}.git`,
+            topics: r.topics ?? ['shellie-brain'],
+          })),
+      } as unknown as ReturnType<
+        NonNullable<JoinDeps['githubProject']>
+      >['client'];
+      return () => ({
+        client,
+        scope: { owner: 'acme', ownerKind: 'organization' },
+      });
+    };
+    const find = (
+      github: JoinDeps['githubProject'],
+      c: GithubConn = conn({}),
+    ) =>
+      discoverCustomerBrains(on([c], git, { githubProject: github }), c.id, {
+        cache: new Map(),
+      });
+    const text = (over: Partial<Origin> = {}) => JSON.stringify(originOf(over));
+
+    it('gives the name and the join link of its address', async () => {
+      expect(
+        await find(githubProject([{ name: 'webshop-brain', origin: text() }])),
+      ).toEqual([{ repositoryId: '', name: 'Webshop brain', joinLink: LINK }]);
+    });
+
+    it('puts the project’s own brain before one that may be, and leaves out another project’s', async () => {
+      const found = await find(
+        githubProject([
+          {
+            name: 'maybe',
+            origin: text({ name: 'Maybe', project: 'Old', board: undefined }),
+          },
+          { name: 'other', origin: text({ name: 'Other', board: 4 }) },
+          {
+            name: 'azure',
+            origin: text({ name: 'Azure', organizationUrl: CUSTOMER }),
+          },
+          { name: 'same', origin: text({ name: 'Same', project: 'Old' }) },
+        ]),
+      );
+      expect(found.map((b) => b.name)).toEqual(['Same', 'Maybe']);
+    });
+
+    it('finds one whose board an older Shellie left out of origin.json', async () => {
+      const found = await find(
+        githubProject([
+          { name: 'webshop-brain', origin: text({ board: undefined }) },
+        ]),
+      );
+      expect(found.map((b) => b.name)).toEqual(['Webshop brain']);
+    });
+
+    it('opens only repos with the topic, and one in trouble hides no other', async () => {
+      const read: string[] = [];
+      const found = await find(
+        githubProject(
+          [
+            { name: 'app', topics: ['web'], origin: text({ name: 'App' }) },
+            { name: 'shut', origin: new TrackerError('http', 'No', 403) },
+            { name: 'broken', origin: '{not json' },
+            { name: 'empty', origin: null },
+            { name: 'webshop-brain', origin: text() },
+          ],
+          read,
+        ),
+      );
+      expect(found.map((b) => b.name)).toEqual(['Webshop brain']);
+      expect(read.sort()).toEqual(['broken', 'empty', 'shut', 'webshop-brain']);
+    });
+
+    it('finds none where GitHub cannot be asked', async () => {
+      expect(await find(undefined)).toEqual([]);
+    });
+  });
+
+  it("is joined with the project's own sign-in, and lives with the project", async () => {
+    await serve(originOf());
+    const d = on([conn({})], githubGit('token-g1', ''));
+    expect(await previewJoin(d, LINK)).toMatchObject({
+      name: 'Webshop brain',
+      connectionId: 'g1',
+      needsToken: false,
+      alreadyHave: false,
+    });
+    const b = await joinBrain(d, LINK);
+    expect(b).toMatchObject({
+      connectionId: 'g1',
+      project: 'Roadmap',
+      sharing: {
+        home: 'customer',
+        remoteUrl: ADDRESS,
+        repositoryId: '',
+        homeOrganizationUrl: 'https://github.com/acme',
+        homeProject: 'webshop-brain',
+      },
+    });
+    expect(b.sharing).not.toHaveProperty('signIn');
+    // The token went with every call, for that owner on GitHub alone, and on no command line.
+    expect(asked.length).toBeGreaterThan(0);
+    for (const a of asked)
+      expect(a).toMatchObject({
+        token: 'token-g1',
+        scope: 'http.https://github.com/acme/.extraHeader',
+      });
+    expect(commands.join('\n')).not.toContain('token-g1');
+  });
+
+  it('is recorded under the name the board has now, and not joined twice', async () => {
+    await serve(originOf({ project: 'Old name' }));
+    const d = on([conn({ project: 'Roadmap' })], githubGit('token-g1'));
+    expect((await joinBrain(d, LINK)).project).toBe('Roadmap');
+    expect((await previewJoin(d, LINK)).alreadyHave).toBe(true);
+    await expect(joinBrain(d, LINK)).rejects.toThrow(
+      'You already have a brain for this project',
+    );
+    expect(brains.list()).toHaveLength(1);
+  });
+
+  it('is refused when the project has a brain from before its board was renamed', async () => {
+    await serve(originOf());
+    await localBrain({ connectionId: 'g1', project: 'Old name' });
+    const d = on([conn({})], githubGit('token-g1'));
+    expect((await previewJoin(d, LINK)).alreadyHave).toBe(true);
+    await expect(joinBrain(d, LINK)).rejects.toThrow(
+      'You already have a brain for this project',
+    );
+  });
+
+  it('is joined on the only project that may be it, and on none of several', async () => {
+    await serve(originOf({ project: 'Old name', board: undefined }));
+    const g = githubGit('token-g1', 'token-g2');
+    expect((await previewJoin(on([conn({})], g), LINK)).connectionId).toBe(
+      'g1',
+    );
+    const two = on([conn({}), conn({ id: 'g2', board: 5 })], g);
+    expect((await previewJoin(two, LINK)).connectionId).toBeNull();
+    await expect(joinBrain(two, LINK)).rejects.toThrow(
+      'Add the Old name project in Shellie first',
+    );
+  });
+
+  it("is opened as before when the project's sign-in cannot", async () => {
+    await serve(originOf());
+    const d = on([conn({})], githubGit('gh-token'), { signIn: gh });
+    const b = await joinBrain(d, LINK);
+    expect(asked.slice(0, 3).map((a) => a.token)).toEqual([
+      'token-g1',
+      '',
+      'gh-token',
+    ]);
+    expect(b).toMatchObject({
+      connectionId: 'g1',
+      sharing: { home: 'repo', signIn: { kind: 'gh', user: 'cli' } },
+    });
+  });
+
+  it("is opened as before when the project's token cannot be read", async () => {
+    await serve(originOf());
+    const d = on([conn({})], githubGit(''));
+    d.connections.token = async () => {
+      throw new Error('cannot decrypt');
+    };
+    expect((await joinBrain(d, LINK)).sharing?.home).toBe('repo');
+  });
+
+  it('never gives the token of another owner’s project', async () => {
+    await serve(originOf());
+    const d = on([conn({ id: 'x1', owner: 'other' })], githubGit(''));
+    await previewJoin(d, LINK);
+    expect(new Set(asked.map((a) => a.token))).toEqual(new Set(['']));
+  });
+
+  it('takes a typed token alone', async () => {
+    await serve(originOf());
+    const d = on([conn({})], githubGit('token-g1', 'typed'), { signIn: gh });
+    const b = await joinBrain(d, LINK, { pat: 'typed' });
+    expect(new Set(asked.map((a) => a.token))).toEqual(new Set(['typed']));
+    expect(b.sharing).toMatchObject({
+      home: 'repo',
+      signIn: { kind: 'token' },
+    });
+  });
+
+  it("keeps a repo home for an Azure DevOps project's brain, signed in as before", async () => {
+    // origin.json as the keeper of the Azure DevOps project wrote it.
+    const azure: GithubConn = {
+      id: 'c1',
+      organizationUrl: CUSTOMER,
+      project: 'Webshop',
+      user: 'Ann',
+    };
+    const d = on([conn({}), azure], githubGit('token-g1', 'gh-token'), {
+      signIn: gh,
+    });
+    expect(await joinBrain(d, LINK)).toMatchObject({
+      connectionId: 'c1',
+      project: 'Webshop',
+      sharing: { home: 'repo', signIn: { kind: 'gh', user: 'cli' } },
+    });
+  });
+
+  it('with two projects of the owner, lives with its project only when that one’s sign-in opens it', async () => {
+    await serve(originOf());
+    const both = [conn({ id: 'g5', board: 5 }), conn({})];
+    const theirs = on(both, githubGit('token-g5', 'gh-token'), { signIn: gh });
+    const b = await joinBrain(theirs, LINK);
+    expect(b).toMatchObject({
+      connectionId: 'g1',
+      sharing: { home: 'repo', signIn: { kind: 'gh', user: 'cli' } },
+    });
+    await brains.remove(b.id);
+    const each = on(both, githubGit('token-g5', 'token-g1'));
+    expect(await joinBrain(each, LINK)).toMatchObject({
+      connectionId: 'g1',
+      sharing: { home: 'customer' },
+    });
+    await brains.remove(brains.list()[0].id);
+    // Nothing that would keep it in sync opens it: said now, not at the first sync.
+    await expect(
+      joinBrain(on(both, githubGit('token-g5'), { signIn: gh }), LINK),
+    ).rejects.toThrow(
+      "The Roadmap project's sign-in can't open acme/webshop-brain",
+    );
     expect(brains.list()).toEqual([]);
   });
 });

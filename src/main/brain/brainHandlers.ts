@@ -94,6 +94,7 @@ import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
   linkOf,
+  parseRepoJoin,
   parseRepoUrl,
   SCRUB_AGAIN,
   type FolderShareResult,
@@ -431,7 +432,7 @@ export type BrainHandlerDeps = {
   tracker: (connectionId: string) => {
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
   };
-  /** A GitHub connection's client and scope (the tracker registry), to make a brain's repo; absent: none is made. */
+  /** A GitHub connection's client and scope (the tracker registry), to make and find brains' repos; absent: neither. */
   githubProject?: (connectionId: string) => {
     client: GitHubClient;
     scope: GitHubScope;
@@ -443,7 +444,10 @@ export type BrainHandlerDeps = {
     > & {
       provider?: TrackerProvider;
     };
-    list(): Pick<Connection, 'id' | 'organizationUrl' | 'project' | 'user'>[];
+    list(): (Pick<
+      Connection,
+      'id' | 'organizationUrl' | 'project' | 'user' | 'github'
+    > & { provider?: TrackerProvider })[];
     token(id: string): Promise<string>;
   };
   task: (taskId: string) => Task;
@@ -955,6 +959,7 @@ export function createBrainHandlers(
     userData: d.userData,
     installId: myInstall,
     ado: d.ado,
+    githubProject: d.githubProject,
     signIn: d.signIn,
     github: d.github,
     now: d.now,
@@ -991,6 +996,11 @@ export function createBrainHandlers(
     if (pat) return { pat, way: 'sign-in' };
     if (joining) throw new Error('Sign in with GitHub first.');
     return null;
+  };
+  /** A join that fails names the repo of its link in its message, which telemetry gets: these are redacted from it. */
+  const rememberRepoOf = (link: string) => {
+    const at = parseRepoJoin(link);
+    if (at) d.remember([at.owner, at.name]);
   };
   /** Shellie's GitHub sign-in, or the words for a build that has none. */
   const github = (): GithubSignIn => {
@@ -2541,6 +2551,7 @@ export function createBrainHandlers(
           : takeOver(d.git, dir, me, now());
       }),
     'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
+      rememberRepoOf(link);
       const p = await previewJoin(joinDeps, link, {
         pat,
         joinKey: z.string().max(100).optional().parse(joinKey),
@@ -2569,6 +2580,7 @@ export function createBrainHandlers(
       const mine = !runningJoins.has(runKey);
       if (mine) runningJoins.set(runKey, { project: !!choice?.seen });
       try {
+        rememberRepoOf(link);
         b = await joinBrain(joinDeps, link, {
           pat,
           project: choice && {

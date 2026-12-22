@@ -3411,6 +3411,86 @@ describe('brain handlers', () => {
     );
   });
 
+  it("finds the brains of a GitHub project's team through brain:discover", async () => {
+    const connection = {
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Renamed',
+      user: null,
+      provider: 'github' as const,
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization' as const,
+        board: {
+          number: 7,
+          id: 'b',
+          title: 'Renamed',
+          statusFieldId: null,
+          iterationFieldId: null,
+        },
+      },
+    };
+    const origin = {
+      format: 1,
+      organizationUrl: 'https://github.com/acme',
+      project: 'Roadmap',
+      name: 'Acme brain',
+      keeper: { installId: 'x', name: 'Dries' },
+      sharedAt: '2026-11-13T10:00:00.000Z',
+      board: 7,
+    };
+    const asked: string[] = [];
+    h = createBrainHandlers({
+      ...deps,
+      connections: {
+        ...deps.connections,
+        list: () => [connection],
+      },
+      githubProject: (connectionId) => {
+        asked.push(connectionId);
+        return {
+          client: {
+            restAll: async () => [
+              {
+                name: 'acme-brain',
+                clone_url: 'https://github.com/acme/acme-brain.git',
+                topics: ['shellie-brain'],
+              },
+            ],
+            rest: async () => ({
+              content: Buffer.from(JSON.stringify(origin)).toString('base64'),
+            }),
+          } as unknown as GitHubClient,
+          scope: { ...connection.github, repos: async () => [] },
+        };
+      },
+    });
+    expect(await h['brain:discover']('g1')).toMatchObject([
+      { name: 'Acme brain' },
+    ]);
+    expect(asked).toEqual(['g1']);
+  });
+
+  it("has telemetry know the repo of a join's address before the join can fail with it", async () => {
+    const link = 'https://github.com/contoso/webshop-brain.git';
+    const refused = {
+      ...deps,
+      git: {
+        run: async () => {
+          throw new Error('no such repo');
+        },
+      } as unknown as GitClient,
+    };
+    for (const channel of ['brain:previewJoin', 'brain:join'] as const) {
+      remembered.length = 0;
+      h = createBrainHandlers(refused);
+      await expect(h[channel](link)).rejects.toThrow('contoso/webshop-brain');
+      expect(remembered).toEqual(
+        expect.arrayContaining(['contoso', 'webshop-brain']),
+      );
+    }
+  });
+
   it('has telemetry know the owner and name of a pasted repo address before a share can fail with them', async () => {
     h = createBrainHandlers({
       ...deps,

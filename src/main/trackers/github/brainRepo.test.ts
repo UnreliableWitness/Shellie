@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TrackerError, TrackerRateLimited } from '../TrackerError';
-import { BRAIN_TOPIC, CannotCreateRepo, createBrainRepo } from './brainRepo';
+import {
+  BRAIN_TOPIC,
+  brainRepos,
+  CannotCreateRepo,
+  createBrainRepo,
+  repoText,
+} from './brainRepo';
+import { GitHubClient } from './GitHubClient';
 
 const URL = 'https://github.com/Acme/harbor-brain.git';
 const ORG = { owner: 'Acme', ownerKind: 'organization' } as const;
@@ -178,5 +185,107 @@ describe('createBrainRepo', () => {
     await expect(createBrainRepo(client, ORG, 'harbor-brain')).resolves.toEqual(
       { name: 'harbor-brain', remoteUrl: URL },
     );
+  });
+});
+
+describe('brainRepos', () => {
+  type Listed = { name: string; clone_url: string; topics?: string[] };
+  const listed = (name: string, topics?: string[]): Listed => ({
+    name,
+    clone_url: `https://github.com/Acme/${name}.git`,
+    topics,
+  });
+  const lister = (login: string, repos: Listed[] = []) => {
+    const restAll = vi.fn(async (_path: string, _max?: number) => repos);
+    const client = {
+      rest: async () => ({ login }),
+      restAll,
+    } as unknown as Parameters<typeof brainRepos>[0];
+    return { client, path: () => restAll.mock.calls.map(([at]) => at) };
+  };
+
+  it('gives only the repos with the topic', async () => {
+    const { client } = lister('ann', [
+      listed('app', ['web']),
+      listed('harbor-brain', ['team', BRAIN_TOPIC]),
+      listed('old'),
+    ]);
+    expect(await brainRepos(client, ORG)).toEqual([
+      { name: 'harbor-brain', remoteUrl: URL },
+    ]);
+  });
+
+  it('asks where the owner’s repos are listed for this person', async () => {
+    const org = lister('ann');
+    await brainRepos(org.client, ORG);
+    expect(org.path()).toEqual(['/orgs/Acme/repos?type=all']);
+    const mine = lister('dries');
+    await brainRepos(mine.client, PERSON);
+    expect(mine.path()).toEqual(['/user/repos?affiliation=owner']);
+    const theirs = lister('ann');
+    await brainRepos(theirs.client, PERSON);
+    expect(theirs.path()).toEqual(['/users/Dries/repos']);
+  });
+
+  it('finds a brain behind more than a thousand repos', async () => {
+    const client = new GitHubClient(
+      async () => 't',
+      async (url) => {
+        const page = Number(/[?&]page=(\d+)/.exec(String(url))?.[1] ?? 1);
+        const body =
+          page === 12
+            ? [listed('harbor-brain', [BRAIN_TOPIC])]
+            : Array.from({ length: 100 }, (_, i) => listed(`r${page}-${i}`));
+        const next = `<https://api.github.com/orgs/Acme/repos?page=${page + 1}>; rel="next"`;
+        return new Response(JSON.stringify(body), {
+          headers: page === 12 ? {} : { link: next },
+        });
+      },
+    );
+    expect((await brainRepos(client, ORG)).map((r) => r.name)).toEqual([
+      'harbor-brain',
+    ]);
+  });
+});
+
+describe('repoText', () => {
+  const reader = (answer: () => unknown) => {
+    const rest = vi.fn(async (_method: string, _path: string) => answer());
+    return {
+      rest,
+      client: { rest } as unknown as Parameters<typeof repoText>[0],
+    };
+  };
+
+  it('reads a file, whose base64 GitHub breaks into lines', async () => {
+    const text = `{"name":"Café ${'x'.repeat(80)}"}`;
+    const content = Buffer.from(text)
+      .toString('base64')
+      .replace(/(.{60})/g, '$1\n');
+    expect(content).toContain('\n');
+    const { client, rest } = reader(() => ({ encoding: 'base64', content }));
+    expect(
+      await repoText(client, 'Acme', 'harbor-brain', 'brain/a b.json'),
+    ).toBe(text);
+    expect(rest).toHaveBeenCalledWith(
+      'GET',
+      '/repos/Acme/harbor-brain/contents/brain/a%20b.json',
+    );
+  });
+
+  it('gives null for no such file, and for a folder', async () => {
+    const none = reader(
+      refuse(new TrackerError('not-found', 'Not Found', 404)),
+    );
+    expect(await repoText(none.client, 'Acme', 'r', 'x')).toBeNull();
+    const folder = reader(() => [{ name: 'a' }]);
+    expect(await repoText(folder.client, 'Acme', 'r', 'x')).toBeNull();
+  });
+
+  it('passes any other failure on', async () => {
+    const error = new TrackerError('http', 'Server Error', 500);
+    await expect(
+      repoText(reader(refuse(error)).client, 'Acme', 'r', 'x'),
+    ).rejects.toBe(error);
   });
 });

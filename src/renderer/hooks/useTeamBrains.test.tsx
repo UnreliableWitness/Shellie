@@ -36,6 +36,17 @@ describe('useTeamBrains', () => {
     );
   });
 
+  it('offers the first of several: main puts the project’s own before one that may be', async () => {
+    installFakeApi({
+      'brain:list': () => [],
+      'brain:discover': () => [brain, { ...brain, name: 'Maybe' }],
+    });
+    const { result } = renderHook(() => useTeamBrains(['c1']));
+    await waitFor(() =>
+      expect(result.current).toEqual([{ connectionId: 'c1', brain: git }]),
+    );
+  });
+
   it('leaves out a project with a local brain, archived too', async () => {
     const { calls } = installFakeApi({
       'brain:list': () => [listedBrain({ connectionId: 'c1', archived: true })],

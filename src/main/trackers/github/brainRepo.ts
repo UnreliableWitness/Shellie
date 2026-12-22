@@ -1,6 +1,7 @@
 import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
+import { reposPath } from './repos';
 
 /** The topic that tells a brain's repository apart from the code beside it. */
 export const BRAIN_TOPIC = 'shellie-brain';
@@ -19,6 +20,47 @@ export class CannotCreateRepo extends Error {
 }
 
 export type GitHubOwner = Pick<GitHubScope, 'owner' | 'ownerKind'>;
+
+/** An owner's repositories are read up to this many: a brain left out would look like no brain at all. */
+const MAX_REPOS = 10_000;
+
+/** The owner's repositories that say they hold a brain (`BRAIN_TOPIC`), as far as this person can see them. */
+export async function brainRepos(
+  client: Pick<GitHubClient, 'rest' | 'restAll'>,
+  scope: GitHubOwner,
+): Promise<{ name: string; remoteUrl: string }[]> {
+  const repos = await client.restAll<{
+    name: string;
+    clone_url: string;
+    topics?: string[];
+  }>(await reposPath(client, scope), MAX_REPOS);
+  return repos
+    .filter((r) => r.topics?.includes(BRAIN_TOPIC))
+    .map((r) => ({ name: r.name, remoteUrl: r.clone_url }));
+}
+
+/** The text of a file on a repository's default branch; null when there is no such file. */
+export async function repoText(
+  client: Pick<GitHubClient, 'rest'>,
+  owner: string,
+  repo: string,
+  path: string,
+): Promise<string | null> {
+  const at = path.split('/').map(encodeURIComponent).join('/');
+  try {
+    const file = await client.rest<{ content?: unknown } | undefined>(
+      'GET',
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${at}`,
+    );
+    // A folder is answered with a list.
+    return typeof file?.content === 'string'
+      ? Buffer.from(file.content, 'base64').toString('utf8')
+      : null;
+  } catch (e) {
+    if (e instanceof TrackerError && e.kind === 'not-found') return null;
+    throw e;
+  }
+}
 
 /**
  * Makes an empty, private repository for a brain under the project's owner. Always private: a brain holds what the

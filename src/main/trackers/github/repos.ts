@@ -10,6 +10,22 @@ import type { GitHubScope } from './items';
 type Me = { login: string; name?: string | null };
 
 /**
+ * Where GitHub lists an owner's repositories for the person signed in. Their own account has a list of its own: the
+ * public one of an account leaves out the private repositories.
+ */
+export async function reposPath(
+  client: Pick<GitHubClient, 'rest'>,
+  { owner, ownerKind }: Pick<GitHubScope, 'owner' | 'ownerKind'>,
+): Promise<string> {
+  if (ownerKind === 'organization')
+    return `/orgs/${encodeURIComponent(owner)}/repos?type=all`;
+  const me = await client.rest<Me>('GET', '/user');
+  return me.login.toLowerCase() === owner.toLowerCase()
+    ? '/user/repos?affiliation=owner'
+    : `/users/${encodeURIComponent(owner)}/repos`;
+}
+
+/**
  * The repos part for GitHub. The place of a repository is the repository itself. `me` is the signed-in login; a
  * team's id is `org/slug`, as pull request searches name it.
  */
@@ -46,19 +62,11 @@ export function githubRepos(
       return who;
     },
     async list() {
-      let path = `/orgs/${encodeURIComponent(owner)}/repos?type=all`;
-      if (scope.ownerKind === 'user') {
-        const me = await client.rest<Me>('GET', '/user');
-        path =
-          me.login.toLowerCase() === owner.toLowerCase()
-            ? '/user/repos?affiliation=owner'
-            : `/users/${encodeURIComponent(owner)}/repos`;
-      }
       const repos = await client.restAll<{
         name: string;
         clone_url: string;
         default_branch: string | null;
-      }>(path);
+      }>(await reposPath(client, scope));
       return repos.map((r) => ({
         id: r.name,
         name: r.name,
