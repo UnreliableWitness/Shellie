@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { opencodeAgents } from './opencodeAgents';
+import { opencodeAgents, projectConfigDisabled } from './opencodeAgents';
 
 const put = (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -73,5 +73,18 @@ describe('opencodeAgents', () => {
         { bash: 'deny' },
       ]),
     );
+  });
+});
+
+describe('projectConfigDisabled', () => {
+  it('counts OPENCODE_DISABLE_PROJECT_CONFIG as on only for "true" or "1"', () => {
+    for (const on of ['true', '1', 'TRUE', 'True'])
+      expect(
+        projectConfigDisabled({ OPENCODE_DISABLE_PROJECT_CONFIG: on }),
+      ).toBe(true);
+    for (const off of [undefined, '', '0', 'false', 'no', 'off', 'yes'])
+      expect(
+        projectConfigDisabled({ OPENCODE_DISABLE_PROJECT_CONFIG: off }),
+      ).toBe(false);
   });
 });

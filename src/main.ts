@@ -155,7 +155,10 @@ import {
   OPENCODE_PLUGIN_SOURCE,
   opencodeConfigContent,
 } from './main/attention/opencodePlugin';
-import { opencodeAgents } from './main/attention/opencodeAgents';
+import {
+  opencodeAgents,
+  projectConfigDisabled,
+} from './main/attention/opencodeAgents';
 import { RunHub } from './main/secrets/RunHub';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
@@ -2492,8 +2495,7 @@ async function boot(): Promise<void> {
             ctx.folders,
             // OpenCode does not read the project's own agents then: an entry for one would make it.
             opencodeAgents(
-              ctx.withoutProjectConfig ||
-                process.env.OPENCODE_DISABLE_PROJECT_CONFIG
+              ctx.withoutProjectConfig || projectConfigDisabled()
                 ? []
                 : (ctx.worktrees ?? []),
             ),

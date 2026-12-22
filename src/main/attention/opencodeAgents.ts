@@ -90,3 +90,11 @@ export function opencodeAgents(
     }
   return out;
 }
+
+/** Whether OpenCode skips the project's config: like OpenCode's own flags, only "true" or "1" (any case) is on. */
+export function projectConfigDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const value = env.OPENCODE_DISABLE_PROJECT_CONFIG?.toLowerCase();
+  return value === 'true' || value === '1';
+}
