@@ -173,6 +173,7 @@ const defaults: FakeHandlers = {
   'brain:wikis': () => [],
   'brain:wikiPages': () => [],
   'brain:addFiles': () => [],
+  'brain:mailPeek': () => ({ ok: false, message: '' }),
   'brain:sources': () => [],
   'brain:counts': () => ({ pages: 0, sources: 0 }),
   'brain:files': () => [],

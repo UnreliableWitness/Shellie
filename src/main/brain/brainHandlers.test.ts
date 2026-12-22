@@ -1896,6 +1896,123 @@ describe('brain handlers', () => {
     ).toEqual([true, true]);
   });
 
+  describe('a mail with attachments', () => {
+    const eml = (parts: Record<string, string>) =>
+      [
+        'From: Anna Example <anna@customer.example>',
+        'To: Bob Example <bob@example.com>',
+        'Subject: Quote',
+        'Date: Thu, 24 Dec 2026 08:15:00 +0000',
+        `Message-ID: <m-${Math.random().toString(36).slice(2)}@customer.example>`,
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary="MIX"',
+        '',
+        '--MIX',
+        'Content-Type: text/plain',
+        '',
+        'See attached.',
+        ...Object.entries(parts).flatMap(([name, text]) => [
+          '--MIX',
+          `Content-Type: text/plain; name="${name}"`,
+          `Content-Disposition: attachment; filename="${name}"`,
+          '',
+          text,
+        ]),
+        '--MIX--',
+        '',
+      ].join('\r\n');
+    const drop = async (parts: Record<string, string>) => {
+      const file = path.join(userData, 'quote.eml');
+      await fs.writeFile(file, eml(parts));
+      return file;
+    };
+    const tempFolders = async () =>
+      (await fs.readdir(os.tmpdir())).filter((n) =>
+        n.startsWith('shellie-mail-'),
+      );
+
+    it('adds the mail, then each ticked attachment tied to it, with the mail note', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        'a.md': '# A\n\nalpha\n',
+        'b.md': '# B\n\nbeta\n',
+      });
+      const before = await tempFolders();
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail', note: 'Signed' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true, true]);
+      const [mail, a, b] = out.map((r) => (r.ok ? r.path : ''));
+      const mailText = await fs.readFile(path.join(v.path, mail), 'utf8');
+      expect(mailText).toContain('attachments:');
+      expect(mailText).toMatch(/name: a\.md\n\s+added: true/);
+      const aText = await fs.readFile(path.join(v.path, a), 'utf8');
+      expect(aText).toContain(`attached_to: ${mail}`);
+      expect(aText).toContain('note: Signed');
+      expect(await fs.readFile(path.join(v.path, b), 'utf8')).toContain(
+        `attached_to: ${mail}`,
+      );
+      expect(enqueued.map((e) => e[2])).toEqual([mail, a, b]);
+      expect(await tempFolders()).toEqual(before);
+    });
+
+    it('adds only the mail when none is ticked and says why in its front matter', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail', attachments: [] },
+      ]);
+      expect(out).toHaveLength(1);
+      const text = await fs.readFile(
+        path.join(v.path, out[0].ok ? out[0].path : ''),
+        'utf8',
+      );
+      expect(text).toMatch(/name: a\.md\n\s+added: false\n\s+reason: /);
+    });
+
+    it('refuses an attachment with a secret, names it, and keeps the mail', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        'ok.md': '# Ok\n\nfine\n',
+        'keys.md': 'key AKIAIOSFODNN7EXAMPLE\n',
+      });
+      const before = await tempFolders();
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true, false]);
+      const bad = out[2];
+      expect(!bad.ok && bad.reason).toBe('secret');
+      expect(!bad.ok && bad.message).toMatch(/^keys\.md \(in quote\.eml\): /);
+      expect(await tempFolders()).toEqual(before);
+    });
+
+    it('adds no attachment when the mail itself is refused', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      await h['brain:addFiles'](v.id, [{ path: file, type: 'mail' }]);
+      const again = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(again).toHaveLength(1);
+      expect(!again[0].ok && again[0].reason).toBe('duplicate');
+    });
+
+    it('peeks at a mail: header and the attachments worth offering', async () => {
+      const file = await drop({ 'a.md': 'x' });
+      const r = await h['brain:mailPeek'](file);
+      expect(r).toMatchObject({
+        ok: true,
+        subject: 'Quote',
+        attachments: [{ name: 'a.md', ticked: true }],
+      });
+      await fs.writeFile(path.join(userData, 'x.eml'), '');
+      expect(
+        (await h['brain:mailPeek'](path.join(userData, 'nope.eml'))).ok,
+      ).toBe(false);
+    });
+  });
+
   it('a model given with text, files or a capture run reaches the capture only', async () => {
     const v = await h['brain:create'](NEW);
     const t = await h['brain:addText'](

@@ -1,0 +1,99 @@
+import path from 'node:path';
+import type { MailMessage } from './convert/mail';
+
+/** What the person can tick for one attachment of a mail. */
+export type AttachmentChoice = {
+  name: string;
+  bytes: number;
+  ticked: boolean;
+  /** Not offered at all: a signature picture or a tiny picture. */
+  hidden: boolean;
+  /** Why it is not ticked, in plain words. */
+  reason?: string;
+};
+
+/** The types `convertFile` reads on their own (a mail is told apart below). */
+const READABLE = new Set([
+  '.pdf',
+  '.docx',
+  '.pptx',
+  '.xlsx',
+  '.drawio',
+  '.vtt',
+  '.xml',
+  '.md',
+  '.txt',
+]);
+const PICTURES = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.bmp',
+  '.tif',
+  '.tiff',
+]);
+const SMALL_PICTURE = 50 * 1024;
+
+export const PICTURE_REASON = "Pictures can't go in on their own yet";
+export const MAIL_IN_MAIL_REASON =
+  'A mail inside a mail: save it from Outlook and drop it on its own';
+export const UNREADABLE_REASON = "Shellie can't read this kind of file";
+export const NOT_CHOSEN_REASON = 'Not chosen when the mail was added';
+
+/** A second attachment with the same name gets ` (2)` before its extension, a third ` (3)`. */
+function uniqueNames(names: string[]): string[] {
+  const seen = new Map<string, number>();
+  const taken = new Set(names.map((n) => n.toLowerCase()));
+  return names.map((name) => {
+    const key = name.toLowerCase();
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n === 1) return name;
+    const ext = path.extname(name);
+    const stem = name.slice(0, name.length - ext.length);
+    let k = n;
+    let next = `${stem} (${k})${ext}`;
+    while (taken.has(next.toLowerCase())) next = `${stem} (${++k})${ext}`;
+    taken.add(next.toLowerCase());
+    return next;
+  });
+}
+
+export function attachmentChoices(msg: MailMessage): AttachmentChoice[] {
+  const names = uniqueNames(msg.attachments.map((a) => a.name));
+  return msg.attachments.map((a, i) => {
+    const name = names[i];
+    const ext = path.extname(name).toLowerCase();
+    const bytes = a.bytes.length;
+    const picture =
+      PICTURES.has(ext) || a.contentType.toLowerCase().startsWith('image/');
+    const shown =
+      !!a.contentId && !!msg.html && msg.html.includes(`cid:${a.contentId}`);
+    const base = { name, bytes };
+    if (picture) {
+      if (a.inline || shown || bytes < SMALL_PICTURE)
+        return { ...base, ticked: false, hidden: true };
+      return { ...base, ticked: false, hidden: false, reason: PICTURE_REASON };
+    }
+    if (ext === '.eml' || ext === '.msg')
+      return {
+        ...base,
+        ticked: false,
+        hidden: false,
+        reason: MAIL_IN_MAIL_REASON,
+      };
+    if (READABLE.has(ext)) return { ...base, ticked: true, hidden: false };
+    return { ...base, ticked: false, hidden: false, reason: UNREADABLE_REASON };
+  });
+}
+
+/** The same attachments with their names as the mail has them, for a caller that needs the bytes by choice name. */
+export function namedAttachments(
+  msg: MailMessage,
+): { name: string; bytes: Buffer }[] {
+  const names = uniqueNames(msg.attachments.map((a) => a.name));
+  return msg.attachments.map((a, i) => ({ name: names[i], bytes: a.bytes }));
+}

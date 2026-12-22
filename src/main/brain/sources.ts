@@ -37,7 +37,14 @@ import {
 
 /** `note` is what the person adding the source says about it (context, weight, what is outdated); blank is dropped. */
 type AddSourceInput =
-  | { file: string; note?: string }
+  | {
+      file: string;
+      note?: string;
+      /** An attachment's source names the source of the mail it came with. */
+      attachedTo?: string;
+      /** A mail's attachments and what is done with each, written with the mail. */
+      mailAttachments?: { name: string; added: boolean; reason?: string }[];
+    }
   | { text: string; title: string; url?: string; note?: string };
 export type { AddSourceResult };
 
@@ -97,6 +104,8 @@ export async function addSource(
   let tiny = 0;
   let contents: string;
   let mail: ConvertedMail | undefined;
+  let attachedTo: string | undefined;
+  let mailAttachments: { name: string; added: boolean; reason?: string }[] = [];
   const note = input.note?.trim() || undefined;
 
   if ('file' in input) {
@@ -142,6 +151,8 @@ export async function addSource(
     dropped = converted.dropped;
     tiny = converted.tiny;
     mail = converted.mail;
+    attachedTo = input.attachedTo;
+    mailAttachments = input.mailAttachments ?? [];
     contents = describeContents(
       converted.markdown,
       images.length,
@@ -196,6 +207,8 @@ export async function addSource(
       contents,
       note,
       mail,
+      attachedTo,
+      mailAttachments,
     }),
   );
 }
@@ -235,6 +248,8 @@ async function writeSource(
     contents: string;
     note?: string;
     mail?: ConvertedMail;
+    attachedTo?: string;
+    mailAttachments: { name: string; added: boolean; reason?: string }[];
   },
 ): Promise<AddSourceResult> {
   const { title, sourceUrl, hash, slugBase, original, images, warnings } = src;
@@ -305,6 +320,10 @@ async function writeSource(
           contents: src.contents,
           note: src.note,
           ...mailFields(src.mail),
+          ...(src.mail && src.mailAttachments.length
+            ? { attachments: src.mailAttachments }
+            : {}),
+          ...(src.attachedTo ? { attached_to: src.attachedTo } : {}),
         },
         body,
       ),

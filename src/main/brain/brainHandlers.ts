@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   BrainOptionsSchema,
@@ -204,6 +205,14 @@ import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
+import {
+  NOT_CHOSEN_REASON,
+  attachmentChoices,
+  namedAttachments,
+} from './mailAttachments';
+import { NOT_A_MAIL_MESSAGE } from './convert';
+import { readMail } from './convert/mail';
+import { guessSourceType } from './sourceFile';
 import { recordRun, type RunRecorder } from './runRecorder';
 import type { RunLog } from './runLog';
 import { withTokens } from './runTokens';
@@ -247,6 +256,7 @@ type BrainChannels =
   | 'brain:wikis'
   | 'brain:wikiPages'
   | 'brain:addFiles'
+  | 'brain:mailPeek'
   | 'brain:addText'
   | 'brain:refresh'
   | 'brain:azure:status'
@@ -1425,27 +1435,125 @@ export function createBrainHandlers(
       wikiOf(connectionId).wikis(project),
     'brain:wikiPages': async (connectionId, project, wikiId) =>
       wikiOf(connectionId).wikiPages(project, wikiId),
+    'brain:mailPeek': async (file) => {
+      try {
+        const msg = await readMail(await fs.readFile(file), path.extname(file));
+        if (msg === 'not-a-mail')
+          return { ok: false, message: NOT_A_MAIL_MESSAGE };
+        const { from, to, cc, sent, subject } = msg;
+        return {
+          ok: true,
+          from,
+          to,
+          cc,
+          sent,
+          subject,
+          attachments: attachmentChoices(msg)
+            .filter((a) => !a.hidden)
+            .map(({ name, bytes, ticked, reason }) => ({
+              name,
+              bytes,
+              ticked,
+              ...(reason ? { reason } : {}),
+            })),
+        };
+      } catch (e) {
+        return { ok: false, message: errorMessage(e) };
+      }
+    },
     'brain:addFiles': async (id, files, model) => {
       const b = live(id);
       const capture = captureWith(model);
       const out: AddSourceResult[] = [];
-      for (const f of files) {
-        const type = SourceTypeSchema.parse(f.type);
+      const add = async (
+        file: string,
+        type: SourceType,
+        note: string | undefined,
+        extra: {
+          attachedTo?: string;
+          mailAttachments?: { name: string; added: boolean; reason?: string }[];
+        } = {},
+      ) => {
         const r = await addSource(
           d.git,
           b.path,
-          { file: f.path, note: f.note },
+          { file, note, ...extra },
           type,
           undefined,
           { rasterize: d.rasterize },
         );
-        const bytes = await fs.stat(f.path).then(
+        const bytes = await fs.stat(file).then(
           (s) => s.size,
           () => 0,
         );
-        sourceAdded(type, formatOf(f.path), bytes, r, !!f.note?.trim());
+        sourceAdded(type, formatOf(file), bytes, r, !!note?.trim());
         if (r.ok) capture(id, r.path);
-        out.push(r);
+        return r;
+      };
+      for (const f of files) {
+        const type = SourceTypeSchema.parse(f.type);
+        const isMail = /^\.(eml|msg)$/i.test(path.extname(f.path));
+        const msg = isMail
+          ? await readMail(
+              await fs.readFile(f.path),
+              path.extname(f.path),
+            ).catch(() => 'not-a-mail' as const)
+          : 'not-a-mail';
+        if (msg === 'not-a-mail') {
+          out.push(await add(f.path, type, f.note));
+          continue;
+        }
+        // The ticks the person left: the names asked for, else what Shellie offered ticked.
+        const choices = attachmentChoices(msg).filter((a) => !a.hidden);
+        const asked = f.attachments && new Set(f.attachments);
+        const going = choices.filter(
+          (a) => !a.reason && (asked ? asked.has(a.name) : a.ticked),
+        );
+        const mail = await add(f.path, type, f.note, {
+          mailAttachments: choices.map((a) => {
+            const added = going.includes(a);
+            return {
+              name: a.name,
+              added,
+              ...(added ? {} : { reason: a.reason ?? NOT_CHOSEN_REASON }),
+            };
+          }),
+        });
+        out.push(mail);
+        // A mail that did not go in takes none of its attachments with it.
+        if (!mail.ok || !going.length) continue;
+        const bytesOf = new Map(
+          namedAttachments(msg).map((a) => [a.name, a.bytes]),
+        );
+        const mailName = path.basename(f.path);
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-mail-'));
+        try {
+          for (const [i, a] of going.entries()) {
+            // Its own folder, so the source keeps the attachment's real name.
+            const tmpName = a.name.replace(/[\\/:*?"<>|]/g, '_');
+            await fs.mkdir(path.join(dir, String(i)));
+            const tmp = path.join(dir, String(i), tmpName);
+            await fs.writeFile(tmp, bytesOf.get(a.name) ?? Buffer.alloc(0));
+            const r = await add(tmp, guessSourceType(a.name), f.note, {
+              attachedTo: mail.path,
+            });
+            const label = `${a.name} (in ${mailName}): `;
+            out.push(
+              r.ok
+                ? r
+                : {
+                    ...r,
+                    message:
+                      label +
+                      (r.message.startsWith(`${tmpName}: `)
+                        ? r.message.slice(tmpName.length + 2)
+                        : r.message),
+                  },
+            );
+          }
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true });
+        }
       }
       changed(id);
       return out;

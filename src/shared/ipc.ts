@@ -1121,11 +1121,37 @@ export type Channels = {
   'brain:addFiles': {
     args: [
       brainId: string,
-      files: { path: string; type: SourceType; note?: string }[],
+      files: {
+        path: string;
+        type: SourceType;
+        note?: string;
+        /** A mail only: the names of the attachments to add with it; absent means the ticks Shellie offered. */
+        attachments?: string[];
+      }[],
       /** Capture with: the model for these captures only; none is the brain's. */
       model?: string,
     ];
     result: AddSourceResult[];
+  };
+  /** A mail file's header and the attachments worth offering (signature pictures left out); nothing is added. */
+  'brain:mailPeek': {
+    args: [path: string];
+    result:
+      | {
+          ok: true;
+          from: string | null;
+          to: string[];
+          cc: string[];
+          sent: string | null;
+          subject: string;
+          attachments: {
+            name: string;
+            bytes: number;
+            ticked: boolean;
+            reason?: string;
+          }[];
+        }
+      | { ok: false; message: string };
   };
   'brain:addText': {
     args: [
