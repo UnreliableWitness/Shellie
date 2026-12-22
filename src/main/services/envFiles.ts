@@ -9,6 +9,8 @@ type CopyEntryDeps = {
   git: GitClient;
   /** Repo-relative (`/`) copied files that hold a stored secret; from the Secrets feature, not detected here. */
   secretFiles: (repoPath: string) => Promise<string[]>;
+  /** The folder an entry comes from when that may not be the repository: for a clone Shellie keeps, `rootOf`. */
+  rootOf?: (entry: string) => Promise<string>;
 };
 
 const norm = (p: string) =>
@@ -66,8 +68,9 @@ export async function inspectCopyEntries(
   const entries: CopyEntry[] = [];
   for (const raw of copy) {
     const rel = norm(raw);
-    const abs = insideDir(repoPath, raw);
-    if (abs === null || abs === path.resolve(repoPath)) {
+    const from = (await deps.rootOf?.(raw)) ?? repoPath;
+    const abs = insideDir(from, raw);
+    if (abs === null || abs === path.resolve(from)) {
       entries.push({ path: raw, state: 'outside', folder: false });
       continue;
     }

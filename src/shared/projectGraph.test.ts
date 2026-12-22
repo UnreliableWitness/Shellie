@@ -160,6 +160,30 @@ describe('projectGraph', () => {
     expect(g.linked.map((n) => n.setupMissing)).toEqual([true, false]);
   });
 
+  it('settings on the page in the project count as found, with their base branch', () => {
+    const rs = [1, 2, 3].map((n) =>
+      mkRepo(`r${n}`, 'c1', { configFound: false }),
+    );
+    const g = projectGraph({
+      tasks: [],
+      repos: rs,
+      connections,
+      connectionId: 'c1',
+      now,
+      pages: {
+        r1: { state: 'settings', base: 'develop' },
+        r2: { state: 'unreadable', reason: 'x' },
+      },
+    });
+    expect(
+      g.linked.map((n) => [n.setupMissing, n.settingsUnread, n.baseBranch]),
+    ).toEqual([
+      [false, false, 'develop'],
+      [false, true, 'main'],
+      [true, false, 'main'],
+    ]);
+  });
+
   it('a no-repo task with this connectionId counts for projectTasks but adds nothing to the graph', () => {
     const t = mkTask({ repoId: null, connectionId: 'c1' });
     expect(projectTasks([t], repos, 'c1', now)).toEqual([t]);

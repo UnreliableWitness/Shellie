@@ -58,6 +58,26 @@ describe('Use another folder', () => {
     ).toBeTruthy();
   });
 
+  it('says where the local files of Shellie’s own copy stay', async () => {
+    const user = userEvent.setup();
+    setup({
+      'repos:pickFolder': () => '/code/web2',
+      'repos:usePath': () => ({
+        ok: true,
+        kept: { folder: '/d/local/web', files: ['.env', 'certs/a.pem'] },
+      }),
+    });
+    const card = await screen.findByRole('region', { name: 'Repository web' });
+    await user.click(
+      within(card).getByRole('button', { name: 'Use another folder for web' }),
+    );
+    expect(
+      await within(card).findByText(
+        'web now uses that folder. The local files Shellie kept for its own copy (.env, certs/a.pem) stay in /d/local/web.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('says main’s sentence when it refuses, and does nothing when no folder is picked', async () => {
     const user = userEvent.setup();
     const fake = setup({

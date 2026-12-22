@@ -679,6 +679,45 @@ function mergeLists(
   return out;
 }
 
+/** The commands a repository page holds: ours are never dropped without a note. */
+const COMMAND_KEYS: ReadonlySet<string> = new Set([
+  'setupCommands',
+  'runCommands',
+  'agentPackages',
+]);
+const isRunCommands = (v: unknown): v is Record<string, unknown> | undefined =>
+  v === undefined || isRecord(v);
+
+/** Lists whose order and repeats mean something: merged as one value, never item by item. */
+const ORDERED_KEYS: ReadonlySet<string> = new Set([
+  'setupCommands',
+  'agentPackages',
+]);
+
+/**
+ * The run commands of a repository page merged three ways, per name: what only one side changed is taken, what both
+ * changed the same stays, and a name both changed differently is the server's (`clash`). The server's order first,
+ * then what only we have.
+ */
+function mergeRunCommands(
+  base: Record<string, unknown>,
+  ours: Record<string, unknown>,
+  theirs: Record<string, unknown>,
+): { merged: Record<string, unknown>; clash: boolean } {
+  const at = (r: Record<string, unknown>, name: string) =>
+    Object.hasOwn(r, name) ? r[name] : undefined;
+  const out: [string, unknown][] = [];
+  let clash = false;
+  for (const name of new Set([...Object.keys(theirs), ...Object.keys(ours)])) {
+    const [b, o, t] = [at(base, name), at(ours, name), at(theirs, name)];
+    const oursOnly = sameValue(t, b);
+    if (!oursOnly && !sameValue(o, b) && !sameValue(o, t)) clash = true;
+    const value = oursOnly ? o : t;
+    if (value !== undefined) out.push([name, value]);
+  }
+  return { merged: Object.fromEntries(out), clash };
+}
+
 /**
  * Two repositories' pages at one path (made on two computers before either synced): the server's stays at the path,
  * ours is written under the name its identity gets beside the server's pages. When that name is taken already (a page
@@ -703,8 +742,9 @@ async function keepBothRepositories(
 
 /**
  * Shellie's project page or a repository page both sides changed (or both made). Front matter key by key: our value
- * for a key only we changed (or only we have, when both made the page), the server's otherwise; `last_updated` the
- * later of the two. The body as the page rule settles it when both changed it, else the side that changed it. A side
+ * for a key only we changed (or only we have, when both made the page), the server's otherwise; lists as sets, run
+ * commands per name, and setup commands and agent packages whole. Commands both sides changed are the server's, and
+ * our page is kept as a note. `last_updated` is the later of the two. The body as the page rule settles it when both changed it, else the side that changed it. A side
  * that removed the page, or whose front matter cannot be read, goes to the page rule whole. Never leaves markers: a
  * settle job cannot change these pages.
  */
@@ -731,6 +771,8 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
     }
   }
 
+  const notesBefore = c.notes.length;
+  let clash = false;
   let body: string;
   if (ours.body === theirs.body) body = theirs.body;
   else if (base && base.body === theirs.body) body = ours.body;
@@ -743,11 +785,26 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
   }
 
   const doc = theirs.doc;
+  /** A key the server's page lacks goes before `sources` and `last_updated`, where a page keeps such keys. */
+  const put = (key: string, value: unknown) => {
+    const isNew = !doc.has(key);
+    doc.set(key, value);
+    const map = doc.contents;
+    if (!isNew || !isMap(map)) return;
+    const at = map.items.findIndex(
+      (x) =>
+        isScalar(x.key) &&
+        ['sources', 'last_updated'].includes(String(x.key.value)),
+    );
+    const pair = map.items.pop();
+    if (pair) map.items.splice(at < 0 ? map.items.length : at, 0, pair);
+  };
   const keys = new Set([
     ...Object.keys(theirs.data),
     ...Object.keys(ours.data),
   ]);
   for (const key of keys) {
+    const bv = base?.data[key];
     const ov = ours.data[key];
     const tv = theirs.data[key];
     if (sameValue(ov, tv)) continue;
@@ -759,8 +816,33 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
       if (later !== undefined) doc.set(key, later);
       continue;
     }
-    if (Array.isArray(ov) && Array.isArray(tv)) {
-      const bv = base?.data[key];
+    if (key === 'runCommands' && [ov, tv].every(isRunCommands)) {
+      const r = mergeRunCommands(
+        (isRunCommands(bv) && bv) || {},
+        (ov as Record<string, unknown> | undefined) ?? {},
+        (tv as Record<string, unknown> | undefined) ?? {},
+      );
+      clash ||= r.clash;
+      // A side that took the field away took its commands away: an empty one is not left behind for it.
+      if (
+        Object.keys(r.merged).length > 0 ||
+        (ov !== undefined && tv !== undefined)
+      )
+        put(key, r.merged);
+      else doc.delete(key);
+      continue;
+    }
+    if (COMMAND_KEYS.has(key) && !sameValue(tv, bv) && !sameValue(ov, bv))
+      clash = true;
+    // The server took the list of files to copy away: what we added to it goes too, and is kept as a note.
+    if (
+      key === 'copyFiles' &&
+      tv === undefined &&
+      Array.isArray(bv) &&
+      Array.isArray(ov)
+    )
+      clash ||= ov.some((x) => !bv.some((y) => sameValue(x, y)));
+    if (Array.isArray(ov) && Array.isArray(tv) && !ORDERED_KEYS.has(key)) {
       doc.set(key, mergeLists(key, Array.isArray(bv) ? bv : [], ov, tv));
       continue;
     }
@@ -769,22 +851,10 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
       : tv === undefined;
     if (!onlyOurs) continue;
     if (ov === undefined) doc.delete(key);
-    else if (tv !== undefined) doc.set(key, ov);
-    else {
-      // A key the server's page lacks goes before `sources` and `last_updated`, where a page keeps such keys.
-      doc.set(key, ov);
-      const map = doc.contents;
-      if (isMap(map)) {
-        const at = map.items.findIndex(
-          (x) =>
-            isScalar(x.key) &&
-            ['sources', 'last_updated'].includes(String(x.key.value)),
-        );
-        const pair = map.items.pop();
-        if (pair) map.items.splice(at < 0 ? map.items.length : at, 0, pair);
-      }
-    }
+    else put(key, ov);
   }
+  if (clash && c.notes.length === notesBefore)
+    c.notes.push(await writeLocalNote(c.git, c.dir, p, o, c.now));
   const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
   const out = `${t.startsWith('\uFEFF') ? '\uFEFF' : ''}---\n${front}\n---\n\n${body}`;
   await c.put(t.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out);

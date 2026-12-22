@@ -82,6 +82,7 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
   dependsOnRepository: [],
   usesRepositoryAsReference: [],
   showsHowToUseRepository: [],
+  settings: null,
   ...over,
 });
 

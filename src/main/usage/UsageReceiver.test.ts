@@ -309,7 +309,18 @@ describe('/v1/run', () => {
       taskFor: (token) =>
         token === 'tok-a' ? 'task-a' : token === 'tok-b' ? 'task-b' : null,
       names: async (taskId, folder) =>
-        taskId === 'task-a' ? ['dev', 'test', folder ?? '-'] : ['other'],
+        folder === '/waits'
+          ? { names: [], refusal: 'A person must accept them.', fromPage: true }
+          : folder === '/none'
+            ? { names: [], refusal: null, fromPage: true }
+            : {
+                names:
+                  taskId === 'task-a'
+                    ? ['dev', 'test', folder ?? '-']
+                    : ['other'],
+                refusal: null,
+                fromPage: false,
+              },
       use: async () => 0,
       start: async (taskId, name, args, out, o) => {
         calls.push({ taskId, name, args, ...o });
@@ -413,6 +424,23 @@ describe('/v1/run', () => {
     expect((await post('not json')).status).toBe(400);
     expect((await post('x', 'tok-a', 'text/plain')).status).toBe(415);
     expect(calls).toEqual([]);
+  });
+
+  it('GET answers a waiting repository with the refusal and exit 1', async () => {
+    const res = await fetch(`${base}/v1/run?workspace=%2Fwaits`, {
+      headers: { authorization: 'Bearer tok-a' },
+    });
+    expect(await res.text()).toBe('A person must accept them.\n\u0000exit:1\n');
+  });
+
+  it('GET without commands from the project does not point at .shellie.yml', async () => {
+    const res = await fetch(`${base}/v1/run?workspace=%2Fnone`, {
+      headers: { authorization: 'Bearer tok-a' },
+    });
+    const text = await res.text();
+    expect(text).toContain("the repository's settings in the project");
+    expect(text).not.toContain('.shellie.yml');
+    expect(text).toContain('exit:0');
   });
 
   it('lists the names on GET', async () => {
@@ -598,7 +626,7 @@ describe('/v1/use', () => {
     calls.length = 0;
     const r = new UsageReceiver(() => undefined, undefined, undefined, {
       taskFor: (token) => (token === 'held' ? 'task-a' : null),
-      names: async () => [],
+      names: async () => ({ names: [], refusal: null, fromPage: false }),
       start: async () => 0,
       use: async (taskId, asked, out, signal) => {
         calls.push({ taskId, asked, signal });

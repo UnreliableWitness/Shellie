@@ -23,6 +23,7 @@ import {
   type BotHere,
   type ProjectReportDeps,
 } from './projectReport';
+import { REMOTE_READS_AT_ONCE } from './remotes';
 
 const CONN = 'c1';
 const BRAIN = 'b1';
@@ -48,6 +49,7 @@ const repoPage = (address: string, needs: Need[] = []) =>
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
     },
     TODAY,
   );
@@ -132,6 +134,8 @@ type Setup = {
   setup?: SetupReport | null;
   bots?: Record<string, BotHere>;
   recheck?: (id: string) => Promise<SetupReport>;
+  commands?: ProjectReportDeps['commandsWait'];
+  localFiles?: ProjectReportDeps['localFiles'];
   outputs?: Outputs;
   brain?: { id: string; path: string; connectionId: string } | null;
 };
@@ -175,6 +179,8 @@ function deps(s: Setup = {}) {
     setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
     bots: vi.fn(async () => s.bots ?? {}),
     ...(s.recheck && { recheckSetup: s.recheck }),
+    ...(s.commands && { commandsWait: s.commands }),
+    ...(s.localFiles && { localFiles: s.localFiles }),
     tools: {
       run,
       platform: fakePlatform,
@@ -278,24 +284,81 @@ describe('buildProjectReport', () => {
   });
 
   describe('pages', () => {
-    it('a page that does not fit: only the pages and the sign-in lines', async () => {
+    it("a repository page that does not fit is named, and the other repositories' lines stay", async () => {
+      const api = await folder('api');
       const { d } = deps({
         pages: pagesOf(projectFacts(), {
           'wiki/shellie-repo-api.md': repoPage(API),
           'wiki/shellie-repo-web.md': '---\ntype: shellieRepository\n---\n',
         }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: `${API}.git` },
       });
       const r = await buildProjectReport(d, BRAIN);
-      expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
+      expect(r?.lines.map((l) => l.id)).toEqual([
+        'pages',
+        'sign-in',
+        `repo:${API_ID}`,
+        'agent',
+      ]);
       expect(line(r, 'pages')).toMatchObject({
         state: 'refused',
-        text: 'A repository page does not fit its form.',
+        text: "web's repository page does not fit its form.",
         fix: { kind: 'open-project-view' },
       });
+      expect(line(r, `repo:${API_ID}`).text).toBe('api is here.');
       expect(line(r, 'sign-in').text).toBe(
         'Signed in to contoso/Shop on Azure DevOps.',
       );
       expect(r?.summary.text).toBe('1 thing needs you.');
+    });
+
+    it("names a broken page by the repository it belongs to on this computer, else by the page's name", async () => {
+      const mine = await folder('my-api');
+      const broken = `---\ntype: shellieRepository\naddress: ${API}\nrole: work\nbaseBranch: [main\ncopyFiles:\n  - .env\n---\n`;
+      const r = await buildProjectReport(
+        deps({
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-acme-api.md': broken,
+            'wiki/shellie-repo-acme-tool.md': broken.replace('/api', '/tool'),
+          }),
+          repos: [repo({ id: 'r1', path: mine })],
+          remotes: { 'my-api': `${API}.git` },
+        }).d,
+        BRAIN,
+      );
+      expect(line(r, 'pages').text).toBe(
+        'The repository pages of acme-tool and my-api do not fit their form.',
+      );
+    });
+
+    it('names every repository page that does not fit, the project page first', async () => {
+      const broken = '---\ntype: shellieRepository\n---\n';
+      const two = await buildProjectReport(
+        deps({
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-web.md': broken,
+            'wiki/shellie-repo-tool.md': `---\ntype: shellieRepository\naddress: https://github.com/acme/tool\nrole: boss\n---\n`,
+          }),
+        }).d,
+        BRAIN,
+      );
+      expect(line(two, 'pages').text).toBe(
+        'The repository pages of tool and web do not fit their form.',
+      );
+      const withProject = await buildProjectReport(
+        deps({
+          pages: pagesOf('---\ntype: shellieProject\n---\n', {
+            'wiki/shellie-repo-web.md': broken,
+          }),
+        }).d,
+        BRAIN,
+      );
+      expect(line(withProject, 'pages').text).toBe(
+        "The project page and web's repository page do not fit their form.",
+      );
+      // The project page does not fit: nothing that depends on it is said.
+      expect(withProject?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
     });
 
     it('a broken project page says so', async () => {
@@ -2083,5 +2146,189 @@ describe('reportsHear', () => {
     expect(r.changedAll).toHaveBeenCalledTimes(2);
     expect(r.setupChanged).toHaveBeenCalledWith(setupWith());
     expect(r.botsChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the local files a repository still needs', () => {
+  const linesOf = async (localFiles: ProjectReportDeps['localFiles']) => {
+    const api = await folder('api');
+    const { d } = deps({
+      repos: [repo({ id: 'r1', path: api, managed: true })],
+      remotes: { api: `${API}.git` },
+      localFiles,
+    });
+    const r = await buildProjectReport(d, BRAIN);
+    return r!.lines.filter((l) => l.about === 'local-file');
+  };
+
+  it('has a line per missing file or folder, each with its choice', async () => {
+    const lines = await linesOf(async () => [
+      { entry: '.env', state: 'missing', folder: false },
+      { entry: 'certs', state: 'missing', folder: true },
+    ]);
+    expect(lines).toEqual([
+      {
+        id: 'local-file:r1:.env',
+        about: 'local-file',
+        repository: 'api',
+        identity: API_ID,
+        repoIds: ['r1'],
+        state: 'missing',
+        text: 'api needs .env: choose the file',
+        fix: {
+          kind: 'choose-file',
+          repoId: 'r1',
+          entry: '.env',
+          folder: false,
+        },
+      },
+      expect.objectContaining({
+        text: 'api needs certs: choose the folder',
+        fix: {
+          kind: 'choose-file',
+          repoId: 'r1',
+          entry: 'certs',
+          folder: true,
+        },
+      }),
+    ]);
+  });
+
+  it('says what cannot be kept, with no way to choose it, and shows hidden characters', async () => {
+    const lines = await linesOf(async () => [
+      { entry: '../\u202Ex', state: 'outside', folder: false },
+      { entry: 'conf', state: 'link', folder: true },
+    ]);
+    expect(lines.map((l) => [l.state, l.text, l.fix])).toEqual([
+      [
+        'refused',
+        'api needs ../<U+202E>x, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of api.',
+        null,
+      ],
+      [
+        'refused',
+        'api needs conf, but a link is in its place and Shellie does not follow it. Remove the link.',
+        null,
+      ],
+    ]);
+  });
+
+  it('says when it could not be checked', async () => {
+    expect(
+      await linesOf(async () => {
+        throw new Error('broken');
+      }),
+    ).toMatchObject([
+      {
+        state: 'unknown',
+        text: 'Which local files api needs could not be checked.',
+      },
+    ]);
+  });
+});
+
+describe('the commands that wait for a yes', () => {
+  const here = async (
+    commands: ProjectReportDeps['commandsWait'],
+    over: Partial<Setup> = {},
+  ) => {
+    const api = await folder('api');
+    const { d, events } = deps({
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: `${API}.git` },
+      commands,
+      ...over,
+    });
+    return {
+      r: await buildProjectReport(d, BRAIN, { asked: true }),
+      events,
+    };
+  };
+
+  it('has one line per repository that waits, which needs the person', async () => {
+    const { r, events } = await here(async () => 'waiting');
+    expect(line(r, 'commands:r1')).toEqual({
+      id: 'commands:r1',
+      about: 'commands',
+      repository: 'api',
+      identity: API_ID,
+      repoIds: ['r1'],
+      state: 'refused',
+      text: "api's commands changed.",
+      fix: { kind: 'review-commands', repoId: 'r1' },
+    });
+    expect(r?.summary).toEqual({
+      text: '1 thing needs you.',
+      open: true,
+      toLookAt: true,
+    });
+    expect(events[0].props).toMatchObject({ refused: 1 });
+  });
+
+  it('says it differently when nothing was accepted here yet', async () => {
+    const { r } = await here(async () => 'never');
+    expect(line(r, 'commands:r1').text).toBe("api's commands wait for you.");
+  });
+
+  it('has no line when nothing waits, and asks with the brain of the report', async () => {
+    const asked: string[] = [];
+    const { r } = await here(async (x, brainId) => {
+      asked.push(`${x.id} ${brainId}`);
+      return null;
+    });
+    expect(r?.lines.some((l) => l.about === 'commands')).toBe(false);
+    expect(r?.summary.text).toBe('Ready to work on this project.');
+    expect(asked).toEqual([`r1 ${BRAIN}`]);
+  });
+
+  it('does not ask for a repository of another project or one left out', async () => {
+    const ask = vi.fn(async () => 'waiting' as const);
+    await here(ask, {
+      repos: [
+        repo({ id: 'r1', path: await folder('api'), connectionId: 'c2' }),
+      ],
+    });
+    await here(ask, { leftOut: [API_ID] });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('hands on the pages it read, a few repositories at a time', async () => {
+    const pages = pagesOf(projectFacts(), {
+      'wiki/shellie-repo-api.md': repoPage(API),
+    });
+    const folders = Array.from({ length: 20 }, (_, i) => `api${i}`);
+    let now = 0;
+    let most = 0;
+    const given = new Set<unknown>();
+    const { r } = await here(
+      async (_repo, _brain, p) => {
+        given.add(p);
+        most = Math.max(most, ++now);
+        await new Promise((done) => setTimeout(done, 1));
+        now--;
+        return 'waiting';
+      },
+      {
+        pages: async () => pages,
+        repos: await Promise.all(
+          folders.map(async (f) => repo({ id: f, path: await folder(f) })),
+        ),
+        remotes: Object.fromEntries(folders.map((f) => [f, `${API}.git`])),
+      },
+    );
+    expect(r?.lines.filter((l) => l.about === 'commands')).toHaveLength(20);
+    expect([...given]).toEqual([pages]);
+    expect(most).toBe(REMOTE_READS_AT_ONCE);
+  });
+
+  it('says when it could not be checked', async () => {
+    const { r } = await here(async () => {
+      throw new Error('busy');
+    });
+    expect(line(r, 'commands:r1')).toMatchObject({
+      state: 'unknown',
+      text: "Whether api's commands wait for you could not be checked.",
+      fix: null,
+    });
   });
 });

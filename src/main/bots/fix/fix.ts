@@ -14,6 +14,7 @@ import {
   type BotFound,
 } from '../../../shared/botTracker';
 import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
+import { PageSettingsUnread } from '../../services/effectiveConfig';
 import { TrackerTeamUnread } from '../../trackers/TrackerError';
 import { marksIn } from '../marks';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
@@ -168,6 +169,7 @@ export async function lookBuilds(
       );
     return team;
   };
+  const notes: string[] = [];
   const clones = new Map<string, { path: string; main: string } | null>();
   const marks = marksIn(d.tracker.marks, o.place, buildMarks(o.bot.id));
   for (const b of failed) {
@@ -176,10 +178,17 @@ export async function lookBuilds(
       continue;
     if (!clones.has(b.repo)) {
       const path = await d.clone(b.repo);
-      clones.set(
-        b.repo,
-        path ? { path, main: await d.mainBranch(path) } : null,
-      );
+      try {
+        clones.set(
+          b.repo,
+          path ? { path, main: await d.mainBranch(path) } : null,
+        );
+      } catch (e) {
+        // Its main branch is not known: its builds are left alone, and the look says why.
+        if (!(e instanceof PageSettingsUnread)) throw e;
+        clones.set(b.repo, null);
+        notes.push(e.message);
+      }
     }
     const clone = clones.get(b.repo);
     // Left for a colleague's computer that has the repository.
@@ -203,8 +212,9 @@ export async function lookBuilds(
       continue;
     out.push({ itemId: buildKey(b.id), takeOver: false });
   }
-  return team === null
-    ? { found: out, note: membersNote(unread) }
+  if (team === null) notes.unshift(membersNote(unread));
+  return notes.length > 0
+    ? { found: out, note: notes.join(' ') }
     : { found: out };
 }
 

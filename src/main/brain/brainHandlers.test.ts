@@ -394,6 +394,7 @@ describe('brain handlers', () => {
         dependsOnRepository: [],
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
+        settings: null,
       };
       const apiPage = repositoryPageName(
         remoteIdentity(facts.address)!,

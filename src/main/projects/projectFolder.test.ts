@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   isInsideWorkspaces,
+  localFilesFolder,
   projectSlug,
   repositoryFolder,
   taskFolderName,
@@ -12,6 +13,17 @@ import {
 const root = path.resolve('/data');
 const repos = (project: string) =>
   path.join(root, 'workspaces', project, 'repos');
+
+describe('localFilesFolder', () => {
+  it('is beside repos, and takes slugs only', () => {
+    expect(localFilesFolder(root, 'shop', 'api')).toBe(
+      path.join(root, 'workspaces', 'shop', 'local', 'api'),
+    );
+    for (const bad of ['..', 'a/b', '', 'a..b'])
+      expect(() => localFilesFolder(root, 'shop', bad)).toThrow();
+    expect(() => localFilesFolder(root, '../x', 'api')).toThrow();
+  });
+});
 
 describe('projectSlug', () => {
   it('makes a short, lower-case, Windows-safe slug', () => {

@@ -125,6 +125,7 @@ function Page() {
           brainId={screen.brainId}
           focus={screen.focus}
           source={screen.source}
+          repoId={screen.repoId}
           open={screen.open}
         />
       );

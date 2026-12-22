@@ -297,6 +297,47 @@ describe('RepoRegistry', () => {
       (await reg.setAcceptedRemote(repo.id, null)).acceptedRemote,
     ).toBeUndefined();
   });
+
+  it('remembers the accepted commands with when, across a refresh and a reload', async () => {
+    const file = path.join(tempDir('shellie-reg-'), 'state.json');
+    const store = new TaskStore(file);
+    await store.load();
+    const reg = new RepoRegistry(store, new GitClient());
+    const repo = await reg.add(makeRepo('accepts'));
+    expect(repo.acceptedCommands).toBeUndefined();
+    const commands = {
+      setup: ['npm ci', 'make'],
+      run: { dev: 'npm run dev' },
+      apm: false as const,
+    };
+    const set = await reg.acceptCommands(
+      repo.id,
+      commands,
+      new Date('2026-12-21T10:00:00Z'),
+    );
+    expect(set.acceptedCommands).toEqual({
+      ...commands,
+      at: '2026-12-21T10:00:00.000Z',
+    });
+    expect((await reg.refresh(repo.id)).acceptedCommands).toEqual(
+      set.acceptedCommands,
+    );
+    const again = new TaskStore(file);
+    await again.load();
+    expect(
+      new RepoRegistry(again, new GitClient()).get(repo.id).acceptedCommands,
+    ).toEqual(set.acceptedCommands);
+    const none = await reg.acceptCommands(repo.id, {
+      setup: null,
+      run: null,
+      apm: null,
+    });
+    expect(none.acceptedCommands).toMatchObject({
+      setup: null,
+      run: null,
+      apm: null,
+    });
+  });
 });
 
 describe('RepoRegistry.add options', () => {
@@ -745,5 +786,41 @@ describe('RepoRegistry managed repositories', () => {
     ).rejects.toThrow(/open task/);
     expect(existsSync(folder)).toBe(true);
     expect(reg.find(managed.id)).toBeDefined();
+  });
+
+  it('the "nothing changed" accept is stored once, and never over what a person accepted', async () => {
+    const reg = await registry();
+    const repo = await reg.add(makeRepo());
+    const commands = { setup: ['make'], run: null, apm: null };
+    const stored = await Promise.all([
+      reg.acceptUnchanged(repo.id, commands),
+      reg.acceptUnchanged(repo.id, commands),
+    ]);
+    expect(stored.filter(Boolean)).toHaveLength(1);
+    await reg.acceptCommands(repo.id, { setup: ['newer'] });
+    expect(await reg.acceptUnchanged(repo.id, commands)).toBe(false);
+    expect(reg.get(repo.id).acceptedCommands?.setup).toEqual(['newer']);
+  });
+
+  it('remembers settings seen on the page, writes only a change, and keeps it through a refresh that runs meanwhile', async () => {
+    const reg = await registry();
+    const repo = await reg.add(makeRepo());
+    // The refresh read the record before the mark: it must not put the old one back.
+    const refreshing = reg.refresh(repo.id);
+    await reg.setPageSeen(repo.id, ['.env']);
+    await refreshing;
+    expect(reg.get(repo.id).pageSettingsSeen).toEqual({ copy: ['.env'] });
+    await reg.refresh(repo.id);
+    expect(reg.get(repo.id).pageSettingsSeen).toEqual({ copy: ['.env'] });
+    const before = reg.list();
+    await reg.setPageSeen(repo.id, ['.env']);
+    await reg.setPageSeen('unknown', ['.env']);
+    expect(reg.list()).toBe(before);
+    // Another project says nothing of what the old one's page held.
+    await reg.setConnection(repo.id, 'c2');
+    expect(reg.get(repo.id).pageSettingsSeen).toBeUndefined();
+    await reg.setPageSeen(repo.id, []);
+    await reg.setPageSeen(repo.id, null);
+    expect(reg.get(repo.id)).not.toHaveProperty('pageSettingsSeen');
   });
 });

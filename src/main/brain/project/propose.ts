@@ -116,6 +116,7 @@ const emptyRelations = {
   dependsOnRepository: [],
   usesRepositoryAsReference: [],
   showsHowToUseRepository: [],
+  settings: null,
 } satisfies Partial<RepositoryFacts>;
 
 /** The name a page goes by when no clone of it is here: its title, else its file name without the prefix. */

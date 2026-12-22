@@ -29,13 +29,44 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
-import { NewTaskComputerLine } from '../components/brain/project/NewTaskComputerLine';
+import {
+  NewTaskCommandsLine,
+  NewTaskComputerLine,
+} from '../components/brain/project/NewTaskComputerLine';
 import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
 
 type Mode = 'pick' | 'typed' | 'blank';
 const TYPES: WorkItemType[] = ['Issue', 'User Story', 'Bug', 'Task', 'Epic'];
+
+/**
+ * Where a repository's setup comes from: this computer's own setting, its page in the project, its `.shellie.yml`, or
+ * Shellie's own defaults. A page whose setup waits for a yes here lists Shellie's default; an older accepted setup is
+ * still the project's.
+ */
+const setupSourceOf = (
+  c: {
+    config: { found: boolean; setup: string[] };
+    sources?: { setup: string };
+    page?: { defaults: { setup: string[] | null }; waits: string[] };
+    pageUnread?: true;
+  } | null,
+): string => {
+  if (!c) return 'the repository';
+  // Settings › Repository says "From this computer" for it.
+  if (c.sources?.setup === 'override') return 'this computer';
+  if (c.pageUnread) return 'the project';
+  if (c.page) {
+    const defaults = c.page.defaults.setup ?? [];
+    const isDefault =
+      c.page.waits.includes('setup') &&
+      c.config.setup.length === defaults.length &&
+      c.config.setup.every((x, i) => x === defaults[i]);
+    return isDefault ? "Shellie's defaults" : 'the project';
+  }
+  return c.config.found ? '.shellie.yml' : "Shellie's defaults";
+};
 
 /**
  * Opening New task from a sprint row passes the work item and its repo; from a dream (`dream`), its repo and the
@@ -115,6 +146,7 @@ export function NewTaskScreen({
     config: ShellieConfig;
     worktreeRoot: string;
     fileError: string | null;
+    pageUnread?: true;
   } | null>(null);
   const [id, setId] = useState('');
   const [type, setType] = useState<WorkItemType>('User Story');
@@ -253,8 +285,29 @@ export function NewTaskScreen({
         );
       },
     );
+    // Commands accepted in the Review below, a setting changed elsewhere, or the project's page changed in a sync: the
+    // list follows, what the person ticked and the branch they chose stay.
+    const reread = () =>
+      void tryInvoke(() => api().invoke('repos:config', repoId), notify).then(
+        (result) => {
+          if (!live || !result) return;
+          setConfig(result);
+          setCommands((was) =>
+            Object.fromEntries(
+              result.config.setup.map((c) => [c, was[c] ?? true]),
+            ),
+          );
+        },
+      );
+    const offs = [
+      api().on('repos:changed', (repos) => {
+        if (repos.some((r) => r.id === repoId)) reread();
+      }),
+      api().on('brain:changed', reread),
+    ];
     return () => {
       live = false;
+      offs.forEach((off) => off());
     };
   }, [repoId, notify]);
 
@@ -394,7 +447,10 @@ export function NewTaskScreen({
             : 'Give the task a name';
     if (noRepo) return missing;
     if (!repo) return 'Pick a repo';
-    if (config && config.fileError !== null) return 'Fix .shellie.yml first';
+    if (config && config.fileError !== null)
+      return config.pageUnread
+        ? "The project's settings cannot be read"
+        : 'Fix .shellie.yml first';
     if (missing) return missing;
     if (!config) return "Reading the repo's settings";
     if (!baseRef) return 'Pick a branch to start from';
@@ -640,6 +696,13 @@ export function NewTaskScreen({
                   repoId={repo.id}
                 />
               )}
+              {!noRepo && repo && (
+                <NewTaskCommandsLine
+                  key={repo.id}
+                  connectionId={repo.connectionId}
+                  repoId={repo.id}
+                />
+              )}
               {!noRepo && config?.fileError != null && (
                 // A task never starts on a broken file's defaults: Create stays off until it is fixed.
                 <p className="text-red small form-grid-full" role="alert">
@@ -702,8 +765,8 @@ export function NewTaskScreen({
               />
             )}
             {!noRepo && (
-              <fieldset className="group">
-                <legend>Setup from .shellie.yml</legend>
+              <fieldset className="group newtask-setup">
+                <legend>Setup from {setupSourceOf(config)}</legend>
                 {config && config.config.copy.length > 0 && (
                   <label className="checkbox">
                     <input

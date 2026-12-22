@@ -252,6 +252,14 @@ const defaults: FakeHandlers = {
   'project:fetchCancel': () => undefined,
   'project:keepCheck': () => ({ refusal: null, work: null, seen: 'seen-1' }),
   'project:keep': () => undefined,
+  // No repository settings on a page and no commands that wait: the cards and New task ask on every mount.
+  'project:settings': () => null,
+  'project:commands': () => null,
+  'project:acceptCommands': () => ({ ok: true }),
+  'project:chooseLocalFile': () => null,
+  'project:keptFiles': () => [],
+  'project:moveSettings': () => ({ ok: true }),
+  'project:saveSettings': () => ({ ok: true }),
   'repos:removeCheck': () => ({
     deletesFolder: false,
     refusal: null,
@@ -400,6 +408,8 @@ const defaults: FakeHandlers = {
   'usage:costs': () => ({}),
   'repos:list': () => [],
   'repos:githubNames': () => [],
+  'repos:pageState': () => ({ state: 'none' }),
+  'repos:pageStates': () => ({}),
   'repos:inspect': (folder) => ({
     folder,
     remote: null,

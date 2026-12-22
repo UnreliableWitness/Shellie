@@ -44,6 +44,10 @@ const WARNING: Partial<Record<CopyEntryState, string>> = {
   outside: 'is outside the repository',
 };
 
+/** A clone Shellie keeps: the same words as the setup's log (`SetupRunner`'s NOT_KEPT). */
+const NOT_KEPT_MISSING =
+  'is not on this computer yet, choose it in the Project view';
+
 const list = (items: string[], none: string) =>
   items.length > 0 ? items.join(', ') : none;
 
@@ -82,6 +86,10 @@ export function TaskSummaryCard({
   const go = useStore((s) => s.go);
   const connectionId = useStore(
     (s) => s.repos.find((r) => r.id === repoId)?.connectionId ?? null,
+  );
+  // A clone Shellie keeps has no main checkout of the person's: its files are chosen in the Project view.
+  const managed = useStore(
+    (s) => s.repos.find((r) => r.id === repoId)?.managed ?? false,
   );
   const [open, setOpen] = useState(false);
   const shown = !collapsible || open;
@@ -126,7 +134,12 @@ export function TaskSummaryCard({
   const stateOf = (p: string) => copyStates?.find((e) => e.path === p)?.state;
   const warnings = summary.copy.flatMap((p) => {
     const state = stateOf(p);
-    const text = state ? WARNING[state] : undefined;
+    const text =
+      state === 'missing' && managed
+        ? NOT_KEPT_MISSING
+        : state
+          ? WARNING[state]
+          : undefined;
     return text ? [{ path: p, text }] : [];
   });
 

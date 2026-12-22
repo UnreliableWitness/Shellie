@@ -101,6 +101,11 @@ const TaskSetupSchema = z.object({
   openOpencode: z.boolean().optional(),
   /** What the task was given at creation; null on tasks from before it was recorded. */
   summary: SetupSummarySchema.nullable().default(null),
+  /**
+   * The repositories (ids) whose setup commands from the project nobody had accepted here when the task set them up:
+   * they did not run, and a setup run by hand takes what is accepted by then, not `commands`.
+   */
+  waitedRepos: z.array(z.string()).optional(),
 });
 
 /** What a finished task did, captured from git just before its worktree is removed. */
@@ -309,6 +314,27 @@ const RepoObjectSchema = z.object({
    * quietly, as long as the folder's remote is still this one.
    */
   acceptedRemote: z.string().optional(),
+  /**
+   * The commands from the repository's page in the project that a person on this computer last accepted (null: the
+   * page did not set that field; absent: nobody accepted that field here), and when. Only commands accepted here run
+   * here; the old ones until a new yes.
+   */
+  acceptedCommands: z
+    .object({
+      setup: z.array(z.string()).nullable().optional(),
+      run: z.record(z.string(), z.string()).nullable().optional(),
+      apm: z
+        .union([z.literal(false), z.array(z.string())])
+        .nullable()
+        .optional(),
+      at: z.string(),
+    })
+    .optional(),
+  /**
+   * This computer last saw the repository with settings on its page in the project, and the `copy` list the page gave
+   * then. While its page cannot be read, its `.shellie.yml` never takes over and agents are kept from these files.
+   */
+  pageSettingsSeen: z.object({ copy: z.array(z.string()) }).optional(),
   /** The repo's own on-start options; absent means it inherits its project's (see `effectiveStartSettings`). */
   workItemOnStart: StartSettingsSchema.optional(),
   /** The command line a Claude Code or OpenCode tab runs in this repo (#191); absent means `claude` or `opencode`. */
@@ -526,7 +552,9 @@ type SetupStepKind =
   | 'terminals'
   | 'work-item'
   /** The project's brain: its index appended to task.md. */
-  | 'brain';
+  | 'brain'
+  /** A repository's commands from the project wait for a person's yes on this computer: none of them run. */
+  | 'commands-wait';
 export type SetupStepDef = {
   kind: SetupStepKind;
   label: string;

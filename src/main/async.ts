@@ -74,3 +74,23 @@ export function serial(): <T>(f: () => Promise<T>) => Promise<T> {
     return run;
   };
 }
+
+/** Runs what it is given at most `limit` at a time, in the order asked: for calls that arrive one by one. */
+export function limiter(
+  limit: number,
+): <T>(fn: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (fn) => {
+    // A call that ends hands its place to the next one waiting.
+    if (running >= limit) await new Promise<void>((go) => waiting.push(go));
+    else running++;
+    try {
+      return await fn();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}

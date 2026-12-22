@@ -743,6 +743,7 @@ describe('a brain with a project page', () => {
           dependsOnRepository: [],
           usesRepositoryAsReference: [],
           showsHowToUseRepository: [],
+          settings: null,
         },
         { summary: 'A repository.', body: '', today },
       );

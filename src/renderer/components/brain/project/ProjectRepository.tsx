@@ -67,6 +67,7 @@ export function ProjectRepository({
   suggestions,
   fetch,
   folder,
+  settings,
 }: {
   repo: ProjectViewRepository;
   /** What is shown: the person's edit, else the view's facts; null for a broken page. */
@@ -95,6 +96,8 @@ export function ProjectRepository({
   fetch?: ReactNode;
   /** "Use another folder" (`UseAnotherFolder`), for a repository that is on this computer. */
   folder?: ReactNode;
+  /** Its settings (`RepositorySettingsSection`), with a save of their own; shown under the card's facts. */
+  settings?: ReactNode;
 }) {
   const id = useId();
   // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
@@ -131,6 +134,7 @@ export function ProjectRepository({
     <section
       className="brain-project-card"
       aria-label={`Repository ${repo.name}`}
+      data-repo-id={repo.repoId}
     >
       <div className="brain-project-card-head">
         <h3>{repo.name}</h3>
@@ -363,9 +367,14 @@ export function ProjectRepository({
         </p>
       )}
       {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
+      {settings}
     </section>
   );
 }
+
+/** A refusal Load again can help with: the page changed or went away while the person edited it. */
+export const LOAD_AGAIN =
+  /while you were editing|was removed|(open|load) it again/i;
 
 /**
  * A refused save, in the save's own words. After a refusal about a colleague's change, Load again reads the page anew

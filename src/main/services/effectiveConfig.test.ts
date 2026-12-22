@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RepoSchema, type Repo, type Task } from '../../shared/types';
-import { loadEffectiveConfig } from './effectiveConfig';
+import {
+  configBaseOf,
+  copyLists,
+  PageSettingsUnread,
+  loadEffectiveConfig,
+} from './effectiveConfig';
+import type { PageSettingsRead } from '../projects/pageSettings';
 import { ShellieConfigError } from './ShellieConfig';
 
 const tmpDirs: string[] = [];
@@ -158,5 +164,211 @@ describe('loadEffectiveConfig', () => {
     expect(c.fileError).toMatch(/not valid YAML/);
     expect(c).toMatchObject({ setup: ['make'], copy: [], base: 'main' });
     expect(c.file).toEqual({});
+  });
+
+  describe('with the settings on the repository page', () => {
+    const throwingLoad = async (): Promise<never> => {
+      throw new Error('the file must not be read');
+    };
+
+    it('reads the page and never the file; the page wins over defaults', async () => {
+      const r = dir();
+      writeFileSync(
+        path.join(r, '.shellie.yml'),
+        'copy: [.env]\nsetup: [make]\n',
+      );
+      writeFileSync(path.join(r, 'package-lock.json'), '{}');
+      const repo = repoAt(r);
+      const c = await loadEffectiveConfig(r, {
+        repos: () => [repo],
+        tasks: () => [],
+        load: throwingLoad,
+        pageSettings: () => ({
+          baseBranch: 'develop',
+          runCommands: { dev: 'npm run dev' },
+          agentPackages: false,
+        }),
+      });
+      expect(c).toMatchObject({
+        base: 'develop',
+        run: { dev: 'npm run dev' },
+        apm: false,
+        // The file's copy and setup count as absent: defaults.
+        copy: [],
+        setup: ['npm ci'],
+        branch: '{type}/{id}-{slug}',
+        fromPage: true,
+        fileError: null,
+      });
+      expect(c.file).toEqual({});
+      expect(c.sources).toMatchObject({
+        base: 'page',
+        run: 'page',
+        apm: 'page',
+        copy: 'default',
+        setup: 'default',
+      });
+      expect(c.pageCommands).toEqual({
+        setup: null,
+        run: { dev: 'npm run dev' },
+        apm: false,
+      });
+    });
+
+    it('an override wins over the page', async () => {
+      const r = dir();
+      const repo = repoAt(r, { overrides: { setup: ['pnpm i'] } });
+      const c = await loadEffectiveConfig(r, {
+        repos: () => [repo],
+        tasks: () => [],
+        load: throwingLoad,
+        pageSettings: async () => ({
+          setupCommands: ['make'],
+          copyFiles: ['.env'],
+          reviewCollapse: ['*.lock'],
+          copyAgentConfig: false,
+          branchName: 'f/{id}',
+        }),
+      });
+      expect(c).toMatchObject({
+        setup: ['pnpm i'],
+        copy: ['.env'],
+        reviewCollapse: ['*.lock'],
+        copyAgentConfig: false,
+        branch: 'f/{id}',
+      });
+      expect(c.sources.setup).toBe('override');
+      expect(c.sources.copy).toBe('page');
+      expect(c.pageCommands).toEqual({ setup: ['make'], run: null, apm: null });
+    });
+
+    it('a page without settings: the file as today', async () => {
+      const r = dir();
+      writeFileSync(path.join(r, '.shellie.yml'), 'setup: [make]\n');
+      const repo = repoAt(r);
+      const c = await loadEffectiveConfig(r, {
+        repos: () => [repo],
+        tasks: () => [],
+        pageSettings: () => null,
+      });
+      expect(c.setup).toEqual(['make']);
+      expect(c.sources.setup).toBe('file');
+      expect(c.fromPage).toBe(false);
+      expect(c.pageCommands).toBeNull();
+    });
+
+    it('neither page nor file: defaults', async () => {
+      const r = dir();
+      const repo = repoAt(r, { baseBranch: 'master' });
+      const c = await loadEffectiveConfig(r, {
+        repos: () => [repo],
+        tasks: () => [],
+        pageSettings: () => null,
+      });
+      expect(c).toMatchObject({ setup: [], run: {}, base: 'master' });
+      expect(Object.values(c.sources).every((s) => s === 'default')).toBe(true);
+    });
+
+    it('an unknown path is not looked up on any page', async () => {
+      const r = dir();
+      writeFileSync(path.join(r, '.shellie.yml'), 'setup: [make]\n');
+      let asked = 0;
+      const c = await loadEffectiveConfig(r, {
+        repos: () => [],
+        tasks: () => [],
+        pageSettings: () => {
+          asked++;
+          return { setupCommands: ['x'] };
+        },
+      });
+      expect(c.setup).toEqual(['make']);
+      expect(asked).toBe(0);
+    });
+
+    it("a task worktree reads its repository's page", async () => {
+      const home = dir();
+      const extra = dir();
+      const repo = repoAt('/repos/webshop');
+      const c = await loadEffectiveConfig(home, {
+        repos: () => [repo],
+        tasks: () => [taskAt(home, extra)],
+        load: throwingLoad,
+        pageSettings: (r) =>
+          r.id === 'r1' ? { setupCommands: ['make'] } : null,
+      });
+      expect(c.setup).toEqual(['make']);
+    });
+
+    describe('a page that cannot be read', () => {
+      const WHY =
+        "Shellie could not read webshop's settings in the project. X.";
+      const at = (over: Partial<Repo> = {}, file = 'setup: [make]\n') => {
+        const r = dir();
+        writeFileSync(path.join(r, '.shellie.yml'), file);
+        const repo = repoAt(r, over);
+        let page: PageSettingsRead = { unreadable: WHY };
+        const load = (p: string, o?: { lenient?: boolean }) =>
+          loadEffectiveConfig(
+            p,
+            { repos: () => [repo], tasks: () => [], pageSettings: () => page },
+            o,
+          );
+        return { r, load, now: (x: PageSettingsRead) => (page = x) };
+      };
+
+      it('strict: throws the sentence, and never runs the file', async () => {
+        const { r, load } = at();
+        await expect(load(r)).rejects.toEqual(new PageSettingsUnread(WHY));
+      });
+
+      it('lenient: the reason, the defaults and the overrides, never the file', async () => {
+        const { r, load } = at({ overrides: { base: 'mine' } });
+        expect(await load(r, { lenient: true })).toMatchObject({
+          fileError: WHY,
+          pageUnread: true,
+          setup: [],
+          base: 'mine',
+          fromPage: false,
+        });
+      });
+
+      it('the base branch: a failure with the sentence, unless this computer sets it', async () => {
+        const a = at();
+        await expect(configBaseOf(a.load, a.r)).rejects.toThrow(WHY);
+        const b = at({ overrides: { base: 'mine' } });
+        expect(await configBaseOf(b.load, b.r)).toBe('mine');
+        // A broken .shellie.yml gives the default, as before.
+        const c = at({ baseBranch: 'master' }, 'setup: 5\n');
+        c.now(null);
+        expect(typeof (await configBaseOf(c.load, c.r))).toBe('string');
+      });
+
+      it('the copy list: the stored page list with this computer’s own stands in; without a stored one it fails', async () => {
+        const stored = { pageSettingsSeen: { copy: ['app.local'] } };
+        const list = (over: Partial<Repo>) => {
+          const { r, load } = at(over, 'copy: [.env]\n');
+          return copyLists(load, () => [repoAt(r, over)])(r);
+        };
+        expect(await list(stored)).toEqual(['app.local']);
+        expect(
+          await list({ ...stored, overrides: { copy: ['mine'] } }),
+        ).toEqual(['app.local', 'mine']);
+        await expect(list({})).rejects.toThrow(WHY);
+        // This computer's own list alone may be less than the page's.
+        await expect(list({ overrides: { copy: ['mine'] } })).rejects.toThrow(
+          WHY,
+        );
+      });
+
+      it('the copy list: a config that fails for another reason keeps the stored list, and gives none without one', async () => {
+        const failing = () => Promise.reject(new Error('gone'));
+        const { r } = at();
+        const stored = { pageSettingsSeen: { copy: ['a'] } };
+        expect(await copyLists(failing, () => [repoAt(r, stored)])(r)).toEqual([
+          'a',
+        ]);
+        expect(await copyLists(failing, () => [repoAt(r)])(r)).toEqual([]);
+      });
+    });
   });
 });

@@ -15,7 +15,7 @@ import {
 } from '../../shared/attention';
 import type { UsageEvent } from '../../shared/usage';
 import { mapLimit } from '../async';
-import { RUN_EXIT, type RunHub } from '../secrets/RunHub';
+import { RUN_EXIT, runNamesLine, type RunHub } from '../secrets/RunHub';
 import { perf } from '../telemetry/perf';
 import { tokenIn } from '../tokens';
 import {
@@ -373,14 +373,10 @@ export class UsageReceiver {
         ) ?? undefined;
       req.resume();
       void runs.names(taskId, folder).then(
-        (names) => {
+        (r) => {
           stream();
-          out(
-            names.length > 0
-              ? `Commands for shellie run: ${names.join(', ')}\n`
-              : 'This task has no commands for shellie run; add them under run: in .shellie.yml\n',
-          );
-          end(0);
+          out(`${r.refusal ?? runNamesLine(r)}\n`);
+          end(r.refusal ? 1 : 0);
         },
         () => fail(500, 'Shellie could not read the commands'),
       );

@@ -8,6 +8,10 @@
  */
 import { mapLimit, TIMED_OUT, withTimeout } from '../async';
 import { AGENT_LABELS, isAgentKind, type AgentId } from '../../shared/agents';
+import {
+  commandsWaitSentence,
+  type CommandsReview,
+} from '../../shared/commandsReview';
 import type { BotCardState } from '../../shared/botView';
 import type { Events } from '../../shared/ipc';
 import type { FetchState } from '../../shared/projectFetch';
@@ -22,7 +26,9 @@ import {
 import {
   readProjectPage,
   readRepositoryPage,
+  isPageNameOf,
   repositoryDisplayName,
+  repositoryPageStem,
   trackerSignIn,
   type Need,
   type ProjectFacts,
@@ -45,8 +51,15 @@ import {
   type SetupReport,
 } from '../../shared/setup';
 import type { Repo } from '../../shared/types';
-import { readShelliePages, type ShelliePages } from '../brain/project/pages';
+import { visibleText } from '../../shared/visibleText';
+import {
+  identityOfPageText,
+  readShelliePages,
+  type ShelliePages,
+} from '../brain/project/pages';
+import { andList } from '../../shared/text';
 import { nodeVersion } from '../setup/probes';
+import type { LocalFileNeed } from './localFiles';
 import { sameName, trackerSentence } from './projectTracker';
 import {
   checkedSignInLine,
@@ -55,6 +68,7 @@ import {
 } from './signIns';
 import {
   REMOTE_LATE,
+  REMOTE_READS_AT_ONCE,
   REMOTE_UNREAD,
   remotesOf,
   type RemoteRead,
@@ -97,6 +111,25 @@ export type ProjectReportDeps = {
    * sign-in (`ado:<id>`), and Git and Node when a repository here needs them. Absent: the cached lines are used.
    */
   recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
+  /**
+   * Whether a registered repository's commands from the project wait for a yes here (the commands gate), when the
+   * brain is the one its settings are read from; null when nothing waits. `pages`: the brain's pages as this report
+   * read them. Absent: never said.
+   */
+  commandsWait?: (
+    repo: Repo,
+    brainId: string,
+    pages: ShelliePages,
+  ) => Promise<CommandsReview['state'] | null>;
+  /**
+   * The local files a repository Shellie keeps still needs here (`neededLocalFiles`), asked as `commandsWait` is; none
+   * for an own folder. Absent: never said.
+   */
+  localFiles?: (
+    repo: Repo,
+    brainId: string,
+    pages: ShelliePages,
+  ) => Promise<LocalFileNeed[]>;
   /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
   connections?: () => readonly SignInConnection[];
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
@@ -159,11 +192,12 @@ const lineOf = (setup: SetupReport | null, id: string): SetupCheck | null =>
 
 function pagesLine(
   projectFits: boolean,
-  brokenRepos: number,
+  /** The names of the repository pages that do not fit their form. */
+  broken: string[],
   fitting: number,
 ): ReportLine {
   const base = { id: 'pages', about: 'pages' as const };
-  if (projectFits && brokenRepos === 0)
+  if (projectFits && broken.length === 0)
     return {
       ...base,
       state: 'ok',
@@ -174,24 +208,51 @@ function pagesLine(
       fix: null,
     };
   const repos =
-    brokenRepos === 0
+    broken.length === 0
       ? null
-      : brokenRepos === 1
-        ? 'a repository page'
-        : `${brokenRepos} repository pages`;
+      : broken.length === 1
+        ? `${broken[0]}'s repository page`
+        : `the repository pages of ${andList(broken)}`;
   const text = !projectFits
     ? repos
       ? `The project page and ${repos} do not fit their form.`
       : 'The project page does not fit its form.'
-    : brokenRepos === 1
-      ? 'A repository page does not fit its form.'
-      : `${brokenRepos} repository pages do not fit their form.`;
+    : broken.length === 1
+      ? `${broken[0]}'s repository page does not fit its form.`
+      : `The repository pages of ${andList(broken)} do not fit their form.`;
   return {
     ...base,
     state: 'refused',
     text,
     fix: { kind: 'open-project-view' },
   };
+}
+
+/**
+ * The broken repository pages by the name of their repository on this computer (matched by the page's address, or by
+ * its file name when the address cannot be read); else by the address, else by the page's own name. Each once, sorted.
+ */
+function brokenNames(
+  pages: { rel: string; identity: string | null }[],
+  read: { repo: Repo; remote: RemoteRead | null }[],
+): string[] {
+  const names = pages.map(({ rel, identity }) => {
+    const mine = read.find(
+      (x) =>
+        x.remote?.ok &&
+        (identity
+          ? x.remote.identity === identity
+          : isPageNameOf(x.remote.identity, rel)),
+    );
+    return visibleText(
+      mine
+        ? mine.repo.name
+        : identity
+          ? repositoryDisplayName(identity)
+          : repositoryPageStem(rel),
+    );
+  });
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 }
 
 // --- Sign-in --------------------------------------------------------------------------------------------------
@@ -616,6 +677,128 @@ function needLines(
   });
 }
 
+/** The connection's own folders of the repositories in `rows`, each with its page. */
+const foldersOf = (
+  brain: ReportBrain,
+  rows: { p: PageRepo; repoIds?: string[] }[],
+  repos: readonly Repo[],
+): { p: PageRepo; repo: Repo }[] =>
+  rows.flatMap(({ p, repoIds }) =>
+    repos
+      .filter(
+        (r) => repoIds?.includes(r.id) && r.connectionId === brain.connectionId,
+      )
+      .map((repo) => ({ p, repo })),
+  );
+
+/** A line per local file a repository's tasks copy and this computer does not have. */
+async function localFileLines(
+  d: ProjectReportDeps,
+  brain: ReportBrain,
+  folders: { p: PageRepo; repo: Repo }[],
+  pages: ShelliePages,
+  partMs: number,
+): Promise<ReportLine[]> {
+  const ask = d.localFiles;
+  if (!ask) return [];
+  const lines = await mapLimit(
+    folders,
+    REMOTE_READS_AT_ONCE,
+    async ({ p, repo }): Promise<ReportLine[]> => {
+      const base = {
+        about: 'local-file' as const,
+        repository: p.name,
+        identity: p.identity,
+        repoIds: [repo.id],
+      };
+      const needs = await timed(() => ask(repo, brain.id, pages), partMs);
+      if (!needs)
+        return [
+          {
+            ...base,
+            id: `local-file:${repo.id}`,
+            state: 'unknown',
+            text: `Which local files ${repo.name} needs could not be checked.`,
+            fix: null,
+          },
+        ];
+      return needs.map(({ entry, state, folder }) => {
+        // The name comes from the project's page: what cannot be seen in it is shown.
+        const shown = visibleText(entry);
+        const line = { ...base, id: `local-file:${repo.id}:${entry}` };
+        if (state === 'missing')
+          return {
+            ...line,
+            state: 'missing' as const,
+            text: `${repo.name} needs ${shown}: choose the ${folder ? 'folder' : 'file'}`,
+            fix: {
+              kind: 'choose-file' as const,
+              repoId: repo.id,
+              entry,
+              folder,
+            },
+          };
+        return {
+          ...line,
+          state: 'refused' as const,
+          text:
+            state === 'outside'
+              ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
+              : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
+          fix: null,
+        };
+      });
+    },
+  );
+  return lines.flat();
+}
+
+/** A line per folder of the connection whose repository's commands wait for a yes; none when nothing waits. */
+async function commandLines(
+  d: ProjectReportDeps,
+  brain: ReportBrain,
+  folders: { p: PageRepo; repo: Repo }[],
+  pages: ShelliePages,
+  partMs: number,
+): Promise<ReportLine[]> {
+  const ask = d.commandsWait;
+  if (!ask) return [];
+  // Each may read its folder's remote again.
+  const lines = await mapLimit(
+    folders,
+    REMOTE_READS_AT_ONCE,
+    async ({ p, repo }): Promise<ReportLine | null> => {
+      const base = {
+        id: `commands:${repo.id}`,
+        about: 'commands' as const,
+        repository: p.name,
+        identity: p.identity,
+        repoIds: [repo.id],
+      };
+      const read = await timed(
+        async () => ({ state: await ask(repo, brain.id, pages) }),
+        partMs,
+      );
+      if (!read)
+        return {
+          ...base,
+          state: 'unknown',
+          text: `Whether ${repo.name}'s commands wait for you could not be checked.`,
+          fix: null,
+        };
+      return (
+        read.state && {
+          ...base,
+          state: 'refused',
+          text: commandsWaitSentence(repo.name, read.state),
+          fix: { kind: 'review-commands', repoId: repo.id },
+        }
+      );
+    },
+  );
+  return lines.filter((l) => l !== null);
+}
+
 // --- Agent and bots -------------------------------------------------------------------------------------------
 
 function agentLine(setup: SetupReport | null): ReportLine {
@@ -906,12 +1089,13 @@ async function build(
   const facts = project.ok ? project.facts : null;
   const repos: PageRepo[] = [];
   const identities = new Set<string>();
-  let broken = 0;
-  for (const text of pages.repositories.values()) {
+  /** The repository pages that do not fit their form: where they are, and their address when it can be read. */
+  const brokenPages: { rel: string; identity: string | null }[] = [];
+  for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
     const identity = read.ok ? remoteIdentity(read.facts.address) : null;
     if (!read.ok || !identity) {
-      broken++;
+      brokenPages.push({ rel, identity: identityOfPageText(text) });
       continue;
     }
     // Two pages for one repository: the first counts (the Project view asks the person to keep one).
@@ -923,9 +1107,17 @@ async function build(
       needs: read.facts.needs,
     });
   }
+  // The connection's own folders first: one of them stands for an identity two folders share.
+  const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
+  const remotesRead =
+    repos.length || brokenPages.length
+      ? timed(() => remotesOf(ordered, d.remotes), partMs)
+      : Promise.resolve([]);
+  const broken = brokenNames(brokenPages, (await remotesRead) ?? []);
   const pagesFit = pagesLine(project.ok, broken, repos.length);
-  // A page that does not fit: nothing that depends on the pages is said.
-  if (pagesFit.state !== 'ok' || !facts) {
+  // The project page does not fit: nothing that depends on it is said. A repository page that does not fit is named
+  // there; the other repositories' lines stay.
+  if (!facts) {
     const read = await setupRead;
     return finish(
       [
@@ -939,11 +1131,9 @@ async function build(
     );
   }
 
-  // The connection's own folders first: one of them stands for an identity two folders share.
-  const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
   const [leftOut, remotes] = await Promise.all([
     timed(() => d.leftOut(brain.id), partMs),
-    repos.length ? timed(() => remotesOf(ordered, d.remotes), partMs) : [],
+    remotesRead,
   ]);
   const here = remotes && hereOf(connectionId, remotes, identities);
   const fetches = tried(() => d.fetchStates(connectionId)) ?? {};
@@ -970,16 +1160,25 @@ async function build(
     setup: setupRead.then((r) => ({ setup: r.setup, notYet: r.notYet })),
     partMs,
   });
-  const [versions, read, bots, otherSigns] = await Promise.all([
-    readTools(d, present, {
-      fresh: !!o.fresh,
-      atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
-    }),
-    setupRead,
-    facts.bots.length ? botStates(d, brain) : null,
-    otherSignsRead,
-    recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
-  ]);
+  const folders = foldersOf(
+    brain,
+    repoLines.filter((r) => r.here),
+    ordered,
+  );
+  const [versions, read, bots, otherSigns, commands, localFiles] =
+    await Promise.all([
+      readTools(d, present, {
+        fresh: !!o.fresh,
+        atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
+      }),
+      setupRead,
+      facts.bots.length ? botStates(d, brain) : null,
+      otherSignsRead,
+      commandLines(d, brain, folders, pages, partMs),
+      localFileLines(d, brain, folders, pages, partMs),
+      recheck &&
+        Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
+    ]);
   const { signIn, notYet } = read;
   const setup = rechecked.last ?? read.setup;
   const lines: ReportLine[] = [
@@ -987,6 +1186,8 @@ async function build(
     checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),
     ...otherSigns,
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
+    ...commands,
+    ...localFiles,
     ...repoLines
       .filter((r) => r.here)
       .flatMap((r) =>

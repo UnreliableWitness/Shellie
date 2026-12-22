@@ -12,6 +12,10 @@ export type ReportAbout =
   | 'sign-in'
   | 'repository'
   | 'need'
+  /** A repository's commands from the project that wait for a yes on this computer. */
+  | 'commands'
+  /** A file its tasks copy that is not in git and not on this computer yet. */
+  | 'local-file'
   | 'agent'
   | 'bots';
 
@@ -30,6 +34,10 @@ export type ReportFix =
   | { kind: 'link'; url: string }
   /** The tool's install page, by its id in `KNOWN_TOOLS`: the window takes the address from that table. */
   | { kind: 'get-tool'; toolId: string }
+  /** The repository's commands changed in the project: the old and the new side by side, with Accept. */
+  | { kind: 'review-commands'; repoId: string }
+  /** A file or folder (`folder`: Shellie's guess) to choose, which Shellie keeps for the repository's tasks. */
+  | { kind: 'choose-file'; repoId: string; entry: string; folder: boolean }
   /**
    * `expected`: how many bots the project expects ("Look at it" for one, "Look at them" for more). `botId`: the one
    * bot, when it is one and its page is in the brain: its own page opens.
@@ -44,7 +52,8 @@ export type ReportFix =
 export type ReportState = SetupState | 'self-check' | 'fetching' | 'checking';
 
 export type ReportLine = {
-  /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`, `agent`, `bots`. */
+  /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`,
+   * `commands:<repository id>`, `local-file:<repository id>:<entry>`, `agent`, `bots`. */
   id: string;
   about: ReportAbout;
   /** The repository's own name, for lines about one. */
@@ -83,6 +92,9 @@ export const isProblemLine = (l: ReportLine): boolean =>
 /** A line Shellie could not check. */
 export const isNotChecked = (l: ReportLine): boolean =>
   l.state === 'unknown' || l.state === 'unreachable';
+
+/** A `copy` entry Shellie keeps the file or folder of on this computer. */
+export type KeptEntry = { entry: string; folder: boolean };
 
 export type ReportSummary = {
   text: string;
