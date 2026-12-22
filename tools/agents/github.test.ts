@@ -50,6 +50,7 @@ describe('createGitHub', () => {
       'listReleases',
       'compare',
       'listRecentIssues',
+      'listTaskRuns',
     ])
       expect(typeof (gh as Record<string, unknown>)[name], name).toBe(
         'function',

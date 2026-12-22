@@ -11,6 +11,8 @@ maxFixRounds: 3
 maxTriagePerRun: 5
 autoMergeMaxLines: 400
 maxAgentRunsPerDay: 30 # implement, review and fix together (20 until 2026-10-26)
+maxParallelPrTasks: 2 # fix and verify runs at once, one PR each (1 until 2026-12-22)
+staleBaseCommits: 30 # an agent PR this far behind main is updated before it merges; less only when main touched its files (since 2026-12-22)
 triageRunsPerDay: 10 # triage's own budget, so a new issue always gets a first reaction (since 2026-10-27)
 pauseMinutes: 60 # after a usage limit
 needsInfoRemindDays: 14

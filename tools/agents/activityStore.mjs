@@ -7,6 +7,12 @@ import { parseStatus, renderStatus } from './state.mjs';
 export const ACTIVITY_LABEL = 'agent:activity';
 
 /**
+ * The block of the fix and verify task runs (agents-pr-task.yml), which record only a usage-limit pause. They run
+ * outside the PR poller's queue, and the poller's decide step writes the 'fix' block, so they keep their own.
+ */
+export const TASK_POLLER = 'pr-task';
+
+/**
  * @param {any} gh
  * @param {{ botLogin: string, poller: string, now: Date, maxPerDay: number }} o
  * @returns {Promise<{ issueNumber: number, poller: string, own: any, ownCommentId?: number, others: any[] }>}

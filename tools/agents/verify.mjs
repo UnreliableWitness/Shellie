@@ -1,4 +1,4 @@
-// The verifier (a risky agent PR that waits for the owner, tested for real), as steps of .github/workflows/agents-pr.yml:
+// The verifier (a risky agent PR that waits for the owner, tested for real), as steps of .github/workflows/agents-pr-task.yml:
 //   run      (Claude token only)  the verify agent on the PR head, detached; writes verify-result.json and nothing else
 //   publish  (App token)          on a fresh machine: store the verdict in the PR's state and post it on the PR
 // The run step executes the PR's code, so publish trusts nothing it hands over: the result is checked for shape, the
@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { recordPause } from './activity.mjs';
-import { loadActivity, saveActivity } from './activityStore.mjs';
+import { TASK_POLLER, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
 import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
@@ -153,7 +153,8 @@ export async function runPublishVerify({
   if (limited) {
     const store = await loadActivity(gh, {
       botLogin: bot,
-      poller: 'fix',
+      // its own block: the task runs go outside the PR poller's queue, and decide writes the 'fix' block
+      poller: TASK_POLLER,
       now,
       maxPerDay: config.maxAgentRunsPerDay,
     });
@@ -172,8 +173,13 @@ export async function runPublishVerify({
     issue: task.issue,
     reviews: {},
   };
-  // the poller's mark for this commit's run; a mark for another commit belongs to another run
-  const ownRun = prState.verifyRunning?.sha === sha;
+  // the poller's mark for this run: this commit, and the moment decide handed this task out (a task from before
+  // markedAt existed has only the commit); a mark for another commit, or a later one for the same commit, belongs
+  // to another run
+  const mark = prState.verifyRunning;
+  const ownRun =
+    mark?.sha === sha &&
+    (task.markedAt === undefined || mark.at === task.markedAt);
   const existing = prState.verify?.[sha];
   // a result for a commit the state knows nothing about (no run mark, no result) changes nothing
   if (!ownRun && !existing) {
