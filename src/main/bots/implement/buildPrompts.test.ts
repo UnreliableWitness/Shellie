@@ -14,6 +14,7 @@ import {
   buildPrompt,
   nextRoundPrompt,
   reviewPrompt,
+  tidyPrompt,
   type BuildPromptInput,
 } from './buildPrompts';
 
@@ -359,4 +360,45 @@ it('tells the reviewer what Shellie makes of the tests', () => {
   });
   expect(p).toContain(says);
   expect(p).not.toContain('Nothing is uncommitted.');
+});
+
+describe('what the agent is told to tidy up', () => {
+  const tidy = (o: Partial<Parameters<typeof tidyPrompt>[0]> = {}) =>
+    tidyPrompt({
+      out: '/out',
+      repositories: [
+        { name: 'shop-api', path: '/task/shop-api', from: 'c0ffee' },
+      ],
+      fresh: null,
+      cutOff: false,
+      minutes: 20,
+      ...o,
+    });
+
+  it('names the change of this build and nothing else, and the report file', () => {
+    const p = tidy();
+    expect(p).toContain('`git diff c0ffee HEAD` in `/task/shop-api`');
+    expect(p).toContain('When nothing is worth it, change nothing');
+    expect(p).toContain('You have 20 minutes.');
+    expect(p).toContain(REPORT);
+    expect(p).not.toContain('You are the Implementer bot');
+    expect(p).not.toContain('cut off');
+    expect(p).not.toContain('/simplify');
+  });
+
+  it('has every rule of the builder, word for word', () => {
+    const rules = (p: string) =>
+      p.split('## Rules\n\n')[1].split('\n\n##')[0].split('\n');
+    expect(rules(tidy())).toEqual(rules(build()));
+  });
+
+  it('tells a new session what it is, and one that was cut off to look first', () => {
+    const p = tidy({
+      fresh: { itemFile: '/task/task.md', brain: null },
+      cutOff: true,
+    });
+    expect(p).toContain('You are the Implementer bot');
+    expect(p).toContain('`/task/task.md`');
+    expect(p).toContain('You were cut off in the middle of this.');
+  });
 });

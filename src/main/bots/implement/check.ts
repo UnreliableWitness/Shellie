@@ -406,11 +406,7 @@ export async function isAsChecked(
   build: Pick<Build, 'taskId' | 'before' | 'rounds'>,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const tested = new Map(
-    (build.rounds.at(-1)?.checks ?? []).flatMap((c) =>
-      c.test ? [[c.test.repoId, c.test.commit]] : [],
-    ),
-  );
+  const tested = checkedCommits(build);
   const places = placesOf(d, build.taskId);
   if (places.length !== tested.size) return false;
   for (const at of places) {
@@ -424,6 +420,31 @@ export async function isAsChecked(
   }
   return true;
 }
+
+/** What there is in every repository of the task, looked at as the check does. */
+export async function looksOf(
+  d: CheckDeps,
+  build: Pick<Build, 'taskId' | 'before' | 'rounds'>,
+  signal: AbortSignal,
+): Promise<(Place & { now: Look })[]> {
+  const all: (Place & { now: Look })[] = [];
+  for (const at of placesOf(d, build.taskId))
+    all.push({
+      ...at,
+      now: await look(d, at, knownOf(build, at.repo), signal),
+    });
+  return all;
+}
+
+/** The commit the last check of the build held for, per repository. */
+export const checkedCommits = (
+  build: Pick<Build, 'rounds'>,
+): Map<string | null, string | null> =>
+  new Map(
+    (build.rounds.at(-1)?.checks ?? []).flatMap((c) =>
+      c.test ? [[c.test.repoId, c.test.commit] as const] : [],
+    ),
+  );
 
 /** What of a repository is not the builder's, as known so far. */
 type Known = Omit<Build['before'][number], 'repoId'>;

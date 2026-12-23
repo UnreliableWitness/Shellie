@@ -28,6 +28,7 @@ import { useBuildLive, useChangedSoFar, useLogOpen } from './useBuildLive';
 /** What the tokens and the cost of a build are made of. */
 export function UsedTip({ b }: { b: BuildView }) {
   const isLater = b.rounds.length > roundsNow(b).length;
+  const tidied = b.rounds.some((r) => r.tidy);
   return (
     <HelpTip label="What it used">
       <p>
@@ -36,8 +37,8 @@ export function UsedTip({ b }: { b: BuildView }) {
         {isLater ? ', also before the last try' : ''}.
       </p>
       <p>
-        Building: {usedWords(b.used.builder)}. Reviewing:{' '}
-        {usedWords(b.used.reviewer)}.
+        Building{tidied && ', with the tidying up'}: {usedWords(b.used.builder)}
+        . Reviewing: {usedWords(b.used.reviewer)}.
       </p>
       <p>
         <strong>Cost</strong> is those tokens at Shellie&rsquo;s own prices. It
@@ -49,11 +50,18 @@ export function UsedTip({ b }: { b: BuildView }) {
 }
 
 /** What the minutes of a build are made of. */
-export const MinutesTip = ({ label }: { label: string }) => (
+export const MinutesTip = ({
+  label,
+  tidied,
+}: {
+  label: string;
+  /** The agent tidied up its change too. */
+  tidied: boolean;
+}) => (
   <HelpTip label={label}>
     <p>
       <strong>Minutes</strong> are how long the building and the reviewing
-      agents worked, added up.
+      agents worked, added up{tidied && ', the tidying up too'}.
     </p>
     <p>
       The setup of the task, the tests Shellie runs itself, and the time the
@@ -66,16 +74,19 @@ export const MinutesTip = ({ label }: { label: string }) => (
 const StepMinutesTip = ({
   row,
   round,
+  tidied,
 }: {
   row: BuildStepRow;
   round: number;
+  tidied: boolean;
 }) => {
   const isReview = row.key === 'review';
   return (
     <HelpTip label={`the minutes of ${row.name}`}>
       <p>
         <strong>Minutes</strong> are how long the{' '}
-        {isReview ? 'reviewer' : 'builder'} worked in round {round}.
+        {isReview ? 'reviewer' : 'builder'} worked in round {round}
+        {tidied && !isReview && ', the tidying up too'}.
       </p>
       <p>
         {isReview
@@ -175,6 +186,7 @@ function BuiltDetails({ b }: { b: BuildView }) {
                 : 'It ended without a report.'}
             </p>
           )}
+          {r.tidy?.says && <p>{r.tidy.says}.</p>}
           {r.check.found
             .filter((c) => c.came !== 'ok' || c.what === 'tests')
             .map((c, i) => (
@@ -272,7 +284,11 @@ function Step({
               {' · '}
               <span className="build-minutes">
                 {minutesShort(row.workedMs + running)}{' '}
-                <StepMinutesTip row={row} round={b.round.now} />
+                <StepMinutesTip
+                  row={row}
+                  round={b.round.now}
+                  tidied={!!b.rounds.at(-1)?.tidy}
+                />
               </span>
             </>
           )}
@@ -323,7 +339,11 @@ function SoFar({ b, hasUse }: { b: BuildView; hasUse: boolean }) {
             {usedWords(used)} <UsedTip b={b} />
           </span>
           <span>
-            {minutesShort(workedMs)} <MinutesTip label="How long it worked" />
+            {minutesShort(workedMs)}{' '}
+            <MinutesTip
+              label="How long it worked"
+              tidied={b.rounds.some((r) => r.tidy)}
+            />
           </span>
         </>
       )}

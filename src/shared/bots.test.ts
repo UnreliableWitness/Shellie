@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   botModelOf,
   defaultModelOf,
@@ -35,6 +36,7 @@ import {
   BOT_ID,
   checkBlocks,
   BOT_STARTS,
+  BotsSettingsSchema,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -189,6 +191,7 @@ describe('bot settings', () => {
       agents: {},
       limits: {},
       buildLimits: {},
+      tidies: [],
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -722,7 +725,13 @@ describe('agent and limit per bot', () => {
     expect(parsed).toEqual({
       ...before,
       projects: {
-        c1: { ...before.projects.c1, agents: {}, limits: {}, buildLimits: {} },
+        c1: {
+          ...before.projects.c1,
+          agents: {},
+          limits: {},
+          buildLimits: {},
+          tidies: [],
+        },
       },
     });
     expect(botModelOf(parsed.projects.c1, 'triage')).toBe('claude-code:haiku');
@@ -745,6 +754,7 @@ describe('agent and limit per bot', () => {
       agents: { a: 'm', b: 'n' },
       limits: { a: 1, b: 2 },
       buildLimits: { a: 3, b: 4 },
+      tidies: ['a', 'b'],
       off: ['a', 'b'],
       accepted: { a: 'g', b: 'h' },
       acceptedSince: { a: 's', b: 't' },
@@ -753,6 +763,7 @@ describe('agent and limit per bot', () => {
     expect(r.agents).toEqual({ b: 'n' });
     expect(r.limits).toEqual({ b: 2 });
     expect(r.buildLimits).toEqual({ b: 4 });
+    expect(r.tidies).toEqual(['b']);
     expect(r.off).toEqual(['b']);
     expect(r.accepted).toEqual({ b: 'h' });
     expect(r.acceptedSince).toEqual({ b: 't' });
@@ -762,6 +773,17 @@ describe('agent and limit per bot', () => {
     expect(buildLimitOf(s, 'a')).toBe(3);
     expect(buildLimitOf(s, 'b')).toBe(20_000_000);
     expect(keptBots(s)).toEqual(['a']);
+  });
+  it('tidying up is off in settings from before it was there, and an older Shellie reads them with it', () => {
+    const { tidies: _, ...old } = base();
+    expect(BotsSettingsSchema.parse(old).tidies).toEqual([]);
+    const now = BotsSettingsSchema.parse({ ...old, tidies: ['a'] });
+    expect(now.tidies).toEqual(['a']);
+    expect(keptBots(now)).toEqual(['a']);
+    // An older one has no such field, and drops what it does not know.
+    const { shape } = BotsSettingsSchema;
+    const { tidies: _new, ...known } = shape;
+    expect(z.object(known).parse(now)).toEqual(old);
   });
   it('moveAgent moves from NEW_BOT and is a no-op without one', () => {
     const s = { ...base(), agents: { [NEW_BOT]: 'm', b: 'n' } };

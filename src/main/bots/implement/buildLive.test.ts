@@ -12,6 +12,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aTidy,
 } from '../../test-helpers/build';
 import { LeakMatcher } from '../../secrets/LeakMatcher';
 import { createBuildLive, marksOf, type MaskPart } from './buildLive';
@@ -348,6 +349,73 @@ describe('what a save of the build says', () => {
       { rounds: [round] },
       { rounds: [{ ...round, review: aReview([aFinding()]) }] },
       ['The review of round 1: 1 thing to fix'],
+    ],
+    [
+      'the end of the tidying up, and not a second good check',
+      {
+        step: 'review',
+        rounds: [{ ...round, checks: [aCheck()] }],
+        tidy: aTidy(),
+      },
+      {
+        step: 'review',
+        rounds: [{ ...round, checks: [aCheck({ says: 'Again.' })] }],
+        tidy: aTidy({ at: 'over', came: 'tidied', files: 3 }),
+      },
+      ['Tidied up: 3 files changed'],
+    ],
+    [
+      'going back, and where the rest is',
+      { step: 'review', rounds: [round], tidy: aTidy({ at: 'back' }) },
+      {
+        step: 'review',
+        rounds: [round],
+        tidy: aTidy({
+          at: 'over',
+          came: 'tests',
+          aside: [
+            {
+              repo: 'shop-api',
+              repoId: 'r1',
+              ref: 'refs/shellie/aside/b1/r1',
+              commit: '0123456789abcdef',
+              files: ['a.ts'],
+              gone: [],
+              more: 0,
+              loose: 1,
+            },
+          ],
+        }),
+      },
+      [
+        'Tidying up broke the tests: back to the version before',
+        'What was there in shop-api is kept in git: refs/shellie/aside/b1/r1, with 1 file that was not committed',
+      ],
+    ],
+    [
+      'nothing to tidy',
+      { step: 'review', rounds: [round], tidy: aTidy() },
+      {
+        step: 'review',
+        rounds: [round],
+        tidy: aTidy({ at: 'over', came: 'nothing' }),
+      },
+      ['Tidied up: nothing to change'],
+    ],
+    [
+      'a person in between',
+      { step: 'review', rounds: [round], tidy: aTidy({ at: 'back' }) },
+      {
+        rounds: [{ ...round, recheck: true }],
+        tidy: aTidy({
+          at: 'over',
+          came: 'limit',
+          stayed: 'somebody may have worked here meanwhile',
+        }),
+      },
+      [
+        'Tidying up stopped at a limit: somebody may have worked here meanwhile, so nothing was put back and Shellie checks again',
+      ],
     ],
     [
       'a wait and its end',

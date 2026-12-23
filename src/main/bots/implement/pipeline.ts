@@ -1,20 +1,25 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   BUILD_LIMITS,
   failedChecks,
   holdsLane,
   isUnbilled,
-  MAX_BUILD_ROUNDS,
   mustFix,
+  openTidy,
+  roundsOf,
   uncheckedHere,
   uncommitted,
   type Build,
   type BuildRound,
   type CheckOutcome,
   type ReviewReport,
+  type Tidy,
+  type TidyLeft,
 } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
-import { readBuildReport, readReview } from './buildReport';
+import { readBuildReport, readReview, readTidyReport } from './buildReport';
+import type { NotAside } from './tidyBack';
 
 /** How a step ended, with the reason in plain words when it did not end well. */
 export type Done = { ok: true } | { ok: false; reason: string };
@@ -60,6 +65,38 @@ export type BuildAsk = {
   replies: string[];
   /** What is left of the time of this round, over all its calls. */
   timeLeftMs: number;
+};
+
+/** What the agent is asked that tidies up the change before the review. */
+export type TidyAsk = {
+  /** The builder's session; null starts a new one. */
+  resume: string | null;
+  /** An earlier call of it was stopped in the middle. */
+  cutOff: boolean;
+  /** What is left of `TIDY_MS`, over all its calls. */
+  timeLeftMs: number;
+};
+
+export type TidySteps = {
+  /** Whether the person wants it, by the setting of this moment. */
+  wanted: (build: Build) => boolean;
+  run: (
+    build: Build,
+    ask: TidyAsk,
+    heard: Heard,
+    signal: AbortSignal,
+  ) => Promise<AgentEnd>;
+  /** `tidyLeft`; within a few seconds while the build is being stopped. Null when it cannot be told. */
+  left: (build: Build, signal: AbortSignal) => Promise<TidyLeft[] | null>;
+  /** How many files differ between what the last check held for and now. */
+  files: (build: Build, signal: AbortSignal) => Promise<number>;
+  /** `setAside`: it changes nothing in the task. */
+  aside: (
+    build: Build,
+    signal: AbortSignal,
+  ) => Promise<Tidy['aside'] | NotAside>;
+  /** `putBack`, once what `aside` gave is saved. */
+  back: (build: Build, signal: AbortSignal) => Promise<boolean>;
 };
 
 /** What `readReview` holds a review against. */
@@ -126,6 +163,7 @@ export interface PipelineSteps {
     heard: Heard,
     signal: AbortSignal,
   ) => Promise<AgentEnd>;
+  tidy: TidySteps;
 }
 
 /** What the caller aborts with, as the signal's reason. Without one the build was paused. */
@@ -146,6 +184,8 @@ type Run = {
 export const BUILD_ROUND_MS = 90 * 60_000;
 /** How long one review may take. */
 export const REVIEW_MS = 20 * 60_000;
+/** How long the agent may tidy up its change, over all its calls. */
+export const TIDY_MS = 20 * 60_000;
 /** After so many failed calls in a session, a new one is begun: the old one may be what is wrong. */
 const FAILED_RESUMES = 2;
 /** After so many failures in a row at one step, a person is asked. */
@@ -199,7 +239,17 @@ function nextStep(run: Run): Promise<void> {
     if (!round || round.endedAt !== null) return beginRound(run);
     return round.report ? check(run) : buildRound(run);
   }
-  return round?.review ? finish(run, round.review) : review(run);
+  if (round?.review) return finish(run, round.review);
+  switch (openTidy(b)?.at) {
+    case 'working':
+      return tidyUp(run);
+    case 'check':
+      return checkTidied(run);
+    case 'back':
+      return goBack(run);
+    default:
+      return wantsTidy(run) ? beginTidy(run) : review(run);
+  }
 }
 
 // Saving
@@ -393,9 +443,9 @@ async function beginRound(run: Run): Promise<void> {
   const { rounds, roundsBefore } = run.build;
   const last = rounds.at(-1);
   const these = rounds.slice(roundsBefore);
-  if (last && these.length >= MAX_BUILD_ROUNDS)
+  if (last && these.length >= roundsOf(run.build))
     return stuck(run, {
-      reason: `Not done after ${MAX_BUILD_ROUNDS} rounds. ${whatFailed(last)}`,
+      reason: `Not done after ${these.length} rounds. ${whatFailed(last)}`,
       question: questionOf(these),
     });
   const round: BuildRound = {
@@ -620,7 +670,7 @@ async function check(run: Run): Promise<void> {
     if (!c.test?.person) throw new Error(reason);
     return wait(run, { waitsFor: 'person', reason });
   }
-  const theirs = inTheWay({ ...lastRound(run), checks });
+  const theirs = inTheWay({ ...lastRound(run), checks }, run.build.tidy);
   if (theirs) return wait(run, { waitsFor: 'person', reason: theirs });
   const done = {
     checks,
@@ -636,12 +686,14 @@ async function check(run: Run): Promise<void> {
  * What a person left in the way of the build, in words; null when nothing. After a good check nobody but a person can
  * have left files or changed the branch: the builder had ended.
  */
-function inTheWay(r: BuildRound): string | null {
+function inTheWay(r: BuildRound, tidy?: Tidy): string | null {
   const whose = uncommitted(r);
   if (whose === 'left-alone' || (r.recheck && whose === 'builder')) {
     const files = failedChecks(r)
       .filter((c) => c.what === 'clean')
       .flatMap((c) => c.files.map((f) => `${c.repo}/${f}`));
+    if (tidy && (tidy.stayed || tidy.aside.length > 0))
+      return `These files are not committed: ${listed(files)}. The bot tidied up here, so they can be its own or somebody else's. Commit what is good and take the rest out of the task's folder.`;
     return `These files are not committed, and the bot did not make them: ${listed(files)}. Commit them or take them out of the task's folder.`;
   }
   const moved = failedChecks(r).filter(
@@ -657,6 +709,215 @@ function listed(files: string[]): string {
   return `${files.slice(0, BUILD_LIMITS.files).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
+// Between the check and the review: the agent tidies up its change, once, when the person wants that
+
+/** Before the first review of the build, and never a second time. */
+const wantsTidy = (run: Run): boolean =>
+  run.build.tidy === undefined &&
+  run.build.rounds.every((r) => !r.review && r.reviewSession === null) &&
+  run.steps.tidy.wanted(run.build);
+
+const tidyOf = (run: Run): Tidy => {
+  const tidy = openTidy(run.build);
+  if (!tidy) throw new Error('Nothing is being tidied up.');
+  return tidy;
+};
+/** What a save changes of it, for one with more of the build in it. */
+const tidied = (run: Run, change: Partial<Tidy>): Pick<Build, 'tidy'> => ({
+  tidy: { ...tidyOf(run), ...change },
+});
+
+const beginTidy = (run: Run): Promise<void> =>
+  save(run, {
+    tidy: {
+      round: run.build.rounds.length,
+      at: 'working',
+      came: null,
+      begun: false,
+      workedMs: 0,
+      left: null,
+      shared: false,
+      stayed: null,
+      free: false,
+      files: 0,
+      aside: [],
+    },
+  });
+
+/** Whether the task is as the tidying up left it, or as it was checked when no call of it is known to have ended. */
+async function asLeft(run: Run): Promise<boolean> {
+  const { left } = tidyOf(run);
+  if (left === null) return asChecked(run);
+  const now = await run.steps.tidy.left(run.build, run.signal);
+  run.signal.throwIfAborted();
+  return isDeepStrictEqual(now, left);
+}
+
+async function tidyUp(run: Run): Promise<void> {
+  const { workedMs, begun, shared } = tidyOf(run);
+  // The setting may be off by now.
+  if (!begun && !run.steps.tidy.wanted(run.build))
+    return save(run, { tidy: undefined });
+  if (workedMs >= TIDY_MS) return undoTidy(run, 'time');
+  // It begins from what was checked, also when that waited for a limit.
+  if (!begun && !(await asChecked(run)))
+    return checkAgain(run, { tidy: undefined });
+  // What came while it stood still may be a person's. It goes on, but from here on nothing is put back.
+  if (begun && !shared && !(await asLeft(run)))
+    await save(run, tidied(run, { shared: true }));
+  let end = await callTidier(run, lastRound(run).session, begun);
+  if (end.end === 'session-gone' && !run.signal.aborted)
+    end = await callTidier(run, null, begun);
+  if (end.end !== 'report') run.signal.throwIfAborted();
+  switch (end.end) {
+    case 'report': {
+      const { report } = lastRound(run);
+      const theirs = readTidyReport(end.text, run.build.repositories);
+      if (theirs === null) {
+        run.signal.throwIfAborted();
+        return undoTidy(run, 'failed');
+      }
+      return saveRound(
+        run,
+        report
+          ? {
+              report: {
+                ...report,
+                leftAlone: [...report.leftAlone, ...theirs],
+              },
+            }
+          : {},
+        tidied(run, { at: 'check' }),
+      );
+    }
+    case 'no-room':
+      return wait(run, {
+        waitsFor: 'limit',
+        ...tidied(run, { begun }),
+      });
+    case 'timeout':
+      return undoTidy(run, 'time');
+    // Not waited for: the review waits for the limit just as well, and half a tidying up is worth nothing.
+    case 'limit':
+      return undoTidy(run, 'limit');
+    default:
+      return undoTidy(run, 'failed');
+  }
+}
+
+async function callTidier(
+  run: Run,
+  resume: string | null,
+  cutOff: boolean,
+): Promise<AgentEnd> {
+  const { workedMs } = tidyOf(run);
+  const ask = {
+    resume,
+    cutOff,
+    timeLeftMs: Math.max(0, TIDY_MS - workedMs),
+  };
+  // Until the call has ended nobody knows what is whose.
+  await save(run, tidied(run, { begun: true, left: null }));
+  const clock = clockOf(run, ask.timeLeftMs);
+  const end = await callAgent(
+    run,
+    'build',
+    (session) => ({ session }),
+    (heard, signal) =>
+      run.steps.tidy.run(run.build, ask, clock.listen(heard), signal),
+  );
+  const worked = clock.worked(end);
+  const left = await run.steps.tidy.left(run.build, run.signal);
+  await saveRound(
+    run,
+    { callAt: null },
+    tidied(run, { workedMs: workedMs + worked, left }),
+  );
+  return end;
+}
+
+const undoTidy = (
+  run: Run,
+  came: NonNullable<Tidy['came']>,
+  round: Partial<BuildRound> = {},
+): Promise<void> => saveRound(run, round, tidied(run, { at: 'back', came }));
+
+/** Shellie's own check of what was tidied, in full. The build is never worse off for it: what fails goes back. */
+async function checkTidied(run: Run): Promise<void> {
+  if (await asChecked(run))
+    return save(run, tidied(run, { at: 'over', came: 'nothing' }));
+  const from = run.steps.now();
+  const checks = await run.steps.check(run.build, run.signal);
+  run.signal.throwIfAborted();
+  const round = lastRound(run);
+  const theirs = inTheWay({ ...round, checks });
+  if (theirs) return wait(run, { waitsFor: 'person', reason: theirs });
+  const bad = failedChecks({ checks });
+  if (bad.length > 0 || uncheckedHere({ checks }).length > 0)
+    return undoTidy(
+      run,
+      bad.some((c) => c.what === 'tests') ? 'tests' : 'check',
+      { checks: withWritten(round.checks, checks) },
+    );
+  const files = await run.steps.tidy.files(run.build, run.signal);
+  run.signal.throwIfAborted();
+  return saveRound(
+    run,
+    {
+      checks,
+      checkMs: (round.checkMs ?? 0) + Math.max(0, run.steps.now() - from),
+    },
+    {
+      ...MOVED,
+      ...tidied(run, {
+        at: 'over',
+        came: files > 0 ? 'tidied' : 'nothing',
+        files,
+      }),
+    },
+  );
+}
+
+/** The good checks, with what the tests of a later run left: that is not the agent's either. */
+const withWritten = (
+  good: CheckOutcome[],
+  later: CheckOutcome[],
+): CheckOutcome[] =>
+  good.map((c) => {
+    const wrote = later.flatMap((x) =>
+      c.test && x.test?.repoId === c.test.repoId ? x.wrote : [],
+    );
+    return wrote.length > 0 ? { ...c, wrote: [...c.wrote, ...wrote] } : c;
+  });
+
+/** To exactly the commits that were checked. With a person's work in between, what is there is checked instead. */
+async function goBack(run: Run): Promise<void> {
+  if (await asChecked(run))
+    return save(run, { ...MOVED, ...tidied(run, { at: 'over' }) });
+  const stay = ({ why, whole }: NotAside) =>
+    checkAgain(run, {
+      ...MOVED,
+      ...tidied(run, { at: 'over', stayed: why, free: whole }),
+    });
+  const person = {
+    why: 'somebody may have worked here meanwhile',
+    whole: false,
+  };
+  if (tidyOf(run).shared) return stay(person);
+  if (tidyOf(run).aside.length === 0) {
+    const aside = await run.steps.tidy.aside(run.build, run.signal);
+    run.signal.throwIfAborted();
+    if ('why' in aside) return stay(aside);
+    // Before the first file is touched: it says where everything is, also to a Shellie that starts again.
+    await save(run, tidied(run, { aside }));
+  }
+  const isBack = await run.steps.tidy.back(run.build, run.signal);
+  run.signal.throwIfAborted();
+  return isBack
+    ? save(run, { ...MOVED, ...tidied(run, { at: 'over' }) })
+    : stay(person);
+}
+
 // Step 4: review
 
 /** Whether what was checked is still what is there. A person can commit or leave files at any moment. */
@@ -667,11 +928,11 @@ async function asChecked(run: Run): Promise<boolean> {
 }
 
 /** Back to the check, for the same round. A review of what was there before is no longer worth anything. */
-const checkAgain = (run: Run): Promise<void> =>
+const checkAgain = (run: Run, change: Partial<Build> = {}): Promise<void> =>
   saveRound(
     run,
     { recheck: true, review: null, reviewRefused: null },
-    { step: 'build' },
+    { ...change, step: 'build' },
   );
 
 async function review(run: Run): Promise<void> {

@@ -6,6 +6,7 @@ import { ConfirmBar } from '../ui';
 import { ItemId, Refused } from './BotBits';
 import { BotAvatar } from './BotAvatar';
 import { ClearDetails } from './BuildPage';
+import { BuildAside } from './BuildAside';
 import {
   BuildOutcome,
   BuildResult,
@@ -166,11 +167,14 @@ function Shown({
       <BuildTopSays b={b} acts={acts} />
       {waits && (
         <p id={why}>
-          {finishWaitsWords(bot, b)} What you change in this folder yourself, it
-          finds and works around.
+          {finishWaitsWords(bot, b)}{' '}
+          {b.tidying && !b.waits?.yours
+            ? 'Do not change anything in this folder now: the bot is tidying up and may put the folder back.'
+            : 'What you change in this folder yourself, it finds and works around.'}
         </p>
       )}
       {!isWorking && <BuildOutcome b={b} acts={acts} />}
+      <BuildAside b={b} />
       <BuildSteps
         project={project}
         b={b}

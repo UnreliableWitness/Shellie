@@ -2,8 +2,10 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   failedChecks,
   holdsLane,
-  MAX_BUILD_ROUNDS,
   mustFix,
+  openTidy,
+  roundsOf,
+  tidyWords,
   type Build,
 } from '../../../shared/botBuild';
 import {
@@ -504,7 +506,7 @@ export function marksOf(was: Build, now: Build): Mark[] {
   if (!holdsLane(was) && now.state === 'running')
     say('A person said to try again');
   if (now.rounds.length > was.rounds.length)
-    say(`Round ${round} of at most ${MAX_BUILD_ROUNDS} begins`);
+    say(`Round ${round} of at most ${roundsOf(now)} begins`);
   const [a, b] = [was.rounds.at(now.rounds.length - 1), now.rounds.at(-1)];
   if (a && b) {
     if (!a.report && b.report?.result === 'done')
@@ -513,7 +515,22 @@ export function marksOf(was: Build, now: Build): Mark[] {
       say('The builder was not done in the time it has', 'bad');
     if (b.refused && b.refused !== a.refused)
       say(`The builder’s report was not taken: ${b.refused}`, 'warn');
-    if (b.checks.length > 0 && !isDeepStrictEqual(a.checks, b.checks)) {
+    const tidied = openTidy(was) && now.tidy?.at === 'over' ? now.tidy : null;
+    if (tidied) {
+      const isGood = tidied.came === 'tidied' || tidied.came === 'nothing';
+      say(tidyWords(tidied), isGood ? 'good' : 'warn');
+      for (const x of tidied.aside)
+        say(
+          `What was there in ${x.repo} is kept in git: ${x.ref}${x.loose > 0 ? `, with ${plural(x.loose, 'file')} that ${x.loose === 1 ? 'was' : 'were'} not committed` : ''}`,
+          x.loose > 0 ? 'warn' : undefined,
+        );
+    }
+    // The check of what was tidied is told by what that came to.
+    if (
+      b.checks.length > 0 &&
+      !openTidy(was) &&
+      !isDeepStrictEqual(a.checks, b.checks)
+    ) {
       const bad = failedChecks(b);
       if (bad.length === 0) say(`Round ${round} passed the check`, 'good');
       else
@@ -522,7 +539,7 @@ export function marksOf(was: Build, now: Build): Mark[] {
           'bad',
         );
     }
-    if (!a.recheck && b.recheck)
+    if (!a.recheck && b.recheck && !tidied)
       say('Something changed since the check, so Shellie checks again', 'warn');
     if (!a.review && b.review) {
       const n = mustFix(b.review).length;

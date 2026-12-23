@@ -819,6 +819,8 @@ export const BotsSettingsSchema = z.object({
   limits: z.record(z.string(), z.number().int().positive()).default({}),
   /** Bot id to the tokens a day its builds may use on this computer; left out, `BUILD_LIMIT_DEFAULT`. */
   buildLimits: z.record(z.string(), z.number().int().positive()).default({}),
+  /** The bots whose agent tidies up its change before the review, on this computer. */
+  tidies: z.array(z.string()).default([]),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -877,6 +879,7 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
     agents: without(s.agents, botId),
     limits: without(s.limits, botId),
     buildLimits: without(s.buildLimits, botId),
+    tidies: s.tidies.filter((id) => id !== botId),
     off: s.off.filter((id) => id !== botId),
     accepted: without(s.accepted, botId),
     acceptedSince: without(s.acceptedSince, botId),
@@ -889,6 +892,7 @@ export const keptBots = (s: BotsSettings): string[] => [
       (kept) => Object.keys(kept),
     ),
     ...s.off,
+    ...s.tidies,
   ]),
 ];
 /** Moves a bot's own model to another id (the new bot got its id); no-op without one. */

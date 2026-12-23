@@ -10,6 +10,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aTidy,
   aTest,
 } from '../../test-helpers/build';
 import { BuildStore } from './BuildStore';
@@ -426,6 +427,26 @@ describe('BuildStore', () => {
       item: { colour: 'red' },
       rounds: [{ tokens: 9, weather: 'rain', report: { smell: 'none' } }, {}],
     });
+  });
+
+  it('keeps how far the tidying up is, and loses no build over one it cannot read', async () => {
+    const s = await open();
+    const build = aBuild({
+      step: 'review',
+      rounds: [aRound({ report: aDone(), checks: [aCheck()] })],
+      tidy: aTidy({
+        left: [
+          { repoId: 'r1', head: 'c2', branch: 'fix/7', tip: 'c2', files: [] },
+        ],
+      }),
+    });
+    await s.save(build);
+    expect((await open()).get('b1')).toEqual(build);
+    await edit((f) => {
+      Object.assign((f.builds[0] as Build).tidy as object, { at: 'dancing' });
+    });
+    const { tidy: _, ...rest } = build;
+    expect((await open()).get('b1')).toEqual(rest);
   });
 
   it('tells of builds it cannot read that may still be going', async () => {

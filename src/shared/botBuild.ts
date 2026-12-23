@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import type { ImplementResult } from './botImplement';
 import { BOT_AGENTS } from './bots';
+import { plural } from './text';
 import { PullRequestRefSchema } from './types';
 
 /** Rounds of building in one go, whatever caused them; after the last the build is stuck. */
@@ -262,6 +263,62 @@ const BuildRoundSchema = z.object({
 });
 export type BuildRound = z.infer<typeof BuildRoundSchema>;
 
+const TidyLeftSchema = z.object({
+  repoId: z.string(),
+  /** The commit and the branch the worktree is at; an empty text is no branch. */
+  head: z.string(),
+  branch: z.string(),
+  /** The last commit of the task's branch. */
+  tip: z.string(),
+  /** What is not committed, but for what is known to be somebody else's; null for one that cannot be compared. */
+  files: z.array(
+    z.object({ file: z.string(), content: z.string().nullable() }),
+  ),
+});
+/** What the agent that tidied up left in one repository: whatever differs from it later is a person's. */
+export type TidyLeft = z.infer<typeof TidyLeftSchema>;
+
+const TidySchema = z.object({
+  /** The round it is in, counted from 1 over all rounds: the first whose check passed. */
+  round: count,
+  /** `working`: the agent. `check`: Shellie's own check of it. `back`: to what was checked before. */
+  at: z.enum(['working', 'check', 'back', 'over']),
+  /** What it came to; known from `back` on. All but the first two go back. */
+  came: z
+    .enum(['tidied', 'nothing', 'tests', 'check', 'time', 'limit', 'failed'])
+    .nullable(),
+  /** A call of the agent began: another one goes on in half-done work. */
+  begun: z.boolean(),
+  /** How long the agent worked on it, over all its calls. */
+  workedMs: z.number().nonnegative(),
+  left: z.array(TidyLeftSchema).nullable(),
+  /** A person may have worked in the task in between: nothing is put back. */
+  shared: z.boolean(),
+  /** Why it was not put back, in words; null while that is not so. */
+  stayed: z.string().nullable(),
+  /** Nothing but the tidying up came in between then: the round that puts it right is not one of the three. */
+  free: z.boolean(),
+  /** The files it changed, for `tidied`. */
+  files: count,
+  /** All that going back takes away, per repository, as a ref in git. There before anything is put back. */
+  aside: z.array(
+    z.object({
+      repo: z.string(),
+      repoId: z.string(),
+      ref: z.string(),
+      commit: z.string(),
+      /** The files it has that differ from what was checked, and those that were not there any more. */
+      files: z.array(z.string()),
+      gone: z.array(z.string()),
+      more: count,
+      /** How many of all of these were not committed. */
+      loose: count,
+    }),
+  ),
+});
+/** The one time the agent goes over its own change, after the first good check and before its review. */
+export type Tidy = z.infer<typeof TidySchema>;
+
 export const BuildSchema = z.object({
   id: z.string(),
   /** The project it belongs to, by the same key as the bot's runs (`BotStore`). */
@@ -374,6 +431,11 @@ export const BuildSchema = z.object({
   setupMark: z.string().optional(),
   /** What the processes of the last run of the tests have in their environment, as `BuildRound.mark` for an agent. */
   testMark: z.string().optional(),
+  /**
+   * Absent when it was not asked for, or not reached yet. An older Shellie keeps it and goes on without it: it checks
+   * what is there again and reviews that. One that cannot be read must not cost the build.
+   */
+  tidy: TidySchema.optional().catch(undefined),
   /** Since when it stands still because the bot is off, gone or paused; absent while it goes on. */
   pausedAt: z.string().optional(),
   /** The build is over and its item free; its task still has to go, if there is nothing in it (`removeEmpty`). */
@@ -386,6 +448,45 @@ export const BuildSchema = z.object({
 export type Build = z.infer<typeof BuildSchema>;
 export type BuildStep = Build['step'];
 export type BuildState = Build['state'];
+
+/** The tidying up that goes on in the build, or waits; null when none does. */
+export const openTidy = (
+  b: Pick<Build, 'tidy' | 'rounds' | 'step'>,
+): Tidy | null =>
+  b.tidy &&
+  b.tidy.at !== 'over' &&
+  b.step === 'review' &&
+  b.tidy.round === b.rounds.length &&
+  !b.rounds.at(-1)?.review
+    ? b.tidy
+    : null;
+
+/** How many rounds this try may have. */
+export const roundsOf = (b: Pick<Build, 'tidy' | 'roundsBefore'>): number =>
+  MAX_BUILD_ROUNDS + (b.tidy?.free && b.tidy.round > b.roundsBefore ? 1 : 0);
+
+/** What the tidying up came to, for the log and the page. */
+export function tidyWords(t: Pick<Tidy, 'came' | 'files' | 'stayed'>): string {
+  const back = t.stayed
+    ? `${t.stayed}, so nothing was put back and Shellie checks again`
+    : 'back to the version before';
+  switch (t.came) {
+    case 'tidied':
+      return `Tidied up: ${plural(t.files, 'file')} changed`;
+    case 'tests':
+      return `Tidying up broke the tests: ${back}`;
+    case 'check':
+      return `Tidying up did not pass the check: ${back}`;
+    case 'time':
+      return `Tidying up took too long: ${back}`;
+    case 'limit':
+      return `Tidying up stopped at a limit: ${back}`;
+    case 'failed':
+      return `Tidying up did not work: ${back}`;
+    default:
+      return 'Tidied up: nothing to change';
+  }
+}
 
 /** Whether the build keeps the next one from starting: one at a time on a computer. */
 export const holdsLane = (b: Pick<Build, 'state'>): boolean =>

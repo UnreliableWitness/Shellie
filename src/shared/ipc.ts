@@ -1981,6 +1981,11 @@ export type Channels = {
     args: [connectionId: string, botId: string, perDay: number | null];
     result: void;
   };
+  /** Whether the bot's agent tidies up its change before the review, in this project on this computer. */
+  'bot:tidyOf': {
+    args: [connectionId: string, botId: string, on: boolean];
+    result: void;
+  };
   /** What the Implementer does in the tasks of this computer, over all projects; later changes come as `bot:work`. */
   'bot:work': { args: []; result: BotWork };
   /**

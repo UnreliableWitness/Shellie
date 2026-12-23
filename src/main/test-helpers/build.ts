@@ -48,6 +48,23 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   ...over,
 });
 
+export const aTidy = (
+  over: Partial<NonNullable<Build['tidy']>> = {},
+): NonNullable<Build['tidy']> => ({
+  round: 1,
+  at: 'working',
+  came: null,
+  begun: true,
+  workedMs: 60_000,
+  left: null,
+  shared: false,
+  stayed: null,
+  free: false,
+  files: 0,
+  aside: [],
+  ...over,
+});
+
 export const aRound = (over: Partial<BuildRound> = {}): BuildRound => ({
   session: null,
   startedAt: '2026-12-23T09:05:00.000Z',

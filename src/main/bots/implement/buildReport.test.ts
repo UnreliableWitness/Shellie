@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILD_LIMITS, mustFix } from '../../../shared/botBuild';
 import { aBuild, aDone, aFinding } from '../../test-helpers/build';
-import { readBuildReport, readReview } from './buildReport';
+import { readBuildReport, readReview, readTidyReport } from './buildReport';
 
 const { criteria } = aBuild();
 const both = ['shop-api', 'shop-web'];
@@ -670,5 +670,18 @@ describe('the report of a review', () => {
     ).toEqual({
       failed: 'The review does not say whether criterion 2 is met.',
     });
+  });
+});
+
+describe('the report of a tidying up', () => {
+  it('names a person’s files, and is nothing when it cannot be read', () => {
+    const read = (r: unknown) =>
+      readTidyReport(JSON.stringify(r), ['shop-api']);
+    expect(read({ result: 'done', leftAlone: ['./notes.txt'] })).toEqual([
+      { repo: 'shop-api', file: 'notes.txt' },
+    ]);
+    expect(read({ result: 'done' })).toEqual([]);
+    expect(readTidyReport('', ['shop-api'])).toBeNull();
+    expect(readTidyReport('Done!', ['shop-api'])).toBeNull();
   });
 });

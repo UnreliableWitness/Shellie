@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Build, BuildRound } from '../../../shared/botBuild';
-import { aBuild, aCheck, aRound } from '../../test-helpers/build';
+import { aBuild, aCheck, aRound, aTidy } from '../../test-helpers/build';
 import { TELL_USE_MS, tellChanges } from './tellChanges';
 
 beforeEach(() => void vi.useFakeTimers());
@@ -54,6 +54,7 @@ it.each<[string, Build]>([
   ['report', at({ report: { result: 'stuck' } as never })],
   ['checks', at({ checks: [aCheck()] })],
   ['review', at({ review: {} as never })],
+  ['tidy', at({}, { tidy: aTidy() })],
   ['pulls', at({}, { pulls: [{ id: 5 } as never] })],
   ['callAt', at({ callAt: '2026-12-23T09:00:00.000Z' })],
 ])('tells a change of %s at once, also right after tokens', (_what, next) => {

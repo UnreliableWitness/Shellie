@@ -31,6 +31,8 @@ import { createLiveLogs } from './liveLog';
  *   SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/implement/realBuild.test.ts
  *   SHELLIE_REAL_BOT=claude-code:haiku SHELLIE_REAL_TRACKER=github npx vitest run src/main/bots/implement/realBuild.test.ts
  *
+ * With `SHELLIE_REAL_TIDY=1` the setting is on that has the agent tidy up its change before the review.
+ *
  * It makes one item, has it checked and built in a throwaway clone of the test repository, quits halfway, goes on, and
  * opens the pull request once the build is ready. A second item is let go of while it is built. In the end both items
  * are closed, the pull request is abandoned and its branch deleted. The bots see and write no item but these two.
@@ -38,6 +40,7 @@ import { createLiveLogs } from './liveLog';
  * a person starts the bot on it (as the Sprint screen does); no look takes it.
  */
 const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
+const TIDIES = process.env.SHELLIE_REAL_TIDY === '1';
 const BY_PERSON = process.env.SHELLIE_REAL_START === 'person';
 const DEADLINE_MS = 35 * 60_000;
 const LOOK_EVERY_MS = ON_GITHUB ? 15_000 : 4_000;
@@ -231,6 +234,8 @@ describe.skipIf(!MODEL)(
               get: (_, k: keyof BuildTeller) => live[k],
             }),
           });
+          if (TIDIES)
+            app.settings.bots.projects[conn.id].tidies = ['implementer'];
           worktreesOf = () => app.store.state.tasks.map((t) => t.worktreePath);
           let s = await app.start();
           quit = () => s.bots.quit();
@@ -313,6 +318,7 @@ describe.skipIf(!MODEL)(
           });
           const ready = buildOf(total) as Build;
           expect(ready.state).toBe('ready');
+          expect(ready.tidy?.at).toBe(TIDIES ? 'over' : undefined);
           expect(ready.taskId).toBe(taskId);
           expect(ready.rounds[0].session).toBe(
             (stopped as Build).rounds[0].session,

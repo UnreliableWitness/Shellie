@@ -15,11 +15,13 @@ import { BuildStore } from './BuildStore';
 import {
   advance,
   BUILD_ROUND_MS,
+  TIDY_MS,
   type AgentEnd,
   type BuildAsk,
   type Heard,
   type PipelineSteps,
   type ReviewWorld,
+  type TidyAsk,
 } from './pipeline';
 
 const done = (over: Parameters<typeof aDone>[0] = {}): AgentEnd => ({
@@ -52,6 +54,20 @@ const RED = aCheck({ state: 'failed', says: 'The tests fail.' });
 const left = (files: string[]) =>
   aCheck({ what: 'clean', state: 'failed', says: 'Not committed.', files });
 
+const ASIDE = {
+  repo: 'shop-api',
+  repoId: 'r1',
+  ref: 'refs/shellie/aside/b1/r1',
+  commit: 'abc1234',
+  files: ['src/basket.ts'],
+  gone: [],
+  more: 0,
+  loose: 0,
+};
+const LEFT = [
+  { repoId: 'r1', head: 'c2', branch: 'fix/7', tip: 'c2', files: [] },
+];
+
 /** One of `xs` per call, the last one again and again; a function is called. */
 type Plan<T> = (T | ((signal: AbortSignal) => T | Promise<T>))[];
 
@@ -61,12 +77,16 @@ function world(plan: {
   build?: Plan<AgentEnd>;
   review?: Plan<AgentEnd>;
   check?: Plan<Awaited<ReturnType<PipelineSteps['check']>>>;
+  /** With it the setting is on. */
+  tidy?: Plan<AgentEnd>;
+  tidySteps?: Partial<PipelineSteps['tidy']>;
   over?: Partial<PipelineSteps>;
 }) {
   const w = {
     kept: plan.start ?? aBuild(),
     log: [] as string[],
     asks: [] as BuildAsk[],
+    tidyAsks: [] as TidyAsk[],
     saves: [] as Build[],
   };
   const turns = new Map<string, number>();
@@ -131,6 +151,23 @@ function world(plan: {
       w.log.push('review');
       await speak('review', heard);
       return turn('review', plan.review ?? [reviewed()], signal);
+    },
+    tidy: {
+      wanted: () => plan.tidy !== undefined,
+      run: async (_, ask, heard, signal) => {
+        w.log.push('tidy');
+        w.tidyAsks.push(ask);
+        await speak('tidy', heard);
+        return turn('tidy', plan.tidy ?? [], signal);
+      },
+      left: async () => LEFT,
+      files: async () => 3,
+      aside: async () => [ASIDE],
+      back: async () => {
+        w.log.push('back');
+        return true;
+      },
+      ...plan.tidySteps,
     },
     ...plan.over,
   };
@@ -1294,13 +1331,21 @@ describe('a run that is cut off at any moment', () => {
   type Last = 'clean' | 'must-fix';
   type Asked = { round: number; again: boolean; ask: BuildAsk; at: number };
 
-  function cutWorld(last: Last, cut: Cut | null, start = aBuild(NEW)) {
+  /** `tidies`: the setting is on, and whether what comes of it passes its check. */
+  function cutWorld(
+    last: Last,
+    cut: Cut | null,
+    start = aBuild(NEW),
+    tidies: 'off' | 'good' | 'bad' = 'off',
+  ) {
+    /** The commit that is there. */
+    let head = 'start';
     let n = 0;
     let dead = false;
     let kept = start;
     let task: string | null = start.taskId;
     let item = start.started;
-    const did = { make: 0, start: 0, reported: 0, afterEnd: 0 };
+    const did = { make: 0, start: 0, reported: 0, afterEnd: 0, tidied: 0 };
     let codeChanged = start.rounds.length > 0;
     const asked: Asked[] = [];
     const c = new AbortController();
@@ -1397,6 +1442,7 @@ describe('a run that is cut off at any moment', () => {
           agent('build', heard, signal, () => {
             expect(round.report).toBeNull();
             codeChanged = true;
+            head = `built ${b.rounds.length}`;
             // The first report of the first round is not taken.
             return b.rounds.length === 1 && !again ? NO_REPORT : done();
           }),
@@ -1404,9 +1450,38 @@ describe('a run that is cut off at any moment', () => {
       },
       check: (b, signal) =>
         stoppable(signal, [RED], () =>
-          b.rounds.length === 1 ? [RED] : [aCheck()],
+          b.rounds.length === 1 || (tidies === 'bad' && head === 'tidied')
+            ? [RED]
+            : [aCheck({ test: aTest({ commit: head }) })],
         ),
-      unchanged: (_, signal) => stoppable(signal, false, () => true),
+      unchanged: (b, signal) =>
+        stoppable(
+          signal,
+          false,
+          () => tidies === 'off' || lastOf(b).checks[0]?.test?.commit === head,
+        ),
+      tidy: {
+        wanted: () => tidies !== 'off',
+        run: (b, _ask, heard, signal) =>
+          at(() =>
+            agent('tidy', heard, signal, () => {
+              expect(b.tidy).toMatchObject({ at: 'working', round: 2 });
+              did.tidied += 1;
+              head = 'tidied';
+              return said({ result: 'done' });
+            }),
+          ),
+        // It is looked at after a stop too, so it is always true.
+        left: () => at(() => [{ ...LEFT[0], head }]),
+        files: (_, signal) => stoppable(signal, 99, () => 1),
+        aside: (_, signal) => stoppable(signal, [], () => [ASIDE]),
+        back: (b, signal) =>
+          stoppable(signal, false, () => {
+            expect(b.tidy?.aside).toEqual([ASIDE]);
+            head = lastOf(b).checks[0].test?.commit ?? '';
+            return true;
+          }),
+      },
       reviewWorld: (_, signal) =>
         stoppable<ReviewWorld>(
           signal,
@@ -1530,6 +1605,42 @@ describe('a run that is cut off at any moment', () => {
     }
   });
 
+  it.each(['good', 'bad'] as const)(
+    'tidies once and reviews what was checked, when what comes of it is %s',
+    async (tidies) => {
+      const start = aBuild(NEW);
+      const whole = cutWorld('clean', null, start, tidies);
+      const wanted = (await whole.first()) as Build;
+      const good = tidies === 'good';
+      expect(wanted).toMatchObject({
+        state: 'ready',
+        tidy: { at: 'over', came: good ? 'tidied' : 'tests' },
+      });
+      expect(wanted.rounds[1].checks[0].test?.commit).toBe(
+        good ? 'tidied' : 'built 2',
+      );
+      const sameTidy = (b: Build) => ({
+        ...same(b),
+        tidy: b.tidy && { ...b.tidy, shared: false },
+      });
+      for (const cut of cuts(whole.count(), ['stop', 'deaf', 'die'])) {
+        const name = `${cut.how} ${cut.when} ${cut.at}`;
+        const w = cutWorld('clean', cut, start, tidies);
+        await w.first();
+        const b = await w.next();
+        expect(b.state, name).toBe('ready');
+        // Nobody knows what is whose after a crash, so then it is not put back but built on.
+        if (b.tidy?.stayed)
+          expect([tidies, cut.how], name).toEqual(['bad', 'die']);
+        else expect(sameTidy(b), name).toEqual(sameTidy(wanted));
+        expect(w.did.tidied, name).toBeLessThanOrEqual(2);
+        if (cut.how !== 'die' && w.did.tidied !== 1)
+          // Stopped in the very moment it ended: it is asked to go on, and finds nothing to do.
+          expect(cut.when, name).toBe('after');
+      }
+    },
+  );
+
   it('leaves a build to the person who ends it, with the task that was made', async () => {
     const whole = cutWorld('clean', null);
     await whole.first();
@@ -1588,13 +1699,18 @@ it('is only ever ready with a clean check and a clean review of the commit that 
         false,
       ];
       let [goodAt, reviewedAt] = [-1, -1];
+      /** Every commit has a number of its own; how many of a person came since the tidier's last look. */
+      let [commits, theirs] = [1, 0];
       let stop = new AbortController();
 
       const moment = async () => {
         moments += 1;
         clock += chance() * 1e6;
         if (chance() < 0.02) clock += 8 * 3600_000;
-        if (chance() < 0.04) head += 1;
+        if (chance() < 0.04) {
+          head = ++commits;
+          theirs += 1;
+        }
         if (chance() < 0.03) dirty = true;
         else if (chance() < 0.3) dirty = false;
         if (chance() < 0.03) stop.abort(chance() < 0.5 ? 'paused' : 'restart');
@@ -1661,10 +1777,50 @@ it('is only ever ready with a clean check and a clean review of the commit that 
         build: async (_b, _ask, heard) => {
           begins('a builder');
           await speaks(heard, `b${moments}`);
-          head += 1;
+          head = ++commits;
           if (chance() < 0.2) redAt = head;
           await moment();
           return badEnd() ?? done();
+        },
+        tidy: {
+          wanted: () => i % 3 !== 0,
+          run: async (b, _ask, heard) => {
+            begins('a tidier');
+            expect(
+              b.rounds.every((r) => !r.review),
+              name,
+            ).toBe(true);
+            await speaks(heard, `t${moments}`);
+            if (chance() < 0.8) head = ++commits;
+            if (chance() < 0.4) redAt = head;
+            return badEnd() ?? done();
+          },
+          left: async () => {
+            theirs = 0;
+            return [
+              {
+                ...LEFT[0],
+                head: String(head),
+                files: dirty ? [{ file: 'x.txt', content: 'x' }] : [],
+              },
+            ];
+          },
+          files: async () => 1,
+          // As the real one: only from exactly what was left.
+          aside: async () => [ASIDE],
+          back: async (b) => {
+            await moment();
+            const was = b.tidy?.left?.[0];
+            if (was?.head !== String(head) || was.files.length > 0 !== dirty)
+              return false;
+            expect(theirs, `${name}: a person's commit`).toBe(0);
+            head = Number(
+              b.rounds.at(-1)?.checks.find((c) => c.test)?.test?.commit,
+            );
+            dirty = false;
+            seen.add('put back');
+            return true;
+          },
         },
         check: async () => {
           const [commit, left_, red] = [head, dirty, head === redAt];
@@ -1731,6 +1887,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
       'limit',
       'paused',
       'person',
+      'put back',
       'ready',
       'restart',
       'stuck',
@@ -1784,5 +1941,410 @@ describe('the hours of a build that costs nothing', () => {
 
   it('are not kept of one that costs something: its agents tell them', async () => {
     expect((await ran({})).stretches).toBeUndefined();
+  });
+});
+
+describe('tidying up before the review', () => {
+  const TIDIED = said({ result: 'done', leftAlone: [] });
+  /** The setting on. The commit that is there moves as in a real task: with a round, and with a tidying up. */
+  const tidying = (
+    plan: Parameters<typeof world>[0],
+    changes = true,
+    head = 'c1',
+  ): ReturnType<typeof world> => {
+    const w = world({ tidy: [TIDIED], ...plan });
+    /** What the last check held for, and what the last one did that was not of a tidying up. */
+    let [last, good] = ['c1', 'c1'];
+    const { build, check, tidy } = w.steps;
+    w.steps.build = (...a) => {
+      head = `built ${w.log.length}`;
+      return build(...a);
+    };
+    w.steps.check = (...a) => {
+      last = head;
+      if (a[0].tidy?.at !== 'check') good = head;
+      return check(...a);
+    };
+    w.steps.unchanged = async (b) => {
+      const tidies = b.tidy && b.tidy.at !== 'over';
+      return head === (tidies ? good : last);
+    };
+    w.steps.tidy = {
+      ...tidy,
+      run: (...a) => {
+        if (changes) head = `tidied ${w.log.length}`;
+        return tidy.run(...a);
+      },
+      back: async (...a) => {
+        const isBack = await tidy.back(...a);
+        if (isBack) head = last = good;
+        return isBack;
+      },
+    };
+    return w;
+  };
+  const order = (w: { log: string[] }) => w.log.join(' ');
+
+  it('does nothing while the setting is off, and keeps nothing of it', async () => {
+    const w = world({});
+    const b = await w.go();
+    expect(order(w)).toBe('build check review');
+    expect(b.tidy).toBeUndefined();
+    expect(w.saves.some((s) => 'tidy' in s)).toBe(false);
+  });
+
+  it('tidies in the builder’s session, checks again and reviews that', async () => {
+    const second = aCheck({ says: 'Of the tidied change.' });
+    let seen: Build | undefined;
+    const w = tidying({ check: [[aCheck()], [second]] });
+    const { review } = w.steps;
+    w.steps.review = (b, ...rest) => {
+      seen = b;
+      return review(b, ...rest);
+    };
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy check review');
+    expect(w.tidyAsks).toEqual([
+      { resume: 'build0', cutOff: false, timeLeftMs: TIDY_MS },
+    ]);
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { round: 1, at: 'over', came: 'tidied', files: 3 },
+    });
+    expect(seen?.rounds[0].checks).toEqual([second]);
+    // A round of the three it was not, and its tokens are the round's.
+    expect(b.rounds).toHaveLength(1);
+    expect(b.rounds[0]).toMatchObject({ tokens: 30, reviewTokens: 10 });
+  });
+
+  it('goes straight to the review when nothing changed', async () => {
+    const w = tidying({}, false);
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy review');
+    expect(b.tidy?.came).toBe('nothing');
+  });
+
+  it.each<[string, Plan<ReturnType<typeof aCheck>[]>[number], string]>([
+    ['the tests fail', [RED], 'tests'],
+    ['files are not committed', [left(['a.ts'])], 'check'],
+    [
+      'the tests cannot be run any more',
+      [aCheck({ state: 'skipped', computer: true })],
+      'check',
+    ],
+  ])('goes back when %s, and reviews that', async (_, bad, came) => {
+    const w = tidying({ check: [[aCheck()], bad] });
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy check back review');
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: {
+        at: 'over',
+        came,
+        stayed: null,
+        free: false,
+        aside: [ASIDE],
+      },
+    });
+    expect(b.rounds[0].checks).toEqual([aCheck()]);
+  });
+
+  it.each<[AgentEnd, string]>([
+    [{ end: 'timeout' }, 'time'],
+    [{ end: 'failed', reason: 'It broke.' }, 'failed'],
+    [{ end: 'limit', unused: true }, 'limit'],
+  ])('goes back without a check after %o', async (end, came) => {
+    const w = tidying({ tidy: [end] });
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy back review');
+    expect(b).toMatchObject({
+      state: 'ready',
+      failures: null,
+      fullLimits: 0,
+      tidy: { came },
+    });
+  });
+
+  it('waits while a limit leaves no room, and tidies then', async () => {
+    const w = tidying({ tidy: [{ end: 'no-room' }, TIDIED] }, false);
+    expect(await w.go()).toMatchObject({ state: 'waiting', waitsFor: 'limit' });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.tidyAsks[1].cutOff).toBe(false);
+  });
+
+  it('checks again before it begins when a person worked there while it waited for the limit', async () => {
+    const w = tidying({ tidy: [{ end: 'no-room' }, TIDIED] }, false);
+    await w.go();
+    const { unchanged } = w.steps;
+    let moved = true;
+    w.steps.unchanged = async (...a) => {
+      if (!moved) return unchanged(...a);
+      moved = false;
+      return false;
+    };
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy check tidy review');
+    expect(b).toMatchObject({ state: 'ready', tidy: { shared: false } });
+  });
+
+  it('tidies once: not after a round that repairs what the review found', async () => {
+    const w = tidying({ review: [reviewed([FIX]), reviewed()] }, false);
+    const b = await w.go();
+    expect(order(w)).toBe(
+      'build check tidy review baseline build check review',
+    );
+    expect(b.tidy?.round).toBe(1);
+  });
+
+  it('does not begin after a review, when the setting comes on late', async () => {
+    let on = false;
+    const w = tidying(
+      {
+        review: [
+          () => {
+            on = true;
+            return reviewed([FIX]);
+          },
+          reviewed(),
+        ],
+        tidySteps: { wanted: () => on },
+      },
+      false,
+    );
+    await w.go();
+    expect(w.log).not.toContain('tidy');
+  });
+
+  it('waits for the first round whose check passed', async () => {
+    const w = tidying({ check: [[RED], [aCheck()]] }, false);
+    const b = await w.go();
+    expect(order(w)).toBe('build check baseline build check tidy review');
+    expect(b.tidy?.round).toBe(2);
+  });
+
+  it('goes on in it after a stop, with the time that is left', async () => {
+    const c = new AbortController();
+    let now = Date.parse('2026-12-23T10:00:00Z');
+    const w = tidying({
+      tidy: [
+        () => {
+          now += 5 * 60_000;
+          c.abort('restart');
+          return { end: 'failed', reason: 'stopped' };
+        },
+        TIDIED,
+      ],
+      over: { now: () => now },
+    });
+    const b = await w.go(c.signal);
+    expect(b).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'restart',
+      step: 'review',
+      tidy: { at: 'working', begun: true, left: LEFT },
+    });
+    expect((await w.go()).tidy?.came).toBe('tidied');
+    expect(order(w)).toBe('build check tidy tidy check review');
+    expect(w.tidyAsks[1]).toEqual({
+      resume: 'tidy0',
+      cutOff: true,
+      timeLeftMs: TIDY_MS - 5 * 60_000,
+    });
+  });
+
+  it.each(['check', 'back'] as const)(
+    'does its %s again after a quit in it, and never tidies twice',
+    async (at) => {
+      const c = new AbortController();
+      let quit = true;
+      const w = tidying({
+        check: [
+          [aCheck()],
+          () => {
+            if (at === 'check' && quit) {
+              quit = false;
+              c.abort('restart');
+            }
+            return [RED];
+          },
+        ],
+        tidySteps: {
+          back: async () => {
+            if (at === 'back' && quit) {
+              quit = false;
+              c.abort('restart');
+              throw new Error('stopped');
+            }
+            w.log.push('back');
+            return true;
+          },
+        },
+      });
+      expect(await w.go(c.signal)).toMatchObject({
+        state: 'waiting',
+        tidy: { at },
+      });
+      expect((await w.go()).state).toBe('ready');
+      expect(w.log.filter((x) => x === 'tidy')).toHaveLength(1);
+      expect(w.log.slice(-2)).toEqual(['back', 'review']);
+    },
+  );
+
+  it('puts nothing back once a person was there, and checks what is there', async () => {
+    const w = tidying({
+      check: [[aCheck()], [RED], [aCheck()]],
+      tidySteps: { back: async () => false },
+    });
+    const b = await w.go();
+    expect(order(w)).toBe('build check tidy check check review');
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { came: 'tests', stayed: expect.any(String), free: false },
+    });
+  });
+
+  it('gives a round more when only the tidying up is to blame', async () => {
+    const why = { why: 'a submodule changed too', whole: true };
+    const w = tidying({
+      check: [[aCheck()], [RED], [RED], [RED], [RED], [aCheck()]],
+      tidySteps: { aside: async () => why },
+    });
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { stayed: why.why, free: true },
+    });
+    expect(b.rounds).toHaveLength(4);
+    expect(w.log).not.toContain('back');
+  });
+
+  it('does not begin when the setting went off while it waited', async () => {
+    let on = true;
+    const w = tidying({
+      tidy: [{ end: 'no-room' }, TIDIED],
+      tidySteps: { wanted: () => on },
+    });
+    await w.go();
+    on = false;
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(b.tidy).toBeUndefined();
+    expect(w.log.filter((x) => x === 'tidy')).toHaveLength(1);
+  });
+
+  it('asks the person for files that turned up, as after any good check', async () => {
+    const w = tidying({
+      check: [[aCheck()], [RED], [left(['notes.txt'])]],
+      tidySteps: { back: async () => false },
+    });
+    expect(await w.go()).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'person',
+      reason: expect.stringContaining('shop-api/notes.txt'),
+    });
+  });
+
+  it('waits for the person whose file the agent found and left alone', async () => {
+    const leftAlone = [{ repo: 'shop-api', file: 'notes.txt' }];
+    const w = tidying({
+      tidy: [said({ result: 'done', leftAlone })],
+      check: [[aCheck()], [left(['notes.txt'])], [aCheck()]],
+    });
+    expect(await w.go()).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'person',
+      tidy: { at: 'check' },
+    });
+    expect((await w.go(undefined, goOn(w.kept))).state).toBe('ready');
+    expect(w.log).not.toContain('back');
+  });
+
+  it.each([
+    ['worked there while it stood still', [{ ...LEFT[0], head: 'c9' }]],
+    ['may have, as nobody looked before a crash', null],
+  ])('never puts back what is there after a person %s', async (_, was) => {
+    const start = {
+      start: aBuild({
+        step: 'review',
+        state: 'waiting',
+        waitsFor: 'restart',
+        rounds: [aRound({ report: aDone(), checks: [aCheck()] })],
+        tidy: {
+          round: 1,
+          at: 'working',
+          came: null,
+          begun: true,
+          workedMs: 0,
+          left: was,
+          shared: false,
+          stayed: null,
+          free: false,
+          files: 0,
+          aside: [],
+        },
+      }),
+      check: [[RED], [aCheck()]],
+    };
+    const w = tidying(start, true, 'moved');
+    const b = await w.go();
+    expect(w.log).not.toContain('back');
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { stayed: expect.any(String) },
+    });
+  });
+
+  it('starts a new session when the builder’s is gone', async () => {
+    const w = tidying({ tidy: [{ end: 'session-gone' }, TIDIED] }, false);
+    expect((await w.go()).state).toBe('ready');
+    expect(w.tidyAsks.map((a) => a.resume)).toEqual(['build0', null]);
+  });
+
+  it('is left as it is when a person takes over meanwhile', async () => {
+    const w = tidying({
+      tidy: [
+        () => {
+          w.end('taken-over');
+          return TIDIED;
+        },
+      ],
+    });
+    expect((await w.go()).state).toBe('taken-over');
+    expect(w.log).not.toContain('review');
+  });
+
+  it('practises like a real one', async () => {
+    const w = tidying({ start: aBuild({ practising: true }) });
+    const b = await w.go();
+    expect(b).toMatchObject({ state: 'ready', tidy: { came: 'tidied' } });
+    expect(b.rounds[0].stretches).toBeDefined();
+  });
+
+  it('goes by a build an older Shellie took further without it', async () => {
+    const w = world({
+      tidy: [TIDIED],
+      start: aBuild({
+        step: 'review',
+        rounds: [
+          aRound({ endedAt: 'x', checks: [RED] }),
+          aRound({ report: aDone(), checks: [aCheck()] }),
+        ],
+        tidy: {
+          round: 1,
+          at: 'back',
+          came: 'tests',
+          begun: true,
+          workedMs: 0,
+          left: LEFT,
+          shared: false,
+          stayed: null,
+          free: false,
+          files: 0,
+          aside: [],
+        },
+      }),
+    });
+    expect((await w.go()).state).toBe('ready');
+    expect(order(w)).toBe('review');
   });
 });

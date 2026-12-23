@@ -5,6 +5,7 @@ import type { BuildingView, BuildView } from '../../../shared/buildView';
 import { HelpTip, PageHeader } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { ItemId } from './BotBits';
+import { BuildAside } from './BuildAside';
 import {
   BuildOutcome,
   BuildResult,
@@ -32,7 +33,11 @@ function Used({ b }: { b: BuildView }) {
     <Rail title="What it used" tip={<UsedTip b={b} />}>
       <span>{usedWords(used)}</span>
       <span>
-        {minutesWords(worked)} <MinutesTip label="How long it worked" />
+        {minutesWords(worked)}{' '}
+        <MinutesTip
+          label="How long it worked"
+          tidied={b.rounds.some((r) => r.tidy)}
+        />
       </span>
       <span className="muted small">
         {b.state === 'stuck' && b.rounds.length === 3
@@ -165,6 +170,7 @@ export function BuildPage({
             .join(' · ')}
         </p>
         <BuildOutcome b={b} acts={acts} heading={heading} />
+        <BuildAside b={b} />
         <div className="bot-cols build-cols">
           <div className="bot-main">
             <BuildSteps
