@@ -31,6 +31,11 @@ export const BUILD_LIMITS = {
   places: 5,
   /** The end of what a test command printed. */
   output: 4000,
+  /** Failing tests kept by name, and the characters of each. With more, none are: part of them compares wrongly. */
+  failing: 500,
+  failingName: 400,
+  /** Files named that are not committed. */
+  files: 20,
 } as const;
 
 const count = z.number().int().nonnegative();
@@ -40,11 +45,18 @@ const TestOutcomeSchema = z.object({
   repo: z.string(),
   /** Null when the repository has no known test command. */
   command: z.string().nullable(),
-  /** `not-run`: there is a command, and it was not allowed or could not start; `output` says why. */
-  result: z.enum(['passed', 'failed', 'no-command', 'not-run']),
+  /**
+   * `not-run`: it was not allowed here or could not start, which says nothing of the code; `output` says why.
+   * `timed-out`: it was ended at the time limit.
+   */
+  result: z.enum(['passed', 'failed', 'timed-out', 'no-command', 'not-run']),
+  /** What the command ended with; null when it did not end by itself. */
+  exitCode: z.number().int().nullable().default(null),
   /** How many tests passed and failed; null when the output does not tell. */
   passed: count.nullable(),
   failed: count.nullable(),
+  /** The tests that failed, by name; null when the output does not tell them all. */
+  failing: z.array(z.string()).nullable().default(null),
   /** The end of what the command printed. */
   output: z.string(),
 });
@@ -59,10 +71,19 @@ const CheckOutcomeSchema = z.object({
    */
   what: z.enum(['committed', 'clean', 'branch', 'nested-git', 'tests']),
   /**
-   * Only `failed` starts another round. `as-before`: tests that were red the same way before the change. `skipped`:
-   * it could not be checked, as without a test command.
+   * Only `failed` starts another round. `as-before`: tests that were red the same way before the change, or that
+   * cannot be told from it (`compared`). `skipped`: it could not be checked, as without a test command.
    */
   state: z.enum(['ok', 'failed', 'as-before', 'skipped']),
+  /**
+   * It could not be checked for a reason of this computer, as commands that wait for a person's yes: the build
+   * waits, and the round is not to blame.
+   */
+  computer: z.boolean().default(false),
+  /** For `tests` that are red: they were red before the change too, whether in the same way (`as-before`) or not. */
+  redBefore: z.boolean().default(false),
+  /** With `redBefore`: the failing tests of both runs were known and compared. False: nobody can tell if it is the same. */
+  compared: z.boolean().default(false),
   /** What was found, in plain words. */
   says: z.string(),
   /** There for `tests`. */
@@ -228,6 +249,10 @@ export const mustFix = (r: Pick<ReviewReport, 'findings'>): Finding[] =>
 /** What of Shellie's own check asks for another round. */
 export const failedChecks = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
   r.checks.filter((c) => c.state === 'failed');
+
+/** The checks this computer could not do. While there is one, the build waits for the computer. */
+export const uncheckedHere = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
+  r.checks.filter((c) => c.computer);
 
 /** The findings the builder answered instead of following, oldest first. An answer to no earlier finding is left out. */
 export function answeredFindings(

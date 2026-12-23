@@ -277,6 +277,24 @@ describe('runWithInput', () => {
     expect(out).toBe('first\r\ncafé\ntail');
   });
 
+  it('hands the lines of both outputs to onLine when asked', async () => {
+    const lines: string[] = [];
+    await runWithInput(
+      {
+        command: node,
+        args: ['-e', "console.log('out');process.stderr.write('one\\ntwo')"],
+      },
+      {
+        cwd: process.cwd(),
+        input: '',
+        timeoutMs: 10_000,
+        onLine: (l) => lines.push(l),
+        bothOutputs: true,
+      },
+    );
+    expect(lines.sort()).toEqual(['one', 'out', 'two']);
+  });
+
   it('cuts a very long line for onLine and keeps the whole output', async () => {
     const lines: string[] = [];
     const out = await runWithInput(
@@ -401,4 +419,69 @@ describe('runWithInput abort', () => {
     setTimeout(() => ac.abort(), 50);
     await expect(p).rejects.toThrow('stopped');
   });
+});
+
+describe('runWithInput in a group of its own', () => {
+  /** Starts a program that would run for a minute with the same output, says its process id, and goes on or ends. */
+  const parent = (then: string) => ({
+    command: process.execPath,
+    args: [
+      '-e',
+      `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'inherit' });
+      console.log(c.pid); ${then}`,
+    ],
+  });
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const run = async (
+    then: string,
+    o: { timeoutMs: number; signal?: AbortSignal; onLine?: () => void },
+  ) => {
+    let pid = 0;
+    const end = await runWithInput(parent(then), {
+      cwd: process.cwd(),
+      input: '',
+      ownGroup: true,
+      ...o,
+      onLine: (l) => {
+        pid = Number(l);
+        o.onLine?.();
+      },
+    }).then(
+      () => 'ended',
+      (e: Error) => e.message,
+    );
+    expect(pid).toBeGreaterThan(0);
+    return { end, pid };
+  };
+
+  it('ends what the command started, at the time limit and on a stop', async () => {
+    const late = await run('setTimeout(() => {}, 60000)', { timeoutMs: 1500 });
+    expect(late.end).toContain('timed out');
+    await expect.poll(() => alive(late.pid)).toBe(false);
+
+    const ac = new AbortController();
+    const stopped = await run('setTimeout(() => {}, 60000)', {
+      timeoutMs: 30_000,
+      signal: ac.signal,
+      onLine: () => ac.abort(),
+    });
+    expect(stopped.end).toBe('stopped');
+    await expect.poll(() => alive(stopped.pid)).toBe(false);
+  }, 20_000);
+
+  it('does not wait for what a command that ended left behind', async () => {
+    const { end, pid } = await run('c.unref();', { timeoutMs: 30_000 });
+    expect(end).toBe('ended');
+    // Windows has no group left to end once the command is gone.
+    if (process.platform !== 'win32')
+      await expect.poll(() => alive(pid)).toBe(false);
+    else process.kill(pid);
+  }, 20_000);
 });

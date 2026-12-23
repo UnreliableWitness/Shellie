@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
 import {
   aBuild,
+  aCheck,
   aDone,
   aFinding,
   aReview,
   aRound,
+  aTest,
 } from '../../test-helpers/build';
 import { BuildStore } from './BuildStore';
 
@@ -38,14 +40,7 @@ afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
 describe('BuildStore', () => {
   it('gives a build back as it was, after a restart', async () => {
-    const test = {
-      repo: 'shop-api',
-      command: 'npm test',
-      result: 'passed' as const,
-      passed: 414,
-      failed: 0,
-      output: 'ok',
-    };
+    const test = aTest({ result: 'failed', exitCode: 1, failing: ['a'] });
     const build = aBuild({
       state: 'waiting',
       waitsFor: 'limit',
@@ -57,9 +52,7 @@ describe('BuildStore', () => {
           tokens: 5,
           eur: 0.5,
           report: aDone(),
-          checks: [
-            { repo: 'shop-api', what: 'tests', state: 'ok', says: 'ok', test },
-          ],
+          checks: [aCheck({ state: 'as-before', redBefore: true, test })],
           review: aReview([aFinding()]),
           reviewSession: 's2',
         }),

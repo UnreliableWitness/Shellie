@@ -5,7 +5,7 @@ import { clip } from '../../shared/text';
 import type { Turn } from '../brain/sessionDigest';
 import type { Command } from '../platform/Platform';
 import { opencodePermission } from '../secrets/deny';
-import { killTree } from '../platform';
+import { killGroup, killTree, ownGroupSpawn } from '../platform';
 
 /**
  * The "what changed and why" of a draft pull request (#111), written at Finish. This module is the headless writer
@@ -266,15 +266,47 @@ export class ExitError extends Error {
 /** After a timeout's kill, how long the run waits for its pipes to close before it rejects anyway. */
 export const KILL_WAIT_MS = 2000;
 
+/** The longest line `onLine` is given. */
+const LINE_MAX = 65_536;
+
+/** Cuts text that arrives in pieces into lines; `end` gives an unterminated last one. */
+function lineCutter(give: (line: string) => void) {
+  let line = '';
+  // A line far past the cut is not kept whole in memory.
+  const add = (text: string) => {
+    if (line.length < LINE_MAX * 2) line += text;
+  };
+  const flush = () => {
+    const whole = line;
+    line = '';
+    give(whole);
+  };
+  return {
+    take: (text: string) => {
+      let from = 0;
+      for (
+        let at = text.indexOf('\n');
+        at !== -1;
+        at = text.indexOf('\n', from)
+      ) {
+        add(text.slice(from, at));
+        flush();
+        from = at + 1;
+      }
+      add(text.slice(from));
+    },
+    end: () => {
+      if (line !== '') flush();
+    },
+  };
+}
+
 /**
  * Runs a command with `input` on stdin and resolves to its stdout. A non-zero exit rejects with the last line of
  * stderr; exit 127 (the login shell found no such program) says the program is missing; past `timeoutMs` the
  * process tree is killed and the run rejects, at most `KILL_WAIT_MS` later even when a process the kill missed keeps
  * the pipes open (an npm shim's PowerShell on Windows, a child on macOS).
  */
-/** The longest line `onLine` is given. */
-const LINE_MAX = 65_536;
-
 export function runWithInput(
   { command, args, env }: Command,
   o: {
@@ -290,6 +322,13 @@ export function runWithInput(
      * doing; the promise still resolves to the whole output.
      */
     onLine?: (line: string) => void;
+    /** `onLine` is given the lines of standard error too, as they arrive between the others. */
+    bothOutputs?: boolean;
+    /**
+     * For a command that starts others (a test run): what it started is ended with it, on a stop, at the time limit
+     * and when it ends by itself and leaves something behind that keeps its output open.
+     */
+    ownGroup?: boolean;
   },
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -299,19 +338,22 @@ export function runWithInput(
       env: { ...process.env, ...o.env, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      detached: o.ownGroup === true && ownGroupSpawn,
     });
+    const kill = o.ownGroup ? killGroup : killTree;
     let out = '';
     let err = '';
     let timedOut = false;
     let stopped = false;
     let done = false;
     let giveUp: ReturnType<typeof setTimeout> | undefined;
+    let leftBehind: ReturnType<typeof setTimeout> | undefined;
     const timedOutError = () =>
       new Error(`timed out after ${Math.round(o.timeoutMs / 1000)} s`);
     const timer = setTimeout(() => {
       timedOut = true;
       // The whole tree, as on Stop: the program's own children would keep the pipes open.
-      killTree(
+      kill(
         child.pid,
         () => child.kill(),
         () => {
@@ -329,44 +371,37 @@ export function runWithInput(
     const onAbort = () => {
       stopped = true;
       // The whole tree: on Windows an agent's helpers would outlive it and keep its worktree locked.
-      killTree(
+      kill(
         child.pid,
         () => child.kill(),
         () => undefined,
       );
     };
     o.signal?.addEventListener('abort', onAbort, { once: true });
-    // Chunks end anywhere, also inside a character: decoded as a stream, then cut into lines.
-    const decoder = new StringDecoder('utf8');
-    let line = '';
-    const giveLine = () => {
+    const giveLine = (line: string) => {
       const whole = line.endsWith('\r') ? line.slice(0, -1) : line;
-      line = '';
       try {
         o.onLine?.(whole.slice(0, LINE_MAX));
       } catch (e) {
         console.error('[run] a line could not be handled', e);
       }
     };
+    // Chunks end anywhere, also inside a character: decoded as a stream, then cut into lines.
+    const outText = new StringDecoder('utf8');
+    const outLines = lineCutter(giveLine);
+    const errText = new StringDecoder('utf8');
+    const errLines = lineCutter(giveLine);
     const take = (text: string) => {
       if (out.length < 4_000_000) out += text;
-      if (!o.onLine) return;
-      let from = 0;
-      for (
-        let at = text.indexOf('\n');
-        at !== -1;
-        at = text.indexOf('\n', from)
-      ) {
-        // A line far past the cut is not kept whole in memory.
-        if (line.length < LINE_MAX * 2) line += text.slice(from, at);
-        giveLine();
-        from = at + 1;
-      }
-      if (line.length < LINE_MAX * 2) line += text.slice(from);
+      if (o.onLine) outLines.take(text);
     };
-    child.stdout.on('data', (d: Buffer) => take(decoder.write(d)));
+    const takeErr = (text: string) => {
+      if (o.onLine && o.bothOutputs) errLines.take(text);
+    };
+    child.stdout.on('data', (d: Buffer) => take(outText.write(d)));
     child.stderr.on('data', (d: Buffer) => {
       err = (err + d.toString()).slice(-4000);
+      takeErr(errText.write(d));
     });
     child.on('error', (e) => {
       clearTimeout(timer);
@@ -376,14 +411,30 @@ export function runWithInput(
       done = true;
       reject(e);
     });
+    if (o.ownGroup)
+      child.on('exit', () => {
+        leftBehind = setTimeout(() => {
+          kill(
+            child.pid,
+            () => undefined,
+            () => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+            },
+          );
+        }, KILL_WAIT_MS);
+      });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(leftBehind);
       clearTimeout(giveUp);
       o.signal?.removeEventListener('abort', onAbort);
       if (done) return;
       done = true;
-      take(decoder.end());
-      if (line !== '') giveLine();
+      take(outText.end());
+      outLines.end();
+      takeErr(errText.end());
+      errLines.end();
       if (stopped) return reject(new Error('stopped'));
       if (timedOut) return reject(timedOutError());
       if (code === 0) return resolve(out);

@@ -2,8 +2,10 @@ import type {
   Build,
   BuildReport,
   BuildRound,
+  CheckOutcome,
   Finding,
   ReviewReport,
+  TestOutcome,
 } from '../../shared/botBuild';
 
 /** A build of the Implementer for tests: running, at its build step, without a round. */
@@ -81,4 +83,30 @@ export const aReview = (findings: Finding[] = []): ReviewReport => ({
   ],
   findings,
   dropped: 0,
+});
+
+/** Tests that pass. */
+export const aTest = (over: Partial<TestOutcome> = {}): TestOutcome => ({
+  repo: 'shop-api',
+  command: 'npm test',
+  result: 'passed',
+  exitCode: 0,
+  passed: 3,
+  failed: 0,
+  failing: [],
+  output: 'ok',
+  ...over,
+});
+
+/** A check that found nothing wrong. */
+export const aCheck = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
+  repo: 'shop-api',
+  what: 'tests',
+  state: 'ok',
+  computer: false,
+  redBefore: false,
+  compared: false,
+  says: 'Fine.',
+  test: null,
+  ...over,
 });

@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { TestOutcome } from '../../../shared/botBuild';
 import {
   aBuild,
+  aCheck,
   aDone,
   aFinding,
   aReview,
   aRound,
+  aTest,
 } from '../../test-helpers/build';
 import {
   buildPrompt,
@@ -17,32 +19,13 @@ import {
 
 const { criteria } = aBuild();
 const REPORT = path.join('/out', 'report.json');
-const tests = (over: Partial<TestOutcome> = {}): TestOutcome => ({
-  repo: 'shop-api',
-  command: 'npm test',
-  result: 'passed',
-  passed: 414,
-  failed: 0,
-  output: 'the output',
-  ...over,
-});
+const tests = (over: Partial<TestOutcome> = {}): TestOutcome =>
+  aTest({ passed: 414, output: 'the output', ...over });
 const red = tests({ result: 'failed', passed: 413, failed: 1 });
 const failing = aRound({
   checks: [
-    {
-      repo: 'shop-api',
-      what: 'tests',
-      state: 'failed',
-      says: 'The tests fail.',
-      test: red,
-    },
-    {
-      repo: 'shop-web',
-      what: 'clean',
-      state: 'ok',
-      says: 'All is committed.',
-      test: null,
-    },
+    aCheck({ state: 'failed', says: 'The tests fail.', test: red }),
+    aCheck({ repo: 'shop-web', what: 'clean', says: 'All is committed.' }),
   ],
   review: aReview([
     aFinding(),
@@ -217,6 +200,11 @@ describe('what a reviewer is told', () => {
     expect(p).not.toContain('red before');
     expect(review({ tests: [] })).toContain('It could not run any.');
     expect(review({ baseline: [red], tests: [red] })).toContain('red before');
+    const late = tests({ result: 'timed-out', output: 'waits for a port' });
+    const said = review({ baseline: [late], tests: [late] });
+    expect(said).toContain('red before');
+    expect(said).toContain('was not done in time');
+    expect(said).toContain('waits for a port');
   });
 
   it('holds nothing the builder said but its answers to earlier findings', () => {

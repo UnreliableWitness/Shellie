@@ -123,7 +123,9 @@ function testLine(t: TestOutcome): string {
   if (t.result === 'no-command')
     return `${t.repo}: no test command is known, so nothing was run`;
   if (t.result === 'not-run')
-    return `${t.repo}: \`${t.command}\` was not run: ${oneLine(t.output)}`;
+    return `${t.repo}: ${t.command === null ? 'the tests were' : `\`${t.command}\` was`} not run: ${oneLine(t.output)}`;
+  if (t.result === 'timed-out')
+    return `${t.repo}: \`${t.command}\` was not done in time and was stopped`;
   const counts = [
     ...(t.passed === null ? [] : [`${t.passed} passed`]),
     ...(t.failed === null ? [] : [`${t.failed} failed`]),
@@ -131,12 +133,15 @@ function testLine(t: TestOutcome): string {
   return `${t.repo}: \`${t.command}\` ${t.result}${counts.length > 0 ? ` (${counts.join(', ')})` : ''}`;
 }
 
-/** Test outcomes as a list, each that failed with the end of its output. */
+const isRed = (t: TestOutcome): boolean =>
+  t.result === 'failed' || t.result === 'timed-out';
+
+/** Test outcomes as a list, each that is red with the end of its output. */
 const testList = (tests: TestOutcome[]): string =>
   lines(
     tests.flatMap((t) => [
       `- ${testLine(t)}`,
-      ...(t.result === 'failed' ? [tail(t.output)] : []),
+      ...(isRed(t) ? [tail(t.output)] : []),
     ]),
   );
 
@@ -269,7 +274,7 @@ export function reviewPrompt(o: {
   rounds: Pick<BuildRound, 'report' | 'review'>[];
 }): string {
   const answered = answeredFindings(o.rounds);
-  const redBefore = o.baseline.filter((t) => t.result === 'failed');
+  const redBefore = o.baseline.filter(isRed);
   return `You are a senior developer who reviews a change before it becomes a pull request. You did not write it. Another agent did, for one work item of a software project.
 
 ## The bot's job, in the team's words
