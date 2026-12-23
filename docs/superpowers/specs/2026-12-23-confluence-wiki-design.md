@@ -1,0 +1,169 @@
+# Confluence as a brain's wiki (design, 2026-12-23)
+
+Status: draft, waiting for the owner's approval.
+
+## Intent
+
+A brain can follow an Azure DevOps wiki: Shellie copies the chosen pages into `sources/wiki/`, refreshes them daily, and the agent writes what changed into the brain. The owner wants the same for Confluence. The Confluence in question is on `atlassian.net` (Cloud). Which project it is for, and what its pages look like, has not been said; nothing below depends on it except the order in which macros are worth converting.
+
+## Decided by the owner
+
+- Confluence Cloud (2026-12-23).
+- A brain keeps one wiki: Azure DevOps or Confluence, not both ("Single slot for now is good").
+- Approach A below.
+
+Everything else is Claude's proposal. The ones worth checking are under "Calls made".
+
+## Goals
+
+- Choose a Confluence space, or one page and everything under it, as the brain's wiki.
+- The same daily refresh, Refresh button, run log, pictures and Sources row as the Azure DevOps wiki.
+- Works for Azure DevOps and GitHub projects: the sign-in belongs to the Confluence site, not to the project's tracker.
+- What could not be converted is visible in the page, never silently gone.
+
+## Non-goals
+
+- Confluence Data Center or Server.
+- Writing to Confluence, the Wiki keeper bot included.
+- Two wikis on one brain.
+- Blog posts, comments, whiteboards, databases, archived pages.
+- Changing or removing a brain's chosen wiki: no screen does that today, and this adds none.
+
+## Anti-goals
+
+- A refresh that lost access or stopped halfway must never be read as "these pages were deleted".
+- A page that Confluence restricts must not reach a brain's repository.
+- The Azure DevOps refresh must not change in behaviour.
+
+## Approaches considered
+
+- **A. A second reader beside the Azure DevOps one (chosen).** The refresh is split into reading and writing; Confluence gets its own reader. Cost: touches a refresh that works.
+- **B. Disguise Confluence as an Azure DevOps wiki** in a hidden local git repository. The refresh stays as it is, but titles and links are bent to Azure DevOps naming rules and every page is stored twice.
+- **C. The agent reads Confluence through a connector.** Little code, but every refresh costs tokens and nothing proves every page was read.
+
+## How it works today
+
+`refreshMirror` in `src/main/brain/mirror.ts` does everything: it fetches the wiki's git repository into `<brain>/.mirror`, reads the pages, copies linked pictures to `sources/wiki/.attachments/`, writes changed pages with their front matter, removes pages that are gone, warns about credentials, and commits. `BrainWikiSchema` (`src/shared/brain.ts`) describes only an Azure DevOps wiki, and `wikiOf` in `brainHandlers.ts` refuses other projects.
+
+## Design
+
+### 1. Split the refresh
+
+A **reader** returns the pages (path segments, title, source address, Markdown), the wanted attachments, the unviewable ones, warnings, and how many pages it skipped. The **writer** is the rest of today's `refreshMirror`. The Azure DevOps reader is today's code moved. This is the first pull request, with no change in behaviour: the existing `mirror.test.ts` passes without edits.
+
+### 2. The choice
+
+`BrainWiki` becomes a union: today's shape, read as Azure DevOps when it has no `kind`, and
+
+```ts
+{ kind: 'confluence', siteUrl, spaceId, spaceKey, spaceName,
+  rootPageId: string | null, rootTitle: string | null }   // null: the whole space
+```
+
+Code that shows a wiki's name and start page goes through one shared helper instead of reading `wikiName` and `rootPath`.
+
+### 3. Sign-in
+
+- One sign-in per site per computer: address, email, API token. Kept in the app's data folder and encrypted like the connections' tokens (`TokenCrypto`). It never enters the brain, a log or telemetry.
+- Only `https://<site>.atlassian.net` is accepted, so a typed token goes nowhere else.
+- Atlassian has two kinds of token. One without scopes works on the site's own address. One with scopes works only through `https://api.atlassian.com/ex/confluence/<cloudId>`. Connecting tries the site first, then the gateway, and remembers which worked. Scopes needed: `read:space:confluence`, `read:page:confluence`, `read:attachment:confluence`, `read:folder:confluence`, `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
+- Tokens expire, after a year by default. A 401 makes the Sources row say that the sign-in no longer works, with a button to enter a new token. The copied pages stay.
+
+### 4. Reading
+
+- List the space's current pages (`GET /wiki/api/v2/spaces/{id}/pages`, 250 at a time). Each carries its id, title, parent and version number. A parent can be a folder: folders become directories, looked up by id. For one page and its children, keep the pages whose parents lead to it.
+- Fetch bodies in storage format only for pages whose version differs from the cache in `<brain>/.mirror` (already outside git), in batches (`GET /pages?id=…&body-format=storage`).
+- Convert every page from the cache at each refresh. A renamed page then corrects the links to it, and a better converter reaches pages that did not change.
+- Pictures and files come through the page's attachment list. The download answers with a redirect: the sign-in is not sent on to another host.
+- On 429, wait as `Retry-After` says, within a limit, then fail the refresh.
+- **All or nothing:** any failed listing, body or restriction check fails the whole refresh and writes nothing. So does a space that suddenly lists no pages while the brain has some. A failed picture is a warning, as today.
+
+### 5. Restricted pages
+
+- A page that only some people may view is left out, with everything under it. This holds for **every brain, shared or not**: a brain's git history goes along when it is shared later.
+- Confluence reports a page's own restriction, not an inherited one (`GET /pages/{id}/restriction-state`: "Inherited restrictions are not included"). So Shellie follows the parents itself, including those above the chosen start page.
+- Restricting a page does not raise its version, so this is checked for every page at every refresh: one small request per page.
+- If the chosen start page, or a parent of it, is restricted, the wiki cannot be followed and Shellie says why.
+- The refresh says how many pages were left out, not which.
+- A page restricted later leaves `sources/wiki/` and the cache at the next refresh. What was already committed stays in the git history, and what the agent wrote from it stays on the brain's pages.
+- A space that is itself closed to most of the company is not a page restriction. The choice screen says that everyone who shares the brain will be able to read what is copied.
+
+### 6. Converting
+
+Storage format is parsed as XML-like markup, rewritten to plain HTML, then passed to `src/shared/htmlToMarkdown.ts`, which mails already use.
+
+| Confluence | Becomes |
+|---|---|
+| Text, headings, lists, tables, layouts | Markdown; layout columns one after another |
+| Code block | Fenced block with its language |
+| Info, note, tip, warning, panel | Quote that starts with its kind |
+| Expand | Its title in bold, then its content |
+| Task list | Checkboxes |
+| Picture attachment | Link to the copy in `.attachments/` |
+| Link to a copied page | Relative link to its file |
+| Link to any other page | Link to Confluence |
+| Status | Its text |
+| Mention of a person | "a person" (names are not looked up) |
+| Table of contents, children list | Left out: they are navigation |
+| Any other macro | Its text content if it has any, and a line `[Confluence macro "jira" is not copied: open the page](…)` |
+
+A page that cannot be parsed is written as a title and a link to Confluence, with a warning.
+
+File names come from page titles through today's `safeSegment`. Two titles that end up the same, also when only capitals differ, get the page id added. Attachments are named by page id and file name, because two pages can each have an `image.png`.
+
+### 7. Shared brains
+
+- Only the keeper's computer refreshes, with the keeper's own sign-in. If a colleague chooses the wiki and the keeper has not connected that site, the keeper's Sources row asks them to.
+- An older Shellie cannot read a `shared.json` with a Confluence choice in it: the whole file fails to parse, the skills version included. So `shared.json` keeps `wiki: null`, and the choice goes into its own file, `brain/confluence.json`, with the time it was made. Older versions leave a file they do not know alone.
+- If both files name a wiki, because an older Shellie chose an Azure DevOps one meanwhile, the later choice wins.
+- An older Shellie shows such a brain as following no wiki, and does not refresh it. The skills text changes too (see 9), so `TEMPLATES_VERSION` goes up and the existing "update Shellie" message appears.
+
+### 8. Screens
+
+- **Sources › wiki row:** named "Wiki" until one is chosen, then "Azure DevOps wiki" or "Confluence". With none chosen, an Azure DevOps project offers both kinds; a GitHub project offers Confluence only.
+- **Choosing Confluence:** pick a connected site or connect one (address, email, token, with a link to Atlassian's token page); pick a space from a searchable list; pick "Whole space" or a page.
+- **New brain in Settings:** the same picker.
+- **Project page and Settings:** show the space and start page where they show the wiki today.
+- Each figure keeps its information icon. "Pages left out" gets one that says they are restricted in Confluence.
+
+```
+Confluence                                   Up to date · today 08:12
+Handbook › Architecture
+  142 pages (i)   3 changed this week (i)   5 left out (i)
+  [Refresh now]                         Signed in as … · Change
+```
+
+### 9. Around it
+
+- `templates.ts` says that `sources/wiki/` holds "the chosen Azure DevOps wiki pages"; it becomes "the chosen wiki's pages (Azure DevOps or Confluence)".
+- Telemetry gains the wiki's kind as a fixed word, never a site, space or title; `docs/telemetry.md` is updated.
+
+## Order
+
+1. Split the refresh; no change in behaviour.
+2. Confluence sign-in, reader and converter, tested against a fake server.
+3. Choice, screens and shared brains; then a walk on a real site.
+
+Each is its own pull request. Nothing is visible to users before step 3.
+
+## Verification
+
+- Step 1: today's mirror tests unchanged, and one refresh of the Azure DevOps test project's wiki before and after with the same files.
+- Reader: paging, folders, rename, move, deletion, lost access, an empty listing, 401, 429, restricted page, restricted parent above the start page.
+- Converter: a fixture per table row, plus pages saved from a real site.
+- Shared: a brain with `confluence.json` opened by the last release before this.
+- Screens at 960 × 600 and 1440 × 900, dark and light.
+
+**Not yet proven:** the API facts come from Atlassian's published API definition (2026-12-23), not from a live site. How to find the `cloudId`, the exact markup of macros on Cloud, and whether folders can carry view restrictions must be checked on a real site at the start of step 2.
+
+## Calls made
+
+1. Restricted pages are left out of every brain, not only shared ones.
+2. One failed request fails the whole refresh.
+3. People's names in mentions are not looked up.
+4. Unknown macros leave a visible line.
+5. The choice of a shared brain lives in its own file.
+
+## Left to the builder
+
+The XML parser, batch sizes and concurrency, the cache's format, the wait limit on 429, component boundaries and exact wording.
