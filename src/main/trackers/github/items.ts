@@ -449,6 +449,7 @@ export function githubItems(
         type: typeOf(issue.type?.name ?? null, labels),
         state: (await statusOf(key.place, key.id)) ?? 'Open',
         assignedTo: issue.assignees?.[0]?.login ?? null,
+        ...(issue.state === 'closed' ? { closed: true as const } : {}),
       };
     },
 

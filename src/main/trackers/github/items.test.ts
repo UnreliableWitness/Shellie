@@ -381,6 +381,23 @@ describe('githubItems other methods', () => {
     });
   });
 
+  it('forStart says that an issue is closed, on the board or not', async () => {
+    for (const x of [setup(), setup({ board: null })]) {
+      x.client.rest.mockResolvedValue({
+        number: 1,
+        title: 't',
+        html_url: 'u',
+        state: 'closed',
+      });
+      x.client.graphql.mockResolvedValue(
+        boardPage([issueNode(1, { state: 'CLOSED' }, 'Done')]),
+      );
+      expect(await x.items.forStart({ place: 'app', id: 1 })).toMatchObject({
+        closed: true,
+      });
+    }
+  });
+
   it('a closed issue on the board shows Closed, not its board Status', async () => {
     const { client, items } = setup();
     client.rest.mockResolvedValue({

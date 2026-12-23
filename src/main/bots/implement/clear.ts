@@ -24,6 +24,7 @@ import {
   withCheck,
 } from '../../../shared/botTags';
 import { botItemKey, jobKey, type BotItem } from '../../../shared/botTracker';
+import { isSameUser } from '../../../shared/workItemStart';
 import type { BotRun } from '../BotStore';
 import { repoFolder, type RunFolder } from '../prepare';
 import {
@@ -43,7 +44,6 @@ import type { Lock } from '../run/lock';
 import { RECENT_ITEMS, type TriageDeps } from '../triage';
 import {
   DONE_WITH,
-  isSameUser,
   lookBlocked,
   readTarget,
   type ImplementLookDeps,

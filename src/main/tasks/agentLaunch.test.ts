@@ -1,0 +1,299 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Brain, BrainSchema } from '../../shared/brain';
+import { claudeContext } from '../../shared/naming';
+import type { Repo, Task } from '../../shared/types';
+import { testTask } from '../test-helpers/task';
+import { telemetryEnv } from '../usage/telemetryEnv';
+import {
+  createAgentLaunch,
+  type LaunchDef,
+  terminalWorkspace,
+} from './agentLaunch';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const CLAUDE: LaunchDef = { kind: 'claude', label: 'x', sessionId: 'ses-1' };
+const OPENCODE: LaunchDef = { kind: 'opencode', label: 'x' };
+
+type Deps = Parameters<typeof createAgentLaunch>[0];
+
+/** A task without a single tab, in repository web with a joined worktree of api; both hold a `.env`. */
+function make(over: Partial<Deps> = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-agent-launch-'));
+  dirs.push(root);
+  const worktree = (name: string) => {
+    const dir = path.join(root, name);
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, '.env'), 'X=1');
+    return dir;
+  };
+  const web = worktree('web');
+  const api = worktree('api');
+  const task: Task = testTask({
+    repoId: 'web',
+    worktreePath: web,
+    extraWorkspaces: [
+      {
+        id: 'x1',
+        repoId: 'api',
+        branch: 'feature/1-x',
+        worktreePath: api,
+        baseRef: 'origin/main',
+        baseSha: null,
+        source: 'detected',
+        summary: null,
+        pullRequest: null,
+        reopen: null,
+        dropped: false,
+      },
+    ],
+  });
+  const repo = (id: string) =>
+    ({ id, name: id, path: `/r/${id}`, connectionId: 'c1' }) as Repo;
+  const claudeSettings = vi.fn<Deps['claudeSettings']>(() => '/cfg/s.json');
+  const terminalEnv = vi.fn<Deps['terminalEnv']>(() => ({ FROM_MAIN: '1' }));
+  const discover = vi.fn<Deps['discover']>(async () => ({
+    found: [],
+    skipped: 0,
+    files: [{ path: '.env', tracked: false }],
+    secretDirs: [],
+  }));
+  const launch = createAgentLaunch({
+    platform: {
+      claudeCommand: (context, flags = [], base) => ({
+        command: 'claude',
+        args: [
+          ...flags,
+          ...(context === null ? [] : [`context=${context}`]),
+          ...(base ? [`base=${base}`] : []),
+        ],
+        env: { FROM_COMMAND: '1' },
+      }),
+      opencodeCommand: () => ({ command: 'opencode', args: [] }),
+      copilotCommand: () => ({ command: 'copilot', args: [] }),
+      setupCommands: (c) => ({ command: 'setup', args: c }),
+      runCommand: (c, a = []) => ({ command: c, args: a }),
+      interactiveShell: () => ({ command: 'shell', args: [] }),
+    },
+    repos: { find: repo, list: () => ['web', 'api'].map(repo) },
+    git: { run: async () => '' },
+    brainOf: () => null,
+    copyOf: async () => ['.env'],
+    discover,
+    hasSecrets: () => false,
+    sessionExists: () => true,
+    claudeSettings,
+    brainAgentPlugin: () => null,
+    terminalEnv,
+    colorScheme: () => null,
+    receiverPort: () => 4319,
+    usageDir: '/usage',
+    now: () => 0,
+    ...over,
+  });
+  return {
+    root,
+    web,
+    api,
+    task,
+    launch,
+    claudeSettings,
+    terminalEnv,
+    discover,
+  };
+}
+
+const denyOf = (x: ReturnType<typeof make>) =>
+  x.claudeSettings.mock.calls.at(-1)![0].deny!;
+
+describe('createAgentLaunch', () => {
+  it('starts Claude Code for a task without tabs, in its home, kept from the secret files of every worktree', async () => {
+    const x = make();
+    expect(x.task.terminals).toEqual([]);
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    const envFile = path.join(x.api, '.env');
+    expect(prepared).toEqual({
+      env: {},
+      def: CLAUDE,
+      denyPaths: ['.env', envFile],
+    });
+    expect(x.launch.build(x.task, CLAUDE, prepared)).toEqual({
+      command: 'claude',
+      args: [
+        '--session-id',
+        'ses-1',
+        '--add-dir',
+        x.api,
+        '--settings',
+        '/cfg/s.json',
+        `context=${claudeContext(x.task)}`,
+      ],
+      cwd: x.web,
+      env: {
+        ...telemetryEnv('t1', 4319, '/usage'),
+        FROM_MAIN: '1',
+        FROM_COMMAND: '1',
+      },
+    });
+    expect(denyOf(x)).toContain('Read(./.env)');
+    expect(denyOf(x)).toHaveLength(8);
+  });
+
+  it("adds a caller's flags and deny rules to those every tab gets, for a start and a resume", async () => {
+    const x = make();
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    x.launch.build(x.task, CLAUDE, prepared);
+    const usual = denyOf(x);
+    const claude = { flags: ['-p'], deny: ['Bash(git push:*)'] };
+    const first = x.launch.build(x.task, CLAUDE, prepared, { claude });
+    expect(denyOf(x)).toEqual(['Bash(git push:*)', ...usual]);
+    expect(first.args.slice(-3)).toEqual([
+      '/cfg/s.json',
+      '-p',
+      `context=${claudeContext(x.task)}`,
+    ]);
+    const next = x.launch.build(x.task, CLAUDE, prepared, {
+      claude,
+      resume: true,
+    });
+    expect(next.args).toEqual([
+      '--resume',
+      'ses-1',
+      '--add-dir',
+      x.api,
+      '--settings',
+      '/cfg/s.json',
+      '-p',
+    ]);
+    expect(denyOf(x)).toEqual(['Bash(git push:*)', ...usual]);
+  });
+
+  it("starts nothing when a caller's deny rules cannot be given; a tab without any starts as before", async () => {
+    const x = make({ claudeSettings: () => null });
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    const deny = ['Bash(git push:*)'];
+    expect(() =>
+      x.launch.build(x.task, CLAUDE, prepared, { claude: { deny } }),
+    ).toThrow('its settings file with the deny rules could not be written');
+    expect(() =>
+      x.launch.build(x.task, OPENCODE, prepared, { claude: { deny } }),
+    ).toThrow('Only Claude Code takes extra flags and deny rules');
+    expect(x.launch.build(x.task, CLAUDE, prepared).args).not.toContain(
+      '--settings',
+    );
+  });
+
+  it('puts extra environment over everything else', async () => {
+    const x = make({ colorScheme: () => 'dark' });
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    const { env } = x.launch.build(x.task, CLAUDE, prepared, {
+      extraEnv: { FROM_MAIN: '2', FROM_COMMAND: '2', EXTRA: '2' },
+    });
+    expect(env).toMatchObject({
+      COLORFGBG: '15;0',
+      FROM_MAIN: '2',
+      FROM_COMMAND: '2',
+      EXTRA: '2',
+    });
+  });
+
+  it('resumes the latest session without a session id, and starts one that was never saved again', async () => {
+    const x = make({ sessionExists: () => false });
+    const { sessionId: _, ...old } = CLAUDE;
+    const args = async (def: LaunchDef) =>
+      x.launch.build(x.task, def, await x.launch.prepare(x.task, def), {
+        resume: true,
+      }).args;
+    expect((await args(old))[0]).toBe('--continue');
+    expect((await args(CLAUDE)).slice(0, 2)).toEqual(['--session-id', 'ses-1']);
+  });
+
+  it('gives OpenCode its files, brain and context through main, and says when the project config is left out', async () => {
+    const brainDir = mkdtempSync(path.join(os.tmpdir(), 'shellie-brain-'));
+    dirs.push(brainDir);
+    const brain: Brain = BrainSchema.parse({
+      id: 'b1',
+      name: 'Shop',
+      connectionId: 'c1',
+      project: 'P',
+      path: brainDir,
+      wiki: null,
+      options: {},
+      createdAt: '2026-12-01T09:00:00.000Z',
+    });
+    const x = make({ brainOf: () => brain });
+    const prepared = await x.launch.prepare(x.task, OPENCODE);
+    x.launch.build(x.task, OPENCODE, prepared, {
+      extraEnv: { OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
+    });
+    expect(x.terminalEnv.mock.calls[0][1]).toMatchObject({
+      taskId: 't1',
+      denyPaths: ['.env', path.join(x.api, '.env')],
+      brainDir,
+      withoutProjectConfig: true,
+      context: expect.stringContaining(brainDir),
+    });
+    expect(x.claudeSettings).not.toHaveBeenCalled();
+  });
+
+  it('names the `shellie run` commands only when the repo has a stored secret', async () => {
+    const names = vi.fn(async () => ({
+      names: ['dev'],
+      refusal: null,
+      fromPage: false,
+    }));
+    const without = make({ runs: { names } });
+    expect(
+      await without.launch.prepare(without.task, CLAUDE),
+    ).not.toHaveProperty('runNames');
+    expect(names).not.toHaveBeenCalled();
+    const x = make({ runs: { names }, hasSecrets: () => true });
+    expect((await x.launch.prepare(x.task, CLAUDE)).runNames).toEqual(['dev']);
+    expect(names).toHaveBeenCalledWith('t1', x.web);
+  });
+
+  it('prepares nothing when the copied files of a task folder cannot be told', async () => {
+    const x = make({ copyOf: () => Promise.reject(new Error('unreadable')) });
+    const task = { ...x.task, taskFolder: path.join(x.root, 'tasks', '1-x') };
+    await expect(x.launch.prepare(task, CLAUDE)).rejects.toThrow('unreadable');
+  });
+
+  it('looks for secret files once for two agents started together, and again later', async () => {
+    let at = 0;
+    const x = make({ now: () => at });
+    await x.launch.prepare(x.task, CLAUDE);
+    await x.launch.prepare(x.task, OPENCODE);
+    expect(x.discover).toHaveBeenCalledTimes(2);
+    at = 30_000;
+    await x.launch.prepare(x.task, CLAUDE);
+    expect(x.discover).toHaveBeenCalledTimes(4);
+  });
+
+  it('passes the extra arguments of a run command as arguments', () => {
+    const x = make();
+    const def: LaunchDef = { kind: 'run', label: 'x', command: 'make' };
+    expect(
+      x.launch.build(x.task, def, { env: { A: '1' }, def }, { runArgs: ['b'] }),
+    ).toMatchObject({ command: 'make', args: ['b'], env: { A: '1' } });
+  });
+});
+
+describe('terminalWorkspace', () => {
+  it('is the workspace named, else the home', () => {
+    const { task, web, api } = make();
+    expect(terminalWorkspace(task, { workspaceId: 'x1' }).worktreePath).toBe(
+      api,
+    );
+    expect(terminalWorkspace(task, {}).worktreePath).toBe(web);
+    task.extraWorkspaces[0].dropped = true;
+    expect(terminalWorkspace(task, { workspaceId: 'x1' }).worktreePath).toBe(
+      web,
+    );
+  });
+});

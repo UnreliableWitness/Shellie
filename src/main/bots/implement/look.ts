@@ -15,7 +15,7 @@ import {
   type BotItem,
 } from '../../../shared/botTracker';
 import type { BotPage } from '../../../shared/bots';
-import { stateCategoryOf } from '../../../shared/workItemStart';
+import { isSameUser, stateCategoryOf } from '../../../shared/workItemStart';
 import type { ItemsPart, MarksPart, ReposPart } from '../../trackers/Tracker';
 import { TrackerError } from '../../trackers/TrackerError';
 import { STALE_CLAIM_MS } from '../run/itemLock';
@@ -73,10 +73,6 @@ export const DONE_WITH = [
 const TOO_MUCH = ['size-l', 'risk-high'];
 /** Before any item: for the look at picked items, which may be older than the bot. */
 const EVER = '1970-01-01T00:00:00Z';
-
-/** Whether two names, as a work item gives its assignee, are one user. */
-export const isSameUser = (a: string | null, b: string | null): boolean =>
-  a !== null && a.trim().toLowerCase() === b?.trim().toLowerCase();
 
 /**
  * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is

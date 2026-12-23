@@ -1,0 +1,63 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-23T09:00:00Z"
+ },
+ "title": "Implementer bot, release 2: it builds",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 760,
+   "title": "1. Building",
+   "expand": "fill"
+  },
+  "Ready.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 1010,
+   "title": "2. Done: you open the pull request",
+   "expand": "fill"
+  },
+  "Stuck.dc.html": {
+   "x": 0,
+   "y": 1130,
+   "w": 1280,
+   "h": 800,
+   "title": "3. Stuck",
+   "expand": "fill"
+  },
+  "Task.dc.html": {
+   "x": 1360,
+   "y": 1130,
+   "w": 1280,
+   "h": 640,
+   "title": "4. The task, with a Bot view",
+   "expand": "fill"
+  },
+  "Allow.dc.html": {
+   "x": 0,
+   "y": 2050,
+   "w": 1280,
+   "h": 640,
+   "title": "5. Switching it on",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Ready.dc.html",
+  "Stuck.dc.html",
+  "Task.dc.html",
+  "Allow.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

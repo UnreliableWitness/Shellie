@@ -1,0 +1,500 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { RefreshResult } from '../../shared/brain';
+import { errorMessage } from '../../shared/errors';
+import type { Events } from '../../shared/ipc';
+import { withStateLine } from '../../shared/naming';
+import {
+  type SetupEvent,
+  type SetupState,
+  type SetupStepDef,
+  type Task,
+  type TerminalDef,
+} from '../../shared/types';
+import { isReopening } from '../../shared/workspaces';
+import { withTimeout } from '../async';
+import { appendBrainContext } from '../brain/context';
+import { taskFileOf } from '../docs/worktreeFiles';
+import { setupWaitOf } from '../services/commandsFor';
+import {
+  planSteps,
+  resumeSteps,
+  type SetupPlan,
+  type SetupRunner,
+} from '../services/SetupRunner';
+import type { TerminalManager } from '../services/TerminalManager';
+import type { Telemetry } from '../telemetry/AppInsightsClient';
+import { createNewTasks, type NewTaskDeps } from './newTask';
+import {
+  createSetupPlans,
+  SETUP_TAB,
+  setupTerminal,
+  type SetupPlanDeps,
+} from './setupPlan';
+import type { TaskOps } from './taskOps';
+
+const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
+
+/** How something ended, with the reason in plain words when it did not end well. */
+export type Outcome = { ok: true } | { ok: false; reason: string };
+
+const failed = (reason: string): Outcome => ({ ok: false, reason });
+
+const applySetupEvent = (state: SetupState, e: SetupEvent) => {
+  if (e.type === 'log') state.log.push(e.line);
+  else if (e.type === 'step') {
+    const step = state.steps[e.index];
+    if (step) {
+      step.status = e.status;
+      step.detail = e.detail ?? step.detail;
+      step.ms = e.ms ?? step.ms;
+      if (e.status === 'failed' && e.auth) step.auth = e.auth;
+      else delete step.auth;
+    }
+  } else {
+    state.finished = true;
+    state.ok = e.ok;
+    state.failedStep = e.failedStep ?? null;
+  }
+};
+
+export type TaskSetupDeps = SetupPlanDeps &
+  NewTaskDeps & {
+    ops: Pick<TaskOps, 'claim' | 'release' | 'patchTask' | 'onChanged'>;
+    runner: Pick<SetupRunner, 'run'>;
+    terminals: Pick<TerminalManager, 'on' | 'off' | 'has' | 'exitCode'>;
+    telemetry: Pick<Telemetry, 'event' | 'metric' | 'exception'>;
+    broadcast: <K extends 'setup' | 'notice'>(
+      event: K,
+      payload: Events[K],
+    ) => void;
+    /** Starts a tab's process; `task` holds the tabs it is started among. */
+    spawnTerminal: (task: Task, def: TerminalDef) => Promise<void>;
+    /** Starts a reopened task's tabs, resuming their sessions. */
+    startRestored: (task: Task, defs: TerminalDef[]) => Promise<void>;
+    /** Whether the task's time on Production has passed, and what puts it back on Development. */
+    productionOver: (task: Task) => boolean;
+    endProduction: (task: Task) => Promise<void>;
+    /** Refreshes a brain's copy of its wiki, for a brain that has one. */
+    hasWiki: (brainId: string) => boolean;
+    refreshBrain: (brainId: string) => Promise<RefreshResult>;
+  };
+
+/**
+ * Making a task and setting it up: its folder, branch and place in the store, the setup's run, and how that ended.
+ * New task, Reopen and a bot go through this one, so they never make the same task twice. What a setup does is
+ * decided in `setupPlan.ts`.
+ */
+export function createTaskSetup(deps: TaskSetupDeps) {
+  const { ops, store, repos, runner, terminals, broadcast } = deps;
+  const { spawnTerminal, startRestored, productionOver, endProduction } = deps;
+  const { hasWiki, refreshBrain, telemetry: tel } = deps;
+  const { taskById, claim, release, mutateTask, patchTask } = ops;
+  const plans = createSetupPlans(deps);
+  const { buildPlan, homeWaited, startsItem, startWorkItem } = plans;
+  const { initialTerminals, restoredTerminals } = plans;
+
+  /** How each task's last setup went, for its page and for a retry. */
+  const setupStates = new Map<string, SetupState>();
+  /** Tasks whose setup runs now, until its claim is released. */
+  const running = new Set<string>();
+  /** Why a setup stopped outside its steps. */
+  const failures = new Map<string, string>();
+  /** The Setup tab each setup opened; null when it had nothing to run. */
+  const setupTabs = new Map<string, string | null>();
+  /** Whether the home's own commands waited for a yes in each task's last setup, and so did not run. */
+  const homeWaits = new Map<string, boolean>();
+  /** What `setupDone` looks at again: a setup ended, or the tab with this id was stopped. */
+  const waiting = new Set<(stoppedTab?: string) => void>();
+
+  /** Clears every workspace's reopen mark, in the same store write as `patch`. */
+  const endReopen = (taskId: string, patch: Partial<Task>) =>
+    mutateTask(taskId, (t) => {
+      Object.assign(t, patch, { reopen: null });
+      delete t.reopenAgent;
+      for (const w of t.extraWorkspaces) w.reopen = null;
+    });
+
+  /** The brain's index appended to task.md, after refreshing its wiki mirror (a failed or slow refresh only warns). */
+  const brainContext = async (
+    b: NonNullable<SetupPlan['brain']>,
+    taskFilePath: string,
+  ): Promise<{ detail: string; warn: boolean }> => {
+    let detail: string | null = null;
+    let warn = false;
+    if (hasWiki(b.id)) {
+      const r = await withTimeout<RefreshResult>(
+        refreshBrain(b.id).catch((e: unknown) => ({
+          ok: false,
+          message: errorMessage(e),
+        })),
+        BRAIN_REFRESH_TIMEOUT_MS,
+        () => ({ ok: false, message: 'timed out' }),
+      );
+      if (!r.ok) {
+        detail = `brain not refreshed: ${r.message}`;
+        warn = true;
+      }
+    }
+    const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
+    detail = await appendBrainContext(b, taskFilePath, indexMd, detail);
+    return { detail, warn };
+  };
+
+  /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
+  const runSetup = async (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ): Promise<void> => {
+    let state: SetupState | undefined;
+    let finishedEvent: SetupEvent | null = null;
+    const t0 = Date.now();
+    let steps: ReturnType<typeof planSteps> = [];
+    const report = (ok: boolean, failedStep: number | null) =>
+      tel.event(
+        'setup.finished',
+        {
+          ok,
+          retry: finished !== undefined,
+          failedStep:
+            failedStep === null
+              ? 'none'
+              : (steps[failedStep]?.kind ?? 'unknown'),
+        },
+        { durationMs: Date.now() - t0, steps: steps.length },
+      );
+    try {
+      const task = taskById(taskId);
+      const built = await buildPlan(task, finished === undefined);
+      const { plan } = built;
+      homeWaits.set(taskId, built.homeWaits);
+      // A retry reads the item again: its state may have changed since.
+      let preread = finished === undefined ? built.read : undefined;
+      steps = planSteps(plan);
+      const resume = finished ? resumeSteps(steps, finished) : null;
+      const current: SetupState = {
+        // Done before stays done, also behind a step that fails again: the next retry does not run it twice.
+        steps: steps.map((def, i) => ({
+          def,
+          status: resume?.done.has(i) ? 'done' : 'todo',
+        })),
+        log: [],
+        finished: false,
+        ok: null,
+        failedStep: null,
+      };
+      state = current;
+      failures.delete(taskId);
+      setupStates.set(taskId, current);
+      const result = await runner.run(plan, {
+        ...resume,
+        onEvent: (e) => {
+          applySetupEvent(current, e);
+          if (e.type === 'step' && e.ms !== undefined)
+            tel.metric(
+              `setup.step.${steps[e.index]?.kind ?? 'unknown'}`,
+              e.ms,
+              {
+                status: e.status,
+              },
+            );
+          if (e.type === 'step' && e.copied) {
+            tel.metric('setup.copy.files', e.copied.files);
+            tel.metric('setup.copy.bytes', e.copied.bytes);
+          }
+          // Hold back 'finished' until the task status is persisted, so listeners never see a stale status.
+          if (e.type === 'finished') finishedEvent = e;
+          else broadcast('setup', e);
+        },
+        onBaseSha: async (baseSha) => {
+          await patchTask(taskId, { baseSha });
+        },
+        startTerminals: async (commands) => {
+          // The environment as it is now, not as it was when setup began: Production may have ended meanwhile.
+          if (productionOver(taskById(taskId)))
+            await endProduction(taskById(taskId));
+          const live = taskById(taskId);
+          const cur: Task = {
+            ...task,
+            environment: live.environment,
+            environmentUntil: live.environmentUntil,
+            // With the project setup learned, for the brain's --add-dir.
+            workItem: live.workItem,
+          };
+          const setupTab = commands.length > 0 ? [setupTerminal(commands)] : [];
+          setupTabs.set(taskId, setupTab[0]?.id ?? null);
+          if (isReopening(cur)) {
+            const restored = restoredTerminals(cur);
+            await startRestored(cur, restored);
+            for (const def of setupTab) {
+              await spawnTerminal({ ...cur, terminals: restored }, def);
+              tel.event('terminal.opened', { kind: def.kind, initial: true });
+            }
+            await mutateTask(taskId, (t) => {
+              t.terminals = [...restored, ...setupTab];
+            });
+            return;
+          }
+          const defs = [...initialTerminals(cur), ...setupTab];
+          for (const def of defs) {
+            await spawnTerminal({ ...cur, terminals: defs }, def);
+            tel.event('terminal.opened', { kind: def.kind, initial: true });
+          }
+          await mutateTask(taskId, (t) => {
+            t.terminals = [...t.terminals, ...defs];
+          });
+        },
+        updateWorkItem: async () => {
+          // Never planned for a task without a repo: the repo's settings say how to update the work item.
+          if (task.repoId === null) return { detail: 'Skipped', warn: false };
+          const read = preread;
+          preread = undefined;
+          const started = await startWorkItem(task, { read });
+          return {
+            detail: started.detail,
+            warn: false,
+            ...(started.moved ? { state: started.state } : {}),
+          };
+        },
+        ...(plan.brain
+          ? {
+              brainContext: () => brainContext(plan.brain!, plan.taskFilePath),
+            }
+          : {}),
+      });
+      if (result.ok && isReopening(task))
+        await endReopen(taskId, {
+          status: 'ready',
+          finishedAt: null,
+          closedTerminals: [],
+        });
+      else
+        await patchTask(taskId, {
+          status: result.ok ? 'ready' : 'setup-failed',
+        });
+      report(result.ok, result.ok ? null : current.failedStep);
+    } catch (e) {
+      const message = errorMessage(e);
+      failures.set(taskId, message);
+      report(false, null);
+      tel.exception(e, { source: 'setup' });
+      broadcast('notice', {
+        level: 'error',
+        message: `Setup failed: ${message}`,
+        go: { kind: 'setup', taskId },
+      });
+      if (state) {
+        state.finished = true;
+        state.ok = false;
+      }
+      finishedEvent = { taskId, type: 'finished', ok: false };
+      try {
+        await patchTask(taskId, { status: 'setup-failed' });
+      } catch {
+        // the store itself is failing; nothing more we can persist
+      }
+    } finally {
+      release(taskId);
+      running.delete(taskId);
+    }
+    for (const look of waiting) look();
+    if (finishedEvent) broadcast('setup', finishedEvent);
+  };
+
+  const startSetupInBackground = (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ) => {
+    running.add(taskId);
+    // A new setup opens a Setup tab of its own, or none; a retry may go on after the step that opened it.
+    if (!finished) setupTabs.set(taskId, null);
+    void runSetup(taskId, finished);
+  };
+
+  /** Runs a failed setup again from the first step that is not done. */
+  const retry = async (taskId: string): Promise<void> => {
+    claim(taskId, ['setup-failed'], 'retry the setup of');
+    const before = setupStates.get(taskId);
+    // Every step that is done, also after the one that failed: a retry before this one may have left it out.
+    const finished = (before?.steps ?? [])
+      .filter(
+        (x, i) =>
+          x.status === 'done' ||
+          (x.status === 'warn' && i < (before?.failedStep ?? 0)),
+      )
+      .map((x) => x.def);
+    // From here on, so the failure of the setup before is not taken for this one's.
+    running.add(taskId);
+    try {
+      await patchTask(taskId, { status: 'setting-up' });
+    } catch (e) {
+      running.delete(taskId);
+      release(taskId);
+      throw e;
+    }
+    startSetupInBackground(taskId, finished);
+    tel.event('setup.retried');
+  };
+
+  /** Why the task's setup failed, in one sentence. */
+  const setupFailure = (taskId: string): string => {
+    const thrown = failures.get(taskId);
+    if (thrown) return `The setup failed: ${thrown}`;
+    const state = setupStates.get(taskId);
+    const step = state?.steps[state.failedStep ?? -1];
+    return step
+      ? `The setup failed at "${step.def.label}"${step.detail ? `: ${step.detail}` : ''}`
+      : 'The setup was cut off before it was done.';
+  };
+
+  /** The Setup tab of the task's home; undefined when its setup had nothing to run. */
+  const setupTabOf = (task: Task): string | undefined => {
+    const opened = setupTabs.get(task.id);
+    if (opened !== undefined) return opened ?? undefined;
+    // Set up before Shellie was started again.
+    return task.terminals.find(
+      (d) => d.setupCommands && d.label === SETUP_TAB && !d.workspaceId,
+    )?.id;
+  };
+
+  /** How the setup ended as far as can be seen now; undefined while it, or a command of it, still runs. */
+  const setupOutcome = (taskId: string): Outcome | undefined => {
+    const task = store.state.tasks.find((t) => t.id === taskId);
+    if (!task) return failed('The task was removed.');
+    if (running.has(taskId)) return undefined;
+    // First: when the end of a setup cannot be stored, the task still reads as setting up.
+    if (task.status === 'setup-failed' || failures.has(taskId))
+      return failed(setupFailure(taskId));
+    if (task.status === 'done') return failed('The task was finished.');
+    if (task.status !== 'ready') return undefined;
+    // Its own commands did not run, whatever else did.
+    if (homeWaits.get(taskId) ?? homeWaited(task))
+      return failed(setupWaitOf(repos.find(task.repoId!)?.name ?? 'This task'));
+    const tab = setupTabOf(task);
+    if (!tab) return { ok: true };
+    if (!task.terminals.some((d) => d.id === tab))
+      return failed(
+        'The Setup tab was closed, so it is not known whether its commands worked.',
+      );
+    const code = terminals.exitCode(tab);
+    if (code === null) return undefined;
+    if (code === 0) return { ok: true };
+    return failed(
+      code < 0
+        ? 'The setup commands ended, but it is not known whether they worked.'
+        : `The setup commands failed with exit code ${code}.`,
+    );
+  };
+
+  /**
+   * Waits until the task's setup has ended with its commands, which run in the Setup tab after the task is ready:
+   * `ok` when they ended with 0 or there were none. Ends early when the task or the tab goes, or `signal` aborts.
+   */
+  const setupDone = (taskId: string, signal: AbortSignal): Promise<Outcome> =>
+    new Promise((resolve) => {
+      const STOPPED = 'The Setup tab was stopped before its commands ended.';
+      const isTab = (id: string) => {
+        const task = store.state.tasks.find((t) => t.id === taskId);
+        return task !== undefined && setupTabOf(task) === id;
+      };
+      const end = (outcome: Outcome) => {
+        waiting.delete(look);
+        stopListening();
+        terminals.off('exit', onExit);
+        signal.removeEventListener('abort', onAbort);
+        resolve(outcome);
+      };
+      const look = (stoppedTab?: string) => {
+        const outcome =
+          stoppedTab !== undefined && isTab(stoppedTab)
+            ? failed(STOPPED)
+            : setupOutcome(taskId);
+        if (outcome) end(outcome);
+      };
+      const onExit = (id: string) => {
+        if (isTab(id)) look();
+      };
+      const onAbort = () => end(failed('Waiting for the setup was stopped.'));
+      const stopListening = ops.onChanged(() => look());
+      waiting.add(look);
+      terminals.on('exit', onExit);
+      signal.addEventListener('abort', onAbort);
+      if (signal.aborted) return onAbort();
+      const task = store.state.tasks.find((t) => t.id === taskId);
+      const tab = task && setupTabOf(task);
+      // A tab that is listed but not known here ended with an earlier Shellie: no exit will come. Only asked now, as
+      // a Restart takes the tab away for a moment.
+      if (
+        task?.status === 'ready' &&
+        !running.has(taskId) &&
+        tab &&
+        !terminals.has(tab)
+      )
+        look(tab);
+      else look();
+    });
+
+  /**
+   * Starts the work item of a task made with `startItem: 'after'`, as the setup of a person's task does, and brings
+   * its state in `task.md` up to date. An item that was closed, started or taken by somebody else since is left alone,
+   * and that is the reason given. `ok` too when there is no item, or the start settings ask for nothing.
+   */
+  const startItem = async (taskId: string): Promise<Outcome> => {
+    try {
+      const task = taskById(taskId);
+      if (task.repoId === null || !startsItem(task, repos.get(task.repoId)))
+        return { ok: true };
+      const { state } = await startWorkItem(task, { unlessTaken: true });
+      await writeItemState(task, state).catch((e: unknown) =>
+        // The item is started: a brief with its old state is no reason to say it is not.
+        console.warn('[setup] state not written to task.md', errorMessage(e)),
+      );
+      return { ok: true };
+    } catch (e) {
+      return failed(errorMessage(e));
+    }
+  };
+
+  const writeItemState = async (task: Task, state: string): Promise<void> => {
+    const file = taskFileOf(task);
+    const old = await fs.readFile(file, 'utf8');
+    const next = withStateLine(old, state, task.agreed);
+    if (next !== old) await fs.writeFile(file, next, 'utf8');
+  };
+
+  /** The task's setup state as its page shows it. */
+  const stateOf = (taskId: string): SetupState | null =>
+    setupStates.get(taskId) ?? null;
+
+  /** A task that is gone: nothing about its setup is kept. */
+  const forget = (taskId: string) => {
+    setupStates.delete(taskId);
+    failures.delete(taskId);
+    setupTabs.delete(taskId);
+    homeWaits.delete(taskId);
+  };
+
+  /** Tells `setupDone` that a tab was stopped, which gives no exit. */
+  const tabStopped = (terminalId: string) => {
+    for (const look of waiting) look(terminalId);
+  };
+
+  return {
+    ...createNewTasks({ ...deps, startSetup: startSetupInBackground }),
+    restoredTerminals,
+    homeWaited,
+    setupWaited: plans.setupWaited,
+    projectReads: plans.projectReads,
+    writeBrief: plans.writeBrief,
+    start: startSetupInBackground,
+    retry,
+    setupDone,
+    startItem,
+    endReopen,
+    stateOf,
+    forget,
+    tabStopped,
+  };
+}
+
+export type TaskSetup = ReturnType<typeof createTaskSetup>;
