@@ -421,21 +421,34 @@ async function stripCopied(
   log: Log,
 ): Promise<void> {
   const stat = await fs.lstat(target);
-  if (stat.isDirectory()) {
-    for (const e of await fs.readdir(target, { withFileTypes: true }))
-      if (e.name !== 'node_modules' && e.name !== '.git')
-        await stripCopied(root, path.join(target, e.name), names, log);
-    return;
-  }
-  const kind = stat.isFile()
-    ? strippableKind(path.relative(root, target))
-    : null;
+  if (!stat.isDirectory()) return stripFile(root, target, target, names, log);
+  for (const e of await fs.readdir(target, { withFileTypes: true }))
+    if (!NOT_STRIPPED.includes(e.name))
+      await stripCopied(root, path.join(target, e.name), names, log);
+}
+
+/** Folders in a copied one with too much in them to read, and nothing of the person's own. */
+const NOT_STRIPPED = ['node_modules', '.git'];
+
+/** The same for one file that was copied as or in `entry`; anything else than a file, or one that is not there, is left. */
+async function stripFile(
+  root: string,
+  file: string,
+  entry: string,
+  names: string[],
+  log: Log,
+): Promise<void> {
+  const parts = path.relative(entry, file).split(path.sep);
+  if (parts.some((p) => NOT_STRIPPED.includes(p))) return;
+  const kind = strippableKind(path.relative(root, file));
   if (!kind) return;
-  const text = await fs.readFile(target, 'utf8');
+  const stat = await fs.lstat(file).catch(() => null);
+  if (!stat?.isFile()) return;
+  const text = await fs.readFile(file, 'utf8');
   const stripped = stripKeys(text, kind, names);
   if (stripped === text) return;
-  await replaceFile(target, stripped);
-  log(`left stored secrets out of ${path.basename(target)}`);
+  await replaceFile(file, stripped);
+  log(`left stored secrets out of ${path.basename(file)}`);
 }
 
 /** Counts the files and bytes of a copied file or folder; symlinks are counted, never followed. */
@@ -845,23 +858,31 @@ export class SetupRunner {
           log(`skipped ${rel} (not present in ${path.basename(w.repoPath)})`);
           continue;
         }
+        // What it leads to is not of this task.
+        const inside = path.relative(w.worktreePath, dest);
+        if (await linkInWorktree(w.worktreePath, inside)) {
+          log(`skipped ${rel} (${NOT_KEPT.link})`);
+          continue;
+        }
+        /** What was copied, in part when it is stopped. The branch's own files beside it stay as they are. */
+        const written: string[] = [];
         try {
           await fs.cp(src, dest, {
             recursive: true,
-            // Asked before each file.
-            filter: () => {
+            // Asked before each file, when the one before it is whole.
+            filter: (_from, to) => {
               signal?.throwIfAborted();
+              if (names.length > 0) written.push(to);
               return true;
             },
           });
-        } catch (e) {
-          // What is there already keeps no secret value either.
-          if (names.length > 0 && (await pathExists(dest)))
-            await stripCopied(w.worktreePath, dest, names, log);
-          throw e;
+        } finally {
+          for (const file of written)
+            await stripFile(w.worktreePath, file, dest, names, log);
         }
       }
-      if (names.length > 0) await stripCopied(w.worktreePath, dest, names, log);
+      if (w.localFiles && names.length > 0)
+        await stripCopied(w.worktreePath, dest, names, log);
       const ms = Date.now() - started;
       const size = await treeSize(dest);
       copied.files += size.files;

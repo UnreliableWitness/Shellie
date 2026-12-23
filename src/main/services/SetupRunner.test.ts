@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  rmSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -1481,6 +1482,85 @@ describe('SetupRunner: reopen with more repos', () => {
       cp.mockRestore();
     }
   });
+
+  it('changes nothing that was there when it is stopped before the first file', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    commitFile(repo, 'conf/.env', 'TOKEN=abc\nA=1\n');
+    const stop = new AbortController();
+    const copy = fsp.cp;
+    let over: Promise<unknown> | null = null;
+    const cp = vi.spyOn(fsp, 'cp').mockImplementation((from, to, o) => {
+      stop.abort();
+      const copying = copy(from, to, o);
+      over = copying.catch(() => undefined);
+      return copying;
+    });
+    try {
+      const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, {
+        onEvent: () => undefined,
+        startTerminals: async () => {},
+        signal: stop.signal,
+      });
+      expect(done.ok).toBe(false);
+      await over;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(gitCli(p.worktreePath, 'status', '--porcelain')).toBe('');
+    } finally {
+      cp.mockRestore();
+    }
+  });
+
+  it('strips only what it copied, not what the branch has beside it', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    commitFile(repo, 'conf/.env.example', 'TOKEN=abc\n');
+    rmSync(path.join(repo, 'conf', '.env.example'));
+    writeFileSync(path.join(repo, 'conf', '.env'), 'TOKEN=abc\nA=1\n');
+    const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+    const done = await new SetupRunner(git, testPlatform(), () => [
+      'TOKEN',
+    ]).run(p, { onEvent: () => undefined, startTerminals: async () => {} });
+    expect(done.ok).toBe(true);
+    const at = (f: string) =>
+      readFileSync(path.join(p.worktreePath, 'conf', f), 'utf8');
+    expect(at('.env')).not.toContain('abc');
+    expect(at('.env.example')).toContain('abc');
+  });
+
+  it.skipIf(process.platform === 'win32').each(['conf', 'conf/.env'])(
+    'writes and strips nothing behind a link in the worktree: %s',
+    async (entry) => {
+      const repo = makeRepo();
+      const outside = path.join(path.dirname(repo), 'outside');
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, '.env'), 'TOKEN=mine\n');
+      symlinkSync(outside, path.join(repo, 'conf'));
+      gitCli(repo, 'add', 'conf');
+      gitCli(repo, 'commit', '-qm', 'link');
+      rmSync(path.join(repo, 'conf'));
+      mkdirSync(path.join(repo, 'conf'));
+      writeFileSync(path.join(repo, 'conf', '.env'), 'TOKEN=abc\nA=1\n');
+      const { events, onEvent } = collect();
+      const p = plan(repo, { repoId: 'r1', copy: [entry] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, { onEvent, startTerminals: async () => {} });
+      expect(done.ok).toBe(true);
+      expect(readFileSync(path.join(outside, '.env'), 'utf8')).toBe(
+        'TOKEN=mine\n',
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'log',
+          line: `skipped ${entry} (a link, not followed)`,
+        }),
+      );
+    },
+  );
 
   it('ends a command with what it started when it is stopped', async () => {
     const home = makeRepo();
