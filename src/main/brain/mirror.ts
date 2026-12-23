@@ -2,15 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainWiki, RefreshResult } from '../../shared/brain';
 import { errorMessage } from '../../shared/errors';
+import { mapLimit } from '../async';
 import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { VIEWABLE, imageExt } from './convert/types';
+import { absPath } from './paths';
 import {
-  ATTACHMENTS,
-  formatOf,
-  isInside,
+  PAGE_READS,
   relativePicture,
-  segments,
   walk,
   writeWikiCopy,
   type WikiRead,
@@ -19,7 +18,8 @@ import {
 /** Env for git (the auth header), built by the caller from the connection's PAT. */
 export type MirrorAuth = () => Promise<Record<string, string>>;
 
-export type { RefreshResult };
+/** Where Azure DevOps keeps a wiki's attachments in its repository. */
+const AZURE_ATTACHMENTS = '.attachments';
 
 /**
  * Config for every git call on the wiki checkout: it keeps LF whatever the machine's git says (Windows runners set
@@ -33,6 +33,9 @@ export const toLf = (text: string) => text.replace(/\r\n/g, '\n');
 function mirrorDir(brainDir: string): string {
   return path.join(brainDir, '.mirror');
 }
+
+/** The parts of a path written with '/'. */
+const segments = (posix: string) => posix.split('/').filter(Boolean);
 
 /** '/' + the segments of the parts, no trailing or double slashes; '' for nothing. */
 function joinPosix(...parts: string[]): string {
@@ -86,15 +89,15 @@ function attachmentName(raw: string): string | null {
 
 /** The attachments a page links by file name: the viewable ones, and the others. */
 function attachmentsOf(text: string): { names: string[]; other: string[] } {
-  const names = new Set<string>();
-  const other = new Set<string>();
+  const names: string[] = [];
+  const other: string[] = [];
   for (const m of text.matchAll(ATTACHMENT_LINK)) {
     const name = attachmentName(m[1]);
     if (!name) continue;
-    if (VIEWABLE.has(imageExt(name))) names.add(name);
-    else other.add(name);
+    if (VIEWABLE.has(imageExt(name))) names.push(name);
+    else other.push(name);
   }
-  return { names: [...names], other: [...other] };
+  return { names, other };
 }
 
 /** Points a page's viewable attachment links at the copy in sources/wiki/.attachments, relative to the page. */
@@ -222,20 +225,21 @@ async function readAzureWiki(
     : joinPosix(wiki.mappedPath, rootGitItemPath);
 
   // Repo-relative posix paths ('/'-prefixed) of every page in the subtree.
-  const found = (await walk(path.join(mirror, ...segments(folder)))).map((r) =>
+  const found = (await walk(absPath(mirror, folder))).map((r) =>
     joinPosix(folder, r),
   );
-  if (rootFile && (await isFile(path.join(mirror, ...segments(rootFile)))))
+  if (rootFile && (await isFile(absPath(mirror, rootFile))))
     found.push(rootFile);
 
   const warnings: string[] = [];
   const wanted = new Set<string>();
   const unviewable = new Set<string>();
   const pages: WikiRead['pages'] = [];
-  for (const gitItemPath of found) {
-    const text = toLf(
-      await fs.readFile(path.join(mirror, ...segments(gitItemPath)), 'utf8'),
-    );
+  const texts = await mapLimit(found, PAGE_READS, async (gitItemPath) =>
+    toLf(await fs.readFile(absPath(mirror, gitItemPath), 'utf8')),
+  );
+  for (const [i, gitItemPath] of found.entries()) {
+    const text = texts[i];
     const linked = attachmentsOf(text);
     for (const name of linked.names) wanted.add(name);
     for (const name of linked.other) unviewable.add(name);
@@ -251,12 +255,6 @@ async function readAzureWiki(
       text: relinkAttachments(text, names.length - 1),
     });
   }
-  if (unviewable.size > 0) {
-    const formats = new Set([...unviewable].map(formatOf));
-    warnings.push(
-      `Attachments in formats the agent cannot view are left as links (${[...formats].sort().join(', ')})`,
-    );
-  }
   // The pictures the pages link are checked out on demand.
   if (wanted.size > 0) {
     try {
@@ -266,7 +264,9 @@ async function readAzureWiki(
           ...MIRROR_GIT,
           'sparse-checkout',
           'add',
-          ...[...wanted].map((n) => joinPosix(wiki.mappedPath, ATTACHMENTS, n)),
+          ...[...wanted].map((n) =>
+            joinPosix(wiki.mappedPath, AZURE_ATTACHMENTS, n),
+          ),
         ],
         { env: await auth() },
       );
@@ -275,21 +275,16 @@ async function readAzureWiki(
     }
   }
 
-  const pictures = path.join(
+  const pictures = absPath(
     mirror,
-    ...segments(joinPosix(wiki.mappedPath, ATTACHMENTS)),
+    joinPosix(wiki.mappedPath, AZURE_ATTACHMENTS),
   );
   return {
     pages,
     wanted,
     unviewable,
     warnings,
-    picture: async (name) => {
-      const file = path.join(pictures, name);
-      return isInside(pictures, file)
-        ? fs.readFile(file).catch(() => null)
-        : null;
-    },
+    picture: (name) => fs.readFile(path.join(pictures, name)).catch(() => null),
   };
 }
 
