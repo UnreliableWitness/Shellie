@@ -46,21 +46,26 @@ const fieldsOf = (raw: unknown): Fields =>
 const OVER: unknown[] = ['opened', 'taken-over', 'let-go', 'failed'];
 
 /**
- * A round as it is kept: tokens only grow, so one with fewer than `was` is a copy from before the last report. It
- * takes nothing back, not the tokens and not what it does not know yet.
+ * A round as it is kept: a session that is known stays until another takes its place, for it is what a person's Take
+ * over goes on in. Tokens only grow, so a round with fewer than `was` is a copy from before the last report: it takes
+ * nothing back, not the tokens and not what it does not know yet.
  */
 function roundOver(given: BuildRound, was: BuildRound | undefined): BuildRound {
-  if (!was || given.tokens >= was.tokens) return given;
-  return {
+  if (!was) return given;
+  const round = {
     ...given,
+    session: given.session ?? was.session,
+    reviewSession: given.reviewSession ?? was.reviewSession,
+  };
+  if (given.tokens >= was.tokens) return round;
+  return {
+    ...round,
     tokens: was.tokens,
     eur: was.eur,
     endedAt: given.endedAt ?? was.endedAt,
-    session: given.session ?? was.session,
     report: given.report ?? was.report,
     checks: given.checks.length > 0 ? given.checks : was.checks,
     review: given.review ?? was.review,
-    reviewSession: given.reviewSession ?? was.reviewSession,
   };
 }
 
@@ -108,8 +113,14 @@ function refusal(next: Build, was: Build | null, lane: boolean): string | null {
     return 'This build has ended.';
   if (was && was.rounds.length > next.rounds.length)
     return 'A build cannot lose a round.';
-  if (!holdsLane(next) || (was && holdsLane(was))) return null;
-  if (was) return 'This build has stopped. Only a person starts it again.';
+  const stopped = was !== null && !holdsLane(was) && !isEnded(was);
+  // One that failed is over but for `reopen`; one that is ready or stuck can still be opened, taken over or let go.
+  if (
+    stopped &&
+    (holdsLane(next) || (was.state === 'failed' && next.state !== was.state))
+  )
+    return 'This build has stopped. Only a person starts it again.';
+  if (was || !holdsLane(next)) return null;
   return lane ? ANOTHER : null;
 }
 const ANOTHER = 'Another build is going on this computer.';

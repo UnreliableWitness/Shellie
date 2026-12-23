@@ -69,10 +69,14 @@ function perCriterion(
 /**
  * What the builder handed back at the end of a round: the text of its report file. It only says what the builder
  * claims; Shellie's own check and the review come after it.
+ *
+ * `repositories` are the build's: with one, a file left alone is in that one. Else a file named without its repository
+ * has an empty `repo`: it is not known.
  */
 export function readBuildReport(
   report: string,
   criteria: Build['criteria'],
+  repositories: Build['repositories'] = [],
 ): BuildReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
@@ -83,12 +87,17 @@ export function readBuildReport(
   const leftAlone = list(r.leftAlone)
     .flatMap((x) => {
       const f = obj(x);
-      const repo = text(f?.repo);
-      const file = text(f?.file);
-      return repo && file ? { repo, file: tidy(file) } : [];
+      const file = text(f ? f.file : x);
+      if (!file) return [];
+      const repo =
+        text(f?.repo) ?? (repositories.length === 1 ? repositories[0] : '');
+      return [
+        {
+          repo: clip(repo, BUILD_LIMITS.place),
+          file: clip(tidy(file), BUILD_LIMITS.place),
+        },
+      ];
     })
-    // Whole or not at all: a path that was cut would name another file.
-    .filter((f) => Math.max(f.repo.length, f.file.length) <= BUILD_LIMITS.place)
     .slice(0, BUILD_LIMITS.leftAlone);
   if (r.result === 'stuck') {
     const reason = short(r.reason, BUILD_LIMITS.reason);
@@ -159,27 +168,51 @@ type ReviewWorld = {
 };
 type Place = { repo: string; file: string; line: number | null };
 
+type Reading = { file: string; line: number | null };
+type InRepo = { repo: string; file: string };
+
 const same = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
 const isWhole = (p: string): boolean => /^(\/|[a-z]:\/)/i.test(p);
 
-/** The ways to read a file as it was named: as it is, and without the line at its end (`src/x.ts:12`, `src/x.ts#L12`). */
-function readings(named: string): { file: string; line: number | null }[] {
-  const m = /^(.+?)(?::(\d+)(?:[:-]\d+)*|#L(\d+)(?:-L?\d+)?)$/.exec(named);
-  return [
-    { file: tidy(named), line: null },
-    ...(m ? [{ file: tidy(m[1]), line: counted(m[2] ?? m[3]) }] : []),
-  ];
+/** A line after a file's name: `x.ts (line 12)`, and `x.ts:12,15`, `x.ts#L12C3`, `x.ts(12,3)`. */
+const LINES = [
+  /^(.+?)[\s,;([]+(?:at |on )?lines?[\s:]*(\d+)[\d\s,;:–-]*[)\]]?$/i,
+  /^(.+?)\s*(?::\s*L?|#L?|\()(\d+)[\dLC\s,;:–-]*\)?$/i,
+];
+const AROUND = ['``', '""', "''", '()', '[]', '<>', '**'];
+
+/** The ways to read a file as it was named: as it is, and each time with one thing less around it. The last is bare. */
+function readings(named: string): Reading[] {
+  const out: Reading[] = [];
+  let bare = named.trim();
+  let line: number | null = null;
+  for (let next = bare; ; bare = next) {
+    out.push({ file: tidy(bare).replace(/(.)\/$/, '$1'), line });
+    const around = AROUND.some(
+      ([a, b]) => bare.length > 2 && bare.startsWith(a) && bare.endsWith(b),
+    );
+    const m = LINES.map((l) => l.exec(bare)).find((x) => x !== null);
+    if (around) next = bare.slice(1, -1).trim();
+    else if (m) {
+      next = m[1].trim();
+      line ??= counted(m[2]);
+    } else next = bare.replace(/(.)[\s.,;:]+$/, '$1');
+    if (next === bare) return out;
+  }
 }
+
+const rootOf = (dir: string): string => `${tidy(dir).replace(/\/$/, '')}/`;
 
 /** The repository whose worktree a whole path is in, and the path inside it. */
 function inWorktree(
   file: string,
   worktrees: ReviewWorld['worktrees'],
-): { repo: string; file: string } | null {
+): InRepo | null {
+  if (!isWhole(file)) return null;
   for (const [repo, dir] of Object.entries(worktrees)) {
-    const root = `${tidy(dir).replace(/\/$/, '')}/`;
+    const root = rootOf(dir);
     if (same(file.slice(0, root.length), root))
       return { repo, file: file.slice(root.length) };
   }
@@ -202,70 +235,147 @@ function changedFile(
   return null;
 }
 
+/** The repositories a finding or a place can be meant for: the one its path or its name tells, else every changed one. */
+function reposOf(said: unknown, at: InRepo | null, changed: ChangedFiles) {
+  const names = Object.keys(changed);
+  const name = at?.repo ?? text(said);
+  return name === null ? names : names.filter((n) => same(n, name));
+}
+
+/** The changed files a finding names in so many words. */
+function exactly(
+  read: Reading[],
+  repos: (at: InRepo | null) => string[],
+  world: ReviewWorld,
+): Place[] {
+  for (const { file, line } of read) {
+    const at = inWorktree(file, world.worktrees);
+    const found = repos(at).flatMap((repo) => {
+      const c = changedFile(repo, at?.file ?? file, world.changedFiles);
+      return c === null ? [] : [{ repo, file: c, line }];
+    });
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+/** One path and nothing else, as far as can be seen: no words, no list, no pattern. */
+const isPlainPath = (p: string): boolean =>
+  /^(?:[a-z]:)?[^\s<>:"|?*,;`'…]+$/i.test(p) && /\w/.test(p);
+
+/** Whether a changed file is meant: a part of its path or more than it, its folder, or its name in a sentence. */
+function fits(named: string, changed: string): boolean {
+  const [n, c] = [named.toLowerCase(), changed.toLowerCase()];
+  if (isPlainPath(named))
+    return (
+      `/${n}/`.includes(`/${c}/`) ||
+      `/${c}/`.includes(`/${n}/`) ||
+      `/${c}`.includes(`/${n}.`)
+    );
+  for (let i = n.indexOf(c); i >= 0; i = n.indexOf(c, i + 1))
+    if (
+      !/[\w.-]$/.test(n.slice(0, i)) &&
+      !/^(?:[\w/-]|\.\w)/.test(n.slice(i + c.length))
+    )
+      return true;
+  return false;
+}
+
+/** Whether a path is surely that of a file that did not change: one plain path, that shares nothing with a changed one. */
+function isOutside(
+  file: string,
+  at: InRepo | null,
+  world: ReviewWorld,
+): boolean {
+  const p = (at?.file ?? file).toLowerCase();
+  if (!isPlainPath(p) || !/[/.]/.test(p) || /(?:^|\/)\.{2,}(?:\/|$)/.test(p))
+    return false;
+  const files = Object.values(world.changedFiles)
+    .flat()
+    .map((c) => c.toLowerCase());
+  if (files.some((c) => c.includes(p) || p.includes(c))) return false;
+
+  const parts = p.split('/').filter(Boolean);
+  const ends = parts.map((_, i) => parts.slice(i).join('/'));
+  // A whole path in a folder that is no worktree here, as through a link: any end of it may be the path inside.
+  if (isWhole(p))
+    return (
+      !Object.values(world.worktrees).some((dir) =>
+        rootOf(dir).toLowerCase().startsWith(`${p}/`),
+      ) &&
+      !Object.keys(world.worktrees).some((n) => same(n, parts.at(-1) ?? '')) &&
+      !files.some((c) => ends.some((e) => `/${c}/`.includes(`/${e}/`)))
+    );
+  return !files.some((c) =>
+    ends.some((e) => e.includes('/') && c.startsWith(`${e}/`)),
+  );
+}
+
 /**
- * Where in the change a finding is. `outside`: it clearly names another file. Null when it cannot be told: no file, no
- * path, a part of a changed file's path, or a file two repositories changed.
+ * Where in the change a finding is. `outside` only when it surely names another file. Null when it cannot be told:
+ * then nothing may be concluded from it.
  */
 function placeOf(f: Said, world: ReviewWorld): Place | 'outside' | null {
-  const { changedFiles: changed, worktrees } = world;
   const named = text(f.file);
-  if (!named) return null;
-  const names = Object.keys(changed);
-  const said = text(f.repo);
-  const known = names.find((n) => said !== null && same(n, said));
-  /** Where a path may be: everywhere when no repository is named. */
-  const repos = known ? [known] : said === null ? names : [];
-
+  if (!named || named.length > 2000) return null;
   const read = readings(named);
-  for (const { file, line } of read) {
-    const at = isWhole(file) ? inWorktree(file, worktrees) : null;
-    const found = (at ? names.filter((n) => n === at.repo) : repos).flatMap(
-      (repo) => {
-        const c = changedFile(repo, at?.file ?? file, changed);
-        return c === null ? [] : [{ repo, file: c }];
-      },
-    );
+  const { file, line } = read[read.length - 1];
+  const at = inWorktree(file, world.worktrees);
+  const all = Object.keys(world.changedFiles);
+  // First in the repository it names, then in any: a reviewer can mistake one for the other.
+  for (const repos of [
+    (inside: InRepo | null) => reposOf(f.repo, inside, world.changedFiles),
+    () => all,
+  ]) {
+    const exact = exactly(read, repos, world);
+    const p = at?.file ?? file;
+    const found =
+      exact.length > 0
+        ? exact
+        : repos(at).flatMap((repo) =>
+            world.changedFiles[repo]
+              .filter((c) => fits(p, c))
+              .map((c) => ({ repo, file: c, line })),
+          );
     if (found.length > 1) return null;
-    if (found.length === 1)
-      return { ...found[0], line: counted(f.line) ?? line };
-    if (at && file === read.at(-1)?.file) return 'outside';
+    if (found.length === 1) {
+      const [place] = found;
+      // A line said of a folder is no line of the file in it.
+      const folder = `/${place.file}/`
+        .toLowerCase()
+        .includes(`/${p}/`.toLowerCase())
+        ? !`/${place.file}`.toLowerCase().endsWith(`/${p}`.toLowerCase())
+        : false;
+      return {
+        ...place,
+        line: folder ? null : (counted(f.line) ?? place.line),
+      };
+    }
   }
-
-  const file = read[read.length - 1].file;
-  if (!/^(?:[a-z]:)?[^\s<>:"|?*]+$/i.test(file) || !/[/.]/.test(file))
-    return null;
-  if (file.split('/').includes('..')) return null;
-  // Not in the repository it names, and yet much like a file that changed: dropping it could lose a fault.
-  const alike = (
-    known ? changed[known] : names.flatMap((n) => changed[n])
-  ).some(
-    (c) =>
-      same(c, file) ||
-      `/${c}`.toLowerCase().endsWith(`/${file}`.toLowerCase()) ||
-      (isWhole(file) && file.toLowerCase().endsWith(`/${c}`.toLowerCase())),
-  );
-  return alike ? null : 'outside';
+  return isOutside(file, at, world) ? 'outside' : null;
 }
 
 /** A place that shows a criterion; it may be in a file that did not change. Null without a repository or a file. */
 function shownAt(x: unknown, world: ReviewWorld): Place | null {
   const s = obj(x);
   const named = text(s?.file);
-  if (!s || !named) return null;
-  const place = placeOf(s, world);
-  if (place !== null && place !== 'outside') return place;
-  const names = Object.keys(world.changedFiles);
-  const read = readings(named).at(-1);
-  if (!read) return null;
-  const at = inWorktree(read.file, world.worktrees);
+  if (!s || !named || named.length > 2000) return null;
+  const read = readings(named);
+  const { changedFiles: changed } = world;
+  const found = exactly(read, (at) => reposOf(s.repo, at, changed), world);
+  if (found.length === 1)
+    return { ...found[0], line: counted(s.line) ?? found[0].line };
+  const { file, line } = read[read.length - 1];
+  const at = inWorktree(file, world.worktrees);
+  const names = Object.keys(changed);
   const repo =
     at?.repo ?? text(s.repo) ?? (names.length === 1 ? names[0] : null);
   return repo === null
     ? null
     : {
         repo: clip(oneLine(repo), BUILD_LIMITS.place),
-        file: clip(oneLine(at?.file ?? read.file), BUILD_LIMITS.place),
-        line: counted(s.line) ?? read.line,
+        file: clip(oneLine(at?.file ?? file), BUILD_LIMITS.place),
+        line: counted(s.line) ?? line,
       };
 }
 
@@ -287,6 +397,13 @@ export function readReview(
   if (missing) return { failed: missing.replace('report', 'review') };
   const said = perCriterion(r.criteria, o.criteria);
   if (typeof said === 'string') return { failed: said };
+  const odd = list(r.criteria).some((x) => {
+    const c = obj(x);
+    const n = counted(c?.criterion);
+    return c?.met !== true && (n === null || n > o.criteria.length);
+  });
+  if (odd)
+    return { failed: 'The review judges a criterion that is not there.' };
 
   const criteria: ReviewReport['criteria'] = [];
   const unmet: Omit<Finding, 'id'>[] = [];

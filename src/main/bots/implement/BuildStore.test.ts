@@ -340,11 +340,22 @@ describe('BuildStore', () => {
     await s.save(aBuild({ rounds: [full] }));
     const kept = await s.save(aBuild({ rounds: [aRound({ tokens: 60 })] }));
     expect(kept.rounds).toEqual([full]);
-    // Not an old copy: the session is given up on purpose.
-    const next = await s.save(
-      aBuild({ rounds: [{ ...full, tokens: 100, session: null }] }),
+    // Nor the sessions when no token tells that the copy is old.
+    for (const tokens of [100, 140]) {
+      const next = await s.save(
+        aBuild({
+          rounds: [{ ...full, tokens, session: null, reviewSession: null }],
+        }),
+      );
+      expect(next.rounds[0]).toMatchObject({
+        session: 's1',
+        reviewSession: 's2',
+      });
+    }
+    const other = await s.save(
+      aBuild({ rounds: [{ ...full, tokens: 140, session: 's3' }] }),
     );
-    expect(next.rounds[0].session).toBeNull();
+    expect(other.rounds[0].session).toBe('s3');
   });
 
   it('keeps what a newer Shellie added to a build it can read', async () => {
@@ -402,5 +413,18 @@ describe('BuildStore', () => {
         .rounds[0].report.leftAlone;
     });
     expect((await open()).get('b1')?.rounds[0].report?.leftAlone).toEqual([]);
+  });
+
+  it('changes a build that failed only when it is reopened', async () => {
+    const s = await open();
+    await s.save(aBuild({ state: 'failed' }));
+    for (const state of ['ready', 'stuck', 'opened', 'let-go'] as const)
+      await expect(s.save(aBuild({ state }))).rejects.toThrow(
+        'This build has stopped.',
+      );
+    await s.save(aBuild({ state: 'failed', endedAt: 'then' }));
+    expect(s.get('b1')).toMatchObject({ state: 'failed', endedAt: 'then' });
+    expect((await s.reopen('b1')).state).toBe('running');
+    expect((await s.save(aBuild({ state: 'let-go' }))).state).toBe('let-go');
   });
 });
