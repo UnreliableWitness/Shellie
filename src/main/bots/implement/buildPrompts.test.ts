@@ -168,6 +168,13 @@ it.each([
   expect(p).not.toMatch(/nothing uncommitted|everything is committed/i);
 });
 
+it('asks the builder to stop what it left running before it reports', () => {
+  for (const p of [build(), next(), next({ cutOff: true })])
+    expect(p).toContain(
+      'Stop every server or background command you started before you write the report.',
+    );
+});
+
 describe('what the builder is told for the next round', () => {
   it('says why its report was refused', () => {
     const p = next({ refused: 'The report skips criterion 2.' });
