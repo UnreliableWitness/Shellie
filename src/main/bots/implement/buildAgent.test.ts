@@ -309,13 +309,15 @@ describe('how the builder is started', () => {
       const x = make(good());
       await x.call();
       expect(x.started().env).toMatchObject({
-        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_COUNT: '4',
         GIT_CONFIG_KEY_0: 'core.pager',
         GIT_CONFIG_VALUE_0: 'cat',
         GIT_CONFIG_KEY_1: 'remote.origin.pushurl',
         GIT_CONFIG_VALUE_1: '',
         GIT_CONFIG_KEY_2: 'remote.origin.pushurl',
         GIT_CONFIG_VALUE_2: 'shellie-does-the-pushing://no',
+        GIT_CONFIG_KEY_3: 'url.shellie-does-the-pushing://no/.pushInsteadOf',
+        GIT_CONFIG_VALUE_3: '',
         FROM_MAIN: '1',
         SHELLIE_TASK_ID: 't1',
         SHELLIE_TERMINAL_ID: '',
@@ -324,7 +326,7 @@ describe('how the builder is started', () => {
       vi.unstubAllEnvs();
     }
     for (const bad of [undefined, 'x', '-1', '1.5'])
-      expect(pushNowhere({ GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe('2');
+      expect(pushNowhere({ GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe('3');
   });
 
   it('pushes nowhere, whatever the settings of the person or the repository put in the environment', async () => {
@@ -341,7 +343,7 @@ describe('how the builder is started', () => {
       const x = make(good(), { env });
       await x.call({ practising: true });
       const told = x.settings().env;
-      const n = Number(told.GIT_CONFIG_COUNT) - 2;
+      const n = Number(told.GIT_CONFIG_COUNT) - 3;
       expect(told).toEqual({
         ...pushNowhere({ GIT_CONFIG_COUNT: n }),
         OTEL_METRICS_EXPORTER: 'none',

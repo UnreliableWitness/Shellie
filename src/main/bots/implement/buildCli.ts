@@ -117,9 +117,13 @@ export const START =
 
 export type Env = Record<string, unknown>;
 
+const NO_PUSH = 'shellie-does-the-pushing://no';
+
 /**
- * Gives `origin` a push address that does not work, after what any of `envs` already tells git. The empty one first
- * clears a push address of the clone's own.
+ * Lets no push arrive, after what any of `envs` already tells git. `origin` gets an address that does not work; the
+ * empty one first clears a push address of the clone's own. Any other address, also one written out in full, is given
+ * that beginning when it is pushed to. Fetching is as it was. What stays open: a second remote with a push address of
+ * its own, and an address that the person's git settings rewrite for pushing (git takes the longest that fits).
  */
 export function pushNowhere(...envs: Env[]): Record<string, string> {
   const at = Math.max(
@@ -129,11 +133,13 @@ export function pushNowhere(...envs: Env[]): Record<string, string> {
       .filter(Number.isSafeInteger),
   );
   return {
-    GIT_CONFIG_COUNT: String(at + 2),
+    GIT_CONFIG_COUNT: String(at + 3),
     [`GIT_CONFIG_KEY_${at}`]: 'remote.origin.pushurl',
     [`GIT_CONFIG_VALUE_${at}`]: '',
     [`GIT_CONFIG_KEY_${at + 1}`]: 'remote.origin.pushurl',
-    [`GIT_CONFIG_VALUE_${at + 1}`]: 'shellie-does-the-pushing://no',
+    [`GIT_CONFIG_VALUE_${at + 1}`]: NO_PUSH,
+    [`GIT_CONFIG_KEY_${at + 2}`]: `url.${NO_PUSH}/.pushInsteadOf`,
+    [`GIT_CONFIG_VALUE_${at + 2}`]: '',
   };
 }
 
