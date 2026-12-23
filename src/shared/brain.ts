@@ -900,6 +900,8 @@ export type RefreshResult =
       /** Picture files of the mirror added, changed or removed. */
       attachments: number;
       warnings?: string[];
+      /** Confluence only: pages not copied because only some people may view them. */
+      leftOut?: number;
     }
   | { ok: false; message: string };
 

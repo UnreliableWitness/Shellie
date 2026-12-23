@@ -33,6 +33,8 @@ export const PAGE_READS = 3;
 export type WikiPage = {
   /** Folder names and the file name (ending in .md) as people read them; the writer makes them safe. */
   path: string[];
+  /** The page's title when the file name does not say it exactly. */
+  title?: string;
   /** What a warning calls the page when its path cannot be used. */
   label: string;
   sourceUrl: string;
@@ -50,6 +52,8 @@ export type WikiRead = {
   /** A wanted picture's bytes; null when the wiki does not have it. Never asked for a name that leaves the folder. */
   picture: (name: string) => Promise<Buffer | null>;
   warnings: string[];
+  /** How many pages were left out because only some people may view them, for a wiki that knows. */
+  leftOut?: number;
 };
 
 /** Whether a file is below a folder (not the folder itself) once both are resolved. */
@@ -57,7 +61,7 @@ const isBelow = (dir: string, file: string): boolean =>
   path.resolve(file).startsWith(path.resolve(dir) + path.sep);
 
 /** Makes a decoded page name safe as one file or folder name on every platform. */
-function safeSegment(name: string): string {
+export function safeSegment(name: string): string {
   const s = name
     // eslint-disable-next-line no-control-regex
     .replace(/[/\\\u0000-\u001f:?*"<>|]/g, '_')
@@ -122,9 +126,13 @@ async function recordDrops(
 /** A link destination that stays one link when the name has spaces or parentheses. */
 const linkPath = (p: string) => (/[\s()]/.test(p) ? `<${p}>` : p);
 
-/** The link from a page `depth` folders down to a picture's copy. */
+/** The path from a page `depth` folders down to a picture's copy. */
+export const picturePath = (name: string, depth: number): string =>
+  `${'../'.repeat(depth)}${ATTACHMENTS}/${name}`;
+
+/** The same as a link destination. */
 export const relativePicture = (name: string, depth: number): string =>
-  linkPath(`${'../'.repeat(depth)}${ATTACHMENTS}/${name}`);
+  linkPath(picturePath(name, depth));
 
 async function pruneEmptyDirs(dir: string): Promise<void> {
   let entries;
@@ -233,7 +241,8 @@ export async function writeWikiCopy(
       target,
       renderSource(
         {
-          title: page.path[page.path.length - 1].replace(/\.md$/i, ''),
+          title:
+            page.title ?? page.path[page.path.length - 1].replace(/\.md$/i, ''),
           source_url: page.sourceUrl,
           ingested_at: now().toISOString(),
           content_type: 'wiki-page',
@@ -286,5 +295,6 @@ export async function writeWikiCopy(
     pages: read.pages.length - skippedPages,
     attachments,
     ...(warnings.length ? { warnings } : {}),
+    ...(read.leftOut === undefined ? {} : { leftOut: read.leftOut }),
   };
 }

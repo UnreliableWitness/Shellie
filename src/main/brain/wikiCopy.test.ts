@@ -130,4 +130,13 @@ describe('the copy of a wiki in a brain', () => {
       '1 linked attachment not found in the wiki',
     ]);
   });
+
+  it('uses the title a reader gives and passes on how many pages it left out', async () => {
+    const r = await write([{ ...page('API (12).md'), title: 'API' }], {
+      leftOut: 5,
+    });
+    expect(r).toMatchObject({ pages: 1, leftOut: 5 });
+    const text = await fs.readFile(inWiki('API (12).md'), 'utf8');
+    expect(parseSourceFrontmatter(text)?.title).toBe('API');
+  });
 });
