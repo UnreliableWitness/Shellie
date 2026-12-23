@@ -6,6 +6,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aTidy,
   aTest,
 } from '../main/test-helpers/build';
 import type { Build } from './botBuild';
@@ -421,6 +422,36 @@ describe('the steps', () => {
       'todo',
       'todo',
     ]);
+  });
+
+  it('has the tidying up as a part of building, with its time', () => {
+    const rounds = [
+      aRound({ report: aDone(), checks: [aCheck()], workedMs: 1000 }),
+    ];
+    const at = { step: 'review' as const, rounds };
+    const going = { going: true };
+    const v = view({ ...at, tidy: aTidy() }, going);
+    expect(v.steps).toMatchObject({ build: 'busy', review: 'todo' });
+    expect(v.tidying).toBe('working');
+    expect(v.rounds[0]).toMatchObject({
+      check: { state: 'done' },
+      review: { state: 'todo' },
+      tidy: { workedMs: 60_000, says: null },
+    });
+    expect(v.used.workedMs).toBe(61_000);
+    expect(taskWork(aBuild({ ...at, tidy: aTidy() }), facts(going))?.says).toBe(
+      'Bot is building',
+    );
+    const over = view(
+      { ...at, tidy: aTidy({ at: 'over', came: 'tests' }) },
+      going,
+    );
+    expect(over.steps).toMatchObject({ build: 'done', review: 'busy' });
+    expect(over.tidying).toBeNull();
+    expect(over.rounds[0].tidy?.says).toBe(
+      'Tidying up broke the tests: back to the version before',
+    );
+    expect(view(at, going).rounds[0].tidy).toBeNull();
   });
 
   it('count the rounds anew after a Try again', () => {

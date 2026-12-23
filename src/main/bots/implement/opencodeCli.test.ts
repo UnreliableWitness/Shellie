@@ -7,6 +7,8 @@ import { runWithInput } from '../../services/prSummary';
 import { isWindows, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
 import { createRunLogs } from '../runLog';
+import { tidyPrompt } from './buildPrompts';
+import { readTidyReport } from './buildReport';
 import {
   buildAgent,
   buildLogId,
@@ -405,6 +407,24 @@ describe('how OpenCode is started', () => {
       });
     await x.call({ resume: 'old' } as Partial<BuildAgentCall>);
     expect(x.started().args.slice(-2)).toEqual(['--session', 'old']);
+  });
+
+  it('tidies up in the session it built in, and hands back what that needs', async () => {
+    const x = make({ lines: good });
+    const end = await x.call({
+      resume: 'old',
+      prompt: tidyPrompt({
+        out: '/out',
+        repositories: [{ name: 'web', path: wt, from: 'c0ffee' }],
+        fresh: null,
+        cutOff: false,
+        minutes: 20,
+      }),
+    } as Partial<BuildAgentCall>);
+    expect(x.started().args.slice(-2)).toEqual(['--session', 'old']);
+    expect(end.end === 'report' && readTidyReport(end.text, ['web'])).toEqual(
+      [],
+    );
   });
 
   it('takes a session OpenCode cannot be asked for as gone, after some tries', async () => {

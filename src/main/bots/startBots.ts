@@ -670,6 +670,7 @@ export async function startBots(d: StartBotsDeps): Promise<
           if (!page) throw new Error('The bot is not in the brain now.');
           return page.job;
         },
+        tidies: (build) => settingsOf(build.project).tidies.includes(build.bot),
         room,
         root,
         onLine: (build, line) => b.onLine?.(build.id, line),

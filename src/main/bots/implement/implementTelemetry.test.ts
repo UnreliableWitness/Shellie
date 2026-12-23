@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ImplementResult } from '../../../shared/botImplement';
 import type { BotRun } from '../BotStore';
-import { checkProps } from './implementTelemetry';
+import {
+  aBuild,
+  aCheck,
+  aDone,
+  aReview,
+  aRound,
+  aTidy,
+} from '../../test-helpers/build';
+import { checkProps, stepCounter } from './implementTelemetry';
 
 const said = (
   result: ImplementResult['result'],
@@ -101,5 +109,35 @@ describe('checkProps', () => {
         run({ endedAt: null, tokens: null, implement: said('clear', 0) }),
       ),
     ).toEqual({ step: 'clear', mode: 'live', outcome: 'clear', round: 0 });
+  });
+});
+
+describe('stepCounter', () => {
+  it('counts neither the tidying up as a check, nor its tokens as the review’s', () => {
+    const sent: Record<string, unknown>[] = [];
+    let now = 0;
+    const steps = stepCounter({
+      event: (_name, props) => void sent.push(props),
+      now: () => now,
+    });
+    const round = aRound({ report: aDone(), checks: [aCheck()], tokens: 10 });
+    const at = (tidy: ReturnType<typeof aTidy>, over = {}) =>
+      aBuild({ step: 'review', tidy, rounds: [{ ...round, ...over }] });
+    const working = at(aTidy());
+    steps.begin(working);
+    now = 5000;
+    const over = at(aTidy({ at: 'over', came: 'tidied' }), {
+      tokens: 40,
+      checks: [aCheck({ says: 'Again.' })],
+    });
+    steps.saved(working, over);
+    expect(sent).toEqual([]);
+    now = 7000;
+    const [r] = over.rounds;
+    steps.saved(over, {
+      ...over,
+      rounds: [{ ...r, tokens: 45, review: aReview() }],
+    });
+    expect(sent).toMatchObject([{ step: 'review', ms: 2000, tokens: 5 }]);
   });
 });

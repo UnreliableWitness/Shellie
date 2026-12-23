@@ -8,7 +8,7 @@
 
 /**
  * What Shellie or an agent is at, in the order a build has them. `tests-before`, `commits` and `tests` come again with
- * each round, `pulls` when a person pressed.
+ * each round, `tidy` comes once at most, and `pulls` when a person pressed.
  */
 export type BuildPhase =
   | 'worktree'
@@ -16,6 +16,7 @@ export type BuildPhase =
   | 'start-item'
   | 'tests-before'
   | 'agent'
+  | 'tidy'
   | 'commits'
   | 'tests'
   | 'review'
@@ -126,6 +127,8 @@ export function phaseWords(
       return p.spoken === false
         ? 'Waiting for the builder’s first word'
         : 'The builder works';
+    case 'tidy':
+      return 'Tidying up the change';
     case 'commits':
       return 'Looking at the commits';
     case 'tests':

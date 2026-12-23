@@ -4,6 +4,8 @@ import {
   holdsLane,
   MAX_BUILD_ROUNDS,
   mustFix,
+  openTidy,
+  tidyWords,
   type Build,
 } from '../../../shared/botBuild';
 import {
@@ -513,7 +515,21 @@ export function marksOf(was: Build, now: Build): Mark[] {
       say('The builder was not done in the time it has', 'bad');
     if (b.refused && b.refused !== a.refused)
       say(`The builder’s report was not taken: ${b.refused}`, 'warn');
-    if (b.checks.length > 0 && !isDeepStrictEqual(a.checks, b.checks)) {
+    const tidied = openTidy(was) && now.tidy?.at === 'over' ? now.tidy : null;
+    if (tidied) {
+      const isGood = tidied.came === 'tidied' || tidied.came === 'nothing';
+      say(tidyWords(tidied), isGood ? 'good' : 'warn');
+      for (const x of tidied.aside)
+        say(
+          `What it did there is still in git: ${x.repo} ${x.commit.slice(0, 10)}${x.files > 0 ? `, with ${plural(x.files, 'file')} it had not committed` : ''}`,
+        );
+    }
+    // The check of what was tidied is told by what that came to.
+    if (
+      b.checks.length > 0 &&
+      !openTidy(was) &&
+      !isDeepStrictEqual(a.checks, b.checks)
+    ) {
       const bad = failedChecks(b);
       if (bad.length === 0) say(`Round ${round} passed the check`, 'good');
       else
@@ -522,7 +538,7 @@ export function marksOf(was: Build, now: Build): Mark[] {
           'bad',
         );
     }
-    if (!a.recheck && b.recheck)
+    if (!a.recheck && b.recheck && !tidied)
       say('Something changed since the check, so Shellie checks again', 'warn');
     if (!a.review && b.review) {
       const n = mustFix(b.review).length;

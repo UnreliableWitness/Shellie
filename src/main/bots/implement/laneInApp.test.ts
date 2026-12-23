@@ -71,7 +71,7 @@ describe('the lane in the app', () => {
     await server.close();
   });
 
-  type Kind = 'clear' | 'build' | 'review';
+  type Kind = 'clear' | 'build' | 'tidy' | 'review';
   const app = async (o: { shadow?: boolean; live?: BuildTeller } = {}) => {
     const web = makeRepo('web');
     addOrigin(web);
@@ -85,6 +85,8 @@ describe('the lane in the app', () => {
     let titled = (_title: string): string | null => null;
     /** What the builder waits for before it writes; a stop ends the wait. */
     const held = { on: false };
+    /** What the agent does to its change when it tidies up. */
+    let tidies = (_cwd: string): void => undefined;
     const run: typeof runWithInput = async (command, x) => {
       const report =
         /((?:[A-Za-z]:)?[\\/]\S*?[\\/]out[\\/][\w-]+\.(?:json|md))/.exec(
@@ -94,7 +96,9 @@ describe('the lane in the app', () => {
       const kind: Kind = report.includes(`${path.sep}review${path.sep}`)
         ? 'review'
         : report.includes(`${path.sep}build${path.sep}`)
-          ? 'build'
+          ? x.input.includes('go over the change once and tidy it up')
+            ? 'tidy'
+            : 'build'
           : 'clear';
       seen.calls.push({ kind, cwd: x.cwd, env: { ...x.env } });
       const text = {
@@ -110,6 +114,7 @@ describe('the lane in the app', () => {
             { criterion: 1, did: 'Adds total.mjs.', proof: 'A new test.' },
           ],
         }),
+        tidy: { result: 'done', leftAlone: [] },
         review: aReview(),
       }[kind];
       if (kind === 'review')
@@ -155,6 +160,7 @@ describe('the lane in the app', () => {
           git(x.cwd, 'commit', '-q', '-m', 'Add the total');
         }
       }
+      if (kind === 'tidy') tidies(x.cwd);
       fs.mkdirSync(path.dirname(report), { recursive: true });
       fs.writeFileSync(report, JSON.stringify(text));
       const result = {
@@ -201,6 +207,10 @@ describe('the lane in the app', () => {
       conn,
       seen,
       held,
+      tidies: (how: typeof tidies) => {
+        tidies = how;
+        a.settings.bots.projects[conn.id].tidies = ['implementer'];
+      },
       titled: (find: typeof titled) => {
         titled = find;
       },
@@ -240,6 +250,74 @@ describe('the lane in the app', () => {
     ).toHaveLength(1);
     await s.bots.quit();
   }, 60_000);
+
+  it.each<[string, (cwd: string) => void, string, string]>([
+    [
+      'reviews what the agent tidied up',
+      (cwd) => {
+        fs.writeFileSync(
+          path.join(cwd, 'total.mjs'),
+          'export const total = (l) => l.reduce((a, b) => a + b);\n',
+        );
+        git(cwd, 'commit', '-qam', 'Simpler');
+      },
+      'tidied',
+      'Simpler',
+    ],
+    [
+      'reviews the version before when tidying up broke the tests',
+      (cwd) => {
+        fs.writeFileSync(
+          path.join(cwd, 'total.mjs'),
+          'export const total = () => 0;\n',
+        );
+        git(cwd, 'commit', '-qam', 'Too simple');
+      },
+      'tests',
+      'Add the total',
+    ],
+    [
+      'and when it left something uncommitted',
+      (cwd) => fs.writeFileSync(path.join(cwd, 'half.mjs'), 'half'),
+      'check',
+      'Add the total',
+    ],
+    [
+      'and what it had nothing to say of',
+      () => undefined,
+      'nothing',
+      'Add the total',
+    ],
+  ])(
+    '%s',
+    async (_, how, came, last) => {
+      const a = await app();
+      a.tidies(how);
+      const s = await a.start();
+      await s.tick();
+      await waitUntil(
+        () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+      );
+      const [b] = s.builds.all('c1');
+      const wt = a.taskOf(b)!.worktreePath!;
+      // The stand-in keeps no sessions, so it is a new one: with what that needs to know.
+      expect(kinds(a)).toEqual(['clear', 'build', 'tidy', 'review']);
+      expect(b.tidy).toMatchObject({ at: 'over', came, stayed: false });
+      expect(git(wt, 'log', '--format=%s', '-1').trim()).toBe(last);
+      expect(git(wt, 'status', '--porcelain')).toBe('');
+      expect(b.rounds).toHaveLength(1);
+      // The same guards and the same books as a call that builds.
+      const [, built, tidied] = a.seen.calls;
+      expect(Object.keys(tidied.env).toSorted()).toEqual(
+        Object.keys(built.env).toSorted(),
+      );
+      expect(tidied.cwd).toBe(built.cwd);
+      expect(a.taskOf(b)?.botSessions).toContain(b.rounds[0].session);
+      expect(s.builds.tokensToday('implementer', 'c1')).toBe(3000);
+      await s.bots.quit();
+    },
+    60_000,
+  );
 
   it('tells every phase in its order, with what the commands print, also over a quit', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-live-'));

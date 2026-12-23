@@ -437,6 +437,28 @@ describe('Take over', () => {
   });
 });
 
+describe('tidying up before the review', () => {
+  it('is kept for the Implementer, once, and taken off', async () => {
+    const { handlers } = make();
+    const now = () => botsOf(all, P).tidies;
+    expect(now()).toEqual([]);
+    await handlers['bot:tidyOf'](P, 'implementer', true);
+    await handlers['bot:tidyOf'](P, 'implementer', true);
+    expect(now()).toEqual(['implementer']);
+    await handlers['bot:tidyOf'](P, 'implementer', false);
+    expect(now()).toEqual([]);
+  });
+  it('is only for a bot that builds', async () => {
+    const { handlers } = make();
+    await expect(handlers['bot:tidyOf'](P, 'triage', true)).rejects.toThrow(
+      BUILD_REFUSALS.bot,
+    );
+    await expect(handlers['bot:tidyOf'](P, 'nobody', true)).rejects.toThrow(
+      'not in the brain',
+    );
+  });
+});
+
 describe('the limit of a day', () => {
   it('is kept for the Implementer, and null takes it off', async () => {
     const { handlers } = make();

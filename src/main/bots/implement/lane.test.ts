@@ -193,6 +193,13 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         end: 'report',
         text: JSON.stringify(flags.review),
       }),
+      tidy: {
+        wanted: () => false,
+        run: () => Promise.reject(new Error('Off.')),
+        left: async () => null,
+        files: async () => 0,
+        back: async () => null,
+      },
       ...o.steps,
     };
     const changed = vi.fn();

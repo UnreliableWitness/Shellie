@@ -4,7 +4,12 @@
  */
 
 import { isDeepStrictEqual } from 'node:util';
-import { failedChecks, mustFix, type Build } from '../../../shared/botBuild';
+import {
+  failedChecks,
+  mustFix,
+  openTidy,
+  type Build,
+} from '../../../shared/botBuild';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { BotRun } from '../BotStore';
 
@@ -100,6 +105,11 @@ export function stepCounter(d: { event?: ImplementEvent; now: () => number }): {
   return {
     begin,
     saved: (was, now) => {
+      if (was && openTidy(was)) {
+        // It is no step of its own here, and what it took is not the review's.
+        if (!openTidy(now)) begin(now);
+        return;
+      }
       const step = finished(was, now);
       if (!step) return;
       send(now, {

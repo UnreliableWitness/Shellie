@@ -32,7 +32,12 @@ import {
   type BuildAgentCall,
 } from './buildAgent';
 import type { BuildTeller, Came, MaskPart } from './buildLive';
-import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
+import {
+  buildPrompt,
+  nextRoundPrompt,
+  reviewPrompt,
+  tidyPrompt,
+} from './buildPrompts';
 import type { BuildStore } from './BuildStore';
 import { baselineOf, checkRound, isAsChecked, type CheckDeps } from './check';
 import type { ImplementDeps } from './clear';
@@ -52,6 +57,7 @@ import {
   type PipelineSteps,
 } from './pipeline';
 import { followSetup, setupOverdue } from './setupWatch';
+import { putBack, tidiedFiles, tidyLeft } from './tidyBack';
 
 export type StepsDeps = {
   builds: Pick<BuildStore, 'save' | 'get'>;
@@ -75,6 +81,8 @@ export type StepsDeps = {
   brainOf: (project: string) => { dir: string } | null;
   /** The bot's job, in the team's words, as its page has it now. */
   jobOf: (project: string, bot: string) => Promise<string>;
+  /** Whether the bot's agent tidies up its change before the review, in this project on this computer. */
+  tidies: (build: Pick<Build, 'project' | 'bot'>) => boolean;
   /** What is left today for the builds of this bot. */
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   /**
@@ -112,6 +120,9 @@ export const sessionsOf = (b: Pick<Build, 'rounds'>): string[] => [
 /** The folder of a build's agents; removed when the build has ended. */
 export const buildDir = (root: string, buildId: string): string =>
   path.join(root, buildId.replace(/[^\w.-]/g, '_'));
+
+/** A look while the build may be ending must not hold that up. */
+const LAST_LOOK_MS = 5000;
 
 const zeros = (text: string): string[] => text.split('\0').filter(Boolean);
 
@@ -397,6 +408,43 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     return base;
   };
 
+  /** A call in the builder's session, or in one that takes its place. */
+  const builderCall = (
+    b: Build,
+    what: 'agent' | 'tidy',
+    ask: { resume: string | null; timeLeftMs: number },
+    texts: { prompt: string; out: string },
+    heard: Heard,
+    signal: AbortSignal,
+  ): Promise<AgentEnd> =>
+    during(
+      b,
+      { what, limitMs: ask.timeLeftMs, quietMs: BUILD_TIMES.quiet },
+      () =>
+        agentCall(b, heard, signal, (common) => ({
+          ...common,
+          ...texts,
+          kind: 'build',
+          resume: ask.resume,
+          timeLeftMs: ask.timeLeftMs,
+          log: {
+            project: b.project,
+            id: buildLogId(b.id, 'build', b.rounds.length),
+          },
+        })),
+      agentCame,
+    );
+
+  /** Only what the project lets the agents of its tasks read. */
+  const builderBrain = async (b: Build, task: Task) =>
+    launch.brainToRead(task)
+      ? brainFor(
+          b,
+          path.join(buildDir(d.root, b.id), 'build', 'brain'),
+          await detailsOf(b),
+        )
+      : null;
+
   return {
     save: (b) => d.builds.save(b),
     kept: (id) => d.builds.get(id),
@@ -539,8 +587,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     unchanged: async (b, signal) => isAsChecked(await checkDeps(b), b, signal),
 
     build: async (b, ask, heard, signal) => {
-      const dir = buildDir(d.root, b.id);
-      const out = path.join(dir, 'build', 'out');
+      const out = path.join(buildDir(d.root, b.id), 'build', 'out');
       const task = taskOf(b);
       const { criteria } = b;
       const last = ask.last ?? undefined;
@@ -558,14 +605,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         });
       else {
         const places = await placesOf(b);
-        // Only what the project lets the agents of its tasks read.
-        const brain = launch.brainToRead(task)
-          ? await brainFor(
-              b,
-              path.join(dir, 'build', 'brain'),
-              await detailsOf(b),
-            )
-          : null;
+        const brain = await builderBrain(b, task);
         prompt = buildPrompt({
           job: await d.jobOf(b.project, b.bot),
           out,
@@ -586,28 +626,46 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           replies,
         });
       }
-      return during(
-        b,
-        {
-          what: 'agent',
-          limitMs: ask.timeLeftMs,
-          quietMs: BUILD_TIMES.quiet,
-        },
-        () =>
-          agentCall(b, heard, signal, (common) => ({
-            ...common,
-            kind: 'build',
-            resume: ask.resume,
-            timeLeftMs: ask.timeLeftMs,
-            prompt,
-            out,
-            log: {
-              project: b.project,
-              id: buildLogId(b.id, 'build', b.rounds.length),
-            },
+      return builderCall(b, 'agent', ask, { prompt, out }, heard, signal);
+    },
+
+    tidy: {
+      wanted: d.tidies,
+      run: async (b, ask, heard, signal) => {
+        const out = path.join(buildDir(d.root, b.id), 'build', 'out');
+        const task = taskOf(b);
+        const repositories = await Promise.all(
+          (await placesOf(b)).map(async ({ w, name }) => ({
+            name,
+            path: w.worktreePath,
+            from: await baseOf(w),
           })),
-        agentCame,
-      );
+        );
+        const prompt = tidyPrompt({
+          out,
+          repositories,
+          fresh:
+            ask.resume === null
+              ? {
+                  itemFile: taskFileOf(task),
+                  brain: await builderBrain(b, task),
+                }
+              : null,
+          cutOff: ask.cutOff,
+          minutes: Math.max(1, Math.floor(ask.timeLeftMs / 60_000)),
+        });
+        return builderCall(b, 'tidy', ask, { prompt, out }, heard, signal);
+      },
+      left: async (b) => {
+        try {
+          const soon = AbortSignal.timeout(LAST_LOOK_MS);
+          return await tidyLeft(await checkDeps(b), b, soon);
+        } catch {
+          return null;
+        }
+      },
+      files: async (b, signal) => tidiedFiles(await checkDeps(b), b, signal),
+      back: async (b, signal) => putBack(await checkDeps(b), b, signal),
     },
 
     reviewWorld: async (b) => {

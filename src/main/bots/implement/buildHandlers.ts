@@ -51,7 +51,7 @@ import { createLiveLogs } from './liveLog';
 type Channel = Extract<keyof Handlers, `build:${string}`>;
 export type BuildHandlers = Pick<
   Handlers,
-  Channel | 'bot:buildLimitOf' | 'bot:work'
+  Channel | 'bot:buildLimitOf' | 'bot:tidyOf' | 'bot:work'
 >;
 
 /** How many builds that are over a view holds; an older one comes with its run. */
@@ -490,6 +490,13 @@ export function createBuildHandlers(d: Deps) {
     );
   };
 
+  /** Throws for a bot that is not there, or that does not build. */
+  const mustBuild = async (project: string, botId: string): Promise<void> => {
+    const bot = (await d.botsOf(project)).find((b) => b.id === botId);
+    if (!bot) throw new Error(BOT_REFUSALS.gone);
+    if (bot.kind !== 'implementer') throw new Error(BUILD_REFUSALS.bot);
+  };
+
   const handlers: BuildHandlers = {
     'bot:work': async () => workNow(),
 
@@ -503,9 +510,7 @@ export function createBuildHandlers(d: Deps) {
           perDay > BUILD_LIMIT_MAX)
       )
         throw new Error(BUILD_REFUSALS.limit);
-      const bot = (await d.botsOf(project)).find((b) => b.id === botId);
-      if (!bot) throw new Error(BOT_REFUSALS.gone);
-      if (bot.kind !== 'implementer') throw new Error(BUILD_REFUSALS.bot);
+      await mustBuild(project, botId);
       await d.update(project, (s) => {
         const { [botId]: _was, ...buildLimits } = s.buildLimits;
         return {
@@ -516,6 +521,20 @@ export function createBuildHandlers(d: Deps) {
       });
       // A build that waited for it goes on now.
       void d.lane()?.tick();
+    },
+
+    // A build that is going looks at it when it gets there.
+    'bot:tidyOf': async (project, botId, on) => {
+      d.connectionOf(project);
+      if (!d.builds) throw new Error(BUILD_REFUSALS.off);
+      await mustBuild(project, botId);
+      await d.update(project, (s) => ({
+        ...s,
+        tidies: [
+          ...s.tidies.filter((id) => id !== botId),
+          ...(on ? [botId] : []),
+        ],
+      }));
     },
 
     'build:openPulls': (project, buildId) =>
@@ -593,6 +612,7 @@ export function createBuildHandlers(d: Deps) {
 export const BUILD_CHANNELS = [
   'bot:work',
   'bot:buildLimitOf',
+  'bot:tidyOf',
   'build:openPulls',
   'build:takeOver',
   'build:stop',

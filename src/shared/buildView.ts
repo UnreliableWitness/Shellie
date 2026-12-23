@@ -4,6 +4,8 @@ import {
   holdsLane,
   MAX_BUILD_ROUNDS,
   mustFix,
+  openTidy,
+  tidyWords,
   type Build,
   type BuildRound,
   type BuildState,
@@ -167,6 +169,8 @@ export type BuildRoundView = {
     workedMs: number | null;
     found: BuildCheckView[];
   };
+  /** The agent tidied up its change in this round; null when it did not. `says`: what it came to, once it is over. */
+  tidy: { workedMs: number; says: string | null } | null;
   review: {
     state: BuildStepState;
     workedMs: number;
@@ -226,6 +230,8 @@ export type BuildView = {
   /** The round it is in, of at most so many; 0 before the first. */
   round: { now: number; of: number };
   rounds: BuildRoundView[];
+  /** How far the tidying up is that goes on, or waits; null while there is none. It is a part of building. */
+  tidying: 'working' | 'check' | 'back' | null;
   /** The task's home first. */
   repositories: {
     name: string;
@@ -715,6 +721,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
   const waits = buildWaits(b, f);
   const now = stateNow(b, waits);
   const last = b.rounds.at(-1);
+  const tidying = openTidy(b)?.at;
   const answered = answeredFindings(b.rounds);
   const answers = new Map(answered.map((a) => [a.finding.id, a.reason]));
 
@@ -768,7 +775,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       ? mustFix(r.review).length > 0
         ? 'failed'
         : 'done'
-      : isLast && b.step === 'review'
+      : isLast && b.step === 'review' && !tidying
         ? now
         : 'todo';
     return {
@@ -798,6 +805,13 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
         workedMs: r.checkMs ?? null,
         found: r.checks.map((c) => checkView(c, isLast)),
       },
+      tidy:
+        b.tidy?.round === i + 1
+          ? {
+              workedMs: b.tidy.workedMs,
+              says: b.tidy.at === 'over' ? tidyWords(b.tidy) : null,
+            }
+          : null,
       review: {
         state: review,
         workedMs: r.reviewMs,
@@ -820,7 +834,9 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     mustFix(review).length > 0;
   const at = isOnReview
     ? 2
-    : ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
+    : tidying
+      ? 1
+      : ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
   const step = (n: number): BuildStepState =>
     n < at ? 'done' : n > at ? 'todo' : isOnReview ? 'failed' : now;
   const committed = last?.checks.filter((c) => c.what === 'committed') ?? [];
@@ -854,6 +870,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     },
     round: { now: b.rounds.length - b.roundsBefore, of: MAX_BUILD_ROUNDS },
     rounds: b.rounds.map(roundView),
+    tidying: tidying && tidying !== 'over' ? tidying : null,
     repositories: b.repositories.map((name) => {
       const w = f.task?.workspaces.find((x) => nameOf(x) === name);
       const check = committed.find((c) => c.repo === name);
@@ -930,7 +947,9 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
         tokens: sum(b.rounds.map((r) => r.reviewTokens)),
         eur: sumEur(b.rounds.map((r) => r.reviewEur)),
       },
-      workedMs: sum(b.rounds.map((r) => r.workedMs + r.reviewMs)),
+      workedMs:
+        sum(b.rounds.map((r) => r.workedMs + r.reviewMs)) +
+        (b.tidy?.workedMs ?? 0),
       since: f.going ? (last?.callAt ?? null) : null,
     },
     taskId: f.task?.id ?? null,
@@ -994,7 +1013,7 @@ export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
     says:
       b.step === 'task'
         ? 'Bot is setting up'
-        : b.step === 'review'
+        : b.step === 'review' && !openTidy(b)
           ? 'Bot is reviewing'
           : 'Bot is building',
   };

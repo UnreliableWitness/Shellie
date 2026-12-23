@@ -66,6 +66,39 @@ function perCriterion(
   return skipped < 0 ? out : `The report skips criterion ${skipped + 1}.`;
 }
 
+/** The files the agent found and did not touch, a person's. */
+const leftAloneOf = (
+  r: Said,
+  repositories: Build['repositories'],
+): BuildReport['leftAlone'] =>
+  list(r.leftAlone)
+    .flatMap((x) => {
+      const f = obj(x);
+      const file = text(f ? f.file : x);
+      if (!file) return [];
+      const repo =
+        text(f?.repo) ?? (repositories.length === 1 ? repositories[0] : null);
+      return [
+        {
+          repo: repo && clip(repo, BUILD_LIMITS.place),
+          file: clip(tidy(file), BUILD_LIMITS.place),
+        },
+      ];
+    })
+    .slice(0, BUILD_LIMITS.leftAlone);
+
+/**
+ * The files of a person that the agent found while it tidied up. Its report says nothing else that is needed: what it
+ * did, Shellie sees for itself. Null for one that cannot be read: the agent did not get to its end.
+ */
+export function readTidyReport(
+  report: string,
+  repositories: Build['repositories'],
+): BuildReport['leftAlone'] | null {
+  const r = parsed(report);
+  return typeof r === 'string' ? null : leftAloneOf(r, repositories);
+}
+
 /**
  * What the builder handed back at the end of a round: the text of its report file. It only says what the builder
  * claims; Shellie's own check and the review come after it.
@@ -84,21 +117,7 @@ export function readBuildReport(
   if (r.leftAlone === undefined) r.leftAlone = [];
   const unnamed = missingList(r, ['leftAlone']);
   if (unnamed) return { failed: unnamed };
-  const leftAlone = list(r.leftAlone)
-    .flatMap((x) => {
-      const f = obj(x);
-      const file = text(f ? f.file : x);
-      if (!file) return [];
-      const repo =
-        text(f?.repo) ?? (repositories.length === 1 ? repositories[0] : null);
-      return [
-        {
-          repo: repo && clip(repo, BUILD_LIMITS.place),
-          file: clip(tidy(file), BUILD_LIMITS.place),
-        },
-      ];
-    })
-    .slice(0, BUILD_LIMITS.leftAlone);
+  const leftAlone = leftAloneOf(r, repositories);
   if (r.result === 'stuck') {
     const reason = short(r.reason, BUILD_LIMITS.reason);
     if (!reason) return { failed: 'The report says stuck without a reason.' };
