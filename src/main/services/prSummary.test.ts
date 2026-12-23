@@ -295,6 +295,35 @@ describe('runWithInput', () => {
     expect(lines.sort()).toEqual(['one', 'out', 'two']);
   });
 
+  it('hands on the states of a progress bar as they come, when asked, beside its line', async () => {
+    const script = `
+      const w = (b) => new Promise((r) => process.stdout.write(b, r));
+      const wait = () => new Promise((r) => setTimeout(r, 40));
+      (async () => {
+        await w('10%\\r'); await wait();
+        await w('5'); await wait();
+        await w('0%\\r90%'); await wait();
+        await w('\\r100%\\r\\nend\\r\\n');
+      })();`;
+    const run = async (lineStates: boolean) => {
+      const lines: string[] = [];
+      await runWithInput(
+        { command: node, args: ['-e', script] },
+        {
+          cwd: process.cwd(),
+          input: '',
+          timeoutMs: 10_000,
+          onLine: (l) => lines.push(l),
+          ...(lineStates ? { lineStates } : {}),
+        },
+      );
+      return lines;
+    };
+    const whole = ['10%\r50%\r90%\r100%', 'end'];
+    expect(await run(true)).toEqual(['10%\r', '50%\r', '90%\r', ...whole]);
+    expect(await run(false)).toEqual(whole);
+  });
+
   it('cuts a very long line for onLine and keeps the whole output', async () => {
     const lines: string[] = [];
     const out = await runWithInput(

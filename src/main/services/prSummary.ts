@@ -269,9 +269,32 @@ export const KILL_WAIT_MS = 2000;
 /** The longest line `onLine` is given, unless `lineMax` says otherwise. */
 const LINE_MAX = 65_536;
 
-/** Cuts text that arrives in pieces into lines; `end` gives an unterminated last one. */
-function lineCutter(give: (line: string) => void, max: number) {
+/**
+ * Cuts text that arrives in pieces into lines; `end` gives an unterminated last one. `giveState` is given each part of
+ * a line that ends with a CR, with that CR, as soon as it is there: what a progress bar draws over.
+ */
+function lineCutter(
+  give: (line: string) => void,
+  max: number,
+  giveState?: (state: string) => void,
+) {
   let line = '';
+  let state = '';
+  /** `isEnd`: the line ends here, so a CR before that is part of its end. */
+  const states = (text: string, isEnd: boolean) => {
+    if (!giveState) return;
+    let from = 0;
+    for (
+      let at = text.indexOf('\r');
+      at !== -1 && !(isEnd && at === text.length - 1);
+      at = text.indexOf('\r', from)
+    ) {
+      giveState(`${(state + text.slice(from, at)).slice(0, max)}\r`);
+      state = '';
+      from = at + 1;
+    }
+    state = isEnd ? '' : (state + text.slice(from)).slice(0, max);
+  };
   // A line far past the cut is not kept whole in memory.
   const add = (text: string) => {
     if (line.length < max * 2) line += text;
@@ -289,11 +312,15 @@ function lineCutter(give: (line: string) => void, max: number) {
         at !== -1;
         at = text.indexOf('\n', from)
       ) {
-        add(text.slice(from, at));
+        const part = text.slice(from, at);
+        states(part, true);
+        add(part);
         flush();
         from = at + 1;
       }
-      add(text.slice(from));
+      const part = text.slice(from);
+      states(part, false);
+      add(part);
     },
     end: () => {
       if (line !== '') flush();
@@ -326,6 +353,11 @@ export function runWithInput(
     lineMax?: number;
     /** `onLine` is given the lines of standard error too, as they arrive between the others. */
     bothOutputs?: boolean;
+    /**
+     * `onLine` is also given what a line shows before it is whole, each time a progress bar goes back to its start: a
+     * text that ends with a CR, which no whole line does then. The whole line comes too, as always.
+     */
+    lineStates?: boolean;
     /**
      * For a command that starts others (a test run): what it started is ended with it, on a stop and at the time
      * limit; on macOS also when it ends by itself. What it leaves behind on Windows then is not waited for.
@@ -381,19 +413,27 @@ export function runWithInput(
     };
     o.signal?.addEventListener('abort', onAbort, { once: true });
     const lineMax = o.lineMax ?? LINE_MAX;
-    const giveLine = (line: string) => {
-      const whole = line.endsWith('\r') ? line.slice(0, -1) : line;
+    const handOn = (line: string) => {
       try {
-        o.onLine?.(whole.slice(0, lineMax));
+        o.onLine?.(line);
       } catch (e) {
         console.error('[run] a line could not be handled', e);
       }
     };
+    const giveLine = (line: string) => {
+      const whole = o.lineStates
+        ? line.slice(0, lineMax).replace(/\r+$/, '')
+        : line.endsWith('\r')
+          ? line.slice(0, -1)
+          : line;
+      handOn(whole.slice(0, lineMax));
+    };
+    const giveState = o.lineStates ? handOn : undefined;
     // Chunks end anywhere, also inside a character: decoded as a stream, then cut into lines.
     const outText = new StringDecoder('utf8');
-    const outLines = lineCutter(giveLine, lineMax);
+    const outLines = lineCutter(giveLine, lineMax, giveState);
     const errText = new StringDecoder('utf8');
-    const errLines = lineCutter(giveLine, lineMax);
+    const errLines = lineCutter(giveLine, lineMax, giveState);
     const take = (text: string) => {
       if (out.length < 4_000_000) out += text;
       if (o.onLine) outLines.take(text);

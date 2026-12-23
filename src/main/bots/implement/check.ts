@@ -218,10 +218,13 @@ async function runTests(
         signal: ending.signal,
         onLine: (line) => {
           started.soon();
+          // Only a state of a line that is not whole yet: for who looks, not to be counted.
+          if (line.endsWith('\r')) return d.watch?.print(line);
           onLine(line);
-          d.watch?.print(`${line}\n`);
+          d.watch?.print(`${line.slice(line.lastIndexOf('\r') + 1)}\n`);
         },
         bothOutputs: true,
+        lineStates: true,
         ownGroup: true,
       },
     );

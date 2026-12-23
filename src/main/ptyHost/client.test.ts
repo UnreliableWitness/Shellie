@@ -73,7 +73,12 @@ describe('PtyHostClient.run', () => {
 
   it('hands on how a run is to be read and ended', () => {
     const { client, hosts } = fakeHosts();
-    const o = { lineMax: 9, bothOutputs: true, ownGroup: true };
+    const o = {
+      lineMax: 9,
+      bothOutputs: true,
+      lineStates: true,
+      ownGroup: true,
+    };
     void client.run(
       { command: 'claude', args: [] },
       { cwd: '/b', input: '', timeoutMs: 1000, ...o },

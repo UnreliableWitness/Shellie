@@ -56,7 +56,12 @@ describe('createPtyHost', () => {
   });
 
   it('reads and ends a run as it was asked to', () => {
-    const o = { lineMax: 9, bothOutputs: true, ownGroup: true };
+    const o = {
+      lineMax: 9,
+      bothOutputs: true,
+      lineStates: true,
+      ownGroup: true,
+    };
     const run = vi.fn(async () => '');
     createPtyHost(
       () => undefined,

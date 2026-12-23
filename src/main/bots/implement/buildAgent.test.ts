@@ -956,6 +956,23 @@ describe.skipIf(isWindows)('a shell loop it left running', () => {
 });
 
 describe('its log', () => {
+  it('gives a very long line whole to who reads it, and keeps the start', async () => {
+    const lines: string[] = [];
+    const text = `${'x'.repeat(60_000)} hunter2`;
+    const x = make([
+      { say: says('m1', [{ type: 'text', text }]) },
+      { say: result() },
+    ]);
+    await x.call({
+      mask: (t: string) => t.replaceAll('hunter2', '[KEY]'),
+      onLine: (l) => lines.push(l),
+    });
+    expect(() => JSON.parse(lines[0]) as unknown).not.toThrow();
+    expect(lines[0]).toContain('x [KEY]');
+    const { log } = await x.logs.read('c1', 'b1-build-1');
+    expect(log!.length).toBeLessThan(55_000);
+  });
+
   it('holds every line and the report with the secret values taken out, and grows over the calls of a round', async () => {
     const secret = 'top"secret\nvalue';
     const mask = (t: string) => t.replaceAll(secret, '[KEY]');
