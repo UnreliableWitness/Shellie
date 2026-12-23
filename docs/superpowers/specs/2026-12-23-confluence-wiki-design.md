@@ -1,6 +1,6 @@
 # Confluence as a brain's wiki (design, 2026-12-23)
 
-Status: approved by the owner on 2026-12-23.
+Status: approved by the owner on 2026-12-23. Corrected the same day after checks on a real site: see "Checked on a real site"; the changes are in section 4 and wait for the owner's review with step 2's plan.
 
 ## Intent
 
@@ -73,9 +73,10 @@ Code that shows a wiki's name and start page goes through one shared helper inst
 
 ### 4. Reading
 
-- List the space's current pages (`GET /wiki/api/v2/spaces/{id}/pages`, 250 at a time). Each carries its id, title, parent and version number. A parent can be a folder: folders become directories, looked up by id. For one page and its children, keep the pages whose parents lead to it.
-- Fetch bodies in storage format only for pages whose version differs from the cache in `<brain>/.mirror` (already outside git), in batches (`GET /pages?id=…&body-format=storage`).
-- Convert every page from the cache at each refresh. A renamed page then corrects the links to it, and a better converter reaches pages that did not change.
+- List the space's current pages with their text (`GET /wiki/api/v2/spaces/{id}/pages?body-format=storage`, up to 250 at a time). Each carries its id, title, parent and storage-format body. A parent can be a folder: folders become directories, looked up by id. For one page and its children, keep the pages whose parents lead to it.
+- No page is cached: every refresh reads and converts all of them. Links name a page by its title, and a rename rewrites them in other pages without raising those pages' versions, so a cache by version would keep dead links. It also leaves no copy of a restricted page behind.
+- Only downloaded pictures are kept, in `<brain>/.mirror` (already outside git), by attachment id and version.
+- Which pages were copied last time is read from the page id in each copy's `source_url`, so nothing else has to be stored and a new keeper has it too.
 - Pictures and files come through the page's attachment list. The download answers with a redirect: the sign-in is not sent on to another host.
 - On 429, wait as `Retry-After` says, within a limit, then fail the refresh.
 - **All or nothing:** any failed listing, body or restriction check fails the whole refresh and writes nothing. So does a space that suddenly lists no pages while the brain has some. A failed picture is a warning, as today.
@@ -89,11 +90,11 @@ Code that shows a wiki's name and start page goes through one shared helper inst
 
 - A page that only some people may view is left out, with everything under it. This holds for **every brain, shared or not**: a brain's git history goes along when it is shared later.
 - Confluence reports a page's own restriction, not an inherited one (`GET /pages/{id}/restriction-state`: "Inherited restrictions are not included"). So Shellie follows the parents itself, including those above the chosen start page.
-- Restricting a page is assumed not to raise its version, so this is checked for every page at every refresh: one small request per page.
+- Restricting a page does not raise its version, so this is checked for every page at every refresh: one small request per page.
 - If the chosen start page, or a parent of it, is restricted, the wiki cannot be followed and Shellie says why.
 - The refresh says how many pages were left out, not which. Pages the signed-in person cannot see at all are not in that count.
 - Folders, whiteboards and databases can be parents too, and each has its own `restriction-state` request. They are checked the same way.
-- A page restricted later leaves `sources/wiki/` and the cache at the next refresh. What was already committed stays in the git history, and what the agent wrote from it stays on the brain's pages.
+- A page restricted later leaves `sources/wiki/` at the next refresh. What was already committed stays in the git history, and what the agent wrote from it stays on the brain's pages.
 - A space that is itself closed to most of the company is not a page restriction. The choice screen says that everyone who shares the brain will be able to read what is copied.
 
 ### 6. Converting
@@ -113,6 +114,7 @@ Storage format is parsed as XML-like markup, rewritten to plain HTML, then passe
 | Status | Its text |
 | Mention of a person | "a person" (names are not looked up) |
 | Table of contents, children list | Left out: they are navigation |
+| Editor blocks without a macro (`ac:adf-extension`, such as a decision) | Their fallback content |
 | Any other macro | Its text content if it has any, and a line `[Confluence macro "jira" is not copied: open the page](…)` |
 
 A page that cannot be parsed is written as a title and a link to Confluence, with a warning.
@@ -164,7 +166,21 @@ Each is its own pull request. Nothing is visible to users before step 3.
 - Shared: a brain with `confluence.json` opened by the last release before this.
 - Screens at 960 × 600 and 1440 × 900, dark and light.
 
-**Not yet proven:** the API facts come from Atlassian's published API definition (2026-12-23), not from a live site. That restricting a page leaves its version alone, that hidden pages are absent from the listing, how to find the `cloudId`, and the exact markup of macros on Cloud must be checked on a real site at the start of step 2.
+## Checked on a real site
+
+On 2026-12-23, on a test site with the space made by `tools/confluence/seed-test-space.mjs`:
+
+- The `cloudId` comes from `https://<site>/_edge/tenant_info`, without signing in. A token without scopes works on the site and through the gateway.
+- Restricting a page leaves its version at 1. `restriction-state` says `VIEW_RESTRICTED` for it and `OPEN` for its child. It answers for folders too.
+- Renaming a page rewrites the links in pages that point to it, without changing their version.
+- A page in the trash is absent from the listing; asked for by id it answers 200 with `status: "trashed"`. An id that does not exist answers 404.
+- A listing's `next` link starts with `/wiki/`, also through the gateway: it needs the gateway's prefix put before it.
+- A download answers 302 to `api.media.atlassian.com`.
+- Live docs are listed as pages with `subtype: "live"` and read the same way.
+- The current editor saves its panels as `panel`, `tip` and `info` macros, and a decision list as `ac:adf-extension` with an `ac:adf-fallback`.
+- Links carry `ri:content-title`, and `ri:space-key` only sometimes.
+
+**Still not proven:** that a page hidden from the signed-in person is absent from the listing (needs a second account); the list of scopes (needs a token with scopes); what a 429 looks like; a space with thousands of pages.
 
 ## Calls made
 
@@ -179,4 +195,4 @@ Each is its own pull request. Nothing is visible to users before step 3.
 
 ## Left to the builder
 
-The XML parser, batch sizes and concurrency, the cache's format, the wait limit on 429, component boundaries and exact wording.
+The XML parser, batch sizes and concurrency, the wait limit on 429, component boundaries and exact wording.
