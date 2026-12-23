@@ -13,6 +13,8 @@ const FILE_LINES = 2_000;
 /** More than such a file can hold: another program's, or a damaged one. */
 const READ_MAX = 8_000_000;
 const WRITE_MS = 500;
+/** It holds pieces of code and what commands printed: for this user only. */
+const MODE = 0o600;
 const END = '.live.jsonl';
 const SAFE = /^[\w-]+$/;
 
@@ -26,6 +28,8 @@ export type LiveLogs = {
     line: BuildLogLine,
     all: BuildLogLine[],
   ) => void;
+  /** Takes the log of a build away. */
+  remove: (project: string, buildId: string) => Promise<void>;
   /** Writes what is not written yet. */
   flush: () => Promise<void>;
 };
@@ -92,8 +96,9 @@ export function createLiveLogs(root: string): LiveLogs {
           ? fs.writeFile(
               f.file,
               all.map((l) => `${JSON.stringify(l)}\n`).join(''),
+              { mode: MODE },
             )
-          : fs.appendFile(f.file, pending),
+          : fs.appendFile(f.file, pending, { mode: MODE }),
       )
       // A log that cannot be written costs the build nothing.
       .catch(() => undefined);
@@ -144,6 +149,15 @@ export function createLiveLogs(root: string): LiveLogs {
       f.all = all;
       f.timer ??= setTimeout(() => void write(f), WRITE_MS);
       f.timer.unref();
+    },
+    remove: async (project, id) => {
+      if (!SAFE.test(project) || !SAFE.test(id)) return;
+      const key = `${project}/${id}`;
+      const f = files.get(key);
+      files.delete(key);
+      if (f?.timer) clearTimeout(f.timer);
+      await f?.writing;
+      await fs.rm(nameOf(project, id), { force: true }).catch(() => undefined);
     },
     flush: async () => {
       await Promise.all([...files.values()].map(write));

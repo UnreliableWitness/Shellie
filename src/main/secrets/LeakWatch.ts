@@ -71,9 +71,9 @@ export class LeakWatch {
     data: string,
     carry: string,
     final: boolean,
-  ): { text: string; carry: string } {
+  ): { text: string; carry: string; found: number } {
     const r = this.matcherFor(o.taskId).mask(data, carry, final);
-    return { text: r.text, carry: r.carry };
+    return { text: r.text, carry: r.carry, found: r.hits.length };
   }
 
   state(terminalId: string): LeakState | null {

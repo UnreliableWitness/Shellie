@@ -377,7 +377,8 @@ describe('the lane in the app', () => {
     expect(two.lane.usesRepo({ id: a.repoId, connectionId: 'c1' })).toBe(true);
     await a.h['tasks:discard'](taskId!);
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
-    expect(ado.tags(7)).toContain('implementer-check-failed');
+    // The build is kept before the item is written.
+    await waitUntil(() => ado.tags(7).includes('implementer-check-failed'));
     expect(ado.tags(7).join()).not.toContain('implementer-working');
     await two.bots.quit();
   }, 60_000);

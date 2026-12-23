@@ -36,14 +36,16 @@ export function outputLines(rows = SCREEN_ROWS) {
       gone += over;
     }
   };
-  const put = (text: string) => {
+  /** `isAlone`: nothing stays behind it on its line. */
+  const put = (text: string, isAlone: boolean) => {
     const was = lines[row];
     if (col < LINE_KEPT) {
       const before = was.length < col ? was.padEnd(col) : was.slice(0, col);
-      lines[row] = `${before}${text}${was.slice(col + text.length)}`.slice(
-        0,
-        LINE_KEPT,
-      );
+      lines[row] =
+        `${before}${text}${isAlone ? '' : was.slice(col + text.length)}`.slice(
+          0,
+          LINE_KEPT,
+        );
     }
     col += text.length;
   };
@@ -97,7 +99,7 @@ export function outputLines(rows = SCREEN_ROWS) {
     }
   };
 
-  const write = (chunk: string): void => {
+  const write = (chunk: string, isAlone = false): void => {
     const s = rest + chunk;
     rest = '';
     let i = 0;
@@ -123,30 +125,40 @@ export function outputLines(rows = SCREEN_ROWS) {
         col = Math.max(0, col - 1);
         i += 1;
       } else if (c === '\t') {
-        put(' '.repeat(8 - (col % 8)));
+        put(' '.repeat(8 - (col % 8)), isAlone);
         i += 1;
       } else if (c < ' ' || c === '\x7f') i += 1;
       else {
         let end = i + 1;
         while (end < s.length && s[end] >= ' ' && s[end] !== '\x7f') end += 1;
-        put(s.slice(i, end));
+        put(s.slice(i, end), isAlone);
         i = end;
       }
     }
   };
 
+  /** Without the empty ones at the end. */
+  const shown = (): string[] => {
+    const all = lines.map((l) => l.trimEnd());
+    while (all.length > 0 && all.at(-1) === '') all.pop();
+    return all.slice(-OUTPUT_KEPT);
+  };
+
   return {
     write,
+    lines: shown,
+    /** The lines as they would be with `chunk` written too. */
+    linesWith: (chunk: string): string[] => {
+      const was = { lines: [...lines], row, col, gone, rest };
+      write(chunk);
+      const all = shown();
+      ({ lines, row, col, gone, rest } = was);
+      return all;
+    },
     /** Where the cursor is, counted from the first line there was. */
     row: (): number => gone + row,
     /** A line as it is drawn, by that count; nothing for one that is gone or was not there yet. */
     line: (n: number): string => (lines[n - gone] ?? '').trimEnd(),
-    /** Without the empty ones at the end. */
-    lines: (): string[] => {
-      const all = lines.map((l) => l.trimEnd());
-      while (all.length > 0 && all.at(-1) === '') all.pop();
-      return all.slice(-OUTPUT_KEPT);
-    },
   };
 }
 export type OutputLines = ReturnType<typeof outputLines>;

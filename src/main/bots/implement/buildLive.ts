@@ -27,12 +27,15 @@ import { agentSaid } from './buildProgress';
 import type { LiveLogs } from './liveLog';
 import { outputLines, type OutputLines } from './outputLines';
 
-/** Takes the secrets out of a text that comes in parts (`LeakWatch.mask`): `carry` may be the start of one. */
+/**
+ * Takes the secrets out of a text that comes in parts (`LeakWatch.mask`): `carry` may be the start of one, `found` is
+ * how many there were.
+ */
 export type MaskPart = (
   data: string,
   carry: string,
   final: boolean,
-) => { text: string; carry: string };
+) => { text: string; carry: string; found: number };
 
 type Of = Pick<Build, 'id' | 'project' | 'taskId'>;
 type Tone = BuildLogLine['tone'];
@@ -72,6 +75,8 @@ export type BuildTeller = {
   agent: (b: Of, line: string, quietMs: number | null) => void;
   /** The build was saved: what it came to is told from that. */
   saved: (was: Build | null, kept: Build) => void;
+  /** The task of the build was discarded: its log goes too. */
+  removed: (b: Of) => Promise<void>;
   /** Writes what is not on disk yet: Shellie ends. */
   flush: () => Promise<void>;
 };
@@ -209,18 +214,22 @@ export function createBuildLive(d: {
     const r = out.mask(out.pending, out.carry, final);
     out.pending = '';
     out.carry = r.carry;
-    out.screen.write(r.text);
+    // The name is shorter or longer than the value: what stood behind it can be the end of one.
+    out.screen.write(r.text, r.found > 0);
   };
   const shown = (s: State): BuildOutput | null => {
     const { out } = s;
     if (!out) return null;
     takeIn(s);
     // Once more over whole lines, before anything is cut: a value can be drawn in parts.
-    const text = out.mask(
-      out.screen.lines().join('\n') + heldBack(out.carry),
-      '',
-      true,
-    ).text;
+    const clean = (lines: string) => out.mask(lines, '', true);
+    const drawn = clean(out.screen.lines().join('\n') + heldBack(out.carry));
+    // What is held back can make a value of what is drawn already, when its end was drawn first.
+    const whole =
+      out.carry === ''
+        ? drawn
+        : clean(out.screen.linesWith(out.carry).join('\n'));
+    const { text } = whole.found > drawn.found ? whole : drawn;
     const hide = s.folders?.hide ?? ((t: string) => t);
     return {
       command: out.command,
@@ -447,6 +456,19 @@ export function createBuildLive(d: {
         placesOf(s, kept);
         for (const m of marks) mark(s, m.text, m.tone);
       });
+    },
+    removed: async (b) => {
+      const s = stateOf(b);
+      await s.loading;
+      Object.assign(s, {
+        lines: [],
+        now: null,
+        phase: null,
+        part: null,
+        out: null,
+      });
+      s.changed.clear();
+      await d.logs.remove(b.project, b.id);
     },
     flush: () => d.logs.flush(),
   };

@@ -39,6 +39,22 @@ it('is there after a restart, with each line as it was last', async () => {
   ]);
 });
 
+it('is for this user only, and goes when it is no longer wanted', async () => {
+  const logs = createLiveLogs(root);
+  logs.add('c1', 'b1', line(1), [line(1)]);
+  await logs.flush();
+  logs.add('c1', 'b1', line(2), [line(1), line(2)]);
+  await logs.flush();
+  if (process.platform !== 'win32')
+    expect(fs.statSync(fileOf('b1')).mode & 0o777).toBe(0o600);
+  logs.add('c1', 'b1', line(3), [line(1), line(2), line(3)]);
+  await logs.remove('c1', 'b1');
+  await logs.flush();
+  expect(fs.existsSync(fileOf('b1'))).toBe(false);
+  await logs.remove('../c1', 'b1');
+  await logs.remove('c1', 'none');
+});
+
 it('is nothing for a build without one, and reads past what is damaged', async () => {
   const logs = createLiveLogs(root);
   expect(await logs.read('c1', 'old')).toEqual([]);

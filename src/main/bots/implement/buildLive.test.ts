@@ -35,12 +35,16 @@ afterEach(() => vi.useRealTimers());
 const logs: LiveLogs = {
   read: async (_p, id) => disk.get(id) ?? [],
   add: (_p, id, _line, all) => void disk.set(id, all),
+  remove: async (_p, id) => void disk.delete(id),
   flush: async () => undefined,
 };
 const matcher = LeakMatcher.from([
   { name: 'API_KEY', env: 'development', value: SECRET },
 ]);
-const mask: MaskPart = (data, carry, final) => matcher.mask(data, carry, final);
+const mask: MaskPart = (data, carry, final) => {
+  const { hits, ...r } = matcher.mask(data, carry, final);
+  return { ...r, found: hits.length };
+};
 const make = () =>
   createBuildLive({
     logs,
@@ -204,6 +208,20 @@ describe('what a command prints', () => {
     expect(out!.lines.join('')).toBe('key=');
   });
 
+  it.each([
+    ['its end first', ['\x1b[19Gbattery', '\rkey=correct-horse-']],
+    [
+      'its end first, and then whole',
+      ['\x1b[19Gbattery', `\rkey=${SECRET}`, '\r\nok\n'],
+    ],
+    ['its start above other lines', ['\n\nlast\x1b[1;1Hkey=correct-ho']],
+  ])('has nothing of a secret that is drawn with %s', async (_how, chunks) => {
+    const out = await printing(...chunks);
+    const text = out!.lines.join('\n');
+    expect(text).toContain('key=');
+    expect(text).not.toMatch(/horse|battery|correct/);
+  });
+
   it('knows the last line, for why a setup was ended', async () => {
     const live = make();
     live.phase(b, { what: 'setup' });
@@ -211,6 +229,20 @@ describe('what a command prints', () => {
     await live.read(b);
     live.print(b, 'added 3\n\nwaiting for the lock\n\n');
     expect(live.printed(b)).toBe('waiting for the lock');
+  });
+});
+
+it('forgets all of a build whose task was discarded, on the disk too', async () => {
+  const live = make();
+  live.phase(b, { what: 'agent' });
+  await live.read(b);
+  expect(disk.has('b1')).toBe(true);
+  await live.removed(b);
+  expect(disk.has('b1')).toBe(false);
+  expect(await live.read(b)).toMatchObject({
+    now: null,
+    output: null,
+    lines: [],
   });
 });
 
