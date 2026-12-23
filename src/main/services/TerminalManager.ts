@@ -64,8 +64,11 @@ export function schemeReportsAfter(on: boolean, text: string): boolean {
 /** The report of a scheme change: CSI ? 997 ; 1 n for dark, 2 for light. */
 export const schemeReport = (s: ColorScheme): string =>
   `\x1b[?997;${s === 'dark' ? 1 : 2}n`;
-/** How long kill waits for the exit before giving up (a process that ignores the kill must not block Finish). */
-const KILL_WAIT_MS = 3000;
+/**
+ * How long kill waits for the exit before giving up (a process that ignores the kill must not block Finish). Longer
+ * than a terminal host of v1.225 and v1.226 waits for an exit code (3 s), which it does for a killed one too.
+ */
+const KILL_WAIT_MS = 5000;
 /** How long a held-back tail waits for the next chunk before it is shown anyway. */
 const FLUSH_MS = 50;
 

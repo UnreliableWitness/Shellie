@@ -27,6 +27,10 @@
 - One real build on the Azure DevOps test project with Claude Code Haiku, across a quit, to a pull request: every phase was in the log in its order. Its items were closed and its pull request abandoned.
 - Pictures of every phase at 1280 and 900 wide, dark and light.
 
+## Also: closing a terminal on Windows
+
+Since v1.225.0 the terminal host waits up to three seconds for an exit code that Windows tells late. It did so for a terminal that Shellie closed itself too, whose code may never come, and who closed it gave up after the same three seconds. Finish and Discard could take seconds longer, and the task of a setup that was ended after its 60 minutes could stay. A terminal that is closed is not waited for any more (`killed` in `src/main/terminalHost/host.ts`), and `KILL_WAIT_MS` is five seconds, for the hosts of v1.225 and v1.226 that still run.
+
 ## Known gaps
 
 - No real build was run on Windows; the automatic tests run there.

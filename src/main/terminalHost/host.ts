@@ -62,7 +62,12 @@ const IDLE_MS = 10 * 60_000;
 /** The host kills its terminals and exits this long after its last client left. */
 const ORPHAN_MS = 24 * 60 * 60_000;
 
-type Term = HostTerminal & { proc: IPty; buffer: string };
+type Term = HostTerminal & {
+  proc: IPty;
+  buffer: string;
+  /** A client asked to end it: its exit code says nothing then, and is not waited for. */
+  killed?: boolean;
+};
 
 export type TerminalHostCore = {
   connect(send: (m: SessionFromHost) => void): {
@@ -210,7 +215,8 @@ export function createTerminalHost(
       const agent = (proc as { _agent?: { exitCode?: unknown } })._agent;
       const until = o.now() + LATE_CODE_MS;
       const look = (code: unknown) => {
-        if (code !== undefined || !agent || o.now() >= until) ended(code);
+        if (code !== undefined || !agent || term.killed || o.now() >= until)
+          ended(code);
         else o.setTimer(() => look(agent.exitCode), 50);
       };
       look(exitCode);
@@ -286,6 +292,7 @@ export function createTerminalHost(
                 forget(m.n);
                 return;
               }
+              t.killed = true;
               try {
                 t.proc.kill();
               } catch {

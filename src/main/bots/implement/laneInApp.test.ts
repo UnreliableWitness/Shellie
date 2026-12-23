@@ -342,12 +342,23 @@ describe('the lane in the app', () => {
     const two = await a.start();
     await waitUntil(
       () => two.builds.all('c1')[0].state === 'failed' && !a.taskOf(b),
-    );
+    ).catch(() => {
+      const [x] = two.builds.all('c1');
+      throw new Error(
+        `Still there: ${JSON.stringify([x.state, x.reason, a.taskOf(b)?.status, a.terminals.has(tab.id)])}`,
+      );
+    });
     expect(two.builds.all('c1')[0].reason).toMatch(
       /^The setup was not done after 60 minutes\./,
     );
     expect(a.terminals.has(tab.id)).toBe(false);
-    expect(fs.existsSync(task.worktreePath!)).toBe(false);
+    // Windows can hold the folder a moment longer: then it is on the list of what is cleaned up later.
+    expect(
+      !fs.existsSync(task.worktreePath!) ||
+        a.store.state.discardedCleanup.some(
+          (c) => c.worktreePath === task.worktreePath,
+        ),
+    ).toBe(true);
     expect(ado.tags(7).join()).not.toContain('implementer-working');
     await two.bots.quit();
   }, 60_000);
