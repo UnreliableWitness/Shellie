@@ -63,6 +63,8 @@ function roundOver(given: BuildRound, was: BuildRound | undefined): BuildRound {
     ...round,
     tokens: was.tokens,
     eur: was.eur,
+    reviewTokens: was.reviewTokens,
+    reviewEur: was.reviewEur,
     endedAt: given.endedAt ?? was.endedAt,
     report: given.report ?? was.report,
     checks: given.checks.length > 0 ? given.checks : was.checks,
@@ -74,7 +76,13 @@ function roundOver(given: BuildRound, was: BuildRound | undefined): BuildRound {
 const withUseOf = (was: BuildRound[], given: BuildRound[]): BuildRound[] => [
   ...was.map((r, i) =>
     given[i] && given[i].tokens > r.tokens
-      ? { ...r, tokens: given[i].tokens, eur: given[i].eur }
+      ? {
+          ...r,
+          tokens: given[i].tokens,
+          eur: given[i].eur,
+          reviewTokens: given[i].reviewTokens,
+          reviewEur: given[i].reviewEur,
+        }
       : r,
   ),
   ...given.slice(was.length),

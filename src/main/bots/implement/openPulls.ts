@@ -79,16 +79,24 @@ export async function openPulls(
         ),
       );
       const made = [...b.pulls];
+      const linkedPulls = [...b.linkedPulls];
       const done = await pulls.openAll(task.id, rows, {
         keep,
-        opened: (ref) => {
-          if (!made.some((p) => p.url === ref.url)) made.push(ref);
+        opened: (ref, existed) => {
+          if (made.some((p) => p.url === ref.url)) return;
+          made.push(ref);
+          if (existed) linkedPulls.push(ref.url);
         },
       });
       const bad = done.find((r) => !r.result.ok);
       if (bad) {
         const reason = bad.result.error ?? 'A pull request was not opened.';
-        const kept = await d.builds.save({ ...b, pulls: made, reason });
+        const kept = await d.builds.save({
+          ...b,
+          pulls: made,
+          linkedPulls,
+          reason,
+        });
         core.opened(kept, false);
         return { ...no(reason), ...(bad.result.leak ? { leak: true } : {}) };
       }
@@ -100,6 +108,7 @@ export async function openPulls(
         ...b,
         practising: false,
         pulls: made,
+        linkedPulls,
         state: 'opened',
         reason: null,
         endedAt: new Date(d.now()).toISOString(),

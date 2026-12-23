@@ -38,7 +38,7 @@ import {
 import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import { obj, saidIn } from '../report';
 import type { RunLogs } from '../runLog';
-import type { AgentEnd, Heard } from './pipeline';
+import { REVIEW_MS, type AgentEnd, type Heard } from './pipeline';
 
 /**
  * The builder and the reviewer as they really run: Claude Code without a screen.
@@ -54,7 +54,7 @@ const MINUTE = 60_000;
 
 export const BUILD_TIMES = {
   /** The most a review may take. A build gets what is left of its round. */
-  review: 20 * MINUTE,
+  review: REVIEW_MS,
   /** How long an agent may say nothing while no tool of it runs. */
   quiet: 10 * MINUTE,
   /** How long it may take to end after its last word. */

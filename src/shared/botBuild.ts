@@ -225,6 +225,9 @@ const BuildRoundSchema = z.object({
   tokens: count,
   /** Their price; null when it is not known. */
   eur: z.number().nullable(),
+  /** What of those the reviewers used, and its price. */
+  reviewTokens: count.default(0),
+  reviewEur: z.number().nullable().default(0),
   report: BuildReportSchema.nullable(),
   /** Why the builder's last report was not taken. It is asked once more; a second one uses the round up. */
   refused: z.string().nullable().default(null),
@@ -234,6 +237,10 @@ const BuildRoundSchema = z.object({
    * How long the builder worked on it: the time of a round is for all its calls. One that failed does not count.
    */
   workedMs: z.number().nonnegative().default(0),
+  /** The same for the reviewers. It is told, and limits nothing. */
+  reviewMs: z.number().nonnegative().default(0),
+  /** When the agent call that is not in those two yet began; it says nothing while no step of the build runs. */
+  callAt: z.string().nullable().default(null),
   /** How often in a row a call that went on in `session` failed. */
   failedResumes: count.default(0),
   /** Something moved after a good check: `checks` no longer hold, and what they find next is not the builder's. */
@@ -336,6 +343,8 @@ export const BuildSchema = z.object({
     .object({ reason: z.string(), question: z.string().nullable() })
     .nullable(),
   pulls: z.array(PullRequestRefSchema),
+  /** The addresses of those of `pulls` that were there already, and were only linked. */
+  linkedPulls: z.array(z.string()).default([]),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
 });

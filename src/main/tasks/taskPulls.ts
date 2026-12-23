@@ -359,8 +359,8 @@ export function createTaskPulls(deps: {
        * a retry, those the attempt before it made or linked.
        */
       keep?: ReadonlyMap<string, number>;
-      /** Told of each pull request made or linked now, as soon as it is stored. */
-      opened?: (ref: PullRequestRef) => void;
+      /** Told of each pull request made now, or linked as it `existed`, as soon as it is stored. */
+      opened?: (ref: PullRequestRef, existed: boolean) => void;
     } = {},
   ): Promise<PullRow[]> => {
     const task = ops.taskById(taskId);
@@ -409,7 +409,7 @@ export function createTaskPulls(deps: {
           const pr = await open(task, w, r.summary, r);
           row.summary = pr.summary;
           await ops.patchWorkspace(taskId, w.id, { pullRequest: pr.ref });
-          o.opened?.(pr.ref);
+          o.opened?.(pr.ref, pr.existed);
           has(pr.ref, pr.existed, pr.existed ? null : pr.relink);
         }
         result.pushed = true;
