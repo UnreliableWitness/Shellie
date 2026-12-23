@@ -108,8 +108,11 @@ describe('ConfluenceClient', () => {
     const { client } = make({
       pages: [{ id: '10', title: 'A', status: 'trashed' }],
     });
-    expect(await client.pageStatus('10')).toBe('trashed');
-    expect(await client.pageStatus('99')).toBeNull();
+    expect(await client.pageState('10')).toEqual({
+      status: 'trashed',
+      spaceId: '1',
+    });
+    expect(await client.pageState('99')).toBeNull();
   });
 
   it('reads a folder', async () => {
@@ -174,6 +177,18 @@ describe('ConfluenceClient', () => {
     expect(waits).toEqual([2000, 5000]);
   });
 
+  it('tries again after a dropped connection', async () => {
+    let left = 2;
+    const { client, waits } = make({
+      pages: three,
+      before: () => {
+        if (left-- > 0) throw new Error('ECONNRESET');
+      },
+    });
+    expect(await client.pages('1')).toHaveLength(3);
+    expect(waits).toEqual([5000, 5000]);
+  });
+
   it('gives up after the fourth 429', async () => {
     const { client, requests } = make({ before: () => json({}, 429) });
     expect(await kindOf(client.pages('1'))).toBe('rate-limited');
@@ -206,6 +221,20 @@ describe('ConfluenceClient', () => {
         expect(second.headers.get('authorization')).toBeNull();
       },
     );
+
+    it('does not take a sign-in page for a picture', async () => {
+      const { client } = make({
+        attachments,
+        before: (url: URL) =>
+          url.pathname.startsWith('/file/')
+            ? new Response('<html>', {
+                headers: { 'content-type': 'text/html; charset=utf-8' },
+              })
+            : undefined,
+      });
+      const [a] = await client.attachments('10');
+      expect(await kindOf(client.download(a))).toBe('unauthorized');
+    });
 
     it('refuses a redirect that is not https', async () => {
       const { client, requests } = make({

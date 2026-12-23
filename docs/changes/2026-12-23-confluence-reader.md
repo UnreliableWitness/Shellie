@@ -13,6 +13,10 @@ All in `src/main/brain/confluence/`:
 
 Every refresh reads all pages again; only pictures are cached, in `.mirror/confluence`. Links name pages by title, and Confluence rewrites them after a rename without raising the linking page's version, so a cache by version would keep dead links.
 
+A listing that leaves out a page Confluence still has fails the refresh.
+
+**Also fixed in `wikiCopy.ts`, for Azure DevOps wikis too:** renaming a page only in capitals deleted its copy, and everything under it, on a disk that ignores capitals (Windows, macOS) until the next refresh. The old files are now taken away and committed first, because git refuses both spellings in one commit there. The copy's own git calls also allow paths over 260 characters on Windows.
+
 ## Verified
 
 - On a real site (Confluence Cloud, test space of `tools/confluence/seed-test-space.mjs`, 12 pages): 10 copied, 2 left out, every relative link leads to a file, the picture is the same file, and a second refresh changes nothing.
@@ -24,6 +28,9 @@ Every refresh reads all pages again; only pictures are cached, in `.mirror/confl
 - A page under something Atlassian has no restriction check for (an embedded link in the page tree) is left out and counted.
 - An attachment of another page is linked to that page, not copied.
 - With one page chosen, pages whose parents cannot be seen are left out but not counted: they may be anywhere in the space.
+
+- Inline code that holds a backtick, inside a table cell, comes out broken.
+- Long paths are only allowed in the copy's own git calls. Other git calls in a brain (its status, a sync, a colleague's clone) do not have it yet; not tried on Windows.
 
 ## For step 3
 

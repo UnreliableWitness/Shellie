@@ -16,7 +16,7 @@ export type ConvertContext = {
 const ELEMENT = 1;
 const TEXT = 3;
 const CDATA = 4;
-/** Around the number of a piece set aside: a private character, taken out of the page's own text first. */
+/** Around the number of a piece set aside: a private character, taken out of the page's own text. */
 const MARK = '\uE000';
 /** A merged cell wider than this is a mistake in the page. */
 const MAX_SPAN = 100;
@@ -41,7 +41,8 @@ const INLINE_PARENTS = new Set(
   ),
 );
 
-function parse(storage: string): Element {
+/** A page's body, for `storageToMarkdown` and `attachmentsIn`. Throws when the markup cannot be parsed. */
+export function parseStorage(storage: string): Element {
   const fail = (_level: string, message: string) => {
     throw new Error(message);
   };
@@ -50,7 +51,7 @@ function parse(storage: string): Element {
       if (level !== 'warning') fail(level, message);
     },
   }).parseFromString(
-    `<root xmlns="http://www.w3.org/1999/xhtml" xmlns:ac="urn:ac" xmlns:ri="urn:ri">${storage.replaceAll(MARK, '')}</root>`,
+    `<root xmlns="http://www.w3.org/1999/xhtml" xmlns:ac="urn:ac" xmlns:ri="urn:ri">${storage}</root>`,
     // Named entities such as &eacute; are only known in XHTML.
     'application/xhtml+xml',
   );
@@ -60,6 +61,11 @@ function parse(storage: string): Element {
 const isElement = (n: Node): n is Element => n.nodeType === ELEMENT;
 const elements = (n: Node): Element[] =>
   Array.from(n.childNodes).filter(isElement);
+/** What an element holds, without the space between its parts. */
+const content = (e: Element): Node[] =>
+  Array.from(e.childNodes).filter(
+    (n) => n.nodeType !== TEXT || (n.nodeValue ?? '').trim() !== '',
+  );
 const child = (e: Element, name: string) =>
   elements(e).find((c) => c.nodeName === name) ?? null;
 const param = (macro: Element, name: string): string =>
@@ -72,6 +78,7 @@ const param = (macro: Element, name: string): string =>
 
 const escapeHtml = (s: string) =>
   s
+    .replaceAll(MARK, '')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
@@ -89,16 +96,12 @@ function fenced(code: string, language = ''): string {
   return `${fence}${/^[\w+#-]+$/.test(language) ? language : ''}\n${code}\n${fence}`;
 }
 
-/** Throws when the markup cannot be parsed. */
-export function storageToMarkdown(
-  storage: string,
-  ctx: ConvertContext,
-): string {
-  return new Converter(ctx).markdown(parse(storage));
+export function storageToMarkdown(page: Element, ctx: ConvertContext): string {
+  return new Converter(ctx).markdown(page);
 }
 
 /** File names of the page's own attachments that it shows or links. */
-export function attachmentsIn(storage: string): string[] {
+export function attachmentsIn(page: Element): string[] {
   const names = new Set<string>();
   const visit = (e: Element) => {
     if (e.nodeName === 'ri:attachment' && !child(e, 'ri:page')) {
@@ -107,7 +110,7 @@ export function attachmentsIn(storage: string): string[] {
     }
     elements(e).forEach(visit);
   };
-  visit(parse(storage));
+  visit(page);
   return [...names];
 }
 
@@ -185,6 +188,12 @@ class Converter {
           ? this.content(fallback)
           : this.notCopied(n, 'editor block');
       }
+      case 'sup':
+      case 'sub': {
+        const mark = name === 'sup' ? '^' : '_';
+        const inner = this.content(n);
+        return /^\w*$/.test(inner) ? mark + inner : `${mark}(${inner})`;
+      }
       case 'ac:placeholder':
         return '';
       case 'ac:layout-cell':
@@ -220,10 +229,7 @@ class Converter {
 
   /** An element's content with a first paragraph as bare text, so a list stays tight and a label can go before it. */
   private leading(e: Element): string {
-    const nodes = Array.from(e.childNodes).filter(
-      (n) => n.nodeType !== TEXT || (n.nodeValue ?? '').trim() !== '',
-    );
-    const [first, ...rest] = nodes;
+    const [first, ...rest] = content(e);
     if (!first || first.nodeName !== 'p') return this.content(e);
     return (
       this.content(first as Element) + rest.map((n) => this.html(n)).join('')
@@ -268,20 +274,13 @@ class Converter {
       name === 'panel' ? title || kind : title ? `${kind} (${title})` : kind;
     const strong = `<strong>${escapeHtml(label)}:</strong>`;
     if (!body) return `<blockquote><p>${strong}</p></blockquote>`;
-    const [first] = elements(body);
-    return first?.nodeName === 'p' || !first
-      ? `<blockquote><p>${strong} ${first ? this.content(first) : this.content(body)}</p>${this.after(body, first)}</blockquote>`
+    // The label shares a line with the first text, but not with a list, a table or code.
+    const first = content(body)[0];
+    const text =
+      first && (!isElement(first) || INLINE_PARENTS.has(first.nodeName));
+    return text
+      ? `<blockquote><p>${strong} ${this.leading(body)}</p></blockquote>`
       : `<blockquote><p>${strong}</p>${this.content(body)}</blockquote>`;
-  }
-
-  /** What follows a child of an element. */
-  private after(e: Element, first: Element | undefined): string {
-    if (!first) return '';
-    const nodes = Array.from(e.childNodes);
-    return nodes
-      .slice(nodes.indexOf(first) + 1)
-      .map((n) => this.html(n))
-      .join('');
   }
 
   private code(text: string, language = ''): string {
@@ -325,7 +324,17 @@ class Converter {
         this.ctx.attachment(filename),
         body || escapeHtml(filename),
       );
-    return this.pageLink(page, body || escapeHtml(filename));
+    if (page) return this.pageLink(page, body || escapeHtml(filename));
+    if (body) return body;
+    // A blog post, a space or a place on a page: at least its name.
+    const to = elements(l)[0];
+    const name =
+      to?.getAttribute('ri:content-title') ||
+      to?.getAttribute('ri:space-key') ||
+      l.getAttribute('ac:anchor');
+    return name
+      ? escapeHtml(name)
+      : this.anchor(this.ctx.pageUrl, 'a link in Confluence');
   }
 
   private pageLink(page: Element | null, body: string): string {
@@ -351,7 +360,10 @@ class Converter {
             : (child(i, 'ri:url')?.getAttribute('ri:value') ?? ''),
           alt,
         );
-    if (INLINE_PARENTS.has(i.parentNode?.nodeName ?? '')) return shown;
+    if (INLINE_PARENTS.has(i.parentNode?.nodeName ?? ''))
+      return caption
+        ? `${shown} ${escapeHtml(caption.textContent ?? '')}`
+        : shown;
     return `<p>${shown}</p>${caption ? this.content(caption) : ''}`;
   }
 

@@ -149,6 +149,55 @@ async function pruneEmptyDirs(dir: string): Promise<void> {
   }
 }
 
+/** Deep pages may go past Windows' 260-character path limit. */
+const COPY_GIT = ['-c', 'core.longpaths=true'];
+
+/** Commits what changed at these paths, if anything did. Call it under the brain's git queue. */
+async function commitPaths(
+  git: GitClient,
+  brainDir: string,
+  paths: string[],
+  message: string,
+): Promise<void> {
+  const run = (...args: string[]) => git.run(brainDir, [...COPY_GIT, ...args]);
+  await run('add', '-A', '--', ...paths);
+  const staged = await run('diff', '--cached', '--name-only', '--', ...paths);
+  if (!staged.trim()) return;
+  await run('commit', '-q', '-m', message, '--', ...paths);
+}
+
+/** A path as a disk that ignores capitals (Windows, macOS) compares it. */
+const onDisk = (rel: string) => rel.normalize('NFC').toLowerCase();
+
+/**
+ * Takes away files whose new path differs only in capitals. On most disks both names are one file, so writing the new
+ * one and then removing the old one would lose it; and git cannot take both in one commit there. Returns the old paths.
+ */
+async function clearRenamed(
+  git: GitClient,
+  brainDir: string,
+  wikiRoot: string,
+  present: string[],
+  next: Set<string>,
+): Promise<string[]> {
+  const spelled = new Set([...next].map(onDisk));
+  const old = present.filter(
+    (rel) => !next.has(rel) && spelled.has(onDisk(rel)),
+  );
+  if (old.length === 0) return old;
+  for (const rel of old) await fs.rm(absPath(wikiRoot, rel), { force: true });
+  await pruneEmptyDirs(wikiRoot);
+  await withBrainGit(brainDir, () =>
+    commitPaths(
+      git,
+      brainDir,
+      [MIRROR_SOURCE],
+      'Brain: make way for wiki files renamed in capitals',
+    ),
+  );
+  return old;
+}
+
 /** Copies the wanted pictures into sources/wiki/.attachments and drops the rest. Returns how many files changed. */
 async function writePictures(
   brainDir: string,
@@ -158,6 +207,12 @@ async function writePictures(
   const target = absPath(brainDir, `${MIRROR_SOURCE}/${ATTACHMENTS}`);
   let changes = 0;
   let missing = 0;
+  const present = await fs.readdir(target).catch((): string[] => []);
+  for (const name of present) {
+    if (wanted.has(name)) continue;
+    await fs.rm(path.join(target, name), { recursive: true, force: true });
+    changes++;
+  }
   for (const name of wanted) {
     const dest = path.join(target, name);
     const data = isBelow(target, dest) ? await picture(name) : null;
@@ -169,12 +224,6 @@ async function writePictures(
     if (prev && prev.equals(data)) continue;
     await fs.mkdir(target, { recursive: true });
     await fs.writeFile(dest, data);
-    changes++;
-  }
-  const present = await fs.readdir(target).catch((): string[] => []);
-  for (const name of present) {
-    if (wanted.has(name)) continue;
-    await fs.rm(path.join(target, name), { recursive: true, force: true });
     changes++;
   }
   if (missing) {
@@ -193,16 +242,12 @@ export async function writeWikiCopy(
   now: () => Date,
 ): Promise<Extract<RefreshResult, { ok: true }>> {
   const wikiRoot = absPath(brainDir, MIRROR_SOURCE);
-  // relative posix path -> sha256
+  // relative posix path -> what the copy says about itself
   const existing = new Map(
-    await mapLimit(
-      await walk(wikiRoot),
-      PAGE_READS,
-      async (rel): Promise<[string, string]> => {
-        const text = await fs.readFile(absPath(wikiRoot, rel), 'utf8');
-        return [rel, parseSourceFrontmatter(text)?.sha256 ?? ''];
-      },
-    ),
+    await mapLimit(await walk(wikiRoot), PAGE_READS, async (rel) => {
+      const text = await fs.readFile(absPath(wikiRoot, rel), 'utf8');
+      return [rel, parseSourceFrontmatter(text)] as const;
+    }),
   );
 
   let added = 0;
@@ -217,6 +262,7 @@ export async function writeWikiCopy(
   }
   warnings.push(...read.warnings);
   const kept = new Set<string>();
+  const targets: { page: WikiPage; rel: string; target: string }[] = [];
   for (const page of read.pages) {
     const safe = page.path.map(safeSegment);
     const rel = safe.join('/');
@@ -227,9 +273,30 @@ export async function writeWikiCopy(
       continue;
     }
     kept.add(rel);
+    targets.push({ page, rel, target });
+  }
+
+  let removed = 0;
+  const pictures = await fs
+    .readdir(path.join(wikiRoot, ATTACHMENTS))
+    .catch((): string[] => []);
+  const inPictures = (name: string) => `${ATTACHMENTS}/${name}`;
+  const cleared = await clearRenamed(
+    git,
+    brainDir,
+    wikiRoot,
+    [...existing.keys(), ...pictures.map(inPictures)],
+    new Set([...kept, ...[...read.wanted].map(inPictures)]),
+  );
+  for (const rel of cleared) if (existing.delete(rel)) removed++;
+  for (const { page, rel, target } of targets) {
     const hash = sha256(page.text);
     const prev = existing.get(rel);
-    if (prev === hash) continue;
+    // A reader that gives titles can put another page in the same file, with the same text.
+    const samePage =
+      page.title === undefined ||
+      (prev?.title === page.title && prev.source_url === page.sourceUrl);
+    if (prev?.sha256 === hash && samePage) continue;
     // The customer's wiki is copied as it is; a credential in it is theirs to remove, but the owner should know.
     const secrets = findSecrets(page.text);
     if (secrets.length)
@@ -255,7 +322,6 @@ export async function writeWikiCopy(
     else changed++;
   }
 
-  let removed = 0;
   for (const rel of existing.keys()) {
     if (kept.has(rel)) continue;
     await fs.rm(absPath(wikiRoot, rel), { force: true });
@@ -269,23 +335,12 @@ export async function writeWikiCopy(
     const drops = await recordDrops(brainDir, [...read.unviewable]);
     if (added + changed + removed + attachments === 0 && !drops) return;
     const paths = drops ? [MIRROR_SOURCE, DROPPED_FILE] : [MIRROR_SOURCE];
-    await git.run(brainDir, ['add', '-A', '--', ...paths]);
-    const staged = await git.run(brainDir, [
-      'diff',
-      '--cached',
-      '--name-only',
-      '--',
-      ...paths,
-    ]);
-    if (!staged.trim()) return;
-    await git.run(brainDir, [
-      'commit',
-      '-q',
-      '-m',
+    await commitPaths(
+      git,
+      brainDir,
+      paths,
       `Brain: refresh wiki mirror (+${added} ~${changed} -${removed})`,
-      '--',
-      ...paths,
-    ]);
+    );
   });
   return {
     ok: true,

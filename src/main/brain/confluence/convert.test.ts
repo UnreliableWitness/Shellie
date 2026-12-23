@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   attachmentsIn,
+  parseStorage,
   storageToMarkdown,
   type ConvertContext,
 } from './convert';
@@ -13,7 +14,7 @@ const ctx: ConvertContext = {
   linkTo: (title, space) => (space ? `${space}/${title}` : `${title}.md`),
   attachment: (name) => `.attachments/${name}`,
 };
-const md = (storage: string) => storageToMarkdown(storage, ctx);
+const md = (storage: string) => storageToMarkdown(parseStorage(storage), ctx);
 const macro = (name: string, body = '', params: Record<string, string> = {}) =>
   `<ac:structured-macro ac:name="${name}">${Object.entries(params)
     .map(([k, v]) => `<ac:parameter ac:name="${k}">${v}</ac:parameter>`)
@@ -190,7 +191,7 @@ describe('storageToMarkdown', () => {
     const other =
       '<ac:image><ri:attachment ri:filename="x.png"><ri:page ri:content-title="Other" /></ri:attachment></ac:image>';
     expect(md(other)).toBe('[x.png](Other.md)');
-    expect(attachmentsIn(other)).toEqual([]);
+    expect(attachmentsIn(parseStorage(other))).toEqual([]);
   });
 
   it('keeps the text of a link it cannot place', () => {
@@ -199,6 +200,35 @@ describe('storageToMarkdown', () => {
         '<p><ac:link ac:anchor="top"><ac:link-body>up</ac:link-body></ac:link></p>',
       ),
     ).toBe('up');
+  });
+
+  it('never loses a link that has no text of its own', () => {
+    const see = (inner: string, anchor = '') =>
+      md(`<p>See <ac:link${anchor}>${inner}</ac:link>.</p>`);
+    expect(see('<ri:blog-post ri:content-title="News" />')).toBe('See News.');
+    expect(see('<ri:space ri:space-key="OPS" />')).toBe('See OPS.');
+    expect(see('', ' ac:anchor="Setup"')).toBe('See Setup.');
+    expect(see('<ri:content-entity ri:content-id="5" />')).toBe(
+      `See [a link in Confluence](${PAGE}).`,
+    );
+  });
+
+  it('keeps bare text in a panel, captions, and raised and lowered text', () => {
+    expect(md(macro('info', rich('First <p>second</p>')))).toBe(
+      '> **Info:** First\n>\n> second',
+    );
+    expect(
+      md(
+        '<p>See <ac:image><ri:url ri:value="https://x.example/a.png" /><ac:caption><p>The shop</p></ac:caption></ac:image></p>',
+      ),
+    ).toBe('See ![](https://x.example/a.png) The shop');
+    expect(md('<p>10<sup>6</sup> H<sub>2</sub>O x<sup>n+1</sup></p>')).toBe(
+      '10^6 H_2O x^(n+1)',
+    );
+  });
+
+  it('is not confused by its own marks in a page', () => {
+    expect(md('<p>a&#xE000;5&#xE000;b</p>')).toBe('a5b');
   });
 
   it('writes an editor block once, from its fallback', () => {
@@ -280,7 +310,9 @@ describe('attachmentsIn', () => {
     const ref = '<ri:attachment ri:filename="one &amp; two.png" />';
     expect(
       attachmentsIn(
-        `<ac:image>${ref}</ac:image><p><ac:link>${ref}</ac:link><ac:link><ri:attachment ri:filename="b.pdf" /></ac:link></p>`,
+        parseStorage(
+          `<ac:image>${ref}</ac:image><p><ac:link>${ref}</ac:link><ac:link><ri:attachment ri:filename="b.pdf" /></ac:link></p>`,
+        ),
       ),
     ).toEqual(['one & two.png', 'b.pdf']);
   });

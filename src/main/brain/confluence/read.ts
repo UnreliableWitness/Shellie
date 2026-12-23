@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { plural } from '../../../shared/text';
-import { mapLimit } from '../../async';
+import { mapLimit, tick } from '../../async';
 import { renameWithRetry } from '../../fsRetry';
 import { VIEWABLE, imageExt } from '../convert/types';
 import { absPath } from '../paths';
@@ -26,7 +26,7 @@ import {
   type Page,
   type ParentType,
 } from './ConfluenceClient';
-import { attachmentsIn, storageToMarkdown } from './convert';
+import { attachmentsIn, parseStorage, storageToMarkdown } from './convert';
 
 export type ConfluenceChoice = {
   kind: 'confluence';
@@ -82,7 +82,7 @@ export async function readConfluence(opts: {
 
   const items = await withParents(client, pages);
   const { kept, leftOut } = await choosePages(client, choice, items);
-  await checkLost(client, before, items, opts.acceptLost ?? false);
+  await checkMissing(client, choice, before, items, opts.acceptLost ?? false);
 
   const paths = pagePaths(kept, items, choice);
   return convertPages({ ...opts, pages, kept, leftOut, paths });
@@ -200,23 +200,33 @@ async function choosePages(
   };
 }
 
-/** Throws when so many copied pages cannot be found that the sign-in may have lost access. */
-async function checkLost(
+/**
+ * Looks up every copied page that is not listed any more. Throws when one is still there, as the list was then not
+ * whole, or when so many cannot be found that the sign-in may have lost access.
+ */
+async function checkMissing(
   client: ConfluenceClient,
+  { spaceId }: ConfluenceChoice,
   before: string[],
   items: Map<string, Item>,
   accept: boolean,
 ): Promise<void> {
-  if (accept) return;
   const missing = before.filter((id) => !items.has(id));
-  if (missing.length <= LOST_PAGES) return;
-  const status = await mapLimit(missing, REQUESTS, (id) =>
-    client.pageStatus(id),
+  const states = await mapLimit(missing, REQUESTS, (id) =>
+    client.pageState(id),
   );
-  const lost = status.filter((s) => s === null).length;
-  if (lost > LOST_PAGES && lost > before.length * LOST_PART)
+  if (states.some((s) => s?.status === 'current' && s.spaceId === spaceId))
+    throw new Error(
+      'Confluence listed only part of the space; the copied pages are left as they are',
+    );
+  const lost = states.filter((s) => s === null).length;
+  if (!accept && lost > LOST_PAGES && lost > before.length * LOST_PART)
     throw new PagesLostError(lost);
 }
+
+/** A path as a link writes it: `#` would start a fragment, and `%` an escape. */
+const inLink = (to: string): string =>
+  to.replaceAll('%', '%25').replaceAll('#', '%23');
 
 /** A title as one file or folder name. */
 const nameOf = (title: string): string =>
@@ -314,7 +324,7 @@ async function convertPages({
         return `${siteUrl}/wiki/display/${encodeURIComponent(space ?? spaceKey)}/${encodeURIComponent(title)}`;
       const to = paths.get(id);
       return to
-        ? path.posix.relative(from.slice(0, -1).join('/'), to.join('/'))
+        ? inLink(path.posix.relative(from.slice(0, -1).join('/'), to.join('/')))
         : urlOf(id);
     };
 
@@ -323,38 +333,58 @@ async function convertPages({
   const unviewable = new Set<string>();
   const downloads = new Map<string, Attachment>();
   const converted = await mapLimit(kept, REQUESTS, async (page) => {
-    let names: string[];
-    try {
-      names = attachmentsIn(page.body);
-    } catch {
+    // Converting takes the main thread: let the app do something between two pages.
+    await tick();
+    const unreadable = () => {
       warnings.push(`${page.title} could not be read and is only linked`);
       return `[Open this page in Confluence](${urlOf(page.id)})`;
+    };
+    let body: ReturnType<typeof parseStorage>;
+    let names: string[];
+    try {
+      body = parseStorage(page.body);
+      names = attachmentsIn(body);
+    } catch {
+      return unreadable();
     }
     const file = paths.get(page.id)!;
+    // Outside the try: a request that fails fails the refresh.
     const attached = names.length ? await client.attachments(page.id) : [];
     const byTitle = new Map(attached.map((a) => [a.title, a]));
     const local = pictureNames(page.id, attached);
     const links = new Map<string, string>();
+    const pictures = new Map<string, Attachment | undefined>();
+    const others: string[] = [];
     for (const name of names) {
       if (!VIEWABLE.has(imageExt(name))) {
-        unviewable.add(name);
+        others.push(name);
         continue;
       }
       // One that is not attached (any more) has no file: the writer then says it is missing.
       const copy = local.get(name) ?? `${page.id}-${nameOf(name)}`;
-      wanted.add(copy);
       const attachment = byTitle.get(name);
-      if (!attachment) continue;
-      downloads.set(copy, attachment);
-      links.set(name, picturePath(copy, file.length - 1));
+      pictures.set(copy, attachment);
+      if (attachment)
+        links.set(name, inLink(picturePath(copy, file.length - 1)));
     }
-    return storageToMarkdown(page.body, {
-      pageUrl: urlOf(page.id),
-      linkTo: linkFrom(file),
-      attachment: (name) =>
-        links.get(name) ??
-        `${siteUrl}/wiki/download/attachments/${page.id}/${encodeURIComponent(name)}`,
-    });
+    let text: string;
+    try {
+      text = storageToMarkdown(body, {
+        pageUrl: urlOf(page.id),
+        linkTo: linkFrom(file),
+        attachment: (name) =>
+          links.get(name) ??
+          `${siteUrl}/wiki/download/attachments/${page.id}/${encodeURIComponent(name)}`,
+      });
+    } catch {
+      return unreadable();
+    }
+    for (const name of others) unviewable.add(name);
+    for (const [copy, attachment] of pictures) {
+      wanted.add(copy);
+      if (attachment) downloads.set(copy, attachment);
+    }
+    return text;
   });
   return {
     pages: kept.map((page, i): WikiPage => ({

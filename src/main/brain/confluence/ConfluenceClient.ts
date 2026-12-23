@@ -86,6 +86,9 @@ const RestrictionSchema = z.object({
   state: z.enum(['OPEN', 'EDIT_RESTRICTED', 'VIEW_RESTRICTED']),
 });
 
+/** A sign-in page instead of an answer: nothing Shellie asks for is HTML. */
+const isHtml = (res: Response) =>
+  (res.headers.get('content-type') ?? '').startsWith('text/html');
 const isRedirect = (status: number) => status >= 300 && status < 400;
 
 /** One Confluence Cloud site, read with one person's sign-in. */
@@ -103,7 +106,8 @@ export class ConfluenceClient {
 
   /** Throws unless the sign-in is accepted. */
   async check(): Promise<void> {
-    await this.json('/wiki/api/v2/spaces?limit=1', z.object({}));
+    // Somebody is waiting for the answer: no second tries.
+    await this.json('/wiki/api/v2/spaces?limit=1', z.object({}), 1);
   }
 
   spaces(): Promise<Space[]> {
@@ -118,14 +122,15 @@ export class ConfluenceClient {
     );
   }
 
-  /** The page's status ('current', 'trashed', 'archived'), or null when it cannot be found. */
-  async pageStatus(id: string): Promise<string | null> {
+  /** The page's status ('current', 'trashed', 'archived') and space, or null when it cannot be found. */
+  async pageState(
+    id: string,
+  ): Promise<{ status: string; spaceId: string } | null> {
     try {
-      const page = await this.json(
+      return await this.json(
         this.pathOf('page', id),
-        z.object({ status: z.string() }),
+        z.object({ status: z.string(), spaceId: z.string() }),
       );
-      return page.status;
     } catch (e) {
       if (e instanceof ConfluenceError && e.kind === 'not-found') return null;
       throw e;
@@ -162,7 +167,10 @@ export class ConfluenceClient {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       // The file itself is on another host, which must not get the sign-in.
       const res = await this.send(url, url.startsWith(`${apiBase}/`));
-      if (res.ok) return this.bytes(res);
+      if (res.ok) {
+        if (isHtml(res)) throw this.refused();
+        return this.bytes(res);
+      }
       const location = res.headers.get('location');
       if (!isRedirect(res.status) || !location) throw this.failure(res, url);
       const next = new URL(location, url);
@@ -199,13 +207,15 @@ export class ConfluenceClient {
     return out;
   }
 
-  private async json<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+  private async json<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    tries = MAX_TRIES,
+  ): Promise<T> {
     const url = `${this.signIn.apiBase}${path}`;
-    const res = await this.send(url, true);
+    const res = await this.send(url, true, tries);
     if (!res.ok) throw this.failure(res, url);
-    // A sign-in page instead of an answer.
-    if ((res.headers.get('content-type') ?? '').startsWith('text/html'))
-      throw this.refused();
+    if (isHtml(res)) throw this.refused();
     let body: unknown;
     try {
       body = JSON.parse((await this.bytes(res)).toString('utf8'));
@@ -221,8 +231,12 @@ export class ConfluenceClient {
     );
   }
 
-  /** One request, tried again when Confluence says it is busy. */
-  private async send(url: string, signedIn: boolean): Promise<Response> {
+  /** One request, tried again when Confluence is busy or the connection drops. */
+  private async send(
+    url: string,
+    signedIn: boolean,
+    tries = MAX_TRIES,
+  ): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       let res: Response;
       try {
@@ -232,9 +246,11 @@ export class ConfluenceClient {
           headers: signedIn ? { authorization: this.authorization } : {},
         });
       } catch {
-        throw this.unreachable();
+        if (attempt >= tries) throw this.unreachable();
+        await this.wait(DEFAULT_WAIT_MS);
+        continue;
       }
-      if (!PASSING.has(res.status) || attempt === MAX_TRIES) return res;
+      if (!PASSING.has(res.status) || attempt >= tries) return res;
       const asked = Number(res.headers.get('retry-after') || Number.NaN);
       const ms = Number.isFinite(asked)
         ? Math.max(0, asked * 1000)

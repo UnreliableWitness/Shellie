@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { localTarget } from '../check';
 import { sha256, renderSource } from '../sourceFile';
 import { ConfluenceClient, ConfluenceError } from './ConfluenceClient';
 import {
@@ -66,7 +67,7 @@ describe('readConfluence', () => {
     );
     const read = (choice = WHOLE, acceptLost = false) =>
       readConfluence({ client, choice, copyDir, pictureCache, acceptLost });
-    return { ...fake, read };
+    return { ...fake, client, read };
   }
   const paths = (r: { pages: { path: string[] }[] }) =>
     r.pages.map((x) => x.path.join('/')).sort();
@@ -143,6 +144,46 @@ describe('readConfluence', () => {
     });
   });
 
+  it('goes on when a page can be parsed but not converted', async () => {
+    const deep = `${'<div>'.repeat(3000)}x${'</div>'.repeat(3000)}`;
+    const r = await make({
+      pages: [p('10', 'Deep', undefined, deep), p('11', 'Fine')],
+    }).read();
+    expect(r.pages).toHaveLength(2);
+    expect(r.warnings).toEqual(['Deep could not be read and is only linked']);
+  });
+
+  it('lets the app do something between the pages it converts', async () => {
+    let turn = 0;
+    let going = true;
+    const count = () => {
+      turn++;
+      if (going) setImmediate(count);
+    };
+    const readAt = new Set<number>();
+    const pages = range(1, 200).map((i) => {
+      const page = {
+        id: `${i}`,
+        title: `P${i}`,
+        parentId: null,
+        parentType: null,
+        body: '<p>x</p>',
+      };
+      return Object.defineProperty(page, 'body', {
+        get: () => {
+          readAt.add(turn);
+          return '<p>x</p>';
+        },
+      });
+    });
+    const { client } = make({});
+    client.pages = async () => pages;
+    setImmediate(count);
+    await readConfluence({ client, choice: WHOLE, copyDir, pictureCache });
+    going = false;
+    expect(readAt.size).toBeGreaterThanOrEqual(200 / 8);
+  });
+
   describe('file names', () => {
     const names = async (...titles: string[]) =>
       paths(
@@ -207,6 +248,24 @@ describe('readConfluence', () => {
     expect(textOf(r, '14')).toBe(
       `[One](../One.md)\n\n[Run it](${SITE}/wiki/display/OPS/Run%20it)\n\n[Never made](${SITE}/wiki/display/HB/Never%20made)\n`,
     );
+  });
+
+  it('writes links that survive # and % in a name', async () => {
+    const r = await make({
+      pages: [
+        p('10', 'A', undefined, link('C# 100%') + image('a#1.png')),
+        p('11', 'C# 100%'),
+      ],
+      attachments: [
+        { id: 'att1', pageId: '10', title: 'a#1.png', data: Buffer.from('x') },
+      ],
+    }).read();
+    const text = textOf(r, '10')!;
+    expect(text).toContain('](<C%23 100%25.md>)');
+    expect(text).toContain('](.attachments/10-a%231.png)');
+    expect(localTarget('A.md', 'C%23 100%25.md')).toBe('C# 100%.md');
+    expect(paths(r)).toContain('C# 100%.md');
+    expect([...r.wanted]).toEqual(['10-a#1.png']);
   });
 
   describe('restricted pages', () => {
@@ -337,6 +396,32 @@ describe('readConfluence', () => {
       await expect(make({}).read(WHOLE, true)).rejects.toThrow(/no pages/);
       await fs.rm(copyDir, { recursive: true });
       expect((await make({}).read()).pages).toEqual([]);
+    });
+
+    it.each([60, 5])(
+      'fails when the list leaves out a page that is still there (%i copied)',
+      async (all) => {
+        await copied(range(100, all));
+        const { site, read } = make({ pages: seen(range(100, all)) });
+        // the listing gives the first 3 and says there are no more
+        site.before = (url) =>
+          url.pathname.endsWith('/spaces/1/pages')
+            ? json({
+                results: site.pages.slice(0, 3).map((x) => ({
+                  id: x.id,
+                  title: x.title,
+                  body: { storage: { value: '' } },
+                })),
+              })
+            : undefined;
+        await expect(read(WHOLE, true)).rejects.toThrow(/part of the space/);
+      },
+    );
+
+    it('accepts a page moved to another space', async () => {
+      await copied([100, 101]);
+      const pages = [...seen([100]), { ...p('101', 'P101'), spaceId: '2' }];
+      expect((await make({ pages }).read()).pages).toHaveLength(1);
     });
 
     it('fails when the chosen page or space is gone', async () => {

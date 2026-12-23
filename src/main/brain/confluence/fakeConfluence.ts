@@ -7,6 +7,8 @@ export type FakePage = {
   body?: string;
   /** Pages with another status are not listed, as on the real site. */
   status?: string;
+  /** Another space than the first: not listed there. */
+  spaceId?: string;
 };
 export type FakeAttachment = {
   id: string;
@@ -86,7 +88,11 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
       return list(
         url,
         site.pages
-          .filter((p) => (p.status ?? 'current') === 'current')
+          .filter(
+            (p) =>
+              (p.status ?? 'current') === 'current' &&
+              (p.spaceId ?? '1') === m![1],
+          )
           .map((p) => ({
             id: p.id,
             title: p.title,
@@ -124,6 +130,7 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
             id: p.id,
             title: p.title,
             status: p.status ?? 'current',
+            spaceId: p.spaceId ?? '1',
             parentId: p.parentId ?? null,
             parentType: p.parentId ? (p.parentType ?? 'page') : null,
           })
