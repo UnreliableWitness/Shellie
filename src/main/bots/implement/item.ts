@@ -39,6 +39,7 @@ import { STALE_CLAIM_MS, writeTags, type Claims } from '../run/itemLock';
  *   stuck      one comment, and `implementer-check-failed`
  *   opened     a pull request is open: `implementer-checked`
  *   takenOver  a person goes on with it: the same
+ *   discarded  a person threw the work away: `implementer-check-failed`
  *   letGo      the item is new again: its state, its assignee, no tag
  *   isHeld     whether the item is still the build's to work on
  *
@@ -272,6 +273,20 @@ async function finished(d: ItemDeps, b: Build): Promise<Put> {
       return tags;
     notAnothers(tags, token);
     return ended(d, tags, item, 'done');
+  });
+}
+
+/**
+ * A person discarded the task: no computer takes the item again until a person says so. Without a comment: whoever
+ * threw the work away knows why.
+ */
+export async function discarded(d: ItemDeps, b: Build): Promise<Put> {
+  if (b.practising) return { ok: true };
+  const token = markOf(b.runId);
+  return put(d, atOf(d, b.item), (tags, item) => {
+    if (hasTag(tags, IMPLEMENTER_TAGS.failed) && !isWorking(tags)) return tags;
+    notAnothers(tags, token);
+    return ended(d, tags, item, 'failed');
   });
 }
 

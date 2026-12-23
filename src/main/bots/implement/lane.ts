@@ -1,0 +1,565 @@
+import { existsSync } from 'node:fs';
+import { holdsLane, isEnded, type Build } from '../../../shared/botBuild';
+import { claudeModelOf } from '../../../shared/bots';
+import { errorMessage } from '../../../shared/errors';
+import type { Repo, Task } from '../../../shared/types';
+import { activeWorkspaces } from '../../../shared/workspaces';
+import type { TaskServices } from '../../tasks/taskServices';
+import type { UsageStore } from '../../usage/UsageStore';
+import type { Room } from '../ceiling';
+import type { BuildBlock } from '../scheduler';
+import type { BuildStore } from './BuildStore';
+import type { ImplementDeps } from './clear';
+import { isUnsettled, type Builder } from './handOver';
+import { stepCounter, type ImplementEvent } from './implementTelemetry';
+import type { ItemDeps } from './item';
+import { createLaneActs } from './laneActs';
+import { createLaneEnds, type End } from './laneEnds';
+import { advance, type PipelineSteps, type StopFor } from './pipeline';
+
+/**
+ * When the Implementer builds on this computer: one build at a time over all projects, beside the bots' short runs
+ * (`scheduler.ts`). It knows nothing of how a step is done (`steps.ts`), nor of what comes next (`pipeline.ts`).
+ *
+ *   begin   a check came to clear and its item is taken: the only way in for a new build
+ *   tick    every minute: the build goes on when the bot's conditions allow
+ *   stop    ends the agent; the build waits with all it has, and goes on at a later tick
+ *
+ * What an end has to do on the item is tried again until the tracker answers (`laneEnds.ts`). After a start and after such a
+ * failure the item tags and the builds are first made to agree (`putRight`), before anything goes on.
+ */
+export type LaneDeps = {
+  builds: BuildStore;
+  steps: PipelineSteps;
+  services: Pick<TaskServices, 'ops' | 'setup' | 'pulls' | 'summaryOf'>;
+  tasks: () => Task[];
+  repos: () => Repo[];
+  /** The projects this computer has bots for. */
+  projects: () => string[];
+  /** `createLaneTasks`. */
+  removeTask: (task: Task) => Promise<boolean>;
+  setupAgain: (task: Task) => Promise<void>;
+  /** The wiring's `itemDeps` and `putRight`. */
+  item: (project: string) => Promise<ItemDeps & ImplementDeps>;
+  putRight: (project: string) => Promise<Build[]>;
+  /** `BotScheduler.buildBlock`. */
+  blocked: (
+    project: string,
+    bot: string,
+    model: string,
+  ) => Promise<BuildBlock | null>;
+  modelOf: (project: string, bot: string) => string | null;
+  room: (build: Pick<Build, 'project' | 'bot'>) => Room;
+  usage: Pick<UsageStore, 'setBillable'>;
+  /** `StepsDeps.root`. */
+  root: string;
+  event?: ImplementEvent;
+  changed: () => void;
+  now: () => number;
+  every: (ms: number, fn: () => Promise<void>) => () => void;
+};
+
+export const LANE_TICK_MS = 60_000;
+/** How often a build under way looks whether a person stopped its bot. */
+const WATCH_MS = 10_000;
+const MINUTE = 60_000;
+/** Before a build is tried again after a failure of this computer; longer after the second in a row. */
+const RETRY_MS = 10 * MINUTE;
+/** The same when a limit ended it while its own still has room: that of the subscription, which says no more. */
+const LIMIT_RETRY_MS = 30 * MINUTE;
+/** How long a repository rests after a task could not be set up in it. */
+export const SETUP_REST_MS = 60 * MINUTE;
+
+type Rest = {
+  project: string;
+  repository: string;
+  reason: string;
+  until: number;
+};
+
+/** Why nothing goes on now, for the page. `tracker`: the items could not be asked about yet. */
+export type LaneWait = BuildBlock['wait'] | 'build-limit' | 'tracker' | 'later';
+
+export type LaneState = {
+  /** The build that holds the lane, over all projects. */
+  current: Build | null;
+  /** A step of it runs now. */
+  going: boolean;
+  wait: LaneWait | null;
+  /** Builds in the file this Shellie cannot read and that may still go on: their projects start no other. */
+  unreadable: { project: string | null; taskId: string | null }[];
+  /** Ends the tracker does not know of yet, with why; they are tried again. */
+  owed: { id: string; project: string; reason: string }[];
+  /** Repositories in which no build starts for a while. */
+  resting: Rest[];
+};
+
+/** What a person's action needs of the lane (`laneActs.ts`). */
+export type LaneCore = {
+  deps: LaneDeps;
+  /** Ends the build's agent and waits until it is gone. */
+  stop: (why: StopFor, id?: string) => Promise<void>;
+  /** Runs `fn` while nothing else works on the build; a second one for the same build waits for the first. */
+  alone: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
+  /** Does on the item what the end asks, now or when the tracker answers. True when it is done, or no use any more. */
+  end: (build: Build, end: End) => Promise<boolean>;
+  forget: (id: string) => Promise<void>;
+  taskOf: (build: Build) => Task | null;
+  /** Another build holds the lane, or one is about to. */
+  taken: () => boolean;
+  /** The build goes on as soon as it may. */
+  proceed: (id: string) => void;
+  opened: (build: Build, ok: boolean) => void;
+};
+
+export function createLane(d: LaneDeps) {
+  const { builds } = d;
+  let closed = false;
+  let asleep = false;
+  let wait: LaneWait | null = null;
+  let going: {
+    id: string;
+    abort: AbortController;
+    done: Promise<void>;
+  } | null = null;
+  /** The builds that may go on: those of an earlier start, and those begun or started again since. */
+  const mine = new Set(builds.current() ? [builds.current()!.id] : []);
+  /** Saved, while its item is being taken. */
+  const handing = new Set<string>();
+  /** The projects whose items and builds agree, as far as is known. */
+  const righted = new Set<string>();
+  const righting = new Map<string, Promise<void>>();
+  /** Those where something went wrong since: they are read once more when the tracker answers. */
+  const doubted = new Set<string>();
+  const notBefore = new Map<string, number>();
+  const rests = new Map<string, Rest>();
+  /** The builds a person's action is at, with the end of the last one. */
+  const acting = new Map<string, Promise<unknown>>();
+  const counter = stepCounter(d);
+
+  const restKey = (project: string, repository: string) =>
+    `${project}\n${repository.toLowerCase()}`;
+  const restOf = (b: Build): Rest | null => {
+    const key = restKey(b.project, b.repositories[0] ?? '');
+    const rest = rests.get(key);
+    if (rest && rest.until > d.now()) return rest;
+    rests.delete(key);
+    return null;
+  };
+
+  /** Also the task of a build that ended before it knew it. */
+  const taskOf = (b: Build): Task | null =>
+    d.tasks().find((t) => t.id === b.taskId) ??
+    d.services.setup.taskOfBuild(b.id);
+
+  const isUnread = (project: string): boolean =>
+    builds
+      .unreadable()
+      .some((u) => u.project === null || u.project === project);
+
+  const ends = createLaneEnds({
+    ...d,
+    taskOf,
+    // The tracker answers again: whatever else went wrong meanwhile is put right before the next step.
+    recovered: (project) => {
+      if (righted.delete(project)) doubted.add(project);
+    },
+  });
+  const { end } = ends;
+
+  /** A person finished the task of a build that was ready or stuck, or it went without the lane being asked. */
+  const tidy = async (): Promise<void> => {
+    for (const b of d.projects().flatMap((p) => builds.open(p))) {
+      if (holdsLane(b) || acting.has(b.id) || ends.owes(b.id)) continue;
+      const task = taskOf(b);
+      if (task && task.status !== 'done') continue;
+      const kept = await builds.save({
+        ...b,
+        state: task ? 'taken-over' : 'let-go',
+        reason: task ? 'Its task was finished.' : 'Its task is gone.',
+        endedAt: new Date(d.now()).toISOString(),
+      });
+      await end(kept, task ? 'takenOver' : 'discarded');
+    }
+  };
+
+  /** Where a call of `advance` left the build. */
+  const left = async (b: Build): Promise<void> => {
+    const count = b.failures?.count ?? 1;
+    switch (b.state) {
+      case 'waiting':
+        if (b.waitsFor === 'computer')
+          notBefore.set(b.id, d.now() + RETRY_MS * count);
+        if (b.waitsFor === 'limit')
+          notBefore.set(b.id, d.now() + LIMIT_RETRY_MS);
+        return;
+      case 'failed': {
+        const repository = b.repositories[0] ?? '';
+        rests.set(restKey(b.project, repository), {
+          project: b.project,
+          repository,
+          reason: b.reason ?? 'The task could not be set up.',
+          until: d.now() + SETUP_REST_MS,
+        });
+        await end(b, 'giveBack');
+        return;
+      }
+      case 'let-go':
+        await end(b, 'letGo');
+        return;
+      case 'stuck':
+        await end(b, 'stuck');
+        return;
+      default:
+        return;
+    }
+  };
+
+  // Going on
+
+  /** What of the task's folders is not there any more; null when all are, or there is no task yet. */
+  const missing = (b: Build): string | null => {
+    if (b.taskId === null) return null;
+    const task = d.tasks().find((t) => t.id === b.taskId);
+    if (!task) return 'Its task is gone.';
+    // A setup that was cut off may not have made them yet.
+    if (!b.setUp) return null;
+    const gone = activeWorkspaces(task).find(
+      (w) => !existsSync(w.worktreePath),
+    );
+    return gone ? `The task’s folder is gone: ${gone.worktreePath}` : null;
+  };
+  /** Such a build waits for a person: trying again changes nothing, and it is no failure of the item. */
+  const withFolders = async (b: Build): Promise<Build> => {
+    const reason = holdsLane(b) ? missing(b) : null;
+    return reason === null
+      ? b
+      : builds.save({ ...b, state: 'waiting', waitsFor: 'person', reason });
+  };
+
+  const steps: PipelineSteps = {
+    ...d.steps,
+    save: async (b) => {
+      const was = builds.get(b.id);
+      const kept = await d.steps.save(b);
+      counter.saved(was, kept);
+      d.changed();
+      return kept;
+    },
+  };
+
+  const go = (build: Build): void => {
+    const abort = new AbortController();
+    const run = async () => {
+      const unwatch = d.every(WATCH_MS, async () => {
+        const block = await d
+          .blocked(build.project, build.bot, build.model)
+          .catch(() => null);
+        if (block?.stops) abort.abort('paused' satisfies StopFor);
+      });
+      let b: Build;
+      try {
+        b = await withFolders(build);
+        if (b.waitsFor !== 'person' || b.state !== 'waiting') {
+          counter.begin(b);
+          b = await withFolders(await advance(b, steps, abort.signal));
+        }
+      } finally {
+        unwatch();
+      }
+      await left(b);
+    };
+    going = {
+      id: build.id,
+      abort,
+      done: run()
+        .catch((e: unknown) => {
+          console.error('[builds] a build stopped', errorMessage(e));
+          notBefore.set(build.id, d.now() + RETRY_MS);
+        })
+        .finally(() => {
+          going = null;
+          d.changed();
+        }),
+    };
+    d.changed();
+  };
+
+  const stop = async (why: StopFor, id?: string): Promise<void> => {
+    if (!going || (id !== undefined && going.id !== id)) return;
+    going.abort.abort(why);
+    await going.done;
+  };
+
+  /** Makes the builds and the tags on their items agree, once until something goes wrong again. */
+  const right = (project: string): Promise<void> => {
+    if (righted.has(project)) return Promise.resolve();
+    const now = righting.get(project);
+    if (now) return now;
+    const run = (async () => {
+      const gone = await d.putRight(project);
+      righted.add(project);
+      doubted.delete(project);
+      for (const b of gone) {
+        // One that goes on sees that it ended, and does the rest itself.
+        if (going?.id === b.id) await stop('restart', b.id);
+        else await left(b);
+      }
+    })().finally(() => righting.delete(project));
+    righting.set(project, run);
+    return run;
+  };
+
+  /** Why the build cannot go on now; null when it may. */
+  const waitOf = async (b: Build): Promise<LaneWait | null> => {
+    if ((notBefore.get(b.id) ?? 0) > d.now()) return 'later';
+    if (d.room(b).left <= 0) return 'build-limit';
+    return (await d.blocked(b.project, b.bot, b.model))?.wait ?? null;
+  };
+
+  const isOff = () => closed || asleep;
+  const look = async (): Promise<void> => {
+    await ends.pay((id) => acting.has(id));
+    await tidy();
+    if (isOff() || going) return;
+    const isFree = (b: Build | null): b is Build =>
+      b !== null && mine.has(b.id) && !acting.has(b.id);
+    const first = builds.current();
+    // A project with an end the tracker does not know of is put right after that end: it knows better.
+    for (const project of new Set([
+      ...doubted,
+      ...(isFree(first) ? [first.project] : []),
+    ])) {
+      if (righted.has(project)) continue;
+      if (handing.size > 0 || ends.owesIn(project)) {
+        if (project === first?.project) return;
+        continue;
+      }
+      try {
+        await right(project);
+      } catch (e) {
+        console.warn('[builds] the items were not read', errorMessage(e));
+        setWait('tracker');
+        return;
+      }
+    }
+    const b = builds.current();
+    if (!isFree(b)) return setWait(null);
+    if (b.state === 'waiting' && b.waitsFor === 'person') return setWait(null);
+    const why = await waitOf(b);
+    setWait(why);
+    // Meanwhile a person can have ended it, or the computer went to sleep.
+    if (why !== null || isOff() || going || acting.has(b.id)) return;
+    const now = builds.get(b.id);
+    if (now && holdsLane(now)) go(now);
+  };
+  const setWait = (now: LaneWait | null) => {
+    if (wait === now) return;
+    wait = now;
+    d.changed();
+  };
+
+  let looking: Promise<void> | null = null;
+  let again = false;
+  /** Looks whether something can go on. Asked during a look, it looks once more after it. */
+  const tick = (): Promise<void> => {
+    if (isOff()) return Promise.resolve();
+    if (looking) {
+      again = true;
+      return looking;
+    }
+    looking = (async () => {
+      do {
+        again = false;
+        await look().catch((e: unknown) =>
+          console.error('[builds] the look failed', errorMessage(e)),
+        );
+      } while (again && !isOff());
+    })().finally(() => {
+      looking = null;
+    });
+    return looking;
+  };
+  const stopTimer = d.every(LANE_TICK_MS, tick);
+
+  const alone = async <T>(id: string, fn: () => Promise<T>): Promise<T> => {
+    const before = acting.get(id);
+    const run = (async () => {
+      await before?.catch(() => undefined);
+      return fn();
+    })();
+    acting.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (acting.get(id) === run) acting.delete(id);
+      d.changed();
+      void tick();
+    }
+  };
+
+  const core: LaneCore = {
+    deps: d,
+    stop,
+    alone,
+    end,
+    forget: ends.forget,
+    taskOf,
+    taken: () =>
+      builds.current() !== null || handing.size > 0 || going !== null,
+    proceed: (id) => {
+      mine.add(id);
+      notBefore.delete(id);
+    },
+    opened: counter.opened,
+  };
+
+  const builder: Builder = {
+    free: ({ project, bot, model, practising }) => {
+      // Without a model, by the one the bot would use: the look and the job must get the same answer.
+      const by = model ?? d.modelOf(project, bot.id);
+      return (
+        !isOff() &&
+        !core.taken() &&
+        !isUnread(project) &&
+        by !== null &&
+        claudeModelOf(by) !== null &&
+        d.room({ project, bot: bot.id }).left > 0 &&
+        !(practising && builds.practisedToday())
+      );
+    },
+    builds: {
+      all: (project) => builds.all(project),
+      unreadable: () => builds.unreadable(),
+      save: async (b) => {
+        const isNew = builds.get(b.id) === null;
+        if (!isNew) {
+          handing.delete(b.id);
+          return builds.save(b);
+        }
+        if (isOff()) throw new Error('Shellie is closing.');
+        // It would find a build whose item is not taken yet, and take it away.
+        if (righting.size > 0)
+          throw new Error('Shellie is still reading the items of its builds.');
+        const rest = restOf(b);
+        if (rest)
+          throw new Error(
+            `The last task in ${rest.repository} could not be set up: ${rest.reason}`,
+          );
+        handing.add(b.id);
+        try {
+          return await builds.save(b);
+        } catch (e) {
+          handing.delete(b.id);
+          throw e;
+        }
+      },
+      remove: async (id) => {
+        handing.delete(id);
+        await builds.remove(id);
+      },
+    },
+    begin: (b) => {
+      handing.delete(b.id);
+      mine.add(b.id);
+      d.changed();
+      void tick();
+    },
+    taskOf: (id) => d.services.setup.taskOfBuild(id),
+  };
+
+  /** The build that something can still be done with in this task. */
+  const buildIn = (taskId: string): Build | null => {
+    const task = d.tasks().find((t) => t.id === taskId);
+    const all = d.projects().flatMap((p) => builds.open(p));
+    const now = builds.current();
+    return (
+      [...(now ? [now] : []), ...all].find(
+        (b) => b.taskId === taskId || b.id === task?.botBuild,
+      ) ?? null
+    );
+  };
+
+  return {
+    /** What the Implementer hands its clear items to. */
+    builder,
+    /** To be called before the first look at a project's items, and before `releaseOwnClaims`. */
+    putRight: right,
+    begin: builder.begin,
+    tick,
+    /** Ends the agent. The build goes on at the next tick, unless its bot is paused by then. */
+    stop: (why: StopFor = 'paused') => stop(why),
+    /** Ends the agent for good, within what a quit waits; the build goes on at the next start. */
+    quit: async (): Promise<void> => {
+      closed = true;
+      stopTimer();
+      await stop('restart');
+    },
+    sleep: (): void => {
+      asleep = true;
+      void stop('restart');
+    },
+    wake: (): void => {
+      asleep = false;
+      void tick();
+    },
+    /** Whether an agent or a command of a build runs now. */
+    busy: (): boolean => going !== null,
+    current: (): Build | null => builds.current(),
+    state: (): LaneState => ({
+      current: builds.current(),
+      going: going !== null,
+      wait,
+      unreadable: builds.unreadable(),
+      owed: ends.list(),
+      resting: [...rests.values()].filter((r) => r.until > d.now()),
+    }),
+    /** The project's builds for its page, newest first. */
+    all: (project: string): Build[] =>
+      builds.all(project).filter((b) => !isUnsettled(b)),
+    /** Whether the build that holds the lane is in this task: a person cannot finish it then. */
+    working: (taskId: string): boolean => {
+      const b = buildIn(taskId);
+      return b !== null && holdsLane(b);
+    },
+    /** Whether the build works in this repository: it is not removed or moved meanwhile. */
+    usesRepo: (repo: Pick<Repo, 'id' | 'connectionId'>): boolean => {
+      const b = builds.current();
+      if (!b) return false;
+      const task = taskOf(b);
+      return task
+        ? activeWorkspaces(task).some((w) => w.repoId === repo.id)
+        : repo.connectionId === b.project;
+    },
+    /** `TaskBuilds.discarding`. */
+    discarding: async (taskId: string): Promise<(gone: boolean) => void> => {
+      const b = buildIn(taskId);
+      if (!b) return () => undefined;
+      let tell: (gone: boolean) => void = () => undefined;
+      const told = new Promise<boolean>((resolve) => (tell = resolve));
+      const stopped = new Promise<void>((resolve, reject) => {
+        void alone(b.id, async () => {
+          await stop('restart', b.id).then(resolve, reject);
+          const now = (await told) ? builds.get(b.id) : null;
+          if (!now || isEnded(now) || now.state === 'failed') return;
+          // The item first: a crash in between leaves a build whose task is gone, which waits for a person.
+          await end(now, 'discarded');
+          await builds.save({
+            ...now,
+            state: 'let-go',
+            waitsFor: null,
+            reason: 'Its task was discarded.',
+            endedAt: new Date(d.now()).toISOString(),
+          });
+        }).catch((e: unknown) =>
+          console.error('[builds] a discard was not kept', errorMessage(e)),
+        );
+      });
+      await stopped;
+      return tell;
+    },
+    ...createLaneActs(core),
+  };
+}
+
+export type Lane = ReturnType<typeof createLane>;

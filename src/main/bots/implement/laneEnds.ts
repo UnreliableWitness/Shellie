@@ -1,0 +1,120 @@
+import fs from 'node:fs/promises';
+import type { Build } from '../../../shared/botBuild';
+import { errorMessage } from '../../../shared/errors';
+import type { Task } from '../../../shared/types';
+import {
+  discarded,
+  giveBack,
+  letGo,
+  opened,
+  stuck,
+  takenOver,
+  type ItemDeps,
+  type ItemStart,
+  type Put,
+} from './item';
+import { buildDir } from './steps';
+
+const WRITES = {
+  giveBack,
+  stuck,
+  opened,
+  takenOver,
+  letGo,
+  discarded,
+} satisfies Record<
+  string,
+  (d: ItemDeps, b: Build, start: ItemStart | null) => Promise<Put>
+>;
+/** What is done on the item when a build ends (`item.ts`). */
+export type End = keyof typeof WRITES;
+
+type Owed = {
+  build: Build;
+  end: End;
+  start: ItemStart | null;
+  at: number;
+  reason: string;
+};
+
+/** Before the tracker is asked again for what an end still has to do on the item. */
+const OWED_RETRY_MS = 5 * 60_000;
+
+/** The ends of builds: on the item, and with it the bot's own task and folders. What fails is kept and tried again. */
+export function createLaneEnds(d: {
+  item: (project: string) => Promise<ItemDeps>;
+  taskOf: (build: Build) => Task | null;
+  /** False when there is work in it: then it stays. */
+  removeTask: (task: Task) => Promise<boolean>;
+  root: string;
+  /** An end that failed before is done now. */
+  recovered: (project: string) => void;
+  changed: () => void;
+  now: () => number;
+}) {
+  const owed = new Map<string, Owed>();
+
+  const settle = async (o: Omit<Owed, 'at' | 'reason'>): Promise<boolean> => {
+    const { build: b, end, start } = o;
+    const put = await (async () =>
+      WRITES[end](await d.item(b.project), b, start))().catch(
+      (e: unknown): Put => ({ ok: false, reason: errorMessage(e) }),
+    );
+    if (!put.ok && !put.lost) {
+      owed.set(b.id, { ...o, at: d.now(), reason: put.reason });
+      d.changed();
+      return false;
+    }
+    if (owed.delete(b.id)) d.recovered(b.project);
+    // Not before: what the start set on the item is known by the task.
+    const task = end === 'letGo' || end === 'giveBack' ? d.taskOf(b) : null;
+    if (task)
+      // The bot's own task goes when there is no work in it; else it stays, an ordinary task of the person.
+      await d
+        .removeTask(task)
+        .catch((e: unknown) =>
+          console.warn('[builds] a task was not removed', errorMessage(e)),
+        );
+    if (end !== 'stuck')
+      await fs
+        .rm(buildDir(d.root, b.id), { recursive: true, force: true })
+        .catch(() => undefined);
+    d.changed();
+    return true;
+  };
+
+  /** A retry that is under way is waited for, so that it cannot land after what follows. */
+  let paying: Promise<unknown> = Promise.resolve();
+
+  return {
+    /** True when it is done, or no use any more; false when it is tried again later. */
+    end: (build: Build, end: End): Promise<boolean> =>
+      settle({ build, end, start: d.taskOf(build)?.itemStart ?? null }),
+    /** Tries again what is still to be done, but for the builds `skip` names. */
+    pay: async (skip: (id: string) => boolean): Promise<void> => {
+      for (const o of Array.from(owed.values()))
+        if (
+          owed.get(o.build.id) === o &&
+          d.now() - o.at >= OWED_RETRY_MS &&
+          !skip(o.build.id)
+        ) {
+          paying = settle(o);
+          await paying;
+        }
+    },
+    /** The build goes on again: what its last end still had to do on the item would now take it from the build. */
+    forget: async (id: string): Promise<void> => {
+      await paying;
+      owed.delete(id);
+    },
+    owes: (id: string): boolean => owed.has(id),
+    owesIn: (project: string): boolean =>
+      [...owed.values()].some((o) => o.build.project === project),
+    list: () =>
+      [...owed.values()].map((o) => ({
+        id: o.build.id,
+        project: o.build.project,
+        reason: o.reason,
+      })),
+  };
+}
