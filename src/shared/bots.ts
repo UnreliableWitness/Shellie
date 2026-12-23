@@ -800,6 +800,9 @@ export type BotLimit = DreamLimit;
  * limit, nor the project's or the computer's, which are for the short runs.
  */
 export const BUILD_LIMIT_DEFAULT = 20_000_000;
+/** What a person can set it to: with less no build would come to its end, and more is no limit. */
+export const BUILD_LIMIT_MIN = 1_000_000;
+export const BUILD_LIMIT_MAX = 200_000_000;
 export const buildLimitOf = (
   s: Pick<BotsSettings, 'buildLimits'>,
   botId: string,

@@ -1,4 +1,5 @@
 import { goOn, holdsLane, isEnded, type Build } from '../../../shared/botBuild';
+import { YOU_STOPPED } from '../../../shared/buildView';
 import { errorMessage } from '../../../shared/errors';
 import { isUnsettled } from './handOver';
 import { giveBack, isHeld, repliesTo, stuck, takeAgain } from './item';
@@ -100,6 +101,21 @@ export function createLaneActs(core: LaneCore) {
           return no(errorMessage(e));
         }
         core.proceed(id);
+        return { ok: true as const };
+      }),
+
+    /** Ends the agent. The build keeps what it has and its place, and waits until the person says to go on. */
+    stopBuild: (id: string): Promise<Acted> =>
+      on(id, async (b) => {
+        // It came to its end, or needs the person for a reason of its own, before the agent was gone.
+        if (!holdsLane(b) || b.waitsFor === 'person')
+          return { ok: true as const };
+        await builds.save({
+          ...b,
+          state: 'waiting',
+          waitsFor: 'person',
+          reason: YOU_STOPPED,
+        });
         return { ok: true as const };
       }),
 

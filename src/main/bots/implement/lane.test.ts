@@ -547,6 +547,35 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(await s.lane.takeOver('b1')).toMatchObject({ ok: false });
   });
 
+  it('Stop ends the agent and the build waits for the person, also after a restart; Go on goes on in its session', async () => {
+    const k = kept();
+    const s = await shellie(k);
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    expect(await s.lane.stopBuild('b1')).toEqual({ ok: true });
+    expect(agent.ended).toBe(1);
+    const stopped = {
+      state: 'waiting',
+      waitsFor: 'person',
+      reason: 'You stopped it.',
+    };
+    expect(s.builds.get('b1')).toMatchObject(stopped);
+    expect(isMine()).toBe(true);
+    await s.later(60 * MIN);
+    expect(agent.calls).toBe(1);
+    await s.lane.quit();
+
+    const next = await shellie(k);
+    const more = endless(next);
+    await next.later();
+    expect(next.builds.get('b1')).toMatchObject(stopped);
+    expect(more.calls).toBe(0);
+    expect(await next.lane.goOn('b1')).toEqual({ ok: true });
+    await until(() => more.calls === 1);
+    await next.lane.quit();
+  });
+
   it('Let go makes the item new before the task goes; one with work in it stays', async () => {
     const s = await shellie();
     const agent = endless(s);
@@ -714,6 +743,42 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       expect(s.builds.get('b1')).toMatchObject({
         state: 'ready',
         reason: 'A secret is in it.',
+      });
+    });
+
+    it('after one repository failed, the next press opens only the other', async () => {
+      const s = await ready();
+      const two = { ...ref, id: 6, url: 'https://example.com/pr/6' };
+      const row = (ok: boolean) => ({
+        workspaceId: 'w',
+        result: { ok, error: ok ? null : 'No network.' },
+      });
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        o.opened(ref, true);
+        return [row(true), row(false)];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: 'No network.',
+      });
+      expect(s.builds.get('b1')).toMatchObject({
+        state: 'ready',
+        pulls: [ref],
+        linkedPulls: [ref.url],
+      });
+      s.k.tasks[0].pullRequest = ref;
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        expect([...o.keep.values()]).toEqual([ref.id]);
+        o.opened(two, false);
+        return [row(true), row(true)];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: true,
+        pulls: [ref, two],
+      });
+      expect(s.builds.get('b1')).toMatchObject({
+        state: 'opened',
+        linkedPulls: [ref.url],
       });
     });
 
