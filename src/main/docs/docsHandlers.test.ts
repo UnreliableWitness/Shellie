@@ -26,7 +26,6 @@ afterAll(() => cleanupTempRepos());
 function setup(
   status: Task['status'] = 'ready',
   taskFolder: string | null = null,
-  emit: (target: string, paths: string[]) => void = () => undefined,
 ) {
   const repo = makeRepo();
   const task = {
@@ -47,7 +46,7 @@ function setup(
   );
   const openExternal = vi.fn(async () => undefined);
   const revealFile = vi.fn();
-  const watcher = new DocsWatcher(emit, 50);
+  const watcher = new DocsWatcher(() => undefined, 50);
   const openPath = vi.fn(async (_p: string) => '');
   const grantView = vi.fn(
     (f: string) => `shellie-view://tok/${path.basename(f)}`,
@@ -157,30 +156,20 @@ describe('docs handlers', () => {
     await h['docs:watch']('t1', false);
     expect(watcher.active('t1')).toBe(false);
   });
+  // That a change is seen is for DocsWatcher.test.ts: here macOS now and then told nothing for as long as it was asked.
   it("watch follows a task folder's task.md, outside the worktree, as .shellie/task.md", async () => {
     const folder = realpathSync(
       mkdtempSync(path.join(os.tmpdir(), 'shellie-taskfolder-')),
     );
     mkdirSync(path.join(folder, '.shellie'));
-    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: X\n');
-    const events: string[][] = [];
-    const { h, watcher } = setup('ready', folder, (_t, paths) =>
-      events.push(paths),
-    );
+    const file = path.join(folder, '.shellie', 'task.md');
+    writeFileSync(file, '# Task: X\n');
+    const { h, repo, watcher } = setup('ready', folder);
+    const start = vi.spyOn(watcher, 'start');
     expect(await h['docs:watch']('t1', true)).toEqual({ live: true });
-    // Written until it is told: on a busy Mac the watcher may begin only after a while, and misses what came before.
-    const end = Date.now() + 15_000;
-    for (let i = 0; !events.flat().includes('.shellie/task.md'); i++) {
-      if (Date.now() > end) break;
-      writeFileSync(path.join(folder, '.shellie', 'other.txt'), `x${i}`);
-      writeFileSync(
-        path.join(folder, '.shellie', 'task.md'),
-        `# Task: Y${i}\n`,
-      );
-      await new Promise((r) => setTimeout(r, 500));
-    }
-    expect(events.flat()).toContain('.shellie/task.md');
-    expect(events.flat()).not.toContain('.shellie/other.txt');
+    expect(start.mock.calls).toEqual([
+      ['t1', repo, { file, as: '.shellie/task.md' }],
+    ]);
     await h['docs:watch']('t1', false);
     expect(watcher.active('t1')).toBe(false);
   });
