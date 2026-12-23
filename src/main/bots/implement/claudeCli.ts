@@ -377,7 +377,8 @@ export function claudeCli(d: {
     name: BOT_AGENT_LABELS.claude,
     program: 'claude',
     newSession: d.newId,
-    sessionExists: d.sessionExists,
+    // With the id alone: what is given can take more (`claudeSessionExists`).
+    sessionExists: (id) => d.sessionExists(id),
     start: async (o, session) => {
       if (session === null) throw new Error('A session needs its id');
       const model = claudeModelOf(o.model);

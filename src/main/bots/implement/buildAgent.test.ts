@@ -1,3 +1,4 @@
+import { claudeSessionExists } from '../../services/claudeSessions';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -302,6 +303,22 @@ describe('how the builder is started', () => {
       { exit: 1 },
     ]);
     expect(await z.call({ resume: 'old-1' })).toEqual({ end: 'session-gone' });
+  });
+
+  it('looks for the session where Claude Code keeps them', async () => {
+    // The app's own function has a second argument: the folder to look in.
+    const projects = path.join(root, 'claude', 'projects', 'any');
+    fs.mkdirSync(projects, { recursive: true });
+    fs.writeFileSync(path.join(projects, 'old-1.jsonl'), '');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, 'claude'));
+    try {
+      const x = make(good(), { sessionExists: claudeSessionExists });
+      expect(await x.call({ resume: 'old-1' })).toMatchObject({
+        end: 'report',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('pushes nowhere, after what the environment tells git already', async () => {
