@@ -378,7 +378,7 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
               criteria: CRITERIA,
               repositories: [{ name: 'shop', path: worktree, diffFile }],
               baseline: [],
-              tests: [],
+              checks: [],
               rounds: [round],
             }),
           },
@@ -389,6 +389,11 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           criteria: CRITERIA,
           round: 1,
           changedFiles: { shop: changed },
+          trackedFiles: {
+            shop: new Set(
+              git(worktree, 'ls-files', '-z').split('\0').filter(Boolean),
+            ),
+          },
           worktrees: { shop: worktree },
         });
         expect.soft(read).toMatchObject({ criteria: [{ met: true }] });
