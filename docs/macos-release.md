@@ -20,7 +20,8 @@ Allow**; Deny makes every connection ask for its PAT again.
 - `.github/workflows/ci.yml` job `macos-release` runs on `macos-latest` beside `windows-release` (since 2026-12-22;
   before, after it) with the version `release-needed` picked, so both platforms carry the same version. Its upload
   waits until `windows-release` has made the release, and adds only to a release whose tag is this commit
-  (`tools/release/wait-for-release.mjs`). If Windows made no release, it publishes nothing.
+  (`tools/release/wait-for-release.mjs`). If Windows made no release, it publishes nothing. When another run released
+  the commit meanwhile, both jobs end green without a new version.
 - Signing is on when all the secrets below and the variable `APPLE_TEAM_ID` exist (`MAC_SIGN=true`). It imports the certificate into a temporary keychain
   (deleted in an `always()` step), signs with the hardened runtime (`assets/entitlements.mac.plist`), notarizes with the
   App Store Connect API key (`tools/forge/macSigning.mjs`) and uploads the DMG and ZIP to the run's release with
