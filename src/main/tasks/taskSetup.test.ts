@@ -77,17 +77,22 @@ async function make(
     checkedAt: null,
     ...o.connection,
   });
-  const item = {
-    type: 'Bug',
-    state: 'To Do',
-    assignedTo: null as string | null,
-  };
+  const item: {
+    type: string;
+    state: string;
+    assignedTo: string | null;
+    closed?: boolean;
+  } = { type: 'Bug', state: 'To Do', assignedTo: null };
+  /** Azure DevOps' states, or the options of a GitHub board. */
+  const states: { name: string; category: string }[] = [
+    { name: 'To Do', category: 'todo' },
+    { name: 'Doing', category: 'doing' },
+    { name: 'Resolved', category: 'review' },
+    { name: 'Done', category: 'done' },
+  ];
   const items = {
     forStart: vi.fn(async () => ({ ...item })),
-    typeStates: vi.fn(async () => [
-      { name: 'To Do', category: 'todo' },
-      { name: 'Doing', category: 'doing' },
-    ]),
+    typeStates: vi.fn(async () => states),
     details: vi.fn(async () => ({
       title: 'Coupon is refused',
       place: 'Shop',
@@ -112,6 +117,9 @@ async function make(
     worktreeAdd: async (_repo: string, w: { path: string }) => {
       mkdirSync(w.path, { recursive: true });
       return 'sha';
+    },
+    worktreeAddExisting: async (_repo: string, w: { path: string }) => {
+      mkdirSync(w.path, { recursive: true });
     },
     ...o.git,
   } as unknown as GitClient;
@@ -224,6 +232,7 @@ async function make(
     store,
     config,
     item,
+    states,
     items,
     tabs,
     verifyConnection,
@@ -317,6 +326,114 @@ describe('starting the work item', () => {
     expect(await x.setup.startItem(t.id)).toEqual({ ok: true });
     expect(x.items.update.mock.calls.map((c) => c[1])).toEqual([
       { state: 'Doing' },
+    ]);
+  });
+
+  const LEFT = 'so it was left as it is.';
+  const GITHUB = {
+    provider: 'github' as const,
+    organizationUrl: 'https://github.com/contoso',
+    userUniqueName: 'me',
+  };
+  const board = {
+    id: 'p1',
+    number: 1,
+    title: 'Shop',
+    statusFieldId: 'f1',
+    iterationFieldId: null,
+  };
+  type Now = { state: string; assignedTo?: string; closed?: boolean };
+  describe.each([
+    {
+      tracker: 'Azure DevOps',
+      connection: {},
+      me: ME,
+      todo: 'To Do',
+      closed: { state: 'Done' } as Now,
+    },
+    {
+      tracker: 'a GitHub board',
+      connection: {
+        ...GITHUB,
+        github: { owner: 'contoso', ownerKind: 'organization' as const, board },
+      },
+      me: 'me',
+      todo: 'Open',
+      // A closed issue is in no column: its state reads as that of one that is not on the board.
+      closed: { state: 'Open', closed: true } as Now,
+    },
+  ])('on $tracker', ({ connection, me, todo, closed }) => {
+    const at = async (state: Now) => {
+      const x = await make({ connection });
+      const t = await x.setup.create(x.input(), { startItem: 'after' });
+      await x.setup.setupDone(t.id, x.never);
+      Object.assign(x.item, state);
+      const outcome = await x.setup.startItem(t.id);
+      return { outcome, changes: x.items.update.mock.calls.map((c) => c[1]) };
+    };
+
+    it.each<[string, Now, string]>([
+      ['closed', closed, `The work item is closed now, ${LEFT}`],
+      [
+        'closed while it is mine',
+        { ...closed, assignedTo: me },
+        `The work item is closed now, ${LEFT}`,
+      ],
+      [
+        'started without an assignee',
+        { state: 'Doing' },
+        `The work item was started meanwhile, ${LEFT}`,
+      ],
+      [
+        'waiting for review',
+        { state: 'Resolved', assignedTo: me },
+        `The work item is in the state "Resolved" now, ${LEFT}`,
+      ],
+      [
+        'in a state nobody knows',
+        { state: 'Parked', assignedTo: me },
+        `The work item is in the state "Parked" now, ${LEFT}`,
+      ],
+    ])('writes nothing to an item that is %s', async (_name, state, reason) => {
+      expect(await at(state)).toEqual({
+        outcome: { ok: false, reason },
+        changes: [],
+      });
+    });
+
+    it('is ok again for an item that is started and mine', async () => {
+      expect(await at({ state: 'Doing', assignedTo: me })).toEqual({
+        outcome: { ok: true },
+        changes: [],
+      });
+    });
+
+    it('starts one that is to do', async () => {
+      expect(await at({ state: todo })).toEqual({
+        outcome: { ok: true },
+        changes: [{ state: 'Doing', assignedTo: me }],
+      });
+    });
+  });
+
+  it('knows a closed GitHub issue without a board too', async () => {
+    const x = await make({
+      connection: {
+        ...GITHUB,
+        github: { owner: 'contoso', ownerKind: 'organization', board: null },
+      },
+    });
+    x.states.length = 0;
+    x.item.state = 'Open';
+    const t = await x.setup.create(x.input(), { startItem: 'after' });
+    await x.setup.setupDone(t.id, x.never);
+    x.item.closed = true;
+    expect(await x.setup.startItem(t.id)).toMatchObject({ ok: false });
+    expect(x.items.update).not.toHaveBeenCalled();
+    x.item.closed = false;
+    expect(await x.setup.startItem(t.id)).toEqual({ ok: true });
+    expect(x.items.update.mock.calls.map((c) => c[1])).toEqual([
+      { assignedTo: 'me' },
     ]);
   });
 
@@ -498,6 +615,81 @@ describe('setupDone', () => {
       ok: false,
       reason: "web's commands wait for someone to accept them in Shellie.",
     });
+  });
+
+  it('is ok once the commands were accepted and a retry ran them', async () => {
+    let offline = true;
+    const o = {
+      gate: {
+        state: 'never',
+        next: { setup: ['npm ci'], run: null, apm: null },
+      } as unknown as GatedConfig['gate'],
+      git: {
+        fetch: (async () => {
+          if (offline) throw new Error('offline');
+          return true;
+        }) as () => Promise<never>,
+      },
+    };
+    const x = await make(o);
+    const t = await x.setup.create(x.input());
+    expect(await x.setup.setupDone(t.id, x.never)).toMatchObject({ ok: false });
+    offline = false;
+    o.gate = { state: 'accepted' } as unknown as GatedConfig['gate'];
+    x.config.setup = ['npm ci'];
+    await x.setup.retry(t.id);
+    const done = x.setup.setupDone(t.id, x.never);
+    const { terminals } = await x.ready(t.id);
+    expect(await now(done)).toBe('waiting');
+    x.tabs.finish(terminals[0].id, 0);
+    expect(await done).toEqual({ ok: true });
+  });
+
+  it('answers when the end of the setup cannot be stored', async () => {
+    const x = await make();
+    x.deps.ops = {
+      ...x.ops,
+      patchTask: async (id, patch) => {
+        if (patch.status) throw new Error('the disk is full');
+        await x.ops.patchTask(id, patch);
+      },
+    };
+    const setup = createTaskSetup(x.deps);
+    const t = await setup.create(x.input());
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 1000);
+    expect(await setup.setupDone(t.id, stop.signal)).toEqual({
+      ok: false,
+      reason: 'The setup failed: the disk is full',
+    });
+  });
+
+  it('forgets the Setup tab of an earlier setup when the task is reopened', async () => {
+    const x = await running();
+    await x.ops.mutateTask(x.id, (t) => {
+      t.status = 'setting-up';
+      t.terminals = [];
+      // The home was kept; only another repository is made again, and nothing is run in it.
+      t.extraWorkspaces = [
+        {
+          id: 'w2',
+          repoId: 'r1',
+          branch: t.branch,
+          worktreePath: `${t.worktreePath}-api`,
+          baseRef: 'origin/main',
+          baseSha: null,
+          source: 'use',
+          summary: null,
+          pullRequest: null,
+          reopen: { from: null },
+          dropped: false,
+        },
+      ];
+    });
+    x.config.setup = [];
+    x.ops.tryClaim(x.id);
+    x.setup.start(x.id);
+    expect(await x.setup.setupDone(x.id, x.never)).toEqual({ ok: true });
   });
 
   it.each<

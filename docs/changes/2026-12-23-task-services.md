@@ -13,7 +13,7 @@ The first part of release 2 of the Implementer bot (`docs/superpowers/plans/2026
 
 ## New, for the bot only
 
-- `create(input, { startItem: 'after' })` leaves the work item alone during the setup, also on a retry (`setup.itemLater` on the task). `startItem` starts it later by the same settings, says why when it could not, and puts the new state in `task.md`. It leaves an item alone that somebody else has by then. The item is read just before it is written; an assignment between the two is not seen.
+- `create(input, { startItem: 'after' })` leaves the work item alone during the setup, also on a retry (`setup.itemLater` on the task). `startItem` starts it later by the same settings, puts the new state in `task.md`. When the tracker refuses it says why; a `task.md` that cannot be written is only logged. It writes nothing, and says so, when the item was closed since, is assigned to somebody else, or was started without being this person's. An item that is started and theirs is fine, so a start can be done again. The item is read just before it is written; a change between the two is not seen.
 - `create(input, { agreed })` adds the section "What was agreed" to `task.md`. It is kept on the task (`agreed`), so it is there again whenever the file is made again. Both fields are optional: older tasks have none and an older Shellie ignores them.
 - `setupDone` waits for the commands in the Setup tab, which still run when the task is ready. It is not ok when they fail, when they wait for a yes on this computer, or when the tab or the task goes.
 
@@ -23,10 +23,11 @@ Finish never drops a repository that got a commit while the other repositories w
 
 ## Checked
 
-Two tests written before the code moved hold what may not change: the exact start of each kind of tab (`tabLaunch.test.ts`), and the order of a setup's steps, tracker calls, tabs and end (`setupOrder.test.ts`). The existing tests of the handlers pass unchanged. Each service has tests of its own.
+Two tests written before the code moved hold what may not change: the exact start of each kind of tab (`tabLaunch.test.ts`), and the order of a setup's steps, tracker calls, tabs and end (`setupOrder.test.ts`). The existing tests of the handlers pass unchanged. `taskOps.ts`, `taskPulls.ts`, `agentLaunch.ts` and `taskSetup.ts` have tests of their own; `newTask.ts` and `setupPlan.ts` are tested through `taskSetup.ts` and the handlers.
 
 ## Known gaps
 
 - Nothing uses the new options yet; the bot does not start builds.
 - After a restart of Shellie, `setupDone` cannot tell a Setup tab that was closed from a setup that had no commands to run, and says ok for both.
-- An accept after the setup does not change its answer: the commands did not run in that setup.
+- When a setup ended with commands that waited for a yes, an accept and a run by hand in the Setup tab do not change what `setupDone` says. A retry after the accept does. After a restart of Shellie it is not ok for any task whose commands once waited.
+- A start with "assign to me" off leaves the item without an assignee; done again, it reads as started by somebody else.

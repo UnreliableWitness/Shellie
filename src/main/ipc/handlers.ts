@@ -3355,6 +3355,9 @@ export function createHandlers(s: Services): Handlers {
     docsWatcher.stopTask(taskId);
     gitDirWatcher.stopTask(taskId);
     await s.terminals.killAllForTask(taskId);
+    // A killed tab gives no exit, and the task may stay (a Discard that fails after this).
+    const task = s.store.state.tasks.find((t) => t.id === taskId);
+    for (const d of task?.terminals ?? []) taskSetup.tabStopped(d.id);
   };
 
   /** Closes the task's terminals (and its Docs watcher), keeping the tabs so Reopen can bring them back. */

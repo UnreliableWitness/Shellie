@@ -102,6 +102,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const failures = new Map<string, string>();
   /** The Setup tab each setup opened; null when it had nothing to run. */
   const setupTabs = new Map<string, string | null>();
+  /** Whether the home's own commands waited for a yes in each task's last setup, and so did not run. */
+  const homeWaits = new Map<string, boolean>();
   /** What `setupDone` looks at again: a setup ended, or the tab with this id was stopped. */
   const waiting = new Set<(stoppedTab?: string) => void>();
 
@@ -165,6 +167,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       const task = taskById(taskId);
       const built = await buildPlan(task, finished === undefined);
       const { plan } = built;
+      homeWaits.set(taskId, built.homeWaits);
       // A retry reads the item again: its state may have changed since.
       let preread = finished === undefined ? built.read : undefined;
       steps = planSteps(plan);
@@ -303,6 +306,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     finished?: SetupStepDef[],
   ) => {
     running.add(taskId);
+    // A new setup opens a Setup tab of its own, or none; a retry may go on after the step that opened it.
+    if (!finished) setupTabs.set(taskId, null);
     void runSetup(taskId, finished);
   };
 
@@ -318,9 +323,12 @@ export function createTaskSetup(deps: TaskSetupDeps) {
           (x.status === 'warn' && i < (before?.failedStep ?? 0)),
       )
       .map((x) => x.def);
+    // From here on, so the failure of the setup before is not taken for this one's.
+    running.add(taskId);
     try {
       await patchTask(taskId, { status: 'setting-up' });
     } catch (e) {
+      running.delete(taskId);
       release(taskId);
       throw e;
     }
@@ -354,11 +362,13 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const task = store.state.tasks.find((t) => t.id === taskId);
     if (!task) return failed('The task was removed.');
     if (running.has(taskId)) return undefined;
-    if (task.status === 'setup-failed') return failed(setupFailure(taskId));
+    // First: when the end of a setup cannot be stored, the task still reads as setting up.
+    if (task.status === 'setup-failed' || failures.has(taskId))
+      return failed(setupFailure(taskId));
     if (task.status === 'done') return failed('The task was finished.');
     if (task.status !== 'ready') return undefined;
     // Its own commands did not run, whatever else did.
-    if (homeWaited(task))
+    if (homeWaits.get(taskId) ?? homeWaited(task))
       return failed(setupWaitOf(repos.find(task.repoId!)?.name ?? 'This task'));
     const tab = setupTabOf(task);
     if (!tab) return { ok: true };
@@ -426,8 +436,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
 
   /**
    * Starts the work item of a task made with `startItem: 'after'`, as the setup of a person's task does, and brings
-   * its state in `task.md` up to date. An item somebody else has by now is left alone. `ok` too when there is no
-   * item, or the start settings ask for nothing.
+   * its state in `task.md` up to date. An item that was closed, started or taken by somebody else since is left alone,
+   * and that is the reason given. `ok` too when there is no item, or the start settings ask for nothing.
    */
   const startItem = async (taskId: string): Promise<Outcome> => {
     try {
@@ -461,6 +471,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     setupStates.delete(taskId);
     failures.delete(taskId);
     setupTabs.delete(taskId);
+    homeWaits.delete(taskId);
   };
 
   /** Tells `setupDone` that a tab was stopped, which gives no exit. */
@@ -469,8 +480,12 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   };
 
   return {
-    ...plans,
     ...createNewTasks({ ...deps, startSetup: startSetupInBackground }),
+    restoredTerminals,
+    homeWaited,
+    setupWaited: plans.setupWaited,
+    projectReads: plans.projectReads,
+    writeBrief: plans.writeBrief,
     start: startSetupInBackground,
     retry,
     setupDone,

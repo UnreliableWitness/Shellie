@@ -13,7 +13,7 @@ import { errorMessage } from '../../shared/errors';
 import { appliedStartSettings } from '../../shared/startSettings';
 import { tabsWithAgent } from '../../shared/terminals';
 import { isAgentKind } from '../../shared/terminalFailure';
-import type { ItemDetails } from '../../shared/tracker';
+import type { ItemDetails, StateCategory } from '../../shared/tracker';
 import type {
   Connection,
   Repo,
@@ -51,8 +51,13 @@ import type { ConnectionStore } from '../services/ConnectionStore';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import type { ExtraRestore, SetupPlan } from '../services/SetupRunner';
-import { isSameUser, planStartUpdate } from '../services/workItemStart';
+import {
+  isSameUser,
+  planStartUpdate,
+  stateCategoryOf,
+} from '../services/workItemStart';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
+import type { ItemsPart } from '../trackers/Tracker';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { rewriteBriefHead } from '../workspaces/useRepository';
 import { itemKeyOf } from './itemKeyOf';
@@ -69,7 +74,7 @@ const START_READ_MAX_AGE_MS = 60_000;
 
 export type StartRead = {
   detail: string;
-  current: Parameters<typeof planStartUpdate>[0];
+  current: Awaited<ReturnType<ItemsPart['forStart']>>;
   states: Parameters<typeof planStartUpdate>[1];
   at: number;
 };
@@ -123,6 +128,26 @@ const apmTargetsInApmYml = async (repoPath: string, targets: string[]) => {
         : `[apm] apm.yml targets [${declared.join(', ')}] match no open tab`,
     );
   return kept;
+};
+
+/**
+ * Why an item can no longer be started for `user`: somebody else has it, it was closed, or it was started without
+ * being theirs. Null when it is to do, or started and theirs (a start that is done again).
+ */
+const takenSince = (
+  current: Awaited<ReturnType<ItemsPart['forStart']>>,
+  category: StateCategory | null,
+  user: string | null,
+): string | null => {
+  const { state, assignedTo, closed } = current;
+  const mine = isSameUser(assignedTo, user);
+  if (assignedTo && !mine) return 'is assigned to somebody else now';
+  if (closed || category === 'done' || category === 'removed')
+    return 'is closed now';
+  if (category === 'todo' || (category === 'doing' && mine)) return null;
+  return category === 'doing'
+    ? 'was started meanwhile'
+    : `is in the state "${state}" now`;
 };
 
 export type SetupPlanDeps = {
@@ -381,8 +406,8 @@ export function createSetupPlans(deps: SetupPlanDeps) {
   /**
    * Starts the work item of a task with a repository: its state, and assigned to this person when nobody has it, by
    * the project's start settings. Gives the state it is in then. What the tracker refuses is thrown. `read`: the
-   * label's read, used when it is fresh. `unlessTaken`: an item somebody else has by now is left alone and that is
-   * thrown, as is a sign-in that cannot be looked up.
+   * label's read, used when it is fresh. `unlessTaken`: an item that is no longer free to start (`takenSince`) is left
+   * alone and that is thrown, as is a sign-in that cannot be looked up.
    */
   const startWorkItem = async (
     task: Task,
@@ -411,14 +436,19 @@ export function createSetupPlans(deps: SetupPlanDeps) {
             if (o.unlessTaken) throw e;
             return null;
           });
-      if (
-        o.unlessTaken &&
-        current.assignedTo &&
-        !isSameUser(current.assignedTo, user)
-      )
-        throw new Error(
-          'The work item is assigned to somebody else now, so it was left as it is.',
+      if (o.unlessTaken) {
+        const taken = takenSince(
+          current,
+          stateCategoryOf(
+            current.state,
+            states,
+            connection.provider === 'github',
+          ),
+          user,
         );
+        if (taken)
+          throw new Error(`The work item ${taken}, so it was left as it is.`);
+      }
       const plan = planStartUpdate(
         current,
         states,
@@ -464,16 +494,17 @@ export function createSetupPlans(deps: SetupPlanDeps) {
 
   /**
    * The setup plan, with the work item read behind its label for the update step to reuse. `first`: the task's first
-   * setup, not a retry.
+   * setup, not a retry. `homeWaits`: the home's own setup commands wait for a yes, so this setup does not run them.
    */
   const buildPlan = async (
     task: Task,
     first: boolean,
-  ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
+  ): Promise<{ plan: SetupPlan; read?: StartRead; homeWaits: boolean }> => {
     // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
     // Read beside the work item and the config: a slow remote must not hold Start up twice.
     const listing = briefListOf(task.id).catch(() => undefined);
-    if (task.repoId === null) return { plan: noRepoPlan(task, await listing) };
+    if (task.repoId === null)
+      return { plan: noRepoPlan(task, await listing), homeWaits: false };
     const repo = repos.get(task.repoId);
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
@@ -505,7 +536,8 @@ export function createSetupPlans(deps: SetupPlanDeps) {
     // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
     const homeRuns = !(reopening && task.reopen === null);
     const waitedRepos: string[] = [];
-    if (homeRuns && setupWaits(repo, gate)) waitedRepos.push(repo.id);
+    const homeWaits = homeRuns && setupWaits(repo, gate);
+    if (homeWaits) waitedRepos.push(repo.id);
     const commands = setupOf(config, task.setup.commands, homeWaited(task));
     // Only the home repository installs agent packages, so only its line names them.
     const homeLine = homeRuns ? setupWaitLineOf(repo, gate) : null;
@@ -568,7 +600,7 @@ export function createSetupPlans(deps: SetupPlanDeps) {
       ...(waits.length > 0 ? { commandsWait: waits } : {}),
       ...(brainOfTask ? { brain: brainOfTask } : {}),
     };
-    return read ? { plan, read } : { plan };
+    return { plan, homeWaits, ...(read ? { read } : {}) };
   };
 
   /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */

@@ -44,9 +44,13 @@ export interface ItemsPart {
     place: string,
     type: string,
   ): Promise<{ name: string; category: StateCategory | null }[]>;
-  forStart(
-    key: ItemKey,
-  ): Promise<{ type: string; state: string; assignedTo: string | null }>;
+  /** `closed`: a GitHub issue that is closed; its state then reads as if it were not on the board. */
+  forStart(key: ItemKey): Promise<{
+    type: string;
+    state: string;
+    assignedTo: string | null;
+    closed?: true;
+  }>;
   details(key: ItemKey): Promise<ItemDetails>;
   update(
     key: ItemKey,
