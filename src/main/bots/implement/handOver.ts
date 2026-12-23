@@ -6,11 +6,13 @@ import {
   withoutWorking,
   WORKING_OPS,
 } from '../../../shared/botTags';
+import type { ImplementResult, NotBuilt } from '../../../shared/botImplement';
 import { jobKey, type BotItem } from '../../../shared/botTracker';
 import { botAgentOf, type BotPage } from '../../../shared/bots';
 import type { Task } from '../../../shared/types';
 import type { MarksPart } from '../../trackers/Tracker';
 import type { BotRun, BotStore } from '../BotStore';
+import { isSameUser } from '../../../shared/workItemStart';
 import type { BotJob, BotResult } from '../run/driver';
 import { writeTags, type Claims } from '../run/itemLock';
 import type { BuildStore } from './BuildStore';
@@ -55,6 +57,14 @@ export type Builder = {
     model?: string;
     practising: boolean;
   }) => boolean;
+  /** Why it is not free; null when it is. */
+  whyNot?: (o: Parameters<Builder['free']>[0]) => NotBuilt | null;
+  /** Whether the person's OK covers building with this bot. */
+  mayBuild?: (project: string, bot: BotPage) => boolean;
+  /** Whether nothing is built in this repository now, as its setup failed. */
+  rests?: (project: string, repository: string) => Promise<boolean>;
+  /** Whether the setup commands of the repository in this folder wait for the person's yes. */
+  setupWaits?: (folder: string) => Promise<boolean>;
   builds: Pick<BuildStore, 'save' | 'remove' | 'all' | 'unreadable'>;
   /** The build is saved and its item is taken. */
   begin: (build: Build) => void;
@@ -75,6 +85,7 @@ export function buildOf(
   const { run, job } = o;
   const said = run.implement;
   if (said?.result !== 'clear') throw new Error('This item is not clear.');
+  const marks = CHECK_MARKS.filter((tag) => hasTag(item.tags, tag));
   return {
     id: d.newId(),
     project: job.project,
@@ -97,7 +108,8 @@ export function buildOf(
     reason: null,
     assignedTo: said.given?.assignedTo ?? null,
     itemAt: item.changedDate,
-    marks: CHECK_MARKS.filter((tag) => hasTag(item.tags, tag)),
+    // The check that just ended had no time to say so on the item. Given back, it waits as clear, not for a new check.
+    marks: marks.length > 0 ? marks : [IMPLEMENTER_MARKS.clear],
     itemTags: item.tags,
     setUp: false,
     started: false,
@@ -242,7 +254,7 @@ export async function buildCleared(
     jobKey(run) !== jobKey(job)
   )
     return no('This item was not found clear here.');
-  const blocked = await lookBlocked(d, job);
+  const blocked = await lookBlocked(d, job, { bot: job.bot });
   if (blocked) return no(blocked);
   const target = await readTarget(d, {
     ...job,
@@ -252,7 +264,14 @@ export async function buildCleared(
   });
   if (!target)
     return no('The item is gone or closed, or somebody is working on it.');
-  const { item } = target;
+  const { item, assignedTo } = target;
+  // An item that a person picked is read whoever has it.
+  if (
+    assignedTo !== null &&
+    !isSameUser(assignedTo, run.implement.given?.assignedTo ?? null) &&
+    !isSameUser(assignedTo, d.me)
+  )
+    return no('Somebody else has the item since it was checked.');
   if (!(await isAsChecked(d, job.place, item, run)))
     return no('The item changed since it was checked.');
   const build = buildOf(d, item, { run, job, practising });
@@ -267,6 +286,19 @@ export async function buildCleared(
   return { outcome: 'posted', noAgent: true, runId: null };
 }
 
+/** What the check of a build came to, as far as the build knows it. */
+export const clearSaid = (
+  b: Pick<Build, 'criteria' | 'repositories' | 'approach'>,
+): ImplementResult => ({
+  result: 'clear',
+  criteria: b.criteria,
+  repositories: b.repositories,
+  approach: b.approach,
+  questions: [],
+  round: 0,
+  asked: false,
+});
+
 /** What a run that Shellie closed during its last moments came to, when there is a build of it (`releaseOwnClaims`). */
 export const builtFrom =
   (builds: Pick<BuildStore, 'all'>) =>
@@ -274,19 +306,7 @@ export const builtFrom =
     const b = builds
       .all(project)
       .find((x) => x.runId === run.id && !isUnsettled(x));
-    return b
-      ? {
-          implement: {
-            result: 'clear',
-            criteria: b.criteria,
-            repositories: b.repositories,
-            approach: b.approach,
-            questions: [],
-            round: 0,
-            asked: false,
-          },
-        }
-      : null;
+    return b ? { implement: clearSaid(b) } : null;
   };
 
 const EVER = '1970-01-01T00:00:00Z';
@@ -314,6 +334,8 @@ export async function putRight(
     builder: Pick<Builder, 'builds' | 'taskOf'>;
   },
   project: string,
+  /** The builds that are stuck and may not say so on their item now: it keeps their hold. */
+  silent: readonly string[] = [],
 ): Promise<Build[]> {
   const { builds, taskOf } = d.builder;
   await settle(d, project);
@@ -349,6 +371,7 @@ export async function putRight(
   }
 
   const finish = (b: Build) => {
+    if (silent.includes(b.id)) return null;
     switch (b.state) {
       case 'failed':
         return giveBack(d, b);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildState } from '../../../shared/botBuild';
+import type { BuildView } from '../../../shared/buildView';
 import {
   BUILD_SAMPLES,
   sampleBuild,
@@ -100,7 +101,14 @@ describe('where a build stands', () => {
       [],
       ['task', 'takeOver', 'stop'],
     ],
-    waitsPaused: ['Paused', null, [], ['task', 'takeOver', 'stop']],
+    waitsPaused: ['Paused', null, [], ['task', 'takeOver', 'letGo']],
+    waitsOff: ['Paused', null, [], ['task', 'takeOver', 'letGo']],
+    waitsPractising: [
+      'Waiting for you',
+      null,
+      [],
+      ['task', 'takeOver', 'letGo'],
+    ],
     waitsForConnection: [
       'Waiting for the connection',
       null,
@@ -119,6 +127,7 @@ describe('where a build stands', () => {
     takenOver: ['Taken over', 'openTab', [], ['task']],
     letGo: ['Let go', null, [], []],
     failed: ['The task could not be made', 'tryAgain', [], ['letGo']],
+    failedAgain: ['The task could not be made', 'tryAgain', [], ['letGo']],
   };
 
   it.each(BUILD_SAMPLES)('%s has its words and its buttons', (name) => {
@@ -221,6 +230,54 @@ describe('where a build stands', () => {
     ).not.toContain(says);
   });
 
+  it('says what waits on a bot that is off or practising', () => {
+    const off = buildHead(sampleBuild('waitsOff'));
+    expect(off.tone).toBe('warn');
+    expect(off.words.join(' ')).toMatch(
+      /bots are off .*Nothing else is built on this computer until it goes on/,
+    );
+    expect(buildHead(sampleBuild('waitsPractising')).words[0]).toContain(
+      'back to practising',
+    );
+  });
+
+  it('says that nothing is built in a repository whose setup keeps failing', () => {
+    const says = 'Nothing is built in shop-api until you try this one again';
+    expect(buildHead(sampleBuild('failedAgain')).words.join(' ')).toContain(
+      says,
+    );
+    expect(buildHead(sampleBuild('failed')).words.join(' ')).not.toContain(
+      says,
+    );
+  });
+
+  it('says why the task of a build that was let go is still there', () => {
+    const says = (taskAfter: BuildView['taskAfter']) =>
+      buildHead(sampleBuild('letGo', { taskAfter })).words.join(' ');
+    expect(says('stays')).toContain('so the task stayed');
+    expect(says('later')).toContain('goes by itself');
+    expect(says('finished')).toContain('was finished');
+    expect(says(null)).not.toContain('task');
+  });
+
+  it('says what Take over does with a build that practised, and only then', () => {
+    const says = 'counts for the customer from then on';
+    expect(buildHead(sampleBuild('practising')).note).toContain(says);
+    expect(
+      buildHead(sampleBuild('building', { practising: true })).note,
+    ).toContain(says);
+    expect(buildHead(sampleBuild('ready')).note).toBeNull();
+    expect(buildHead(sampleBuild('practising')).words.join(' ')).toContain(
+      'until you open the pull request or take it over',
+    );
+  });
+
+  it('does not say that nothing left, as the item was written on', () => {
+    expect(buildHead(sampleBuild('ready')).words.join(' ')).toContain(
+      'No code has left this computer yet.',
+    );
+  });
+
   it('tells a practising build apart, and lets go of it in other words', () => {
     const b = sampleBuild('practising');
     expect(buildHead(b).words.join(' ')).toContain('The bot is practising');
@@ -248,7 +305,7 @@ describe('Finish', () => {
     expect(says(sampleBuild('building'))).toContain('is working here.');
     expect(says(null)).toContain('is working here.');
     expect(says(sampleBuild('stopped'))).toBe(
-      'The Implementer is not done here. Finish waits until it is done or you take over.',
+      'The Implementer is not done here. Take the task over, or let go of the item, first.',
     );
   });
 });

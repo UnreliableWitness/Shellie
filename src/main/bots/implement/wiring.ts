@@ -3,6 +3,7 @@ import type { Connection, Repo, Task } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { readShelliePages } from '../../brain/project/pages';
 import { readRemote, type RemoteReader } from '../../projects/remotes';
+import { unusualPort } from '../../../shared/remoteIdentity';
 import { organizationOf } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
 import type { Tracker } from '../../trackers/Tracker';
@@ -84,7 +85,11 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   ): Promise<Omit<RepositoryPlace, 'name'>> => {
     const remote = await readRemote(d.remotes, folder);
     return remote.ok
-      ? { place: placeOf(conn, remote.identity), identity: remote.identity }
+      ? {
+          place: placeOf(conn, remote.identity),
+          identity: remote.identity,
+          port: unusualPort(remote.address),
+        }
       : { place: '', identity: null };
   };
 
@@ -126,11 +131,17 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     project: string,
     builder: Builder,
     store: ImplementDeps['store'],
-  ): Pick<ImplementDeps, 'builder' | 'cleared'> => ({
+  ): Pick<ImplementDeps, 'builder' | 'cleared' | 'setupWaits'> => ({
     builder,
+    setupWaits: async (r, bot) =>
+      r.path !== '' &&
+      (bot === undefined || builder.mayBuild?.(project, bot) === true) &&
+      (await builder.setupWaits?.(r.path)) === true,
     cleared: {
       free: (bot) => builder.free({ project, bot, practising: false }),
       run: (key) => clearedHere(store, project, key),
+      rests: async (repository) =>
+        (await builder.rests?.(project, repository)) === true,
     },
   });
 
@@ -281,10 +292,10 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       }),
     itemDeps: itemDepsOf,
     /** `putRight` for the project; to be called before `releaseOwnClaims`, which then gets `built`. */
-    putRight: async (project: string) => {
+    putRight: async (project: string, silent?: readonly string[]) => {
       if (!d.builder) return [];
       const deps = await itemDepsOf(project);
-      return putRight({ ...deps, builder: d.builder }, project);
+      return putRight({ ...deps, builder: d.builder }, project, silent);
     },
     built: d.builder && builtFrom(d.builder.builds),
   };

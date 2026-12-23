@@ -359,6 +359,15 @@ export const BuildSchema = z.object({
   pulls: z.array(PullRequestRefSchema),
   /** A person discards its task, or did: kept before the task goes, for what is then still to be said on the item. */
   discarded: z.boolean().optional(),
+  /**
+   * The setup its task runs, as a fingerprint of the home repository's settings on this computer: with another one, a
+   * setup that failed is worth another try.
+   */
+  setupMark: z.string().optional(),
+  /** What the processes of the last run of the tests have in their environment, as `BuildRound.mark` for an agent. */
+  testMark: z.string().optional(),
+  /** Since when it stands still because the bot is off, gone or paused; absent while it goes on. */
+  pausedAt: z.string().optional(),
   /** The build is over and its item free; its task still has to go, if there is nothing in it (`removeEmpty`). */
   taskLeaves: z.boolean().optional(),
   /** The addresses of those of `pulls` that were there already, and were only linked. */

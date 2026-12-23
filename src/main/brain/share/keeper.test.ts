@@ -28,6 +28,7 @@ import {
   takeOver,
   UNREACHABLE,
 } from './keeper';
+import { noTidying } from '../../test-helpers/noTidying';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -137,6 +138,7 @@ beforeEach(async () => {
     env: { GIT_COMMITTER_DATE: SHARED_AT, GIT_AUTHOR_DATE: SHARED_AT },
   });
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
+  await noTidying(server);
   await git.run(seed, ['remote', 'add', 'origin', server]);
   await git.run(seed, ['push', '-q', 'origin', 'main']);
   a = path.join(root, 'a');

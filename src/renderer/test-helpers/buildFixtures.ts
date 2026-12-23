@@ -350,6 +350,13 @@ const SAMPLES = {
     }),
   waitsForLimit: () => waiting('limit', 'build-limit'),
   waitsPaused: () => waiting('paused', 'paused'),
+  /** Its bot was switched off with the build half done. */
+  waitsOff: () => {
+    const s = waiting('paused', 'off');
+    return { ...s, facts: { ...s.facts, standsStill: true } };
+  },
+  /** Its bot was put back to practising. */
+  waitsPractising: () => waiting('paused', 'practising'),
   waitsForConnection: () => waiting('restart', 'tracker'),
   waitsForPerson: () =>
     waiting(
@@ -480,6 +487,20 @@ const SAMPLES = {
         endedAt: AT('14:15'),
       },
       { task: null },
+    ),
+  /** The second in a row whose setup failed. */
+  failedAgain: () =>
+    sample(
+      {
+        step: 'task',
+        state: 'failed',
+        setUp: false,
+        started: false,
+        baseline: [],
+        reason: 'npm ci ended with 1.',
+        endedAt: AT('14:15'),
+      },
+      { task: null, holdsRepository: true },
     ),
 } satisfies Record<string, () => Sample>;
 

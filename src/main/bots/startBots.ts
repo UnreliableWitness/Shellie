@@ -16,6 +16,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { isEnded } from '../../shared/botBuild';
 import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import type { AgentProbe } from '../../shared/agents';
@@ -58,6 +59,7 @@ import { buildTitle } from './implement/opencodeCli';
 import { opencodeHere } from './implement/opencodeHere';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
+import { CHECK_MARK } from './implement/check';
 import { createLane, type Lane } from './implement/lane';
 import { createLaneTasks } from './implement/laneTasks';
 import { createSteps } from './implement/steps';
@@ -90,10 +92,10 @@ import { releaseOwnClaims } from './run/itemLock';
 import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
 
 /**
- * Whether the Implementer builds what it found clear. Off until its screens are there: then main gives `startBots` no
+ * Whether the Implementer builds what it found clear, once the person allowed that. False: main gives `startBots` no
  * `builds`, so nothing is built, no file is made, and a clear item waits with its tag.
  */
-export const BUILDS_ON: boolean = false;
+export const BUILDS_ON: boolean = true;
 
 /** What building needs beside what the bots have; left out, nothing is built. */
 export type BuildNeeds = {
@@ -603,6 +605,10 @@ export async function startBots(d: StartBotsDeps): Promise<
     const read = await b.store.load();
     if (read.recovered)
       console.error('[builds] builds.json was unreadable and was moved away');
+    // The page of such a build is that of its run, and a new build of its item goes by it.
+    d.store.keepRuns((project, runId) =>
+      b.store.all(project).some((x) => x.runId === runId && !isEnded(x)),
+    );
     const room = (o: { project: string; bot: string }) =>
       tokenRoom(
         buildLimitOf(settingsOf(o.project), o.bot),
@@ -659,14 +665,15 @@ export async function startBots(d: StartBotsDeps): Promise<
       }),
       projects: () => Object.keys(d.settings.get().bots.projects),
       item,
-      putRight: (project) => implement.putRight(project),
-      blocked: (project, bot, model) =>
-        scheduler.buildBlock(project, bot, model),
+      putRight: (project, silent) => implement.putRight(project, silent),
+      connected: (project) => connection(project) !== null,
+      blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
       mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
       room,
       root,
-      endMarked: (mark) => endMarked(CALL_MARK, mark),
+      endMarked: (mark, of) =>
+        endMarked(of === 'agent' ? CALL_MARK : CHECK_MARK, mark),
       now: Date.now,
       every,
     });

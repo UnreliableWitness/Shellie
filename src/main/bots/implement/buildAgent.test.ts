@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeContext } from '../../../shared/naming';
+import { shimSafePrompt } from '../../platform/windows';
 import type { Repo } from '../../../shared/types';
 import { endMarked } from '../../platform';
 import { claudeSettingsFile } from '../../services/claudeTheme';
@@ -265,13 +266,15 @@ describe('how the builder is started', () => {
     expect(deny).toContain('Bash(cat .env:*)');
     const told = after('--append-system-prompt');
     expect(told).not.toContain('wait for the user');
+    const context = claudeContext(
+      x.task,
+      undefined,
+      undefined,
+      'You work on it by yourself: nobody watches or answers. The first message says what to do.',
+    );
+    // What the shell of Windows would read as its own is left out there, as in a tab.
     expect(told).toBe(
-      claudeContext(
-        x.task,
-        undefined,
-        undefined,
-        'You work on it by yourself: nobody watches or answers. The first message says what to do.',
-      ),
+      process.platform === 'win32' ? shimSafePrompt(context) : context,
     );
   });
 

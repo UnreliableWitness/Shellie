@@ -26,6 +26,8 @@ export function useTaskBuild(
   visible = true,
 ): {
   project: string | null;
+  /** The id of the build, also when it could not be read. */
+  id: string | null;
   build: BuildView | null;
   /** The bot's name in its project. */
   bot: string;
@@ -47,6 +49,7 @@ export function useTaskBuild(
   const card = view?.bots.find((x) => x.bot.id === found?.bot);
   return {
     project,
+    id,
     build,
     bot: card?.bot.name ?? 'Implementer',
     creature: card?.creature ?? 'jelly',
@@ -154,7 +157,9 @@ export type BuildActs = {
  */
 export function useBuildActs(
   project: string,
-  b: BuildView,
+  b: Pick<BuildView, 'id' | 'state' | 'waits' | 'canLetGo'> & {
+    item: Pick<BuildView['item'], 'itemId'>;
+  },
   focus: React.RefObject<HTMLElement | null>,
   onActed?: () => void,
 ): BuildActs {
@@ -203,6 +208,7 @@ export function useBuildActs(
           'info',
           'The bot’s own session is not there any more, so the terminal starts a new one.',
         );
+      if (r.note) notify('info', r.note);
       // Not when the person went to another page meanwhile.
       if (!isShown.current) return null;
       if (r.terminalId === null) openTask(r.taskId);
@@ -214,9 +220,13 @@ export function useBuildActs(
       if (!r.ok) return r.reason;
       notify(
         'info',
-        r.taskStays
-          ? `The bot let go of #${b.item.itemId}. Its task stayed, with the work in it.`
-          : `The bot let go of #${b.item.itemId}.`,
+        `The bot let go of #${b.item.itemId}.${
+          r.removedLater
+            ? ' Its task is removed a little later, by itself, if there is no work in it then.'
+            : r.taskStays
+              ? ' Its task stayed: there is work in it, or Shellie could not tell that there is none.'
+              : ''
+        }${r.note ? ` ${r.note}` : ''}`,
       );
       return null;
     }

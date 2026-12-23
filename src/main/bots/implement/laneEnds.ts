@@ -39,7 +39,11 @@ type Owed = {
   start: ItemStart | null;
   at: number;
   reason: string;
+  /** The bot practises now, so it does not write this by itself. */
+  silent?: true;
 };
+
+const SILENT = 'The bot is back to practising, so it writes nothing there now.';
 
 /** Before the tracker is asked again for what an end still has to do on the item. */
 const OWED_RETRY_MS = 5 * 60_000;
@@ -51,6 +55,10 @@ export function createLaneEnds(d: {
   builds: Pick<BuildStore, 'get' | 'save'>;
   removeTask: (task: Task) => Promise<TaskRemoval>;
   root: string;
+  /** `LaneDeps.connected`. */
+  connected: (project: string) => boolean;
+  /** Whether the bot was put back to practising since: a build that is stuck then says so once it is live again. */
+  isPractising: (build: Build) => Promise<boolean>;
   /** An end that failed before is done now. */
   recovered: (project: string) => void;
   changed: () => void;
@@ -81,10 +89,18 @@ export function createLaneEnds(d: {
 
   const settle = async (o: Omit<Owed, 'at' | 'reason'>): Promise<boolean> => {
     const { build: b, end, start } = o;
-    const put = await (async () =>
-      WRITES[end](await d.item(b.project), b, start))().catch(
-      (e: unknown): Put => ({ ok: false, reason: errorMessage(e) }),
-    );
+    if (end === 'stuck' && (await d.isPractising(b))) {
+      owed.set(b.id, { ...o, at: d.now(), reason: SILENT, silent: true });
+      d.changed();
+      return false;
+    }
+    // Without its connection there is no item to write on any more; the task and the folders are here.
+    const put: Put = !d.connected(b.project)
+      ? { ok: true }
+      : await (async () =>
+          WRITES[end](await d.item(b.project), b, start))().catch(
+          (e: unknown): Put => ({ ok: false, reason: errorMessage(e) }),
+        );
     if (!put.ok && !put.lost) {
       owed.set(b.id, { ...o, at: d.now(), reason: put.reason });
       d.changed();
@@ -103,6 +119,13 @@ export function createLaneEnds(d: {
 
   /** A retry that is under way is waited for, so that it cannot land after what follows. */
   let paying: Promise<unknown> = Promise.resolve();
+  const pay = async (isDue: (o: Owed) => boolean): Promise<void> => {
+    for (const o of Array.from(owed.values()))
+      if (owed.get(o.build.id) === o && isDue(o)) {
+        paying = settle(o);
+        await paying;
+      }
+  };
 
   return {
     /** True when it is done, or no use any more; false when it is tried again later. */
@@ -116,18 +139,18 @@ export function createLaneEnds(d: {
     quiet: async (): Promise<void> => {
       await paying;
     },
-    /** Tries again what is still to be done, but for the builds `skip` names. */
-    pay: async (skip: (id: string) => boolean): Promise<void> => {
-      for (const o of Array.from(owed.values()))
-        if (
-          owed.get(o.build.id) === o &&
-          d.now() - o.at >= OWED_RETRY_MS &&
-          !skip(o.build.id)
-        ) {
-          paying = settle(o);
-          await paying;
-        }
+    /** Tries again what is still to be done and waited long enough, but for the builds `skip` names. */
+    pay: (skip: (id: string) => boolean): Promise<void> =>
+      pay((o) => d.now() - o.at >= OWED_RETRY_MS && !skip(o.build.id)),
+    /** The same for one project, at once: its connection is about to go. */
+    payFor: async (project: string): Promise<void> => {
+      await paying;
+      await pay((o) => o.build.project === project);
     },
+    /** A build of the project that may not say on its item yet that it is stuck. */
+    silentIn: (project: string): Build | null =>
+      [...owed.values()].find((o) => o.silent && o.build.project === project)
+        ?.build ?? null,
     /** The build goes on again: what its last end still had to do on the item would now take it from the build. */
     forget: async (id: string): Promise<void> => {
       await paying;
@@ -135,7 +158,7 @@ export function createLaneEnds(d: {
     },
     owes: (id: string): boolean => owed.has(id),
     owesIn: (project: string): boolean =>
-      [...owed.values()].some((o) => o.build.project === project),
+      [...owed.values()].some((o) => !o.silent && o.build.project === project),
     list: () =>
       [...owed.values()].map((o) => ({
         id: o.build.id,

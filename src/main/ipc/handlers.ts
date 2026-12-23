@@ -362,11 +362,7 @@ import {
   prFailedProps,
   prHeading,
 } from '../tasks/taskPulls';
-import {
-  BOT_WORKS_HERE,
-  type TaskBuilds,
-  type TaskServices,
-} from '../tasks/taskServices';
+import { type TaskBuilds, type TaskServices } from '../tasks/taskServices';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 import {
@@ -4560,7 +4556,8 @@ export function createHandlers(s: Services): Handlers {
       }
     },
     'tasks:finish': async (taskId, options) => {
-      if (s.builds?.working(taskId)) throw new Error(BOT_WORKS_HERE);
+      const bot = s.builds?.whyNotFinish(taskId) ?? null;
+      if (bot !== null) throw new Error(bot);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {
@@ -5081,6 +5078,9 @@ export function createHandlers(s: Services): Handlers {
     },
     'connections:remove': async (id) => {
       s.connections.get(id);
+      // A build could not tell its item any more how it ended.
+      const build = await s.builds?.whyNotDisconnect(id);
+      if (build) throw new Error(build);
       for (const r of s.repos.list())
         if (r.connectionId === id) await s.repos.setConnection(r.id, null);
       const archived = await brain.store.archiveByConnection(id);

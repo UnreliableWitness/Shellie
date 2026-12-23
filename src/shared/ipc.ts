@@ -1987,10 +1987,20 @@ export type Channels = {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
-  /** The item is new again for everybody. `taskStays`: there is work in the task, so it was kept. */
+  /**
+   * The item is new again for everybody. `taskStays`: there is work in the task, or that cannot be told, so it was kept.
+   * `removedLater`: it goes by itself a little later, if there is no work in it then.
+   */
   'build:letGo': {
     args: [connectionId: string, buildId: string];
-    result: { ok: true; taskStays: boolean } | { ok: false; reason: string };
+    result:
+      | {
+          ok: true;
+          taskStays: boolean;
+          removedLater?: boolean;
+          note?: string;
+        }
+      | { ok: false; reason: string };
   };
   /**
    * What the agent of the last step did, in words. With `follow` its next lines come as `build:line` for

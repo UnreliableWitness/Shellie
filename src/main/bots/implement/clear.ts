@@ -11,7 +11,9 @@ import {
   saidGaveUp,
   type AnswerState,
   type ImplementResult,
+  type NotBuilt,
 } from '../../../shared/botImplement';
+import { errorMessage } from '../../../shared/errors';
 import {
   CHECK_MARKS,
   hasTag,
@@ -49,6 +51,7 @@ import {
   type Builder,
 } from './handOver';
 import {
+  contentOf,
   DONE_WITH,
   heardOf,
   lookBlocked,
@@ -92,6 +95,8 @@ type Comments = { createdDate: string; text: string }[];
 type Folder = RunFolder & {
   /** The comments the agent was given. */
   comments: Comments;
+  /** The item as the agent was given it (`contentOf`). */
+  content: string;
 };
 type Made = {
   implement: ImplementResult;
@@ -350,7 +355,7 @@ function clearPath(
         throw new SetupFailure(
           'The run got a repository that is not one of the project’s to work in',
         );
-      return { folder: { ...folder, comments } };
+      return { folder: { ...folder, comments, content: contentOf(details) } };
     },
     prompt: (folder, { item }, job) =>
       clearPrompt({
@@ -393,7 +398,9 @@ function clearPath(
               assignedTo,
               ...(marks.length > 0 ? { marks } : {}),
               // A run that posts puts the revision after its own tags here.
-              ...(d.builder && verdict === 'clear' ? { rev: item.rev } : {}),
+              ...(d.builder && verdict === 'clear'
+                ? { rev: item.rev, content: folder.content }
+                : {}),
             },
           },
           there,
@@ -535,7 +542,7 @@ export async function clearItem(
   d: ImplementDeps,
   job: BotJob,
 ): Promise<BotResult> {
-  const reason = await lookBlocked(d, job);
+  const reason = await lookBlocked(d, job, { bot: job.bot });
   if (reason) return leftAlone(reason);
   if (!job.cleared)
     return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
@@ -557,7 +564,12 @@ export async function tryClear(
   d: ImplementDeps,
   job: BotJob,
 ): Promise<BotResult> {
-  const reason = await lookBlocked(d, job);
+  // Nothing is built from a person's own try.
+  const reason = await lookBlocked(
+    d,
+    job,
+    job.shadow ? { bot: job.bot } : undefined,
+  );
   if (reason)
     return job.shadow
       ? leftAlone(reason)
@@ -568,12 +580,32 @@ export async function tryClear(
   // A practising bot goes on by itself; for a person's own try they say so. What stands in its way is no failure of
   // the check, which is done.
   if (job.shadow && tried.outcome === 'tried' && tried.runId !== null)
-    await buildCleared(d, {
-      job,
-      runId: tried.runId,
-      practising: true,
-    }).catch(() => undefined);
+    await practise(d, job, tried.runId);
   return tried;
+}
+
+/** Builds what a practising check found clear, or keeps on the check why not: its page is the only place that says it. */
+async function practise(
+  d: ImplementDeps,
+  job: BotJob,
+  runId: string,
+): Promise<void> {
+  const said = d.store.run(job.project, runId)?.implement;
+  if (said?.result !== 'clear' || !d.builder) return;
+  const why = d.builder.whyNot?.({ ...job, practising: true }) ?? null;
+  const notBuilt: NotBuilt | null =
+    why ??
+    (await buildCleared(d, { job, runId, practising: true }).then(
+      (r) =>
+        r.outcome === 'posted'
+          ? null
+          : { why: 'other', says: r.reason ?? null },
+      (e: unknown) => ({ why: 'other' as const, says: errorMessage(e) }),
+    ));
+  if (notBuilt)
+    await d.store
+      .finish(job.project, runId, { implement: { ...said, notBuilt } })
+      .catch(() => undefined);
 }
 
 /**

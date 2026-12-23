@@ -31,6 +31,7 @@ import { isWindows, sleepCmd, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
 import {
   baselineOf,
+  CHECK_MARK,
   checkRound,
   isAsChecked,
   judgeTests,
@@ -107,6 +108,22 @@ const states = (checks: CheckOutcome[]) =>
   Object.fromEntries(checks.map((c) => [c.what, c.state]));
 
 describe('the check after a round', () => {
+  it('tells the mark of a test run before it starts, and gives it to the run', async () => {
+    script(0);
+    const order: string[] = [];
+    let told = '';
+    deps.mark = async (mark) => {
+      order.push('told');
+      told = mark;
+    };
+    run.mockImplementation((command, o) => {
+      order.push('run');
+      expect(o.env?.[CHECK_MARK]).toBe(told);
+      return runWithInput(command, o);
+    });
+    await checkIt();
+    expect(order).toEqual(['told', 'run']);
+  });
   it('finds nothing wrong with a committed change', async () => {
     commitFile(worktree, 'basket.ts', 'x');
     mkdirSync(path.join(worktree, 'out'));

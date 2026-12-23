@@ -2984,10 +2984,20 @@ describe('whether a build may go on', () => {
     pages = [{ ok: true, bot: page }];
     settings.c1 = mine();
   });
-  const ask = async () => {
+  const ask = async (practising = false) => {
     const s = await start();
-    return s.buildBlock('c1', 'implementer', MODEL);
+    return s.buildBlock({
+      project: 'c1',
+      bot: 'implementer',
+      model: MODEL,
+      practising,
+    });
   };
+  it('a real build stops when its bot is back to practising; one that practises goes on', async () => {
+    pages = [{ ok: true, bot: { ...page, shadow: true } }];
+    expect(await ask()).toEqual({ wait: 'practising', stops: true });
+    expect(await ask(true)).toBeNull();
+  });
   it('whatever the short runs used, and beside a dream', async () => {
     flags.room = false;
     flags.computerRoom = false;

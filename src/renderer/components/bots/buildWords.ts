@@ -1,4 +1,5 @@
 import {
+  finishWaitsWords as finishWaitsShared,
   YOU_STOPPED,
   type BuildAct,
   type BuildCheckView,
@@ -48,12 +49,15 @@ export const finishWaits = (
   build: Pick<BuildView, 'state'> | null,
 ): boolean => (build ? isGoing(build) : work !== undefined && !work.yours);
 
-/** Why Finish waits, as the task's Bot view and the Finish page say it; a build that waits is not called working. */
+/** Why Finish waits, as the task's Bot view and the Finish page say it, in the words main refuses with. */
 export const finishWaitsWords = (
   bot: string,
   build: Pick<BuildView, 'waits'> | null,
-): string =>
-  `The ${bot} is ${build?.waits ? 'not done' : 'working'} here. Finish waits until it is done or you take over.`;
+): string => finishWaitsShared(bot, !build?.waits);
+
+/** What a setup that failed again and again comes to. */
+export const holdsRepositoryWords = (repository: string): string =>
+  `Nothing is built in ${repository} until you try this one again, or its setup changes.`;
 
 const roundsWords = (n: number): string =>
   `${NUMBERS[n] ?? n} ${n === 1 ? 'round' : 'rounds'}`;
@@ -68,7 +72,11 @@ const WAITING_HEADS = {
 } as const;
 
 const PRACTISING =
-  'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request.';
+  'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request or take it over.';
+const PRACTISING_TAKE_OVER =
+  'Take over marks the item as yours, so no bot builds it, and what this build cost counts for the customer from then on.';
+const takeOverNote = (b: BuildView): string | null =>
+  b.practising && b.canTakeOver ? PRACTISING_TAKE_OVER : null;
 
 /** The pull requests that are still to be opened; at least one while that is not known. */
 export const pullsToOpen = (b: BuildView): number =>
@@ -88,6 +96,15 @@ function openedHead(b: BuildView): string {
   const merged = count('completed');
   return merged > 0 ? say(merged, 'merged') : say(all, 'closed');
 }
+
+/** What became of the task of a build that was let go. */
+const TASK_AFTER: Record<NonNullable<BuildView['taskAfter']>, string> = {
+  later:
+    'Its task goes by itself a little later, if there is no work in it then.',
+  finished: 'Its task was finished.',
+  stays:
+    'There is work in its task, or Shellie could not tell that there is none, so the task stayed. While it is there, no bot here takes the item.',
+};
 
 /** Where a build stands, in a head and a few sentences. */
 export function buildHead(b: BuildView): BuildHead {
@@ -120,16 +137,27 @@ export function buildHead(b: BuildView): BuildHead {
             'It works in a task of its own. You can keep working; it goes on by itself and waits when you close Shellie.',
             b.practising && PRACTISING,
           ],
+          { note: takeOverNote(b) },
         );
       if (!waits.yours)
-        return say('calm', WAITING_HEADS[waits.why], [waits.says]);
+        return say(
+          waits.standsStill ? 'warn' : 'calm',
+          WAITING_HEADS[waits.why],
+          [waits.says, waits.holds ?? null],
+          { note: takeOverNote(b) },
+        );
       const stopped = waits.says === YOU_STOPPED;
-      return say('warn', stopped ? 'You stopped it' : WAITING_HEADS.person, [
-        stopped
-          ? b.taskId !== null && 'What it did so far is in its task.'
-          : waits.says,
-        waits.holds ?? null,
-      ]);
+      return say(
+        'warn',
+        stopped ? 'You stopped it' : WAITING_HEADS.person,
+        [
+          stopped
+            ? b.taskId !== null && 'What it did so far is in its task.'
+            : waits.says,
+          waits.holds ?? null,
+        ],
+        { note: takeOverNote(b) },
+      );
     }
     case 'ready': {
       const n = pullsToOpen(b);
@@ -152,8 +180,9 @@ export function buildHead(b: BuildView): BuildHead {
           open === 0 &&
             (b.practising
               ? PRACTISING
-              : `Nothing has left this computer yet. The pull request${n > 1 ? 's are' : ' is'} made in your name and linked to the item.`),
+              : `No code has left this computer yet. The pull request${n > 1 ? 's are' : ' is'} made in your name and linked to the item.`),
         ],
+        { note: takeOverNote(b) },
       );
     }
     case 'stuck':
@@ -167,6 +196,7 @@ export function buildHead(b: BuildView): BuildHead {
             [
               b.canTakeOver &&
                 `Take over opens a terminal in the task. ${b.tabNote ?? ''}`.trim(),
+              takeOverNote(b),
               b.canTryAgain &&
                 (b.practising
                   ? 'Try again starts three new rounds.'
@@ -190,14 +220,17 @@ export function buildHead(b: BuildView): BuildHead {
     case 'let-go':
       return say('calm', 'Let go', [
         b.reason,
-        b.taskId !== null &&
-          'There is work in its task, so the task stayed. While it is there, no bot here takes the item.',
+        b.taskAfter && TASK_AFTER[b.taskAfter],
       ]);
     case 'failed':
       return say(
         'bad',
         b.steps.task === 'failed' ? 'The task could not be made' : 'It failed',
-        [b.reason, 'Nothing was built.'],
+        [
+          b.reason,
+          'Nothing was built.',
+          b.holdsRepository !== null && holdsRepositoryWords(b.holdsRepository),
+        ],
       );
   }
 }
@@ -234,7 +267,10 @@ export function buildButtons(b: BuildView): {
     case 'waiting':
       return b.waits?.yours
         ? of(['goOn'], ['task', 'takeOver', 'letGo'])
-        : of([], ['task', 'takeOver', 'stop']);
+        : // There is nothing to stop in what stands still.
+          b.waits?.why === 'paused'
+          ? of([], ['task', 'takeOver', 'letGo'])
+          : of([], ['task', 'takeOver', 'stop']);
     case 'ready':
       return b.taskId === null
         ? of([], ['letGo'])

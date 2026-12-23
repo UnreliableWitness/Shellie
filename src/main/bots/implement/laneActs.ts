@@ -13,6 +13,10 @@ export type Acted = { ok: true } | { ok: false; reason: string };
 const no = (reason: string) => ({ ok: false as const, reason });
 const GONE = 'This build is no longer there.';
 const OVER = 'This build has ended.';
+const PRACTISES =
+  'The bot is back to practising, and this build is a real one. Let the bot go live again first.';
+const NOT_SAID =
+  'The project’s connection is not in Shellie any more, so nothing was changed on the work item.';
 
 /** What a person can do with a build. Each reads the build afresh, and two for one build wait for each other. */
 export function createLaneActs(core: LaneCore) {
@@ -41,12 +45,16 @@ export function createLaneActs(core: LaneCore) {
       endedAt: new Date(d.now()).toISOString(),
     });
 
+  /** Without the connection the act is done here all the same, and the person hears what is not. */
+  const noteOf = (b: Build): { note?: string } =>
+    b.practising || d.connected(b.project) ? {} : { note: NOT_SAID };
+
   return {
     /** The task is the person's from here on. `session`: the builder's last one, for the tab that goes on with it. */
     takeOver: (
       id: string,
     ): Promise<
-      | { ok: true; taskId: string; session: string | null }
+      | { ok: true; taskId: string; session: string | null; note?: string }
       | { ok: false; reason: string }
     > =>
       on(id, async (b) => {
@@ -60,7 +68,12 @@ export function createLaneActs(core: LaneCore) {
         );
         await end({ ...kept, taskId: task.id }, 'takenOver');
         const session = b.rounds.findLast((r) => r.session)?.session ?? null;
-        return { ok: true as const, taskId: task.id, session };
+        return {
+          ok: true as const,
+          taskId: task.id,
+          session,
+          ...noteOf(kept),
+        };
       }),
 
     /**
@@ -71,7 +84,12 @@ export function createLaneActs(core: LaneCore) {
     letGo: (
       id: string,
     ): Promise<
-      | { ok: true; taskStays: boolean; removedLater: boolean }
+      | {
+          ok: true;
+          taskStays: boolean;
+          removedLater: boolean;
+          note?: string;
+        }
       | { ok: false; reason: string }
     > =>
       on(id, async (b) => {
@@ -83,6 +101,7 @@ export function createLaneActs(core: LaneCore) {
           ok: true as const,
           taskStays: isThere && !later,
           removedLater: isThere && later,
+          ...noteOf(b),
         };
       }),
 
@@ -91,6 +110,8 @@ export function createLaneActs(core: LaneCore) {
       on(id, async (b) => {
         if (holdsLane(b)) return no('This build is going already.');
         if (core.taken()) return no('Another build is going on this computer.');
+        // It would take the item again, and then stand still with it.
+        if ((await d.blocked(b))?.wait === 'practising') return no(PRACTISES);
         // What an earlier end still has to do stays to be done until the build goes on again.
         await core.quiet();
         const item = await d.item(b.project);

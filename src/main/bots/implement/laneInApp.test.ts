@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
-import { BOT_WORKS_HERE } from '../../tasks/taskServices';
+import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
+import { finishWaitsWords } from '../../../shared/buildView';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
 import { aDone, aReview } from '../../test-helpers/build';
@@ -78,7 +79,10 @@ describe('the lane in the app', () => {
     /** What the builder waits for before it writes; a stop ends the wait. */
     const held = { on: false };
     const run: typeof runWithInput = async (command, x) => {
-      const report = /(\/\S*?\/out\/[\w-]+\.(?:json|md))/.exec(x.input)?.[1];
+      const report =
+        /((?:[A-Za-z]:)?[\\/]\S*?[\\/]out[\\/][\w-]+\.(?:json|md))/.exec(
+          x.input,
+        )?.[1];
       if (!report) return runWithInput(command, x);
       const kind: Kind = report.includes(`${path.sep}review${path.sep}`)
         ? 'review'
@@ -245,10 +249,12 @@ describe('the lane in the app', () => {
     const two = await a.start();
     await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
     expect(two.builds.all('c1')[0].taskId).toBe(taskId);
-    expect(two.lane.working(taskId!)).toBe(true);
+    expect(two.lane.whyNotFinish(taskId!)).toBe(
+      finishWaitsWords('Implementer', true),
+    );
     await expect(
       a.h['tasks:finish'](taskId!, { rows: [] } as never),
-    ).rejects.toThrow(BOT_WORKS_HERE);
+    ).rejects.toThrow(finishWaitsWords('Implementer', true));
     expect(two.lane.usesRepo({ id: a.repoId, connectionId: 'c1' })).toBe(true);
     await a.h['tasks:discard'](taskId!);
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
@@ -382,6 +388,35 @@ describe('the lane in the app', () => {
     expect(s.builds.all('c1')).toHaveLength(1);
     await s.bots.quit();
   }, 60_000);
+
+  it.each([false, true])(
+    'with an OK from before it could build it checks and builds nothing, and live builds the clear item after the new OK (practising: %s)',
+    async (shadow) => {
+      const a = await app({ shadow });
+      const project = a.settings.bots.projects.c1;
+      project.accepted.implementer = GRANT_BEFORE_BUILDS;
+      const s = await a.start();
+      const { rev } = ado.items.get(7)!;
+      await s.tick();
+      await waitUntil(() => s.store.runs('c1')[0]?.outcome);
+      await s.bots.lookNow('c1');
+      await s.tick();
+      expect(kinds(a)).toEqual(['clear']);
+      expect(s.builds.all('c1')).toEqual([]);
+      expect(a.store.state.tasks).toEqual([]);
+      if (shadow) expect(ado.items.get(7)!.rev).toBe(rev);
+      else expect(ado.tags(7)).toContain('implementer-clear');
+      if (shadow) return await s.bots.quit();
+
+      project.accepted.implementer = botGrant('implementer');
+      await s.bots.lookNow('c1');
+      await waitUntil(
+        () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+      );
+      await s.bots.quit();
+    },
+    60_000,
+  );
 
   it('practises on a clear item without a write, once a day', async () => {
     const a = await app({ shadow: true });

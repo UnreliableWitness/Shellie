@@ -319,7 +319,7 @@ describe.skipIf(!MODEL)(
             state: fresh.state === 'Open' ? 'Todo' : fresh.state,
           });
           expect(fs.existsSync(wt)).toBe(taskStays);
-          expect(s.lane.working(second1.taskId ?? '')).toBe(false);
+          expect(s.lane.whyNotFinish(second1.taskId ?? '')).toBeNull();
           expect(s.lane.state()).toMatchObject({ current: null, owed: [] });
 
           const all = s.builds.all(conn.id);

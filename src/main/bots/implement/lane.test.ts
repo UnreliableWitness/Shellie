@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentProbe } from '../../../shared/agents';
 import type { Build } from '../../../shared/botBuild';
 import type { BotPage } from '../../../shared/bots';
+import { finishWaitsWords } from '../../../shared/buildView';
 import type { Repo, Task } from '../../../shared/types';
 import { aBuild, aCheck, aDone, aReview } from '../../test-helpers/build';
 import { testTask } from '../../test-helpers/task';
@@ -83,6 +84,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     const flags = {
       block: null as BuildBlock | null,
       offline: false,
+      connected: true,
+      /** The setup command of shop-api, and whether it waits for a yes. */
+      setup: 'npm ci',
+      asks: false,
       setupFails: false,
       allowed: true,
       removal: 'removed' as 'removed' | 'stays' | 'later',
@@ -211,6 +216,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         pulls: { openAll },
         summaryOf: async () => ({ commitCount: 1 }),
         addHours,
+        commandsFor: async () => ({
+          config: { setup: [{ run: flags.setup }] },
+          gate: { state: flags.asks ? 'never' : 'file' },
+        }),
       } as unknown as LaneDeps['services'],
       tasks: () => k.tasks,
       opencode: () => flags.opencode,
@@ -219,7 +228,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       removeTask,
       setupAgain: async () => undefined,
       item,
-      putRight: async (project) => {
+      putRight: async (project, silent) => {
         order.push('put right');
         return putRight(
           {
@@ -230,8 +239,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
             builder: lane.builder,
           } as Parameters<typeof putRight>[0],
           project,
+          silent,
         );
       },
+      connected: () => flags.connected,
       blocked: async () => flags.block,
       modelOf: () => 'claude-code:haiku',
       mayBuild: () => flags.allowed,
@@ -361,7 +372,9 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.lane.builder.free(ask)).toBe(false);
     expect(s.lane.builder.free({ ...ask, model: undefined })).toBe(false);
     expect(s.lane.builder.free({ ...ask, project: 'c2' })).toBe(false);
-    expect(s.lane.working('t-b1')).toBe(true);
+    expect(s.lane.whyNotFinish('t-b1')).toBe(
+      finishWaitsWords('Implementer', true),
+    );
     await s.lane.quit();
   });
 
@@ -566,6 +579,251 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await until(() => s.state('b2') === 'ready');
   });
 
+  /** Two builds in a row whose task could not be set up. */
+  const failedTwice = async (k = kept()) => {
+    const s = await shellie(k);
+    s.flags.setupFails = true;
+    await s.give();
+    await until(() => s.state() === 'failed' && !s.lane.busy());
+    s.k.now += 61 * MIN;
+    await s.give({ id: 'b2', runId: 'r2' });
+    await until(() => s.state('b2') === 'failed' && !s.lane.busy());
+    return s;
+  };
+  const third = { id: 'b3', runId: 'r3' };
+  const DAY = 24 * 60 * MIN;
+
+  it('after a second setup in a row that fails nothing starts there, also after a restart and days', async () => {
+    const one = await failedTwice();
+    expect(one.lane.state().resting).toMatchObject([
+      { build: 'b2', until: null, reason: 'npm ci failed' },
+    ]);
+    one.k.now += 3 * DAY;
+    await one.lane.quit();
+    const two = await shellie(one.k);
+    await two.lane.tick();
+    expect(two.lane.state().resting).toMatchObject([{ until: null }]);
+    expect(await two.lane.builder.rests?.(P, 'shop-api')).toBe(true);
+    expect(await two.lane.builder.rests?.(P, 'shop-web')).toBe(false);
+    expect(await two.give(third)).toEqual({
+      waits: expect.stringContaining('npm ci failed'),
+    });
+  });
+
+  it('Try again ends that rest', async () => {
+    const s = await failedTwice();
+    s.flags.setupFails = false;
+    expect(await s.lane.tryAgain('b2')).toEqual({ ok: true });
+    await until(() => s.state('b2') === 'ready' && !s.lane.busy());
+    expect(s.lane.state().resting).toEqual([]);
+    expect(await s.lane.builder.rests?.(P, 'shop-api')).toBe(false);
+  });
+
+  it('other setup commands end that rest', async () => {
+    const s = await failedTwice();
+    s.flags.setup = 'npm install';
+    s.flags.setupFails = false;
+    expect(await s.give(third)).toHaveProperty('build');
+    await until(() => s.state('b3') === 'ready');
+  });
+
+  it('asks whether the setup commands of a folder wait for a yes', async () => {
+    const s = await shellie();
+    expect(await s.lane.builder.setupWaits?.('/elsewhere')).toBe(false);
+    expect(await s.lane.builder.setupWaits?.('/code')).toBe(false);
+    s.flags.asks = true;
+    expect(await s.lane.builder.setupWaits?.('/code')).toBe(true);
+  });
+
+  it('a real build stops when its bot is back to practising, and goes on when it is live again', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'practising', stops: true };
+    await s.lane.recheck();
+    expect(agent.ended).toBe(1);
+    expect(s.lane.state()).toMatchObject({ going: false, wait: 'practising' });
+    s.flags.block = null;
+    void s.lane.recheck();
+    await until(() => agent.calls === 2);
+  });
+
+  it('a build that is stuck writes nothing while its bot practises; Let go cleans the item', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.block = { wait: 'practising', stops: true };
+      return {
+        end: 'report',
+        text: JSON.stringify({
+          result: 'stuck',
+          reason: 'Two totals.',
+          tried: '',
+          question: 'Which?',
+        }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    expect(isMine()).toBe(true);
+    expect(world.tags()).not.toContain('implementer-check-failed');
+    // Nor after a restart.
+    await s.lane.quit();
+    const two = await shellie(s.k);
+    two.flags.block = { wait: 'practising', stops: true };
+    await two.later();
+    await two.later(6 * MIN);
+    expect(isMine()).toBe(true);
+    expect(await two.lane.whyNotDisconnect(P)).toContain('#7 Item 7');
+    expect(await two.lane.letGo('b1')).toMatchObject({ ok: true });
+    expect(isMine()).toBe(false);
+    expect(await two.lane.whyNotDisconnect(P)).toBeNull();
+  });
+
+  it('a build that is stuck says so once its bot is live again', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.block = { wait: 'practising', stops: true };
+      return {
+        end: 'report',
+        text: JSON.stringify({
+          result: 'stuck',
+          reason: 'Two totals.',
+          tried: '',
+          question: 'Which?',
+        }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    s.flags.block = null;
+    await s.later(6 * MIN);
+    await until(() => !isMine());
+  });
+
+  it('writes no start on the item for a bot that was put back to practising a moment ago', async () => {
+    const startItem = vi.fn(async () => ({ ok: true as const }));
+    const s = await shellie(kept(), {
+      steps: {
+        startItem,
+        setupDone: async () => {
+          s.flags.block = { wait: 'practising', stops: true };
+          return { ok: true };
+        },
+      },
+    });
+    await s.give();
+    await until(() => s.state() === 'waiting' && !s.lane.busy());
+    expect(startItem).not.toHaveBeenCalled();
+    s.flags.block = null;
+    await s.later();
+    await until(() => s.state() === 'ready');
+    expect(startItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the connection of a project it builds in', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    expect(await s.lane.whyNotDisconnect(P)).toMatch(
+      /#7 Item 7.*Take the task over, or let go of the item, first\./,
+    );
+    expect(await s.lane.whyNotDisconnect('c2')).toBeNull();
+  });
+
+  it('keeps the connection of a build that waits for its pull request, until it is let go of', async () => {
+    const s = await shellie();
+    await s.give();
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    expect(await s.lane.whyNotDisconnect(P)).toMatch(
+      /#7 Item 7.*Open its pull request/,
+    );
+    await s.lane.letGo('b1');
+    expect(await s.lane.whyNotDisconnect(P)).toBeNull();
+  });
+
+  it.each(['takeOver', 'letGo'] as const)(
+    '%s works for a project whose connection is gone, and says what was not done',
+    async (act) => {
+      const s = await shellie();
+      const agent = endless(s);
+      await s.give();
+      await until(() => agent.calls === 1);
+      await s.lane.stopBuild('b1');
+      s.flags.connected = false;
+      s.flags.offline = true;
+      await s.lane.tick();
+      const writes = world.writes();
+      const r = await s.lane[act]('b1');
+      expect(r).toMatchObject({
+        ok: true,
+        note: expect.stringContaining('nothing was changed on the work item'),
+      });
+      expect(world.writes()).toBe(writes);
+      expect(s.lane.state().owed).toEqual([]);
+      expect(s.lane.current()).toBeNull();
+      expect(s.k.tasks).toHaveLength(act === 'takeOver' ? 1 : 0);
+    },
+  );
+
+  it('tells at once of a build that a bot that is off left, and after an hour of a paused one', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'paused', stops: true };
+    await s.lane.recheck();
+    expect(s.lane.state()).toMatchObject({
+      wait: 'paused',
+      standsStill: false,
+    });
+    await s.later(30 * MIN);
+    expect(s.lane.state().standsStill).toBe(false);
+    await s.lane.quit();
+    // The hour is the build's, not that of this start.
+    const two = await shellie(s.k);
+    two.flags.block = { wait: 'paused', stops: true };
+    await two.later(31 * MIN);
+    expect(two.lane.state().standsStill).toBe(true);
+    endless(two);
+    two.flags.block = null;
+    await two.later();
+    await until(() => two.lane.busy());
+    expect(two.builds.get('b1')?.pausedAt).toBeUndefined();
+    two.flags.block = { wait: 'off', stops: true };
+    await two.lane.recheck();
+    expect(two.lane.state()).toMatchObject({ wait: 'off', standsStill: true });
+  });
+
+  it('a timer long after the computer went to sleep counts as awake', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.lane.sleep();
+    await until(() => !s.lane.busy());
+    const tick = () => s.timers.find((t) => t.ms >= MIN)!.fn();
+    s.k.now += MIN;
+    await tick();
+    expect(agent.calls).toBe(1);
+    s.k.now += 30 * MIN;
+    void tick();
+    await until(() => agent.calls === 2);
+  });
+
+  it('a test run that a crash left is ended at the next start, like the agent', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.builds.save({ ...one.builds.get('b1')!, testMark: 'tests-1' });
+    const two = await shellie(k);
+    await two.lane.tick();
+    expect(two.endMarked).toHaveBeenCalledWith('tests-1', 'tests');
+  });
+
   it('a build that is stuck says so on the item, also when the tracker only answers later', async () => {
     const s = await shellie();
     s.flags.build = async () => {
@@ -629,7 +887,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.state()).toBe('taken-over');
     expect(isMine()).toBe(false);
     expect(s.k.tasks).toHaveLength(1);
-    expect(s.lane.working('t-b1')).toBe(false);
+    expect(s.lane.whyNotFinish('t-b1')).toBeNull();
     expect(await s.lane.takeOver('b1')).toMatchObject({ ok: false });
   });
 
@@ -693,7 +951,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     s.k.tasks = [];
     tell(true);
     await until(() => s.state() === 'let-go');
-    expect(world.tags()).toContain('implementer-check-failed');
+    // The end is kept before the item hears of it.
+    await until(() => world.tags().includes('implementer-check-failed'));
     expect(isMine()).toBe(false);
     expect(world.comments()).toEqual([]);
   });
@@ -951,7 +1210,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     const two = await shellie(k, { sweep: new Promise((r) => (done = r)) });
     void two.lane.tick();
     await until(() => two.endMarked.mock.calls.length === 1);
-    expect(two.endMarked).toHaveBeenCalledWith('mark-1');
+    expect(two.endMarked).toHaveBeenCalledWith('mark-1', 'agent');
     await new Promise((r) => setTimeout(r, 50));
     expect(two.order).not.toContain('built');
     done();
@@ -963,11 +1222,21 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
   });
 
   it.each([
-    ['names its task', { taskId: 't9' }, [true, false], [true, false, false]],
-    ['names only its project', {}, [true, true], [true, true, false]],
+    [
+      'names its task',
+      { taskId: 't9' },
+      [/in this task.*Update Shellie/, null],
+      [true, false, false],
+    ],
+    [
+      'names only its project',
+      {},
+      [/in this project.*Update Shellie/, /in this project/],
+      [true, true, false],
+    ],
   ])(
     'a build that cannot be read and %s keeps its task and repositories',
-    async (_what, names, working, uses) => {
+    async (_what, names, finish, uses) => {
       fs.mkdirSync(path.join(root, 'bots'), { recursive: true });
       fs.writeFileSync(
         path.join(root, 'bots', 'builds.json'),
@@ -985,8 +1254,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         testTask({ id: 't7', repoId: 'r3', connectionId: 'c2' }),
       ];
       const s = await shellie(k);
-      expect(['t9', 't8'].map((id) => s.lane.working(id))).toEqual(working);
-      expect(s.lane.working('t7')).toBe(false);
+      expect(['t9', 't8'].map((id) => s.lane.whyNotFinish(id))).toEqual(
+        finish.map((x) => x && expect.stringMatching(x)),
+      );
+      expect(s.lane.whyNotFinish('t7')).toBeNull();
       expect(
         [
           { id: 'r1', connectionId: P },

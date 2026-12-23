@@ -580,6 +580,50 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     expect(world.writes()).toBe(0);
   });
 
+  it('is not checked again when only the bot’s own tags moved it; a person’s edit is', async () => {
+    const a = await waiting();
+    const [run] = a.store.runs(P);
+    // As a build that was given back leaves it.
+    world.retag([...CLEAR, 'implementer-working']);
+    world.retag(CLEAR);
+    expect(await a.look()).toMatchObject({
+      found: found({ run: run.id }),
+    });
+    world.retitle('Another title');
+    expect(await a.look()).toMatchObject({ found: found({ run: null }) });
+  });
+
+  it('leaves a clear item alone while its repository rests, but checks one that was edited', async () => {
+    const a = await waiting();
+    a.deps.cleared!.rests = async (repository) => repository === 'web';
+    expect(await a.look()).toMatchObject({ found: [] });
+    world.retitle('Another title');
+    expect(await a.look()).toMatchObject({ found: found({ run: null }) });
+  });
+
+  it.each([
+    [{ why: 'ok', says: null }],
+    [{ why: 'turn', says: null }],
+    [{ why: 'agent', says: 'It cannot build.' }],
+  ] as const)('a practice check says why no build followed: %j', async (no) => {
+    const a = await computer();
+    a.deps.builder!.whyNot = () => no;
+    const { runId } = await tryClear(a.deps, job({ shadow: true }));
+    expect(a.store.run(P, runId!)?.implement).toMatchObject({
+      result: 'clear',
+      notBuilt: no,
+    });
+    expect(a.builds.all(P)).toEqual([]);
+  });
+
+  it('a practice check that is built says nothing of that', async () => {
+    const a = await computer();
+    a.deps.builder!.whyNot = () => null;
+    const { runId } = await tryClear(a.deps, job({ shadow: true }));
+    expect(a.builds.all(P)).toHaveLength(1);
+    expect(a.store.run(P, runId!)?.implement?.notBuilt).toBeUndefined();
+  });
+
   it('a bot that practises builds nothing for real after an answer to its question', async () => {
     const a = await computer();
     const answered = job({ bot: { ...bot, shadow: true } });
@@ -605,7 +649,8 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     expect((await build()).outcome).toBe('lost-claim');
     expectTags(tags);
     world.assign(null);
-    // It changed since, so another check comes first.
+    // Somebody changed it since, so another check comes first.
+    world.retitle('Another title');
     expect((await build()).outcome).toBe('lost-claim');
     const again = await tryClear(a.deps, job());
     expect(

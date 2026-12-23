@@ -1,7 +1,7 @@
 /** What building adds to what the Implementer may do: what the person says yes to, in the card and on the page alike. */
 export const BUILD_MAY = [
-  'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
   'Run any command on this computer, without asking, in the folder of its task. It has a full terminal there: it runs the tests, and whatever else it needs',
+  'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
   'Start the item and assign it to you, when nobody has it',
   'Comment on the item when it is stuck',
   'Push its branch and make a pull request in your name, when you press the button',

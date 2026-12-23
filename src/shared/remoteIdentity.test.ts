@@ -4,6 +4,7 @@ import {
   cleanAddress,
   looksLikeToken,
   remoteIdentity,
+  unusualPort,
 } from './remoteIdentity';
 
 describe('remoteIdentity', () => {
@@ -308,5 +309,20 @@ describe('looksLikeToken', () => {
       'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
     ])
       expect(looksLikeToken(n), n).toBe(false);
+  });
+});
+
+describe('unusualPort', () => {
+  it('names a port only when it is not the scheme’s own', () => {
+    expect(unusualPort('https://git.example.com:8443/a/b')).toBe('8443');
+    expect(unusualPort('ssh://git@git.example.com:2222/a/b')).toBe('2222');
+    for (const url of [
+      'https://git.example.com/a/b',
+      'https://git.example.com:443/a/b',
+      'ssh://git@git.example.com:22/a/b',
+      'git@git.example.com:a/b',
+      'C:\\a\\b',
+    ])
+      expect(unusualPort(url), url).toBeNull();
   });
 });

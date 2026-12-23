@@ -832,7 +832,7 @@ describe('what a build asks of the person', () => {
     const v = { ...view(GRANT_BEFORE_BUILDS), builds: [] };
     expect(waitingForYou(v)).toEqual([
       expect.objectContaining({
-        text: 'Implementer can build now, and needs your OK again for that.',
+        text: 'Implementer can build now. It needs your OK again.',
         action: {
           kind: 'open-bot',
           label: 'Read what is new',

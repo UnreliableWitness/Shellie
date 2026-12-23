@@ -106,6 +106,7 @@ beforeEach(() => {
     current: null,
     going: false,
     wait: null,
+    standsStill: false,
     unreadable: [],
     owed: [],
     resting: [],
@@ -161,9 +162,15 @@ describe('what a person asks of a build', () => {
   it.each(ACTS)('%s knows its project and its build', async (act) => {
     given({ project: 'c2' });
     const { handlers } = make();
-    await expect(handlers[`build:${act}`]('c2', 'b1')).rejects.toThrow(
-      'not in Shellie',
-    );
+    // The task is to be had back also without the project's connection.
+    if (act === 'takeOver' || act === 'letGo')
+      expect(await handlers[`build:${act}`]('c2', 'b1')).toMatchObject({
+        ok: true,
+      });
+    else
+      await expect(handlers[`build:${act}`]('c2', 'b1')).rejects.toThrow(
+        'not in Shellie',
+      );
     expect(await handlers[`build:${act}`](P, 'b1')).toEqual({
       ok: false,
       reason: BUILD_REFUSALS.gone,
@@ -486,11 +493,18 @@ describe('what the page gets', () => {
       resting: [
         {
           project: P,
+          build: 'bx',
           repository: 'shop-web',
           reason: `npm ci failed in ${'/home/robin'}/x`,
           until: 0,
         },
-        { project: 'c2', repository: 'other', reason: '', until: 0 },
+        {
+          project: 'c2',
+          build: 'by',
+          repository: 'other',
+          reason: '',
+          until: 0,
+        },
       ],
       unreadable: [{ project: P, taskId: null }],
     };
@@ -509,12 +523,31 @@ describe('what the page gets', () => {
         {
           repository: 'shop-web',
           says: 'The last task in shop-web could not be set up: npm ci failed in ~/x',
+          runId: null,
           until: '1970-01-01T00:00:00.000Z',
         },
       ],
       newer: expect.stringContaining('newer Shellie'),
       opencode: null,
     });
+  });
+
+  it('says why nothing is built when the builds could not be read, without a folder', async () => {
+    const h = make({
+      lane: () => null,
+      unread: () => "EACCES, open '/home/robin/bots/builds.json'",
+    });
+    expect(h.buildingOf(P, [])).toEqual({
+      limits: {},
+      current: null,
+      resting: [],
+      newer: null,
+      opencode: null,
+      unread: expect.stringMatching(
+        /^What was built on this computer could not be read.*~\/bots\/builds\.json/,
+      ),
+    });
+    expect(make({ lane: () => null }).buildingOf(P, [])).toBeNull();
   });
 
   it('says on the build that the item does not know its end yet', () => {
@@ -605,7 +638,7 @@ it('on another project’s page says where the bot waits for you', () => {
   const b = given({ state: 'waiting', waitsFor: 'person', reason: 'x' });
   state.current = { ...b, project: 'c2' };
   expect(make().buildingOf(P, [])?.current?.waits?.says).toBe(
-    'The bot waits for you on #7 Item 7 in Shop.',
+    'The bot waits for you on #7 Item 7 in Shop. x.',
   );
 });
 
@@ -624,4 +657,50 @@ describe('what tasks show', () => {
     m.changed();
     expect(works.at(-1)).toEqual({});
   });
+});
+
+it('shows a build whose failed setup holds its repository, however old', () => {
+  builds = Array.from({ length: BUILDS_SHOWN + 5 }, (_, i) =>
+    aBuild({ project: P, id: `b${i}`, runId: `r${i}`, state: 'opened' }),
+  );
+  builds.push(
+    aBuild({
+      project: P,
+      id: 'old',
+      runId: 'r-old',
+      state: 'failed',
+      step: 'task',
+      reason: 'npm ci failed',
+      repositories: ['shop-web'],
+    }),
+  );
+  state.resting = [
+    {
+      project: P,
+      build: 'old',
+      repository: 'shop-web',
+      reason: 'npm ci failed',
+      until: null,
+    },
+  ];
+  const m = make();
+  expect(m.viewsOf(P).at(-1)).toMatchObject({
+    id: 'old',
+    holdsRepository: 'shop-web',
+  });
+  expect(m.buildingOf(P, [])?.resting).toMatchObject([
+    { until: null, runId: 'r-old' },
+  ]);
+});
+
+it('gives the check of a build whose run is not kept, with the bot of the build', () => {
+  given({ bot: 'my-implementer', state: 'ready', runId: 'r-gone' });
+  const m = make();
+  expect(m.runOf(P, 'r-gone')).toMatchObject({
+    id: 'r-gone',
+    botId: 'my-implementer',
+    itemId: 7,
+    implement: { result: 'clear' },
+  });
+  expect(m.runOf(P, 'other')).toBeNull();
 });

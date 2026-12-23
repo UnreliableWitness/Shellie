@@ -2,7 +2,8 @@ import { useId, useRef } from 'react';
 import type { BotCreature } from '../../../shared/bots';
 import type { TaskView } from '../../../shared/types';
 import { useStore } from '../../store';
-import { ItemId } from './BotBits';
+import { ConfirmBar } from '../ui';
+import { ItemId, Refused } from './BotBits';
 import { BotAvatar } from './BotAvatar';
 import { ClearDetails } from './BuildPage';
 import {
@@ -12,7 +13,7 @@ import {
   BuildTopSays,
 } from './BuildResult';
 import { BuildSteps } from './BuildSteps';
-import { finishWaitsWords, isGoing } from './buildWords';
+import { BUSY_WORDS, finishWaitsWords, isGoing } from './buildWords';
 import { useBuildActs, type useTaskBuild } from './useBuild';
 import type { BuildView } from '../../../shared/buildView';
 
@@ -35,6 +36,9 @@ export function BuildTab({
                 Try again
               </button>
             </div>
+            {of.project !== null && of.id !== null && (
+              <Unread task={task} project={of.project} id={of.id} />
+            )}
           </>
         ) : (
           <p className="muted">Loading&hellip;</p>
@@ -49,6 +53,72 @@ export function BuildTab({
       bot={of.bot}
       creature={of.creature}
     />
+  );
+}
+
+/**
+ * The ways out of a build that cannot be shown, as when its project is not in Shellie any more: the task is to be had
+ * back all the same. Main refuses what is not possible.
+ */
+function Unread({
+  task,
+  project,
+  id,
+}: {
+  task: TaskView;
+  project: string;
+  id: string;
+}) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const itemId = Number(task.workItem?.id ?? 0);
+  const acts = useBuildActs(
+    project,
+    { id, state: 'waiting', waits: null, canLetGo: true, item: { itemId } },
+    title,
+  );
+  return (
+    <section aria-label="End the build" className="card bot-state">
+      <div className="bot-line-words">
+        <h2 ref={title} tabIndex={-1}>
+          You can still have the task back
+        </h2>
+        <p>
+          Take over gives you the task as it is now. Let it go removes the task
+          if there is no work in it. When the project is not in Shellie any
+          more, the work item stays as it is.
+        </p>
+        <div className="actions actions-start">
+          <button
+            type="button"
+            className="btn"
+            disabled={acts.busy !== null}
+            onClick={() => acts.press('takeOver', 'card')}
+          >
+            {acts.busy === 'takeOver' ? BUSY_WORDS.takeOver : 'Take over'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={acts.busy !== null || acts.asking}
+            onClick={() => acts.press('letGo', 'card')}
+          >
+            Let it go
+          </button>
+        </div>
+        {acts.asking && (
+          <ConfirmBar
+            message={itemId ? `Let go of #${itemId}?` : 'Let go of the item?'}
+            confirmLabel={
+              acts.busy === 'letGo' ? BUSY_WORDS.letGo : 'Let it go'
+            }
+            busy={acts.busy !== null}
+            onConfirm={acts.confirmLetGo}
+            onCancel={acts.cancelLetGo}
+          />
+        )}
+        <Refused why={acts.refused?.why ?? null} />
+      </div>
+    </section>
   );
 }
 

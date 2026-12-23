@@ -1536,8 +1536,7 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px 24px;
 }
-.bot-allow-how p,
-.bot-may p {
+:is(.bot-allow-how, .bot-may) p.small {
   margin: 8px 0 0;
 }
 .bot-allow-how .bot-runs-with {
@@ -1650,6 +1649,9 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 }
 .bot-own-limit-row > .field {
   width: 110px;
+}
+.bot-steps.is-five {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
 }
 .bot-how-builds {
   display: flex;

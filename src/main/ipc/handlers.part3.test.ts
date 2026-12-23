@@ -351,6 +351,31 @@ describe('handlers: connections', () => {
   });
 });
 
+describe('handlers: a connection a build needs', () => {
+  it('is not removed, and its repositories stay linked', async () => {
+    let why: string | null = 'Take the task over first.';
+    const { h, server, added } = await harness(undefined, {
+      builds: {
+        whyNotFinish: () => null,
+        whyNotDisconnect: async () => why,
+        discarding: async () => () => undefined,
+      },
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    await h['repos:setConnection'](added.id, c.id);
+    await expect(h['connections:remove'](c.id)).rejects.toThrow(why);
+    expect((await h['repos:list']())[0].connectionId).toBe(c.id);
+    why = null;
+    await h['connections:remove'](c.id);
+    expect((await h['repos:list']())[0].connectionId).toBeNull();
+  });
+});
+
 describe('handlers: work items on start override', () => {
   it('repos:clearWorkItemOnStart removes the override', async () => {
     const { h, added, broadcasts } = await harness();

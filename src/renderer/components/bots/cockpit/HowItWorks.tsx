@@ -150,7 +150,7 @@ function HowItBuilds() {
   return (
     <section aria-label="How it builds" className="bots-section">
       <h2 className="home-band-title">How it builds</h2>
-      <ol className="bot-steps">
+      <ol className="bot-steps is-five">
         {BUILD_STEPS.map((s, i) => (
           <li key={s.title} className="card bot-step">
             <strong>
@@ -182,10 +182,14 @@ function HowItBuilds() {
         <p>
           <strong>What goes with a task.</strong> When the bot lets go of an
           item it removes its task only if there is no work in it: no commit, no
-          changed or new file, no open terminal. Files git ignores, such as{' '}
+          changed or new file, no open terminal. Files git ignores that were
+          there when the task was set up, such as{' '}
           <span className="mono">node_modules</span> or a copied{' '}
-          <span className="mono">.env</span>, do not count as work and go with
-          it.
+          <span className="mono">.env</span>, go with it, and so does what was
+          written later in folders of build results, such as{' '}
+          <span className="mono">dist</span> or{' '}
+          <span className="mono">coverage</span>. When Shellie cannot tell, the
+          task stays.
         </p>
       </div>
     </section>

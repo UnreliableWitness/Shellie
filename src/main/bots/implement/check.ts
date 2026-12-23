@@ -53,6 +53,8 @@ export type CheckDeps = {
   mask: (text: string) => string;
   /** What the repository's tests get in their environment, as its Tests tab does. */
   env?: (repo: Repo) => Promise<Record<string, string>>;
+  /** Told what the processes of a run of the tests have in their environment, before the first is there. */
+  mark?: (mark: string) => Promise<void>;
   /** Tests only. */
   testTimeoutMs?: number;
 };
@@ -64,7 +66,7 @@ const GIT_TIMEOUT_MS = 120_000;
 const RAW_TAIL = 100_000;
 
 /** What the test command starts inherits it, so what is left of that can be found (`endMarked`). */
-const CHECK_MARK = 'SHELLIE_CHECK_RUN';
+export const CHECK_MARK = 'SHELLIE_CHECK_RUN';
 /** The last look at what runs is this long before the time limit. */
 const LAST_LOOK_MS = 2_000;
 
@@ -181,6 +183,8 @@ export async function testOutcome(
     timeoutMs - LAST_LOOK_MS,
   );
   try {
+    // Kept before the first of its processes is there. A test that cannot be found after a crash is still a test.
+    await d.mark?.(mark).catch(() => undefined);
     const running = d.run(
       namedCommand(d.platform.shellCommand(command), mark),
       {
