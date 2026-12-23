@@ -62,6 +62,7 @@ export const aDone = (
   unchecked: [],
   summary: 'The basket keeps its code.',
   answers: [],
+  leftAlone: [],
   ...over,
 });
 
@@ -78,11 +79,11 @@ export const aFinding = (over: Partial<Finding> = {}): Finding => ({
 
 export const aReview = (findings: Finding[] = []): ReviewReport => ({
   criteria: [
-    { criterion: 1, met: true, says: null, shows: [] },
-    { criterion: 2, met: true, says: null, shows: [] },
+    { criterion: 1, met: true, says: 'It does.', shows: [], noLines: true },
+    { criterion: 2, met: true, says: 'It does.', shows: [], noLines: true },
   ],
   findings,
-  dropped: 0,
+  dropped: { mustFix: 0, notes: 0 },
 });
 
 /** Tests that pass. */

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   BUILD_LIMITS,
   type Build,
@@ -27,6 +28,10 @@ function counted(v: unknown): number | null {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 ? n : null;
 }
 
+/** A path as git writes one: forward slashes, no `.` or `..` that can be resolved. */
+const tidy = (p: string): string =>
+  path.posix.normalize(p.replaceAll('\\', '/'));
+
 /** The report file's text as an object, or why it is none. */
 function parsed(report: string): Record<string, unknown> | string {
   if (report.trim() === '') return 'There is no report.';
@@ -37,19 +42,28 @@ function parsed(report: string): Record<string, unknown> | string {
   }
 }
 
-/** What is said of each criterion, in their order; of two on the same one the first. A sentence when one is skipped. */
+type Said = Record<string, unknown>;
+
+/** A sentence when one of the lists a report must have is not there: "nothing" is said with an empty list. */
+const missingList = (r: Said, names: string[]): string | null => {
+  const name = names.find((n) => !Array.isArray(r[n]));
+  return name === undefined ? null : `The report has no list "${name}".`;
+};
+
+/** What is said of each criterion, in their order: at least one each. A sentence when one is skipped. */
 function perCriterion(
   given: unknown,
   criteria: Build['criteria'],
-): Record<string, unknown>[] | string {
-  const said = list(given).map(obj);
-  const out: Record<string, unknown>[] = [];
-  for (let n = 1; n <= criteria.length; n += 1) {
-    const c = said.find((x) => counted(x?.criterion) === n);
-    if (!c) return `The report skips criterion ${n}.`;
-    out.push(c);
-  }
-  return out;
+): Said[][] | string {
+  const said = list(given).flatMap((x): Said[] => {
+    const o = obj(x);
+    return o ? [o] : [];
+  });
+  const out = criteria.map((_, i) =>
+    said.filter((x) => counted(x.criterion) === i + 1),
+  );
+  const skipped = out.findIndex((x) => x.length === 0);
+  return skipped < 0 ? out : `The report skips criterion ${skipped + 1}.`;
 }
 
 /**
@@ -62,6 +76,20 @@ export function readBuildReport(
 ): BuildReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
+  // A report may leave this list out: most rounds have nothing of a person's in them.
+  if (r.leftAlone === undefined) r.leftAlone = [];
+  const unnamed = missingList(r, ['leftAlone']);
+  if (unnamed) return { failed: unnamed };
+  const leftAlone = list(r.leftAlone)
+    .flatMap((x) => {
+      const f = obj(x);
+      const repo = text(f?.repo);
+      const file = text(f?.file);
+      return repo && file ? { repo, file: tidy(file) } : [];
+    })
+    // Whole or not at all: a path that was cut would name another file.
+    .filter((f) => Math.max(f.repo.length, f.file.length) <= BUILD_LIMITS.place)
+    .slice(0, BUILD_LIMITS.leftAlone);
   if (r.result === 'stuck') {
     const reason = short(r.reason, BUILD_LIMITS.reason);
     if (!reason) return { failed: 'The report says stuck without a reason.' };
@@ -70,15 +98,24 @@ export function readBuildReport(
       reason,
       tried: short(r.tried, BUILD_LIMITS.tried),
       question: short(r.question, BUILD_LIMITS.question),
+      leftAlone,
     };
   }
   if (r.result !== 'done')
     return { failed: 'The report says neither done nor stuck.' };
 
+  const missing = missingList(r, [
+    'criteria',
+    'commands',
+    'unchecked',
+    'answers',
+  ]);
+  if (missing) return { failed: missing };
   const said = perCriterion(r.criteria, criteria);
   if (typeof said === 'string') return { failed: said };
   const done: Extract<BuildReport, { result: 'done' }>['criteria'] = [];
-  for (const [i, c] of said.entries()) {
+  for (const [i, [c, again]] of said.entries()) {
+    if (again) return { failed: `The report names criterion ${i + 1} twice.` };
     const did = short(c.did, BUILD_LIMITS.did);
     const proof = short(c.proof, BUILD_LIMITS.proof);
     if (!did || !proof)
@@ -108,73 +145,172 @@ export function readBuildReport(
         return finding && reason ? { finding, reason } : [];
       })
       .slice(0, BUILD_LIMITS.answers),
+    leftAlone,
   };
 }
 
 /** The files the change touches, per repository, as git names them. */
 export type ChangedFiles = Record<string, readonly string[]>;
 
-/** Where in the change a finding is; null when it is outside of it. */
-function placeOf(
-  f: Record<string, unknown>,
-  changed: ChangedFiles,
+type ReviewWorld = {
+  changedFiles: ChangedFiles;
+  /** The folder of each repository, by the same names: a reviewer may name a file by its whole path. */
+  worktrees: Record<string, string>;
+};
+type Place = { repo: string; file: string; line: number | null };
+
+const same = (a: string, b: string): boolean =>
+  a.toLowerCase() === b.toLowerCase();
+
+const isWhole = (p: string): boolean => /^(\/|[a-z]:\/)/i.test(p);
+
+/** The ways to read a file as it was named: as it is, and without the line at its end (`src/x.ts:12`, `src/x.ts#L12`). */
+function readings(named: string): { file: string; line: number | null }[] {
+  const m = /^(.+?)(?::(\d+)(?:[:-]\d+)*|#L(\d+)(?:-L?\d+)?)$/.exec(named);
+  return [
+    { file: tidy(named), line: null },
+    ...(m ? [{ file: tidy(m[1]), line: counted(m[2] ?? m[3]) }] : []),
+  ];
+}
+
+/** The repository whose worktree a whole path is in, and the path inside it. */
+function inWorktree(
+  file: string,
+  worktrees: ReviewWorld['worktrees'],
 ): { repo: string; file: string } | null {
-  const names = Object.keys(changed);
-  // With one repository there is nothing to mistake it for.
-  const repo = text(f.repo) ?? (names.length === 1 ? names[0] : null);
-  const file = text(f.file)?.replaceAll('\\', '/').replace(/^\.\//, '');
-  if (!repo || !file || !Object.hasOwn(changed, repo)) return null;
-  const files = changed[repo];
-  if (files.includes(file)) return { repo, file };
-  // As a diff names it (`b/src/x.ts`), or with its repository before it.
-  for (const before of ['b/', 'a/', `${repo}/`])
-    if (file.startsWith(before) && files.includes(file.slice(before.length)))
-      return { repo, file: file.slice(before.length) };
+  for (const [repo, dir] of Object.entries(worktrees)) {
+    const root = `${tidy(dir).replace(/\/$/, '')}/`;
+    if (same(file.slice(0, root.length), root))
+      return { repo, file: file.slice(root.length) };
+  }
   return null;
+}
+
+/** The changed file of the repository that `file` names, as git names it: also as a diff or a run folder has it. */
+function changedFile(
+  repo: string,
+  file: string,
+  changed: ChangedFiles,
+): string | null {
+  for (const before of ['', 'b/', 'a/', `${repo}/`, `repos/${repo}/`]) {
+    if (!same(file.slice(0, before.length), before)) continue;
+    const inside = file.slice(before.length);
+    if (changed[repo].includes(inside)) return inside;
+    const alike = changed[repo].filter((c) => same(c, inside));
+    if (alike.length === 1) return alike[0];
+  }
+  return null;
+}
+
+/**
+ * Where in the change a finding is. `outside`: it clearly names another file. Null when it cannot be told: no file, no
+ * path, a part of a changed file's path, or a file two repositories changed.
+ */
+function placeOf(f: Said, world: ReviewWorld): Place | 'outside' | null {
+  const { changedFiles: changed, worktrees } = world;
+  const named = text(f.file);
+  if (!named) return null;
+  const names = Object.keys(changed);
+  const said = text(f.repo);
+  const known = names.find((n) => said !== null && same(n, said));
+  /** Where a path may be: everywhere when no repository is named. */
+  const repos = known ? [known] : said === null ? names : [];
+
+  const read = readings(named);
+  for (const { file, line } of read) {
+    const at = isWhole(file) ? inWorktree(file, worktrees) : null;
+    const found = (at ? names.filter((n) => n === at.repo) : repos).flatMap(
+      (repo) => {
+        const c = changedFile(repo, at?.file ?? file, changed);
+        return c === null ? [] : [{ repo, file: c }];
+      },
+    );
+    if (found.length > 1) return null;
+    if (found.length === 1)
+      return { ...found[0], line: counted(f.line) ?? line };
+    if (at && file === read.at(-1)?.file) return 'outside';
+  }
+
+  const file = read[read.length - 1].file;
+  if (!/^(?:[a-z]:)?[^\s<>:"|?*]+$/i.test(file) || !/[/.]/.test(file))
+    return null;
+  if (file.split('/').includes('..')) return null;
+  // Not in the repository it names, and yet much like a file that changed: dropping it could lose a fault.
+  const alike = (
+    known ? changed[known] : names.flatMap((n) => changed[n])
+  ).some(
+    (c) =>
+      same(c, file) ||
+      `/${c}`.toLowerCase().endsWith(`/${file}`.toLowerCase()) ||
+      (isWhole(file) && file.toLowerCase().endsWith(`/${c}`.toLowerCase())),
+  );
+  return alike ? null : 'outside';
+}
+
+/** A place that shows a criterion; it may be in a file that did not change. Null without a repository or a file. */
+function shownAt(x: unknown, world: ReviewWorld): Place | null {
+  const s = obj(x);
+  const named = text(s?.file);
+  if (!s || !named) return null;
+  const place = placeOf(s, world);
+  if (place !== null && place !== 'outside') return place;
+  const names = Object.keys(world.changedFiles);
+  const read = readings(named).at(-1);
+  if (!read) return null;
+  const at = inWorktree(read.file, world.worktrees);
+  const repo =
+    at?.repo ?? text(s.repo) ?? (names.length === 1 ? names[0] : null);
+  return repo === null
+    ? null
+    : {
+        repo: clip(oneLine(repo), BUILD_LIMITS.place),
+        file: clip(oneLine(at?.file ?? read.file), BUILD_LIMITS.place),
+        line: counted(s.line) ?? read.line,
+      };
 }
 
 /**
  * What a reviewer handed back: the text of its report file, checked against the change. `round` counts from 1 over
  * all rounds of the build and makes the findings' ids. A criterion that is not met becomes a finding to fix, so
  * everything that asks for another round can be answered in the same way.
+ *
+ * A review that lets a change through is what nobody looks at again, so one that is not whole is refused: without its
+ * lists, with a criterion nothing is said of, or with something to fix in a place that cannot be told.
  */
 export function readReview(
   report: string,
-  o: {
-    criteria: Build['criteria'];
-    changedFiles: ChangedFiles;
-    round: number;
-  },
+  o: ReviewWorld & { criteria: Build['criteria']; round: number },
 ): ReviewReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
+  const missing = missingList(r, ['criteria', 'findings']);
+  if (missing) return { failed: missing.replace('report', 'review') };
   const said = perCriterion(r.criteria, o.criteria);
   if (typeof said === 'string') return { failed: said };
 
   const criteria: ReviewReport['criteria'] = [];
-  const found: Omit<Finding, 'id'>[] = [];
-  for (const [i, c] of said.entries()) {
+  const unmet: Omit<Finding, 'id'>[] = [];
+  for (const [i, judged] of said.entries()) {
     const criterion = i + 1;
-    if (typeof c.met !== 'boolean')
+    if (judged.some((c) => typeof c.met !== 'boolean'))
       return {
         failed: `The review does not say whether criterion ${criterion} is met.`,
       };
+    // Judged twice: "not met" wins.
+    const c = judged.find((x) => x.met === false) ?? judged[0];
+    const met = c.met === true;
     const says = short(c.says, BUILD_LIMITS.finding);
-    criteria.push({
-      criterion,
-      met: c.met,
-      says,
-      shows: list(c.shows)
-        .flatMap((x) => {
-          const s = obj(x);
-          const repo = short(s?.repo, BUILD_LIMITS.place);
-          const file = short(s?.file, BUILD_LIMITS.place);
-          return repo && file ? { repo, file, line: counted(s?.line) } : [];
-        })
-        .slice(0, BUILD_LIMITS.places),
-    });
-    if (!c.met)
-      found.push({
+    const shows = list(c.shows)
+      .flatMap((x) => shownAt(x, o) ?? [])
+      .slice(0, BUILD_LIMITS.places);
+    const noLines = shows.every((s) => s.line === null);
+    if (met && !says && noLines)
+      return {
+        failed: `The review does not say what shows criterion ${criterion}.`,
+      };
+    criteria.push({ criterion, met, says, shows, noLines });
+    if (!met)
+      unmet.push({
         kind: 'must-fix',
         criterion,
         repo: null,
@@ -184,34 +320,43 @@ export function readReview(
       });
   }
 
-  const given = list(r.findings);
-  const inCode = given.flatMap((x): Omit<Finding, 'id'>[] => {
-    const f = obj(x);
-    const says = short(f?.says, BUILD_LIMITS.finding);
-    const place = f && placeOf(f, o.changedFiles);
-    if (!f || !says || !place) return [];
-    return [
-      {
-        // Anything but a plain note is looked at again: a misspelled kind must not let a fault through.
-        kind: f.kind === 'note' ? 'note' : 'must-fix',
+  const faults: Omit<Finding, 'id'>[] = [];
+  const notes: Omit<Finding, 'id'>[] = [];
+  const dropped = { mustFix: 0, notes: 0 };
+  for (const [i, x] of list(r.findings).entries()) {
+    const f = obj(x) ?? {};
+    const says = short(f.says, BUILD_LIMITS.finding);
+    const place = placeOf(f, o);
+    if (f.kind === 'note') {
+      if (!says || !place || place === 'outside') dropped.notes += 1;
+      else notes.push({ kind: 'note', criterion: null, ...place, says });
+      continue;
+    }
+    // Anything but a plain note is looked at again: a misspelled kind must not let a fault through.
+    if (!place)
+      return {
+        failed: `The review does not say in which changed file must-fix finding ${i + 1} is.`,
+      };
+    if (place === 'outside') dropped.mustFix += 1;
+    else
+      faults.push({
+        kind: 'must-fix',
         criterion: null,
         ...place,
-        line: counted(f.line),
-        says,
-      },
-    ];
-  });
+        says: says ?? 'The review does not say what goes wrong here.',
+      });
+  }
   // What must be fixed first, so that notes are what a long list loses.
-  const kept = [
-    ...inCode.filter((f) => f.kind === 'must-fix'),
-    ...inCode.filter((f) => f.kind === 'note'),
-  ].slice(0, BUILD_LIMITS.findings);
+  const keptFaults = faults.slice(0, BUILD_LIMITS.findings);
+  const keptNotes = notes.slice(0, BUILD_LIMITS.findings - keptFaults.length);
+  dropped.mustFix += faults.length - keptFaults.length;
+  dropped.notes += notes.length - keptNotes.length;
   return {
     criteria,
-    findings: [...found, ...kept].map((f, i) => ({
+    findings: [...unmet, ...keptFaults, ...keptNotes].map((f, i) => ({
       id: `r${o.round}-${i + 1}`,
       ...f,
     })),
-    dropped: given.length - kept.length,
+    dropped,
   };
 }

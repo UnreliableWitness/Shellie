@@ -14,6 +14,10 @@ const review = (r: object, changedFiles: Record<string, string[]> = CHANGED) =>
   readReview(JSON.stringify({ criteria: met, findings: [], ...r }), {
     criteria,
     changedFiles,
+    worktrees: {
+      'shop-api': '/task/shop-api',
+      'shop-web': 'C:\\task\\shop-web',
+    },
     round: 2,
   });
 const read = (...o: Parameters<typeof review>) => {
@@ -55,17 +59,24 @@ describe('the report of a build round', () => {
     expect(build({ ...aDone(), criteria: [first] })).toEqual({
       failed: 'The report skips criterion 2.',
     });
-    expect(build({ ...aDone(), criteria: [first, first] })).toEqual({
-      failed: 'The report skips criterion 2.',
-    });
-    expect(build({ ...aDone(), criteria: undefined })).toEqual({
-      failed: 'The report skips criterion 1.',
+    expect(build({ ...aDone(), criteria: [first, second, first] })).toEqual({
+      failed: 'The report names criterion 1 twice.',
     });
     // In any order, and with the number as text.
     expect(
       build({ ...aDone(), criteria: [{ ...second, criterion: '2' }, first] }),
     ).toMatchObject({ criteria: [first, second] });
   });
+
+  it.each(['criteria', 'commands', 'unchecked', 'answers'])(
+    'is refused when its %s are no list',
+    (name) => {
+      for (const given of [undefined, 'none', {}])
+        expect(build({ ...aDone(), [name]: given })).toEqual({
+          failed: `The report has no list "${name}".`,
+        });
+    },
+  );
 
   it('is refused without what was done, what shows it, or the summary', () => {
     const [, second] = [0, { criterion: 2, did: 'c', proof: 'd' }];
@@ -118,8 +129,42 @@ describe('the report of a build round', () => {
       reason: 'Two totals.',
       tried: null,
       question: null,
+      leftAlone: [],
     });
   });
+});
+
+describe('the files a builder left alone', () => {
+  const stuck = { result: 'stuck', reason: 'Two totals.' };
+  it.each([
+    ['done', aDone()],
+    ['stuck', stuck],
+  ])(
+    'are kept from a report that is %s, and are none when not named',
+    (_, r) => {
+      const left = [
+        { repo: 'shop-api', file: './src\\x.ts' },
+        { repo: 'shop-api', file: 'a b.txt' },
+        { file: 'no-repository.ts' },
+        'x.ts',
+      ];
+      expect(build({ ...r, leftAlone: left })).toMatchObject({
+        leftAlone: [
+          { repo: 'shop-api', file: 'src/x.ts' },
+          { repo: 'shop-api', file: 'a b.txt' },
+        ],
+      });
+      expect(build({ ...r, leftAlone: undefined })).toMatchObject({
+        leftAlone: [],
+      });
+      expect(build({ ...r, leftAlone: 'x.ts' })).toEqual({
+        failed: 'The report has no list "leftAlone".',
+      });
+      expect(
+        build({ ...r, leftAlone: Array.from({ length: 999 }, () => left[0]) }),
+      ).toHaveProperty('leftAlone.length', BUILD_LIMITS.leftAlone);
+    },
+  );
 });
 
 describe('the report of a review', () => {
@@ -131,44 +176,120 @@ describe('the report of a review', () => {
       aFinding({ id: 'r2-1' }),
       aFinding({ id: 'r2-2', kind: 'note', says: 'Twice.' }),
     ]);
-    expect(r.dropped).toBe(0);
+    expect(r.dropped).toEqual({ mustFix: 0, notes: 0 });
   });
 
-  it('drops a finding outside the changed files, and counts it', () => {
+  it('drops a finding outside the changed files, and counts faults apart from notes', () => {
     const r = read({
       findings: [
         at({ file: 'src/other.ts' }),
         // Changed, but in the other repository.
         at({ repo: 'shop-web' }),
-        at({ repo: 'toString' }),
-        at({ repo: undefined }),
-        at({ says: '' }),
-        'no finding',
+        at({ repo: 'shop-docs', file: 'README.md' }),
+        at({ repo: undefined, file: 'src/other.ts:4' }),
+        at({ file: '/elsewhere/src/other.ts' }),
+        at({ kind: 'note', file: 'src/other.ts' }),
+        // A note asks for nothing: it is dropped where a fault would refuse the review.
+        at({ kind: 'note', file: undefined }),
+        at({ kind: 'note', says: '' }),
         at({}),
       ],
     });
     expect(r.findings.map((f) => f.file)).toEqual(['src/basket.ts']);
-    expect(r.dropped).toBe(6);
+    expect(r.dropped).toEqual({ mustFix: 5, notes: 3 });
   });
 
   it.each([
-    './src/basket.ts',
-    'b/src/basket.ts',
-    'shop-api/src/basket.ts',
-    'src\\basket.ts',
-  ])('knows a changed file as %s', (file) => {
-    expect(read({ findings: [at({ file })] }).findings[0].file).toBe(
-      'src/basket.ts',
-    );
+    ['./src/basket.ts', 12],
+    ['b/src/basket.ts', 12],
+    ['shop-api/src/basket.ts', 12],
+    ['repos/shop-api/src/basket.ts', 12],
+    ['src\\basket.ts', 12],
+    ['src/x/../basket.ts', 12],
+    ['src/Basket.ts', 12],
+    ['src/basket.ts:7', 7],
+    ['src/basket.ts:7:3', 7],
+    ['src/basket.ts:7-9', 7],
+    ['src/basket.ts#L7', 7],
+    ['/task/shop-api/src/basket.ts', 12],
+    ['/task/shop-api/src/basket.ts:7', 7],
+  ])('places a must-fix at %s', (file, line) => {
+    const found = {
+      repo: 'shop-api',
+      file: 'src/basket.ts',
+      line,
+      kind: 'must-fix',
+    };
+    const bare = line === 12 ? 12 : undefined;
+    expect(read({ findings: [at({ file, line: bare })] }).findings).toEqual([
+      expect.objectContaining(found),
+    ]);
+    // The same without its repository: only one has that file.
+    expect(
+      read({ findings: [at({ file, line: bare, repo: undefined })] }).findings,
+    ).toEqual([expect.objectContaining(found)]);
   });
 
-  it('needs no repository where only one changed', () => {
-    const r = read(
-      { findings: [at({ repo: undefined, line: 'x' })] },
-      { 'shop-api': ['src/basket.ts'] },
-    );
-    expect(r.findings[0]).toMatchObject({ repo: 'shop-api', line: null });
+  it('places a path of Windows in its worktree', () => {
+    for (const file of [
+      'C:\\task\\shop-web\\app.ts:5',
+      'c:/task/shop-web/app.ts:5',
+    ])
+      expect(
+        read({ findings: [at({ repo: undefined, file, line: undefined })] })
+          .findings[0],
+      ).toMatchObject({ repo: 'shop-web', file: 'app.ts', line: 5 });
   });
+
+  it('keeps a file whose own name ends like a line', () => {
+    const r = read(
+      { findings: [at({ file: 'a:12', line: undefined })] },
+      { 'shop-api': ['a:12'] },
+    );
+    expect(r.findings[0]).toMatchObject({ file: 'a:12', line: null });
+  });
+
+  it('keeps a must-fix without words', () => {
+    expect(mustFix(read({ findings: [at({ says: ' ' })] }))).toEqual([
+      aFinding({
+        id: 'r2-1',
+        says: 'The review does not say what goes wrong here.',
+      }),
+    ]);
+  });
+
+  it.each([
+    ['names no file', at({ file: undefined })],
+    ['is only words', 'An empty basket throws.'],
+    ['names words for a file', at({ file: 'the basket' })],
+    ['names a file by half its path', at({ file: 'basket.ts' })],
+    ['names a repository that is not there', at({ repo: 'toString' })],
+    ['points out of the repository', at({ file: '../src/basket.ts' })],
+    ['is in another copy', at({ file: '/private/x/src/basket.ts' })],
+  ])('refuses a review with a must-fix that %s', (_, finding) => {
+    expect(review({ findings: [finding, at({})] })).toEqual({
+      failed:
+        'The review does not say in which changed file must-fix finding 1 is.',
+    });
+  });
+
+  it('refuses a must-fix that could be in two repositories', () => {
+    expect(
+      review(
+        { findings: [at({ repo: undefined })] },
+        { 'shop-api': ['src/basket.ts'], 'shop-web': ['src/basket.ts'] },
+      ),
+    ).toHaveProperty('failed');
+  });
+
+  it.each([undefined, 'none', {}, null])(
+    'is refused when its findings are %j',
+    (findings) => {
+      expect(review({ findings })).toEqual({
+        failed: 'The review has no list "findings".',
+      });
+    },
+  );
 
   it('counts a criterion that is not met as must-fix', () => {
     const r = read({
@@ -208,17 +329,54 @@ describe('the report of a review', () => {
     });
     expect(r.findings).toHaveLength(BUILD_LIMITS.findings);
     expect(mustFix(r)).toHaveLength(1);
-    expect(r.dropped).toBe(1);
+    expect(r.dropped).toEqual({ mustFix: 0, notes: 1 });
   });
 
-  it('keeps the lines that show a criterion', () => {
+  it('keeps the lines that show a criterion, and says when there are none', () => {
     const shows = [
-      { repo: 'shop-api', file: 'src/x.ts', line: 3 },
+      { repo: 'shop-api', file: '/task/shop-api/src/x.ts:3' },
+      { repo: 'shop-api', file: 'src/y.ts' },
       { file: 'no-repository.ts' },
     ];
+    const r = read({
+      criteria: [
+        { ...met[0], says: undefined, shows },
+        { ...met[1], shows: [shows[1]] },
+      ],
+    });
+    expect(r.criteria[0]).toMatchObject({
+      says: null,
+      noLines: false,
+      shows: [
+        { repo: 'shop-api', file: 'src/x.ts', line: 3 },
+        { repo: 'shop-api', file: 'src/y.ts', line: null },
+      ],
+    });
+    expect(r.criteria[1]).toMatchObject({ says: 'It does.', noLines: true });
+  });
+
+  it('is refused when a criterion is met without words and without lines', () => {
+    for (const shows of [undefined, [], [{ file: 'x.ts' }], 'src/x.ts:3'])
+      expect(
+        review({ criteria: [met[0], { criterion: 2, met: true, shows }] }),
+      ).toEqual({
+        failed: 'The review does not say what shows criterion 2.',
+      });
+  });
+
+  it('takes a criterion judged twice as not met when one says so', () => {
+    const not = { criterion: 2, met: false, says: 'It is lost.' };
+    for (const criteria of [
+      [...met, not],
+      [met[0], not, met[1]],
+    ]) {
+      const r = read({ criteria });
+      expect(r.criteria.map((c) => c.met)).toEqual([true, false]);
+      expect(mustFix(r).map((f) => f.says)).toEqual(['It is lost.']);
+    }
     expect(
-      read({ criteria: [{ ...met[0], shows }, met[1]] }).criteria[0].shows,
-    ).toEqual([shows[0]]);
+      review({ criteria: [...met, { criterion: 2, met: 'no' }] }),
+    ).toHaveProperty('failed');
   });
 
   it('is refused when a criterion is skipped or not judged', () => {

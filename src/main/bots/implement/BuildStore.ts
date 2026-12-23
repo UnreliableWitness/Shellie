@@ -1,10 +1,13 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   BuildSchema,
   holdsLane,
+  isEnded,
   isOpenBuild,
   type Build,
+  type BuildRound,
 } from '../../../shared/botBuild';
 import { dayWindow } from '../../dreams/limit';
 import { JsonFileStore } from '../../usage/JsonFileStore';
@@ -35,32 +38,90 @@ type BuildFile = z.infer<typeof FileSchema>;
 const readBuild = (raw: unknown): Build | null =>
   BuildSchema.safeParse(raw).data ?? null;
 
-const idOf = (raw: unknown): unknown =>
-  typeof raw === 'object' && raw !== null && 'id' in raw ? raw.id : undefined;
+type Fields = Record<string, unknown>;
+const fieldsOf = (raw: unknown): Fields =>
+  typeof raw === 'object' && raw !== null ? (raw as Fields) : {};
+
+/** States that say of a build this Shellie cannot read that nothing goes on in it. */
+const OVER: unknown[] = ['opened', 'taken-over', 'let-go', 'failed'];
 
 /**
- * The given build with the use of `was` where that is higher: a round's tokens only grow, so a copy from before the
- * last report takes nothing back. `more` is what this build used since `was`.
+ * A round as it is kept: tokens only grow, so one with fewer than `was` is a copy from before the last report. It
+ * takes nothing back, not the tokens and not what it does not know yet.
  */
-function withUse(build: Build, was: Build | null) {
-  let more = 0;
-  const rounds = build.rounds.map((r, i) => {
-    const before = was?.rounds[i];
-    if (before && before.tokens > r.tokens)
-      return { ...r, tokens: before.tokens, eur: before.eur };
-    more += r.tokens - (before?.tokens ?? 0);
-    return r;
-  });
-  return { build: { ...build, rounds }, more };
+function roundOver(given: BuildRound, was: BuildRound | undefined): BuildRound {
+  if (!was || given.tokens >= was.tokens) return given;
+  return {
+    ...given,
+    tokens: was.tokens,
+    eur: was.eur,
+    endedAt: given.endedAt ?? was.endedAt,
+    session: given.session ?? was.session,
+    report: given.report ?? was.report,
+    checks: given.checks.length > 0 ? given.checks : was.checks,
+    review: given.review ?? was.review,
+    reviewSession: given.reviewSession ?? was.reviewSession,
+  };
 }
 
-/** Without the oldest finished builds of the bot of `saved`; what cannot be read stays. */
+/** The kept rounds with only the use of `given` added, for a save that is refused: what was used was used. */
+const withUseOf = (was: BuildRound[], given: BuildRound[]): BuildRound[] => [
+  ...was.map((r, i) =>
+    given[i] && given[i].tokens > r.tokens
+      ? { ...r, tokens: given[i].tokens, eur: given[i].eur }
+      : r,
+  ),
+  ...given.slice(was.length),
+];
+
+const tokensIn = (rounds: BuildRound[]): number =>
+  rounds.reduce((sum, r) => sum + r.tokens, 0);
+
+/**
+ * `next` as it goes in the file over `raw`, which was read as `was`: with the fields of `raw` this Shellie does not
+ * know, and as it stands there where nothing changed.
+ */
+function over(next: object, was: object, raw: unknown): Fields {
+  const before = fieldsOf(raw);
+  const out: Fields = {};
+  for (const [k, v] of Object.entries(before)) if (!(k in was)) out[k] = v;
+  for (const [k, v] of Object.entries(next))
+    out[k] =
+      k in before && isDeepStrictEqual(v, (was as Fields)[k]) ? before[k] : v;
+  return out;
+}
+function buildOver(next: Build, was: Build, raw: unknown): Fields {
+  const before = fieldsOf(raw);
+  const rounds = Array.isArray(before.rounds) ? before.rounds : [];
+  return {
+    ...over(next, was, raw),
+    item: over(next.item, was.item, before.item),
+    rounds: next.rounds.map((r, i) =>
+      was.rounds[i] ? over(r, was.rounds[i], rounds[i]) : r,
+    ),
+  };
+}
+
+/** Why the change may not be made; null when it may. `lane`: another build holds the lane. */
+function refusal(next: Build, was: Build | null, lane: boolean): string | null {
+  if (was && isEnded(was) && next.state !== was.state)
+    return 'This build has ended.';
+  if (was && was.rounds.length > next.rounds.length)
+    return 'A build cannot lose a round.';
+  if (!holdsLane(next) || (was && holdsLane(was))) return null;
+  if (was) return 'This build has stopped. Only a person starts it again.';
+  return lane ? ANOTHER : null;
+}
+const ANOTHER = 'Another build is going on this computer.';
+
+/** Without the oldest finished builds of the bot of `saved`, which is finished; it and what cannot be read stay. */
 function trimmed(builds: unknown[], saved: Build): unknown[] {
-  let finished = 0;
+  let finished = 1;
   return builds.filter((raw) => {
     const b = readBuild(raw);
     return (
       !b ||
+      b.id === saved.id ||
       b.project !== saved.project ||
       b.bot !== saved.bot ||
       isOpenBuild(b) ||
@@ -129,50 +190,106 @@ export class BuildStore {
   }
 
   /**
+   * The builds in the file that this Shellie cannot read and that may still be going, as in a newer Shellie: their
+   * project and task where those can be told. They do not hold the lane; their tasks are not to be touched.
+   */
+  unreadable(): { project: string | null; taskId: string | null }[] {
+    const word = (v: unknown) => (typeof v === 'string' ? v : null);
+    return this.store.value.builds.flatMap((raw) => {
+      // What is no object names nothing that could be protected.
+      if (typeof raw !== 'object' || raw === null || readBuild(raw)) return [];
+      const { state, project, taskId } = raw as Fields;
+      return OVER.includes(state)
+        ? []
+        : [{ project: word(project), taskId: word(taskId) }];
+    });
+  }
+
+  /**
    * Adds the build, or replaces the one with its id, and gives it back as it is kept. What its rounds used more than
-   * was kept counts for today, so save as soon as tokens are reported. It throws, and keeps nothing, when the build
-   * would take the lane from another.
+   * was kept counts for today, so save as soon as tokens are reported.
+   *
+   * It throws when the build would take the lane from another, and when a late save would change one that has ended or
+   * start one that stopped (`reopen`). Then only what was used is kept.
    */
   async save(build: Build): Promise<Build> {
     const given = BuildSchema.parse(build);
-    let kept = given;
-    await this.store.update((f) => {
-      const at = f.builds.findIndex((raw) => idOf(raw) === given.id);
-      const was = at < 0 ? null : readBuild(f.builds[at]);
-      if (at >= 0 && !was)
-        throw new Error('This build was made by a newer Shellie.');
-      if (was && was.rounds.length > given.rounds.length)
-        throw new Error('A build cannot lose a round.');
-      if (
-        holdsLane(given) &&
-        !(was && holdsLane(was)) &&
-        this.current() !== null
-      )
-        throw new Error('Another build is going on this computer.');
-
-      const used = withUse(given, was);
-      kept = used.build;
-      const { day } = dayWindow(this.now());
-      if (used.more > 0) {
-        const projects = f.used?.day === day ? f.used.projects : {};
-        const bots = projects[kept.project] ?? {};
-        f.used = {
-          day,
-          projects: {
-            ...projects,
-            [kept.project]: {
-              ...bots,
-              [kept.bot]: (bots[kept.bot] ?? 0) + used.more,
+    return this.change(given.id, (was) => {
+      const refused = refusal(given, was, this.current() !== null);
+      if (refused && !was) throw new Error(refused);
+      return was && refused
+        ? {
+            next: { ...was, rounds: withUseOf(was.rounds, given.rounds) },
+            refused,
+          }
+        : {
+            next: {
+              ...given,
+              rounds: given.rounds.map((r, i) => roundOver(r, was?.rounds[i])),
             },
-          },
-        };
-      }
-      if (!was && kept.practising) f.practised = day;
-      const builds = was ? f.builds.with(at, kept) : [kept, ...f.builds];
-      f.builds = isOpenBuild(kept) ? builds : trimmed(builds, kept);
+          };
     });
+  }
+
+  /** Runs a build again that is ready, stuck or failed, because a person asked. It throws when the lane is taken. */
+  reopen(id: string): Promise<Build> {
+    return this.change(id, (was) => {
+      if (!was) throw new Error('This build is no longer there.');
+      if (isEnded(was)) throw new Error('This build has ended.');
+      if (holdsLane(was)) throw new Error('This build is going already.');
+      if (this.current()) throw new Error(ANOTHER);
+      return {
+        next: {
+          ...was,
+          state: 'running',
+          waitsFor: null,
+          stuck: null,
+          endedAt: null,
+        },
+      };
+    });
+  }
+
+  /** Writes what `make` makes of the build, counts what it used more, and throws when it was refused. */
+  private async change(
+    id: string,
+    make: (was: Build | null) => { next: Build; refused?: string },
+  ): Promise<Build> {
+    const box: { made?: { next: Build; refused?: string } } = {};
+    await this.store.update((f) => {
+      const at = f.builds.findIndex((raw) => fieldsOf(raw).id === id);
+      const raw = f.builds[at];
+      const was = at < 0 ? null : readBuild(raw);
+      if (at >= 0 && !was)
+        throw new Error('This Shellie cannot read this build.');
+      box.made = make(was);
+      const { next } = box.made;
+      this.count(f, next, tokensIn(next.rounds) - tokensIn(was?.rounds ?? []));
+      if (!was && next.practising) f.practised = dayWindow(this.now()).day;
+      const builds = was
+        ? f.builds.with(at, buildOver(next, was, raw))
+        : [next, ...f.builds];
+      f.builds = isOpenBuild(next) ? builds : trimmed(builds, next);
+    });
+    const made = box.made as NonNullable<typeof box.made>;
     for (const fn of this.listeners) fn();
-    return kept;
+    if (made.refused) throw new Error(made.refused);
+    return made.next;
+  }
+
+  /** Adds what a build used to its bot's day. */
+  private count(f: BuildFile, b: Build, more: number): void {
+    if (more <= 0) return;
+    const { day } = dayWindow(this.now());
+    const projects = f.used?.day === day ? f.used.projects : {};
+    const bots = projects[b.project] ?? {};
+    f.used = {
+      day,
+      projects: {
+        ...projects,
+        [b.project]: { ...bots, [b.bot]: (bots[b.bot] ?? 0) + more },
+      },
+    };
   }
 
   /** What the bot's builds used today, in the one project or in all of them. */

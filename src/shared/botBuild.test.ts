@@ -104,4 +104,15 @@ describe('a build', () => {
       { finding: second, reason: 'As agreed.' },
     ]);
   });
+
+  it('gives only the latest answer to a finding', () => {
+    const answer = (reason: string) =>
+      aRound({ report: aDone({ answers: [{ finding: 'r1-1', reason }] }) });
+    const rounds = [
+      aRound({ review: aReview([aFinding()]) }),
+      answer('first'),
+      answer('second'),
+    ];
+    expect(answeredFindings(rounds).map((a) => a.reason)).toEqual(['second']);
+  });
 });

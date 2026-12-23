@@ -98,7 +98,6 @@ describe('what the builder is told', () => {
     );
     expect(p).toContain('`CLAUDE.md`, `AGENTS.md`');
     expect(p).toContain('Change only what the criteria need');
-    expect(p).toContain('Leave nothing uncommitted');
     expect(p).toContain('this message is your go');
   });
 
@@ -132,6 +131,10 @@ describe('what the builder is told', () => {
     expect(build()).not.toContain('begun before');
     const cut = build({ halfDone: true });
     expect(cut).toContain('half-done work that is not committed');
+    // Else nobody would ever commit it: it would pass for a person's.
+    expect(cut).toContain(
+      "What clearly belongs to this work item is that session's, and yours to finish and commit",
+    );
     const later = build({ last: failing });
     expect(later).toContain('## This was begun before');
     expect(later).not.toContain('half-done');
@@ -144,7 +147,63 @@ describe('what the builder is told', () => {
   });
 });
 
+const next = (o: Partial<Parameters<typeof nextRoundPrompt>[0]> = {}) =>
+  nextRoundPrompt({ out: '/out', criteria, ...o });
+
+it.each([
+  ['at the start', () => build()],
+  ['in a new session', () => build({ halfDone: true, last: failing })],
+  ['for the next round', () => next({ last: failing })],
+  ['after a stop', () => next({ cutOff: true })],
+])('keeps the builder off a person’s work %s', (_, prompt) => {
+  const p = prompt();
+  expect(p).toContain(
+    'A person may have changed or committed something in this folder. Never discard, overwrite or commit changes you do not know: leave them as they are, and name them in `leftAlone`.',
+  );
+  expect(p).toContain('Leave none of your own changes uncommitted.');
+  expect(p).toContain('When all your own changes are committed');
+  expect(p.match(/"leftAlone": \[\{ "repo"/g)).toHaveLength(2);
+  expect(p).not.toMatch(/nothing uncommitted|everything is committed/i);
+});
+
 describe('what the builder is told for the next round', () => {
+  it('says why its report was refused', () => {
+    const p = next({ refused: 'The report skips criterion 2.' });
+    expect(p).toContain(
+      'did not take your report: The report skips criterion 2.',
+    );
+    expect(p).not.toContain('cut off');
+  });
+
+  it('says that it was cut off', () => {
+    const p = next({ cutOff: true });
+    expect(p).toContain('You were cut off');
+    expect(p).not.toContain('did not take');
+    // What the round was about is still to be done.
+    expect(next({ cutOff: true, last: failing })).toContain('r1-1 ·');
+  });
+
+  it('says what to do when nothing was found', () => {
+    for (const p of [next(), next({ last: aRound() })])
+      expect(p).toContain('Go through the criteria once more');
+  });
+
+  it('does not ask to commit what a person changed', () => {
+    const p = next({
+      last: aRound({
+        checks: [
+          aCheck({
+            what: 'clean',
+            state: 'failed',
+            says: 'Not committed: a.ts',
+          }),
+        ],
+      }),
+    });
+    expect(p).toContain('Not committed: a.ts');
+    expect(p).toContain('Commit your own changes only');
+  });
+
   const p = nextRoundPrompt({ out: '/out', criteria, last: failing });
 
   it('holds what failed and what must be fixed, by id, and no more', () => {
@@ -185,6 +244,15 @@ describe('what the builder is told for the next round', () => {
 });
 
 describe('what a reviewer is told', () => {
+  it('asks for a file in the diff and for what shows each criterion', () => {
+    const p = review();
+    expect(p).toContain(
+      'A review with a `must-fix` that names no such file is not taken',
+    );
+    expect(p).toContain('without words and without lines is not taken');
+    expect(p).toContain('name the changed file closest to where it belongs');
+  });
+
   it('holds the item, the criteria, the diff, the worktree and the tests', () => {
     const p = review();
     for (const part of [

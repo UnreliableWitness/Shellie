@@ -29,6 +29,7 @@ export const BUILD_LIMITS = {
   findings: 20,
   place: 300,
   places: 5,
+  leftAlone: 100,
   /** The end of what a test command printed. */
   output: 4000,
   /** Failing tests kept by name, and the characters of each. With more, none are: part of them compares wrongly. */
@@ -92,6 +93,11 @@ const CheckOutcomeSchema = z.object({
 /** One thing Shellie checked for itself after a round, in one repository. */
 export type CheckOutcome = z.infer<typeof CheckOutcomeSchema>;
 
+/** Files the builder found changed or uncommitted that it did not make: a person's, which it does not touch. */
+const LeftAloneSchema = z
+  .array(z.object({ repo: z.string(), file: z.string() }))
+  .default([]);
+
 const BuildReportSchema = z.discriminatedUnion('result', [
   z.object({
     result: z.literal('done'),
@@ -106,6 +112,7 @@ const BuildReportSchema = z.discriminatedUnion('result', [
     summary: z.string(),
     /** The findings of earlier reviews it did not follow, by `Finding.id`, with the reason. */
     answers: z.array(z.object({ finding: z.string(), reason: z.string() })),
+    leftAlone: LeftAloneSchema,
   }),
   z.object({
     result: z.literal('stuck'),
@@ -113,6 +120,7 @@ const BuildReportSchema = z.discriminatedUnion('result', [
     tried: z.string().nullable(),
     /** The question whose answer would help; null when no answer would. */
     question: z.string().nullable(),
+    leftAlone: LeftAloneSchema,
   }),
 ]);
 /** What the builder says of a round, after Shellie read it: its claims, not yet checked. */
@@ -140,7 +148,10 @@ const ReviewReportSchema = z.object({
       criterion: count,
       met: z.boolean(),
       says: z.string().nullable(),
-      /** The lines that show it, as the reviewer named them; empty when it named none. */
+      /**
+       * Where it is shown, as the reviewer named it. Shellie does not look whether it is so, so a page must not say
+       * that it was checked.
+       */
       shows: z.array(
         z.object({
           repo: z.string(),
@@ -148,12 +159,14 @@ const ReviewReportSchema = z.object({
           line: count.nullable(),
         }),
       ),
+      /** The reviewer named no line that shows it: its words are all there is, and a page says so. */
+      noLines: z.boolean(),
     }),
   ),
   /** What must be fixed first. A criterion that is not met is one of these too. */
   findings: z.array(FindingSchema),
-  /** The findings left out: outside the change, without words, or too many. */
-  dropped: count,
+  /** The findings left out: outside the change, or too many. Of notes also those without a place or words. */
+  dropped: z.object({ mustFix: count, notes: count }),
 });
 /** What a review came to, after Shellie checked it against the change. */
 export type ReviewReport = z.infer<typeof ReviewReportSchema>;
@@ -238,6 +251,10 @@ export type BuildState = Build['state'];
 export const holdsLane = (b: Pick<Build, 'state'>): boolean =>
   b.state === 'running' || b.state === 'waiting';
 
+/** Whether the build is over for good: a person or the pull request took it on, and it never changes state again. */
+export const isEnded = (b: Pick<Build, 'state'>): boolean =>
+  b.state === 'opened' || b.state === 'taken-over' || b.state === 'let-go';
+
 /** Whether something is still to be done with the build, by the bot or by a person. */
 export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
   holdsLane(b) || b.state === 'ready' || b.state === 'stuck';
@@ -254,20 +271,23 @@ export const failedChecks = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
 export const uncheckedHere = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
   r.checks.filter((c) => c.computer);
 
-/** The findings the builder answered instead of following, oldest first. An answer to no earlier finding is left out. */
+/**
+ * The findings the builder answered instead of following, each with its latest answer. An answer to no earlier finding
+ * is left out.
+ */
 export function answeredFindings(
   rounds: Pick<BuildRound, 'report' | 'review'>[],
 ): { finding: Finding; reason: string }[] {
   const found = new Map<string, Finding>();
-  const out: { finding: Finding; reason: string }[] = [];
+  const answered = new Map<string, { finding: Finding; reason: string }>();
   for (const { report, review } of rounds) {
     // The report first: a round is built before it is reviewed.
     if (report?.result === 'done')
       for (const { finding: id, reason } of report.answers) {
         const finding = found.get(id);
-        if (finding) out.push({ finding, reason });
+        if (finding) answered.set(id, { finding, reason });
       }
     for (const f of review?.findings ?? []) found.set(f.id, f);
   }
-  return out;
+  return [...answered.values()];
 }

@@ -57,7 +57,13 @@ describe('BuildStore', () => {
           reviewSession: 's2',
         }),
         aRound({
-          report: { result: 'stuck', reason: 'r', tried: null, question: 'q' },
+          report: {
+            result: 'stuck',
+            reason: 'r',
+            tried: null,
+            question: 'q',
+            leftAlone: [],
+          },
         }),
       ],
       stuck: { reason: 'r', question: null },
@@ -109,7 +115,7 @@ describe('BuildStore', () => {
     await again.save(aBuild({ id: 'next' }));
     await again.save(aBuild({ id: 'old', state: 'opened' }));
     await expect(again.save(aBuild({ id: 'new' }))).rejects.toThrow(
-      'newer Shellie',
+      'This Shellie cannot read this build.',
     );
     const { builds } = await onDisk();
     expect(builds[1]).toEqual(strange);
@@ -140,7 +146,7 @@ describe('BuildStore', () => {
     await s.save(other);
     expect(s.current()?.id).toBe('b2');
     // Try again needs a free lane too.
-    await expect(s.save(aBuild())).rejects.toThrow('Another build is going');
+    await expect(s.reopen('b1')).rejects.toThrow('Another build is going');
     expect(s.get('b1')?.state).toBe('stuck');
   });
 
@@ -198,9 +204,9 @@ describe('BuildStore', () => {
     );
     expect(kept.rounds[0]).toMatchObject({ tokens: 100, eur: 1 });
     expect(s.tokensToday('implementer')).toBe(100);
-    await expect(s.save(aBuild({ rounds: [] }))).rejects.toThrow(
-      'lose a round',
-    );
+    await expect(
+      s.save(aBuild({ state: 'taken-over', rounds: [] })),
+    ).rejects.toThrow('lose a round');
   });
 
   it('counts the tokens per bot and per project', async () => {
@@ -246,7 +252,10 @@ describe('BuildStore', () => {
     });
     const s = await open();
     await s.save(aBuild({ id: 'last', state: 'let-go' }));
-    expect(s.get('f198')).not.toBeNull();
+    // Finished late, and the oldest of all: not lost at the moment it is saved.
+    await s.save(aBuild({ id: 'stuck', state: 'opened' }));
+    expect(s.get('f197')).not.toBeNull();
+    expect(s.get('f198')).toBeNull();
     expect(s.get('f199')).toBeNull();
     for (const id of ['last', 'stuck', 'other', 'p2'])
       expect(s.get(id)?.id).toBe(id);
@@ -259,5 +268,139 @@ describe('BuildStore', () => {
       s.save(aBuild({ state: 'dancing' as Build['state'] })),
     ).rejects.toThrow();
     expect(s.all('p1')).toEqual([]);
+  });
+
+  it.each(['opened', 'taken-over', 'let-go'] as const)(
+    'never changes a build that is %s, and counts what a late save used',
+    async (state) => {
+      const s = await open();
+      const running = aBuild({ rounds: [aRound({ tokens: 100, eur: 1 })] });
+      await s.save(running);
+      await s.save({ ...running, state });
+      // The pipeline had not heard of it: its round ended, and the next began.
+      const late = {
+        ...running,
+        rounds: [aRound({ tokens: 130, eur: 1.3 }), aRound({ tokens: 5 })],
+      };
+      for (const to of ['running', 'ready', 'stuck', 'failed'] as const)
+        await expect(s.save({ ...late, state: to })).rejects.toThrow(
+          'This build has ended.',
+        );
+      await expect(s.reopen('b1')).rejects.toThrow('This build has ended.');
+      const again = await open();
+      expect(again.get('b1')?.state).toBe(state);
+      expect(again.get('b1')?.rounds.map((r) => r.tokens)).toEqual([130, 5]);
+      expect(again.tokensToday('implementer')).toBe(135);
+      expect(again.current()).toBeNull();
+      // What does not change its state is still kept.
+      const kept = again.get('b1') as Build;
+      expect((await again.save({ ...kept, endedAt: 'now' })).endedAt).toBe(
+        'now',
+      );
+    },
+  );
+
+  it.each(['ready', 'stuck', 'failed'] as const)(
+    'runs a build that is %s again only when it is reopened',
+    async (state) => {
+      const s = await open();
+      const build = aBuild({
+        state,
+        endedAt: 'then',
+        stuck: { reason: 'r', question: null },
+      });
+      await s.save(build);
+      for (const to of ['running', 'waiting'] as const)
+        await expect(s.save({ ...build, state: to })).rejects.toThrow(
+          'This build has stopped.',
+        );
+      expect(s.get('b1')?.state).toBe(state);
+      expect(await s.reopen('b1')).toEqual(
+        aBuild({ state: 'running', stuck: null, endedAt: null }),
+      );
+      expect(s.current()?.id).toBe('b1');
+      // Pressed twice.
+      await expect(s.reopen('b1')).rejects.toThrow('already');
+      await expect(s.reopen('b9')).rejects.toThrow('no longer there');
+    },
+  );
+
+  it('takes nothing out of a round for a copy from before the last report', async () => {
+    const s = await open();
+    const full = aRound({
+      tokens: 100,
+      eur: 1,
+      session: 's1',
+      endedAt: 'then',
+      report: aDone(),
+      checks: [aCheck()],
+      review: aReview(),
+      reviewSession: 's2',
+    });
+    await s.save(aBuild({ rounds: [full] }));
+    const kept = await s.save(aBuild({ rounds: [aRound({ tokens: 60 })] }));
+    expect(kept.rounds).toEqual([full]);
+    // Not an old copy: the session is given up on purpose.
+    const next = await s.save(
+      aBuild({ rounds: [{ ...full, tokens: 100, session: null }] }),
+    );
+    expect(next.rounds[0].session).toBeNull();
+  });
+
+  it('keeps what a newer Shellie added to a build it can read', async () => {
+    const s = await open();
+    const build = aBuild({ rounds: [aRound({ report: aDone() })] });
+    await s.save(build);
+    await edit((f) => {
+      const b = f.builds[0] as Record<string, unknown> & Build;
+      b.mood = 'good';
+      Object.assign(b.item, { colour: 'red' });
+      Object.assign(b.rounds[0], { weather: 'rain' });
+      Object.assign(b.rounds[0].report as object, { smell: 'none' });
+    });
+    const again = await open();
+    const read = again.get('b1') as Build;
+    expect(read).toEqual(build);
+    await again.save({
+      ...read,
+      step: 'review',
+      rounds: [{ ...read.rounds[0], tokens: 9 }, aRound()],
+    });
+    expect((await onDisk()).builds[0]).toMatchObject({
+      step: 'review',
+      mood: 'good',
+      item: { colour: 'red' },
+      rounds: [{ tokens: 9, weather: 'rain', report: { smell: 'none' } }, {}],
+    });
+  });
+
+  it('tells of builds it cannot read that may still be going', async () => {
+    const s = await open();
+    await s.save(aBuild({ state: 'ready' }));
+    expect(s.unreadable()).toEqual([]);
+    await edit((f) => {
+      f.builds.push(
+        { ...aBuild({ id: 'b2' }), state: 'dancing' },
+        { ...aBuild({ id: 'b3', taskId: null }), criteria: 1 },
+        { id: 'b4', project: 3 },
+        { ...aBuild({ id: 'b5', state: 'opened' }), criteria: 1 },
+        'no build',
+      );
+    });
+    expect((await open()).unreadable()).toEqual([
+      { project: 'p1', taskId: 't1' },
+      { project: 'p1', taskId: null },
+      { project: null, taskId: null },
+    ]);
+  });
+
+  it('reads a report from before it named the files it left alone', async () => {
+    const s = await open();
+    await s.save(aBuild({ rounds: [aRound({ report: aDone() })] }));
+    await edit((f) => {
+      delete (f.builds[0] as { rounds: { report: { leftAlone?: unknown } }[] })
+        .rounds[0].report.leftAlone;
+    });
+    expect((await open()).get('b1')?.rounds[0].report?.leftAlone).toEqual([]);
   });
 });
