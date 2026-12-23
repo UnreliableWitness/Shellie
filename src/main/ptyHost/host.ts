@@ -41,6 +41,9 @@ export function createPtyHost(
             timeoutMs: m.timeoutMs,
             env: m.env,
             signal: stop.signal,
+            ...(m.lineMax === undefined ? {} : { lineMax: m.lineMax }),
+            ...(m.bothOutputs ? { bothOutputs: true } : {}),
+            ...(m.ownGroup ? { ownGroup: true } : {}),
             ...(m.lines
               ? {
                   onLine: (line: string) => {

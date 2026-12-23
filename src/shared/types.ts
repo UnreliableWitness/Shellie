@@ -260,6 +260,11 @@ export const TaskSchema = z.object({
   /** The build of the Implementer this task was made for (`Build.id`); absent on every other task. */
   botBuild: z.string().optional(),
   /**
+   * The sessions of that build's builder and reviewers, which have no tab: the ledger counts their use for this task.
+   * Lessons and the finding of sessions do not know them.
+   */
+  botSessions: z.array(z.string()).optional(),
+  /**
    * What `startItem` set on the work item, stored right before it did: the state, and whom it assigned. A start that
    * was cut off is known by it as this task's own.
    */

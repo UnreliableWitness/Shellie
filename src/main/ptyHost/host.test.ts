@@ -55,6 +55,29 @@ describe('createPtyHost', () => {
     ]);
   });
 
+  it('reads and ends a run as it was asked to', () => {
+    const o = { lineMax: 9, bothOutputs: true, ownGroup: true };
+    const run = vi.fn(async () => '');
+    createPtyHost(
+      () => undefined,
+      run,
+    )({
+      t: 'run',
+      n: 1,
+      command: 'claude',
+      args: [],
+      cwd: '/b',
+      input: '',
+      timeoutMs: 1,
+      env: {},
+      ...o,
+    });
+    expect(run).toHaveBeenCalledWith(
+      { command: 'claude', args: [] },
+      expect.objectContaining(o),
+    );
+  });
+
   it('posts the lines of a run that asked for them, before its end', async () => {
     vi.useFakeTimers();
     try {

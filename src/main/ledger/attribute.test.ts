@@ -91,6 +91,16 @@ describe('attribute', () => {
     expect(ctx.key).not.toBe(without.key);
   });
 
+  it('attributes the sessions of a build, which have no tab, to its task once', () => {
+    const t = task({ id: 't1', botSessions: ['B1', 'B2'] });
+    const ctx = attributionContext([t], repos, connections, () => ['B1']);
+    // A reviewer stands in a folder of its own, outside every worktree.
+    expect(
+      attribute(rec({ sessionId: 'B2', cwd: '/data/builds/b1' }), ctx),
+    ).toMatchObject({ level: 'task', taskId: 't1', workItemId: 42 });
+    expect(ctx.tasks[0].sessions).toEqual(['B1', 'B2']);
+  });
+
   it('attributes a Claude session of a task tab', () => {
     const t = task({
       id: 't1',

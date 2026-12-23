@@ -65,6 +65,9 @@ export class PtyHostClient {
         timeoutMs: o.timeoutMs,
         env: definedEnv({ ...process.env, ...o.env, ...env }),
         ...(o.onLine ? { lines: true as const } : {}),
+        ...(o.lineMax === undefined ? {} : { lineMax: o.lineMax }),
+        ...(o.bothOutputs ? { bothOutputs: true } : {}),
+        ...(o.ownGroup ? { ownGroup: true } : {}),
       });
     });
   }

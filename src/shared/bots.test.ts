@@ -3,6 +3,8 @@ import {
   botModelOf,
   defaultModelOf,
   moveAgent,
+  buildLimitOf,
+  keptBots,
   withoutBot,
   BOT_CREATURES,
   BOT_KINDS,
@@ -181,6 +183,7 @@ describe('bot settings', () => {
       onFor: null,
       agents: {},
       limits: {},
+      buildLimits: {},
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -713,7 +716,9 @@ describe('agent and limit per bot', () => {
     const parsed = BotsAllSchema.parse(before);
     expect(parsed).toEqual({
       ...before,
-      projects: { c1: { ...before.projects.c1, agents: {}, limits: {} } },
+      projects: {
+        c1: { ...before.projects.c1, agents: {}, limits: {}, buildLimits: {} },
+      },
     });
     expect(botModelOf(parsed.projects.c1, 'triage')).toBe('claude-code:haiku');
   });
@@ -734,6 +739,7 @@ describe('agent and limit per bot', () => {
       ...base(),
       agents: { a: 'm', b: 'n' },
       limits: { a: 1, b: 2 },
+      buildLimits: { a: 3, b: 4 },
       off: ['a', 'b'],
       accepted: { a: 'g', b: 'h' },
       acceptedSince: { a: 's', b: 't' },
@@ -741,9 +747,16 @@ describe('agent and limit per bot', () => {
     const r = withoutBot(s, 'a');
     expect(r.agents).toEqual({ b: 'n' });
     expect(r.limits).toEqual({ b: 2 });
+    expect(r.buildLimits).toEqual({ b: 4 });
     expect(r.off).toEqual(['b']);
     expect(r.accepted).toEqual({ b: 'h' });
     expect(r.acceptedSince).toEqual({ b: 't' });
+  });
+  it('a build limit is kept per bot, and has a default', () => {
+    const s = { ...base(), buildLimits: { a: 3 } };
+    expect(buildLimitOf(s, 'a')).toBe(3);
+    expect(buildLimitOf(s, 'b')).toBe(20_000_000);
+    expect(keptBots(s)).toEqual(['a']);
   });
   it('moveAgent moves from NEW_BOT and is a no-op without one', () => {
     const s = { ...base(), agents: { [NEW_BOT]: 'm', b: 'n' } };

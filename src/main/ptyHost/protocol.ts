@@ -17,6 +17,10 @@ export type ToHost =
       env: Record<string, string>;
       /** The run's lines of standard output are wanted as they arrive (`runLines`). */
       lines?: true;
+      /** As `runWithInput` takes them. */
+      lineMax?: number;
+      bothOutputs?: boolean;
+      ownGroup?: boolean;
     }
   /** Stops a run: its process tree is killed and the run fails with `stopped`. Ignored for a run that is done. */
   | { t: 'cancelRun'; n: number };

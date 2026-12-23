@@ -789,9 +789,21 @@ export const BotsSettingsSchema = z.object({
   agents: z.record(z.string(), z.string()).default({}),
   /** Bot id to the tokens a day that bot may use on this computer. */
   limits: z.record(z.string(), z.number().int().positive()).default({}),
+  /** Bot id to the tokens a day its builds may use on this computer; left out, `BUILD_LIMIT_DEFAULT`. */
+  buildLimits: z.record(z.string(), z.number().int().positive()).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
+
+/**
+ * What the builds of one bot may use a day on this computer. A build counts only here: not against the bot's own
+ * limit, nor the project's or the computer's, which are for the short runs.
+ */
+export const BUILD_LIMIT_DEFAULT = 20_000_000;
+export const buildLimitOf = (
+  s: Pick<BotsSettings, 'buildLimits'>,
+  botId: string,
+): number => s.buildLimits[botId] ?? BUILD_LIMIT_DEFAULT;
 
 /**
  * The daily token limit of this computer over every project's bots, on top of each project's own (owner,
@@ -833,6 +845,7 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
     ...s,
     agents: without(s.agents, botId),
     limits: without(s.limits, botId),
+    buildLimits: without(s.buildLimits, botId),
     off: s.off.filter((id) => id !== botId),
     accepted: without(s.accepted, botId),
     acceptedSince: without(s.acceptedSince, botId),
@@ -841,8 +854,8 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
 /** The ids of the bots (and `NEW_BOT`) something is kept for in the settings. */
 export const keptBots = (s: BotsSettings): string[] => [
   ...new Set([
-    ...[s.agents, s.limits, s.accepted, s.acceptedSince].flatMap((kept) =>
-      Object.keys(kept),
+    ...[s.agents, s.limits, s.buildLimits, s.accepted, s.acceptedSince].flatMap(
+      (kept) => Object.keys(kept),
     ),
     ...s.off,
   ]),
