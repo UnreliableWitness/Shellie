@@ -308,7 +308,11 @@ describe.skipIf(!MODEL)(
           expect(out.letGo).toEqual({ ok: true, taskStays: false });
           const free = await read(shout);
           out.secondLetGo = free;
-          expect(free).toEqual(fresh);
+          // An issue comes on the board with its start, and goes back to the first column of it.
+          expect(free).toEqual({
+            ...fresh,
+            state: fresh.state === 'Open' ? 'Todo' : fresh.state,
+          });
           expect(fs.existsSync(wt)).toBe(false);
           expect(s.lane.state()).toMatchObject({ current: null, owed: [] });
 
@@ -325,7 +329,7 @@ describe.skipIf(!MODEL)(
           };
         } catch (e) {
           out.failed = String(e);
-          out.lastLines = lines.slice(-15);
+          out.lastLines = lines.slice(-15).map((l) => l.slice(0, 300));
           throw e;
         } finally {
           await quit().catch(() => undefined);
