@@ -357,11 +357,14 @@ export const BUILD_REFUSALS = {
 
 const TASK_GONE =
   'Its task is gone. Let it go, and the bot can take the item again.';
-/** Past making its task a build only goes on in that one: without it there is nothing to go on in. */
+/** A finished task is no place to work in any more. */
+const openTask = (f: Pick<BuildFacts, 'task'>) =>
+  f.task && !f.task.done ? f.task : null;
+/** Past making its task a build only goes on in that one: gone or finished, there is nothing to go on in. */
 const lostTask = (
   b: Pick<Build, 'step'>,
   f: Pick<BuildFacts, 'task'>,
-): boolean => b.step !== 'task' && !f.task;
+): boolean => b.step !== 'task' && !openTask(f);
 
 /** Why the action is not possible with the build as it is now, in plain words; null when it is. */
 export function buildRefusal(
@@ -390,9 +393,9 @@ export function buildRefusal(
         return holds
           ? 'This build is not done yet.'
           : 'This build did not come to a pull request.';
-      return f.task ? null : 'Its task is gone.';
+      return openTask(f) ? null : 'Its task is gone.';
     case 'takeOver':
-      return f.task && b.state !== 'failed'
+      return openTask(f) && b.state !== 'failed'
         ? null
         : 'There is no task to take over.';
     case 'stop':
@@ -525,7 +528,7 @@ export function buildWaits(
       yours: true,
       holds: lostTask(b, f)
         ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
-        : `Nothing else is built on this computer until you go on${f.task ? ', take over' : ''} or let it go.`,
+        : `Nothing else is built on this computer until you go on${openTask(f) ? ', take over' : ''} or let it go.`,
     };
   const by = (w: Omit<BuildWaits, 'yours'>) => ({ ...w, yours: false });
   // What keeps the lane now says more than what ended the last step.

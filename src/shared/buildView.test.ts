@@ -95,6 +95,12 @@ describe('what a person can do', () => {
     ['ready, task gone', { state: 'ready' }, { task: null }, ['letGo']],
     ['stuck, task gone', { state: 'stuck' }, { task: null }, ['letGo']],
     [
+      'stuck, task finished',
+      { state: 'stuck' },
+      { task: { id: 't1', done: true, workspaces: [] } },
+      ['letGo'],
+    ],
+    [
       'failed before it had a task',
       { state: 'failed', step: 'task', taskId: null },
       { task: null },
