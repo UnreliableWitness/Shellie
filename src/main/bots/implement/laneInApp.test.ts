@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
+import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
 import { BOT_WORKS_HERE } from '../../tasks/taskServices';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
@@ -332,6 +333,35 @@ describe('the lane in the app', () => {
     expect(s.builds.all('c1')).toHaveLength(1);
     await s.bots.quit();
   }, 60_000);
+
+  it.each([false, true])(
+    'with an OK from before it could build it checks and builds nothing, and live builds the clear item after the new OK (practising: %s)',
+    async (shadow) => {
+      const a = await app({ shadow });
+      const project = a.settings.bots.projects.c1;
+      project.accepted.implementer = GRANT_BEFORE_BUILDS;
+      const s = await a.start();
+      const { rev } = ado.items.get(7)!;
+      await s.tick();
+      await waitUntil(() => s.store.runs('c1')[0]?.outcome);
+      await s.bots.lookNow('c1');
+      await s.tick();
+      expect(kinds(a)).toEqual(['clear']);
+      expect(s.builds.all('c1')).toEqual([]);
+      expect(a.store.state.tasks).toEqual([]);
+      if (shadow) expect(ado.items.get(7)!.rev).toBe(rev);
+      else expect(ado.tags(7)).toContain('implementer-clear');
+      if (shadow) return await s.bots.quit();
+
+      project.accepted.implementer = botGrant('implementer');
+      await s.bots.lookNow('c1');
+      await waitUntil(
+        () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+      );
+      await s.bots.quit();
+    },
+    60_000,
+  );
 
   it('practises on a clear item without a write, once a day', async () => {
     const a = await app({ shadow: true });
