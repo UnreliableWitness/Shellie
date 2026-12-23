@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Handlers } from '../../shared/ipc';
+import { callingWindow } from './callingWindow';
 import { registerIpc } from './register';
 
 type Fn = (event: never, ...args: unknown[]) => Promise<unknown>;
@@ -49,6 +50,24 @@ describe('registerIpc', () => {
     await expect(
       registered.get('repos:remove')?.(fromApp, 'x'),
     ).rejects.toThrow('boom');
+  });
+
+  it('lets a handler know the window that asks', async () => {
+    const { ipc, registered } = fakeIpc();
+    const handlers = {
+      'repos:list': async () => {
+        await Promise.resolve();
+        return callingWindow();
+      },
+    } as unknown as Handlers;
+    registerIpc(ipc, handlers, isApp);
+    const from = (id: number) =>
+      registered.get('repos:list')?.({
+        senderFrame: { url: APP },
+        sender: { id },
+      } as never);
+    expect(await Promise.all([from(1), from(2)])).toEqual([1, 2]);
+    expect(callingWindow()).toBeNull();
   });
 
   it('rejects an invoke from a frame that is not the app, without calling the handler', async () => {
