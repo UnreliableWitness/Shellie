@@ -18,7 +18,7 @@ type Word = { text: string; quoted: boolean };
 
 /**
  * The words of the first command at `from`, and where the next one begins. `end` is null from where it cannot be told
- * without being a shell: an open quote, an escape, a command within a command.
+ * without being a shell: an open quote, an escape, a command within a command, text for a command on the next lines.
  */
 function wordsAt(
   s: string,
@@ -42,7 +42,9 @@ function wordsAt(
       close();
       continue;
     }
-    if (/[\\`(){}]/.test(c)) return { words, end: null };
+    // In `$'…'` a quote can be escaped.
+    if (/[\\`(){}]/.test(c) || /^(<<|\$['"])/.test(s.slice(i, i + 2)))
+      return { words, end: null };
     word ??= { text: '', quoted: false };
     if (c === '"' || c === "'") {
       const to = s.indexOf(c, i + 1);

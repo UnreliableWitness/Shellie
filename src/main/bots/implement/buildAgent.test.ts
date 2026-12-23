@@ -17,6 +17,7 @@ import { createRunLogs } from '../runLog';
 import {
   buildAgent,
   buildLogId,
+  BUILD_TIMES,
   BUILDER_DENY,
   CALL_MARK,
   pushNowhere,
@@ -335,8 +336,22 @@ describe('how the builder is started', () => {
     expect(await at()).toBe(3);
     put(path.join(worktree, '.claude', 'settings.local.json'), '5');
     expect(await at()).toBe(5);
+    // Claude Code reads the main checkout's local settings from a worktree too.
+    const main = path.join(root, 'main');
+    const gitDir = path.join(main, '.git', 'worktrees', 'wt');
+    fs.mkdirSync(gitDir, { recursive: true });
+    fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${gitDir}\n`);
+    put(path.join(main, '.claude', 'settings.local.json'), '6');
+    expect(await at()).toBe(6);
+    // As an editor on Windows saves it.
+    fs.writeFileSync(
+      path.join(config, 'settings.json'),
+      '\uFEFF{"env":{"GIT_CONFIG_COUNT":"7"}}',
+    );
+    expect(await at()).toBe(7);
     fs.writeFileSync(path.join(config, 'settings.json'), 'no json');
-    expect(await at()).toBe(5);
+    expect(await at()).toBe(6);
   });
 
   it('counts active time, but not while practising; the cost is told either way', async () => {
@@ -629,14 +644,70 @@ describe('how it ended', () => {
     expect(await x.call()).toEqual({ end: 'limit', unused: false });
   });
 
-  it('only after what runs in the background', async () => {
-    const tasks = (n: number): Act => ({
-      say: {
-        type: 'system',
-        subtype: 'background_tasks_changed',
-        tasks: Array.from({ length: n }, (_, i) => ({ task_id: `b${i}` })),
-      },
+  const tasks = (n: number): Act => ({
+    say: {
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: Array.from({ length: n }, (_, i) => ({ task_id: `b${i}` })),
+    },
+  });
+  const LEFT_RUNNING = {
+    end: 'failed',
+    reason: expect.stringContaining('in the background'),
+  };
+
+  it('only after the turn that follows a command in the background, however slow it begins', async () => {
+    const times = { after: 400, background: 5000, quiet: 15_000 };
+    const waiting = [tasks(1), { say: result({ result: 'Waiting.' }) }];
+    // Between the end of the command and the new turn, and between the new turn and its first answer.
+    for (const before of [
+      [tasks(0), { wait: 1200 }, { say: init }],
+      [tasks(0), { say: init }, { wait: 1200 }],
+      // Another command still runs.
+      [tasks(2), tasks(1), { say: init }, { wait: 1200 }, tasks(0)],
+    ]) {
+      const x = make([...waiting, ...before, written(), { say: result() }], {
+        times,
+      });
+      expect(await x.call()).toEqual({ end: 'report', text: REPORT });
+    }
+    // The model never answers.
+    const y = make(
+      [...waiting, written(), tasks(0), { say: init }, { wait: 30_000 }],
+      { times: { ...times, quiet: 1000 } },
+    );
+    expect(await y.call()).toMatchObject({
+      end: 'failed',
+      reason: expect.stringContaining('went quiet'),
     });
+    // It stops in that turn.
+    const z = make([...waiting, written(), tasks(0), { say: init }], { times });
+    expect(await z.call()).toEqual({
+      end: 'failed',
+      reason: 'Claude Code stopped before it was done',
+    });
+  });
+
+  it('cut off for a command left running, also when Claude Code itself stops waiting', async () => {
+    const left = [tasks(1), written(), { say: result() }];
+    for (const acts of [
+      left,
+      [...left, { exit: 1 }],
+      [...left, tasks(0)],
+      [...left, tasks(0), { exit: 1 }],
+    ])
+      expect(await make(acts).call()).toEqual(LEFT_RUNNING);
+    // Claude Code waits ten minutes.
+    expect(BUILD_TIMES.background).toBeLessThan(9 * 60_000);
+    // A limit stays a limit.
+    const limit = result({ is_error: true, api_error_status: 429 });
+    expect(await make([tasks(1), { say: limit }, tasks(0)]).call()).toEqual({
+      end: 'limit',
+      unused: false,
+    });
+  });
+
+  it('only after what runs in the background', async () => {
     const times = { after: 500, background: 1500, quiet: 15_000 };
     // It waits for its tests, goes on when they end, and only then writes its report.
     const x = make(
@@ -656,10 +727,7 @@ describe('how it ended', () => {
     // A server never ends: that is no finished report, whichever limit comes first.
     const server: Act[] = [tasks(1), ...good(), { wait: 30_000 }];
     const y = make(server, { times });
-    expect(await y.call()).toEqual({
-      end: 'failed',
-      reason: expect.stringContaining('in the background'),
-    });
+    expect(await y.call()).toEqual(LEFT_RUNNING);
     const z = make(server, { times: { ...times, background: 15_000 } });
     expect(await z.call({ timeLeftMs: 1500 })).toEqual({ end: 'timeout' });
   });

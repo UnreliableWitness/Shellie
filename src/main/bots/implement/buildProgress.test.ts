@@ -51,6 +51,15 @@ describe('what the builder is doing, in words', () => {
     ['npm "horse" test', 'Running npm'],
     ['$env:PASS = "correct horse"; npm test', 'Running a command'],
     ['$(cat x)', 'Running a command'],
+    ["PASS=$'a\\' correct horse' npm test", 'Running a command'],
+    ["PASS=$'a\\' horse '; correct horse", 'Running a command'],
+    ['PASS=$"correct horse" npm test', 'Running a command'],
+    ["npm run $'a\\' horse '", 'Running npm run'],
+    ['cat <<EOF\ncorrect horse\nEOF', 'Running cat'],
+    ['cd /w <<EOF\ncorrect horse\nEOF', 'Running a command'],
+    ['A=1 <<-EOF\ncorrect horse\nEOF', 'Running a command'],
+    ['export A <<<horse; correct horse', 'Running a command'],
+    ['npm<<EOF run\ncorrect horse\nEOF', 'Running a command'],
   ])('tells of `%s` only what holds no secret', (command, words) => {
     expect(runs(command)).toBe(words);
   });
