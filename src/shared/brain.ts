@@ -73,6 +73,20 @@ export const BrainWikiSchema = z.object({
 });
 export type BrainWiki = z.infer<typeof BrainWikiSchema>;
 
+/** A Confluence space a brain follows, or one page of it with everything under it. */
+export const ConfluenceWikiSchema = z.object({
+  kind: z.literal('confluence'),
+  siteUrl: z.string().regex(/^https:\/\/[a-z0-9-]+\.atlassian\.net$/),
+  spaceId: z.string(),
+  spaceKey: z.string(),
+  spaceName: z.string(),
+  /** Null: the whole space. */
+  rootPageId: z.string().nullable(),
+  rootTitle: z.string().nullable(),
+});
+export type ConfluenceWiki = z.infer<typeof ConfluenceWikiSchema>;
+export type WikiChoice = BrainWiki | ConfluenceWiki;
+
 /**
  * How git signs in to a `repo` home when not as the machine's git does by itself: as an account of the GitHub CLI
  * (its token is asked from `gh` each time), with a token typed for this brain (kept encrypted in main), or with
@@ -162,6 +176,11 @@ export const BrainSchema = z.object({
   project: z.string().min(1),
   path: z.string().min(1),
   wiki: BrainWikiSchema.nullable().default(null),
+  /**
+   * The Confluence wiki it follows instead; at most one of the two is set. A field of its own, as an older Shellie
+   * cannot read `brains.json` at all when `wiki` has a shape it does not know.
+   */
+  confluence: ConfluenceWikiSchema.nullable().default(null).catch(null),
   sharing: BrainSharingSchema.nullable().default(null),
   templatesVersion: z.number().int().default(0),
   options: BrainOptionsSchema.prefault({}),

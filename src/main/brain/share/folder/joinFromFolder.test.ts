@@ -103,6 +103,27 @@ describe('joinBrainFromFolder', () => {
     expect(await filesUnder(folder)).toEqual(there);
   });
 
+  it('takes a Confluence choice along', async () => {
+    const space = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    const parent = path.join(tmp, 'OneDrive', 'second');
+    await fs.mkdir(parent);
+    const carl = await machineIn(tmp, 'Carl', 'c3c3c3cc-3333');
+    await carl.addBrain();
+    await carl.brains.patch('a', { confluence: space });
+    const r = await shareBrainToFolder(carl.deps, { brainId: 'a', parent });
+    if (r.status !== 'shared') throw new Error(r.status);
+    const b = await joinBrainFromFolder(bert.deps, { folder: r.folder });
+    expect(b).toMatchObject({ wiki: null, confluence: space });
+  });
+
   it('both go on from there: the first syncs bring the new member to the one who shared', async () => {
     const b = await join();
     const sync = async (m: Machine, id: string) => {

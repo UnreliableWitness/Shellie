@@ -269,6 +269,40 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('a clash in the Confluence choice keeps the later one', async () => {
+    const file = (spaceName: string, at: string) =>
+      `${JSON.stringify({
+        format: 1,
+        confluence: {
+          kind: 'confluence',
+          siteUrl: 'https://acme.atlassian.net',
+          spaceId: '1',
+          spaceKey: 'HB',
+          spaceName,
+          rootPageId: null,
+          rootTitle: null,
+        },
+        at,
+      })}\n`;
+    await write(
+      a,
+      'brain/confluence.json',
+      file('Later', '2026-12-21T10:00:00.000Z'),
+    );
+    await commit(a, 'Brain: shared facts');
+    await write(
+      b,
+      'brain/confluence.json',
+      file('Earlier', '2026-12-20T10:00:00.000Z'),
+    );
+    await commit(b, 'Brain: shared facts');
+    await serverThenMerge();
+    expect(await json(a, 'brain/confluence.json')).toMatchObject({
+      confluence: { spaceName: 'Later' },
+    });
+    await expectCleanTree(a);
+  });
+
   it('(a) merges two new sources cleanly', async () => {
     await write(a, 'sources/a.md', 'from A\n');
     await commit(a, 'Brain: add source a.md');

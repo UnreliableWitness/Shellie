@@ -21,6 +21,7 @@ import { scaffoldBrain } from '../scaffold';
 import { readState, writeState } from '../state';
 import { BrainSync, PRE_SHARE_REF, type SyncRunner } from './BrainSync';
 import { readMembers, readOrigin, readShared, upsertMember } from './files';
+import { writeConfluenceFile } from './confluenceFile';
 import { createBrainGitAuth } from './repoSignIn';
 import { AZURE_MESSAGE, LEAVE_MESSAGE } from '../brainCommits';
 import {
@@ -252,6 +253,37 @@ describe('shareBrain', () => {
     await expect(
       shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),
     ).rejects.toThrow('Already shared');
+  });
+
+  it('sends a Confluence choice in its own file, over one left from an earlier share', async () => {
+    const space = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    await writeConfluenceFile(
+      dir,
+      { ...space, spaceName: 'Old' },
+      new Date('2026-11-01T10:00:00.000Z'),
+    );
+    await commit('Brain: shared facts');
+    const synced = await head();
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));
+    await commit('Brain: sync');
+    await brains.patch('a', { confluence: space, wiki: null });
+    await shareBrain(deps(), {
+      brainId: 'a',
+      home: 'company',
+      repoName: 'Acme brain',
+    });
+    expect(
+      JSON.parse(await onServer(['show', 'main:brain/confluence.json'])),
+    ).toEqual({ format: 1, confluence: space, at: NOW.toISOString() });
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
   });
 
   it("moves long reads' commits off the old history, so /write update never names an unknown commit", async () => {

@@ -31,6 +31,7 @@ import { BrainStore } from '../BrainStore';
 import { taskBrainOf } from '../context';
 import { LeftOutStore } from '../project/leftOutStore';
 import { scaffoldBrain } from '../scaffold';
+import { writeConfluenceFile } from './confluenceFile';
 import { readMembers, upsertMember, writeOrigin, writeShared } from './files';
 import {
   discoverCustomerBrains,
@@ -414,6 +415,25 @@ describe('joinBrain', () => {
     expect((await git.run(b.path, ['status', '--porcelain'])).trim()).toBe('');
     // The sync pushes it; the join itself does not.
     expect(await serverFile('brain/members.json')).not.toContain('install-2');
+  });
+
+  it('takes a Confluence choice from its own file', async () => {
+    const space = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    const keeper = path.join(root, 'keeper');
+    await writeConfluenceFile(keeper, space, NOW);
+    await git.run(keeper, ['add', '-A']);
+    await git.run(keeper, ['commit', '-q', '-m', 'Brain: shared facts']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+    const b = await joinBrain(deps(), companyLink, {});
+    expect(b).toMatchObject({ wiki: null, confluence: space });
   });
 
   it('marks a brain joined in the customer project as such', async () => {

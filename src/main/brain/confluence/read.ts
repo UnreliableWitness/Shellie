@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { ConfluenceWiki } from '../../../shared/brain';
 import { plural } from '../../../shared/text';
 import { mapLimit, tick } from '../../async';
 import { renameWithRetry } from '../../fsRetry';
@@ -28,17 +29,6 @@ import {
 } from './ConfluenceClient';
 import { attachmentsIn, parseStorage, storageToMarkdown } from './convert';
 
-export type ConfluenceChoice = {
-  kind: 'confluence';
-  siteUrl: string;
-  spaceId: string;
-  spaceKey: string;
-  spaceName: string;
-  /** null: the whole space. */
-  rootPageId: string | null;
-  rootTitle: string | null;
-};
-
 /** Many copied pages can no longer be found: deleted for good, or the sign-in lost access. The person decides. */
 export class PagesLostError extends Error {
   constructor(readonly lost: number) {
@@ -62,7 +52,7 @@ type Item = Container & { type: ParentType; page: Page | null };
 
 export async function readConfluence(opts: {
   client: ConfluenceClient;
-  choice: ConfluenceChoice;
+  choice: ConfluenceWiki;
   /** `sources/wiki` of the brain, for the ids of the pages copied last time. */
   copyDir: string;
   /** Where downloaded pictures are kept, outside git. */
@@ -90,7 +80,7 @@ export async function readConfluence(opts: {
 
 async function listPages(
   client: ConfluenceClient,
-  choice: ConfluenceChoice,
+  choice: ConfluenceWiki,
 ): Promise<Page[]> {
   try {
     return await client.pages(choice.spaceId);
@@ -171,7 +161,7 @@ function lineage(
 /** The pages in the chosen part that everybody in the space may view, and how many others it has. */
 async function choosePages(
   client: ConfluenceClient,
-  { rootPageId }: ConfluenceChoice,
+  { rootPageId }: ConfluenceWiki,
   items: Map<string, Item>,
 ): Promise<{ kept: Page[]; leftOut: number }> {
   const chosen: { page: Page; line: Item[]; whole: boolean }[] = [];
@@ -206,7 +196,7 @@ async function choosePages(
  */
 async function checkMissing(
   client: ConfluenceClient,
-  { spaceId }: ConfluenceChoice,
+  { spaceId }: ConfluenceWiki,
   before: string[],
   items: Map<string, Item>,
   accept: boolean,
@@ -244,7 +234,7 @@ const needsId = (title: string): boolean =>
 function pagePaths(
   kept: Page[],
   items: Map<string, Item>,
-  { rootPageId }: ConfluenceChoice,
+  { rootPageId }: ConfluenceWiki,
 ): Map<string, string[]> {
   const lines = new Map<string, Item[]>();
   /** Folder, then name in small letters, then the ids that want it. */
@@ -304,7 +294,7 @@ async function convertPages({
   paths,
 }: {
   client: ConfluenceClient;
-  choice: ConfluenceChoice;
+  choice: ConfluenceWiki;
   pictureCache: string;
   pages: Page[];
   kept: Page[];

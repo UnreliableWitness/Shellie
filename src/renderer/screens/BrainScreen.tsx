@@ -1,3 +1,4 @@
+import { followsWiki } from '../../shared/brainWiki';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TerminalDef } from '../../shared/types';
 import {
@@ -397,7 +398,7 @@ export function BrainScreen({
     trackBrain('sources-refresh-all');
     const steps: Promise<unknown>[] = [];
     // An archived brain is not refreshed: neither its wiki nor Azure.
-    if (brain.wiki && !brain.archived)
+    if (followsWiki(brain) && !brain.archived)
       steps.push(refreshWiki(brain.id, notify));
     if (brain.sharing)
       steps.push(

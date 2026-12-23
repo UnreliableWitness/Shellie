@@ -12,6 +12,7 @@ import { jobTarget, jobTargetOpts, type JobRef } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { readState } from '../state';
 import type { SyncRunner } from './BrainSync';
+import { readConfluenceFile } from './confluenceFile';
 import { readShared } from './files';
 import { factsFromShared, isAutomatic } from './keeper';
 import { trackedStamp } from './onDisk';
@@ -57,13 +58,16 @@ export async function copySharedFacts(
   id: string,
   dir: string,
 ): Promise<void> {
-  const shared = await readShared(dir).catch((e: unknown) => {
+  const read = await Promise.all([
+    readShared(dir),
+    readConfluenceFile(dir),
+  ]).catch((e: unknown) => {
     console.error('[brain] shared facts unreadable', errorMessage(e));
     return null;
   });
   const b = d.brains.get(id);
-  if (!shared || !b) return;
-  const change = factsFromShared(b, shared);
+  if (!read?.[0] || !b) return;
+  const change = factsFromShared(b, read[0], read[1]);
   if (!change) return;
   await d.brains.patch(id, change);
   // Jobs held for skills this Shellie did not know, or for OpenCode's, start once the brain is ready again.

@@ -13,9 +13,10 @@ import {
   type FakePage,
   type FakeSite,
 } from './fakeConfluence';
-import { PagesLostError, readConfluence, type ConfluenceChoice } from './read';
+import type { ConfluenceWiki } from '../../../shared/brain';
+import { PagesLostError, readConfluence } from './read';
 
-const WHOLE: ConfluenceChoice = {
+const WHOLE: ConfluenceWiki = {
   kind: 'confluence',
   siteUrl: SITE,
   spaceId: '1',
@@ -24,7 +25,7 @@ const WHOLE: ConfluenceChoice = {
   rootPageId: null,
   rootTitle: null,
 };
-const from = (id: string, title: string): ConfluenceChoice => ({
+const from = (id: string, title: string): ConfluenceWiki => ({
   ...WHOLE,
   rootPageId: id,
   rootTitle: title,

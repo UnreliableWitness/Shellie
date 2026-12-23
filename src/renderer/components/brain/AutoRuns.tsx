@@ -1,3 +1,4 @@
+import { followsWiki } from '../../../shared/brainWiki';
 import { type ReactNode, useState } from 'react';
 import {
   bookReady,
@@ -109,13 +110,21 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
         <Row label="Lint after each capture" tag="auto">
           after each successful capture
         </Row>
-        {brain.wiki && (
-          <Row label="Refresh the DevOps wiki" tag="auto">
+        {followsWiki(brain) && (
+          <Row
+            label={
+              brain.confluence
+                ? 'Refresh Confluence'
+                : 'Refresh the DevOps wiki'
+            }
+            tag="auto"
+          >
             when older than a day, while Shellie is open
-            {o.contextInTaskMd && ' · at task start'}
+            {brain.wiki && o.contextInTaskMd && ' · at task start'}
           </Row>
         )}
-        {brain.wiki && toggleRow('syncAfterRefresh', 'Sync after a refresh')}
+        {followsWiki(brain) &&
+          toggleRow('syncAfterRefresh', 'Sync after a refresh')}
         {toggleRow('weeklyDigest', 'Weekly digest')}
         {pass && pass.finishedAt === null && pass.total > 0 && (
           <Row label="Picture check for earlier sources" tag="running">
