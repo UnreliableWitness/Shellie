@@ -57,8 +57,9 @@ export { isAgentKind };
 
 const agentName = (kind: TerminalKind): string => AGENTS[kind]?.name ?? kind;
 
+/** The escape sequences of a terminal: colours, cursor moves, titles. */
 // eslint-disable-next-line no-control-regex -- terminal escape sequences are the point
-const ANSI =
+export const ANSI =
   /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** The output as plain lines: escape sequences gone, carriage returns as line ends. */
