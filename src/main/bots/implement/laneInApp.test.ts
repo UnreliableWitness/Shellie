@@ -13,6 +13,9 @@ import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
 import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
 import { TrackerRegistry } from '../../trackers/TrackerRegistry';
 import { repoBusyFor } from '../startBots';
+import { createDraftStore } from '../ask/draftStore';
+import { createBotHandlers } from '../botHandlers';
+import { GitClient } from '../../services/GitClient';
 import { markOf } from './item';
 
 /** The lane with the app's own handlers, task services, steps, git and bots; only the agents' process is a stand-in. */
@@ -179,7 +182,7 @@ describe('the lane in the app', () => {
       run,
       shadow: o.shadow,
     });
-    return { ...a, seen, held };
+    return { ...a, conn, seen, held };
   };
   const kinds = (a: Awaited<ReturnType<typeof app>>) =>
     a.seen.calls.map((c) => c.kind);
@@ -241,6 +244,72 @@ describe('the lane in the app', () => {
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
     expect(ado.tags(7)).toContain('implementer-check-failed');
     expect(ado.tags(7).join()).not.toContain('implementer-working');
+    await two.bots.quit();
+  }, 60_000);
+
+  it('a page is there after a restart, and Take over ends the agent before its tab goes on in the session', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+
+    const two = await a.start();
+    const opened: { session: string | null; atWork: boolean }[] = [];
+    const { handlers } = createBotHandlers({
+      store: two.store,
+      settings: { get: () => a.settings, updateBotsOf: async () => undefined },
+      bots: () => two.bots,
+      builds: two.builds,
+      tasks: () => a.store.state.tasks,
+      repos: () => a.services.repos.list(),
+      folders: () => [{ path: a.data, as: 'Shellie’s folder' }],
+      sessionExists: () => true,
+      openClaude: async (_task, session) => {
+        opened.push({ session, atWork: two.lane.busy() });
+        return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
+      },
+      drafts: createDraftStore(a.data),
+      botsDir: a.data,
+      git: new GitClient(),
+      installId: 'i1',
+      connection: () => a.conn,
+      tracker: () => null,
+      brainOf: () => ({ id: 'b1', name: 'Shop', dir: a.brain, shared: false }),
+      usage: () => ({ day: '2026-12-23', tokens: 0, eur: 0 }),
+      testModel: async () => null,
+      afterBrainCommit: () => undefined,
+      changed: () => undefined,
+      progress: () => undefined,
+      now: Date.now,
+    });
+    await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
+    const { builds, building } = await handlers['bot:get']('c1');
+    expect(builds).toMatchObject([
+      { state: 'running', canStop: true, canTakeOver: true, canGoOn: false },
+    ]);
+    expect(building?.current).toMatchObject({ here: true, going: true });
+    expect(builds[0].repositories).toMatchObject([
+      { name: 'web', branch: expect.any(String), workspaceId: 'home' },
+    ]);
+    const [b] = two.builds.all('c1');
+    const task = a.taskOf(b)!;
+    const text = JSON.stringify(builds);
+    expect(text).not.toContain(task.worktreePath);
+    expect(text).not.toContain(b.rounds[0].session);
+    expect(await handlers['bot:work']()).toMatchObject({
+      [task.id]: { state: 'busy' },
+    });
+
+    const r = await handlers['build:takeOver']('c1', b.id);
+    expect(r).toMatchObject({ ok: true, taskId: task.id, goesOn: true });
+    expect(opened).toEqual([{ session: b.rounds[0].session, atWork: false }]);
+    expect(await handlers['build:takeOver']('c1', b.id)).toMatchObject({
+      ok: false,
+    });
+    expect(opened).toHaveLength(1);
+    expect(await handlers['bot:work']()).toEqual({});
     await two.bots.quit();
   }, 60_000);
 

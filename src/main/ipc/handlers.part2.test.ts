@@ -50,6 +50,7 @@ import {
   routeHealthyOrg,
   terminalHosts,
 } from './handlersHarness';
+import type { TaskServices } from '../tasks/taskServices';
 
 /** The file's config without any repo overrides. */
 const loadShellieConfig = (p: string) =>
@@ -136,6 +137,35 @@ describe('handlers: Claude Code sessions', () => {
       prompt: null,
       flags: ['--resume', def?.sessionId],
     });
+  });
+
+  it('gives the bots a tab that goes on in a session of theirs, with nothing of theirs in its command', async () => {
+    const { platform, calls } = recording();
+    let services: TaskServices | null = null;
+    const hx = await harness(fakeCrypto(), {
+      platform,
+      claudeSessionExists: () => true,
+      onTaskServices: (s) => {
+        services = s;
+      },
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    await done;
+    const open = (session: string | null) =>
+      services!.openClaude(t.id, session);
+    const tab = await open('ses-1');
+    expect(tab).toMatchObject({ kind: 'claude', sessionId: 'ses-1' });
+    expect(calls).toEqual([{ prompt: null, flags: ['--resume', 'ses-1'] }]);
+    // The tab that has it already is the one to show.
+    expect(await open('ses-1')).toEqual(tab);
+    const fresh = await open(null);
+    expect(fresh.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].flags).toEqual(['--session-id', fresh.sessionId]);
+    expect(hx.store.state.tasks[0].terminals.map((x) => x.id)).toEqual(
+      expect.arrayContaining([tab.id, fresh.id]),
+    );
   });
 
   it('denies agent tabs the untracked secret files of the task, never the tracked ones', async () => {

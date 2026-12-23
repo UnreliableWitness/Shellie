@@ -222,6 +222,21 @@ describe('BuildStore', () => {
     ).rejects.toThrow('lose a round');
   });
 
+  it('keeps what the reviewer used with the tokens it is part of', async () => {
+    const s = await open();
+    const used = { tokens: 100, eur: 1, reviewTokens: 40, reviewEur: 0.4 };
+    await s.save(aBuild({ rounds: [aRound(used)] }));
+    // A copy from before the review's last report, of a build that ends.
+    const kept = await s.save(
+      aBuild({
+        state: 'taken-over',
+        rounds: [aRound({ tokens: 70, eur: 0.7, reviewTokens: 10 })],
+      }),
+    );
+    expect(kept.rounds[0]).toMatchObject(used);
+    expect((await open()).get('b1')?.rounds[0]).toMatchObject(used);
+  });
+
   it('counts the tokens per bot and per project', async () => {
     const s = await open();
     const used = (tokens: number) => ({

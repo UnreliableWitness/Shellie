@@ -112,6 +112,7 @@ export function buildOf(
     replies: [],
     stuck: null,
     pulls: [],
+    linkedPulls: [],
     startedAt: new Date(d.now()).toISOString(),
     endedAt: null,
   };

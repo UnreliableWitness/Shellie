@@ -1095,6 +1095,34 @@ describe('the time of a round', () => {
     expect(leftOf(w)).toEqual([90, 30, 90]);
   });
 
+  it('keeps apart what the reviewer used and how long it took, and knows when a call began', async () => {
+    const w = world({ build: [done()] });
+    const { build, review } = w.steps;
+    let now = 0;
+    let began: string | null = null;
+    w.steps.now = () => now;
+    w.steps.build = (...a) => {
+      now += 22 * MIN;
+      return build(...a);
+    };
+    w.steps.review = (...a) => {
+      began = w.kept.rounds[0].callAt;
+      now += 4 * MIN;
+      return review(...a);
+    };
+    const b = await w.go();
+    expect(began).toBe(new Date(22 * MIN).toISOString());
+    expect(b.rounds[0]).toMatchObject({
+      tokens: 20,
+      eur: 1,
+      reviewTokens: 10,
+      reviewEur: 0.5,
+      workedMs: 22 * MIN,
+      reviewMs: 4 * MIN,
+      callAt: null,
+    });
+  });
+
   /** One call that speaks after ten minutes, and in which the computer then sleeps for eight hours. */
   const slept = async (before: boolean) => {
     let now = 0;
@@ -1415,6 +1443,7 @@ describe('a run that is cut off at any moment', () => {
       session: r.session !== null,
       reviewSession: r.reviewSession !== null,
       tokens: 0,
+      reviewTokens: 0,
     })),
   });
   /** What an ask tells the builder, but for the session it goes on in. */

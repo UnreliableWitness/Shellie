@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { BotWork } from '../shared/buildView';
 import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
@@ -439,6 +440,9 @@ export type Store = {
   openTask(taskId: string): void;
   setRepos(repos: Repo[]): void;
   setTasks(tasks: TaskView[]): void;
+  /** What the Implementer does in tasks, by task id (`bot:work`). */
+  botWork: BotWork;
+  setBotWork(work: BotWork): void;
   setConnections(connections: Connection[]): void;
   setConnectionId(id: string | null): void;
   /** Make another project the active one, staying on the page when it follows the project. */
@@ -666,6 +670,8 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({
       sprints: { ...s.sprints, [connectionId]: { at: Date.now(), sprint } },
     })),
+  botWork: {},
+  setBotWork: (botWork) => set({ botWork }),
   setTasks: (tasks) => {
     // No auto-select: the app opens on Home and only the user picks a task.
     const selected = get().selectedTaskId;
@@ -1193,6 +1199,10 @@ export const useStore = create<Store>((set, get) => ({
       api().invoke('tasks:list'),
       api().invoke('connections:list'),
       api().invoke('settings:get'),
+      // Kept as it arrives, so no later `bot:work` event is undone; never why the app does not load.
+      api()
+        .invoke('bot:work')
+        .then(get().setBotWork, () => undefined),
     ]);
     get().setRepos(repos);
     get().setTasks(tasks);

@@ -103,6 +103,7 @@ export async function openPulls(
       }
 
       const made = [...b.pulls];
+      const linkedPulls = [...b.linkedPulls];
       let saving: Promise<void> = Promise.resolve();
       const save = async (change: Partial<Build>) => {
         kept = await d.builds.save({ ...kept, ...change });
@@ -114,11 +115,14 @@ export async function openPulls(
       const done = await pulls
         .openAll(task.id, rows, {
           keep,
-          opened: (ref) => {
-            if (!made.some((p) => p.url === ref.url)) made.push(ref);
-            const all = [...made];
+          opened: (ref, existed) => {
+            if (!made.some((p) => p.url === ref.url)) {
+              made.push(ref);
+              if (existed) linkedPulls.push(ref.url);
+            }
+            const all = { pulls: [...made], linkedPulls: [...linkedPulls] };
             saving = saving
-              .then(() => save({ pulls: all }))
+              .then(() => save(all))
               .then(used)
               // It is saved once more below.
               .catch(() => undefined);
@@ -129,12 +133,13 @@ export async function openPulls(
       const bad = done.find((r) => !r.result.ok);
       if (bad) {
         const reason = bad.result.error ?? 'A pull request was not opened.';
-        await save({ pulls: made, reason });
+        await save({ pulls: made, linkedPulls, reason });
         core.opened(kept, false);
         return { ...no(reason), ...(bad.result.leak ? { leak: true } : {}) };
       }
       await save({
         pulls: made,
+        linkedPulls,
         state: 'opened',
         reason: null,
         endedAt: new Date(d.now()).toISOString(),

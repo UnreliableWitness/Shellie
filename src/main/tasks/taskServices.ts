@@ -1,4 +1,4 @@
-import type { Repo, TaskSummary } from '../../shared/types';
+import type { Repo, TaskSummary, TerminalDef } from '../../shared/types';
 import type { WorkspaceView } from '../../shared/workspaces';
 import type { LeakWatch } from '../secrets/LeakWatch';
 import type { GatedConfig } from '../services/commandsFor';
@@ -16,6 +16,11 @@ export type TaskServices = {
   setup: TaskSetup;
   pulls: TaskPulls;
   launch: AgentLaunch;
+  /**
+   * Opens a Claude Code tab in the task, as the person's own. `session`: the conversation it goes on in; null starts a
+   * new one. A tab that has that session already is given back as it is.
+   */
+  openClaude: (taskId: string, session: string | null) => Promise<TerminalDef>;
   /** What may run of a repository's settings on this computer. */
   commandsFor: (repo: Repo) => Promise<GatedConfig>;
   /** What a repository's tests get in their environment on Development, as its Tests tab does. */

@@ -138,6 +138,8 @@ type Run = {
 
 /** How long the builder may work on one round, over all its calls. */
 export const BUILD_ROUND_MS = 90 * 60_000;
+/** How long one review may take. */
+export const REVIEW_MS = 20 * 60_000;
 /** After so many failed calls in a session, a new one is begun: the old one may be what is wrong. */
 const FAILED_RESUMES = 2;
 /** After so many failures in a row at one step, a person is asked. */
@@ -387,10 +389,14 @@ async function beginRound(run: Run): Promise<void> {
     endedAt: null,
     tokens: 0,
     eur: 0,
+    reviewTokens: 0,
+    reviewEur: 0,
     report: null,
     refused: null,
     usedUp: null,
     workedMs: 0,
+    reviewMs: 0,
+    callAt: null,
     failedResumes: 0,
     recheck: false,
     checks: [],
@@ -511,17 +517,19 @@ async function callBuilder(
   const clock = clockOf(run, ask.timeLeftMs);
   const end = await callAgent(
     run,
+    'build',
     (session) =>
       resume === null ? { session, failedResumes: 0 } : { session },
     (heard, signal) =>
       run.steps.build(run.build, ask, clock.listen(heard), signal),
   );
   const worked = clock.worked(end);
-  if (worked > 0) await saveRound(run, { workedMs: round.workedMs + worked });
+  if (worked > 0)
+    await saveRound(run, { workedMs: round.workedMs + worked, callAt: null });
   return end;
 }
 
-/** Measures what one call of the builder takes off the time of its round, which is at most `leftMs`. */
+/** Measures what one call of an agent takes off the time it has, which is at most `leftMs`. */
 function clockOf(run: Run, leftMs: number) {
   const { now } = run.steps;
   const since = now();
@@ -651,11 +659,18 @@ async function review(run: Run): Promise<void> {
   if (!(await asChecked(run))) return checkAgain(run);
   const world = await run.steps.reviewWorld(run.build, run.signal);
   run.signal.throwIfAborted();
+  const { reviewMs } = lastRound(run);
+  const clock = clockOf(run, REVIEW_MS);
   const end = await callAgent(
     run,
+    'review',
     (id) => ({ reviewSession: id }),
-    (heard, signal) => run.steps.review(run.build, world, heard, signal),
+    (heard, signal) =>
+      run.steps.review(run.build, world, clock.listen(heard), signal),
   );
+  const worked = clock.worked(end);
+  if (worked > 0)
+    await saveRound(run, { reviewMs: reviewMs + worked, callAt: null });
   if (end.end !== 'report') run.signal.throwIfAborted();
   switch (end.end) {
     case 'report':
@@ -732,12 +747,16 @@ function stretchesOf(run: Run): () => Pick<BuildRound, 'stretches'> {
  */
 async function callAgent(
   run: Run,
+  who: 'build' | 'review',
   /** Where the round keeps the session. */
   sessionIn: (id: string) => Partial<BuildRound>,
   begin: (heard: Heard, signal: AbortSignal) => Promise<AgentEnd>,
 ): Promise<AgentEnd> {
   stillGoing(run);
-  const { tokens, eur } = lastRound(run);
+  await saveRound(run, { callAt: nowOf(run) });
+  const { tokens, eur, reviewTokens, reviewEur } = lastRound(run);
+  const plus = (was: number | null, more: number | null) =>
+    was === null || more === null ? null : was + more;
   const stop = new AbortController();
   let saving = Promise.resolve();
   let ended = false;
@@ -764,7 +783,13 @@ async function callAgent(
       keep({
         ...worked(),
         tokens: tokens + u.tokens,
-        eur: eur === null || u.eur === null ? null : eur + u.eur,
+        eur: plus(eur, u.eur),
+        ...(who === 'review'
+          ? {
+              reviewTokens: reviewTokens + u.tokens,
+              reviewEur: plus(reviewEur, u.eur),
+            }
+          : {}),
       }),
   };
   const end = await begin(
