@@ -103,6 +103,9 @@ const result = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** `endMarked` looks at the whole computer: another run of these tests beside this one has the same numbers. */
+const ownMark = (mark: string) => `${mark}-${process.pid}`;
+
 function make(
   acts: Act[],
   over: Partial<BuildAgentDeps> = {},
@@ -164,9 +167,13 @@ function make(
     platform,
     run: (cmd, o) => {
       order.push('start');
-      return runWithInput(cmd, o);
+      const mark = o.env?.[CALL_MARK];
+      return runWithInput(
+        cmd,
+        mark ? { ...o, env: { ...o.env, [CALL_MARK]: ownMark(mark) } } : o,
+      );
     },
-    endMarked,
+    endMarked: (name, value) => endMarked(name, ownMark(value)),
     sessionExists: (id) => id === 'old-1',
     logs,
     newId: () => `new-${(n += 1)}`,
