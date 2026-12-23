@@ -36,6 +36,7 @@ describe('where a build stands', () => {
   > = {
     building: ['Building', null, [], ['task', 'takeOver', 'stop']],
     settingUp: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
+    settingUpAgain: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     testingBefore: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     checking: ['Building', null, [], ['task', 'takeOver', 'stop']],
     reviewing: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
@@ -503,6 +504,18 @@ it('says minutes and tokens as a person does', () => {
   expect(millions(20_000_000)).toBe('20M');
   expect(millions(18_100_000)).toBe('18.1M');
   expect(millions(-5)).toBe('0M');
+});
+
+it('calls the setup done only when it is: one that was cut off has a time too', () => {
+  expect(rowOf('settingUpAgain', 'task')).toMatchObject({
+    state: 'busy',
+    says: 'A worktree, and the project’s own setup',
+    took: null,
+  });
+  expect(rowOf('testingBefore', 'task')).toMatchObject({
+    says: 'The tests before the change',
+    took: 'worktree and setup 7 min',
+  });
 });
 
 it('says on a finished step how long it took, and nothing for a build that does not know', () => {

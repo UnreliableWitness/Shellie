@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   phaseWords,
   type BuildLive,
@@ -11,7 +11,10 @@ import { counted, lastOfAgent, quietWords, took, whole } from './liveWords';
 import { useNow } from './useBuild';
 
 /** A box that scrolls and stays at its end while the reader is there; one who scrolled up is left alone. */
-function useAtEnd<T extends HTMLElement>(content: unknown) {
+function useAtEnd<T extends HTMLElement>(
+  content: unknown,
+  onMove?: (isAtEnd: boolean) => void,
+) {
   const box = useRef<T>(null);
   const isAtEnd = useRef(true);
   useLayoutEffect(() => {
@@ -22,8 +25,9 @@ function useAtEnd<T extends HTMLElement>(content: unknown) {
     ref: box,
     onScroll: () => {
       const el = box.current;
-      if (el)
-        isAtEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      if (!el) return;
+      isAtEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      onMove?.(isAtEnd.current);
     },
   };
 }
@@ -39,7 +43,12 @@ function Output({
   part: string | null;
   taskId: string | null;
 }) {
-  const end = useAtEnd<HTMLPreElement>(out);
+  // Only the last lines are kept, so for one who scrolled up the text would go by under what they read.
+  const [held, setHeld] = useState<string[] | null>(null);
+  const lines = held ?? out.lines;
+  const end = useAtEnd<HTMLPreElement>(lines, (isAtEnd) =>
+    setHeld((was) => (isAtEnd ? null : (was ?? out.lines))),
+  );
   const { terminalId } = out;
   return (
     <div className="build-output">
@@ -68,9 +77,9 @@ function Output({
         role="region"
         aria-label="What it prints"
       >
-        {out.lines.length === 0
+        {lines.length === 0
           ? 'It has not printed anything yet.'
-          : out.lines.join('\n')}
+          : lines.join('\n')}
       </pre>
     </div>
   );
@@ -111,7 +120,17 @@ export function LiveNow({
       {last?.said && <p className="muted">&ldquo;{last.said}&rdquo;</p>}
       {quiet && <p className="build-quiet">{quiet}</p>}
       {now && live.output && (
-        <Output out={live.output} part={now.detail} taskId={taskId} />
+        <Output
+          // Another command begins at its end.
+          key={[
+            now.since,
+            live.output.terminalId ?? now.detail,
+            live.output.command,
+          ].join(' ')}
+          out={live.output}
+          part={now.detail}
+          taskId={taskId}
+        />
       )}
     </div>
   );

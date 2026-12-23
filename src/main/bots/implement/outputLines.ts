@@ -19,6 +19,8 @@ const SEQUENCE =
 export function outputLines(rows = SCREEN_ROWS) {
   let lines: string[] = [''];
   let row = 0;
+  /** How many lines are gone from the top. */
+  let gone = 0;
   let col = 0;
   /** The start of a sequence whose end did not come yet. */
   let rest = '';
@@ -31,6 +33,7 @@ export function outputLines(rows = SCREEN_ROWS) {
     if (over > OUTPUT_KEPT) {
       lines = lines.slice(over);
       row = Math.max(0, row - over);
+      gone += over;
     }
   };
   const put = (text: string) => {
@@ -134,6 +137,10 @@ export function outputLines(rows = SCREEN_ROWS) {
 
   return {
     write,
+    /** Where the cursor is, counted from the first line there was. */
+    row: (): number => gone + row,
+    /** A line as it is drawn, by that count; nothing for one that is gone or was not there yet. */
+    line: (n: number): string => (lines[n - gone] ?? '').trimEnd(),
     /** Without the empty ones at the end. */
     lines: (): string[] => {
       const all = lines.map((l) => l.trimEnd());

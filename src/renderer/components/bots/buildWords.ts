@@ -530,9 +530,9 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
         .join(' · ');
     case 'task': {
       if (state === 'busy')
-        return b.took.setupMs === null
-          ? 'A worktree, and the project’s own setup'
-          : 'The tests before the change';
+        return b.setUp
+          ? 'The tests before the change'
+          : 'A worktree, and the project’s own setup';
       if (state !== 'done') return '';
       const branches = [
         ...new Set(b.repositories.flatMap((r) => r.branch ?? [])),
@@ -617,7 +617,7 @@ function tookSaid(b: BuildView, key: BuildStepKey): string | null {
     roundsNow(b).reduce((n, r) => n + (of(r) ?? 0), 0);
   if (key === 'task')
     return times(
-      ['worktree and setup', b.took.setupMs],
+      ['worktree and setup', b.setUp ? b.took.setupMs : null],
       ['tests before the change', b.took.beforeMs],
     );
   if (key === 'build' && isOver)

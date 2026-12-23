@@ -25,7 +25,12 @@ import { placeBrain, type BrainFiles } from '../brainFolder';
 import { withCeiling, type Room } from '../ceiling';
 import { BotLimitReached } from '../opencodeBot';
 import { repoFolder } from '../prepare';
-import { buildLogId, type buildAgent, type BuildAgentCall } from './buildAgent';
+import {
+  BUILD_TIMES,
+  buildLogId,
+  type buildAgent,
+  type BuildAgentCall,
+} from './buildAgent';
 import type { BuildTeller, Came, MaskPart } from './buildLive';
 import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
 import type { BuildStore } from './BuildStore';
@@ -583,7 +588,11 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       }
       return during(
         b,
-        { what: 'agent', limitMs: ask.timeLeftMs },
+        {
+          what: 'agent',
+          limitMs: ask.timeLeftMs,
+          quietMs: BUILD_TIMES.quiet,
+        },
         () =>
           agentCall(b, heard, signal, (common) => ({
             ...common,
@@ -668,7 +677,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       });
       return during(
         b,
-        { what: 'review', limitMs: REVIEW_MS },
+        { what: 'review', limitMs: REVIEW_MS, quietMs: BUILD_TIMES.quiet },
         () =>
           agentCall(b, heard, signal, (common) => ({
             ...common,

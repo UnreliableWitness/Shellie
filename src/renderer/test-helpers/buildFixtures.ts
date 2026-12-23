@@ -281,6 +281,15 @@ const SAMPLES = {
   building: () => sample({ rounds: [OPEN_ROUND] }),
   settingUp: () =>
     sample({ step: 'task', setUp: false, started: false, baseline: [] }),
+  /** Its setup was cut off by a pause after some minutes, and goes on. */
+  settingUpAgain: () =>
+    sample({
+      step: 'task',
+      setUp: false,
+      setupMs: 7 * MIN,
+      started: false,
+      baseline: [],
+    }),
   /** Its task is made; the tests before the change run. */
   testingBefore: () =>
     sample({ step: 'task', setupMs: 7 * MIN, baseline: [], before: [] }),
@@ -716,11 +725,16 @@ export function liveSamples(at = Date.now()) {
           what: 'worktree',
           detail: 'Create branch and worktree',
           since: ago(1.2),
+          limitMs: 60 * MIN,
+          quietMs: 5 * MIN,
         }),
+        // Git shows its progress in a terminal only.
         output: {
           command: null,
           terminalId: null,
-          lines: ['Updating files:  61% (8123/13316)'],
+          lines: [
+            '$ git worktree add -b fix/1423-discount-lost shop-api origin/main',
+          ],
         },
         lines: log(
           [1.2, phase('Making the worktree', { open: true })],
@@ -758,6 +772,46 @@ export function liveSamples(at = Date.now()) {
           [6.4, phase('Running the project’s setup', { open: true })],
           [6.4, step('Copy files', 1200)],
           [6.3, { kind: 'step', text: 'npm ci (1 of 2)', open: true }],
+        ),
+      },
+    },
+    /** The setup goes on after a pause: its time so far is known, and it is not done. */
+    setupAgain: {
+      b: sampleBuild('settingUpAgain'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'setup',
+          detail: 'npm ci (1 of 2)',
+          limitMs: 53 * MIN,
+          since: ago(1.6),
+        }),
+        output: {
+          command: null,
+          terminalId: 'setup-tab',
+          lines: [
+            '$ npm ci',
+            'npm warn deprecated inflight@1.0.6: This module is not supported',
+          ],
+        },
+        lines: log(
+          ...shift(-1.2, MADE),
+          [
+            9.2,
+            phase('Running the project’s setup, stopped', { ms: 5.4 * MIN }),
+          ],
+          [
+            9.1,
+            {
+              kind: 'step',
+              text: 'npm ci (1 of 2), stopped',
+              ms: 5.3 * MIN,
+            },
+          ],
+          [3.8, mark('It was stopped, and goes on later')],
+          [1.7, mark('It goes on')],
+          [1.6, phase('Running the project’s setup', { open: true })],
+          [1.6, { kind: 'step', text: 'npm ci (1 of 2)', open: true }],
         ),
       },
     },

@@ -116,6 +116,16 @@ describe('what goes on now', () => {
     expect(quietWords({ ...now, quietMs: null }, 0)).toBe(
       'Nothing new for 3 min. Shellie waits for what it runs, at most 60 min in all.',
     );
+    expect(quietWords({ ...now, spoken: false }, 0)).toMatch(
+      /After 10 min without a word/,
+    );
+    // Making a worktree has a time of its own; what comes before it has that of the whole setup.
+    expect(quietWords({ ...now, what: 'worktree', quietMs: 300_000 }, 0)).toBe(
+      'Nothing new for 3 min. Git may take 5 min; then Shellie ends it and the build fails.',
+    );
+    expect(quietWords({ ...now, what: 'worktree', quietMs: null }, 0)).toBe(
+      'Nothing new for 3 min. It may take 60 min; then Shellie ends it and the build fails.',
+    );
   });
 
   it('has what the agent did and said last', async () => {
@@ -196,7 +206,7 @@ describe('its output', () => {
     const print = (seq: number) =>
       change({
         seq,
-        output: { command: null, terminalId: null, lines: [`${seq}`] },
+        output: { command: 'npm test', terminalId: null, lines: [`${seq}`] },
       });
     print(2);
     expect(el.scrollTop).toBe(1000);
@@ -208,6 +218,43 @@ describe('its output', () => {
     act(() => void el.dispatchEvent(new Event('scroll', { bubbles: true })));
     print(4);
     expect(el.scrollTop).toBe(1000);
+  });
+});
+
+describe('a reader who scrolled up in the output', () => {
+  const lines = (from: number) =>
+    Array.from({ length: 200 }, (_, i) => `line ${from + i}`);
+  const out = (from: number, command = 'npm test') => ({
+    output: { command, terminalId: null, lines: lines(from) },
+  });
+  const scrollTo = (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    act(() => void el.dispatchEvent(new Event('scroll', { bubbles: true })));
+  };
+
+  it('keeps the lines that are shown, and gets the new ones at the end', async () => {
+    const { change } = await showSample('testsBefore');
+    const el = output()!;
+    Object.defineProperty(el, 'scrollHeight', { value: 1000 });
+    Object.defineProperty(el, 'clientHeight', { value: 200 });
+    change({ seq: 2, ...out(1) });
+    scrollTo(el, 300);
+    change({ seq: 3, ...out(51) });
+    expect(el.textContent).toMatch(/^line 1\n/);
+    expect(el.scrollTop).toBe(300);
+    scrollTo(el, 800);
+    expect(el.textContent).toMatch(/^line 51\n/);
+    expect(el.scrollTop).toBe(1000);
+  });
+
+  it('is at the end again for the next command', async () => {
+    const { change } = await showSample('testsBefore');
+    const el = output()!;
+    Object.defineProperty(el, 'scrollHeight', { value: 1000 });
+    Object.defineProperty(el, 'clientHeight', { value: 200 });
+    scrollTo(el, 300);
+    change({ seq: 2, ...out(7, 'npm run lint') });
+    expect(output()!.textContent).toMatch(/^line 7\n/);
   });
 });
 

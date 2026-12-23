@@ -43,6 +43,10 @@ export function quietWords(n: BuildNow, at: number): string | null {
   const head = `Nothing new for ${Math.floor(ms / 60_000)} min.`;
   const limit = n.limitMs === null ? null : whole(n.limitMs);
   switch (n.what) {
+    case 'worktree':
+      if (n.quietMs !== null)
+        return `${head} Git may take ${whole(n.quietMs)}; then Shellie ends it and the build fails.`;
+    // falls through
     case 'setup':
       return limit
         ? `${head} It may take ${limit}; then Shellie ends it and the build fails.`

@@ -123,6 +123,20 @@ describe('what goes on', () => {
     ]);
   });
 
+  it('knows what ends a phase and a part before anything came of it', async () => {
+    const live = make();
+    live.phase(b, { what: 'review', limitMs: 1000, quietMs: 600_000 });
+    expect((await live.read(b)).now).toMatchObject({
+      spoken: false,
+      quietMs: 600_000,
+    });
+    live.phase(b, { what: 'worktree', limitMs: 1000 });
+    live.part(b, 'Create the worktree', { quietMs: 300_000 });
+    expect((await live.read(b)).now?.quietMs).toBe(300_000);
+    live.part(b, 'Copy files');
+    expect((await live.read(b)).now?.quietMs).toBeNull();
+  });
+
   it('keeps its log over a restart, and says what was cut off by it', async () => {
     const before = make();
     before.phase(b, { what: 'setup' });

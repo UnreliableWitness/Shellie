@@ -48,14 +48,16 @@ export type BuildTeller = {
       what: BuildPhase;
       repo?: string | null;
       limitMs?: number | null;
+      /** What ends it when nothing comes, from its start on. */
+      quietMs?: number | null;
       /** It gets no line in the log. */
       silent?: boolean;
     },
   ) => void;
   /** The phase is over. */
   came: (b: Of, came?: Came) => void;
-  /** A part of the phase begins, and the one before it is over. Without secrets. */
-  part: (b: Of, text: string) => void;
+  /** A part of the phase begins, and the one before it is over. Without secrets. `quietMs`: what ends it. */
+  part: (b: Of, text: string, o?: { quietMs?: number | null }) => void;
   partCame: (b: Of, came?: Came) => void;
   /** What is printed from here on is of this command. */
   command: (
@@ -315,7 +317,10 @@ export function createBuildLive(d: {
   };
 
   const teller: BuildTeller = {
-    phase: (b, { what, repo = null, limitMs = null, silent = false }) =>
+    phase: (
+      b,
+      { what, repo = null, limitMs = null, quietMs = null, silent = false },
+    ) =>
       on(b, (s) => {
         const round = b.rounds.length - b.roundsBefore;
         const { now } = s;
@@ -334,7 +339,7 @@ export function createBuildLive(d: {
           limitMs,
           spoken: false,
           heardAt: at,
-          quietMs: null,
+          quietMs,
         };
         if (!silent)
           s.phase = add(s, {
@@ -354,7 +359,7 @@ export function createBuildLive(d: {
         }),
       ),
 
-    part: (b, text) =>
+    part: (b, text, { quietMs = null } = {}) =>
       on(b, (s) => {
         partOver(s, {});
         // What the part before it printed is not of this one; a tab goes on.
@@ -363,7 +368,7 @@ export function createBuildLive(d: {
           s.isOutputNew = true;
         }
         const words = clip(oneLine(placesOf(s, b).hide(text)), SAID_MAX);
-        heard(s, { detail: words });
+        heard(s, { detail: words, quietMs });
         s.part = add(s, {
           who: 'shellie',
           kind: 'step',

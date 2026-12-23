@@ -239,7 +239,9 @@ export type BuildView = {
   criteria: BuildCriterionView[];
   /** The tests before anything was changed. */
   before: BuildTestView[];
-  /** How long the setup and those tests took; null for a build from before that was kept. */
+  /** The project's setup is done, and with it the task. */
+  setUp: boolean;
+  /** How long the setup (so far, while it is not done) and those tests took; null when that is not known. */
   took: { setupMs: number | null; beforeMs: number | null };
   /** What changed and why, in the builder's words; may have more than one line. */
   summary: string | null;
@@ -883,6 +885,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       };
     }),
     before: b.baseline.map((t) => testView(t, true)),
+    setUp: b.setUp,
     took: { setupMs: b.setupMs ?? null, beforeMs: b.beforeMs ?? null },
     summary: report ? hide(report.summary) : null,
     unchecked: report?.unchecked.map(hide) ?? [],
