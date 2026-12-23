@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { BotWork } from '../shared/buildView';
+import type { BotOnItem } from '../shared/botStart';
 import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
@@ -451,6 +452,9 @@ export type Store = {
   /** What the Implementer does in tasks, by task id (`bot:work`). */
   botWork: BotWork;
   setBotWork(work: BotWork): void;
+  /** What bots do with items that have no task here (`bot:onItems`). */
+  onItems: BotOnItem[];
+  setOnItems(items: BotOnItem[]): void;
   setConnections(connections: Connection[]): void;
   setConnectionId(id: string | null): void;
   /** Make another project the active one, staying on the page when it follows the project. */
@@ -680,6 +684,8 @@ export const useStore = create<Store>((set, get) => ({
     })),
   botWork: {},
   setBotWork: (botWork) => set({ botWork }),
+  onItems: [],
+  setOnItems: (onItems) => set({ onItems }),
   setTasks: (tasks) => {
     // No auto-select: the app opens on Home and only the user picks a task.
     const selected = get().selectedTaskId;
@@ -1213,6 +1219,9 @@ export const useStore = create<Store>((set, get) => ({
       api()
         .invoke('bot:work')
         .then(get().setBotWork, () => undefined),
+      api()
+        .invoke('bot:onItems')
+        .then(get().setOnItems, () => undefined),
     ]);
     get().setRepos(repos);
     get().setTasks(tasks);

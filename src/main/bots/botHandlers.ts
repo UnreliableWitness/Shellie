@@ -1,3 +1,4 @@
+import type { BotWork } from '../../shared/buildView';
 import {
   buildKey,
   buildMark,
@@ -154,11 +155,20 @@ import { dayWindow } from '../dreams/limit';
 import { botModelPriced } from './limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
+import {
+  createStartHandlers,
+  START_CHANNELS,
+  type StartHandlers,
+} from './startHandlers';
+import type { BotOnItem } from '../../shared/botStart';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
-/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`. */
-type OwnHandlers = Omit<Pick<Handlers, BotChannel>, keyof BuildHandlers>;
-export type BotHandlers = OwnHandlers & BuildHandlers;
+/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`, a person's starts in `startHandlers.ts`. */
+type OwnHandlers = Omit<
+  Pick<Handlers, BotChannel>,
+  keyof BuildHandlers | keyof StartHandlers
+>;
+export type BotHandlers = OwnHandlers & BuildHandlers & StartHandlers;
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
@@ -229,6 +239,8 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   /** The brain's run log (createRunRecorder): a keeper proposal answered. Absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
   changed: () => void;
+  /** What bots do with items that have no task here changed. */
+  onItems?: (items: BotOnItem[]) => void;
   progress: (p: {
     project: string;
     runId: string | null;
@@ -708,8 +720,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   /** A build of the Implementer hears now that its bot was paused, switched off or on, or practises. */
   const recheck = (): void => void d.bots()?.lane?.recheck();
 
+  /** What bots do in tasks, with the name of the bot that built there. */
+  const named = (work: BotWork): BotWork =>
+    Object.fromEntries(
+      Object.entries(work).map(([taskId, w]) => {
+        const of = d
+          .bots()
+          ?.lane?.all(w.project)
+          .find((b) => b.id === w.buildId);
+        const bot =
+          (of && d.store.run(w.project, of.runId)?.botName) ?? 'Implementer';
+        // A function: a name may have a `$` in it.
+        const says = w.says.replace(/^Bot\b/, () => bot);
+        return [taskId, { ...w, says, bot }];
+      }),
+    );
+
   const builds = createBuildHandlers({
     ...d,
+    work: (work) => d.work?.(named(work)),
     lane: () => d.bots()?.lane ?? null,
     unread: () => d.bots()?.buildsUnread ?? null,
     runLog: async (project, id) =>
@@ -1144,10 +1173,31 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   /**
    * Whether Try again on a run of the Implementer is a person's try: the look would not take what only a person
-   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`).
+   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`). Not on
+   * an item a person started the bot on: that is started again (`bot:retry`), and may build.
    */
-  const triesAgain = (run: BotRun, held: ReadonlySet<string>): boolean =>
-    run.kind === 'implementer' && (run.try === true || held.has(jobKey(run)));
+  const triesAgain = (
+    run: BotRun,
+    held: ReadonlySet<string>,
+    started: BotRun | undefined,
+  ): boolean =>
+    run.kind === 'implementer' &&
+    (run.try === true || (held.has(jobKey(run)) && !started));
+
+  /** The last run of the bot on this item that a person started there. */
+  const startedOn = (
+    project: string,
+    botId: string,
+    target: { itemId: number; repo?: string | null },
+  ): BotRun | undefined =>
+    d.store
+      .runs(project)
+      .find(
+        (r) =>
+          r.wish !== undefined &&
+          r.botId === botId &&
+          jobKey(r) === jobKey(target),
+      );
 
   /**
    * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
@@ -1180,7 +1230,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const held = heldHere(d.store.runs(project));
     return runs.map((r) => ({
       ...rowOf(r, file),
-      ...(triesAgain(r, held) ? { byTry: true as const } : {}),
+      ...(triesAgain(r, held, startedOn(project, r.botId, r))
+        ? { byTry: true as const }
+        : {}),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
@@ -1681,7 +1733,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const next = await update(project, (s) => ({ ...s, enabled: false }));
       recheck();
       const now = d.bots()?.running() ?? null;
-      if (now?.project === project) await d.bots()?.stopRun();
+      if (now?.project === project) await d.bots()?.stopRun('pause');
       // The courtesy list: best effort, the brain may be gone.
       const brain = d.brainOf(project);
       if (brain) {
@@ -1727,7 +1779,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       recheck();
       // This computer's own run stops now; a try by the person goes on.
       if (pause && runningOf(project)?.kind === 'run')
-        await d.bots()?.stopRun();
+        await d.bots()?.stopRun('pause');
       d.changed();
     },
 
@@ -2265,7 +2317,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : 0;
       return {
         ...(newer ? { newer } : {}),
-        ...(triesAgain(run, heldHere(d.store.runs(project)))
+        ...(triesAgain(
+          run,
+          heldHere(d.store.runs(project)),
+          startedOn(project, run.botId, run),
+        )
           ? { byTry: true }
           : {}),
         ...(failures > 0
@@ -2389,6 +2445,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (retrying.has(key)) throw new Error(NEWER_GOING);
       retrying.add(key);
       try {
+        // A person started it there, and the bot's own look may never take it.
+        const started = startedOn(project, bot, target);
+        if (started) {
+          await d.store.clearItem(project, target);
+          const r = await starts.handlers['bot:start'](project, bot, {
+            ...target,
+            title: started.itemTitle,
+          });
+          if (!r.ok) throw new Error(r.reason);
+          return;
+        }
         await giveBack(project, target, botId);
       } finally {
         retrying.delete(key);
@@ -2396,10 +2463,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
   };
 
+  const starts = createStartHandlers({
+    store: d.store,
+    bots: d.bots,
+    projects: () => Object.keys(d.settings.get().bots.projects),
+    connectionOf,
+    onItems: d.onItems,
+  });
+
   return {
-    handlers: { ...handlers, ...builds.handlers },
+    handlers: {
+      ...handlers,
+      ...builds.handlers,
+      ...starts.handlers,
+      'bot:work': async () => named(await builds.handlers['bot:work']()),
+    },
     buildLive: builds.live,
-    buildsChanged: builds.changed,
+    buildsChanged: () => {
+      builds.changed();
+      starts.changed();
+    },
     line(project, runId, line) {
       const s = stepOf(line);
       if (!s) return;
@@ -2462,6 +2545,6 @@ export function noBotHandlers(): BotHandlers {
     throw new Error('Bots are not available');
   };
   return Object.fromEntries(
-    [...BOT_CHANNELS, ...BUILD_CHANNELS].map((c) => [c, no]),
+    [...BOT_CHANNELS, ...BUILD_CHANNELS, ...START_CHANNELS].map((c) => [c, no]),
   ) as unknown as BotHandlers;
 }

@@ -39,6 +39,64 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
+describe('what a person started', () => {
+  const wish = (id: string, itemId: number, repo: string | null = null) => ({
+    id,
+    botId: 'triage',
+    bot: 'Triage',
+    itemId,
+    repo,
+    title: 'Item',
+    at: new Date(now).toISOString(),
+    practising: false,
+    claim: 'c0c0c0',
+  });
+  it('is one per item while it waits, in order over all projects, and survives a restart', async () => {
+    const s = await open();
+    expect(await s.addWish('p1', wish('a', 7))).toBe(true);
+    now += 1;
+    const two = await Promise.all([
+      s.addWish('p2', wish('b', 7)),
+      s.addWish('p2', wish('b2', 7)),
+      s.addWish('p1', wish('c', 7, 'web')),
+    ]);
+    expect(two).toEqual([true, false, true]);
+    expect(await s.addWish('p1', wish('d', 7))).toBe(false);
+    expect((await open()).waiting().map((w) => w.wish.id)).toEqual([
+      'a',
+      'c',
+      'b',
+    ]);
+  });
+  it('an end is kept until the item is started again, put away or old', async () => {
+    const s = await open();
+    await s.addWish('p1', wish('a', 7));
+    await s.addWish('p1', wish('b', 8));
+    await s.endWish('p1', 'a', { why: 'The item is closed.', runId: null });
+    await s.endWish('p1', 'a', { why: 'Later', runId: 'r' });
+    expect(s.wishes('p1')[0].ended?.why).toBe('The item is closed.');
+    expect(s.waiting().map((w) => w.wish.id)).toEqual(['b']);
+    expect(await s.addWish('p1', wish('c', 7))).toBe(true);
+    expect(s.wishes('p1').map((w) => w.id)).toEqual(['b', 'c']);
+    await s.endWish('p1', 'c', { why: null, runId: 'r' });
+    await s.dropWish('p1', 'b');
+    now += 15 * 24 * 3_600_000;
+    await s.addWish('p1', wish('e', 9));
+    expect(s.wishes('p1').map((w) => w.id)).toEqual(['e']);
+  });
+  it('a line this Shellie cannot read does not lose the runs', async () => {
+    const s = await open();
+    await s.start('p1', run('r'));
+    const file = path.join(dir, 'bots.json');
+    const f = JSON.parse(await fs.readFile(file, 'utf8'));
+    f.projects.p1.wishes = [{ odd: true }];
+    await fs.writeFile(file, JSON.stringify(f));
+    const again = await open();
+    expect(again.runs('p1')).toHaveLength(1);
+    expect(again.wishes('p1')).toEqual([]);
+  });
+});
+
 describe('BotStore', () => {
   it('keeps runs newest first, 200 a bot, across a restart', async () => {
     const s = await open();

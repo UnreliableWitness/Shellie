@@ -34,9 +34,11 @@ import { createLiveLogs } from './liveLog';
  * It makes one item, has it checked and built in a throwaway clone of the test repository, quits halfway, goes on, and
  * opens the pull request once the build is ready. A second item is let go of while it is built. In the end both items
  * are closed, the pull request is abandoned and its branch deleted. The bots see and write no item but these two.
- * SHELLIE_REAL_BOT_OUT names a file for what came of it.
+ * SHELLIE_REAL_BOT_OUT names a file for what came of it. With SHELLIE_REAL_START=person the first item has no tags, and
+ * a person starts the bot on it (as the Sprint screen does); no look takes it.
  */
 const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
+const BY_PERSON = process.env.SHELLIE_REAL_START === 'person';
 const DEADLINE_MS = 35 * 60_000;
 const LOOK_EVERY_MS = ON_GITHUB ? 15_000 : 4_000;
 
@@ -204,7 +206,10 @@ describe.skipIf(!MODEL)(
           const botTags = (tags: string[]) =>
             tags.filter((t) => t.startsWith('implementer'));
 
-          const total = await side.create(TOTAL);
+          const total = await side.create({
+            ...TOTAL,
+            ...(BY_PERSON ? { tags: [] } : {}),
+          });
           made.push(total);
           const born = await real.items.forBot(place, total.id, total.repo);
           const before = await read(total);
@@ -231,7 +236,7 @@ describe.skipIf(!MODEL)(
           quit = () => s.bots.quit();
           const buildOf = (i: Made) =>
             s.builds.all(conn.id).find((b) => b.item.itemId === i.id);
-          const looked = async (i: Made) => {
+          const looked = async (i: Made, pressed = false) => {
             await until(
               `a build of #${i.id}`,
               async () => {
@@ -243,7 +248,7 @@ describe.skipIf(!MODEL)(
                   throw new Error(
                     `The check did not find #${i.id} clear: ${run.implement?.result ?? run.reason}`,
                   );
-                await s.bots.lookNow(conn.id);
+                if (!pressed) await s.bots.lookNow(conn.id);
                 out.status = s.bots.status(conn.id);
                 return buildOf(i) !== undefined;
               },
@@ -258,7 +263,27 @@ describe.skipIf(!MODEL)(
           };
 
           // 1. Checked, begun, and quit halfway.
-          await looked(total);
+          if (BY_PERSON) {
+            const item = { itemId: total.id, repo: total.repo };
+            const offered = await s.bots.startable(conn.id, item);
+            out.offered = offered;
+            expect(offered).toMatchObject([
+              { botId: 'implementer', why: null },
+            ]);
+            expect(
+              await s.bots.start(conn.id, 'implementer', {
+                ...item,
+                title: TOTAL.title,
+                id: 'press',
+              }),
+            ).toEqual({ ok: true });
+            out.line = s.bots.line();
+          }
+          await looked(total, BY_PERSON);
+          if (BY_PERSON) {
+            expect(buildOf(total)?.person).toBe(true);
+            expect(s.store.waiting()).toEqual([]);
+          }
           await until('the builder at work', building(total));
           out.whileBuilding = await read(total);
           const quitAt = Date.now();

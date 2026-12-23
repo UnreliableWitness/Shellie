@@ -91,6 +91,8 @@ import type {
   BotTeamRun,
   BotTeamWeek,
 } from './botView';
+import type { BotOnItem, StartableBot } from './botStart';
+import type { BotTarget } from './botTracker';
 import type {
   Environment,
   EnvironmentInfo,
@@ -1869,6 +1871,33 @@ export type Channels = {
     ];
     result: { queued: boolean };
   };
+  /**
+   * The bots a person can start on an item of the project (the Implementer, Triage). With the item: also why one
+   * cannot now, which asks the tracker; without it only their names, for a menu that is not open.
+   */
+  'bot:startable': {
+    args: [connectionId: string, item?: BotTarget];
+    result: StartableBot[];
+  };
+  /**
+   * Starts a bot on an item: after what runs now, before what the bots found themselves. The bot's own limits (triaged,
+   * size, risk, type, who has it) do not count; what still does comes back as the reason.
+   */
+  'bot:start': {
+    args: [
+      connectionId: string,
+      botId: string,
+      item: BotTarget & { title: string },
+    ];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /** Takes an item a person started a bot on out of the line, or puts away how that went. */
+  'bot:startOff': {
+    args: [connectionId: string, item: BotTarget];
+    result: void;
+  };
+  /** What bots do with items that have no task here, over all projects; later changes come as the event. */
+  'bot:onItems': { args: []; result: BotOnItem[] };
   /** Asks the bots' agent for a change to a bot. It answers at once; the view tells how it goes. */
   'bot:ask': {
     args: [
@@ -2244,6 +2273,8 @@ export type Events = {
   'bot:work': BotWork;
   /** What changed in a build that a window follows (`build:log`). */
   'build:live': BuildLiveChange;
+  /** What bots do with items that have no task here: all of it (`bot:onItems`). */
+  'bot:onItems': BotOnItem[];
   /**
    * What the agent of a running ask is doing: its steps so far and, where the agent says, the answer as far as it
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`, at most four a second per run; or

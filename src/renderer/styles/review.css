@@ -1,6 +1,7 @@
 /* Changes page and its menus */
 .popup-menu {
   position: fixed;
+  overflow-y: auto;
   right: auto;
   width: 240px;
   z-index: 40;

@@ -162,6 +162,8 @@ beforeEach(() => {
     connectionId: null,
     notices: [],
     selectedTaskId: null,
+    onItems: [],
+    botWork: {},
     previous: null,
     screen: { kind: 'sprint' },
   });
@@ -574,6 +576,74 @@ describe('Sprint page', () => {
       openShell: true,
       openCopilot: false,
       openOpencode: true,
+    });
+    expect(calls.some((c) => c.channel === 'shell:openExternal')).toBe(false);
+  });
+
+  it('a row offers the bots, also with several repositories, and shows what one does in a task', async () => {
+    const bot = {
+      botId: 'implementer',
+      name: 'Implementer',
+      kind: 'implementer' as const,
+      practising: false,
+      why: null,
+    };
+    const { calls } = fake({
+      'bot:startable': () => [bot],
+      'bot:start': () => ({ ok: true }),
+      'bot:work': () => ({
+        t1: {
+          project: 'c1',
+          buildId: 'b1',
+          state: 'busy',
+          yours: false,
+          says: 'Implementer is building',
+          bot: 'Implementer',
+        },
+      }),
+    });
+    useStore.setState({
+      repos: [repo, { ...repo, id: 'r2', name: 'api' }],
+      tasks: [task({})],
+    });
+    render(<Shell />);
+    act(() =>
+      useStore.getState().setBotWork({
+        t1: {
+          project: 'c1',
+          buildId: 'b1',
+          state: 'busy',
+          yours: false,
+          says: 'Implementer is building',
+          bot: 'Implementer',
+        },
+      }),
+    );
+    const table = await grid();
+    expect(table).toHaveClass('has-bots');
+    await userEvent.click(
+      await within(table).findByRole('button', {
+        name: 'Choose the bot for Task 5 Store the address',
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Implementer' }),
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'bot:start')?.args).toEqual([
+        'c1',
+        'implementer',
+        { itemId: 5, repo: null, title: 'Store the address' },
+      ]),
+    );
+    await userEvent.click(
+      within(table).getByRole('button', {
+        name: 'Open the task for Issue 2 Estimated delivery date: Implementer is building',
+      }),
+    );
+    expect(useStore.getState()).toMatchObject({
+      selectedTaskId: 't1',
+      tabByTask: { t1: 'bot' },
     });
     expect(calls.some((c) => c.channel === 'shell:openExternal')).toBe(false);
   });
@@ -1038,6 +1108,59 @@ describe('Issues page (a GitHub project)', () => {
       repoId: 'r2',
       workItem: { id: '4', project: 'api' },
     });
+  });
+
+  it('starts a bot on an issue in the repository the issue is in', async () => {
+    const { calls } = setup({
+      'bot:startable': () => [
+        {
+          botId: 'triage',
+          name: 'Triage',
+          kind: 'triage',
+          practising: false,
+          why: null,
+        },
+      ],
+      'bot:start': () => ({ ok: true }),
+    });
+    render(<Shell />);
+    const table = await issues();
+    await userEvent.click(
+      await within(table).findByRole('button', {
+        name: /^Choose the .*bot for Issue 3 Save address$/,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Triage' }),
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'bot:start')?.args).toEqual([
+        'g1',
+        'triage',
+        { itemId: 3, repo: 'webshop', title: 'Save address' },
+      ]),
+    );
+    act(() =>
+      useStore.getState().setOnItems([
+        {
+          project: 'g1',
+          itemId: 3,
+          repo: 'webshop',
+          botId: 'triage',
+          bot: 'Triage',
+          state: 'busy',
+          does: 'reads it',
+          why: null,
+          runId: 'r1',
+          off: null,
+        },
+      ]),
+    );
+    expect(
+      within(table).getByRole('button', {
+        name: 'Issue 3 Save address: Triage reads it',
+      }),
+    ).toBeInTheDocument();
   });
 
   it('keeps Start off until the repositories are read, never using the project start repo', async () => {

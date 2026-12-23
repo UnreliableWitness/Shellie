@@ -74,6 +74,8 @@ const defaults: FakeHandlers = {
   'bot:get': () => botsOff({ brain: null, bots: [], runners: [] }),
   'bot:team': () => ({ claims: [], triaged: [], waiting: 0 }),
   'bot:work': () => ({}),
+  'bot:onItems': () => [],
+  'bot:startable': () => [],
   'build:log': () => ({
     seq: 0,
     now: null,

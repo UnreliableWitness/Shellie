@@ -232,7 +232,8 @@ describe('posting on an item that carries a claim', () => {
     );
     return {
       writes,
-      claim: () => lock.claim(item, { takeOver: false, posting: true }),
+      claim: (own?: string[], token?: string) =>
+        lock.claim(item, { takeOver: false, posting: true, own, token }),
     };
   };
 
@@ -252,5 +253,15 @@ describe('posting on an item that carries a claim', () => {
     const r = claimed(minutes, first);
     expect(await r.claim()).toBeNull();
     expect(r.writes).toEqual([]);
+  });
+
+  it('takes over its own at once, with the mark it was given', async () => {
+    const r = claimed(1);
+    const held = await r.claim(['cccccc', 'bbbbbb'], 'bbbbbb');
+    expect(held?.record).toMatchObject({ claim: 'bbbbbb' });
+    expect(r.writes).toEqual([
+      ['keep'],
+      ['keep', 'triaging', 'triaging-bbbbbb'],
+    ]);
   });
 });

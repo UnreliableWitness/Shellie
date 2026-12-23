@@ -56,6 +56,8 @@ export type Builder = {
     /** Left out by the look, which knows none. */
     model?: string;
     practising: boolean;
+    /** There when a person started it (`BotJob.wish`): the one practice build a day does not count. */
+    wish?: string;
   }) => boolean;
   /** Why it is not free; null when it is. */
   whyNot?: (o: Parameters<Builder['free']>[0]) => NotBuilt | null;
@@ -77,7 +79,7 @@ export function buildOf(
   d: Pick<ImplementDeps, 'newId' | 'now' | 'workItemUrl'>,
   item: BotItem,
   o: {
-    run: Pick<BotRun, 'id' | 'implement'>;
+    run: Pick<BotRun, 'id' | 'implement' | 'wish'>;
     job: Pick<BotJob, 'project' | 'bot' | 'model'>;
     practising?: boolean;
   },
@@ -85,7 +87,9 @@ export function buildOf(
   const { run, job } = o;
   const said = run.implement;
   if (said?.result !== 'clear') throw new Error('This item is not clear.');
-  const marks = CHECK_MARKS.filter((tag) => hasTag(item.tags, tag));
+  const marks = CHECK_MARKS.filter(
+    (tag) => tag !== IMPLEMENTER_MARKS.asked && hasTag(item.tags, tag),
+  );
   return {
     id: d.newId(),
     project: job.project,
@@ -101,6 +105,7 @@ export function buildOf(
     agent: botAgentOf(job.model),
     model: job.model,
     practising: o.practising === true,
+    ...(run.wish !== undefined ? { person: true as const } : {}),
     taskId: null,
     step: 'task',
     state: 'running',
@@ -108,7 +113,8 @@ export function buildOf(
     reason: null,
     assignedTo: said.given?.assignedTo ?? null,
     itemAt: item.changedDate,
-    // The check that just ended had no time to say so on the item. Given back, it waits as clear, not for a new check.
+    // The check that just ended had no time to say so on the item. Given back, it waits as clear, not for a new check:
+    // as one that was asked about it would get that at every look.
     marks: marks.length > 0 ? marks : [IMPLEMENTER_MARKS.clear],
     itemTags: item.tags,
     setUp: false,
@@ -259,8 +265,11 @@ export async function buildCleared(
   const target = await readTarget(d, {
     ...job,
     asked: run.implement.picked === true,
-    // A person's own try looks past every mark of an earlier check, and so does what follows from it.
-    past: run.try ? CHECK_MARKS : [IMPLEMENTER_MARKS.clear],
+    // What a person started looks past every mark of an earlier check, and so does what follows from it.
+    past:
+      run.try || run.wish !== undefined
+        ? CHECK_MARKS
+        : [IMPLEMENTER_MARKS.clear],
   });
   if (!target)
     return no('The item is gone or closed, or somebody is working on it.');

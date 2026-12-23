@@ -1956,6 +1956,7 @@ async function boot(): Promise<void> {
       },
       work: (work) => broadcast('bot:work', work),
       buildLive: (change) => broadcast('build:live', change),
+      onItems: (items) => broadcast('bot:onItems', items),
       runs: brainRuns,
       settings,
       bots: () => bots,

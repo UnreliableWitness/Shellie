@@ -282,6 +282,8 @@ export const BuildSchema = z.object({
   model: z.string(),
   /** Nothing is written to the tracker and nothing is pushed until a person says so. */
   practising: z.boolean(),
+  /** A person started the bot on the item (`BotWish`): it waits for less, and is not the practice build of the day. */
+  person: z.literal(true).optional(),
   /**
    * It practised, a person made it real, and nothing of it is used yet: it costs the customer nothing until a pull
    * request is open or a person takes it over.

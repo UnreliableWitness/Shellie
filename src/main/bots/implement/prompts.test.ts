@@ -50,6 +50,13 @@ describe('what the Implementer is told for its check', () => {
     }
   });
 
+  it('takes a feature, and any size, from a person who started it', () => {
+    const p = prompt({ person: true });
+    expect(p).not.toContain('`feature`');
+    expect(p).toContain('"clear | unclear | too-big | person"');
+    expect(p).toContain('a large item or a risky one is yours too');
+  });
+
   it('keeps the bar for asking when the team changed the job', () => {
     expect(prompt({ job: 'j' })).toContain(
       'Apart from asking whether it can be closed, ask only when two readings would give different software',
