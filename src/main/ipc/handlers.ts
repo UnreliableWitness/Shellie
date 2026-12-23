@@ -3851,7 +3851,9 @@ export function createHandlers(s: Services): Handlers {
   /** Whether each terminal of a task is known to have ended: one of another start of Shellie may still run. */
   const isQuiet = (task: Task): boolean =>
     task.terminals.every(
-      (d) => (s.terminals.exitCode(d.id) ?? UNKNOWN_EXIT) !== UNKNOWN_EXIT,
+      (d) =>
+        taskSetup.isStopped(d.id) ||
+        (s.terminals.exitCode(d.id) ?? UNKNOWN_EXIT) !== UNKNOWN_EXIT,
     );
 
   /** Takes a task whose setup failed away; false when it had to be empty and is not, so it stays. */

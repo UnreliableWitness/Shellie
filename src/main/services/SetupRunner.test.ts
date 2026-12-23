@@ -3,6 +3,8 @@ import {
   symlinkSync,
   existsSync,
   mkdirSync,
+  readdirSync,
+  rmSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -1410,6 +1412,192 @@ describe('SetupRunner: reopen with more repos', () => {
     );
     expect(existsSync(path.join(p.worktreePath, 'built.txt'))).toBe(false);
     expect(await git.branchExists(api, 'feature/x')).toBe(true);
+  });
+
+  it('copies nothing more and opens no tab once it is stopped', async () => {
+    const repo = makeRepo();
+    for (const f of ['a.env', 'b.env'])
+      writeFileSync(path.join(repo, f), 'A=1');
+    mkdirSync(path.join(repo, 'local'));
+    for (const n of [1, 2, 3])
+      writeFileSync(path.join(repo, 'local', `${n}.txt`), 'x');
+    const stop = new AbortController();
+    const startTerminals = vi.fn(async () => {});
+    const p = plan(repo, {
+      copy: ['a.env', 'b.env', 'local'],
+      commands: ['npm ci'],
+    });
+    const done = await new SetupRunner(git, testPlatform()).run(p, {
+      onEvent: (e) => {
+        if (e.type === 'log' && e.line.startsWith('copied a.env')) stop.abort();
+      },
+      startTerminals,
+      signal: stop.signal,
+    });
+    expect(done.ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(path.join(p.worktreePath, 'a.env'))).toBe(true);
+    expect(existsSync(path.join(p.worktreePath, 'b.env'))).toBe(false);
+    expect(existsSync(path.join(p.worktreePath, 'local'))).toBe(false);
+    expect(startTerminals).not.toHaveBeenCalled();
+  });
+
+  it('leaves no secret value in what was copied when it is stopped between two files', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    for (const f of ['.env', '.env.local'])
+      writeFileSync(path.join(repo, 'conf', f), 'TOKEN=abc\nA=1\n');
+    const stop = new AbortController();
+    const copy = fsp.cp;
+    const cp = vi.spyOn(fsp, 'cp').mockImplementation((from, to, o) =>
+      copy(from, to, {
+        ...o,
+        filter: async (a, b) => {
+          const goes = await o?.filter?.(a, b);
+          // The first file is copied, the second is not.
+          if (a.includes('.env')) stop.abort();
+          return goes ?? true;
+        },
+      }),
+    );
+    try {
+      const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, {
+        onEvent: () => undefined,
+        startTerminals: async () => {},
+        signal: stop.signal,
+      });
+      expect(done.ok).toBe(false);
+      const to = path.join(p.worktreePath, 'conf');
+      await vi.waitFor(() => {
+        const there = readdirSync(to);
+        expect(there).toHaveLength(1);
+        const text = readFileSync(path.join(to, there[0]), 'utf8');
+        expect(text).toContain('A=1');
+        expect(text).not.toContain('abc');
+      });
+    } finally {
+      cp.mockRestore();
+    }
+  });
+
+  it('changes nothing that was there when it is stopped before the first file', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    commitFile(repo, 'conf/.env', 'TOKEN=abc\nA=1\n');
+    const stop = new AbortController();
+    const copy = fsp.cp;
+    let over: Promise<unknown> | null = null;
+    const cp = vi.spyOn(fsp, 'cp').mockImplementation((from, to, o) => {
+      stop.abort();
+      const copying = copy(from, to, o);
+      over = copying.catch(() => undefined);
+      return copying;
+    });
+    try {
+      const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, {
+        onEvent: () => undefined,
+        startTerminals: async () => {},
+        signal: stop.signal,
+      });
+      expect(done.ok).toBe(false);
+      await over;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(gitCli(p.worktreePath, 'status', '--porcelain')).toBe('');
+    } finally {
+      cp.mockRestore();
+    }
+  });
+
+  it('strips only what it copied, not what the branch has beside it', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    commitFile(repo, 'conf/.env.example', 'TOKEN=abc\n');
+    rmSync(path.join(repo, 'conf', '.env.example'));
+    writeFileSync(path.join(repo, 'conf', '.env'), 'TOKEN=abc\nA=1\n');
+    const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+    const done = await new SetupRunner(git, testPlatform(), () => [
+      'TOKEN',
+    ]).run(p, { onEvent: () => undefined, startTerminals: async () => {} });
+    expect(done.ok).toBe(true);
+    const at = (f: string) =>
+      readFileSync(path.join(p.worktreePath, 'conf', f), 'utf8');
+    expect(at('.env')).not.toContain('abc');
+    expect(at('.env.example')).toContain('abc');
+  });
+
+  it.skipIf(process.platform === 'win32').each(['conf', 'conf/.env'])(
+    'writes and strips nothing behind a link in the worktree: %s',
+    async (entry) => {
+      const repo = makeRepo();
+      const outside = path.join(path.dirname(repo), 'outside');
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, '.env'), 'TOKEN=mine\n');
+      symlinkSync(outside, path.join(repo, 'conf'));
+      gitCli(repo, 'add', 'conf');
+      gitCli(repo, 'commit', '-qm', 'link');
+      rmSync(path.join(repo, 'conf'));
+      mkdirSync(path.join(repo, 'conf'));
+      writeFileSync(path.join(repo, 'conf', '.env'), 'TOKEN=abc\nA=1\n');
+      const { events, onEvent } = collect();
+      const p = plan(repo, { repoId: 'r1', copy: [entry] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, { onEvent, startTerminals: async () => {} });
+      expect(done.ok).toBe(true);
+      expect(readFileSync(path.join(outside, '.env'), 'utf8')).toBe(
+        'TOKEN=mine\n',
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'log',
+          line: `skipped ${entry} (a link, not followed)`,
+        }),
+      );
+    },
+  );
+
+  it('ends a command with what it started when it is stopped', async () => {
+    const home = makeRepo();
+    const api = makeRepo('api');
+    const { events, onEvent } = collect();
+    const stop = new AbortController();
+    const started = Date.now();
+    const running = new SetupRunner(git, testPlatform()).run(
+      plan(home, {
+        restore: { from: 'main' },
+        skipHome: true,
+        extraRestores: [
+          {
+            workspaceId: 'w2',
+            repoName: 'api',
+            repoPath: api,
+            worktreePath: path.join(path.dirname(api), 'api-wt'),
+            branch: 'feature/x',
+            from: 'main',
+            copy: [],
+            commands: [sleepCmd(30)],
+          },
+        ],
+      }),
+      {
+        onEvent: (e) => {
+          onEvent(e);
+          if (e.type === 'log' && e.line.startsWith('$ '))
+            setTimeout(() => stop.abort(), 200);
+        },
+        startTerminals: async () => {},
+        signal: stop.signal,
+      },
+    );
+    expect(await running).toMatchObject({ ok: false });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(events.at(-1)).toMatchObject({ type: 'finished', ok: false });
   });
 
   it('fails a setup command that outlives its deadline, naming it (#148)', async () => {

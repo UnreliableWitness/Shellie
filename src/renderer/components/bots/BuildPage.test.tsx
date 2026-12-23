@@ -327,38 +327,6 @@ describe('what a person does', () => {
   });
 });
 
-describe('the live lines', () => {
-  it('come while the page is there, and stop with it', async () => {
-    const { called, emit, unmount } = await open(sampleBuild('building'), {
-      'build:log': () => ({
-        lines: ['Reading basket/basket.ts'],
-        of: 'builder',
-        going: true,
-      }),
-    });
-    expect(called('build:log', true)).toHaveLength(1);
-    expect(screen.getByText('Editing basket/discount.ts')).toBeVisible();
-    await press('Run log Building');
-    expect(await screen.findByText('Reading basket/basket.ts')).toBeVisible();
-    act(() =>
-      emit('build:line', {
-        project: P,
-        buildId: 'b1423',
-        doing: { says: 'Running npm test', before: [] },
-      }),
-    );
-    expect(
-      screen.getByRole('region', { name: 'What the builder did' }),
-    ).toHaveTextContent('Running npm test');
-    unmount();
-    expect(called('build:log').at(-1)?.args).toEqual([P, 'b1423', false]);
-  });
-  it('are not asked for when nothing works', async () => {
-    const { called } = await open(sampleBuild('ready'));
-    expect(called('build:log')).toEqual([]);
-  });
-});
-
 it('opens what is behind a step', async () => {
   await open(sampleBuild('ready'));
   await press('Open Reviewed');
@@ -377,55 +345,8 @@ it('opens what is behind a step', async () => {
 });
 
 describe('what is behind the steps', () => {
-  const lines = (of: 'builder' | 'reviewer', going: boolean): Extra => ({
-    'build:log': () => ({ lines: ['Reading src/basket.ts'], of, going }),
-  });
-
-  it('has the live lines under the step that is busy, and only there', async () => {
-    await open(sampleBuild('reviewing'), lines('reviewer', true));
-    await press('Open Built');
-    await press('Run log Reviewing');
-    expect(
-      await screen.findByRole('region', { name: 'What the reviewer did' }),
-    ).toBeVisible();
-    expect(screen.getAllByText('Reading src/basket.ts')).toHaveLength(2);
-  });
-
-  it('has the builder’s lines of a new round though the last ones were the reviewer’s', async () => {
-    const log = { of: 'reviewer' as 'reviewer' | 'builder', line: 'Reading a' };
-    const { emit } = await open(sampleBuild('building'), {
-      'build:log': () => ({ lines: [log.line], of: log.of, going: true }),
-    });
-    await press('Run log Building');
-    await act(async () => {});
-    expect(screen.queryByText('Reading a')).toBeNull();
-    log.of = 'builder';
-    log.line = 'Reading b';
-    act(() =>
-      emit('build:line', {
-        project: P,
-        buildId: 'b1423',
-        doing: { says: 'Reading b', before: [] },
-      }),
-    );
-    expect(
-      await screen.findByRole('region', { name: 'What the builder did' }),
-    ).toHaveTextContent('Reading b');
-  });
-
-  it('has the lines of a review that was not done under the review', async () => {
-    await open(sampleBuild('reviewNotDone'), lines('reviewer', false));
-    await press('Open Built');
-    expect(screen.queryByText('Reading src/basket.ts')).toBeNull();
-    await press('Open Review');
-    expect(
-      await screen.findByRole('region', { name: 'What the reviewer did last' }),
-    ).toBeVisible();
-    expect(screen.queryByText('The review had nothing to say.')).toBeNull();
-  });
-
   it('says what the builder did for each point', async () => {
-    await open(sampleBuild('ready'), lines('reviewer', false));
+    await open(sampleBuild('ready'));
     await press('Open Built');
     const last = within(
       screen.getByRole('region', { name: 'Building, round 2' }),

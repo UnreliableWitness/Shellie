@@ -25,10 +25,13 @@ import { testTask } from '../../test-helpers/task';
 import { claudeLineOf } from '../claudeBot';
 import { createRunLogs } from '../runLog';
 import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
-import { buildStepOf } from './buildProgress';
+import { agentSaid } from './buildProgress';
 import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
 import { readBuildReport, readReview } from './buildReport';
 import { BUILD_ROUND_MS } from './pipeline';
+
+const buildStepOf = (line: string, worktrees: string[]) =>
+  agentSaid(line, worktrees).find((x) => x.kind === 'did')?.text ?? null;
 
 /**
  * The builder and the reviewer for real, on a repository made for it: built, gone on with in the same session, and

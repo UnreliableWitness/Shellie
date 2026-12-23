@@ -5,12 +5,13 @@ import {
   type BuildCheckView,
   type BuildCriterionView,
   type BuildFindingView,
+  type BuildRoundView,
   type BuildStepState,
   type BuildView,
   type TaskBotWork,
 } from '../../../shared/buildView';
 import { NUMBERS } from '../../../shared/botImplement';
-import { plural } from '../../format';
+import { eur, plural } from '../../format';
 import { inSentence, whenWords, type BotLine } from './botWords';
 
 /**
@@ -457,6 +458,8 @@ export type BuildStepRow = {
   says: string;
   /** The agent works on this step, for so long in this round; null when nothing works on it now. */
   workedMs: number | null;
+  /** How long what is finished took; null when that is not known. */
+  took: string | null;
 };
 
 /** The state of a step for who does not see its dot. */
@@ -526,7 +529,10 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
         .filter(Boolean)
         .join(' · ');
     case 'task': {
-      if (state === 'busy') return 'A worktree, and the project’s own setup';
+      if (state === 'busy')
+        return b.setUp
+          ? 'The tests before the change'
+          : 'A worktree, and the project’s own setup';
       if (state !== 'done') return '';
       const branches = [
         ...new Set(b.repositories.flatMap((r) => r.branch ?? [])),
@@ -590,6 +596,40 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
   }
 }
 
+const times = (...parts: [words: string, ms: number | null][]): string | null =>
+  parts
+    .flatMap(([words, ms]) =>
+      ms === null || ms <= 0 ? [] : [`${words} ${minutesShort(ms)}`],
+    )
+    .join(', ') || null;
+
+/** "built 22 min, checked 3 min, reviewed 5 min": what the parts of a round took. */
+export const roundTook = (r: BuildRoundView): string | null =>
+  times(
+    ['built', r.build.workedMs],
+    ['checked', r.check.workedMs],
+    ['reviewed', r.review.workedMs],
+  );
+
+function tookSaid(b: BuildView, key: BuildStepKey): string | null {
+  const isOver = b.steps[key] === 'done' || b.steps[key] === 'failed';
+  const sum = (of: (r: BuildRoundView) => number | null) =>
+    roundsNow(b).reduce((n, r) => n + (of(r) ?? 0), 0);
+  if (key === 'task')
+    return times(
+      ['worktree and setup', b.setUp ? b.took.setupMs : null],
+      ['tests before the change', b.took.beforeMs],
+    );
+  if (key === 'build' && isOver)
+    return times(
+      ['built', sum((r) => r.build.workedMs)],
+      ['checked', sum((r) => r.check.workedMs)],
+    );
+  if (key === 'review' && isOver)
+    return times(['reviewed', sum((r) => r.review.workedMs)]);
+  return null;
+}
+
 /** The five steps of a build, as the rows of both pages. */
 export function buildStepRows(b: BuildView): BuildStepRow[] {
   const last = roundsNow(b).at(-1);
@@ -617,6 +657,7 @@ export function buildStepRows(b: BuildView): BuildStepRow[] {
             : names.todo,
         says: stepSays(b, key),
         workedMs: isNow && worked !== undefined ? worked : null,
+        took: tookSaid(b, key),
       };
     },
   );
@@ -734,3 +775,11 @@ export function leftOpenLines(b: BuildView): string[] {
       : []),
   ];
 }
+
+const tokensWords = (n: number): string =>
+  n < 50_000 ? `${n.toLocaleString('en-US')} tokens` : `${millions(n)} tokens`;
+/** "1.9M tokens · €1.40". */
+export const usedWords = (u: { tokens: number; eur: number | null }): string =>
+  [tokensWords(u.tokens), u.eur === null ? null : eur(u.eur)]
+    .filter(Boolean)
+    .join(' · ');

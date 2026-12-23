@@ -43,6 +43,7 @@ export function createPtyHost(
             signal: stop.signal,
             ...(m.lineMax === undefined ? {} : { lineMax: m.lineMax }),
             ...(m.bothOutputs ? { bothOutputs: true } : {}),
+            ...(m.lineStates ? { lineStates: true } : {}),
             ...(m.ownGroup ? { ownGroup: true } : {}),
             ...(m.lines
               ? {

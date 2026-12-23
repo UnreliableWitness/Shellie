@@ -1955,8 +1955,8 @@ async function boot(): Promise<void> {
         return taskServices.openOpencode(taskId, session, model);
       },
       work: (work) => broadcast('bot:work', work),
+      buildLive: (change) => broadcast('build:live', change),
       onItems: (items) => broadcast('bot:onItems', items),
-      buildLine: (line) => broadcast('build:line', line),
       runs: brainRuns,
       settings,
       bots: () => bots,
@@ -2982,7 +2982,7 @@ async function boot(): Promise<void> {
                 usage,
                 sessionExists: claudeSessionExists,
                 probeOpencode: () => probeAgent(platform, runProbe, 'opencode'),
-                onLine: (buildId, line) => botApi.buildLine(buildId, line),
+                live: botApi.buildLive,
               },
             }
           : {}),

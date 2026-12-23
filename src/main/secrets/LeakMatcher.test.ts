@@ -71,6 +71,7 @@ describe('LeakMatcher', () => {
       text: 'hello world\r\n',
       carry: '',
       hits: [],
+      ends: [],
     });
     expect(m.mask('typing sk_', '').carry).toBe('sk_');
   });
@@ -84,6 +85,7 @@ describe('LeakMatcher', () => {
       text: 'abc1234',
       carry: '',
       hits: [],
+      ends: [],
     });
   });
 
@@ -130,7 +132,12 @@ describe('LeakMatcher', () => {
     it('leaves terminal sequences and line breaks outside a value as they are', () => {
       const raw = '\x1b[1mhello\x1b[0m\r\n    world\x1b]0;title\x07\r\n';
       expect(stream(m, [raw]).out).toBe(raw);
-      expect(m.mask(raw, '')).toEqual({ text: raw, carry: '', hits: [] });
+      expect(m.mask(raw, '')).toEqual({
+        text: raw,
+        carry: '',
+        hits: [],
+        ends: [],
+      });
     });
   });
 

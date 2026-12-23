@@ -328,9 +328,10 @@ export function buildAgent(d: BuildAgentDeps) {
       else if (agent.toolRuns() || agent.inBackground()) started.soon();
       tellNews();
       const kept = cli.tidy?.(line) ?? line;
-      const masked = clip(maskLine(kept, o.mask), LOG_LINE_MAX);
-      d.logs.add(o.log.project, o.log.id, masked);
-      o.onLine?.(masked);
+      const masked = maskLine(kept, o.mask);
+      d.logs.add(o.log.project, o.log.id, clip(masked, LOG_LINE_MAX));
+      // Whole: one that is cut cannot be read.
+      o.onLine?.(masked, agent.result || agent.toolRuns() ? null : times.quiet);
     };
     const follow = () => start.follow?.().forEach(take);
     const following = start.follow && setInterval(follow, FOLLOW_MS);

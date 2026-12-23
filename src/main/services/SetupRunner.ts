@@ -120,7 +120,25 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
   : never;
 
+/** Where a step says what it does. Its commands end with everything they started when `signal` aborts. */
+type Log = ((line: string) => void) & { signal?: AbortSignal };
+
+/** Rejects when the signal aborts; never settles otherwise. `off` lets go of the signal. */
+function stopOf(signal: AbortSignal | undefined) {
+  let off = () => undefined as void;
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = () => reject(new Error('It was stopped'));
+    if (signal?.aborted) return stop();
+    signal?.addEventListener('abort', stop, { once: true });
+    off = () => signal?.removeEventListener('abort', stop);
+  });
+  stopped.catch(() => undefined);
+  return { stopped, off };
+}
+
 type SetupHooks = {
+  /** Ends the setup: its step fails, and the commands of it are ended. */
+  signal?: AbortSignal;
   onEvent(e: SetupEvent): void;
   /** Opens the task's tabs, plus a Setup tab running `commands` when there are any. */
   startTerminals(commands: string[]): Promise<void>;
@@ -400,24 +418,37 @@ async function stripCopied(
   root: string,
   target: string,
   names: string[],
-  log: (l: string) => void,
+  log: Log,
 ): Promise<void> {
   const stat = await fs.lstat(target);
-  if (stat.isDirectory()) {
-    for (const e of await fs.readdir(target, { withFileTypes: true }))
-      if (e.name !== 'node_modules' && e.name !== '.git')
-        await stripCopied(root, path.join(target, e.name), names, log);
-    return;
-  }
-  const kind = stat.isFile()
-    ? strippableKind(path.relative(root, target))
-    : null;
+  if (!stat.isDirectory()) return stripFile(root, target, target, names, log);
+  for (const e of await fs.readdir(target, { withFileTypes: true }))
+    if (!NOT_STRIPPED.includes(e.name))
+      await stripCopied(root, path.join(target, e.name), names, log);
+}
+
+/** Folders in a copied one with too much in them to read, and nothing of the person's own. */
+const NOT_STRIPPED = ['node_modules', '.git'];
+
+/** The same for one file that was copied as or in `entry`; anything else than a file, or one that is not there, is left. */
+async function stripFile(
+  root: string,
+  file: string,
+  entry: string,
+  names: string[],
+  log: Log,
+): Promise<void> {
+  const parts = path.relative(entry, file).split(path.sep);
+  if (parts.some((p) => NOT_STRIPPED.includes(p))) return;
+  const kind = strippableKind(path.relative(root, file));
   if (!kind) return;
-  const text = await fs.readFile(target, 'utf8');
+  const stat = await fs.lstat(file).catch(() => null);
+  if (!stat?.isFile()) return;
+  const text = await fs.readFile(file, 'utf8');
   const stripped = stripKeys(text, kind, names);
   if (stripped === text) return;
-  await replaceFile(target, stripped);
-  log(`left stored secrets out of ${path.basename(target)}`);
+  await replaceFile(file, stripped);
+  log(`left stored secrets out of ${path.basename(file)}`);
 }
 
 /** Counts the files and bytes of a copied file or folder; symlinks are counted, never followed. */
@@ -477,7 +508,10 @@ export class SetupRunner {
     }
     const emit = (e: DistributiveOmit<SetupEvent, 'taskId'>) =>
       hooks.onEvent({ taskId: plan.taskId, ...e } as SetupEvent);
-    const log = (line: string) => emit({ type: 'log', line });
+    const log: Log = Object.assign(
+      (line: string) => emit({ type: 'log', line }),
+      { signal: hooks.signal },
+    );
 
     // The state the update step moved the work item to, for the task file written after it. Kept per task across
     // retries: a retry from a later step skips the update step but its item has still moved.
@@ -497,8 +531,14 @@ export class SetupRunner {
       }
       emit({ type: 'step', index, status: 'running' });
       const started = Date.now();
+      const { stopped, off } = stopOf(hooks.signal);
       try {
-        const out = await this.execute(steps[index], plan, hooks, log, moved);
+        hooks.signal?.throwIfAborted();
+        // What git does ends by its own time limit.
+        const out = await Promise.race([
+          this.execute(steps[index], plan, hooks, log, moved),
+          stopped,
+        ]);
         emit({
           type: 'step',
           index,
@@ -520,6 +560,8 @@ export class SetupRunner {
         });
         emit({ type: 'finished', ok: false, failedStep: index });
         return { ok: false, failedStep: index };
+      } finally {
+        off();
       }
     }
     emit({ type: 'finished', ok: true });
@@ -530,7 +572,7 @@ export class SetupRunner {
     step: SetupStepDef,
     plan: SetupPlan,
     hooks: SetupHooks,
-    log: (l: string) => void,
+    log: Log,
     moved: { to: string | null },
   ): Promise<{
     detail?: string;
@@ -638,6 +680,7 @@ export class SetupRunner {
           plan.worktreePath,
           log,
         );
+        hooks.signal?.throwIfAborted();
         await hooks.startTerminals(commands);
         return {
           detail: terminalsDetail(plan.startTerminalsLabel, commands),
@@ -651,7 +694,7 @@ export class SetupRunner {
     step: SetupStepDef,
     x: ExtraNew,
     hooks: SetupHooks,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{
     detail?: string;
     warn?: boolean;
@@ -698,6 +741,7 @@ export class SetupRunner {
           x.worktreePath,
           log,
         );
+        hooks.signal?.throwIfAborted();
         if (commands.length > 0)
           await hooks.startWorkspaceSetup?.(x.workspaceId, commands);
         return { detail: commands.join(', ') || 'Nothing to run' };
@@ -711,7 +755,7 @@ export class SetupRunner {
   private async withoutNeedlessNpmCi(
     commands: string[],
     worktreePath: string,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<string[]> {
     if (
       commands.some((c) => c.trim() === NPM_CI) &&
@@ -729,7 +773,7 @@ export class SetupRunner {
   /** A worktree left by an earlier run of this setup is used as it is. */
   private async reusable(
     w: { repoPath: string; worktreePath: string; branch: string },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<boolean> {
     if (
       (await pathExists(w.worktreePath)) &&
@@ -745,7 +789,7 @@ export class SetupRunner {
   private async restoreWorktree(
     w: { repoPath: string; worktreePath: string; branch: string },
     from: string | null,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<void> {
     if (await this.reusable(w, log)) return;
     if (from === null) {
@@ -772,7 +816,7 @@ export class SetupRunner {
       localFiles?: string | null;
     },
     copy: string[],
-    log: (l: string) => void,
+    log: Log,
     agentConfig = false,
   ): Promise<{ copied: { files: number; bytes: number } }> {
     const names = w.repoId ? this.strippedNames(w.repoId) : [];
@@ -782,7 +826,9 @@ export class SetupRunner {
     const entries = w.localFiles
       ? [...copy].sort((a, b) => depth(a) - depth(b))
       : copy;
+    const { signal } = log;
     for (const rel of entries) {
+      signal?.throwIfAborted();
       const started = Date.now();
       let dest: string | null;
       if (w.localFiles) {
@@ -812,9 +858,31 @@ export class SetupRunner {
           log(`skipped ${rel} (not present in ${path.basename(w.repoPath)})`);
           continue;
         }
-        await fs.cp(src, dest, { recursive: true });
+        // What it leads to is not of this task.
+        const inside = path.relative(w.worktreePath, dest);
+        if (await linkInWorktree(w.worktreePath, inside)) {
+          log(`skipped ${rel} (${NOT_KEPT.link})`);
+          continue;
+        }
+        /** What was copied, in part when it is stopped. The branch's own files beside it stay as they are. */
+        const written: string[] = [];
+        try {
+          await fs.cp(src, dest, {
+            recursive: true,
+            // Asked before each file, when the one before it is whole.
+            filter: (_from, to) => {
+              signal?.throwIfAborted();
+              if (names.length > 0) written.push(to);
+              return true;
+            },
+          });
+        } finally {
+          for (const file of written)
+            await stripFile(w.worktreePath, file, dest, names, log);
+        }
       }
-      if (names.length > 0) await stripCopied(w.worktreePath, dest, names, log);
+      if (w.localFiles && names.length > 0)
+        await stripCopied(w.worktreePath, dest, names, log);
       const ms = Date.now() - started;
       const size = await treeSize(dest);
       copied.files += size.files;
@@ -834,7 +902,7 @@ export class SetupRunner {
    */
   private async copyAgentConfigFiles(
     w: { repoPath: string; worktreePath: string; localFiles?: string | null },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<void> {
     const tracked = new Set(
       (
@@ -849,6 +917,7 @@ export class SetupRunner {
         .filter(Boolean),
     );
     const visit = async (rel: string, from: string): Promise<void> => {
+      log.signal?.throwIfAborted();
       const src = path.join(from, rel);
       const dest = path.join(w.worktreePath, rel);
       let st;
@@ -889,7 +958,7 @@ export class SetupRunner {
    */
   private async cloneNodeModules(
     plan: { repoPath: string; worktreePath: string },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{ detail: string; warn?: boolean }> {
     const name = path.basename(plan.repoPath);
     const src = path.join(plan.repoPath, 'node_modules');
@@ -933,7 +1002,7 @@ export class SetupRunner {
    */
   private async installAgentPackages(
     plan: SetupPlan,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{ detail: string; warn?: boolean }> {
     if (!(await pathExists(path.join(plan.worktreePath, 'apm.yml')))) {
       log('no apm.yml in the worktree');
@@ -960,6 +1029,7 @@ export class SetupRunner {
     let firstError = '';
     try {
       for (const target of targets) {
+        log.signal?.throwIfAborted();
         const cmd = `apm install --target ${target}`;
         log(`$ ${cmd}`);
         try {
@@ -1019,7 +1089,7 @@ export class SetupRunner {
   private async restoreTouched(
     worktree: string,
     before: Set<string>,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<string[]> {
     try {
       const touched = [...(await this.changedTrackedFiles(worktree))].filter(
@@ -1044,7 +1114,7 @@ export class SetupRunner {
   private spawnLogged(
     { command, args, env }: Command,
     cwd: string,
-    log: (l: string) => void,
+    log: Log,
     cmd: string,
     timeoutMs = this.opts.commandTimeoutMs,
   ): Promise<void> {
@@ -1064,6 +1134,7 @@ export class SetupRunner {
         settled = true;
         clearTimeout(timer);
         clearTimeout(drain);
+        log.signal?.removeEventListener('abort', onStop);
         if (err) reject(err);
         else resolve();
       };
@@ -1106,17 +1177,23 @@ export class SetupRunner {
           settle(outcome(code, signal));
         }, EXIT_DRAIN_MS);
       });
+      const end = (why: string) => {
+        timedOut = true;
+        stopReading();
+        this.platform.killTree(
+          child.pid,
+          () => child.kill(),
+          () => settle(new Error(`${cmd} ${why}`)),
+        );
+      };
+      const onStop = () => end('was stopped');
+      log.signal?.addEventListener('abort', onStop, { once: true });
+      if (log.signal?.aborted) onStop();
       if (timeoutMs !== undefined)
-        timer = setTimeout(() => {
-          timedOut = true;
-          stopReading();
-          this.platform.killTree(
-            child.pid,
-            () => child.kill(),
-            () =>
-              settle(new Error(`${cmd} timed out after ${timeoutMs / 1000} s`)),
-          );
-        }, timeoutMs);
+        timer = setTimeout(
+          () => end(`timed out after ${timeoutMs / 1000} s`),
+          timeoutMs,
+        );
     });
   }
 }

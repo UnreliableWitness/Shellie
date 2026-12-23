@@ -110,6 +110,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     const order: string[] = [];
     const events: Record<string, unknown>[] = [];
     const billable = vi.fn(async () => undefined);
+    const logRemoved = vi.fn(async (_b: { id: string }) => undefined);
     const removeTask = vi.fn(async (t: Task) => {
       order.push('task removed');
       if (flags.removal === 'removed')
@@ -226,6 +227,11 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       repos: () => k.repos,
       projects: () => [P],
       removeTask,
+      live: {
+        phase: () => undefined,
+        came: () => undefined,
+        removed: logRemoved,
+      } as unknown as LaneDeps['live'],
       setupAgain: async () => undefined,
       item,
       putRight: async (project, silent) => {
@@ -296,6 +302,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       flags,
       order,
       events,
+      logRemoved,
       billable,
       addHours,
       endMarked,
@@ -977,6 +984,9 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await until(() => world.tags().includes('implementer-check-failed'));
     expect(isMine()).toBe(false);
     expect(world.comments()).toEqual([]);
+    // What it did holds pieces of the task's code.
+    await until(() => s.logRemoved.mock.calls.length === 1);
+    expect(s.logRemoved.mock.calls[0][0]).toMatchObject({ id: 'b1' });
   });
 
   it('a Discard that did not go through lets the build go on', async () => {

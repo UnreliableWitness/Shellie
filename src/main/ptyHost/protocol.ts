@@ -20,6 +20,7 @@ export type ToHost =
       /** As `runWithInput` takes them. */
       lineMax?: number;
       bothOutputs?: boolean;
+      lineStates?: boolean;
       ownGroup?: boolean;
     }
   /** Stops a run: its process tree is killed and the run fails with `stopped`. Ignored for a run that is done. */

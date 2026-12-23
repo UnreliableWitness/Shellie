@@ -62,11 +62,11 @@ class FakeTerminals extends EventEmitter<{
     void this.kill(id);
     done();
   }
-  kill(id: string): Promise<void> {
+  kill(id: string): Promise<boolean> {
     this.killed.push(id);
     this.live.delete(id);
     this.exited.delete(id);
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   /** The running step's process exits with `code` (it stays known, as TerminalManager keeps an exited terminal). */
   exitWith(code: number) {

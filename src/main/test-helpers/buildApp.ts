@@ -11,6 +11,7 @@ import type { Build } from '../../shared/botBuild';
 import type { Connection, Task } from '../../shared/types';
 import { BotStore } from '../bots/BotStore';
 import { BuildStore } from '../bots/implement/BuildStore';
+import type { BuildTeller } from '../bots/implement/buildLive';
 import type { Lane } from '../bots/implement/lane';
 import { startBots, type Bots } from '../bots/startBots';
 import { harness } from '../ipc/handlersHarness';
@@ -44,6 +45,7 @@ export async function buildApp(o: {
   /** Where the agents send what they use. */
   receiverPort?: number;
   onLine?: (buildId: string, line: string) => void;
+  live?: BuildTeller;
   /** The session OpenCode has under a title. */
   sessionTitled?: (title: string) => string | null;
 }) {
@@ -177,6 +179,7 @@ export async function buildApp(o: {
           path: '/bin/opencode',
         }),
         onLine: o.onLine,
+        live: o.live,
       },
     });
     const { lane } = bots;

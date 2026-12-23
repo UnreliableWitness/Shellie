@@ -165,6 +165,25 @@ describe('terminal host', () => {
     expect(exits()).toHaveLength(1);
   });
 
+  it('does not wait for the exit code of a terminal it was asked to end', () => {
+    const { ptys, client } = setup();
+    const c = client();
+    const exits = () => c.got.filter((m) => m.t === 'exit');
+    c.receive(spawnMsg(1));
+    c.receive({ t: 'kill', n: 1 });
+    ptys[0].exit(undefined);
+    expect(exits()).toEqual([{ t: 'exit', n: 1, exitCode: undefined }]);
+    // Asked while the code was waited for: who ends it waits no longer than that either.
+    c.receive(spawnMsg(2));
+    ptys[1].exit(undefined);
+    vi.advanceTimersByTime(200);
+    c.receive({ t: 'kill', n: 2 });
+    vi.advanceTimersByTime(60);
+    expect(exits()).toHaveLength(2);
+    vi.advanceTimersByTime(10_000);
+    expect(exits()).toHaveLength(2);
+  });
+
   it('says that a terminal ended also when its exit code never comes', () => {
     const { ptys, client } = setup();
     const c = client();

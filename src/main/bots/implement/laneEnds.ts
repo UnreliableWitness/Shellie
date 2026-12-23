@@ -14,6 +14,7 @@ import {
   type Put,
 } from './item';
 import type { BuildStore } from './BuildStore';
+import type { BuildTeller } from './buildLive';
 import type { TaskRemoval } from './laneTasks';
 import { buildDir } from './steps';
 
@@ -54,6 +55,7 @@ export function createLaneEnds(d: {
   taskOf: (build: Build) => Task | null;
   builds: Pick<BuildStore, 'get' | 'save'>;
   removeTask: (task: Task) => Promise<TaskRemoval>;
+  live?: BuildTeller;
   root: string;
   /** `LaneDeps.connected`. */
   connected: (project: string) => boolean;
@@ -113,6 +115,7 @@ export function createLaneEnds(d: {
       await fs
         .rm(buildDir(d.root, b.id), { recursive: true, force: true })
         .catch(() => undefined);
+    if (end === 'discarded') await d.live?.removed(b);
     d.changed();
     return true;
   };

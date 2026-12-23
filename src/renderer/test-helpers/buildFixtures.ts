@@ -1,4 +1,5 @@
 import type { Build } from '../../shared/botBuild';
+import type { BuildLive, BuildLogLine, BuildNow } from '../../shared/buildLive';
 import {
   buildView,
   type BotWork,
@@ -94,7 +95,6 @@ const sample = (
         ).map((r) => ({ ...r, branch: 'fix/1423-discount-lost' })),
       },
       folders: [],
-      doing: null,
       comment: null,
       owed: null,
       ...facts,
@@ -109,10 +109,6 @@ const OPEN_ROUND = aRound({
   tokens: 1_900_000,
   eur: 1.4,
 });
-const DOING: BuildFacts['doing'] = {
-  says: 'Editing basket/discount.ts',
-  before: ['Running npm test', 'Reading basket/basket.ts'],
-};
 const REPORT = aDone({
   criteria: [
     {
@@ -282,25 +278,48 @@ const stuck = () =>
 
 const SAMPLES = {
   /** Board 1 and 4. */
-  building: () => sample({ rounds: [OPEN_ROUND] }, { doing: DOING }),
+  building: () => sample({ rounds: [OPEN_ROUND] }),
   settingUp: () =>
     sample({ step: 'task', setUp: false, started: false, baseline: [] }),
+  /** Its setup was cut off by a pause after some minutes, and goes on. */
+  settingUpAgain: () =>
+    sample({
+      step: 'task',
+      setUp: false,
+      setupMs: 7 * MIN,
+      started: false,
+      baseline: [],
+    }),
+  /** Its task is made; the tests before the change run. */
+  testingBefore: () =>
+    sample({ step: 'task', setupMs: 7 * MIN, baseline: [], before: [] }),
+  /** The builder says it is done, and Shellie looks for itself. */
+  checking: () =>
+    sample({
+      setupMs: 7 * MIN,
+      beforeMs: 4 * MIN,
+      rounds: [
+        {
+          ...OPEN_ROUND,
+          callAt: null,
+          workedMs: 22 * MIN,
+          report: REPORT,
+        },
+      ],
+    }),
   reviewing: () =>
-    sample(
-      {
-        step: 'review',
-        rounds: [
-          {
-            ...OPEN_ROUND,
-            workedMs: 22 * MIN,
-            callAt: AT('14:40'),
-            report: REPORT,
-            checks: GREEN,
-          },
-        ],
-      },
-      { doing: { says: 'Reading src/basket.ts', before: [] } },
-    ),
+    sample({
+      step: 'review',
+      rounds: [
+        {
+          ...OPEN_ROUND,
+          workedMs: 22 * MIN,
+          callAt: AT('14:40'),
+          report: REPORT,
+          checks: GREEN,
+        },
+      ],
+    }),
   /** Board 2, in two repositories. */
   ready: () => sample(READY),
   /** Board 3. */
@@ -572,3 +591,353 @@ export const buildingView = (...names: BuildSample[]) => {
     building: sampleBuilding(builds),
   });
 };
+
+const NONE: BuildLive = {
+  seq: 1,
+  now: null,
+  output: null,
+  lines: [],
+  going: true,
+};
+
+/**
+ * What goes on in a build, for each part of it: the build with the answer of `build:log`. Its times are before `at`,
+ * so that a page counts on from there.
+ */
+export function liveSamples(at = Date.now()) {
+  const ago = (min: number) => new Date(at - min * MIN).toISOString();
+  const now = (over: Partial<BuildNow> & Pick<BuildNow, 'what'>): BuildNow => ({
+    repo: null,
+    round: 0,
+    detail: null,
+    since: ago(4),
+    limitMs: null,
+    spoken: true,
+    heardAt: ago(0),
+    quietMs: null,
+    ...over,
+  });
+  const log = (
+    ...lines: [
+      min: number,
+      line: Omit<BuildLogLine, 'n' | 'at' | 'who'> & Partial<BuildLogLine>,
+    ][]
+  ): BuildLogLine[] =>
+    lines.map(([min, l], i) => ({
+      who: 'shellie',
+      at: ago(min),
+      ...l,
+      n: i + 1,
+    }));
+  type Line = Parameters<typeof log>[number];
+  const shift = (by: number, lines: Line[]): Line[] =>
+    lines.map(([min, l]) => [min + by, l]);
+  const phase = (text: string, over: Partial<BuildLogLine> = {}) => ({
+    kind: 'phase' as const,
+    text,
+    ...over,
+  });
+  const step = (text: string, ms: number) => ({
+    kind: 'step' as const,
+    text,
+    ms,
+  });
+  const mark = (text: string, over: Partial<BuildLogLine> = {}) => ({
+    kind: 'mark' as const,
+    text,
+    ...over,
+  });
+  const did = (text: string) => ({
+    who: 'builder' as const,
+    kind: 'did' as const,
+    text,
+  });
+  const said = (text: string) => ({
+    who: 'builder' as const,
+    kind: 'said' as const,
+    text,
+  });
+
+  const MADE: Line[] = [
+    [12, phase('Making the worktree', { ms: 95_000, tone: 'good' })],
+    [12, step('Fetch base', 31_000)],
+    [11.5, step('Create branch and worktree', 64_000)],
+  ];
+  const SET_UP: Line[] = [
+    [10.4, phase('Running the project’s setup', { ms: 6 * MIN, tone: 'good' })],
+    [10.4, step('Copy files', 1200)],
+    [10.3, step('npm ci (1 of 2)', 5 * MIN)],
+    [5.3, step('npm run build (2 of 2)', 52_000)],
+    [4.4, phase('Starting the work item', { ms: 1900, tone: 'good' })],
+  ];
+  const BEFORE: Line[] = [
+    [
+      4.3,
+      phase('The tests before the change in shop-api: 412 passed', {
+        ms: 3 * MIN,
+        tone: 'good',
+      }),
+    ],
+    [
+      1.3,
+      phase('The tests before the change in shop-web: 88 passed', {
+        ms: 41_000,
+        tone: 'good',
+      }),
+    ],
+  ];
+  const BUILDING: Line[] = [
+    [0.6, mark('Round 1 of at most 3 begins')],
+    [0.6, phase('The builder works', { open: true })],
+    [0.5, did('Reading basket/basket.ts')],
+    [
+      0.4,
+      said(
+        'The basket makes a new object when a line changes, and leaves the code out.',
+      ),
+    ],
+    [0.3, did('Editing basket/discount.ts')],
+    [0.1, did('npm test -- --run basket/discount.test.ts')],
+  ];
+  const BUILT: Line[] = [
+    ...shift(22, [...MADE, ...SET_UP, ...BEFORE]),
+    [22.6, mark('Round 1 of at most 3 begins')],
+    [22.6, phase('The builder works', { ms: 20 * MIN })],
+    [22.5, did('Reading basket/basket.ts')],
+    [
+      22.4,
+      said(
+        'The basket makes a new object when a line changes, and leaves the code out.',
+      ),
+    ],
+    [20, did('Editing basket/discount.ts')],
+    [4, did('git commit -am "Keep the discount when the basket is edited"')],
+    [2.5, mark('The builder says it is done')],
+    [2.5, phase('Looking at the commits', { ms: 1400, tone: 'good' })],
+  ];
+
+  return {
+    worktree: {
+      b: sampleBuild('settingUp'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'worktree',
+          detail: 'Create branch and worktree',
+          since: ago(1.2),
+          limitMs: 60 * MIN,
+          quietMs: 5 * MIN,
+        }),
+        // Git shows its progress in a terminal only.
+        output: {
+          command: null,
+          terminalId: null,
+          lines: [
+            '$ git worktree add -b fix/1423-discount-lost shop-api origin/main',
+          ],
+        },
+        lines: log(
+          [1.2, phase('Making the worktree', { open: true })],
+          [1.2, step('Fetch base', 31_000)],
+          [
+            0.7,
+            { kind: 'step', text: 'Create branch and worktree', open: true },
+          ],
+        ),
+      },
+    },
+    setup: {
+      b: sampleBuild('settingUp'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'setup',
+          detail: 'npm ci (1 of 2)',
+          limitMs: 60 * MIN,
+          since: ago(6.4),
+        }),
+        output: {
+          command: null,
+          terminalId: 'setup-tab',
+          lines: [
+            '$ npm ci',
+            'npm warn deprecated inflight@1.0.6: This module is not supported',
+            'npm warn deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported',
+            'npm warn deprecated rimraf@3.0.2: Rimraf versions prior to v4 are no longer supported',
+            '[#########.........] reify:typescript: timing reifyNode:node_modules/typescript',
+          ],
+        },
+        lines: log(
+          ...shift(-2.6, MADE),
+          [6.4, phase('Running the project’s setup', { open: true })],
+          [6.4, step('Copy files', 1200)],
+          [6.3, { kind: 'step', text: 'npm ci (1 of 2)', open: true }],
+        ),
+      },
+    },
+    /** The setup goes on after a pause: its time so far is known, and it is not done. */
+    setupAgain: {
+      b: sampleBuild('settingUpAgain'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'setup',
+          detail: 'npm ci (1 of 2)',
+          limitMs: 53 * MIN,
+          since: ago(1.6),
+        }),
+        output: {
+          command: null,
+          terminalId: 'setup-tab',
+          lines: [
+            '$ npm ci',
+            'npm warn deprecated inflight@1.0.6: This module is not supported',
+          ],
+        },
+        lines: log(
+          ...shift(-1.2, MADE),
+          [
+            9.2,
+            phase('Running the project’s setup, stopped', { ms: 5.4 * MIN }),
+          ],
+          [
+            9.1,
+            {
+              kind: 'step',
+              text: 'npm ci (1 of 2), stopped',
+              ms: 5.3 * MIN,
+            },
+          ],
+          [3.8, mark('It was stopped, and goes on later')],
+          [1.7, mark('It goes on')],
+          [1.6, phase('Running the project’s setup', { open: true })],
+          [1.6, { kind: 'step', text: 'npm ci (1 of 2)', open: true }],
+        ),
+      },
+    },
+    testsBefore: {
+      b: sampleBuild('testingBefore'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'tests-before',
+          repo: 'shop-web',
+          limitMs: 30 * MIN,
+        }),
+        output: {
+          command: 'npm test',
+          terminalId: null,
+          lines: Array.from({ length: 24 }, (_, i) =>
+            i % 6 === 5
+              ? ` ✓ src/checkout/part-${i}.test.ts (${i + 3} tests) 2.1s`
+              : ` ✓ src/basket/part-${i}.test.ts (${i + 2} tests) ${i * 17 + 12}ms`,
+          ),
+        },
+        lines: log(
+          ...shift(4, [...MADE, ...SET_UP]),
+          [
+            8.3,
+            phase('The tests before the change in shop-api: 412 passed', {
+              ms: 4.3 * MIN,
+              tone: 'good',
+            }),
+          ],
+          [
+            4,
+            phase('Running the tests before the change in shop-web', {
+              open: true,
+            }),
+          ],
+        ),
+      },
+    },
+    firstRound: {
+      b: sampleBuild('building'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'agent',
+          round: 1,
+          since: ago(0.6),
+          limitMs: 60 * MIN,
+        }),
+        lines: log(...MADE, ...SET_UP, ...BEFORE, ...BUILDING),
+      },
+    },
+    check: {
+      b: sampleBuild('checking'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'tests',
+          repo: 'shop-api',
+          round: 1,
+          since: ago(2.4),
+          limitMs: 30 * MIN,
+        }),
+        output: {
+          command: 'npm test',
+          terminalId: null,
+          lines: [
+            '> shop-api@4.2.0 test',
+            '> vitest run',
+            '',
+            ' ✓ src/basket.test.ts (62 tests) 812ms',
+            ' ✗ src/checkout.test.ts (31 tests | 1 failed) 2204ms',
+          ],
+        },
+        lines: log(...BUILT, [
+          2.4,
+          phase('Running the tests in shop-api', { open: true }),
+        ]),
+      },
+    },
+    review: {
+      b: sampleBuild('reviewing'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'review',
+          round: 1,
+          since: ago(0.3),
+          limitMs: 30 * MIN,
+          quietMs: 10 * MIN,
+          spoken: false,
+        }),
+        lines: log(
+          ...BUILT,
+          [
+            2.4,
+            phase('The tests in shop-api: 414 passed', {
+              ms: 2 * MIN,
+              tone: 'good',
+            }),
+          ],
+          [0.4, mark('Round 1 passed the check', { tone: 'good' })],
+          [0.3, phase('The reviewer reads the change', { open: true })],
+        ),
+      },
+    },
+    /** The builder said nothing for minutes. */
+    quiet: {
+      b: sampleBuild('building'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'agent',
+          round: 1,
+          since: ago(9),
+          heardAt: ago(3.2),
+          limitMs: 60 * MIN,
+          quietMs: 10 * MIN,
+        }),
+        lines: log(
+          ...shift(9, [...MADE, ...SET_UP, ...BEFORE]),
+          ...shift(8.4, BUILDING.slice(0, 2)),
+          ...shift(3.1, BUILDING.slice(2)),
+        ),
+      },
+    },
+  } satisfies Record<string, { b: BuildView; live: BuildLive }>;
+}
+export type LiveSample = keyof ReturnType<typeof liveSamples>;

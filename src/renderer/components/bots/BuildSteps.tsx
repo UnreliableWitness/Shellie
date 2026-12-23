@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type {
   BuildFindingView,
   BuildRoundView,
   BuildTestView,
   BuildView,
 } from '../../../shared/buildView';
+import { plural } from '../../format';
 import { HelpTip } from '../ui';
 import { inSentence } from './botWords';
 import {
@@ -12,11 +13,40 @@ import {
   isGoing,
   minutesShort,
   placeOf,
+  roundsNow,
+  roundTook,
   STEP_SAID,
+  usedWords,
   type BuildStepKey,
   type BuildStepRow,
 } from './buildWords';
-import { useBuildLog, useFollow, useNow } from './useBuild';
+import { LiveLog, LiveNow } from './BuildLive';
+import { stepOfNow } from './liveWords';
+import { useNow } from './useBuild';
+import { useBuildLive, useChangedSoFar, useLogOpen } from './useBuildLive';
+
+/** What the tokens and the cost of a build are made of. */
+export function UsedTip({ b }: { b: BuildView }) {
+  const isLater = b.rounds.length > roundsNow(b).length;
+  return (
+    <HelpTip label="What it used">
+      <p>
+        <strong>Tokens</strong> are everything the building and the reviewing
+        agents read and wrote, in every round
+        {isLater ? ', also before the last try' : ''}.
+      </p>
+      <p>
+        Building: {usedWords(b.used.builder)}. Reviewing:{' '}
+        {usedWords(b.used.reviewer)}.
+      </p>
+      <p>
+        <strong>Cost</strong> is those tokens at Shellie&rsquo;s own prices. It
+        is left out when Shellie has no price for the model.
+      </p>
+      <p>The check whether the item is clear is not in it.</p>
+    </HelpTip>
+  );
+}
 
 /** What the minutes of a build are made of. */
 export const MinutesTip = ({ label }: { label: string }) => (
@@ -55,44 +85,6 @@ const StepMinutesTip = ({
     </HelpTip>
   );
 };
-
-/** The lines of the agent that works now, or worked last; nothing when that is the agent of the other step. */
-function BuildLines({
-  project,
-  b,
-  of,
-}: {
-  project: string;
-  b: BuildView;
-  of: 'builder' | 'reviewer';
-}) {
-  const { log, error } = useBuildLog(
-    project,
-    b.id,
-    of,
-    `${b.rounds.length}:${b.steps.build}:${b.steps.review}`,
-  );
-  const box = useRef<HTMLPreElement>(null);
-  const lines = log?.lines.length ?? 0;
-  useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [lines]);
-  if (error !== null) return <p className="muted small">{error}</p>;
-  if (log === null) return <p className="muted small">Loading&hellip;</p>;
-  if (lines === 0)
-    return <p className="muted small">Nothing is written down yet.</p>;
-  if (log.of !== null && log.of !== of) return null;
-  const title = `What the ${of} did${log.going ? '' : ' last'}`;
-  return (
-    <section aria-label={title} className="build-part">
-      <h4>{title}</h4>
-      {/* Scrolls, so the keyboard must reach it. */}
-      <pre ref={box} className="bot-log-text" tabIndex={0}>
-        {log.lines.join('\n')}
-      </pre>
-    </section>
-  );
-}
 
 const roundName = (r: BuildRoundView): string =>
   `Round ${r.number}${r.earlier ? ', before the last try' : ''}`;
@@ -150,7 +142,7 @@ const BEFORE: Record<BuildTestView['result'], string> = {
 };
 
 /** Every round, the latest first: what the builder said and what Shellie found when it looked for itself. */
-function BuiltDetails({ project, b }: { project: string; b: BuildView }) {
+function BuiltDetails({ b }: { b: BuildView }) {
   return (
     <>
       {b.rounds.toReversed().map((r) => (
@@ -159,7 +151,7 @@ function BuiltDetails({ project, b }: { project: string; b: BuildView }) {
           aria-label={`Building, ${inSentence(roundName(r))}`}
           className="build-part"
         >
-          <h4>{roundName(r)}</h4>
+          <h4>{[roundName(r), roundTook(r)].filter(Boolean).join(' · ')}</h4>
           {r.build.says && <p className="build-says">{r.build.says}</p>}
           {r.build.failed && <p>{r.build.failed}</p>}
           {/* The points hold what the last round came to. */}
@@ -195,9 +187,6 @@ function BuiltDetails({ project, b }: { project: string; b: BuildView }) {
             ))}
         </section>
       ))}
-      {b.steps.review === 'todo' && (
-        <BuildLines project={project} b={b} of="builder" />
-      )}
     </>
   );
 }
@@ -246,36 +235,24 @@ function ReviewedDetails({ b }: { b: BuildView }) {
     ));
 }
 
-/** What the agent does now and did right before. */
-const Doing = ({ b }: { b: BuildView }) =>
-  b.doing && (
-    <div className="build-doing">
-      <p>{b.doing.says}</p>
-      {b.doing.before.length > 0 && (
-        <p className="muted small">
-          Before that: {b.doing.before.map(inSentence).join(' · ')}
-        </p>
-      )}
-    </div>
-  );
-
 function Step({
   row,
   b,
   now,
+  live,
   children,
 }: {
   row: BuildStepRow;
   b: BuildView;
   now: number;
+  /** What goes on in it; null for a step nothing goes on in. */
+  live: ReactNode;
   /** What the row opens; null when there is nothing more to say. */
   children: ReactNode;
 }) {
   const [isOpen, setOpen] = useState(false);
   const id = useId();
-  const isLive =
-    row.state === 'busy' && (row.key === 'build' || row.key === 'review');
-  const word = isOpen ? 'Close' : isLive ? 'Run log' : 'Open';
+  const word = isOpen ? 'Close' : 'Open';
   const running =
     row.state === 'busy' && b.used.since
       ? Math.max(0, now - Date.parse(b.used.since))
@@ -289,7 +266,7 @@ function Step({
           <span className="visually-hidden">, {STEP_SAID[row.state]}</span>
         </h3>
         <span className="muted build-step-says">
-          {row.says}
+          {[row.says, row.took].filter(Boolean).join(' · ')}
           {row.workedMs !== null && row.workedMs + running > 0 && (
             <>
               {' · '}
@@ -313,7 +290,7 @@ function Step({
           </button>
         )}
       </div>
-      {row.state === 'busy' && <Doing b={b} />}
+      {live}
       {isOpen && children && (
         <div id={id} className="build-more">
           {children}
@@ -323,48 +300,111 @@ function Step({
   );
 }
 
+/** What was done so far: what the agents used, and what is changed in the task's folders. */
+function SoFar({ b, hasUse }: { b: BuildView; hasUse: boolean }) {
+  const isWorking = isGoing(b) && b.waits === null;
+  const { used, taskId } = b;
+  const now = useNow(used.since !== null);
+  const changed = useChangedSoFar(
+    b.rounds.length > 0 ? taskId : null,
+    `${b.state}:${b.rounds.length}:${Object.values(b.steps).join()}:${b.rounds.at(-1)?.check.state}`,
+    isWorking,
+  );
+  const workedMs =
+    used.workedMs +
+    (used.since ? Math.max(0, now - Date.parse(used.since)) : 0);
+  if (b.rounds.length === 0) return null;
+  return (
+    <p className="build-so-far">
+      <strong>{isGoing(b) ? 'So far' : 'In all'}</strong>
+      {hasUse && (
+        <>
+          <span>
+            {usedWords(used)} <UsedTip b={b} />
+          </span>
+          <span>
+            {minutesShort(workedMs)} <MinutesTip label="How long it worked" />
+          </span>
+        </>
+      )}
+      {changed && (
+        <span>
+          {changed.files === 0
+            ? 'no files changed yet'
+            : `${plural(changed.files, 'file')} changed, +${changed.added} −${changed.removed}`}
+        </span>
+      )}
+    </p>
+  );
+}
+
 /**
- * The five steps of a build, on its run's page and in its task. While this is on screen the lines of the agent come
- * in by themselves.
+ * The five steps of a build with what goes on now, and the log of it, on its run's page and in its task. While this is
+ * on screen, what goes on comes in by itself.
  */
 export function BuildSteps({
   project,
   b,
   clear,
+  isOpening = false,
+  hasUse = false,
 }: {
   project: string;
   b: BuildView;
   /** What the check found, behind the first step. */
   clear: ReactNode;
+  /** The pull requests are being opened, which a person asked for. */
+  isOpening?: boolean;
+  /** Says what the agents used too, where the page does not. */
+  hasUse?: boolean;
 }) {
-  useFollow(project, b);
+  const isWorking = isGoing(b) && b.waits === null;
+  const follows = isWorking || isOpening;
+  const [isLogOpen, setLogOpen] = useLogOpen(b.id, isGoing(b));
+  const { live, error } = useBuildLive(project, b.id, {
+    wants: follows || isLogOpen,
+    follows,
+    stamp: `${b.state}:${b.rounds.length}`,
+  });
   const now = useNow(b.used.since !== null);
+  const liveStep = follows ? stepOfNow(b, live?.now ?? null) : null;
   const more: Record<BuildStepKey, ReactNode> = {
     clear,
     task: b.steps.task === 'done' ? <TaskDetails b={b} /> : null,
-    build:
-      b.rounds.length > 0 ? <BuiltDetails project={project} b={b} /> : null,
-    review:
-      // Once it began, the lines are the reviewer's.
-      b.steps.review !== 'todo' ? (
-        <>
-          <ReviewedDetails b={b} />
-          <BuildLines project={project} b={b} of="reviewer" />
-        </>
-      ) : b.rounds.some((r) => r.review.finished) ? (
-        <ReviewedDetails b={b} />
-      ) : null,
+    build: b.rounds.length > 0 ? <BuiltDetails b={b} /> : null,
+    review: b.rounds.some((r) => r.review.finished) ? (
+      <ReviewedDetails b={b} />
+    ) : null,
     pullRequest: null,
   };
   return (
-    <section aria-label="The steps" className="card build-steps">
-      <ol>
-        {buildStepRows(b).map((row) => (
-          <Step key={row.key} row={row} b={b} now={now}>
-            {more[row.key]}
-          </Step>
-        ))}
-      </ol>
-    </section>
+    <>
+      <section aria-label="The steps" className="card build-steps">
+        <ol>
+          {buildStepRows(b).map((row) => (
+            <Step
+              key={row.key}
+              row={row}
+              b={b}
+              now={now}
+              live={
+                live && row.key === liveStep ? (
+                  <LiveNow live={live} taskId={b.taskId} />
+                ) : null
+              }
+            >
+              {more[row.key]}
+            </Step>
+          ))}
+        </ol>
+        <SoFar b={b} hasUse={hasUse} />
+      </section>
+      <LiveLog
+        live={live}
+        error={error}
+        isOpen={isLogOpen}
+        onOpen={setLogOpen}
+      />
+    </>
   );
 }

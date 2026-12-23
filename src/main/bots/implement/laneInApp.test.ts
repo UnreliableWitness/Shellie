@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { holdsLane } from '../../../shared/botBuild';
@@ -8,6 +9,7 @@ import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
 import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
+import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import { finishWaitsWords } from '../../../shared/buildView';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
@@ -20,7 +22,9 @@ import { repoBusyFor } from '../startBots';
 import { createDraftStore } from '../ask/draftStore';
 import { createBotHandlers } from '../botHandlers';
 import { GitClient } from '../../services/GitClient';
+import { createBuildLive, type BuildTeller } from './buildLive';
 import { markOf } from './item';
+import { createLiveLogs } from './liveLog';
 
 /** The lane with the app's own handlers, task services, steps, git and bots; only the agents' process is a stand-in. */
 
@@ -68,7 +72,7 @@ describe('the lane in the app', () => {
   });
 
   type Kind = 'clear' | 'build' | 'review';
-  const app = async (o: { shadow?: boolean } = {}) => {
+  const app = async (o: { shadow?: boolean; live?: BuildTeller } = {}) => {
     const web = makeRepo('web');
     addOrigin(web);
     const seen = {
@@ -189,6 +193,7 @@ describe('the lane in the app', () => {
       model: MODEL,
       run,
       shadow: o.shadow,
+      live: o.live,
       sessionTitled: (title) => titled(title),
     });
     return {
@@ -236,6 +241,128 @@ describe('the lane in the app', () => {
     await s.bots.quit();
   }, 60_000);
 
+  it('tells every phase in its order, with what the commands print, also over a quit', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-live-'));
+    const outputs: string[] = [];
+    const teller = () =>
+      createBuildLive({
+        logs: createLiveLogs(root),
+        foldersOf: () => ({ folders: [], worktrees: [] }),
+        isFollowed: () => true,
+        tell: (c) => {
+          if (c.output) outputs.push(c.output.lines.join('\n'));
+        },
+        now: Date.now,
+      });
+    let live = teller();
+    const a = await app({
+      // Each start of Shellie has its own.
+      live: new Proxy({} as BuildTeller, {
+        get: (_, k: keyof BuildTeller) => live[k],
+      }),
+    });
+    await a.h['repos:setOverride'](a.repoId, 'setup', [
+      'node -e "console.log(1+1)"',
+      'node -e "setTimeout(()=>console.log(40+2),700)"',
+    ]);
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+    live = teller();
+    const two = await a.start();
+    await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
+    a.held.on = false;
+    await waitUntil(
+      () => two.builds.all('c1')[0]?.state === 'ready' && !two.lane.busy(),
+    );
+    const [b] = two.builds.all('c1');
+    const { lines, now } = await live.read(b);
+    expect(now).toBeNull();
+    const said = lines.map((l) => l.text);
+    const order = [
+      'Making the worktree',
+      'Create branch and worktree',
+      'Running the project’s setup',
+      'node -e "console.log(1+1)" (1 of 2)',
+      'node -e "setTimeout(()=>console.log(40+2),700)" (2 of 2)',
+      'Starting the work item',
+      'The tests before the change in web: ',
+      'Round 1 of at most 3 begins',
+      'The builder works, stopped',
+      'It was stopped, and goes on later',
+      'It goes on',
+      // The stand-in keeps none.
+      'Its conversation is gone',
+      'The builder works',
+      'The builder says it is done',
+      'Looking at the commits',
+      'The tests in web: ',
+      'Round 1 passed the check',
+      'The reviewer reads the change',
+      'The review of round 1: nothing to fix',
+      'Built and reviewed',
+    ];
+    expect(said.filter((t) => order.some((o) => t.startsWith(o)))).toEqual(
+      order.map((o) => expect.stringContaining(o)),
+    );
+    expect(lines.filter((l) => l.open)).toEqual([]);
+    expect(
+      lines.filter((l) => l.kind !== 'mark').every((l) => l.ms !== undefined),
+    ).toBe(true);
+    expect(outputs.join('\n')).toMatch(/^2$/m);
+    // The durations are the build's own.
+    expect(b.setupMs).toBeGreaterThan(500);
+    expect(b.beforeMs).toBeGreaterThanOrEqual(0);
+    expect(b.rounds[0].checkMs).toBeGreaterThan(0);
+    await two.bots.quit();
+    fs.rmSync(root, { recursive: true, force: true });
+  }, 60_000);
+
+  it('ends a setup that takes too long with its commands, and takes the task away', async () => {
+    const a = await app();
+    await a.h['repos:setOverride'](a.repoId, 'setup', [
+      'node -e "console.log(6*7);setTimeout(()=>{},60000)"',
+    ]);
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => {
+      const [x] = one.builds.all('c1');
+      return x && a.taskOf(x)?.status === 'ready';
+    });
+    await one.bots.quit();
+    const [b] = one.builds.all('c1');
+    const task = a.taskOf(b)!;
+    const [tab] = task.terminals.filter((t) => t.setupCommands);
+    expect(a.terminals.isRunning(tab.id)).toBe(true);
+    // Waited for before the quit, which counts.
+    expect(b.setupMs).toBeGreaterThan(0);
+    await one.builds.save({ ...b, setupMs: SETUP_MAX_MS - 1500 });
+    const two = await a.start();
+    await waitUntil(
+      () => two.builds.all('c1')[0].state === 'failed' && !a.taskOf(b),
+    ).catch(() => {
+      const [x] = two.builds.all('c1');
+      throw new Error(
+        `Still there: ${JSON.stringify([x.state, x.reason, a.taskOf(b)?.status, a.terminals.has(tab.id)])}`,
+      );
+    });
+    expect(two.builds.all('c1')[0].reason).toMatch(
+      /^The setup was not done after 60 minutes\./,
+    );
+    expect(a.terminals.has(tab.id)).toBe(false);
+    // Windows can hold the folder a moment longer: then it is on the list of what is cleaned up later.
+    expect(
+      !fs.existsSync(task.worktreePath!) ||
+        a.store.state.discardedCleanup.some(
+          (c) => c.worktreePath === task.worktreePath,
+        ),
+    ).toBe(true);
+    expect(ado.tags(7).join()).not.toContain('implementer-working');
+    await two.bots.quit();
+  }, 60_000);
+
   it('goes on after a quit in the same task, and Finish is refused and Discard stops it', async () => {
     const a = await app();
     a.held.on = true;
@@ -261,7 +388,8 @@ describe('the lane in the app', () => {
     expect(two.lane.usesRepo({ id: a.repoId, connectionId: 'c1' })).toBe(true);
     await a.h['tasks:discard'](taskId!);
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
-    expect(ado.tags(7)).toContain('implementer-check-failed');
+    // The build is kept before the item is written.
+    await waitUntil(() => ado.tags(7).includes('implementer-check-failed'));
     expect(ado.tags(7).join()).not.toContain('implementer-working');
     await two.bots.quit();
   }, 60_000);

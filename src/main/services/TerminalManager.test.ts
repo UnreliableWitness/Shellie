@@ -128,6 +128,35 @@ describe('TerminalManager', () => {
     expect(m.has('done')).toBe(false);
   });
 
+  it.skipIf(isWindows).each([
+    [
+      'the program itself',
+      `trap '' HUP; echo pid:$$; while :; do sleep 1; done`,
+    ],
+    ['what it started', `(trap '' HUP; exec sleep 60) & echo pid:$!; wait`],
+  ])(
+    'end ends %s when it takes no notice of the hang-up',
+    async (_who, cmd) => {
+      const m = create({ killWaitMs: 300 });
+      await m.spawn({
+        id: 'deaf',
+        taskId: 'task',
+        cwd: os.tmpdir(),
+        ...sh(cmd),
+      });
+      await vi.waitFor(() => expect(m.buffer('deaf')).toMatch(/pid:\d+/), 5000);
+      const pid = Number(/pid:(\d+)/.exec(m.buffer('deaf')!)![1]);
+      await sleep(100);
+      expect(await m.end('deaf')).toBe(true);
+      expect(m.has('deaf')).toBe(false);
+      await vi.waitFor(
+        () => expect(() => process.kill(pid, 0)).toThrow(),
+        3000,
+      );
+      expect(await m.end('deaf')).toBe(false);
+    },
+  );
+
   it('sets the task id under the new and the pre-rename name', async () => {
     const m = create();
     const exited = waitFor(m, 'env1');

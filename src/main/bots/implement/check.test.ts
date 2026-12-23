@@ -459,6 +459,41 @@ describe('the tests of a repository', () => {
     expect(t.output).not.toContain('\u001b');
   });
 
+  it('are followed while a progress bar draws over itself, and counted once', async () => {
+    gated.run = { test: 'node ../tests.cjs' };
+    writeFileSync(
+      path.join(path.dirname(worktree), 'tests.cjs'),
+      `let n = 0;
+      const t = setInterval(() => {
+        process.stdout.write('\\r' + ++n + ' of 5');
+        if (n < 5) return;
+        clearInterval(t);
+        process.stdout.write('\\r\\nTests  5 passed (5)\\n');
+      }, 60);`,
+    );
+    const printed: { at: number; text: string }[] = [];
+    deps.watch = {
+      looks: () => undefined,
+      tests: () => undefined,
+      tested: () => undefined,
+      print: (text) => printed.push({ at: Date.now(), text }),
+    };
+    expect(await outcome()).toMatchObject({ result: 'passed', passed: 5 });
+    const all = printed.map((p) => p.text).join('');
+    expect(all.split(/[\r\n]+/).filter(Boolean)).toEqual([
+      '1 of 5',
+      '2 of 5',
+      '3 of 5',
+      '4 of 5',
+      '5 of 5',
+      'Tests  5 passed (5)',
+    ]);
+    // PowerShell, which runs the tests on Windows, makes a line of its own of each state.
+    if (process.platform !== 'win32')
+      expect(all.startsWith('\r1 of 5\r2 of 5')).toBe(true);
+    expect(printed.at(-1)!.at - printed[1].at).toBeGreaterThan(120);
+  });
+
   it('never ran when a program is missing', async () => {
     for (const code of [126, 127]) {
       script(code, 'sh: vitest: command not found');

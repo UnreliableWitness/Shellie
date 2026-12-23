@@ -1841,10 +1841,133 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   overflow-wrap: anywhere;
 }
 .build-doing {
-  gap: 4px;
+  gap: 6px;
   padding: 10px 12px;
   border-radius: var(--radius-card);
   background: var(--bg-page);
+}
+.build-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.build-now > p {
+  font-weight: 600;
+}
+.build-now-time,
+.build-line > time,
+.build-line-took {
+  font-variant-numeric: tabular-nums;
+}
+.build-now-part {
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+.build-quiet {
+  color: var(--warn);
+}
+.build-output {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.build-output-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.build-output-head > code {
+  font-size: 12px;
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.build-output-head > .btn {
+  height: 28px;
+  margin-left: auto;
+}
+/* Twelve lines; it does not grow as they come. */
+.build-output > .bot-log-text {
+  height: calc(12 * 18px + 18px);
+  max-height: none;
+  line-height: 18px;
+  background: var(--bg-card);
+}
+.build-so-far {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.build-body .build-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.build-log-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.build-log-head > .btn {
+  height: 28px;
+  margin-left: auto;
+}
+.build-lines {
+  max-height: 420px;
+  overflow: auto;
+  user-select: text;
+}
+.build-line {
+  display: grid;
+  grid-template-columns: 58px 62px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 2px 8px 2px 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+.build-line > time,
+.build-line-who,
+.build-line-took {
+  color: var(--muted);
+}
+.build-line-text {
+  overflow-wrap: anywhere;
+}
+.build-line.is-mark {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.build-line:first-child.is-mark {
+  margin-top: 0;
+  border-top: 0;
+}
+.build-line:is(.is-mark, .is-phase) > .build-line-text {
+  font-weight: 600;
+}
+.build-line:is(.is-step, .is-did) > .build-line-text {
+  padding-left: 12px;
+  font-family: var(--font-code);
+}
+.build-line.is-said > .build-line-text {
+  padding-left: 12px;
+  white-space: pre-wrap;
+}
+.build-line.is-good > .build-line-text {
+  color: var(--green);
+}
+.build-line.is-bad > .build-line-text {
+  color: var(--red);
+}
+.build-line.is-warn > .build-line-text {
+  color: var(--warn);
 }
 .build-more {
   gap: 16px;

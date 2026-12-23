@@ -14,6 +14,7 @@ import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
+import type { BuildTeller } from './implement/buildLive';
 import { heldHere, postedHere } from './implement/clear';
 import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
@@ -253,7 +254,7 @@ export type BotApi = {
   /** A line of the running run's output (the engine's `onLine`). */
   line: (project: string, runId: string, line: string) => void;
   /** A line of the build that goes on (`BuildNeeds.onLine`). */
-  buildLine: (buildId: string, line: string) => void;
+  buildLive: BuildTeller;
   /** The builds changed, or the bots started: the windows hear what that means for tasks. */
   buildsChanged: () => void;
 };
@@ -2477,7 +2478,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ...starts.handlers,
       'bot:work': async () => named(await builds.handlers['bot:work']()),
     },
-    buildLine: builds.line,
+    buildLive: builds.live,
     buildsChanged: () => {
       builds.changed();
       starts.changed();

@@ -55,6 +55,17 @@ export type CheckDeps = {
   env?: (repo: Repo) => Promise<Record<string, string>>;
   /** Told what the processes of a run of the tests have in their environment, before the first is there. */
   mark?: (mark: string) => Promise<void>;
+  /** Who shows what goes on. None of it may throw. */
+  watch?: {
+    /** The worktrees are looked at. */
+    looks: () => void;
+    /** The tests of a repository begin. */
+    tests: (repo: string, command: string, limitMs: number) => void;
+    /** What they print, as it comes: with escape sequences, and with secrets. */
+    print: (text: string) => void;
+    /** They ended, or did not begin. */
+    tested: (outcome: TestOutcome) => void;
+  };
   /** Tests only. */
   testTimeoutMs?: number;
 };
@@ -74,6 +85,16 @@ const NESTED_GIT = 'nested-git';
 
 /** Runs the repository's test command once in the worktree. It rejects only when `signal` aborts. */
 export async function testOutcome(
+  d: CheckDeps,
+  o: { repo: Repo; worktree: string },
+  signal: AbortSignal,
+): Promise<TestOutcome> {
+  const outcome = await runTests(d, o, signal);
+  d.watch?.tested(outcome);
+  return outcome;
+}
+
+async function runTests(
   d: CheckDeps,
   o: { repo: Repo; worktree: string },
   signal: AbortSignal,
@@ -178,6 +199,7 @@ export async function testOutcome(
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) ending.abort();
   const timeoutMs = d.testTimeoutMs ?? TEST_TIMEOUT_MS;
+  d.watch?.tests(o.repo.name, command, timeoutMs);
   const lastLook = setTimeout(
     () => void started.look(),
     timeoutMs - LAST_LOOK_MS,
@@ -196,9 +218,13 @@ export async function testOutcome(
         signal: ending.signal,
         onLine: (line) => {
           started.soon();
+          // Only a state of a line that is not whole yet: for who looks, not to be counted.
+          if (line.endsWith('\r')) return d.watch?.print(line);
           onLine(line);
+          d.watch?.print(`${line.slice(line.lastIndexOf('\r') + 1)}\n`);
         },
         bothOutputs: true,
+        lineStates: true,
         ownGroup: true,
       },
     );
@@ -342,6 +368,7 @@ export async function checkRound(
   signal: AbortSignal,
 ): Promise<CheckOutcome[]> {
   const places = placesOf(d, build.taskId);
+  d.watch?.looks();
   // All looks first: what the tests of one repository take in time must not decide what is seen in the next.
   const looks: Look[] = [];
   for (const at of places)

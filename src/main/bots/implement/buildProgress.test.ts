@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildStepOf, STEP_MAX } from './buildProgress';
+import { agentSaid, STEP_MAX } from './buildProgress';
+
+const hide = (t: string) => t.replaceAll('/w/shop', 'shop');
+/** What a line does; null for one that does nothing. */
+const buildStepOf = (l: string, worktrees: string[]) =>
+  agentSaid(l, worktrees, hide).find((x) => x.kind === 'did')?.text ?? null;
 
 const line = (name: string, input: Record<string, unknown>) =>
   JSON.stringify({
@@ -18,49 +23,33 @@ describe('what the builder is doing, in words', () => {
     expect(step('Read', { file_path: 'C:\\w\\api\\src\\a.cs' })).toBe(
       'Reading src/a.cs',
     );
-    expect(step('Read', { file_path: '/Users/x/private.txt' })).toBe('Reading');
-    expect(step('Read', { file_path: '/w/shop/../../etc/x' })).toBe('Reading');
-    expect(step('Read', { file_path: '/w/shopping/a.ts' })).toBe('Reading');
-    expect(step('Write', { file_path: '/out/report.json' })).toBe('Writing');
+    expect(step('Read', { file_path: '/Users/x/private.txt' })).toBe(
+      'Reading a file outside the worktrees',
+    );
+    expect(step('Read', { file_path: '/w/shop/../../etc/x' })).toBe(
+      'Reading a file outside the worktrees',
+    );
+    expect(step('Read', { file_path: '/w/shopping/a.ts' })).toBe(
+      'Reading a file outside the worktrees',
+    );
+    expect(step('Write', { file_path: '/out/report.json' })).toBe(
+      'Writing a file outside the worktrees',
+    );
     expect(step('Grep', { pattern: 'password' })).toBe('Searching the code');
   });
 
   it.each([
     ['npm test', 'Running npm test'],
-    ['cd /w/shop && npm run build -- --token abc', 'Running npm run build'],
-    ['DB_PASSWORD=hunter2 npm test', 'Running npm test'],
-    ['npx vitest run src/a.test.ts', 'Running npx vitest run'],
-    ['./gradlew test | tee out', 'Running gradlew test'],
-    ['git commit -m "Token abc"', 'Running git commit'],
-    ['curl -H "Authorization: Bearer abc" https://x', 'Running curl'],
-    ['mysql hunter', 'Running mysql'],
-    ['API_KEY=abc', 'Running a command'],
-    ['PASS="correct horse battery" npm test', 'Running npm test'],
-    ["PASS='correct horse' ./run.sh", 'Running run.sh'],
-    ['A=1 PASS="x; horse" && npm test', 'Running npm test'],
-    ['export PASS="correct horse"; npm test', 'Running npm test'],
-    ['cd "/w/my shop" 2>&1 && npm test', 'Running npm test'],
-    ['PASS=correct" horse battery" npm test', 'Running npm test'],
-    ['PASS="correct horse', 'Running a command'],
-    ['PASS="correct \\" horse" npm test', 'Running a command'],
-    ['PASS=correct\\ horse npm test', 'Running a command'],
-    ['PASS=$(pass show horse) npm test', 'Running a command'],
-    ['PASS=(correct horse) npm test', 'Running a command'],
-    ['PASS= horse npm test', 'Running a command'],
-    ['"correct horse" npm', 'Running a command'],
-    ['npm "horse" test', 'Running npm'],
-    ['$env:PASS = "correct horse"; npm test', 'Running a command'],
-    ['$(cat x)', 'Running a command'],
-    ["PASS=$'a\\' correct horse' npm test", 'Running a command'],
-    ["PASS=$'a\\' horse '; correct horse", 'Running a command'],
-    ['PASS=$"correct horse" npm test', 'Running a command'],
-    ["npm run $'a\\' horse '", 'Running npm run'],
-    ['cat <<EOF\ncorrect horse\nEOF', 'Running cat'],
-    ['cd /w <<EOF\ncorrect horse\nEOF', 'Running a command'],
-    ['A=1 <<-EOF\ncorrect horse\nEOF', 'Running a command'],
-    ['export A <<<horse; correct horse', 'Running a command'],
-    ['npm<<EOF run\ncorrect horse\nEOF', 'Running a command'],
-  ])('tells of `%s` only what holds no secret', (command, words) => {
+    [
+      'cd /w/shop && npm run build -- --watch=false',
+      'Running cd shop && npm run build -- --watch=false',
+    ],
+    ['git commit -m "Keep the code"', 'Running git commit -m "Keep the code"'],
+    ['\n  npm   test \n', 'Running npm test'],
+    ['cat <<EOF > a.txt\r\nsome text\r\nEOF', 'Running cat <<EOF > a.txt …'],
+    ['', 'Running a command'],
+    [`echo ${'x'.repeat(500)}`, `Running echo ${'x'.repeat(194)}…`],
+  ])('shows the first line of `%s`, without the folders', (command, words) => {
     expect(runs(command)).toBe(words);
   });
 
@@ -79,8 +68,8 @@ describe('what the builder is doing, in words', () => {
     const file = { filePath: '/w/shop/a.ts' };
     expect(tool('read', 'running', file)).toBe('Reading a.ts');
     expect(tool('apply_patch', 'running', file)).toBe('Editing a.ts');
-    expect(tool('bash', 'running', { command: 'mysql -phunter2' })).toBe(
-      'Running mysql',
+    expect(tool('bash', 'running', { command: 'mysql -h db' })).toBe(
+      'Running mysql -h db',
     );
     expect(tool('read', 'completed', file)).toBeNull();
   });
@@ -96,5 +85,46 @@ describe('what the builder is doing, in words', () => {
     expect(buildStepOf('not json', [])).toBeNull();
     expect(buildStepOf('null', [])).toBeNull();
     expect(buildStepOf('{"type":"result"}', [])).toBeNull();
+  });
+
+  it('has the agent’s own words, in the order they came, and not its report', () => {
+    const message = (...content: unknown[]) =>
+      agentSaid(
+        JSON.stringify({ type: 'assistant', message: { content } }),
+        ['/w/shop'],
+        hide,
+      );
+    expect(
+      message(
+        { type: 'thinking', thinking: 'secret thoughts' },
+        { type: 'text', text: 'The code is in\n/w/shop/a.ts.' },
+        {
+          type: 'tool_use',
+          name: 'Read',
+          input: { file_path: '/w/shop/a.ts' },
+        },
+        { type: 'tool_use', name: 'Bash', input: { command: 'npm test' } },
+      ),
+    ).toEqual([
+      { kind: 'said', text: 'The code is in shop/a.ts.' },
+      { kind: 'did', text: 'Reading a.ts' },
+      { kind: 'did', text: 'Running npm test' },
+    ]);
+    expect(
+      message({ type: 'text', text: '```json\n{"result":"done"}' }),
+    ).toEqual([]);
+    expect(
+      message({ type: 'text', text: 'word '.repeat(500) })[0].text,
+    ).toHaveLength(400);
+    expect(message(null)).toEqual([]);
+    expect(
+      agentSaid(
+        JSON.stringify({
+          type: 'text',
+          part: { text: 'I look at the basket.' },
+        }),
+        [],
+      ),
+    ).toEqual([{ kind: 'said', text: 'I look at the basket.' }]);
   });
 });

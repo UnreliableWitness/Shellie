@@ -47,6 +47,25 @@ export type StartOutcome =
   | { ok: true }
   | { ok: false; reason: string; taken?: true };
 
+/** Who follows a task's setup. What it is at when the watch begins comes first. */
+export type SetupWatch = {
+  /** A step began or ended; one that ended before the watch began is not told. */
+  step: (s: {
+    def: SetupStepDef;
+    status: SetupState['steps'][number]['status'];
+    ms?: number;
+  }) => void;
+  /** A line the setup itself printed. */
+  line: (text: string) => void;
+  /** The Setup tab opened, and runs these commands one after the other. */
+  tab: (id: string, commands: string[]) => void;
+  /** What the Setup tab prints, as it comes: with escape sequences, and with secrets. */
+  print: (text: string) => void;
+};
+
+/** How long a stopped setup may take to end. */
+const STOP_WAIT_MS = 10_000;
+
 const failed = (reason: string) => ({ ok: false as const, reason });
 const cutOff = (reason: string) => ({
   ...failed(reason),
@@ -77,7 +96,14 @@ export type TaskSetupDeps = SetupPlanDeps &
     runner: Pick<SetupRunner, 'run'>;
     terminals: Pick<
       TerminalManager,
-      'on' | 'off' | 'has' | 'exitCode' | 'exitedAt' | 'runMs'
+      | 'on'
+      | 'off'
+      | 'has'
+      | 'exitCode'
+      | 'exitedAt'
+      | 'runMs'
+      | 'buffer'
+      | 'end'
     >;
     telemetry: Pick<Telemetry, 'event' | 'metric' | 'exception'>;
     broadcast: <K extends 'setup' | 'notice'>(
@@ -122,8 +148,16 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const homeWaits = new Map<string, boolean>();
   /** When each task's first setup ended, its commands aside: what is there at a retry can be a person's. */
   const ends = new Map<string, number>();
+  /** When a Setup tab that Shellie stopped itself was seen to end: one that is stopped keeps no exit. */
+  const stopped = new Map<string, number>();
   /** What `setupDone` looks at again: a setup ended, or the tab with this id was stopped. */
   const waiting = new Set<(stoppedTab?: string) => void>();
+  const watches = new Map<string, Set<SetupWatch>>();
+  /** What ends each setup that runs, and its end. */
+  const runs = new Map<
+    string,
+    { stop: AbortController; over: Promise<void> }
+  >();
 
   /** Clears every workspace's reopen mark, in the same store write as `patch`. */
   const endReopen = (taskId: string, patch: Partial<Task>) =>
@@ -162,6 +196,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
   const runSetup = async (
     taskId: string,
+    signal: AbortSignal,
     finished?: SetupStepDef[],
   ): Promise<void> => {
     let state: SetupState | undefined;
@@ -209,8 +244,17 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       setupStates.set(taskId, current);
       const result = await runner.run(plan, {
         ...resume,
+        signal,
         onEvent: (e) => {
           applySetupEvent(current, e);
+          for (const w of watches.get(taskId) ?? [])
+            if (e.type === 'log') w.line(e.line);
+            else if (e.type === 'step')
+              w.step({
+                def: current.steps[e.index].def,
+                status: e.status,
+                ms: e.ms,
+              });
           if (e.type === 'step' && e.ms !== undefined)
             tel.metric(
               `setup.step.${steps[e.index]?.kind ?? 'unknown'}`,
@@ -244,25 +288,40 @@ export function createTaskSetup(deps: TaskSetupDeps) {
           };
           const setupTab = commands.length > 0 ? [setupTerminal(commands)] : [];
           setupTabs.set(taskId, setupTab[0]?.id ?? null);
+          if (setupTab[0])
+            for (const w of watches.get(taskId) ?? [])
+              w.tab(setupTab[0].id, commands);
+          /** Opens tabs until the setup is stopped; those that are open then stay, but for the Setup tab. */
+          const open = async (of: Task, defs: TerminalDef[]) => {
+            const opened: TerminalDef[] = [];
+            for (const def of defs) {
+              if (signal.aborted) break;
+              await spawnTerminal(of, def);
+              if (signal.aborted && setupTab.includes(def)) {
+                await terminals.end(def.id);
+                break;
+              }
+              tel.event('terminal.opened', { kind: def.kind, initial: true });
+              opened.push(def);
+            }
+            return opened;
+          };
           if (isReopening(cur)) {
             const restored = restoredTerminals(cur);
             await startRestored(cur, restored);
-            for (const def of setupTab) {
-              await spawnTerminal({ ...cur, terminals: restored }, def);
-              tel.event('terminal.opened', { kind: def.kind, initial: true });
-            }
+            const opened = await open(
+              { ...cur, terminals: restored },
+              setupTab,
+            );
             await mutateTask(taskId, (t) => {
-              t.terminals = [...restored, ...setupTab];
+              t.terminals = [...restored, ...opened];
             });
             return;
           }
           const defs = [...initialTerminals(cur), ...setupTab];
-          for (const def of defs) {
-            await spawnTerminal({ ...cur, terminals: defs }, def);
-            tel.event('terminal.opened', { kind: def.kind, initial: true });
-          }
+          const opened = await open({ ...cur, terminals: defs }, defs);
           await mutateTask(taskId, (t) => {
-            t.terminals = [...t.terminals, ...defs];
+            t.terminals = [...t.terminals, ...opened];
           });
         },
         updateWorkItem: async () => {
@@ -330,7 +389,11 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     running.add(taskId);
     // A new setup opens a Setup tab of its own, or none; a retry may go on after the step that opened it.
     if (!finished) setupTabs.set(taskId, null);
-    void runSetup(taskId, finished);
+    const stop = new AbortController();
+    const over = runSetup(taskId, stop.signal, finished).finally(() => {
+      if (runs.get(taskId)?.stop === stop) runs.delete(taskId);
+    });
+    runs.set(taskId, { stop, over });
   };
 
   /** Runs a failed setup again from the first step that is not done. */
@@ -513,6 +576,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const forget = (taskId: string) => {
     setupStates.delete(taskId);
     failures.delete(taskId);
+    const tab = setupTabs.get(taskId);
+    if (tab) stopped.delete(tab);
     setupTabs.delete(taskId);
     homeWaits.delete(taskId);
     ends.delete(taskId);
@@ -527,10 +592,63 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     if (end === undefined || running.has(taskId)) return null;
     const tab = setupTabs.get(taskId);
     if (!tab) return end;
+    if (isStopped(tab)) return Math.max(end, stopped.get(tab) ?? end);
     const at = terminals.exitedAt(tab);
     // Opened during that setup, unless it was started again since.
     if (at === null || at - terminals.runMs(tab) > end) return null;
     return Math.max(end, at);
+  };
+
+  /** Whether this Shellie stopped the Setup tab with this id and saw it end. */
+  const isStopped = (terminalId: string): boolean =>
+    stopped.has(terminalId) && !terminals.has(terminalId);
+
+  /** Follows the setup of a task until the function it gives is called. */
+  const watchSetup = (taskId: string, w: SetupWatch): (() => void) => {
+    const tab = () => {
+      const task = store.state.tasks.find((t) => t.id === taskId);
+      const id = task && setupTabOf(task);
+      return id ? task.terminals.find((t) => t.id === id) : undefined;
+    };
+    const onData = (id: string, text: string) => {
+      const opened = setupTabs.get(taskId);
+      if (id === (opened === undefined ? tab()?.id : opened)) w.print(text);
+    };
+    const all = watches.get(taskId) ?? new Set();
+    watches.set(taskId, all.add(w));
+    const now = setupStates
+      .get(taskId)
+      ?.steps.find((s) => s.status === 'running');
+    if (now) w.step({ def: now.def, status: 'running' });
+    const there = tab();
+    if (there) {
+      w.tab(there.id, there.setupCommands ?? []);
+      const printed = terminals.buffer(there.id);
+      if (printed) w.print(printed);
+    }
+    terminals.on('data', onData);
+    return () => {
+      terminals.off('data', onData);
+      all.delete(w);
+      if (all.size === 0 && watches.get(taskId) === all) watches.delete(taskId);
+    };
+  };
+
+  /**
+   * Ends the task's setup, with its commands, as they end when the task is removed. The task stays, set up in part,
+   * and so do the tabs a person has open in it.
+   */
+  const stopSetup = async (taskId: string): Promise<void> => {
+    const run = runs.get(taskId);
+    if (run) {
+      run.stop.abort();
+      await withTimeout(run.over, STOP_WAIT_MS, () => undefined);
+    }
+    const task = store.state.tasks.find((t) => t.id === taskId);
+    const tab = task && setupTabOf(task);
+    if (!tab || terminals.exitCode(tab) !== null) return;
+    if (await terminals.end(tab)) stopped.set(tab, Date.now());
+    tabStopped(tab);
   };
 
   /** Tells `setupDone` that a tab was stopped, which gives no exit. */
@@ -548,6 +666,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     start: startSetupInBackground,
     retry,
     setupDone,
+    watchSetup,
+    stopSetup,
     startItem,
     taskOfBuild,
     endReopen,
@@ -555,6 +675,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     endedAt,
     forget,
     tabStopped,
+    isStopped,
   };
 }
 

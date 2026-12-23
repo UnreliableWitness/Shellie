@@ -28,7 +28,7 @@ const PUSH_TIMEOUT_MS = 120_000;
 const FETCH_TIMEOUT_MS = 120_000;
 
 /** Generous for a large checkout and its hooks (git-lfs on a slow disk), but a hung `worktree add` still fails (#148). */
-const WORKTREE_TIMEOUT_MS = 300_000;
+export const WORKTREE_TIMEOUT_MS = 300_000;
 
 /** Fails ssh instead of waiting on a passphrase or host-key question no one can see. Agent keys still work. */
 const BATCH_SSH = 'ssh -o BatchMode=yes';

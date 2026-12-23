@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
+import type { BuildLiveChange } from '../../../shared/buildLive';
 import { botItemKey } from '../../../shared/botTracker';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
@@ -19,6 +20,8 @@ import {
 import { overlay } from '../../test-helpers/trackerParts';
 import type { Tracker } from '../../trackers/Tracker';
 import { writeTags } from '../run/itemLock';
+import { createBuildLive, type BuildTeller } from './buildLive';
+import { createLiveLogs } from './liveLog';
 
 /**
  * A build for real, from the look to a pull request: a real test project, real agents, and the app's own handlers,
@@ -110,6 +113,25 @@ describe.skipIf(!MODEL)(
         const clone = path.join(data, 'shellie-test');
         const out: Record<string, unknown> = {};
         const lines: string[] = [];
+        // What the pages are told, as a window that follows gets it; each start of Shellie reads the log anew.
+        const logs = path.join(data, 'live');
+        const changes: { at: number; change: BuildLiveChange }[] = [];
+        let worktreesOf = (): string[] => [];
+        const teller = () =>
+          createBuildLive({
+            logs: createLiveLogs(logs),
+            foldersOf: () => ({
+              folders: [
+                { path: data, as: 'Shellie’s folder' },
+                { path: os.homedir(), as: '~' },
+              ],
+              worktrees: worktreesOf(),
+            }),
+            isFollowed: () => true,
+            tell: (change) => changes.push({ at: Date.now(), change }),
+            now: Date.now,
+          });
+        let live = teller();
         const made: Made[] = [];
         const notUndone: string[] = [];
         let branch: string | null = null;
@@ -205,7 +227,11 @@ describe.skipIf(!MODEL)(
             ).toISOString(),
             receiverPort: (receiver.address() as AddressInfo).port,
             onLine: (_id, line) => lines.push(line),
+            live: new Proxy({} as BuildTeller, {
+              get: (_, k: keyof BuildTeller) => live[k],
+            }),
           });
+          worktreesOf = () => app.store.state.tasks.map((t) => t.worktreePath);
           let s = await app.start();
           quit = () => s.bots.quit();
           const buildOf = (i: Made) =>
@@ -271,6 +297,7 @@ describe.skipIf(!MODEL)(
           const { taskId } = stopped as Build;
 
           // 2. The next start goes on by itself.
+          live = teller();
           s = await app.start();
           await until('the end of the build', async () => {
             const b = buildOf(total);
@@ -415,6 +442,29 @@ describe.skipIf(!MODEL)(
               await undo(`close ${i.id}`, () => close(i.id));
             }
           }
+          const gaps = changes
+            .slice(1)
+            .map((c, i) => c.at - changes[i].at)
+            .toSorted((a, b) => a - b);
+          out.live = {
+            changes: changes.length,
+            shortestGapMs: gaps[0],
+            phases: [
+              ...new Set(changes.flatMap((c) => c.change.now?.what ?? [])),
+            ],
+            // The longest of each command that printed.
+            outputs: changes
+              .flatMap((c) => (c.change.output ? [c.change.output] : []))
+              .filter((o, i, all) => o.command !== all[i + 1]?.command),
+            logs: fs.existsSync(logs)
+              ? fs
+                  .readdirSync(logs, { recursive: true, encoding: 'utf8' })
+                  .filter((f) => f.endsWith('.jsonl'))
+                  .map((f) =>
+                    fs.readFileSync(path.join(logs, f), 'utf8').split('\n'),
+                  )
+              : [],
+          };
           out.items = made;
           out.notUndone = notUndone;
           out.minutes = (Date.now() - began) / 60_000;

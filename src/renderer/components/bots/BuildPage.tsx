@@ -2,7 +2,6 @@ import { useRef, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
 import type { BotRunView } from '../../../shared/botView';
 import type { BuildingView, BuildView } from '../../../shared/buildView';
-import { eur } from '../../format';
 import { HelpTip, PageHeader } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { ItemId } from './BotBits';
@@ -12,23 +11,16 @@ import {
   BuildTopButtons,
   BuildTopSays,
 } from './BuildResult';
-import { BuildSteps, MinutesTip } from './BuildSteps';
+import { BuildSteps, MinutesTip, UsedTip } from './BuildSteps';
 import {
   buildWhen,
   isGoing,
   millions,
   minutesWords,
-  roundsNow,
+  usedWords,
 } from './buildWords';
 import { Rail } from './ImplementResult';
 import { useBuildActs, useNow } from './useBuild';
-
-const tokensWords = (n: number): string =>
-  n < 50_000 ? `${n.toLocaleString('en-US')} tokens` : `${millions(n)} tokens`;
-const usedWords = (u: { tokens: number; eur: number | null }): string =>
-  [tokensWords(u.tokens), u.eur === null ? null : eur(u.eur)]
-    .filter(Boolean)
-    .join(' · ');
 
 function Used({ b }: { b: BuildView }) {
   const { used } = b;
@@ -36,29 +28,8 @@ function Used({ b }: { b: BuildView }) {
   const worked =
     used.workedMs +
     (used.since ? Math.max(0, now - Date.parse(used.since)) : 0);
-  const isLater = b.rounds.length > roundsNow(b).length;
   return (
-    <Rail
-      title="What it used"
-      tip={
-        <HelpTip label="What it used">
-          <p>
-            <strong>Tokens</strong> are everything the building and the
-            reviewing agents read and wrote, in every round
-            {isLater ? ', also before the last try' : ''}.
-          </p>
-          <p>
-            Building: {usedWords(used.builder)}. Reviewing:{' '}
-            {usedWords(used.reviewer)}.
-          </p>
-          <p>
-            <strong>Cost</strong> is those tokens at Shellie&rsquo;s own prices.
-            It is left out when Shellie has no price for the model.
-          </p>
-          <p>The check whether the item is clear is not in it.</p>
-        </HelpTip>
-      }
-    >
+    <Rail title="What it used" tip={<UsedTip b={b} />}>
       <span>{usedWords(used)}</span>
       <span>
         {minutesWords(worked)} <MinutesTip label="How long it worked" />
@@ -199,6 +170,7 @@ export function BuildPage({
             <BuildSteps
               project={project}
               b={b}
+              isOpening={acts.busy === 'openPulls'}
               clear={
                 <ClearDetails b={b}>
                   {open && (

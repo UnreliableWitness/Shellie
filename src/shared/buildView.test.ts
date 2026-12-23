@@ -15,7 +15,6 @@ import {
   buildWaits,
   elsewhere,
   hiding,
-  stepped,
   taskWork,
   type BuildAct,
   type BuildFacts,
@@ -33,7 +32,6 @@ const facts = (over: Partial<BuildFacts> = {}): BuildFacts => ({
     ],
   },
   folders: [],
-  doing: null,
   comment: null,
   owed: null,
   ...over,
@@ -688,10 +686,12 @@ describe('the task’s row', () => {
   });
 });
 
-it('remembers the three things before the last', () => {
-  const all = ['a', 'b', 'c', 'd', 'e'].reduce<ReturnType<
-    typeof stepped
-  > | null>(stepped, null);
-  expect(all).toEqual({ says: 'e', before: ['d', 'c', 'b'] });
-  expect(stepped(all, 'e')).toBe(all);
+it('has how long each step took, and null for a build from before that was kept', () => {
+  const round = aRound({ checkMs: 5000 });
+  const v = view({ setupMs: 1000, beforeMs: 2000, rounds: [round] });
+  expect(v.took).toEqual({ setupMs: 1000, beforeMs: 2000 });
+  expect(v.rounds[0].check.workedMs).toBe(5000);
+  const old = view({ rounds: [aRound()] });
+  expect(old.took).toEqual({ setupMs: null, beforeMs: null });
+  expect(old.rounds[0].check.workedMs).toBeNull();
 });

@@ -184,7 +184,20 @@ export function createLaneActs(core: LaneCore) {
         if (!b || isUnsettled(b)) return no(GONE);
         // The second of two presses gets what the first one opened.
         if (b.state === 'opened') return { ok: true as const, pulls: b.pulls };
-        return openPulls(core, b).catch((e: unknown) => no(errorMessage(e)));
+        d.live?.phase(b, { what: 'pulls' });
+        const r = await openPulls(core, b).catch((e: unknown) =>
+          no(errorMessage(e)),
+        );
+        d.live?.came(
+          b,
+          r.ok
+            ? { tone: 'good' }
+            : {
+                text: `The pull requests were not opened: ${r.reason}`,
+                tone: 'bad',
+              },
+        );
+        return r;
       }),
   };
 }

@@ -9,6 +9,12 @@ import {
 } from '../../../shared/bots';
 import { BOT_REFUSALS, type BotRunLog } from '../../../shared/botView';
 import {
+  LIVE_LINES,
+  type BuildLive,
+  type BuildLiveChange,
+  type BuildLogLine,
+} from '../../../shared/buildLive';
+import {
   BUILD_REFUSALS,
   buildRefusal,
   buildView,
@@ -17,32 +23,30 @@ import {
   FOLLOW_MS,
   hiding,
   lastSession,
-  LOG_LINES,
-  stepped,
   taskWork,
   type BotWork,
   type BuildAct,
-  type BuildDoing,
   type BuildFacts,
   type BuildingView,
-  type BuildLog,
   type BuildTakenOver,
   type BuildView,
   type Folder,
 } from '../../../shared/buildView';
 import { errorMessage } from '../../../shared/errors';
-import type { Events, Handlers } from '../../../shared/ipc';
+import type { Handlers } from '../../../shared/ipc';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { callingWindow } from '../../ipc/callingWindow';
 import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
-import { buildStepOf } from './buildProgress';
+import { createBuildLive } from './buildLive';
+import { agentSaid } from './buildProgress';
 import type { BuildStore } from './BuildStore';
 import type { BotRun } from '../BotStore';
 import { clearSaid } from './handOver';
 import { stuckComment } from './item';
 import type { Lane } from './lane';
+import { createLiveLogs } from './liveLog';
 
 type Channel = Extract<keyof Handlers, `build:${string}`>;
 export type BuildHandlers = Pick<
@@ -67,8 +71,8 @@ export type BuildHandlerNeeds = {
   openOpencode?: TaskServices['openOpencode'];
   /** What the Implementer does in tasks changed. */
   work?: (work: BotWork) => void;
-  /** A line of a build that a window follows. */
-  buildLine?: (line: Events['build:line']) => void;
+  /** What changed in a build that a window follows. */
+  buildLive?: (change: BuildLiveChange) => void;
 };
 
 type Deps = BuildHandlerNeeds & {
@@ -77,6 +81,8 @@ type Deps = BuildHandlerNeeds & {
   /** Why there is no lane although it builds: its builds could not be read (`Bots.buildsUnread`). */
   unread?: () => string | null;
   runLog: (project: string, id: string) => Promise<BotRunLog | null>;
+  /** Where bots run (`botsDirOf`): the logs of the builds are beside those of the runs. */
+  botsDir: string;
   projects: () => string[];
   settingsOf: (project: string) => BotsSettings;
   /** Throws for a project that is not in Shellie. */
@@ -97,8 +103,6 @@ const no = (reason: string) => ({ ok: false as const, reason });
 export function createBuildHandlers(d: Deps) {
   const tasks = () => d.tasks?.() ?? [];
 
-  /** What the agent that works now does. One build goes on at a time, so there is one. */
-  let doing: { buildId: string; doing: BuildDoing } | null = null;
   /** Which builds are followed, by window, and until when. */
   const followed = new Map<string, { buildId: string; until: number }>();
   const isFollowed = (buildId: string): boolean => {
@@ -157,7 +161,6 @@ export function createBuildHandlers(d: Deps) {
         })),
       },
       folders: foldersOf(task),
-      doing: doing?.buildId === b.id ? doing.doing : null,
       comment: b.state === 'stuck' ? stuckComment(b) : null,
       owed: owed
         ? `The work item does not show this yet: ${owed.reason} Shellie tries again by itself.`
@@ -357,17 +360,72 @@ export function createBuildHandlers(d: Deps) {
     }
   };
 
-  /** The lines an agent printed, as words; one that says what the line before it said is left out. */
-  const wordsOf = (log: string, b: Build): string[] => {
+  const live = createBuildLive({
+    logs: createLiveLogs(d.botsDir),
+    foldersOf: (b) => {
+      const task = taskOf(b);
+      return {
+        folders: foldersOf(task),
+        worktrees: task
+          ? activeWorkspaces(task).map((w) => w.worktreePath)
+          : [],
+      };
+    },
+    isFollowed,
+    tell: (change) => d.buildLive?.(change),
+    now: d.now,
+  });
+
+  /** The log of a build from before there was one: what the agents of each round printed, without its times. */
+  const oldLog = async (b: Build): Promise<BuildLogLine[]> => {
     const task = taskOf(b);
     const worktrees = task
       ? activeWorkspaces(task).map((w) => w.worktreePath)
       : [];
-    return log
-      .split('\n')
-      .flatMap((line) => buildStepOf(line, worktrees) ?? [])
-      .filter((says, i, all) => says !== all[i - 1])
-      .slice(-LOG_LINES);
+    const hide = hiding(foldersOf(task));
+    const lines: Omit<BuildLogLine, 'n' | 'at'>[] = [];
+    for (let round = 1; round <= b.rounds.length; round++)
+      for (const kind of ['build', 'review'] as const) {
+        const kept = await d.runLog(b.project, buildLogId(b.id, kind, round));
+        const said = (kept?.log ?? '')
+          .split('\n')
+          .flatMap((line) => agentSaid(line, worktrees, hide))
+          .filter((x, i, all) => x.text !== all[i - 1]?.text);
+        if (said.length === 0) continue;
+        lines.push({
+          who: 'shellie',
+          kind: 'mark',
+          text: `Round ${round}, ${kind === 'build' ? 'the builder' : 'the reviewer'}`,
+        });
+        for (const x of said)
+          lines.push({ who: kind === 'build' ? 'builder' : 'reviewer', ...x });
+      }
+    // Before every line of the log itself, whose numbers begin at 1.
+    return lines
+      .slice(-LIVE_LINES)
+      .map((l, i, all) => ({ ...l, n: i - all.length, at: null }));
+  };
+
+  let older: { id: string; lines: BuildLogLine[] } | null = null;
+  /** What a build did before its log began, as one that ran when Shellie was updated; nothing when that has it all. */
+  const before = async (
+    b: Build,
+    log: BuildLogLine[],
+  ): Promise<BuildLogLine[]> => {
+    const [first] = log;
+    const [round] = b.rounds;
+    if (!round || (first?.at && first.at <= round.startedAt)) return [];
+    if (log.length >= LIVE_LINES) return [];
+    if (older?.id !== b.id) {
+      const lines = await oldLog(b);
+      // What the log has of the agents is the end of what they printed.
+      let both = log.filter((l) => l.who !== 'shellie').length;
+      while (lines.length > 0 && both > 0)
+        if (lines.pop()?.who !== 'shellie') both -= 1;
+      while (lines.at(-1)?.who === 'shellie') lines.pop();
+      older = { id: b.id, lines };
+    }
+    return older.lines;
   };
 
   /** Opens the tab of a build that is the person's now. When it does not open, they can press again. */
@@ -495,7 +553,7 @@ export function createBuildHandlers(d: Deps) {
     'build:letGo': (project, buildId) =>
       act(project, buildId, 'letGo', (lane) => lane.letGo(buildId)),
 
-    'build:log': async (project, buildId, follow): Promise<BuildLog> => {
+    'build:log': async (project, buildId, follow): Promise<BuildLive> => {
       d.connectionOf(project);
       if (!d.builds) throw new Error(BUILD_REFUSALS.off);
       const lane = d.lane();
@@ -507,18 +565,11 @@ export function createBuildHandlers(d: Deps) {
         followed.set(key, { buildId, until: d.now() + FOLLOW_MS });
       else if (follow === false) followed.delete(key);
       const going = lane.state().current?.id === buildId && lane.busy();
-      for (let round = b.rounds.length; round > 0; round--)
-        for (const kind of ['review', 'build'] as const) {
-          const kept = await d.runLog(project, buildLogId(b.id, kind, round));
-          const lines = kept?.log ? wordsOf(kept.log, b) : [];
-          if (lines.length > 0)
-            return {
-              lines,
-              of: kind === 'build' ? 'builder' : 'reviewer',
-              going,
-            };
-        }
-      return { lines: [], of: null, going };
+      const now = await live.read(b);
+      const lines = [...(await before(b, now.lines)), ...now.lines].slice(
+        -LIVE_LINES,
+      );
+      return { ...now, lines, going };
     },
   };
   const ofBuild = (lane: Lane, project: string, id: string) => {
@@ -533,23 +584,8 @@ export function createBuildHandlers(d: Deps) {
     runOf,
     buildingOf,
     changed,
-    /** A line an agent of a build printed, without secrets (`BuildNeeds.onLine`). */
-    line: (buildId: string, line: string): void => {
-      const b = d.lane()?.current();
-      if (!b || b.id !== buildId) return;
-      const task = taskOf(b);
-      const says = buildStepOf(
-        line,
-        task ? activeWorkspaces(task).map((w) => w.worktreePath) : [],
-      );
-      if (says === null) return;
-      const was = doing?.buildId === buildId ? doing.doing : null;
-      const next = stepped(was, says);
-      if (next === was) return;
-      doing = { buildId, doing: next };
-      if (isFollowed(buildId))
-        d.buildLine?.({ project: b.project, buildId, doing: next });
-    },
+    /** Told by the lane what goes on in a build (`BuildNeeds.live`). */
+    live,
   };
 }
 

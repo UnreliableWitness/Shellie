@@ -67,6 +67,7 @@ export class PtyHostClient {
         ...(o.onLine ? { lines: true as const } : {}),
         ...(o.lineMax === undefined ? {} : { lineMax: o.lineMax }),
         ...(o.bothOutputs ? { bothOutputs: true } : {}),
+        ...(o.lineStates ? { lineStates: true } : {}),
         ...(o.ownGroup ? { ownGroup: true } : {}),
       });
     });

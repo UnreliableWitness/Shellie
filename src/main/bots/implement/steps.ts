@@ -1,6 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { holdsLane, isUnbilled, type Build } from '../../../shared/botBuild';
+import { SETUP_MAX_MS } from '../../../shared/buildLive';
+import {
+  holdsLane,
+  isUnbilled,
+  type Build,
+  type TestOutcome,
+} from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
 import { isOpencodeModel } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
@@ -19,7 +25,13 @@ import { placeBrain, type BrainFiles } from '../brainFolder';
 import { withCeiling, type Room } from '../ceiling';
 import { BotLimitReached } from '../opencodeBot';
 import { repoFolder } from '../prepare';
-import { buildLogId, type buildAgent, type BuildAgentCall } from './buildAgent';
+import {
+  BUILD_TIMES,
+  buildLogId,
+  type buildAgent,
+  type BuildAgentCall,
+} from './buildAgent';
+import type { BuildTeller, Came, MaskPart } from './buildLive';
 import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
 import type { BuildStore } from './BuildStore';
 import { baselineOf, checkRound, isAsChecked, type CheckDeps } from './check';
@@ -33,7 +45,13 @@ import {
 } from './look';
 import { askOpencode } from './opencodeHere';
 import { isInGit, pluginBlock } from './opencodePlugins';
-import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
+import {
+  REVIEW_MS,
+  type AgentEnd,
+  type Heard,
+  type PipelineSteps,
+} from './pipeline';
+import { followSetup, setupOverdue } from './setupWatch';
 
 export type StepsDeps = {
   builds: Pick<BuildStore, 'save' | 'get'>;
@@ -66,6 +84,10 @@ export type StepsDeps = {
   root: string;
   /** Each line an agent of the build prints, without secrets. */
   onLine?: (build: Build, line: string) => void;
+  /** Told what goes on, for the pages. */
+  live?: BuildTeller;
+  /** Tests only: `SETUP_MAX_MS`. */
+  setupMaxMs?: number;
   now: () => number;
 };
 
@@ -116,6 +138,47 @@ export const namedWork = (
       [],
     );
 
+/** How an agent's call ended, for the log. What it reported, the build's save says. */
+const agentCame = (end: AgentEnd): Came => {
+  switch (end.end) {
+    case 'report':
+      return {};
+    case 'failed':
+      return { text: `The agent stopped: ${end.reason}`, tone: 'bad' };
+    case 'timeout':
+      return { text: 'The agent was stopped: its time was over', tone: 'bad' };
+    case 'session-gone':
+      return { text: 'Its conversation is gone, so it starts a new one' };
+    default:
+      return { text: 'The agent stopped: a limit was reached', tone: 'warn' };
+  }
+};
+
+/** "The tests in web: 12 passed, 1 failed". */
+function testsCame(what: 'tests-before' | 'tests', t: TestOutcome): Came {
+  const head = `The tests ${what === 'tests' ? '' : 'before the change '}in ${t.repo}`;
+  switch (t.result) {
+    case 'passed':
+    case 'failed': {
+      const isGood = t.result === 'passed';
+      const counts = [
+        t.passed === null ? null : `${t.passed} passed`,
+        t.failed ? `${t.failed} failed` : null,
+      ].filter(Boolean);
+      return {
+        text: `${head}: ${counts.join(', ') || (isGood ? 'they pass' : `they fail, with exit code ${t.exitCode}`)}`,
+        tone: isGood ? 'good' : what === 'tests' ? 'bad' : 'warn',
+      };
+    }
+    case 'timed-out':
+      return { text: `${head}: ended, they took too long`, tone: 'bad' };
+    case 'no-command':
+      return { text: `${head}: Shellie knows no test command`, tone: 'warn' };
+    case 'not-run':
+      return { text: `${head} could not be run`, tone: 'bad' };
+  }
+}
+
 /** The state machine's steps on the app's services. */
 export function createSteps(d: StepsDeps): PipelineSteps {
   const { ops, setup, launch, leaks } = d.services;
@@ -145,10 +208,57 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     });
   };
 
+  const maskPartOf =
+    (b: Build): MaskPart =>
+    (data, carry, final) =>
+      leaks.mask({ id: b.id, taskId: b.taskId ?? '' }, data, carry, final);
   const maskOf = (b: Build) => (text: string) =>
-    leaks.mask({ id: b.id, taskId: b.taskId ?? '' }, text, '', true).text;
+    maskPartOf(b)(text, '', true).text;
 
-  const checkDeps = async (b: Build): Promise<CheckDeps> => {
+  const { live } = d;
+  /** Runs a phase of the build. One that throws was stopped, or failed: the build's save says which. */
+  const during = async <T>(
+    b: Build,
+    phase: Parameters<BuildTeller['phase']>[1],
+    fn: () => Promise<T>,
+    came: (x: T) => Came = () => ({}),
+  ): Promise<T> => {
+    live?.phase(b, phase);
+    try {
+      const x = await fn();
+      live?.came(b, came(x));
+      return x;
+    } catch (e) {
+      live?.came(b, { cut: true });
+      throw e;
+    }
+  };
+
+  /** The page's look at a run of the tests. `null`: only looks, which are over in a moment. */
+  const watchOf = (
+    b: Build,
+    what: 'tests-before' | 'tests' | null,
+  ): CheckDeps['watch'] => {
+    if (!live || what === null) return undefined;
+    return {
+      looks: () => live.phase(b, { what: 'commits' }),
+      tests: (repo, command, limitMs) => {
+        live.phase(b, { what, repo, limitMs });
+        live.command(b, { command, mask: maskPartOf(b) });
+      },
+      print: (text) => live.print(b, text),
+      tested: (outcome) => {
+        // One that did not begin has no phase yet.
+        live.phase(b, { what, repo: outcome.repo });
+        live.came(b, testsCame(what, outcome));
+      },
+    };
+  };
+
+  const checkDeps = async (
+    b: Build,
+    what: 'tests-before' | 'tests' | null = null,
+  ): Promise<CheckDeps> => {
     const names = await namesOf(b);
     await leaks.prepare(b.taskId ?? '');
     return {
@@ -162,6 +272,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       },
       commands: d.services.commandsFor,
       mask: maskOf(b),
+      watch: watchOf(b, what),
       env: async (repo) => d.services.testsEnv(repo),
       mark: async (testMark) => {
         const now = d.builds.get(b.id);
@@ -256,7 +367,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
                 },
               },
               signal: held,
-              onLine: (line) => d.onLine?.(b, line),
+              onLine: (line, quietMs) => {
+                d.onLine?.(b, line);
+                live?.agent(b, line, quietMs);
+              },
             }),
           ),
       });
@@ -321,6 +435,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         project: repo ?? deps.place,
       });
       signal.throwIfAborted();
+      live?.phase(b, { what: 'worktree' });
       try {
         const task = await setup.create(input, {
           startItem: 'after',
@@ -337,31 +452,90 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     },
 
     setupDone: async (b, signal) => {
-      const task = taskOf(b);
-      const done = await setup.setupDone(task.id, signal);
-      if (done.ok || !done.cutOff || signal.aborted) return done;
-      await d.setupAgain(taskOf(b));
-      return setup.setupDone(task.id, signal);
+      const { id } = taskOf(b);
+      const maxMs = d.setupMaxMs ?? SETUP_MAX_MS;
+      await leaks.prepare(id);
+      /** Waits for the setup, which was waited for `spentMs` before. */
+      const waited = async (spentMs: number) => {
+        const leftMs = Math.max(0, maxMs - spentMs);
+        const from = d.now();
+        const late = new AbortController();
+        const timer = setTimeout(() => late.abort(), leftMs);
+        const unfollow = live
+          ? followSetup(live, b, {
+              watch: (w) => setup.watchSetup(id, w),
+              mask: maskPartOf(b),
+              leftMs: () => Math.max(0, leftMs - (d.now() - from)),
+            })
+          : () => undefined;
+        try {
+          const done = await setup.setupDone(
+            id,
+            AbortSignal.any([signal, late.signal]),
+          );
+          const took = d.now() - from;
+          // More than there was, and the time was not over: the computer slept meanwhile.
+          const known = took >= 0 && (took <= leftMs || late.signal.aborted);
+          const tookMs = spentMs + (known ? Math.min(took, leftMs) : 0);
+          if (done.ok || signal.aborted || !late.signal.aborted)
+            return { ...done, tookMs };
+          const last = live?.printed(b) ?? null;
+          await setup.stopSetup(id);
+          return {
+            ok: false as const,
+            reason: setupOverdue(maxMs, last),
+            tookMs,
+          };
+        } finally {
+          clearTimeout(timer);
+          unfollow();
+        }
+      };
+      let done = await waited(b.setupMs ?? 0);
+      if (!done.ok && 'cutOff' in done && done.cutOff && !signal.aborted) {
+        await d.setupAgain(taskOf(b));
+        done = await waited(0);
+      }
+      live?.came(
+        b,
+        done.ok
+          ? { tone: 'good' }
+          : signal.aborted
+            ? { cut: true }
+            : { tone: 'bad' },
+      );
+      return done;
     },
 
     // `startItem` knows a start of its own (`Task.itemStart`) and does nothing twice; what was stored before a crash
     // does not tell whether the tracker got it.
     isStarted: async () => false,
 
-    startItem: async (b) => {
-      const others = await taken(b);
-      if (others) return others;
-      const done = await setup.startItem(taskOf(b).id, {
-        assignee: b.assignedTo,
-      });
-      if (done.ok) return done;
-      return done.taken
-        ? { ok: false, taken: true, reason: done.reason }
-        : { ok: false, reason: done.reason };
-    },
+    startItem: (b) =>
+      during(
+        b,
+        { what: 'start-item' },
+        async () => {
+          const others = await taken(b);
+          if (others) return others;
+          const done = await setup.startItem(taskOf(b).id, {
+            assignee: b.assignedTo,
+          });
+          if (done.ok) return done;
+          return done.taken
+            ? { ok: false, taken: true, reason: done.reason }
+            : { ok: false, reason: done.reason };
+        },
+        (done) => ({ tone: done.ok ? 'good' : 'bad' }),
+      ),
 
-    baseline: async (b, signal) => baselineOf(await checkDeps(b), b, signal),
-    check: async (b, signal) => checkRound(await checkDeps(b), b, signal),
+    baseline: async (b, signal) =>
+      baselineOf(await checkDeps(b, 'tests-before'), b, signal),
+    check: async (b, signal) => {
+      const checks = await checkRound(await checkDeps(b, 'tests'), b, signal);
+      live?.came(b);
+      return checks;
+    },
     unchanged: async (b, signal) => isAsChecked(await checkDeps(b), b, signal),
 
     build: async (b, ask, heard, signal) => {
@@ -412,18 +586,28 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           replies,
         });
       }
-      return agentCall(b, heard, signal, (common) => ({
-        ...common,
-        kind: 'build',
-        resume: ask.resume,
-        timeLeftMs: ask.timeLeftMs,
-        prompt,
-        out,
-        log: {
-          project: b.project,
-          id: buildLogId(b.id, 'build', b.rounds.length),
+      return during(
+        b,
+        {
+          what: 'agent',
+          limitMs: ask.timeLeftMs,
+          quietMs: BUILD_TIMES.quiet,
         },
-      }));
+        () =>
+          agentCall(b, heard, signal, (common) => ({
+            ...common,
+            kind: 'build',
+            resume: ask.resume,
+            timeLeftMs: ask.timeLeftMs,
+            prompt,
+            out,
+            log: {
+              project: b.project,
+              id: buildLogId(b.id, 'build', b.rounds.length),
+            },
+          })),
+        agentCame,
+      );
     },
 
     reviewWorld: async (b) => {
@@ -491,17 +675,23 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         checks: b.rounds.at(-1)?.checks ?? [],
         rounds: b.rounds,
       });
-      return agentCall(b, heard, signal, (common) => ({
-        ...common,
-        kind: 'review',
-        work,
-        prompt,
-        out,
-        log: {
-          project: b.project,
-          id: buildLogId(b.id, 'review', b.rounds.length),
-        },
-      }));
+      return during(
+        b,
+        { what: 'review', limitMs: REVIEW_MS, quietMs: BUILD_TIMES.quiet },
+        () =>
+          agentCall(b, heard, signal, (common) => ({
+            ...common,
+            kind: 'review',
+            work,
+            prompt,
+            out,
+            log: {
+              project: b.project,
+              id: buildLogId(b.id, 'review', b.rounds.length),
+            },
+          })),
+        agentCame,
+      );
     },
   };
 }
