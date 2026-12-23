@@ -167,7 +167,7 @@ export function ItemStart({
           onPick={onPick}
           onStart={onPick ? undefined : onStart}
           bots={menu}
-          onAway={off}
+          away={{ why: on.why, onPick: off }}
         />
       )}
     </span>
@@ -177,17 +177,19 @@ export function ItemStart({
 /** What the bot does, in words; a click opens the run it is about. */
 function BotSays({ on, label }: { on: BotOnItem; label: string }) {
   const { runId } = on;
+  const isReason = on.state === 'failed' && on.does === 'could not' && !!on.why;
+  const does = isReason ? `${on.does}: ${on.why}` : on.does;
   const text = (
     <>
       <Bot16Regular aria-hidden="true" />
       <span className="item-bot-text">
         <span className="item-bot-name">{on.bot} </span>
-        {on.does}
+        {does}
       </span>
     </>
   );
-  const full = `${on.bot} ${on.does}`;
-  const hint = on.why ? `${full}. ${on.why}` : full;
+  const full = `${on.bot} ${does}`;
+  const hint = on.why && !isReason ? `${full}. ${on.why}` : full;
   const className = `item-bot-says is-${on.state}`;
   return runId === null ? (
     <span className={className} title={hint} aria-label={hint} role="note">
@@ -199,7 +201,7 @@ function BotSays({ on, label }: { on: BotOnItem; label: string }) {
       className={className}
       title={hint}
       aria-label={`${label}: ${full}`}
-      aria-description={on.why ?? undefined}
+      aria-description={isReason ? undefined : (on.why ?? undefined)}
       onClick={() => {
         const { connectionId, setConnectionId, go } = useStore.getState();
         // The page is of the active project; Home shows items of the others too.

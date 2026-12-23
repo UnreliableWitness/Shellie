@@ -1957,16 +1957,19 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 
 /* What a bot does with a work item, in the row of that item (Sprint, Up next). */
 .item-bot {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   max-width: 100%;
   min-width: 0;
 }
 .item-bot-says {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  width: fit-content;
+  min-height: 24px;
   min-width: 0;
   max-width: 100%;
   border: 0;
@@ -1975,6 +1978,10 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   color: var(--text);
   font: inherit;
   text-align: left;
+}
+.home-upnext-row > .item-bot {
+  flex: none;
+  max-width: 60%;
 }
 button.item-bot-says {
   cursor: pointer;

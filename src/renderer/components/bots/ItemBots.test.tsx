@@ -198,6 +198,11 @@ describe('the start of an item', () => {
     says([
       on({ state: 'failed', does: 'could not', why: 'Signed out', off: 'row' }),
     ]);
+    expect(
+      screen.getByRole('button', {
+        name: 'Bug 7 Save the address: Implementer could not: Signed out',
+      }),
+    ).toBeInTheDocument();
     await userEvent.click(await chevron('bot'));
     const menu = await screen.findByRole('menu');
     expect(
@@ -208,7 +213,7 @@ describe('the start of an item', () => {
       'Start a task',
       'Implementer (practising)',
       'Triage',
-      'Clear this message',
+      'Clear this messageSigned out',
     ]);
     await userEvent.click(within(menu).getByText('Clear this message'));
     expect(asked('bot:startOff')).toHaveLength(1);

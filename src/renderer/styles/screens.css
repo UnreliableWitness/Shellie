@@ -654,9 +654,9 @@
 }
 /* What a bot does is a sentence. A narrow list leaves its name out: the sign beside it says that it is one. */
 .grid.sprint-grid.has-bots {
-  --sprint-task-col: 268px;
+  --sprint-task-col: 256px;
 }
-@container sprint (max-width: 1060px) {
+@container sprint (max-width: 930px) {
   .grid.sprint-grid.has-bots {
     --sprint-task-col: 180px;
   }

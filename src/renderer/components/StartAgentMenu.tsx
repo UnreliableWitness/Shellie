@@ -21,7 +21,7 @@ export function StartAgentMenu({
   onPick,
   onStart,
   bots,
-  onAway,
+  away,
   children,
 }: {
   /** The work item's label, for the button's name. */
@@ -43,8 +43,8 @@ export function StartAgentMenu({
     known: StartableBot[];
     onPick: (bot: StartableBot) => void;
   };
-  /** Puts away what the row says of a bot. */
-  onAway?: () => void;
+  /** Puts away what the row says of a bot; `why` is the part a narrow row cuts off. */
+  away?: { why: string | null; onPick: () => void };
   /** The Start button; left out in a row that says what a bot does. */
   children?: ReactNode;
 }) {
@@ -188,7 +188,7 @@ export function StartAgentMenu({
             ))}
           </>
         )}
-        {onAway && (
+        {away && (
           <>
             <div role="separator" className="menu-sep" />
             <button
@@ -197,10 +197,11 @@ export function StartAgentMenu({
               className="menu-item"
               onClick={() => {
                 setOpen(false);
-                onAway();
+                away.onPick();
               }}
             >
               <span className="menu-title">Clear this message</span>
+              {away.why && <span className="menu-desc">{away.why}</span>}
             </button>
           </>
         )}
