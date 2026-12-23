@@ -167,6 +167,88 @@ if (!have.has('In a folder')) {
   console.log(`created folder Guides (${folder.id})`);
   await page('In a folder', folder.id, '<p>My parent is a folder.</p>');
 }
+if (!have.has('Live doc'))
+  await api('/api/v2/pages', {
+    method: 'POST',
+    json: {
+      spaceId: space.id,
+      status: 'current',
+      subtype: 'live',
+      title: 'Live doc',
+      parentId: handbook,
+      body: { representation: 'storage', value: '<p>two</p>' },
+    },
+  });
+// What the current editor saves: it sends its own format, which Confluence turns into storage format.
+const text = (t, ...marks) => ({
+  type: 'text',
+  text: t,
+  ...(marks.length ? { marks } : {}),
+});
+const para = (...content) => ({ type: 'paragraph', content });
+if (!have.has('Written in the editor'))
+  await api('/api/v2/pages', {
+    method: 'POST',
+    json: {
+      spaceId: space.id,
+      status: 'current',
+      title: 'Written in the editor',
+      parentId: architecture,
+      body: {
+        representation: 'atlas_doc_format',
+        value: JSON.stringify({
+          version: 1,
+          type: 'doc',
+          content: [
+            {
+              type: 'panel',
+              attrs: {
+                panelType: 'custom',
+                panelColor: '#E6FCFF',
+                panelIcon: ':bulb:',
+                panelIconText: '💡',
+              },
+              content: [para(text('custom panel'))],
+            },
+            {
+              type: 'panel',
+              attrs: { panelType: 'success' },
+              content: [para(text('success panel'))],
+            },
+            {
+              type: 'decisionList',
+              attrs: { localId: 'd' },
+              content: [
+                {
+                  type: 'decisionItem',
+                  attrs: { localId: 'd1', state: 'DECIDED' },
+                  content: [text('we decided')],
+                },
+              ],
+            },
+            {
+              type: 'codeBlock',
+              attrs: { language: 'sql' },
+              content: [text('select 1')],
+            },
+            {
+              type: 'expand',
+              attrs: { title: 'Exp' },
+              content: [para(text('inside'))],
+            },
+            para(
+              text('abs', {
+                type: 'link',
+                attrs: {
+                  href: `${siteUrl}/wiki/spaces/${spaceKey}/pages/${architecture}/Architecture`,
+                },
+              }),
+            ),
+          ],
+        }),
+      },
+    },
+  });
 await page('Release: 1/2?', handbook, '<p>First of two alike file names.</p>');
 await page('Release_ 1_2_', handbook, '<p>Second of two alike file names.</p>');
 const secret = await page('Restricted', handbook, '<p>Only for me.</p>');
