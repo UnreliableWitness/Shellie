@@ -24,6 +24,7 @@ import {
   sizeOf,
   withCheck,
 } from '../../../shared/botTags';
+import type { BotWish } from '../../../shared/botStart';
 import { botItemKey, jobKey, type BotItem } from '../../../shared/botTracker';
 import { isSameUser } from '../../../shared/workItemStart';
 import type { BotRun } from '../BotStore';
@@ -40,7 +41,7 @@ import {
   type BotPath,
   type BotResult,
 } from '../run/driver';
-import { ITEM_FAILURES, itemLock, writeTags } from '../run/itemLock';
+import { ITEM_FAILURES, itemLock, ownClaims, writeTags } from '../run/itemLock';
 import type { Lock } from '../run/lock';
 import { RECENT_ITEMS, type TriageDeps } from '../triage';
 import {
@@ -199,7 +200,18 @@ function clearPath(
   d: ImplementDeps,
   place: string,
   picked: boolean,
-  { trying, past = [] }: { trying?: BotRun; past?: readonly string[] } = {},
+  {
+    trying,
+    past = [],
+    mine,
+    claim,
+  }: {
+    trying?: BotRun;
+    past?: readonly string[];
+    /** The marks of this computer's own claims, and the one this run writes (`BotJob.claim`). */
+    mine?: readonly string[];
+    claim?: string;
+  } = {},
 ): BotPath<Target, Folder, Made> {
   const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
   // Strict: a read that failed must never pass for "nothing was asked".
@@ -215,7 +227,7 @@ function clearPath(
     !isSameUser(assignedTo, d.me);
 
   // The mark is known here, so that this run can tell its claim from another computer's.
-  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
+  const token = claim ?? d.claimToken?.() ?? randomBytes(3).toString('hex');
   const isMine = (tags: string[]) => IMPLEMENTER_OPS.claimIs(tags, token);
   const items = itemLock(
     { tracker: d.tracker, now: d.now, claimToken: () => token },
@@ -299,7 +311,7 @@ function clearPath(
 
   return {
     async find(o) {
-      const target = await readTarget(d, { ...o, asked: picked, past });
+      const target = await readTarget(d, { ...o, asked: picked, past, mine });
       if (!trying) return target;
       const item =
         target?.item ??
@@ -366,6 +378,7 @@ function clearPath(
         round: answerState(folder.comments, d.now()).rounds,
         size: sizeOf(item.tags),
         risk: riskOf(item.tags),
+        person: startOf(d, job) !== undefined,
       }),
     isReport: isClearReport,
     async decide(written, folder, { item, assignedTo }) {
@@ -445,6 +458,10 @@ function clearPath(
         comment = comments.findLast((c) => isQuestion(c.text))?.text ?? null;
         notes.push(ONLY_TAGS);
       } else if (comment !== null) {
+        // Kept before it is said: when Shellie is gone right after, the item's tags and this run are still put right
+        // (`settleStart`). What the bot found by itself is taken over instead.
+        if (run?.job.wish !== undefined)
+          await d.store.finish(run.job.project, run.id, { implement, comment });
         await d.tracker.items.addComment(
           botItemKey(place, item.repo, item.id),
           comment,
@@ -462,9 +479,14 @@ function clearPath(
         // The agent read the item as it was then, and what is built must be what it says now.
         if (now.item.rev !== claimRev) throw new TargetGone(CHANGED);
         const { job } = run;
-        if (builder.free({ ...job, practising: false })) {
+        const home = implement.repositories[0] ?? '';
+        // No task can be set up there now, unless a person says to try.
+        const rests =
+          job.wish === undefined &&
+          (await builder.rests?.(job.project, home)) === true;
+        if (!rests && builder.free({ ...job, practising: false })) {
           const build = buildOf(d, now.item, {
-            run: { id: run.id, implement },
+            run: { id: run.id, implement, wish: job.wish ?? job.follows },
             job,
           });
           // Asked again when the write is: whatever changed since the claim, the agent did not see.
@@ -521,6 +543,17 @@ function clearPath(
   };
 }
 
+/** The start by a person that a run on the item belongs to: also what follows from it, as a reply to its question. */
+const startOf = (
+  d: Pick<ImplementDeps, 'store'>,
+  o: Pick<BotJob, 'project' | 'itemId' | 'repo' | 'wish'>,
+): string | undefined =>
+  o.wish ??
+  d.store
+    .runs(o.project)
+    .find((r) => r.implement && r.wish !== undefined && jobKey(r) === jobKey(o))
+    ?.wish;
+
 /** Whether a person picked the item of this job on this computer, now or when its questions were posted. */
 const isPicked = (
   d: Pick<ImplementDeps, 'store'>,
@@ -544,8 +577,24 @@ export async function clearItem(
 ): Promise<BotResult> {
   const reason = await lookBlocked(d, job, { bot: job.bot });
   if (reason) return leftAlone(reason);
-  if (!job.cleared)
-    return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
+  // A person chose the item, whatever an earlier check came to.
+  if (job.wish !== undefined)
+    return runBot(
+      d,
+      clearPath(d, job.place, true, {
+        past: CHECK_MARKS,
+        mine: ownClaims(d.store, job),
+        claim: job.claim,
+      }),
+      job,
+    );
+  if (!job.cleared) {
+    const of = { ...job, follows: startOf(d, job) };
+    const r = await runBot(d, clearPath(d, job.place, isPicked(d, job)), of);
+    if (job.bot.shadow && r.outcome === 'posted' && r.runId !== null)
+      await afterAnswer(d, of, r.runId);
+    return r;
+  }
   if (job.cleared.run !== null)
     return buildCleared(d, { job, runId: job.cleared.run, practising: false });
   // Checked again before its build: an earlier check found it clear.
@@ -574,8 +623,9 @@ export async function tryClear(
     return job.shadow
       ? leftAlone(reason)
       : { outcome: 'failed', reason, runId: null };
-  const picked = !job.shadow || isPicked(d, job);
-  const past = job.shadow ? [] : CHECK_MARKS;
+  const own = !job.shadow || job.wish !== undefined;
+  const picked = own || isPicked(d, job);
+  const past = own ? CHECK_MARKS : [];
   const tried = await tryBot(d, clearPath(d, job.place, picked, { past }), job);
   // A practising bot goes on by itself; for a person's own try they say so. What stands in its way is no failure of
   // the check, which is done.
@@ -584,12 +634,35 @@ export async function tryClear(
   return tried;
 }
 
-/** Builds what a practising check found clear, or keeps on the check why not: its page is the only place that says it. */
-async function practise(
+const ONLY_CHECKED =
+  'While the bot practises it only checks an answer. The item can be built once the bot works for real.';
+
+/**
+ * A practising bot checked the answer to a question of its own for real. On an item a person started it on it then
+ * practises the build, as it does right after a check; of any other it says that none follows.
+ */
+async function afterAnswer(
   d: ImplementDeps,
   job: BotJob,
   runId: string,
 ): Promise<void> {
+  if (job.follows !== undefined) return practise(d, job, runId);
+  const said = d.store.run(job.project, runId)?.implement;
+  if (said?.result === 'clear')
+    await d.store
+      .finish(job.project, runId, {
+        implement: { ...said, notBuilt: { why: 'other', says: ONLY_CHECKED } },
+      })
+      .catch(() => undefined);
+}
+
+/** Builds what a practising check found clear, or keeps on the check why not: its page is the only place that says it. */
+async function practise(
+  d: ImplementDeps,
+  from: BotJob,
+  runId: string,
+): Promise<void> {
+  const job = { ...from, wish: from.wish ?? from.follows };
   const said = d.store.run(job.project, runId)?.implement;
   if (said?.result !== 'clear' || !d.builder) return;
   const why = d.builder.whyNot?.({ ...job, practising: true }) ?? null;
@@ -641,6 +714,57 @@ async function isFinished(
     { strict: true },
   );
   return isPosted(run, comments);
+}
+
+/**
+ * Puts right what a start by a person left when Shellie was gone, or the tracker did not answer, after its question
+ * was on the item: the tags, this computer's claim, and the run, without which the reply would never be read. It
+ * throws when the tracker cannot be asked; without such a question it does nothing.
+ */
+export async function settleStart(
+  d: Pick<ImplementDeps, 'store' | 'tracker'>,
+  o: { project: string; place: string; wish: BotWish },
+): Promise<void> {
+  const { project, place, wish } = o;
+  const run = d.store
+    .runs(project)
+    .find(
+      (r) =>
+        r.wish === wish.id &&
+        (r.outcome === 'stopped' || r.outcome === 'failed') &&
+        r.comment !== null,
+    );
+  if (!run?.implement) return;
+  const { itemId, repo } = wish;
+  const comments = await d.tracker.items.comments(
+    botItemKey(place, repo, itemId),
+    { strict: true },
+  );
+  if (!isPosted(run, comments)) {
+    // Never said, so it is no check to show or to go by.
+    await d.store.finish(project, run.id, {
+      implement: undefined,
+      comment: null,
+    });
+    return;
+  }
+  const mine = ownClaims(d.store, { project, itemId, repo, claim: wish.claim });
+  const outcome = outcomeOf(run.implement);
+  const before = run.implement.given?.marks ?? [];
+  await writeTags(d, { place, itemId, repo }, (tags) => {
+    const isMine = mine.some((t) => IMPLEMENTER_OPS.claimIs(tags, t));
+    // Another computer goes on with it and finds the question; or it came to something else since.
+    if (hasTag(tags, IMPLEMENTER_TAGS.claim) && !isMine) return tags;
+    return DONE_WITH.some((t) => hasTag(tags, t) && !before.includes(t))
+      ? IMPLEMENTER_OPS.withoutClaim(tags)
+      : withCheck(tags, outcome);
+  });
+  await d.store.finish(project, run.id, {
+    outcome: 'posted',
+    posted: true,
+    reason: null,
+    implement: { ...run.implement, asked: outcome === 'asked' },
+  });
 }
 
 /** Posts the questions of a try: from then on their answer is looked at as that of any other question. */

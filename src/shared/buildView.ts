@@ -334,8 +334,9 @@ export type TaskBotWork = {
   /** `waiting`: it goes on by itself, or it is done and waits for the person (`yours`). */
   state: 'busy' | 'waiting' | 'stuck';
   yours: boolean;
-  /** "Bot is building". */
+  /** "Bot is building"; the windows get it with the bot's own name (`bot`) in it. */
   says: string;
+  bot?: string;
   /** The connection of its project, and the build: a page of it needs both. */
   project: string;
   buildId: string;

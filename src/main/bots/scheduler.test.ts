@@ -1,3 +1,4 @@
+import { newRun } from './run/driver';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -3037,5 +3038,720 @@ describe('whether a build may go on', () => {
   ])('%s; it stops one under way: %s', async (wait, stops, change) => {
     change();
     expect(await ask()).toEqual({ wait, stops });
+  });
+});
+
+describe('what a person starts on an item', () => {
+  const implementer: BotPage = {
+    ...bot,
+    id: 'implementer',
+    name: 'Implementer',
+    kind: 'implementer',
+  };
+  const ok = (b: BotPage) => ({ ok: true as const, bot: b });
+  const both = (over: Partial<BotsSettings> = {}) =>
+    on({
+      accepted: {
+        triage: botGrant('triage'),
+        implementer: botGrant(implementer),
+      },
+      ...over,
+    });
+  let n = 0;
+  const press = (
+    s: ReturnType<typeof start>,
+    itemId: number,
+    botId = 'triage',
+    project = 'c1',
+  ) =>
+    s.start(project, botId, {
+      itemId,
+      repo: null,
+      title: `Item ${itemId}`,
+      id: `w${(n += 1)}`,
+    });
+  const rest = async (s: ReturnType<typeof start>) => {
+    for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
+    while (s.busy()) await new Promise((r) => setTimeout(r, 1));
+  };
+  const how = () =>
+    store.wishes('c1').map((w) => [w.itemId, w.ended?.why ?? !!w.ended]);
+  beforeEach(() => {
+    pages = [ok(bot), ok(implementer)];
+    settings = { c1: both() };
+  });
+
+  it('runs at once, before any look, and before what the bots found', async () => {
+    const s = start();
+    candidates = [1, 2];
+    await tick();
+    expect(await press(s, 7)).toEqual({ ok: true });
+    await rest(s);
+    expect(runOrder).toEqual(['triage 1', 'triage 7']);
+    expect(jobs[1]).toMatchObject({ itemId: 7, takeOver: true });
+    expect(jobs[1].wish).toBeDefined();
+    expect(how()).toEqual([[7, true]]);
+    await tick();
+    expect(runOrder).toEqual(['triage 1', 'triage 7', 'triage 2']);
+  });
+
+  it('goes after what runs now, in the order they were pressed', async () => {
+    const s = start();
+    let free = () => undefined as void;
+    results = [
+      () =>
+        new Promise((r) => {
+          free = () => r({ outcome: 'posted', runId: 'a' });
+        }),
+    ];
+    await press(s, 1);
+    await vi.waitFor(() => expect(jobs).toHaveLength(1));
+    now += 1;
+    await press(s, 2);
+    now += 1;
+    await press(s, 3, 'implementer');
+    expect(s.line().map((w) => w.wish.itemId)).toEqual([2, 3]);
+    // The one at work is no longer in line, and a second start of it is refused.
+    expect(await press(s, 1)).toMatchObject({ ok: false });
+    await s.startOff('c1', { itemId: 2, repo: null });
+    free();
+    await rest(s);
+    expect(jobs.map((j) => j.itemId)).toEqual([1]);
+    expect(implementJobs.map((j) => j.itemId)).toEqual([3]);
+    expect(how()).toEqual([
+      [1, true],
+      [3, true],
+    ]);
+  });
+
+  it('a double press makes one start', async () => {
+    const s = start();
+    const two = await Promise.all([press(s, 7), press(s, 7)]);
+    await rest(s);
+    expect(two.filter((r) => r.ok)).toHaveLength(1);
+    expect(jobs).toHaveLength(1);
+  });
+
+  it('does not wait for an agent at work, the battery, a dream or a day of practice', async () => {
+    flags = { ...flags, working: true, battery: true, dream: true };
+    pages = [ok({ ...bot, shadow: true })];
+    const s = start();
+    for (const id of [1, 2, 3, 4, 5]) {
+      now += 1;
+      await press(s, id);
+    }
+    await rest(s);
+    // A bot that practises runs as its try.
+    expect(jobs.map((j) => j.itemId)).toEqual([-1, -2, -3, -4, -5]);
+    expect(jobs[0]).toMatchObject({ shadow: true });
+  });
+
+  it('its runs are not those of the day of a bot that practises, and its item is done', () => {
+    const at = new Date(now).toISOString();
+    const run = (id: string, wish?: string) =>
+      ({
+        id,
+        botId: 'triage',
+        itemId: Number(id),
+        shadow: true,
+        startedAt: at,
+        outcome: 'tried',
+        ...(wish ? { wish } : {}),
+      }) as BotRun;
+    expect(
+      shadowDone(
+        { runs: () => [run('1'), run('2', 'w')] },
+        'c1',
+        'triage',
+        now,
+      ),
+    ).toEqual({ targets: ['1', '2'], today: 1 });
+  });
+
+  it('is refused while the bots are paused, off, without an OK, a model or room', async () => {
+    const s = start();
+    const why = async (botId = 'triage') => {
+      const r = await press(s, 7, botId);
+      return r.ok ? null : r.reason;
+    };
+    settings.c1 = both({ paused: true });
+    expect(await why()).toBe('Bots are paused on this computer.');
+    flags.teamPaused = true;
+    expect(await why()).toBe('A colleague paused the bots for the whole team.');
+    flags.teamPaused = false;
+    settings.c1 = both({ off: ['triage'] });
+    expect(await why()).toBe('Triage is switched off on this computer.');
+    settings.c1 = both({ accepted: {} });
+    expect(await why()).toMatch(/needs your OK/);
+    settings.c1 = both({ model: null });
+    expect(await why()).toBe('Choose a model first.');
+    settings.c1 = both();
+    flags.room = false;
+    expect(await why()).toMatch(/project’s limit/);
+    flags.room = true;
+    flags.computerRoom = false;
+    expect(await why()).toMatch(/computer’s limit/);
+    flags.computerRoom = true;
+    settings.c1 = both({ enabled: false });
+    expect(await why()).not.toBeNull();
+    expect(await s.startable('c1')).toEqual([]);
+    expect(store.wishes('c1')).toEqual([]);
+  });
+
+  it('gives the menu its bots, with the reason only for an item', async () => {
+    const custom: BotPage = { ...bot, id: 'scope', kind: 'custom' };
+    pages = [ok({ ...bot, shadow: true }), ok(implementer), ok(custom)];
+    const s = start({
+      itemBlocked: async (o) =>
+        o.bot.kind === 'triage' ? 'Triage has done this item already.' : null,
+      buildGate: () => ({ why: 'turn', says: null }),
+    });
+    expect(await s.startable('c1')).toEqual([
+      {
+        botId: 'implementer',
+        name: 'Implementer',
+        kind: 'implementer',
+        practising: false,
+        why: null,
+      },
+      {
+        botId: 'triage',
+        name: 'Triage',
+        kind: 'triage',
+        practising: true,
+        why: null,
+      },
+    ]);
+    const [builds, rates] = await s.startable('c1', { itemId: 7, repo: null });
+    // Another build is no reason: the start waits in line for it.
+    expect(builds.why).toBeNull();
+    expect(rates.why).toBe('Triage has done this item already.');
+  });
+
+  it('the Implementer waits for the lane and says so, another bot passes it, and it goes when the lane is free', async () => {
+    let taken = true;
+    const s = start({
+      buildGate: () => (taken ? { why: 'turn', says: null } : null),
+    });
+    await press(s, 7, 'implementer');
+    now += 1;
+    await press(s, 8);
+    await rest(s);
+    expect(jobs.map((j) => j.itemId)).toEqual([8]);
+    expect(implementJobs).toEqual([]);
+    expect(s.line()).toMatchObject([
+      { wish: { itemId: 7 }, why: expect.stringMatching(/one item at a time/) },
+    ]);
+    taken = false;
+    s.kick();
+    await rest(s);
+    expect(implementJobs.map((j) => j.itemId)).toEqual([7]);
+  });
+
+  it('a limit that is used up meanwhile keeps it in line, with why', async () => {
+    let taken = true;
+    const s = start({
+      buildGate: () => (taken ? { why: 'turn', says: null } : null),
+    });
+    await press(s, 7, 'implementer');
+    flags.room = false;
+    taken = false;
+    await tick();
+    expect(implementJobs).toEqual([]);
+    expect(s.line()[0].why).toMatch(/project’s limit/);
+    flags.room = true;
+    await tick();
+    expect(implementJobs).toHaveLength(1);
+  });
+
+  it('a limit that stops its run keeps it in line, and it is not run over and over', async () => {
+    results = [
+      { outcome: 'failed', kind: 'limit', reason: 'Used up', runId: 'a' },
+    ];
+    const s = start();
+    await press(s, 7);
+    await rest(s);
+    await tick();
+    expect(jobs).toHaveLength(1);
+    expect(s.line()[0].why).toBe('Used up.');
+    now += LOOK_MS + 1;
+    await tick();
+    expect(jobs).toHaveLength(2);
+    expect(how()).toEqual([[7, true]]);
+  });
+
+  it('ends with the reason when the item can no longer be taken, or the OK is gone', async () => {
+    let taken = true;
+    let blocked: string | null = null;
+    const s = start({
+      buildGate: () => (taken ? { why: 'turn', says: null } : null),
+      itemBlocked: async () => blocked,
+    });
+    await press(s, 7, 'implementer');
+    await rest(s);
+    blocked = 'The item is closed.';
+    taken = false;
+    await tick();
+    expect(how()).toEqual([[7, 'The item is closed.']]);
+    // Put away by the person, or started again.
+    await s.startOff('c1', { itemId: 7, repo: null });
+    expect(how()).toEqual([]);
+    blocked = null;
+    taken = true;
+    await press(s, 8, 'implementer');
+    await rest(s);
+    settings.c1 = both({ accepted: { triage: botGrant('triage') } });
+    await tick();
+    expect(how()).toEqual([[8, expect.stringMatching(/needs your OK/)]]);
+    expect(implementJobs).toEqual([]);
+  });
+
+  it('is not run for real when it was started as practice', async () => {
+    let taken = true;
+    pages = [ok({ ...implementer, shadow: true })];
+    const s = start({
+      buildGate: () => (taken ? { why: 'turn', says: null } : null),
+    });
+    await press(s, 7, 'implementer');
+    await rest(s);
+    pages = [ok(implementer)];
+    taken = false;
+    await tick();
+    expect(implementJobs).toEqual([]);
+    expect(how()).toEqual([[7, expect.stringMatching(/works for real/)]]);
+  });
+
+  it('survives a restart, and claims an earlier session left come off first', async () => {
+    const first = start({ buildGate: () => ({ why: 'turn', says: null }) });
+    await press(first, 7, 'implementer');
+    await first.quit();
+    store = new BotStore(dir, () => now);
+    await store.load();
+    const order: string[] = [];
+    start({
+      releaseOwnClaims: async () => void order.push('release'),
+      implement: async (job) => {
+        order.push(`run ${job.itemId}`);
+        return { outcome: 'posted', runId: null };
+      },
+    });
+    await tick();
+    expect(order).toEqual(['release', 'run 7']);
+    expect(how()).toEqual([[7, true]]);
+  });
+
+  it('one whose run ended before Shellie was gone is not run twice', async () => {
+    await store.addWish('c1', {
+      id: 'w',
+      botId: 'triage',
+      bot: 'Triage',
+      itemId: 7,
+      repo: null,
+      title: 'Item',
+      at: new Date(now).toISOString(),
+      practising: false,
+      claim: 'c0c0c0',
+    });
+    await store.start('c1', {
+      id: 'r',
+      botId: 'triage',
+      itemId: 7,
+      itemTitle: 'Item',
+      outcome: 'posted',
+      reason: null,
+      wish: 'w',
+      startedAt: new Date(now).toISOString(),
+      endedAt: new Date(now).toISOString(),
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: true,
+      feedback: null,
+    });
+    start();
+    await tick();
+    expect(jobs).toEqual([]);
+    expect(store.wishes('c1')[0].ended).toMatchObject({ runId: 'r' });
+  });
+
+  it('a stop ends it; sleep only puts it off', async () => {
+    const s = start();
+    const untilStopped = () =>
+      new Promise<TriageResult>((r) => {
+        jobs
+          .at(-1)!
+          .signal.addEventListener('abort', () =>
+            r({ outcome: 'stopped', runId: null }),
+          );
+      });
+    results = [untilStopped, untilStopped];
+    await press(s, 7);
+    await vi.waitFor(() => expect(jobs).toHaveLength(1));
+    s.suspend();
+    await rest(s);
+    expect(jobs).toHaveLength(1);
+    expect(how()).toEqual([[7, false]]);
+    const going = tick();
+    await vi.waitFor(() => expect(jobs).toHaveLength(2));
+    await s.stopRun();
+    await going;
+    expect(how()).toEqual([[7, 'You stopped it.']]);
+  });
+
+  it('one another computer took first says who has it, and a failure is not counted against the others', async () => {
+    results = [
+      { outcome: 'lost-claim', runId: null },
+      { outcome: 'failed', kind: 'agent', reason: 'Signed out', runId: 'a' },
+    ];
+    const s = start({
+      itemBlocked: async () =>
+        jobs.length === 1 && !how()[0][1]
+          ? 'Triage is at work on another computer.'
+          : null,
+    });
+    await press(s, 7);
+    await rest(s);
+    expect(how()).toEqual([[7, 'Triage is at work on another computer.']]);
+    await press(s, 8);
+    await rest(s);
+    expect(how()[1]).toEqual([8, 'Signed out']);
+    expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+    expect(store.setup('c1').failures).toBe(0);
+  });
+
+  it('a tracker that does not answer keeps it in line', async () => {
+    let fails = false;
+    let taken = true;
+    const s = start({
+      buildGate: () => (taken ? { why: 'turn', says: null } : null),
+      itemBlocked: async () => {
+        if (fails) throw new Error('No network');
+        return null;
+      },
+    });
+    await press(s, 7, 'implementer');
+    await rest(s);
+    fails = true;
+    taken = false;
+    await tick();
+    expect(s.line()[0].why).toBe('It could not start yet: No network');
+    fails = false;
+    await tick();
+    expect(implementJobs).toHaveLength(1);
+  });
+
+  it('what changes while the tracker is asked still counts', async () => {
+    const changes: [string, () => void, unknown][] = [
+      [
+        'the OK',
+        () => void (settings.c1 = both({ accepted: {} })),
+        /needs your OK/,
+      ],
+      [
+        'practising',
+        () => void (pages = [ok({ ...implementer, shadow: true })]),
+        /practises since/,
+      ],
+      ['the bot', () => void (pages = [ok(bot)]), /no such bot/],
+      ['the team', () => void (flags.teamPaused = true), false],
+      ['the limit', () => void (flags.room = false), false],
+      ['a pause', () => void (settings.c1 = both({ paused: true })), false],
+    ];
+    for (const [what, change, end] of changes) {
+      pages = [ok(bot), ok(implementer)];
+      settings = { c1: both() };
+      flags = { ...flags, teamPaused: false, room: true };
+      let asked = 0;
+      const s = start({
+        itemBlocked: async () => {
+          asked += 1;
+          // The press asks for both bots; the third is when it has its turn.
+          if (asked === 3) change();
+          return null;
+        },
+      });
+      await press(s, 7, 'implementer');
+      await rest(s);
+      expect(asked, what).toBe(3);
+      expect(implementJobs, what).toEqual([]);
+      expect(tryImplementJobs, what).toEqual([]);
+      expect(how(), what).toEqual([
+        [7, end instanceof RegExp ? expect.stringMatching(end) : end],
+      ]);
+      if (end === false) expect(s.line()[0].why, what).not.toBeNull();
+      await s.startOff('c1', { itemId: 7, repo: null });
+      await s.quit();
+    }
+  });
+
+  it('a pause of the team during its run lets it wait', async () => {
+    const s = start();
+    results = [
+      () =>
+        new Promise<TriageResult>((r) => {
+          jobs[0].signal.addEventListener('abort', () =>
+            r({ outcome: 'stopped', runId: null }),
+          );
+        }),
+    ];
+    await press(s, 7);
+    await vi.waitFor(() => expect(jobs).toHaveLength(1));
+    flags.teamPaused = true;
+    await s.stopRun('pause');
+    await rest(s);
+    expect(s.line()).toMatchObject([{ why: expect.stringMatching(/paused/) }]);
+    flags.teamPaused = false;
+    await tick();
+    expect(jobs).toHaveLength(2);
+    expect(how()).toEqual([[7, true]]);
+  });
+
+  it('its claim has one mark, over a sleep and a new start, and comes off when it does not go on', async () => {
+    const freed: string[] = [];
+    let blocked: string | null = null;
+    const asked: (string | undefined)[] = [];
+    const s = start({
+      itemBlocked: async (o) => {
+        asked.push(o.claim);
+        return blocked;
+      },
+      freeStart: async (o) => void freed.push(o.wish.claim),
+    });
+    results = [
+      () =>
+        new Promise<TriageResult>((r) => {
+          jobs[0].signal.addEventListener('abort', () =>
+            r({ outcome: 'stopped', runId: null }),
+          );
+        }),
+    ];
+    await press(s, 7);
+    await vi.waitFor(() => expect(jobs).toHaveLength(1));
+    s.suspend();
+    await rest(s);
+    const { claim } = jobs[0];
+    expect(claim).toMatch(/^[0-9a-f]{6}$/);
+    expect(store.wishes('c1')[0].claim).toBe(claim);
+    expect(freed).toEqual([]);
+    blocked = 'The item is closed.';
+    await tick();
+    expect(asked.at(-1)).toBe(claim);
+    expect(freed).toEqual([claim]);
+    blocked = null;
+    await press(s, 7);
+    await rest(s);
+    expect(jobs[1].claim).toBe(claim);
+    // One that went well took its claim off itself.
+    expect(freed).toHaveLength(1);
+  });
+
+  it('a question that is on the item although its run failed ends the start well, once the tracker answers', async () => {
+    const at = new Date(now).toISOString();
+    let answers = false;
+    const s = start({
+      implement: async (job) => {
+        implementJobs.push(job);
+        await store.start('c1', {
+          ...newRun({ newId: () => 'r', now: () => now }, job, {
+            title: 'Item',
+          }),
+          endedAt: at,
+          outcome: 'failed',
+          reason: 'No network',
+          comment: 'Which?',
+          implement: {
+            result: 'asked',
+            criteria: [],
+            repositories: [],
+            approach: null,
+            questions: [],
+            round: 1,
+            asked: false,
+          },
+        });
+        return {
+          outcome: 'failed',
+          kind: 'setup',
+          reason: 'No network',
+          runId: 'r',
+        };
+      },
+      settleStart: async () => {
+        if (!store.run('c1', 'r')) return;
+        if (!answers) throw new Error('No network');
+        await store.finish('c1', 'r', { outcome: 'posted', reason: null });
+      },
+    });
+    await press(s, 7, 'implementer');
+    await rest(s);
+    expect(s.line()[0].why).toMatch(/may be on the item already/);
+    answers = true;
+    now += LOOK_MS + 1;
+    await tick();
+    expect(implementJobs).toHaveLength(1);
+    expect(store.wishes('c1')[0].ended).toMatchObject({
+      why: null,
+      runId: 'r',
+    });
+  });
+
+  it('puts away the rows whose item is done with, at most every five minutes', async () => {
+    const over: number[] = [];
+    let asked = 0;
+    const s = start({
+      isRowOver: async (o) => {
+        asked += 1;
+        return over.includes(o.itemId);
+      },
+    });
+    await press(s, 7);
+    await rest(s);
+    await press(s, 8);
+    await rest(s);
+    over.push(7);
+    await s.startable('c1');
+    await vi.waitFor(() => expect(how()).toEqual([[8, true]]));
+    await s.startable('c1');
+    await rest(s);
+    expect(asked).toBe(2);
+    // Nobody looked at them for two weeks.
+    now += 15 * 24 * 3_600_000;
+    expect(how()).toEqual([]);
+  });
+
+  it('a row that says why it could not stays a day, also of an item that is closed', async () => {
+    const closedNow = 'The item is closed.';
+    let asked = 0;
+    const s = start({
+      itemBlocked: async () => ((asked += 1) > 2 ? closedNow : null),
+      isRowOver: async () => true,
+    });
+    await press(s, 7);
+    await rest(s);
+    expect(how()).toEqual([[7, closedNow]]);
+    now += 23 * 3_600_000;
+    await s.startable('c1');
+    await rest(s);
+    expect(how()).toEqual([[7, closedNow]]);
+    now += 2 * 3_600_000;
+    await s.startable('c1');
+    await rest(s);
+    expect(how()).toEqual([]);
+  });
+
+  describe('taken off after its run was cut off', () => {
+    /** A start whose run a sleep ended, back in the line. */
+    const cutOff = async (o: Parameters<typeof start>[0]) => {
+      results = [
+        () =>
+          new Promise<TriageResult>((done) => {
+            jobs[0].signal.addEventListener('abort', () =>
+              done({ outcome: 'stopped', runId: null }),
+            );
+          }),
+      ];
+      const s = start(o);
+      await press(s, 7);
+      await vi.waitFor(() => expect(jobs).toHaveLength(1));
+      s.suspend();
+      await rest(s);
+      expect(how()).toEqual([[7, false]]);
+      return s;
+    };
+    const target = { itemId: 7, repo: null };
+
+    it('its question is put right before the start is forgotten', async () => {
+      const done: unknown[] = [];
+      const s = await cutOff({
+        settleStart: async () => void done.push(['settle', how().length]),
+        freeStart: async () => void done.push(['free', how().length]),
+      });
+      done.length = 0;
+      await s.startOff('c1', target);
+      expect(done).toEqual([
+        ['settle', 1],
+        ['free', 0],
+      ]);
+    });
+
+    it('without the tracker it stays, says why, and goes later without a run', async () => {
+      let online = true;
+      const freed: number[] = [];
+      const s = await cutOff({
+        settleStart: async () => {
+          if (!online) throw new Error('No network');
+        },
+        freeStart: async (o) => void freed.push(o.wish.itemId),
+      });
+      online = false;
+      await s.startOff('c1', target);
+      expect(how()).toEqual([[7, false]]);
+      expect(s.line()[0].why).toMatch(/taken off.*No network/);
+      expect(freed).toEqual([]);
+      now += LOOK_MS + 1;
+      await tick();
+      expect(how()).toEqual([[7, false]]);
+      online = true;
+      now += LOOK_MS + 1;
+      await tick();
+      expect(how()).toEqual([]);
+      expect(freed).toEqual([7]);
+      expect(jobs).toHaveLength(1);
+    });
+
+    it('leaves the claim of a bot that is at work on the item now', async () => {
+      const freed: number[] = [];
+      let release = (): void => undefined;
+      const s = await cutOff({
+        freeStart: async (o) => void freed.push(o.wish.itemId),
+      });
+      // The start waits, and a look of the bot's own takes the item.
+      await store.dropWish('c1', store.wishes('c1')[0].id);
+      candidates = [7];
+      results = [
+        () =>
+          new Promise<TriageResult>((done) => {
+            release = () => done({ outcome: 'posted', runId: null });
+          }),
+      ];
+      const running = tick();
+      await vi.waitFor(() => expect(jobs).toHaveLength(2));
+      await store.addWish('c1', {
+        ...target,
+        id: 'late',
+        botId: 'implementer',
+        bot: 'Implementer',
+        title: 'Item 7',
+        at: new Date(now).toISOString(),
+        practising: false,
+        claim: 'c0c0c0',
+      });
+      await s.startOff('c1', target);
+      expect(how()).toEqual([]);
+      expect(freed).toEqual([]);
+      release();
+      await running;
+    });
+  });
+
+  it('its build goes on beside an agent at work and on the battery', async () => {
+    flags = { ...flags, working: true, battery: true };
+    const s = start();
+    const model = 'claude-code:haiku';
+    settings.c1 = both({ model, testedModel: model });
+    const o = {
+      project: 'c1',
+      bot: 'implementer',
+      model,
+      practising: false,
+      claim: 'c0c0c0',
+    };
+    expect(await s.buildBlock(o)).toMatchObject({ wait: 'agents-busy' });
+    expect(await s.buildBlock({ ...o, person: true })).toBeNull();
   });
 });

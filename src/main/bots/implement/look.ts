@@ -4,6 +4,7 @@ import {
   BOT_TAGS,
   hasTag,
   IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
   IMPLEMENTER_TAGS,
   riskOf,
   sizeOf,
@@ -173,6 +174,8 @@ export async function readTarget(
     asked: boolean;
     /** The run that asks holds the claim on it. */
     claimed?: boolean;
+    /** The marks of this computer's own claims (`ownClaims`): one of those is no other computer at work. */
+    mine?: readonly string[];
     /** The bot's own marks that do not stand in the way (`CHECK_MARKS`): a person wants it to look again. */
     past?: readonly string[];
     /** The build that asks: the task it made is no reason to leave the item. */
@@ -186,7 +189,8 @@ export async function readTarget(
     o.place,
     item,
     o.asked,
-    o.claimed,
+    o.claimed ||
+      o.mine?.some((token) => IMPLEMENTER_OPS.claimIs(item.tags, token)),
     o.past,
     undefined,
     o.own,

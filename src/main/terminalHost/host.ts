@@ -52,6 +52,11 @@ export function trimScrollback(buffer: string, limit: number): string {
   if (nl !== -1 && nl - start < TRIM_LINE_WINDOW) start = nl + 1;
   return buffer.slice(start);
 }
+/**
+ * On Windows the terminal can close just before its program's exit code is there: node-pty then says that it ended
+ * without one, and knows it a moment later. Who waits for the setup of a task has to know whether it worked.
+ */
+const LATE_CODE_MS = 3_000;
 /** The host exits this long after its last terminal ended. */
 const IDLE_MS = 10 * 60_000;
 /** The host kills its terminals and exits this long after its last client left. */
@@ -194,12 +199,21 @@ export function createTerminalHost(
         term.buffer = trimScrollback(term.buffer, SCROLLBACK_CHARS);
       if (current?.attached.has(m.n)) current.send({ t: 'data', n: m.n, data });
     });
-    proc.onExit(({ exitCode }) => {
+    const ended = (exitCode: unknown) => {
       term.exited = true;
       term.exitCode = exitCode;
       if (current?.attached.has(m.n))
         current.send({ t: 'exit', n: m.n, exitCode });
       startIdle();
+    };
+    proc.onExit(({ exitCode }) => {
+      const agent = (proc as { _agent?: { exitCode?: unknown } })._agent;
+      const until = o.now() + LATE_CODE_MS;
+      const look = (code: unknown) => {
+        if (code !== undefined || !agent || o.now() >= until) ended(code);
+        else o.setTimer(() => look(agent.exitCode), 50);
+      };
+      look(exitCode);
     });
   };
 

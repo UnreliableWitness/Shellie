@@ -233,6 +233,42 @@ describe('TasksBand', () => {
     );
   });
 
+  it('Up next asks once per project which bots can be started, not once per row', async () => {
+    const { calls } = installFakeApi({
+      'bot:startable': () => [
+        {
+          botId: 'triage',
+          name: 'Triage',
+          kind: 'triage',
+          practising: false,
+          why: null,
+        },
+      ],
+    });
+    const [c] = snapshot.connections;
+    const [sprint] = c.sprints;
+    const items = [7, 70, 71].map((id) => ({
+      ...sprint.items.find((i) => i.id === '7')!,
+      id: String(id),
+    }));
+    render(
+      <UpNextBand
+        snapshot={{
+          ...snapshot,
+          connections: [{ ...c, sprints: [{ ...sprint, items }] }],
+        }}
+      />,
+    );
+    expect(
+      await screen.findAllByRole('button', {
+        name: /^Choose the agent or bot for/,
+      }),
+    ).toHaveLength(3);
+    expect(
+      calls.filter((x) => x.channel === 'bot:startable').map((x) => x.args),
+    ).toEqual([['c1']]);
+  });
+
   it('Up next opens New task to choose the repo when several repos share the project', async () => {
     const { calls } = installFakeApi();
     useStore.setState({ repos: [repo, { ...repo, id: 'r2', name: 'api' }] });

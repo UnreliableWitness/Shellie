@@ -576,6 +576,7 @@ export async function startBots(d: StartBotsDeps): Promise<
 
   /** The lane and the wiring need each other: the lane is asked only once both are there. */
   let buildsUnread: string | null = null;
+  let laneFree = (): void => undefined;
   const lane = d.builds
     ? await makeLane(d.builds).catch((e: unknown) => {
         // The other bots do not need it.
@@ -620,6 +621,11 @@ export async function startBots(d: StartBotsDeps): Promise<
     return createLane({
       ...d,
       ...acts,
+      // A start that waited for the lane goes on as soon as it is free.
+      changed: () => {
+        d.changed();
+        laneFree();
+      },
       builds: b.store,
       services: b.services,
       usage: b.usage,
@@ -764,6 +770,22 @@ export async function startBots(d: StartBotsDeps): Promise<
     implement: implement.run,
     tryImplement: implement.tryRun,
     implementLook: implement.look,
+    itemBlocked: implement.itemBlocked,
+    settleStart: implement.settleStart,
+    freeStart: implement.freeStart,
+    isRowOver: implement.isRowOver,
+    ...(d.builds
+      ? {
+          // `wish`: only that there is one counts, and here a person asks.
+          buildGate: (o) =>
+            lane
+              ? (lane.builder.whyNot?.({ ...o, wish: '' }) ?? null)
+              : {
+                  why: 'other',
+                  says: `The builds on this computer could not be read, so nothing is built: ${buildsUnread}`,
+                },
+        }
+      : {}),
     releaseOwnClaims: async (o) => {
       // The builds first: a claim that became a build's hold is not given back.
       await lane?.putRight(o.project);
@@ -776,6 +798,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     every,
     changed: d.changed,
   });
+  laneFree = () => {
+    if (lane?.state().current === null) scheduler.kick();
+  };
   // Whatever agent the bots have now: a crash can have left keys of providers.
   void cleanLeftCalls();
   // A build an earlier start left goes on without waiting for the first minute.

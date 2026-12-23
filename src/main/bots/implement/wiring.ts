@@ -20,9 +20,18 @@ import {
   type Builder,
 } from './handOver';
 import type { ItemDeps } from './item';
-import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
+import {
+  clearItem,
+  postClearTry,
+  settleStart,
+  tryClear,
+  type ImplementDeps,
+} from './clear';
+import type { BotWish } from '../../../shared/botStart';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
 import { gitPushUrls, type PushUrls } from './pushPlace';
+import { freeStart, isRowOver, itemBlocked } from '../itemBlocked';
+import type { ItemAsked } from '../scheduler';
 import {
   lookTriaged,
   type RepositoryPlace,
@@ -71,6 +80,8 @@ function placeOf(conn: Connection, identity: string): string {
         owner === organizationOf(conn.organizationUrl);
   return mine ? place : '';
 }
+
+export type StartLeft = { project: string; place: string; wish: BotWish };
 
 /** The Implementer's look, runs and post, on the app's services. */
 export function createImplementWiring(d: ImplementWiringDeps) {
@@ -290,6 +301,17 @@ export function createImplementWiring(d: ImplementWiringDeps) {
         runId,
         practising: job.bot.shadow === true,
       }),
+    /** Why a person cannot start this bot, or Triage, on this item now. A repository is private as the look knows it. */
+    itemBlocked: async (o: ItemAsked): Promise<string | null> =>
+      itemBlocked(await depsOf(o.project, true), o),
+    /** What a start by a person left halfway: its question is put right, or its claim taken off. */
+    settleStart: async (o: StartLeft) =>
+      settleStart(await depsOf(o.project, true), o),
+    freeStart: async (o: StartLeft) =>
+      freeStart(await depsOf(o.project, true), o),
+    isRowOver: async (
+      o: { project: string } & Parameters<typeof isRowOver>[1],
+    ) => isRowOver(await depsOf(o.project, true), o),
     itemDeps: itemDepsOf,
     /** `putRight` for the project; to be called before `releaseOwnClaims`, which then gets `built`. */
     putRight: async (project: string, silent?: readonly string[]) => {

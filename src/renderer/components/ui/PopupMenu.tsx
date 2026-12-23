@@ -20,13 +20,20 @@ export function PopupMenu({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  // After every render until there is an item: a menu may read its items when it opens.
+  useEffect(() => {
+    if (!open) focused.current = false;
+    if (!open || focused.current) return;
+    const item = '[role^="menuitem"]:not(:disabled)';
+    const first =
+      ref.current?.querySelector<HTMLElement>(`${item}[aria-checked="true"]`) ??
+      ref.current?.querySelector<HTMLElement>(item);
+    first?.focus();
+    focused.current = first !== null && first !== undefined;
+  });
   useEffect(() => {
     if (!open) return;
-    const item = '[role^="menuitem"]:not(:disabled)';
-    (
-      ref.current?.querySelector<HTMLElement>(`${item}[aria-checked="true"]`) ??
-      ref.current?.querySelector<HTMLElement>(item)
-    )?.focus();
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (!ref.current?.contains(t) && !anchor?.contains(t)) onClose();
@@ -40,6 +47,9 @@ export function PopupMenu({
   }, [open, anchor, onClose]);
   if (!open || !anchor) return null;
   const r = anchor.getBoundingClientRect();
+  // Low in the window it opens upwards, so that a long menu is not cut off.
+  const below = window.innerHeight - r.bottom;
+  const isUp = below < 320 && r.top > below;
   const onKey = (e: KeyboardEvent) => {
     const items = [
       ...(ref.current?.querySelectorAll<HTMLElement>(
@@ -72,7 +82,10 @@ export function PopupMenu({
             ? Math.min(r.left, window.innerWidth - 244)
             : r.right - 240,
         ),
-        top: r.bottom + 2,
+        ...(isUp
+          ? { top: 'auto', bottom: window.innerHeight - r.top + 2 }
+          : { top: r.bottom + 2 }),
+        maxHeight: (isUp ? r.top : below) - 8 || undefined,
       }}
       onKeyDown={onKey}
     >
