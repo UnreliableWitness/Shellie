@@ -22,6 +22,7 @@ import { createLaneActs } from './laneActs';
 import { createLaneEnds, type End } from './laneEnds';
 import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
+import { pluginBlock } from './opencodePlugins';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
 import type { PushUrls } from './pushPlace';
 import { tellChanges } from './tellChanges';
@@ -308,13 +309,28 @@ export function createLane(d: LaneDeps) {
       : builds.save({ ...b, state: 'waiting', waitsFor: 'person', reason });
   };
 
-  /** So does one with a repository in its task that others can see: only a person can take that out. */
+  /**
+   * So does one with a repository in its task that others can see, or that OpenCode may not build in: only a person can
+   * take that out.
+   */
   const inPrivate = async (b: Build): Promise<Build> => {
     const task = taskOf(b);
     if (!holdsLane(b) || !task) return b;
     const reason = await d
       .item(b.project)
-      .then((item) => taskBlocked(item, d.repos(), task))
+      .then(
+        async (item) =>
+          (await taskBlocked(item, d.repos(), task)) ??
+          pluginBlock(
+            b.model,
+            activeWorkspaces(task).map((w) => ({
+              name:
+                d.repos().find((r) => r.id === w.repoId)?.name ??
+                'The repository',
+              path: w.worktreePath,
+            })),
+          ),
+      )
       // Each agent call asks again, and is a failure of this computer then.
       .catch(() => null);
     return reason === null

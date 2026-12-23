@@ -288,7 +288,7 @@ describe('createAgentLaunch', () => {
     );
     expect(given).toMatchObject({
       cwd: x.web,
-      worktrees: [x.web, x.api],
+      worktrees: [{ path: x.web }, { path: x.api }],
       brain: null,
       secrets: [path.join(x.web, '.env'), path.join(x.api, '.env')],
       copies: { under: [], entries: [] },

@@ -30,6 +30,7 @@ import {
   type RepositoryPlaces,
   type WorkRepository,
 } from './look';
+import { pluginBlock } from './opencodePlugins';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
 export type StepsDeps = {
@@ -284,13 +285,22 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       if (blocked) return { ok: false, reason: blocked };
       const others = await taken(b);
       if (others) return others;
-      const home = (await namesOf(b)).find((n) => n.name === b.repositories[0]);
+      const names = await namesOf(b);
+      const home = names.find((n) => n.name === b.repositories[0]);
       const at = home && d.repos().find((r) => samePath(r.path, home.path));
       if (!at)
         return {
           ok: false,
           reason: `${b.repositories[0] ?? 'The repository'} is not on this computer.`,
         };
+      // Only what git has: a worktree gets nothing else of the checkout. Each call asks again in the worktree.
+      const plugin = await pluginBlock(
+        b.model,
+        names.filter((n) => b.repositories.includes(n.name)),
+        async (folder, file) =>
+          (await d.git.run(folder, ['ls-files', '--', file])).trim() !== '',
+      );
+      if (plugin) return { ok: false, reason: plugin };
       const input = await setup.defaultInput(at.id, {
         id: String(itemId),
         type,

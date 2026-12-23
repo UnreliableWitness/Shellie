@@ -994,6 +994,24 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(agent.calls).toBe(1);
   });
 
+  it('does not build on with OpenCode when its repository has a plugin of its own by then', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.lane.stop();
+    const at = path.join(root, 'wt', 'b1', '.opencode', 'plugin');
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'a.js'), '');
+    await s.builds.save({ ...s.builds.get('b1')!, model: 'opencode/some' });
+    await s.later();
+    await until(() => s.builds.get('b1')?.waitsFor === 'person');
+    expect(s.builds.get('b1')?.reason).toContain(
+      'has an OpenCode plugin of its own',
+    );
+    expect(agent.calls).toBe(1);
+  });
+
   describe('a build that practised', () => {
     const START = Date.parse('2026-12-23T09:00:00Z');
     /** Ready after two agents: the second one's session is only on the task. */

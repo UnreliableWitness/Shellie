@@ -32,6 +32,7 @@ import {
   type GuardLine,
   type GuardOptions,
 } from './opencodeGuard';
+import { pluginBlock } from './opencodePlugins';
 import { providerSettings } from './opencodeProviders';
 
 /**
@@ -52,7 +53,8 @@ type Rules = Record<
   string,
   'allow' | 'deny' | Record<string, 'allow' | 'deny'>
 >;
-type Folders = Pick<Unwatched, 'worktrees' | 'brain' | 'secrets'> & {
+type Folders = Pick<Unwatched, 'brain' | 'secrets'> & {
+  worktrees: string[];
   /** Where it stands. */
   cwd: string;
   out: string;
@@ -403,7 +405,7 @@ export function opencodeCli(d: {
     const cwd = await fs.realpath(builds ? given.cwd : o.work);
     const out = await fs.realpath(o.out);
     const worktrees = await Promise.all(
-      given.worktrees.map((w) => fs.realpath(w)),
+      given.worktrees.map((w) => fs.realpath(w.path)),
     );
     // A folder of its own to OpenCode: else it looks for a repository in the folders above.
     if (!builds) await d.git.run(o.work, ['init', '-q', '--template=']);
@@ -461,7 +463,7 @@ export function opencodeCli(d: {
     const instructions = builds
       ? [
           await put('context.md', given.context),
-          ...(await instructionsOf(given.worktrees)),
+          ...(await instructionsOf(given.worktrees.map((w) => w.path))),
         ]
       : [];
     const deny = { '*': 'deny' };
@@ -496,6 +498,9 @@ export function opencodeCli(d: {
       },
     });
 
+    // Last of all: the builder itself can have written one in the call before.
+    const blocked = builds && (await pluginBlock(model, given.worktrees));
+    if (blocked) throw new Error(blocked);
     const cmd = d.platform.opencodeCommand(undefined, [
       'run',
       '--format',

@@ -184,7 +184,7 @@ function make(
     prepare: async () => ({}),
     unwatched: () => ({
       cwd: wt,
-      worktrees: [wt],
+      worktrees: [{ name: 'shop', path: wt }],
       brain: null,
       secrets: [path.join(wt, '.env'), `${path.join(wt, 'secrets')}/**`],
       copies: { under: [], entries: [] },
@@ -308,6 +308,20 @@ describe('how OpenCode is started', () => {
     // A key was in it.
     expect(fs.existsSync(home)).toBe(false);
     expect(x.said).toEqual(['mark mark-1', 'session s1']);
+  });
+
+  it('never in a repository with a plugin of its own, but the reviewer stands outside it', async () => {
+    fs.mkdirSync(path.join(wt, '.opencode/plugin'), { recursive: true });
+    fs.writeFileSync(path.join(wt, '.opencode/plugin/a.js'), '');
+    const x = make({ lines: good });
+    const end = await x.call();
+    expect(end).toMatchObject({ end: 'failed' });
+    expect(JSON.stringify(end)).toContain('shop has an OpenCode plugin');
+    expect(fs.existsSync(path.join(root, 'call.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'opencode-config'))).toBe(false);
+    expect(
+      await x.call({ kind: 'review' } as Partial<BuildAgentCall>),
+    ).toMatchObject({ end: 'report' });
   });
 
   it('goes on in a session of this worktree only', async () => {

@@ -111,7 +111,7 @@ export type LaunchContext = {
 export type Unwatched = {
   /** The task's folder it belongs to. */
   cwd: string;
-  worktrees: string[];
+  worktrees: { name: string; path: string }[];
   /** The brain it may read. */
   brain: string | null;
   /** What it may neither read nor change: files, and a folder as `dir/**`. */
@@ -703,8 +703,11 @@ export function createAgentLaunch(deps: {
     return {
       cwd,
       worktrees: activeWorkspaces(task)
-        .map((w) => w.worktreePath)
-        .filter(existsSync),
+        .filter((w) => existsSync(w.worktreePath))
+        .map((w) => ({
+          name: repos.find(w.repoId)?.name ?? path.basename(w.worktreePath),
+          path: w.worktreePath,
+        })),
       brain: b?.path ?? null,
       secrets: [
         ...(prepared.denyPaths ?? []).map((p) => inWorktree(cwd, p)),
