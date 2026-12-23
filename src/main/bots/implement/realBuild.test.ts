@@ -305,7 +305,12 @@ describe.skipIf(!MODEL)(
           const second1 = buildOf(shout) as Build;
           const wt = app.taskOf(second1)?.worktreePath as string;
           out.letGo = await s.lane.letGo(second1.id);
-          expect(out.letGo).toEqual({ ok: true, taskStays: false });
+          // The builder may have written something by now: then the task stays, and only then.
+          const taskStays =
+            fs.existsSync(wt) &&
+            (git(wt, 'status', '--porcelain') !== '' ||
+              git(wt, 'log', '--format=%h', 'origin/main..HEAD') !== '');
+          expect(out.letGo).toEqual({ ok: true, taskStays });
           const free = await read(shout);
           out.secondLetGo = free;
           // An issue comes on the board with its start, and goes back to the first column of it.
@@ -313,7 +318,8 @@ describe.skipIf(!MODEL)(
             ...fresh,
             state: fresh.state === 'Open' ? 'Todo' : fresh.state,
           });
-          expect(fs.existsSync(wt)).toBe(false);
+          expect(fs.existsSync(wt)).toBe(taskStays);
+          expect(s.lane.working(second1.taskId ?? '')).toBe(false);
           expect(s.lane.state()).toMatchObject({ current: null, owed: [] });
 
           const all = s.builds.all(conn.id);
