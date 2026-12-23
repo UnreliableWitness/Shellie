@@ -158,11 +158,16 @@ export function readBuildReport(
   };
 }
 
-/** The files the change touches, per repository, as git names them. */
+/**
+ * The files the change touches, per repository, as git names them. A deleted file is one of them, and a renamed file is
+ * two, its old name and its new one: `git diff --name-only --no-renames -z`.
+ */
 export type ChangedFiles = Record<string, readonly string[]>;
 
 type ReviewWorld = {
   changedFiles: ChangedFiles;
+  /** Every file git has at HEAD, per repository of the task, also one without a change: `git ls-files -z`. */
+  trackedFiles: Record<string, ReadonlySet<string>>;
   /** The folder of each repository, by the same names: a reviewer may name a file by its whole path. */
   worktrees: Record<string, string>;
 };
@@ -259,19 +264,10 @@ function exactly(
   return [];
 }
 
-/** One path and nothing else, as far as can be seen: no words, no list, no pattern. */
-const isPlainPath = (p: string): boolean =>
-  /^(?:[a-z]:)?[^\s<>:"|?*,;`'…]+$/i.test(p) && /\w/.test(p);
-
-/** Whether a changed file is meant: a part of its path or more than it, its folder, or its name in a sentence. */
+/** Whether a text names a changed file: its whole path is in it, or it is a part of that path, as a folder is. */
 function fits(named: string, changed: string): boolean {
   const [n, c] = [named.toLowerCase(), changed.toLowerCase()];
-  if (isPlainPath(named))
-    return (
-      `/${n}/`.includes(`/${c}/`) ||
-      `/${c}/`.includes(`/${n}/`) ||
-      `/${c}`.includes(`/${n}.`)
-    );
+  if (`/${c}/`.includes(`/${n}/`) || `/${c}`.includes(`/${n}.`)) return true;
   for (let i = n.indexOf(c); i >= 0; i = n.indexOf(c, i + 1))
     if (
       !/[\w.-]$/.test(n.slice(0, i)) &&
@@ -281,39 +277,37 @@ function fits(named: string, changed: string): boolean {
   return false;
 }
 
-/** Whether a path is surely that of a file that did not change: one plain path, that shares nothing with a changed one. */
-function isOutside(
-  file: string,
-  at: InRepo | null,
-  world: ReviewWorld,
-): boolean {
-  const p = (at?.file ?? file).toLowerCase();
-  if (!isPlainPath(p) || !/[/.]/.test(p) || /(?:^|\/)\.{2,}(?:\/|$)/.test(p))
-    return false;
-  const files = Object.values(world.changedFiles)
-    .flat()
-    .map((c) => c.toLowerCase());
-  if (files.some((c) => c.includes(p) || p.includes(c))) return false;
-
-  const parts = p.split('/').filter(Boolean);
-  const ends = parts.map((_, i) => parts.slice(i).join('/'));
-  // A whole path in a folder that is no worktree here, as through a link: any end of it may be the path inside.
-  if (isWhole(p))
-    return (
-      !Object.values(world.worktrees).some((dir) =>
-        rootOf(dir).toLowerCase().startsWith(`${p}/`),
-      ) &&
-      !Object.keys(world.worktrees).some((n) => same(n, parts.at(-1) ?? '')) &&
-      !files.some((c) => ends.some((e) => `/${c}/`.includes(`/${e}/`)))
+/**
+ * Whether a text is exactly the path of a file git has that did not change: in the repository it names, or in the only
+ * one that has such a file.
+ */
+function isUnchanged(named: string, said: unknown, world: ReviewWorld) {
+  const { changedFiles, trackedFiles, worktrees } = world;
+  const names = Object.keys(trackedFiles);
+  const has = (repo: string, file: string) => trackedFiles[repo].has(file);
+  // As it stands too: a backslash or a slash at its end is only taken for something else after that.
+  return [{ file: named.trim() }, ...readings(named)].some(({ file }) => {
+    const at = inWorktree(file, worktrees);
+    const inside = at?.file ?? file;
+    const name = at?.repo ?? text(said);
+    const own = names.filter(
+      (n) => name !== null && same(n, name) && has(n, inside),
     );
-  return !files.some((c) =>
-    ends.some((e) => e.includes('/') && c.startsWith(`${e}/`)),
-  );
+    const having =
+      own.length > 0 || at ? own : names.filter((n) => has(n, inside));
+    return (
+      having.length === 1 &&
+      !(
+        Object.hasOwn(changedFiles, having[0]) &&
+        changedFiles[having[0]].includes(inside)
+      )
+    );
+  });
 }
 
 /**
- * Where in the change a finding is. `outside` only when it surely names another file. Null when it cannot be told:
- * then nothing may be concluded from it.
+ * Where in the change a finding is. How a model spells a file is not judged: it names one changed file, or it is to the
+ * letter a file git has (`outside`). Null for all else: then nothing may be concluded from it.
  */
 function placeOf(f: Said, world: ReviewWorld): Place | 'outside' | null {
   const named = text(f.file);
@@ -321,38 +315,36 @@ function placeOf(f: Said, world: ReviewWorld): Place | 'outside' | null {
   const read = readings(named);
   const { file, line } = read[read.length - 1];
   const at = inWorktree(file, world.worktrees);
+  const p = at?.file ?? file;
   const all = Object.keys(world.changedFiles);
   // First in the repository it names, then in any: a reviewer can mistake one for the other.
-  for (const repos of [
-    (inside: InRepo | null) => reposOf(f.repo, inside, world.changedFiles),
-    () => all,
-  ]) {
-    const exact = exactly(read, repos, world);
-    const p = at?.file ?? file;
-    const found =
-      exact.length > 0
-        ? exact
-        : repos(at).flatMap((repo) =>
-            world.changedFiles[repo]
-              .filter((c) => fits(p, c))
-              .map((c) => ({ repo, file: c, line })),
-          );
-    if (found.length > 1) return null;
-    if (found.length === 1) {
-      const [place] = found;
-      // A line said of a folder is no line of the file in it.
-      const folder = `/${place.file}/`
-        .toLowerCase()
-        .includes(`/${p}/`.toLowerCase())
-        ? !`/${place.file}`.toLowerCase().endsWith(`/${p}`.toLowerCase())
-        : false;
-      return {
-        ...place,
-        line: folder ? null : (counted(f.line) ?? place.line),
-      };
-    }
-  }
-  return isOutside(file, at, world) ? 'outside' : null;
+  const own = (x: InRepo | null) => reposOf(f.repo, x, world.changedFiles);
+  const parts = (repos: string[]): Place[] =>
+    repos.flatMap((repo) =>
+      world.changedFiles[repo]
+        .filter((c) => fits(p, c))
+        .map((c) => ({ repo, file: c, line })),
+    );
+
+  const [exact] = [exactly(read, own, world), exactly(read, () => all, world)]
+    // The first that finds any says it, also when it finds too many.
+    .filter((found) => found.length > 0);
+  if (exact?.length === 1)
+    return { ...exact[0], line: counted(f.line) ?? exact[0].line };
+  // Before a part of a path is looked for: the name of one file can be the end of another's.
+  if (isUnchanged(named, f.repo, world)) return 'outside';
+  if (exact) return null;
+  const [part] = [parts(own(at)), parts(all)].filter(
+    (found) => found.length > 0,
+  );
+  if (part?.length !== 1) return null;
+  const [place] = part;
+  // A line said of a folder is no line of the file in it.
+  const whole = `/${place.file}`.toLowerCase();
+  const folder =
+    `${whole}/`.includes(`/${p}/`.toLowerCase()) &&
+    !whole.endsWith(`/${p}`.toLowerCase());
+  return { ...place, line: folder ? null : (counted(f.line) ?? place.line) };
 }
 
 /** A place that shows a criterion; it may be in a file that did not change. Null without a repository or a file. */
@@ -450,10 +442,12 @@ export function readReview(
       continue;
     }
     // Anything but a plain note is looked at again: a misspelled kind must not let a fault through.
-    if (!place)
+    if (!place) {
+      const named = short(f.file, 120);
       return {
-        failed: `The review does not say in which changed file must-fix finding ${i + 1} is.`,
+        failed: `The review does not say in which changed file must-fix finding ${i + 1} is${named ? `: "${named}"` : ''}.`,
       };
+    }
     if (place === 'outside') dropped.mustFix += 1;
     else
       faults.push({
@@ -468,7 +462,12 @@ export function readReview(
   const keptNotes = notes.slice(0, BUILD_LIMITS.findings - keptFaults.length);
   dropped.mustFix += faults.length - keptFaults.length;
   dropped.notes += notes.length - keptNotes.length;
+  const question = short(
+    Array.isArray(r.question) ? r.question[0] : r.question,
+    BUILD_LIMITS.question,
+  );
   return {
+    ...(question ? { question } : {}),
     criteria,
     findings: [...unmet, ...keptFaults, ...keptNotes].map((f, i) => ({
       id: `r${o.round}-${i + 1}`,

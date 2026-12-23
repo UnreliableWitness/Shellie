@@ -146,7 +146,7 @@ describe('BuildStore', () => {
     await s.save(other);
     expect(s.current()?.id).toBe('b2');
     // Try again needs a free lane too.
-    await expect(s.reopen('b1')).rejects.toThrow('Another build is going');
+    await expect(s.reopen('b1', [])).rejects.toThrow('Another build is going');
     expect(s.get('b1')?.state).toBe('stuck');
   });
 
@@ -286,7 +286,7 @@ describe('BuildStore', () => {
         await expect(s.save({ ...late, state: to })).rejects.toThrow(
           'This build has ended.',
         );
-      await expect(s.reopen('b1')).rejects.toThrow('This build has ended.');
+      await expect(s.reopen('b1', [])).rejects.toThrow('This build has ended.');
       const again = await open();
       expect(again.get('b1')?.state).toBe(state);
       expect(again.get('b1')?.rounds.map((r) => r.tokens)).toEqual([130, 5]);
@@ -315,15 +315,30 @@ describe('BuildStore', () => {
           'This build has stopped.',
         );
       expect(s.get('b1')?.state).toBe(state);
-      expect(await s.reopen('b1')).toEqual(
+      expect(await s.reopen('b1', [])).toEqual(
         aBuild({ state: 'running', stuck: null, endedAt: null }),
       );
       expect(s.current()?.id).toBe('b1');
       // Pressed twice.
-      await expect(s.reopen('b1')).rejects.toThrow('already');
-      await expect(s.reopen('b9')).rejects.toThrow('no longer there');
+      await expect(s.reopen('b1', [])).rejects.toThrow('already');
+      await expect(s.reopen('b9', [])).rejects.toThrow('no longer there');
     },
   );
+
+  it('starts a build again with its new rounds and answers in one write', async () => {
+    const s = await open();
+    await s.save(
+      aBuild({ state: 'stuck', step: 'review', rounds: [aRound()] }),
+    );
+    await s.reopen('b1', ['The first total.']);
+    // Shellie stopped right after the press.
+    expect((await open()).current()).toMatchObject({
+      state: 'running',
+      step: 'build',
+      roundsBefore: 1,
+      replies: ['The first total.'],
+    });
+  });
 
   it('takes nothing out of a round for a copy from before the last report', async () => {
     const s = await open();
@@ -424,7 +439,7 @@ describe('BuildStore', () => {
       );
     await s.save(aBuild({ state: 'failed', endedAt: 'then' }));
     expect(s.get('b1')).toMatchObject({ state: 'failed', endedAt: 'then' });
-    expect((await s.reopen('b1')).state).toBe('running');
+    expect((await s.reopen('b1', [])).state).toBe('running');
     expect((await s.save(aBuild({ state: 'let-go' }))).state).toBe('let-go');
     for (const state of ['taken-over', 'let-go'] as const) {
       await s.save(aBuild({ id: state, state: 'failed' }));

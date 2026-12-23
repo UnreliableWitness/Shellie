@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { holdsLane, type Build } from '../../../shared/botBuild';
+import { again, goOn, holdsLane, type Build } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -14,11 +14,12 @@ import {
 import { BuildStore } from './BuildStore';
 import {
   advance,
-  again,
+  BUILD_ROUND_MS,
   type AgentEnd,
   type BuildAsk,
   type Heard,
   type PipelineSteps,
+  type ReviewWorld,
 } from './pipeline';
 
 const done = (over: Parameters<typeof aDone>[0] = {}): AgentEnd => ({
@@ -120,8 +121,10 @@ function world(plan: {
       w.log.push('check');
       return turn('check', plan.check ?? [[aCheck()]], signal);
     },
+    unchanged: async () => true,
     reviewWorld: async () => ({
       changedFiles: { 'shop-api': ['src/basket.ts'] },
+      trackedFiles: { 'shop-api': new Set(['src/basket.ts', 'src/other.ts']) },
       worktrees: { 'shop-api': '/t/shop-api' },
     }),
     review: async (_b, _w, heard, signal) => {
@@ -190,6 +193,7 @@ describe('the arrows of the drawing', () => {
       refused: null,
       cutOff: false,
       replies: [],
+      timeLeftMs: BUILD_ROUND_MS,
     });
   });
 
@@ -223,7 +227,7 @@ describe('the arrows of the drawing', () => {
   it('goes round for a failed check, in the same session and without a review', async () => {
     const w = world({ check: [[RED], [aCheck()]] });
     const b = await w.go();
-    expect(w.log.join(' ')).toBe('build check build check review');
+    expect(w.log.join(' ')).toBe('build check baseline build check review');
     expect(w.asks[1]).toMatchObject({ resume: 'build0', cutOff: false });
     expect(w.asks[1].last?.checks).toEqual([RED]);
     expect(b.rounds).toHaveLength(2);
@@ -542,7 +546,7 @@ describe.each(['build', 'review'] as const)('a call to %s', (kind) => {
     });
     const b = await w.go();
     expect(b.state).toBe('taken-over');
-    expect(w.kept).toBe(b);
+    expect(w.kept).toEqual(b);
   });
 
   it('knows no price when one call had none', async () => {
@@ -759,7 +763,7 @@ describe('what cannot be saved', () => {
       expect(stuck.state).toBe('stuck');
       expect(store.tokensToday('implementer')).toBe(40);
 
-      const next = again(await store.reopen('b1'), ['Yes.']);
+      const next = await store.reopen('b1', ['Yes.']);
       const { review } = w.steps;
       w.steps.check = async () => [aCheck()];
       w.steps.review = async (b, ...rest) => {
@@ -776,22 +780,370 @@ describe('what cannot be saved', () => {
   });
 });
 
+describe('a failure that comes again', () => {
+  const fails: AgentEnd = { end: 'failed', reason: 'Prompt is too long.' };
+
+  it('asks for a person after three in a row, and goes on when one says so', async () => {
+    const w = world({ check: [() => Promise.reject(new Error('No git.'))] });
+    expect(await w.go()).toMatchObject({
+      waitsFor: 'computer',
+      failures: { count: 1, since: '2026-12-23T10:00:00.000Z' },
+    });
+    expect((await w.go()).waitsFor).toBe('computer');
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'person',
+      reason: 'No git.',
+      failures: { count: 3 },
+      stuck: null,
+    });
+    // Called again without a word of the person, it still asks for one.
+    expect((await w.go()).waitsFor).toBe('person');
+    expect(await w.go(undefined, goOn(w.kept))).toMatchObject({
+      waitsFor: 'computer',
+      failures: { count: 1 },
+    });
+  });
+
+  it('is counted for one step only', async () => {
+    const w = world({
+      build: [fails, fails, done()],
+      check: [() => Promise.reject(new Error('No git.')), [aCheck()]],
+    });
+    await w.go();
+    await w.go();
+    expect(await w.go()).toMatchObject({
+      waitsFor: 'computer',
+      failures: { count: 1 },
+    });
+    expect(await w.go()).toMatchObject({ state: 'ready', failures: null });
+  });
+
+  it('is one too when reviews are not taken, or run out of time', async () => {
+    for (const end of [NO_REPORT, { end: 'timeout' } as const]) {
+      const w = world({ review: [end] });
+      await w.go();
+      await w.go();
+      expect((await w.go()).waitsFor).toBe('person');
+    }
+  });
+
+  it('starts a new session after the old one failed twice', async () => {
+    const w = world({
+      build: [NO_REPORT, fails, fails, done()],
+      check: [[RED], [aCheck()]],
+    });
+    await w.go();
+    await w.go();
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(w.asks.map((a) => a.resume)).toEqual([
+      null,
+      'build0',
+      'build1',
+      null,
+      'build3',
+    ]);
+    expect(w.asks[3]).toMatchObject({
+      cutOff: true,
+      refused: 'There is no report.',
+    });
+  });
+});
+
+describe('a person who ends the build while its task is made', () => {
+  const ends = (w: ReturnType<typeof world>) => {
+    w.end('let-go');
+    return null;
+  };
+
+  it('finds no task made after it', async () => {
+    const w = world({ start: aBuild(NEW) });
+    w.steps.findTask = async () => ends(w);
+    expect((await w.go()).state).toBe('let-go');
+    expect(w.log).toEqual([]);
+  });
+
+  it('gets the id of a task from before that was only found now', async () => {
+    const w = world({ start: aBuild(NEW) });
+    w.steps.findTask = async () => {
+      ends(w);
+      return 't8';
+    };
+    expect(await w.go()).toMatchObject({ state: 'let-go', taskId: 't8' });
+  });
+
+  it('gets the id of the task that was made meanwhile', async () => {
+    const w = world({ start: aBuild(NEW) });
+    w.steps.makeTask = async () => {
+      ends(w);
+      return { ok: true, taskId: 't7' };
+    };
+    expect(await w.go()).toMatchObject({ state: 'let-go', taskId: 't7' });
+  });
+
+  it('does not find the item started', async () => {
+    const w = world({ start: aBuild({ ...NEW, taskId: 't1', setUp: true }) });
+    w.steps.isStarted = async () => ends(w) !== null;
+    expect((await w.go()).state).toBe('let-go');
+    expect(w.log).toEqual([]);
+  });
+
+  it('nor does a stop', async () => {
+    const c = new AbortController();
+    const w = world({ start: aBuild({ ...NEW, taskId: 't1', setUp: true }) });
+    w.steps.isStarted = async () => {
+      c.abort('paused');
+      return false;
+    };
+    expect((await w.go(c.signal)).waitsFor).toBe('paused');
+    expect(w.log).toEqual([]);
+  });
+});
+
+describe('what was tested is what is reviewed', () => {
+  /** `unchanged` as told, one answer per call. */
+  const moved = (answers: boolean[], plan: Parameters<typeof world>[0] = {}) =>
+    world({
+      ...plan,
+      over: { unchanged: async () => answers.shift() ?? true },
+    });
+
+  it('checks again before a review when something moved', async () => {
+    const w = moved([false]);
+    const b = await w.go();
+    expect(w.log.join(' ')).toBe('build check check review');
+    expect(b).toMatchObject({ state: 'ready', rounds: [{ recheck: false }] });
+  });
+
+  it('checks and reviews again when something moved during the review', async () => {
+    const w = moved([true, false]);
+    const b = await w.go();
+    expect(w.log.join(' ')).toBe('build check review check review');
+    expect(b.state).toBe('ready');
+    expect(b.rounds).toHaveLength(1);
+    expect(b.rounds[0].reviewSession).toBe('review1');
+  });
+
+  it('looks again after a wait', async () => {
+    const answers = [true];
+    const w = moved(answers, {
+      review: [{ end: 'limit', unused: false }, reviewed()],
+    });
+    await w.go();
+    answers.push(false);
+    expect((await w.go()).state).toBe('ready');
+    expect(w.log.join(' ')).toBe('build check review check review');
+  });
+
+  it('does not believe a look that was stopped', async () => {
+    const c = new AbortController();
+    const w = world({
+      over: {
+        unchanged: async (_, signal) => {
+          c.abort('paused');
+          return !signal.aborted;
+        },
+      },
+    });
+    expect(await w.go(c.signal)).toMatchObject({
+      waitsFor: 'paused',
+      step: 'review',
+      rounds: [{ recheck: false }],
+    });
+  });
+
+  it('asks the person for what turned up after a good check, not the builder', async () => {
+    for (const bad of [
+      left(['notes.txt']),
+      aCheck({ what: 'branch', state: 'failed', says: 'On mine.' }),
+    ]) {
+      const w = moved([false], { check: [[aCheck()], [bad], [aCheck()]] });
+      const b = await w.go();
+      expect(b).toMatchObject({ state: 'waiting', waitsFor: 'person' });
+      expect(b.reason).toMatch(/notes\.txt|On mine/);
+      expect(b.rounds).toHaveLength(1);
+      expect((await w.go()).state).toBe('ready');
+      expect(w.log.filter((x) => x === 'build')).toHaveLength(1);
+    }
+  });
+
+  it('goes round when the tests fail on what a person committed', async () => {
+    const w = moved([false], { check: [[aCheck()], [RED], [aCheck()]] });
+    expect((await w.go()).rounds).toHaveLength(2);
+  });
+});
+
+describe('what needs a person at this computer', () => {
+  const test = aTest({
+    result: 'not-run',
+    person: true,
+    output: 'Waits for a yes.',
+  });
+
+  it('is asked of one, before the build and after a round', async () => {
+    const first = await world({
+      start: aBuild(NEW),
+      over: { baseline: async () => ({ baseline: [test], before: [] }) },
+    }).go();
+    expect(first).toMatchObject({ waitsFor: 'person', failures: null });
+    expect(first.reason).toContain('Waits for a yes.');
+    const waits = aCheck({
+      state: 'skipped',
+      computer: true,
+      says: 'Waits for a yes.',
+      test,
+    });
+    const w = world({ check: [[waits], [aCheck()]] });
+    expect(await w.go()).toMatchObject({
+      waitsFor: 'person',
+      reason: 'shop-api: Waits for a yes.',
+      failures: null,
+    });
+    expect((await w.go()).state).toBe('ready');
+  });
+});
+
+describe('the time of a round', () => {
+  const MIN = 60_000;
+  const timed = (minutes: number[], ends: AgentEnd[]) => {
+    let now = 0;
+    const w = world({ build: ends });
+    const { build } = w.steps;
+    w.steps.now = () => now;
+    w.steps.build = async (...a) => {
+      now += (minutes.shift() ?? 0) * MIN;
+      return build(...a);
+    };
+    return w;
+  };
+  const leftOf = (w: ReturnType<typeof world>) =>
+    w.asks.map((a) => a.timeLeftMs / MIN);
+
+  it('is what is left of it for a report asked again and after a stop', async () => {
+    const w = timed(
+      [30, 20, 10, 5],
+      [NO_REPORT, { end: 'failed', reason: 'x' }, done()],
+    );
+    const waits = await w.go();
+    expect(waits.rounds[0].workedMs).toBe(50 * MIN);
+    await w.go();
+    expect(leftOf(w)).toEqual([90, 60, 40]);
+  });
+
+  it('uses the round up when nothing is left, without a call', async () => {
+    const w = timed([95, 5], [{ end: 'failed', reason: 'x' }, done()]);
+    await w.go();
+    const b = await w.go();
+    expect(b.rounds).toMatchObject([{ usedUp: 'time' }, { usedUp: null }]);
+    expect(leftOf(w)).toEqual([90, 90]);
+  });
+});
+
+it('loses no must-fix when a round without a check came between', async () => {
+  const w = world({
+    build: [done(), { end: 'timeout' }, { end: 'session-gone' }, done()],
+    review: [reviewed([FIX]), reviewed()],
+  });
+  expect((await w.go()).state).toBe('ready');
+  expect(w.asks[3].resume).toBeNull();
+  expect(w.asks[3].last?.review?.findings).toHaveLength(1);
+});
+
+it('counts whole limits only when they come one after the other', async () => {
+  const full: AgentEnd = { end: 'limit', unused: true };
+  const w = world({ build: [full, NO_REPORT, full, done()] });
+  await w.go();
+  expect(await w.go()).toMatchObject({ waitsFor: 'limit', fullLimits: 1 });
+  // A call that found no room says nothing of the item.
+  const v = world({ build: [full, { end: 'no-room' }, full] });
+  await v.go();
+  expect(await v.go()).toMatchObject({ waitsFor: 'limit', fullLimits: 1 });
+  expect((await v.go()).state).toBe('stuck');
+});
+
+it('does not count what a call says after it ended', async () => {
+  let late: Heard | undefined;
+  const w = world({
+    over: {
+      build: async (_b, _a, heard) => {
+        late = heard;
+        await heard.used({ tokens: 100, eur: 1 });
+        return done();
+      },
+      review: async (_b, _w, heard) => {
+        await heard.used({ tokens: 50, eur: 1 });
+        await late?.used({ tokens: 101, eur: 1 });
+        await late?.session('other');
+        return reviewed();
+      },
+    },
+  });
+  expect((await w.go()).rounds[0]).toMatchObject({
+    tokens: 150,
+    session: null,
+  });
+});
+
+it("asks the review's question when the rounds are used up", async () => {
+  const asks = (question: string | null): AgentEnd => {
+    const r = reviewed([FIX]) as { text: string };
+    return said({ ...JSON.parse(r.text), question });
+  };
+  const w = world({ review: [asks('Which total?'), asks(null)] });
+  expect((await w.go()).stuck?.question).toBe('Which total?');
+});
+
+it("says that files left uncommitted may be a person's", async () => {
+  const b = await world({ check: [[left(['a.ts'])]] }).go();
+  expect(b.stuck?.reason).toContain("may be a person's");
+});
+
+it('takes the tests of a repository that came in later before the next round', async () => {
+  const web = aTest({ repo: 'shop-web', repoId: 'r2', result: 'failed' });
+  const baselines = [[aTest(), web]];
+  const w = world({
+    start: aBuild({ baseline: [aTest()] }),
+    check: [[RED], [aCheck()]],
+    over: {
+      baseline: async (b) => ({
+        baseline: baselines.shift() ?? b.baseline,
+        before: b.before,
+      }),
+    },
+  });
+  let atSecond: Build | undefined;
+  const { build } = w.steps;
+  w.steps.build = (b, ...rest) => {
+    atSecond = b;
+    return build(b, ...rest);
+  };
+  await w.go();
+  expect(atSecond?.rounds).toHaveLength(2);
+  expect(atSecond?.baseline).toEqual([aTest(), web]);
+});
+
 /**
  * The same build, cut at one moment and then called again. The agents do what fits the round they are in, so the build
  * ends the same however often a call has to be made again.
  */
 describe('a run that is cut off at any moment', () => {
-  type Cut = { at: number; when: 'before' | 'after'; how: 'stop' | 'die' };
+  /** `end`: a person lets the build go. `deaf`: a step that is stopped still says something, and it is not true. */
+  type How = 'stop' | 'deaf' | 'die' | 'end';
+  type Cut = { at: number; when: 'before' | 'after'; how: How };
   type Last = 'clean' | 'must-fix';
+  type Asked = { round: number; again: boolean; ask: BuildAsk; at: number };
 
-  function cutWorld(last: Last, cut: Cut | null) {
+  function cutWorld(last: Last, cut: Cut | null, start = aBuild(NEW)) {
     let n = 0;
     let dead = false;
-    let kept = aBuild(NEW);
-    let task: string | null = null;
-    let item = false;
-    const did = { make: 0, start: 0, reported: 0 };
-    const changed = { code: false };
+    let kept = start;
+    let task: string | null = start.taskId;
+    let item = start.started;
+    const did = { make: 0, start: 0, reported: 0, afterEnd: 0 };
+    let codeChanged = start.rounds.length > 0;
+    const asked: Asked[] = [];
     const c = new AbortController();
     let die: () => void = () => undefined;
     const died = new Promise<'died'>((r) => (die = () => r('died')));
@@ -802,8 +1154,10 @@ describe('a run that is cut off at any moment', () => {
       if (dead) return never;
       const mine = ++n === cut?.at ? cut : null;
       const strike = () => {
-        if (mine?.how === 'stop') c.abort('paused');
-        else if (mine) {
+        if (mine?.how === 'stop' || mine?.how === 'deaf') c.abort('paused');
+        else if (mine?.how === 'end') {
+          if (holdsLane(kept)) kept = { ...kept, state: 'let-go' };
+        } else if (mine) {
           dead = true;
           die();
         }
@@ -814,13 +1168,21 @@ describe('a run that is cut off at any moment', () => {
       if (mine?.when === 'after') strike();
       return dead ? never : result;
     };
+    /** What a stopped step does: it rejects, or says what is not true. */
+    const stoppable = <T>(signal: AbortSignal, untrue: T, act: () => T) =>
+      at(() => act()).then((result) => {
+        if (!signal.aborted) return result;
+        if (cut?.how === 'deaf') return untrue;
+        throw new Error('Stopped.');
+      });
     const agent = async (
       kind: string,
       heard: Heard,
       signal: AbortSignal,
       act: () => AgentEnd,
     ): Promise<AgentEnd> => {
-      const killed: AgentEnd = { end: 'failed', reason: 'Killed.' };
+      const killed: AgentEnd =
+        cut?.how === 'deaf' ? NO_REPORT : { end: 'failed', reason: 'Killed.' };
       if (signal.aborted) return killed;
       await heard.session(`${kind}${n}`);
       for (const tokens of [5, 10]) {
@@ -830,13 +1192,20 @@ describe('a run that is cut off at any moment', () => {
       }
       return signal.aborted ? killed : act();
     };
+    const lastOf = (b: Build) => b.rounds[b.rounds.length - 1];
     const steps: PipelineSteps = {
-      save: (b) => at(() => (kept = structuredClone(b))),
+      save: (b) =>
+        at(() => {
+          if (!holdsLane(kept) && b.state !== kept.state)
+            throw new Error('This build has ended.');
+          return (kept = structuredClone(b));
+        }),
       kept: () => kept,
       now: () => 0,
       findTask: () => at(() => task),
-      makeTask: () =>
+      makeTask: (_, signal) =>
         at(() => {
+          if (signal.aborted) return no('git was killed.');
           did.make += 1;
           task = 't1';
           return { ok: true, taskId: 't1' };
@@ -846,55 +1215,66 @@ describe('a run that is cut off at any moment', () => {
       isStarted: () => at(() => item),
       startItem: () =>
         at(() => {
+          if (!holdsLane(kept)) return taken;
           did.start += 1;
           item = true;
           return { ok: true };
         }),
-      baseline: (_, signal) =>
-        at(() => {
-          signal.throwIfAborted();
-          expect(changed.code).toBe(false);
-          return { baseline: [aTest()], before: [] };
-        }),
-      build: (b, _ask, heard, signal) =>
-        at(() =>
+      baseline: (b, signal) =>
+        stoppable(
+          signal,
+          { baseline: [aTest({ result: 'failed' })], before: [] },
+          () => {
+            if (b.rounds.length > 0) return b;
+            expect(codeChanged).toBe(false);
+            return { baseline: [aTest()], before: [] };
+          },
+        ),
+      build: (b, ask, heard, signal) => {
+        const round = lastOf(b);
+        const again = round.refused !== null;
+        asked.push({ round: b.rounds.length, again, ask, at: n + 1 });
+        return at(() =>
           agent('build', heard, signal, () => {
-            const round = b.rounds[b.rounds.length - 1];
             expect(round.report).toBeNull();
-            changed.code = true;
+            codeChanged = true;
             // The first report of the first round is not taken.
-            return b.rounds.length === 1 && round.refused === null
-              ? NO_REPORT
-              : done();
+            return b.rounds.length === 1 && !again ? NO_REPORT : done();
+          }),
+        );
+      },
+      check: (b, signal) =>
+        stoppable(signal, [RED], () =>
+          b.rounds.length === 1 ? [RED] : [aCheck()],
+        ),
+      unchanged: (_, signal) => stoppable(signal, false, () => true),
+      reviewWorld: (_, signal) =>
+        stoppable<ReviewWorld>(
+          signal,
+          { changedFiles: {}, trackedFiles: {}, worktrees: {} },
+          () => ({
+            changedFiles: { 'shop-api': ['src/basket.ts'] },
+            trackedFiles: { 'shop-api': new Set(['src/basket.ts']) },
+            worktrees: { 'shop-api': '/t/shop-api' },
           }),
         ),
-      check: (b, signal) =>
-        at(() => {
-          signal.throwIfAborted();
-          expect(b.rounds.at(-1)?.checks).toEqual([]);
-          return b.rounds.length === 1 ? [RED] : [aCheck()];
-        }),
-      reviewWorld: (_, signal) =>
-        at(() => {
-          signal.throwIfAborted();
-          return {
-            changedFiles: { 'shop-api': ['src/basket.ts'] },
-            worktrees: { 'shop-api': '/t/shop-api' },
-          };
-        }),
       review: (b, _w, heard, signal) =>
         at(() =>
           agent('review', heard, signal, () => {
-            const round = b.rounds[b.rounds.length - 1];
-            expect(round.review).toBeNull();
+            expect(lastOf(b).review).toBeNull();
             if (b.rounds.length === 2)
-              return round.reviewRefused === null ? NO_REPORT : reviewed([FIX]);
-            return last === 'clean' ? reviewed() : reviewed([FIX]);
+              return lastOf(b).reviewRefused === null
+                ? NO_REPORT
+                : reviewed([FIX]);
+            return last === 'clean' || b.rounds.length > 3
+              ? reviewed()
+              : reviewed([FIX]);
           }),
         ),
     };
     return {
       did,
+      asked,
       count: () => n,
       kept: () => kept,
       first: () => Promise.race([advance(kept, steps, c.signal), died]),
@@ -915,40 +1295,99 @@ describe('a run that is cut off at any moment', () => {
       tokens: 0,
     })),
   });
+  /** What an ask tells the builder, but for the session it goes on in. */
+  const told = ({ round, again, ask }: Asked) => ({
+    round,
+    again,
+    refused: ask.refused,
+    replies: ask.replies,
+    checks: ask.last?.checks ?? null,
+    findings: ask.last?.review?.findings ?? null,
+  });
+  const cuts = function* (count: number, hows: How[]): Generator<Cut> {
+    for (let at = 1; at <= count; at++)
+      for (const when of ['before', 'after'] as const)
+        for (const how of hows) yield { at, when, how };
+  };
+  const stuckBuild = async () => {
+    const b = (await cutWorld('must-fix', null).first()) as Build;
+    expect(b.state).toBe('stuck');
+    return again(b, ['The first total.']);
+  };
 
-  it.each<[Last, Build['state']]>([
-    ['clean', 'ready'],
-    ['must-fix', 'stuck'],
-  ])('ends as it would have (last review %s: %s)', async (last, state) => {
-    const whole = cutWorld(last, null);
+  it.each<[string, Last, Build['state'], () => Promise<Build> | Build, number]>(
+    [
+      ['with a clean last review', 'clean', 'ready', () => aBuild(NEW), 3],
+      ['to three rounds used up', 'must-fix', 'stuck', () => aBuild(NEW), 3],
+      ['after Try again', 'must-fix', 'ready', stuckBuild, 4],
+    ],
+  )('ends as it would have, %s', async (_, last, state, begin, rounds) => {
+    const start = await begin();
+    const whole = cutWorld(last, null, start);
     const wanted = (await whole.first()) as Build;
     expect(wanted.state).toBe(state);
-    expect(wanted.rounds).toHaveLength(3);
+    expect(wanted.rounds).toHaveLength(rounds);
     // It has to be every moment: a run without a cut tells how many there are.
-    expect(whole.count()).toBeGreaterThan(40);
+    expect(whole.count()).toBeGreaterThan(15);
+    const before = start.rounds.reduce((sum, r) => sum + r.tokens, 0);
 
-    for (let at = 1; at <= whole.count(); at++)
-      for (const when of ['before', 'after'] as const)
-        for (const how of ['stop', 'die'] as const) {
-          const name = `${how} ${when} ${at}`;
-          const w = cutWorld(last, { at, when, how });
-          const cut = await w.first();
-          if (how === 'die') expect(cut, name).toBe('died');
-          else if ((cut as Build).state !== state)
-            expect(cut, name).toMatchObject({
-              state: 'waiting',
-              waitsFor: 'paused',
-              reason: null,
-            });
-          const b = await w.next();
-          expect(same(b), name).toEqual(same(wanted));
-          expect(w.kept(), name).toEqual(b);
-          expect(w.did, name).toMatchObject({ make: 1, start: 1 });
-          const saved = b.rounds.reduce((sum, r) => sum + r.tokens, 0);
-          // What was reported at the very moment it died is all that can be missing.
-          const missing = w.did.reported - saved;
-          expect([0, how === 'die' ? 5 : 0], name).toContain(missing);
-        }
+    for (const cut of cuts(whole.count(), ['stop', 'deaf', 'die'])) {
+      const { how, when, at } = cut;
+      const name = `${how} ${when} ${at}`;
+      const w = cutWorld(last, cut, start);
+      const first = await w.first();
+      if (how === 'die') expect(first, name).toBe('died');
+      else if ((first as Build).state !== state)
+        expect(first, name).toMatchObject({
+          state: 'waiting',
+          waitsFor: 'paused',
+          reason: null,
+          failures: null,
+        });
+      const [atCut, asksBefore] = [w.kept(), w.asked.length];
+      const b = await w.next();
+      expect(same(b), name).toEqual(same(wanted));
+      expect(w.kept(), name).toEqual(b);
+      expect(w.did, name).toMatchObject(
+        whole.did.make ? { make: 1, start: 1 } : { make: 0, start: 0 },
+      );
+      const saved = b.rounds.reduce((sum, r) => sum + r.tokens, 0) - before;
+      // What was reported at the very moment it died is all that can be missing.
+      const missing = w.did.reported - saved;
+      expect([0, how === 'die' ? 5 : 0], name).toContain(missing);
+
+      // The builder hears the same as it would have; after a cut in its round, also that there was one.
+      for (const a of w.asked)
+        expect(whole.asked.map(told), name).toContainEqual(told(a));
+      const next = w.asked[asksBefore];
+      const open = atCut.rounds.at(-1);
+      if (next && open && open.endedAt === null && open.report === null)
+        expect(next.ask, name).toMatchObject({
+          cutOff: true,
+          resume: open.session,
+        });
+      else if (next) expect(next.ask.cutOff, name).toBe(false);
+    }
+  });
+
+  it('leaves a build to the person who ends it, with the task that was made', async () => {
+    const whole = cutWorld('clean', null);
+    await whole.first();
+    for (const cut of cuts(whole.count(), ['end'])) {
+      const name = `${cut.when} ${cut.at}`;
+      const w = cutWorld('clean', cut);
+      const b = (await w.first()) as Build;
+      if (b.state === 'ready') {
+        // It was done by then.
+        expect(cut.at, name).toBe(whole.count());
+        continue;
+      }
+      expect(b.state, name).toBe('let-go');
+      expect(w.kept().state, name).toBe('let-go');
+      expect(b.taskId, name).toBe(w.did.make === 1 ? 't1' : null);
+      // At most the step it was in ended after it.
+      expect(w.count() - cut.at, name).toBeLessThanOrEqual(6);
+    }
   });
 });
 

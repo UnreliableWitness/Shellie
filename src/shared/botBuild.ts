@@ -39,9 +39,20 @@ export const BUILD_LIMITS = {
   files: 20,
   /** Files kept that are not committed. */
   uncommitted: 1000,
+  /** Places kept where the code broke. */
+  breaks: 200,
 } as const;
 
 const count = z.number().int().nonnegative();
+
+/**
+ * Files that are not the builder's: uncommitted before it began, or written by the tests as Shellie ran them. `file`
+ * and `content` as `check.ts` makes them; `content` is null for a file git does not track.
+ */
+const OwnFilesSchema = z
+  .array(z.object({ file: z.string(), content: z.string().nullable() }))
+  .default([]);
+export type OwnFile = z.infer<typeof OwnFilesSchema>[number];
 
 const TestOutcomeSchema = z.object({
   /** The repository's name, as in `Build.repositories`. */
@@ -65,6 +76,13 @@ const TestOutcomeSchema = z.object({
   failed: count.nullable(),
   /** The tests that failed, by name, each as often as it failed; null when the output does not tell them all. */
   failing: z.array(z.string()).nullable().default(null),
+  /**
+   * What broke outside the tests, as code that does not compile: file, code and words, without the line, and as often
+   * as it has places.
+   */
+  breaks: z.array(z.string()).default([]),
+  /** For `not-run`: only a person can put it right here, by accepting the commands or installing a program. */
+  person: z.boolean().default(false),
   /** The end of what the command printed. */
   output: z.string(),
 });
@@ -85,8 +103,8 @@ const CheckOutcomeSchema = z.object({
    */
   state: z.enum(['ok', 'failed', 'as-before', 'skipped']),
   /**
-   * It could not be checked for a reason of this computer, as commands that wait for a person's yes: the build
-   * waits, and the round is not to blame.
+   * It could not be checked for a reason of this computer: the build waits, and the round is not to blame.
+   * `test.person` tells whether it waits for a person, as for commands that need a yes.
    */
   computer: z.boolean().default(false),
   /** For `tests` that are red: they were red before the change too, whether in the same way (`as-before`) or not. */
@@ -100,6 +118,10 @@ const CheckOutcomeSchema = z.object({
   files: z.array(z.string()).default([]),
   /** How many more there are than `files` holds. */
   moreFiles: count.default(0),
+  /** The folders those are in, all of them; an empty text is the repository's own. */
+  moreFolders: z.array(z.string()).default([]),
+  /** For `tests`: what they wrote and left, so that a later round is not blamed for it. */
+  wrote: OwnFilesSchema,
   /** What was found, in plain words. */
   says: z.string(),
   /** There for `tests`. */
@@ -188,6 +210,8 @@ const ReviewReportSchema = z.object({
   findings: z.array(FindingSchema),
   /** The findings left out: outside the change, or too many. Of notes also those without a place or words. */
   dropped: z.object({ mustFix: count, notes: count }),
+  /** The question that only a person can answer, when the reviewer saw one. */
+  question: z.string().optional(),
 });
 /** What a review came to, after Shellie checked it against the change. */
 export type ReviewReport = z.infer<typeof ReviewReportSchema>;
@@ -206,6 +230,12 @@ const BuildRoundSchema = z.object({
   refused: z.string().nullable().default(null),
   /** The round ended without a report: two were not taken, or its time was over. */
   usedUp: z.enum(['refused', 'time']).nullable().default(null),
+  /** How long the builder worked on it, in all its calls: the time of a round is for all of them. */
+  workedMs: z.number().nonnegative().default(0),
+  /** How often in a row a call that went on in `session` failed. */
+  failedResumes: count.default(0),
+  /** Something moved after a good check: `checks` no longer hold, and what they find next is not the builder's. */
+  recheck: z.boolean().default(false),
   checks: z.array(CheckOutcomeSchema),
   review: ReviewReportSchema.nullable(),
   reviewSession: z.string().nullable(),
@@ -251,7 +281,7 @@ export const BuildSchema = z.object({
     'let-go',
     'failed',
   ]),
-  /** `person`: somebody's files stand in the way, and only they know what to do with them. */
+  /** `person`: only a person can put it right, or must look why it fails time after time. `goOn` is their word. */
   waitsFor: z
     .enum(['limit', 'computer', 'person', 'paused', 'restart'])
     .nullable(),
@@ -263,6 +293,8 @@ export const BuildSchema = z.object({
   started: z.boolean().default(false),
   /** How often in a row this step was stopped by a limit that was unused when it began. */
   fullLimits: count.default(0),
+  /** The failures in a row at this step, and when the first was; null when the last try went well. */
+  failures: z.object({ count, since: z.string() }).nullable().default(null),
   /** What "done" means, as the check found it; the order is fixed, for the reports count in it. */
   criteria: z.array(
     z.object({ text: z.string(), from: z.string() }),
@@ -281,6 +313,8 @@ export const BuildSchema = z.object({
         nested: z.array(z.string()),
         /** The files git was told to look past (`skip-worktree`, `assume-unchanged`). */
         marked: z.array(z.string()),
+        /** The files that were not committed, also those the first run of the tests left. */
+        wrote: OwnFilesSchema,
       }),
     )
     .default([]),
@@ -313,6 +347,29 @@ export const isEnded = (b: Pick<Build, 'state'>): boolean =>
 export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
   holdsLane(b) || b.state === 'ready' || b.state === 'stuck';
 
+/**
+ * A stopped build as it starts again after a person's Try again: three new rounds in the same task, with what was
+ * answered on the item. One that never got past making its task makes a new one: the old one was removed.
+ */
+export const again = (b: Build, replies: string[]): Build => ({
+  ...b,
+  ...(b.step === 'task'
+    ? { taskId: null, setUp: false, started: false }
+    : { step: 'build' }),
+  state: 'running',
+  waitsFor: null,
+  reason: null,
+  stuck: null,
+  endedAt: null,
+  fullLimits: 0,
+  failures: null,
+  roundsBefore: b.rounds.length,
+  replies,
+});
+
+/** A waiting build after a person said to go on: what failed before no longer counts. It is to be advanced then. */
+export const goOn = (b: Build): Build => ({ ...b, failures: null });
+
 /** What of a review asks for another round. */
 export const mustFix = (r: Pick<ReviewReport, 'findings'>): Finding[] =>
   r.findings.filter((f) => f.kind === 'must-fix');
@@ -330,8 +387,8 @@ const fileKey = (file: string): string =>
 
 /**
  * Whose files a round left uncommitted: none, the builder's (one or more), or only files the builder found and left
- * alone, which are a person's. A folder the builder named stands for all in it. A file it named without a repository
- * counts when only one repository has it uncommitted.
+ * alone, which are a person's. A folder the builder named stands for all in it, also for the files past those kept. A
+ * file it named without a repository counts when only one repository has it uncommitted.
  */
 export function uncommitted(
   r: Pick<BuildRound, 'checks' | 'report'>,
@@ -352,9 +409,11 @@ export function uncommitted(
   const persons = checks.every((c) => {
     const theirs = left.filter((l) => isIn(l, c));
     return (
-      c.moreFiles === 0 &&
+      (c.moreFiles === 0 || c.moreFolders.length > 0) &&
       c.files.length > 0 &&
-      c.files.every((f) => theirs.some((l) => covers(l.file, f)))
+      [...c.files, ...c.moreFolders].every((f) =>
+        theirs.some((l) => covers(l.file, f)),
+      )
     );
   });
   return persons ? 'left-alone' : 'builder';

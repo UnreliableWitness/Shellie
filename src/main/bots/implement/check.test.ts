@@ -19,7 +19,7 @@ import type { Repo, Task } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import type { GatedConfig } from '../../services/commandsFor';
 import { runWithInput } from '../../services/prSummary';
-import { aTest } from '../../test-helpers/build';
+import { aDone, aRound, aTest } from '../../test-helpers/build';
 import {
   cleanupTempRepos,
   commitFile,
@@ -31,6 +31,7 @@ import { testTask } from '../../test-helpers/task';
 import {
   baselineOf,
   checkRound,
+  isAsChecked,
   judgeTests,
   testOutcome,
   type CheckDeps,
@@ -38,6 +39,7 @@ import {
 
 const BRANCH = 'fix/7-basket';
 const signal = new AbortController().signal;
+const UNBUILT = { taskId: 't1', baseline: [], before: [], rounds: [] };
 
 let clone: string;
 let worktree: string;
@@ -85,8 +87,11 @@ beforeEach(() => {
 });
 afterEach(cleanupTempRepos);
 
-const checkIt = (baseline: TestOutcome[] = [], before: Build['before'] = []) =>
-  checkRound(deps, { taskId: 't1', baseline, before }, signal);
+const checkIt = (
+  baseline: TestOutcome[] = [],
+  before: Build['before'] = [],
+  rounds: Build['rounds'] = [],
+) => checkRound(deps, { taskId: 't1', baseline, before, rounds }, signal);
 const of = (checks: CheckOutcome[], what: CheckOutcome['what'], at = 0) =>
   checks.filter((c) => c.what === what)[at];
 /** The tests of the repository: a script that prints `out` on standard error and ends with `code`. */
@@ -169,11 +174,7 @@ describe('the check after a round', () => {
     const settings = path.join(worktree, 'README.md');
     git(worktree, 'update-index', '--skip-worktree', 'README.md');
     writeFileSync(settings, 'by a person');
-    const { baseline, before } = await baselineOf(
-      deps,
-      { taskId: 't1' },
-      signal,
-    );
+    const { baseline, before } = await baselineOf(deps, UNBUILT, signal);
     commitFile(worktree, 'basket.ts', 'x');
     commitFile(worktree, 'same.ts', 'x');
     git(worktree, 'update-index', '--assume-unchanged', 'same.ts');
@@ -284,7 +285,11 @@ describe('the check after a round', () => {
     task = { ...task, worktreePath: path.join(worktree, 'gone') };
     await expect(checkIt()).rejects.toThrow('ENOENT');
     await expect(
-      checkRound(deps, { taskId: null, baseline: [], before: [] }, signal),
+      checkRound(
+        deps,
+        { taskId: null, baseline: [], before: [], rounds: [] },
+        signal,
+      ),
     ).rejects.toThrow('gone');
   });
 
@@ -364,12 +369,8 @@ describe('a repository inside the repository', () => {
     const old = path.join(worktree, 'vendor', 'old');
     mkdirSync(old, { recursive: true });
     git(old, 'init', '-q');
-    const { baseline, before } = await baselineOf(
-      deps,
-      { taskId: 't1' },
-      signal,
-    );
-    expect(before).toEqual([
+    const { baseline, before } = await baselineOf(deps, UNBUILT, signal);
+    expect(before).toMatchObject([
       { repoId: 'r1', nested: ['vendor/old'], marked: [] },
     ]);
     let checks = await checkIt(baseline, before);
@@ -450,6 +451,16 @@ describe('the tests of a repository', () => {
     }
     script(1, "'vitest' is not recognized as an internal or external command,");
     expect((await outcome()).result).toBe('not-run');
+    for (const said of [
+      '/usr/bin/python: No module named pytest',
+      'zsh: command not found: vitest',
+      "The term 'dotnet' is not recognized as a name of a cmdlet",
+    ]) {
+      script(1, said);
+      expect(await outcome()).toMatchObject({ result: 'not-run', exitCode: 1 });
+    }
+    script(1, 'a.cs(1,1): error CS0246: No module named x');
+    expect((await outcome()).result).toBe('failed');
     // They ran: what is missing is something after them.
     script(127, 'Tests:       1 failed, 1 total\n');
     expect((await outcome()).result).toBe('failed');
@@ -490,7 +501,7 @@ describe('the tests of a repository', () => {
     script(0);
     let n = 0;
     run.mockImplementation(async (...a) => {
-      writeFileSync(path.join(worktree, `run${++n}.log`), '');
+      commitFile(worktree, `run${++n}.ts`, 'x');
       return runWithInput(...a);
     });
     const checks = await checkIt();
@@ -544,7 +555,7 @@ describe('the tests of a repository', () => {
       expect(of(checks, 'tests')).toMatchObject({
         state: 'skipped',
         computer: true,
-        test: { result: 'not-run' },
+        test: { result: 'not-run', person: true },
       });
       expect(failedChecks({ checks })).toEqual([]);
     }
@@ -561,7 +572,119 @@ describe('the tests of a repository', () => {
     expect(await outcome()).toMatchObject({
       result: 'not-run',
       output: 'bad file',
+      person: false,
     });
+  });
+});
+
+describe('what the tests themselves write', () => {
+  /** Tests that write `file` with `text`, both JavaScript; `n` counts the runs. */
+  const writes = (file: string, text: string) => {
+    gated.run = { test: 'node ../tests.cjs' };
+    writeFileSync(
+      path.join(path.dirname(worktree), 'tests.cjs'),
+      `const fs = require('node:fs');
+      let n = 1; try { n = Number(fs.readFileSync('../n', 'utf8')) + 1; } catch {}
+      fs.writeFileSync('../n', String(n));
+      fs.writeFileSync(${file}, ${text});`,
+    );
+  };
+  const start = () => baselineOf(deps, UNBUILT, signal);
+  const runTests = () =>
+    testOutcome(deps, { repo: deps.repo('r1') as Repo, worktree }, signal);
+
+  it.each([
+    ['a report', "'report.xml'", "'<ok/>'"],
+    ['a report with the time in its name', '`report-${n}.xml`', "'<ok/>'"],
+    ['a tracked file, each time anew', "'README.md'", '`run ${n}`'],
+  ])('is not held against a round: %s', async (_, file, text) => {
+    writes(file, text);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    // The builder runs them too.
+    await runTests();
+    const first = await checkIt(baseline, before);
+    expect(failedChecks({ checks: first })).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(3);
+    const again = await checkIt(baseline, before, [aRound({ checks: first })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+  });
+
+  it('is known from an earlier round when the baseline did not write it', async () => {
+    script(0);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    writes("'report.xml'", "'<ok/>'");
+    const checks = await checkIt(baseline, before);
+    expect(failedChecks({ checks })).toEqual([]);
+    expect(of(checks, 'tests').wrote).toMatchObject([{ file: 'report.xml' }]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+    expect(of(again, 'clean').says).toContain('report.xml');
+  });
+
+  it('does not hide what the builder left or changed', async () => {
+    writes("'README.md'", '`run ${n}`');
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    writeFileSync(path.join(worktree, 'README.md'), 'edited');
+    writeFileSync(path.join(worktree, 'forgotten.ts'), 'x');
+    const checks = await checkIt(baseline, before);
+    expect(of(checks, 'clean').files.toSorted()).toEqual([
+      'README.md',
+      'forgotten.ts',
+    ]);
+    // The run wrote over the one and left the other: neither is its own now.
+    expect(of(checks, 'tests').wrote).toEqual([]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(of(again, 'clean').files).toContain('forgotten.ts');
+  });
+
+  it('can be a repository', async () => {
+    script(0);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    run.mockImplementationOnce(async (...a) => {
+      const made = path.join(worktree, 'tmp', 'repo-1');
+      mkdirSync(made, { recursive: true });
+      git(made, 'init', '-q');
+      return runWithInput(...a);
+    });
+    const checks = await checkIt(baseline, before);
+    expect(failedChecks({ checks })).toEqual([]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+  });
+
+  it('leaves what was uncommitted before the build to nobody', async () => {
+    writeFileSync(path.join(worktree, 'setup.lock'), 'x');
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    expect(of(await checkIt(baseline, before), 'clean').state).toBe('ok');
+  });
+});
+
+describe('files a person left', () => {
+  it('make the tests wait: the build does too', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    script(0);
+    writeFileSync(path.join(worktree, 'mine.ts'), 'x');
+    const report = aDone({
+      leftAlone: [{ repo: 'shop-api', file: 'mine.ts' }],
+    });
+    const checks = await checkIt([], [], [aRound({ report })]);
+    expect(of(checks, 'tests').state).toBe('skipped');
+    expect(of(checks, 'clean').files).toEqual(['mine.ts']);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('are told by their folder when they are too many to keep', async () => {
+    const dir = path.join(worktree, 'pile', 'deep');
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < BUILD_LIMITS.uncommitted + 1; i++)
+      writeFileSync(path.join(dir, `f${i}`), '');
+    const clean = of(await checkIt(), 'clean');
+    expect(clean).toMatchObject({ moreFiles: 1, moreFolders: ['pile/deep'] });
   });
 });
 
@@ -575,6 +698,7 @@ describe('tests held against the ones before', () => {
       failing,
       ...over,
     });
+  const uncounted = { passed: null, failed: null };
   const missing = red(null, {
     result: 'not-run',
     exitCode: 127,
@@ -677,6 +801,30 @@ describe('tests held against the ones before', () => {
       red(['a', 'b']),
       { state: 'failed', compared: true },
     ],
+    [
+      'broken since',
+      red(null, { ...uncounted, breaks: ['A.cs: CS1002: ; expected'] }),
+      red(null, uncounted),
+      { state: 'failed', redBefore: true },
+    ],
+    [
+      'broken in one more place',
+      red(null, { ...uncounted, breaks: ['A.cs: x', 'B.cs: x'] }),
+      red(null, { ...uncounted, breaks: ['B.cs: x'] }),
+      { state: 'failed' },
+    ],
+    [
+      'broken since, with the same counts',
+      red(null, { breaks: ['A.cs: x'] }),
+      red(null),
+      { state: 'failed' },
+    ],
+    [
+      'broken as before',
+      red(null, { ...uncounted, breaks: ['B.cs: x'] }),
+      red(null, { ...uncounted, breaks: ['A.cs: x', 'B.cs: x'] }),
+      { state: 'as-before', compared: false },
+    ],
     ['never started', missing, missing, { state: 'skipped', computer: true }],
     ['starts no more', missing, aTest(), { state: 'failed', computer: false }],
     [
@@ -690,6 +838,21 @@ describe('tests held against the ones before', () => {
     ['never a command', none, none, { state: 'skipped', computer: false }],
   ])('%s', (_, now, before, want) => {
     expect(judgeTests(now, before)).toMatchObject(want);
+  });
+
+  it('says it when the tests were never run before the change', () => {
+    const r = judgeTests(red(['a']), null);
+    expect(r).toMatchObject({ state: 'failed', compared: false });
+    expect(r.says).toContain('were not run before the change');
+    expect(judgeTests(red(['a']), aTest()).says).not.toContain('were not run');
+  });
+
+  it('says it when nobody can tell whether any test ran', () => {
+    const none = red(null, uncounted);
+    expect(judgeTests(none, none).says).toContain(
+      'nobody can tell whether any test ran',
+    );
+    expect(judgeTests(red(null), red(null)).says).not.toContain('any test ran');
   });
 
   it('names the new ones only', () => {
@@ -733,7 +896,7 @@ describe('tests held against the ones before', () => {
     async (_, was, wasCode, is, isCode) => {
       commitFile(worktree, 'basket.ts', 'x');
       script(wasCode, was);
-      const { baseline } = await baselineOf(deps, { taskId: 't1' }, signal);
+      const { baseline } = await baselineOf(deps, UNBUILT, signal);
       expect(of(await checkIt(baseline), 'tests').state).toBe('as-before');
       script(isCode, is);
       expect(of(await checkIt(baseline), 'tests').state).toBe('failed');
@@ -743,7 +906,7 @@ describe('tests held against the ones before', () => {
   it('uses the run on the untouched worktree', async () => {
     commitFile(worktree, 'basket.ts', 'x');
     script(1, ' FAIL  a.test.ts > one\n');
-    const { baseline } = await baselineOf(deps, { taskId: 't1' }, signal);
+    const { baseline } = await baselineOf(deps, UNBUILT, signal);
     const [before] = baseline;
     expect(before).toMatchObject({
       repoId: 'r1',
@@ -757,5 +920,120 @@ describe('tests held against the ones before', () => {
     expect(of(await checkIt([other]), 'tests').state).toBe('failed');
     script(1, ' FAIL  a.test.ts > one\n FAIL  a.test.ts > two\n');
     expect(of(await checkIt([before]), 'tests').state).toBe('failed');
+  });
+});
+
+describe('a repository that came in later', () => {
+  let web: string;
+  let there: string;
+  beforeEach(() => {
+    web = makeRepo();
+    there = addWorktree(web);
+    const home = deps.repo;
+    deps.repo = (id) =>
+      id === 'r2' ? repoOf('r2', 'shop-web', web) : home(id);
+    task.extraWorkspaces = [
+      {
+        id: 'w2',
+        repoId: 'r2',
+        branch: BRANCH,
+        worktreePath: there,
+        baseRef: 'main',
+        baseSha: git(web, 'rev-parse', 'main').trim(),
+      } as Task['extraWorkspaces'][number],
+    ];
+  });
+  const later = (over: Partial<Build> = {}) => ({
+    ...UNBUILT,
+    baseline: [aTest({ repoId: 'r1', output: 'the first' })],
+    before: [{ repoId: 'r1', nested: [], marked: [], wrote: [] }],
+    rounds: [aRound()],
+    ...over,
+  });
+
+  it('gets its own run while nothing changed there, and the others keep theirs', async () => {
+    script(1, ' FAIL  a.test.ts > one\n');
+    commitFile(worktree, 'basket.ts', 'x');
+    const { baseline, before } = await baselineOf(deps, later(), signal);
+    expect(baseline).toMatchObject([
+      { repoId: 'r1', output: 'the first' },
+      { repoId: 'r2', result: 'failed' },
+    ]);
+    expect(before.map((b) => b.repoId)).toEqual(['r1', 'r2']);
+    expect(run).toHaveBeenCalledTimes(1);
+    // Asked again, there is nothing more to run.
+    await baselineOf(deps, later({ baseline, before }), signal);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, () => void]>([
+    ['a commit', () => void commitFile(there, 'a.ts', 'x')],
+    ['a file', () => writeFileSync(path.join(there, 'a.ts'), 'x')],
+  ])('gets none after %s of the builder', async (_, act) => {
+    script(1);
+    act();
+    const { baseline } = await baselineOf(deps, later(), signal);
+    expect(baseline.map((t) => t.repoId)).toEqual(['r1']);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('whether all is as it was checked', () => {
+  const checked = async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    writeFileSync(
+      path.join(path.dirname(worktree), 'tests.cjs'),
+      `require('fs').writeFileSync('report.xml', 'x');`,
+    );
+    gated.run = { test: 'node ../tests.cjs' };
+    const checks = await checkIt();
+    expect(failedChecks({ checks })).toEqual([]);
+    return { ...UNBUILT, rounds: [aRound({ checks })] };
+  };
+
+  it('is so after the tests wrote their files, and runs nothing', async () => {
+    const build = await checked();
+    const runs = run.mock.calls.length;
+    expect(await isAsChecked(deps, build, signal)).toBe(true);
+    expect(run).toHaveBeenCalledTimes(runs);
+  });
+
+  it.each<[string, () => void]>([
+    ['a commit', () => void commitFile(worktree, 'more.ts', 'x')],
+    ['a new file', () => writeFileSync(path.join(worktree, 'n.txt'), 'x')],
+    ['a change', () => writeFileSync(path.join(worktree, 'basket.ts'), 'y')],
+    ['another branch', () => void git(worktree, 'checkout', '-qb', 'mine')],
+    [
+      'a repository more',
+      () => {
+        const web = makeRepo();
+        const home = deps.repo;
+        deps.repo = (id) =>
+          id === 'r2' ? repoOf('r2', 'shop-web', web) : home(id);
+        task.extraWorkspaces = [
+          {
+            id: 'w2',
+            repoId: 'r2',
+            branch: BRANCH,
+            worktreePath: addWorktree(web),
+            baseRef: 'main',
+            baseSha: git(web, 'rev-parse', 'main').trim(),
+          } as Task['extraWorkspaces'][number],
+        ];
+      },
+    ],
+  ])('is not so after %s', async (_, act) => {
+    const build = await checked();
+    act();
+    expect(await isAsChecked(deps, build, signal)).toBe(false);
+  });
+
+  it('is not so without a check, and throws when git cannot answer', async () => {
+    const build = await checked();
+    expect(
+      await isAsChecked(deps, { ...build, rounds: [aRound()] }, signal),
+    ).toBe(false);
+    gitRun.mockRejectedValue(new Error('No git.'));
+    await expect(isAsChecked(deps, build, signal)).rejects.toThrow('No git.');
   });
 });

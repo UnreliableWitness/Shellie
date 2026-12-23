@@ -32,10 +32,16 @@ const JEST_AGAIN = /^Summary of all failing tests$/;
 
 /** `     Errors  1 error`: vitest's errors outside any test. */
 const VITEST_ERRORS = /^\s*Errors {2}(\d+) errors?$/;
-/** Something went wrong that is no test: the code did not compile, or the tests did not all get to run. */
-const NOT_ALL = [
-  /\berror [A-Z]{2,7}\d{2,5}:/,
-  /test run was aborted|^Test Run Aborted|test host process crashed/i,
+/** `src/A.cs(3,5): error CS1002: ; expected [/src/A.csproj]`, also of TypeScript; or without a file or a place. */
+const COMPILER =
+  /^\s*(?:(.*?)(?:\((\d[\d,]*)\))?\s*:\s*)?(?:fatal )?error ([A-Z]{2,7}\d{2,5}):\s*(.*?)(?:\s*\[[^\]]*proj\b[^\]]*\])?$/;
+/** `src/a.ts:1:7 - error TS2322: …`, TypeScript's way for people. */
+const TYPESCRIPT = /^(.+?):(\d+:\d+) - error (TS\d+):\s*(.*)$/;
+/** No compiler says it in a line this long. */
+const LONG = 4000;
+/** The tests did not all get to run. */
+const CRASHED = [
+  /(?:The active )?test run was aborted.*|^Test Run Aborted.*|test host process crashed.*/i,
   /JavaScript heap out of memory/,
 ];
 
@@ -51,7 +57,10 @@ const DOTNET_SUMMARY =
 const numberOf = (text: string, what: RegExp): number =>
   Number(what.exec(text)?.[1] ?? 0);
 
-export type TestCounts = Pick<TestOutcome, 'passed' | 'failed' | 'failing'>;
+export type TestCounts = Pick<
+  TestOutcome,
+  'passed' | 'failed' | 'failing' | 'breaks'
+>;
 
 export function testReader(): {
   /** One line, without colour codes. */
@@ -60,7 +69,8 @@ export function testReader(): {
 } {
   /** How often each way of saying it named a failing test. */
   const named = new Map<string, Map<string, number>>();
-  let notAll = false;
+  /** What broke, with the places it did. The same line is often printed twice. */
+  const broke = new Map<string, Set<string>>();
   let again = false;
   let counts: { passed: number; failed: number } | null = null;
   let jestFile: string | null = null;
@@ -71,6 +81,10 @@ export function testReader(): {
     const names = named.get(way) ?? new Map<string, number>();
     names.set(text.trim(), (names.get(text.trim()) ?? 0) + 1);
     named.set(way, names);
+  };
+  const breaks = (what: string, at = '') => {
+    const places = broke.get(what) ?? new Set<string>();
+    broke.set(what, places.add(at));
   };
   /** Each test as often as it failed. Two ways that name one test (xUnit does) are one failure, not two. */
   const failing = (): string[] => {
@@ -90,10 +104,22 @@ export function testReader(): {
 
   return {
     line(text) {
-      if (NOT_ALL.some((re) => re.test(text))) notAll = true;
+      const compiler =
+        // Asked first: the two are slow on a long line of another kind.
+        text.length < LONG && /error [A-Z]{2,7}\d/.test(text)
+          ? (TYPESCRIPT.exec(text) ?? COMPILER.exec(text))
+          : null;
+      if (compiler) {
+        const [, file, at, code, words] = compiler;
+        return breaks([file, code, words].filter(Boolean).join(': '), at);
+      }
+      for (const re of CRASHED) {
+        const m = re.exec(text);
+        if (m) return breaks(m[0].trim());
+      }
       const errors = VITEST_ERRORS.exec(text);
       if (errors) {
-        notAll = true;
+        breaks('Errors outside the tests');
         return add(0, Number(errors[1]));
       }
       if (JEST_AGAIN.test(text)) again = true;
@@ -136,7 +162,7 @@ export function testReader(): {
     end() {
       const names = failing();
       const all =
-        !notAll &&
+        broke.size === 0 &&
         names.length > 0 &&
         names.length <= BUILD_LIMITS.failing &&
         names.length >= (counts?.failed ?? 0) &&
@@ -146,6 +172,9 @@ export function testReader(): {
         passed: counts?.passed ?? null,
         failed: counts?.failed ?? null,
         failing: all ? names.sort() : null,
+        breaks: [...broke]
+          .flatMap(([what, places]) => Array<string>(places.size).fill(what))
+          .sort(),
       };
     },
   };

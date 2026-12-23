@@ -12,10 +12,17 @@ const met = [
   { criterion: 2, met: true, says: 'It does.', shows: [] },
 ];
 const CHANGED = { 'shop-api': ['src/basket.ts'], 'shop-web': ['app.ts'] };
+/** What git has beside the change; `src/x.ts` is in both. */
+const TRACKED = {
+  'shop-api': new Set(['src/basket.ts', 'src/other.ts', 'src/x.ts']),
+  'shop-web': new Set(['app.ts', 'src/x.ts']),
+  'shop-docs': new Set(['README.md']),
+};
 const review = (r: object, changedFiles: Record<string, string[]> = CHANGED) =>
   readReview(JSON.stringify({ criteria: met, findings: [], ...r }), {
     criteria,
     changedFiles,
+    trackedFiles: TRACKED,
     worktrees: {
       'shop-api': '/task/shop-api',
       'shop-web': 'C:\\task\\shop-web',
@@ -187,11 +194,34 @@ describe('the files a builder left alone', () => {
 });
 
 describe('where a must-fix is', () => {
-  const BASKET = { repo: 'shop', file: 'src/basket.ts' };
-  const VAT = { repo: 'shop', file: 'src/pricing/vat.ts' };
+  const LOGIN = { repo: 'shop', file: 'src/app/Login.tsx' };
+  const AUTH = { repo: 'shop', file: 'src/auth.ts' };
   const SERVER = { repo: 'api', file: 'lib/server.ts' };
-  const HERE = { shop: '/t/shop', api: '/t/api' };
-  const find = (over: object, worktrees: Record<string, string> = HERE) =>
+  const GONE = { repo: 'shop', file: 'src/gone.ts' };
+  const OLD = { repo: 'shop', file: 'src/old-name.ts' };
+  const HERE = { shop: '/t/shop', api: 'C:\\t\\api', docs: '/t/docs' };
+  const ODD = [
+    'app/[id]/page (old).tsx',
+    'notes, to do.md',
+    'a:12',
+    'b#3',
+    '`quoted`.md',
+    'src/räksmörgås & co.ts',
+    '100%2F.txt',
+  ];
+  const trackedFiles = {
+    shop: new Set([
+      'src/app/Login.tsx',
+      'src/auth.ts',
+      'src/new-name.ts',
+      'src/other.ts',
+      'package.json',
+      ...ODD,
+    ]),
+    api: new Set(['lib/server.ts', 'lib/only.ts', 'package.json']),
+    docs: new Set(['README.md']),
+  };
+  const find = (over: object) =>
     readReview(
       JSON.stringify({
         criteria: met,
@@ -200,87 +230,182 @@ describe('where a must-fix is', () => {
       {
         criteria,
         changedFiles: {
-          shop: ['src/basket.ts', 'src/pricing/vat.ts'],
+          // One file is deleted, and one has another name now: git tells both names.
+          shop: [
+            'src/app/Login.tsx',
+            'src/auth.ts',
+            'src/gone.ts',
+            'src/old-name.ts',
+            'src/new-name.ts',
+          ],
           api: ['lib/server.ts'],
         },
-        worktrees,
+        trackedFiles,
+        worktrees: HERE,
         round: 1,
       },
     );
   type Row = [string, object, object | 'refused'];
-  const rows: Row[] = [
-    ['/t/shop/src/basket.ts (line 12)', {}, { ...BASKET, line: 12 }],
-    ['/t/shop/src/basket.ts:12,15', {}, { ...BASKET, line: 12 }],
-    ['/t/shop/src/basket.ts,/t/shop/src/pricing/vat.ts', {}, 'refused'],
-    ['/t/shop/src/basket.ts, /t/shop/src/pricing/vat.ts', {}, 'refused'],
-    ['/t/shop/basket.ts', {}, BASKET],
-    ['`src/basket.ts`', {}, BASKET],
-    ['`src/basket.ts:12`', {}, { ...BASKET, line: 12 }],
-    ['"src/basket.ts".', {}, BASKET],
-    ['src/basket.ts#12', {}, { ...BASKET, line: 12 }],
-    ['src/basket.ts#L12C3', {}, { ...BASKET, line: 12 }],
-    ['src/basket.ts#L12-L15', {}, { ...BASKET, line: 12 }],
-    ['src/basket.ts(12,3)', {}, { ...BASKET, line: 12 }],
-    ['src/basket.ts, lines 12-15', {}, { ...BASKET, line: 12 }],
-    ['src/basket.ts,src/pricing/vat.ts', {}, 'refused'],
-    ['src/basket.ts and others', {}, BASKET],
-    // The line is not one of the folder's file.
-    ['src/pricing', { line: 3 }, { ...VAT, line: null }],
-    ['src/pricing/', {}, VAT],
-    ['/t/shop/src/pricing', {}, VAT],
-    ['src', {}, 'refused'],
-    ['/t/shop', {}, 'refused'],
-    ['src/basket', {}, BASKET],
-    ['src/basket.tsx', {}, 'refused'],
-    ['basket.ts', { line: 7 }, { ...BASKET, line: 7 }],
-    ['worktree/src/basket.ts', {}, BASKET],
-    ['worktree/src/pricing', {}, 'refused'],
-    ['../src/basket.ts', {}, BASKET],
-    ['.../basket.ts', {}, 'refused'],
-    ['src/*.ts', {}, 'refused'],
-    ['.', {}, 'refused'],
-    ['file:///t/shop/src/basket.ts', {}, BASKET],
+
+  it.each<Row>([
+    ['src/app/Login.tsx', {}, LOGIN],
+    ['/t/shop/src/app/Login.tsx (line 12)', {}, { ...LOGIN, line: 12 }],
+    ['/t/shop/src/app/Login.tsx:12,15', {}, { ...LOGIN, line: 12 }],
+    ['`src/app/Login.tsx:12`', {}, { ...LOGIN, line: 12 }],
+    ['"src/app/Login.tsx".', {}, LOGIN],
+    ['src/app/Login.tsx#L12C3', {}, { ...LOGIN, line: 12 }],
+    ['src/app/Login.tsx(12,3)', {}, { ...LOGIN, line: 12 }],
+    ['src/app/Login.tsx, lines 12-15', {}, { ...LOGIN, line: 12 }],
+    ['src/app/Login.tsx@12', {}, LOGIN],
+    ['[x](src/app/Login.tsx)', {}, LOGIN],
+    ['“src/app/Login.tsx”', {}, LOGIN],
+    ['src/app/Login.tsx and others', {}, LOGIN],
+    ['file:///t/shop/src/app/Login.tsx', {}, LOGIN],
+    ['Login.tsx', { line: 7 }, { ...LOGIN, line: 7 }],
+    ['src/app/Login', {}, LOGIN],
+    ['worktree/src/app/Login.tsx', {}, LOGIN],
+    ['/private/t/shop/src/app/Login.tsx', {}, LOGIN],
+    ['src\\app\\Login.tsx', {}, LOGIN],
+    ['c:/t/api/lib/server.ts:5', {}, { ...SERVER, line: 5 }],
+    ['C:\\t\\api\\lib\\server.ts', { repo: undefined }, SERVER],
+    // A folder: the line is not one of the file in it.
+    ['src/app/', { line: 3 }, { ...LOGIN, line: null }],
+    ['/t/shop/src/app', {}, LOGIN],
+    // The wrong repository, one that is not there, and none.
     ['lib/server.ts', {}, SERVER],
-    ['/t/shop/lib/server.ts', {}, SERVER],
-    ['src/basket.ts', { repo: 'api' }, BASKET],
-    ['src/basket.ts', { repo: 'nowhere' }, BASKET],
-    ['src/basket.ts', { repo: undefined }, BASKET],
-  ];
-  it.each(rows)('%s %j is not lost', (file, over, want) => {
+    ['src/auth.ts', { repo: 'api' }, AUTH],
+    ['src/auth.ts', { repo: 'nowhere' }, AUTH],
+    ['src/auth.ts', { repo: undefined }, AUTH],
+    ['src/gone.ts', {}, GONE],
+    ['src/old-name.ts', {}, OLD],
+    ['src/new-name.ts', {}, { repo: 'shop', file: 'src/new-name.ts' }],
+  ])('%s %j is placed', (file, over, want) => {
     const r = find({ file, ...over });
-    if (want === 'refused')
-      expect(r).toEqual({
-        failed:
-          'The review does not say in which changed file must-fix finding 1 is.',
-      });
-    else {
-      if ('failed' in r) throw new Error(r.failed);
-      expect(r.findings).toEqual([expect.objectContaining(want)]);
-    }
-    // Nor when the worktree is known by another path, as through a link.
-    const linked = find({ file, ...over }, { shop: '/z/1', api: '/z/2' });
-    if (!('failed' in linked)) expect(linked.findings).toHaveLength(1);
+    if ('failed' in r) throw new Error(r.failed);
+    expect(r.findings).toEqual([expect.objectContaining(want)]);
   });
 
   it.each([
-    'src/other.ts',
-    'src/other.ts:12',
-    '`src/other.ts` (line 12)',
-    'src/my-basket.ts',
-    'src/pricing/rates.ts',
-    'src/pricing-old/',
-    'other/src/',
-    'app/[id]/page.tsx',
-    '(shop)/page.tsx',
-    'C:\\t\\shop\\src\\other.ts',
-    '/t/shop/src/other.ts:3',
+    'Login.tsx@12',
+    '[x](Login.tsx)',
+    '[x](/app/Login.tsx)',
+    'Login.tsx-12',
+    'Login.tsx//12',
+    'Login.tsx&auth.ts',
+    'Login.tsx+auth.ts',
+    'Login.tsx|auth.ts',
+    'Login.tsx→12',
+    'Login.tsx~12',
+    'Login.tsx=12',
+    'Login.tsx!12',
+    'Login.tsx L12',
+    'Login.tsx line twelve',
+    '“app/Login.tsx”',
+    '«app/Login.tsx»',
+    'src%2Fapp%2FLogin.tsx',
+    'src%2Fapp%2FLogin.tsx%3A12',
+    'src.app.Login',
+    'src/app/Login.tsx12',
+    'src/app/Login.ts',
+    'src/app/Login.test.tsx',
+    'src/app/Login.tsx/handler',
+    'src/apps/Login.tsx',
+    'src/{app,web}/Login.tsx',
+    'src/**/Login.tsx',
+    '.../Login.tsx',
+    '…/Login.tsx',
+    '$ROOT/Login.tsx',
+    '~/Login.tsx',
+    'the login screen',
+    'Makefile',
+    'src/app/Login.tsx,src/auth.ts',
+    '/t/shop/src/app/Login.tsx, /t/shop/src/auth.ts',
+    'src/other.ts, src/auth.ts, src/gone.ts',
+    'src/other.ts, lib/only.ts',
+    'src',
+    '/t/shop',
+    '.',
+    '/',
+    // Not one git has, whatever they look like.
+    'src/missing.ts',
     '/elsewhere/README.md',
-    '.github/workflows/ci.yml',
-  ])('%s is outside', (file) => {
-    for (const repo of ['shop', 'api', undefined])
-      expect(find({ file, repo })).toMatchObject({
+    'src/Other.ts',
+  ])('%s is not told, so the review is refused', (file) => {
+    expect(find({ file })).toEqual({
+      failed: `The review does not say in which changed file must-fix finding 1 is: "${file}".`,
+    });
+  });
+
+  it.each<[string, string | undefined]>([
+    ['src/other.ts', 'shop'],
+    ['./src/other.ts', 'shop'],
+    ['`src/other.ts` (line 12)', 'shop'],
+    ['/t/shop/src/other.ts:3', 'api'],
+    // Only one repository has it, whichever was named.
+    ['src/other.ts', 'api'],
+    ['src/other.ts', undefined],
+    ['README.md', 'nowhere'],
+    ['c:\\t\\api\\lib\\only.ts', undefined],
+    ['package.json', 'shop'],
+    ['package.json', 'api'],
+    ...ODD.map((file): [string, string] => [file, 'shop']),
+  ])('%s of %s is a file that did not change', (file, repo) => {
+    expect(find({ file, repo })).toMatchObject({
+      findings: [],
+      dropped: { mustFix: 1, notes: 0 },
+    });
+  });
+
+  it('is not told by a file two repositories have', () => {
+    for (const repo of [undefined, 'nowhere', 'docs'])
+      expect(find({ file: 'package.json', repo })).toHaveProperty('failed');
+  });
+
+  it('takes a whole path for what it is before a part of another', () => {
+    const one = (file: string, repo?: string) =>
+      readReview(
+        JSON.stringify({
+          criteria: met,
+          findings: [{ kind: 'must-fix', repo, file, says: 'x' }],
+        }),
+        {
+          criteria,
+          changedFiles: { shop: ['src/index.ts'], api: ['lib/a.ts'] },
+          trackedFiles: {
+            shop: new Set(['src/index.ts', 'index.ts', 'a.ts']),
+            api: new Set(['lib/a.ts']),
+          },
+          worktrees: HERE,
+          round: 1,
+        },
+      );
+    // The root's own file did not change, though its name is the end of one that did.
+    for (const file of ['index.ts', '/t/shop/index.ts:3', 'a.ts'])
+      expect(one(file, 'shop')).toMatchObject({
         findings: [],
-        dropped: { mustFix: 1, notes: 0 },
+        dropped: { mustFix: 1 },
+      });
+    // A whole path in another repository than the named one still goes first.
+    expect(one('lib/a.ts', 'shop')).toMatchObject({
+      findings: [{ repo: 'api', file: 'lib/a.ts' }],
+    });
+    expect(one('src/index')).toMatchObject({
+      findings: [{ repo: 'shop', file: 'src/index.ts' }],
+    });
+  });
+
+  it('cuts the text it could not place', () => {
+    const r = find({ file: `x\n${'y'.repeat(5000)}` });
+    if (!('failed' in r)) throw new Error('taken');
+    expect(r.failed).toContain('finding 1 is: "x yyy');
+    expect(r.failed.length).toBeLessThan(250);
+  });
+
+  it('only drops a note it cannot place', () => {
+    for (const file of ['Login.tsx@12', 'src/other.ts', undefined])
+      expect(find({ file, kind: 'note' })).toMatchObject({
+        findings: [],
+        dropped: { mustFix: 0, notes: 1 },
       });
   });
 });
@@ -303,7 +428,7 @@ describe('the report of a review', () => {
         at({ file: 'src/other.ts' }),
         at({ repo: 'shop-docs', file: 'README.md' }),
         at({ repo: undefined, file: 'src/other.ts:4' }),
-        at({ file: '/elsewhere/src/other.ts' }),
+        at({ file: '/task/shop-api/src/other.ts' }),
         at({ kind: 'note', file: 'src/other.ts' }),
         // A note asks for nothing: it is dropped where a fault would refuse the review.
         at({ kind: 'note', file: undefined }),
@@ -374,10 +499,27 @@ describe('the report of a review', () => {
     ]);
   });
 
+  it('holds the question a person must answer, when there is one', () => {
+    expect(read({})).not.toHaveProperty('question');
+    for (const question of [null, '', 3])
+      expect(read({ question })).not.toHaveProperty('question');
+    expect(read({ question: ' Which\ntotal? ' })).toHaveProperty(
+      'question',
+      'Which total?',
+    );
+    expect(read({ question: ['Which total?', 'Why?'] })).toHaveProperty(
+      'question',
+      'Which total?',
+    );
+    expect(read({ question: 'x'.repeat(999) })).toHaveProperty(
+      'question.length',
+      BUILD_LIMITS.question,
+    );
+  });
+
   it.each([
     ['names no file', at({ file: undefined })],
     ['is only words', 'An empty basket throws.'],
-    ['names words for a file', at({ file: 'the basket' })],
   ])('refuses a review with a must-fix that %s', (_, finding) => {
     expect(review({ findings: [finding, at({})] })).toEqual({
       failed:
