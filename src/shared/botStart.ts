@@ -42,15 +42,20 @@ export type StartableBot = {
 export type BotOnItem = BotTarget & {
   project: string;
   botId: string;
+  bot: string;
   /** `yours`: something waits for the person. */
   state: 'waits' | 'busy' | 'yours' | 'done' | 'failed';
-  says: string;
+  /** After the bot's name: "checks it". */
+  does: string;
   why: string | null;
   /** The page a click opens; null while there is none. */
   runId: string | null;
   /** What a person can do about the line itself: leave the queue, or put away how it ended. */
   off: 'queue' | 'row' | null;
 };
+
+/** Why a start ended that the person stopped. */
+export const YOU_STOPPED = 'You stopped it.';
 
 /** "Implementer (practising)". */
 export const startName = (b: Pick<StartableBot, 'name' | 'practising'>) =>
@@ -65,10 +70,8 @@ export function nth(n: number): string {
 }
 
 /** Where a start stands in line, 1 for the one that goes next. */
-export const lineWords = (name: string, place: number): string =>
-  place === 1
-    ? `${name} waits, next in line`
-    : `${name} waits, ${nth(place)} in line`;
+export const lineWords = (place: number): string =>
+  `waits, ${place === 1 ? 'next' : nth(place)} in line`;
 
 /** Why no build can start now, for the menu and the line; `turn` is no reason, the start then waits. */
 export function noBuildWords({ why, says }: NotBuilt): string {
@@ -88,32 +91,32 @@ export function noBuildWords({ why, says }: NotBuilt): string {
   }
 }
 
-type Said = Pick<BotOnItem, 'state' | 'says' | 'why'>;
+type Said = Pick<BotOnItem, 'state' | 'does' | 'why'>;
 
 /** How a check of the Implementer came out, as its item's row says it. */
-export function checkSaid(
-  name: string,
-  run: { outcome: string; implement?: ImplementResult },
-): Said | null {
+export function checkSaid(run: {
+  outcome: string;
+  implement?: ImplementResult;
+}): Said | null {
   const said = run.implement;
   if (!said) return null;
   if (wouldAsk(run))
     return {
       state: 'yours',
-      says: `${name} has questions`,
+      does: 'has questions',
       why: 'It practises, so they are not on the item. Read them, and post them if they are right.',
     };
   if (isAsking(said))
     return {
       state: 'yours',
-      says: `${name} asked something`,
+      does: 'asked something',
       why: 'Its question is on the item. It reads the reply by itself.',
     };
   switch (said.result) {
     case 'clear':
       return {
         state: 'done',
-        says: `${name} found it clear`,
+        does: 'found it clear',
         why: said.notBuilt
           ? `It is not built. ${noBuildWords(said.notBuilt)}`
           : 'It is built when its turn comes.',
@@ -121,19 +124,19 @@ export function checkSaid(
     case 'feature':
       return {
         state: 'failed',
-        says: `${name} leaves it to you`,
+        does: 'leaves it to you',
         why: 'It asks for something new.',
       };
     case 'gave-up':
       return {
         state: 'failed',
-        says: `${name} leaves it to you`,
+        does: 'leaves it to you',
         why: 'It asked three times without a clear answer.',
       };
     default:
       return {
         state: 'failed',
-        says: `${name} leaves it to you`,
+        does: 'leaves it to you',
         why: 'A comment says that a person does this, or that it can be closed.',
       };
   }

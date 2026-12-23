@@ -4,6 +4,7 @@ import type { NotBuilt } from '../../shared/botImplement';
 import {
   noBuildWords,
   STARTABLE,
+  YOU_STOPPED,
   type BotWish,
   type StartableBot,
   type StartableKind,
@@ -921,7 +922,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       await endWish(project, wish, null, runId);
     } else if (outcome === 'stopped') {
       // Sleep and a quit keep it: it goes again.
-      if (mine.byPerson) await endWish(project, wish, 'You stopped it.', runId);
+      if (mine.byPerson) await endWish(project, wish, YOU_STOPPED, runId);
     } else if (outcome === 'failed' && kind === 'limit') {
       rests.set(wish.id, d.now() + LIMITED_REST_MS);
       waits(`${result.reason ?? 'A limit is used up'}.`);

@@ -2207,6 +2207,59 @@ describe('what Azure DevOps knows', () => {
     expect(scheduler.s.looked).toEqual([P]);
     expect(scheduler.s.forgotten).toEqual([{ itemId: 10, repo: null }]);
   });
+  it('Try again on what a person started starts it again, also when the bot asked something there', async () => {
+    await store.start(
+      P,
+      run({
+        id: 'mine',
+        botId: 'implementer',
+        kind: 'implementer',
+        outcome: 'failed',
+        wish: 'w1',
+        implement: {
+          result: 'asked',
+          criteria: [],
+          repositories: [],
+          approach: null,
+          questions: [],
+          round: 1,
+          asked: true,
+          picked: true,
+        },
+      }),
+    );
+    await store.itemFailed(P, 7);
+    const started: unknown[] = [];
+    let answer: Awaited<ReturnType<Bots['start']>> = { ok: true };
+    const bots = {
+      ...scheduler.bots,
+      start: async (...a: unknown[]) => {
+        started.push(a);
+        return answer;
+      },
+    } as unknown as Bots;
+    const handlers = h({ bots: () => bots });
+    expect(await handlers['bot:run'](P, 'mine')).not.toHaveProperty('byTry');
+    await handlers['bot:retry'](P, 7, 'implementer');
+    expect(started).toEqual([
+      [
+        P,
+        'implementer',
+        {
+          itemId: 7,
+          repo: null,
+          title: 'Export fails',
+          id: expect.any(String),
+        },
+      ],
+    ]);
+    expect(store.itemFailures(P, 7)).toBeNull();
+    expect(scheduler.s.looked).toEqual([]);
+    answer = { ok: false, reason: 'The item is closed.' };
+    await expect(handlers['bot:retry'](P, 7, 'implementer')).rejects.toThrow(
+      'The item is closed.',
+    );
+  });
 });
 
 describe('the Brain keeper on the screens', () => {

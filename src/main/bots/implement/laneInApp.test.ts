@@ -570,7 +570,7 @@ describe('the lane in the app', () => {
       });
       return {
         handlers,
-        said: () => [...new Set(rows.flat().map((r) => r.says))],
+        said: () => [...new Set(rows.flat().map((r) => `${r.bot} ${r.does}`))],
         press: (itemId: number) =>
           handlers['bot:start']('c1', 'implementer', {
             itemId,
@@ -614,7 +614,7 @@ describe('the lane in the app', () => {
       expect(await w.press(8)).toEqual({ ok: true });
       await waitUntil(() => s.store.runs('c1')[0]);
       expect(await w.handlers['bot:onItems']()).toMatchObject([
-        { itemId: 8, state: 'busy', says: 'Implementer checks it' },
+        { itemId: 8, state: 'busy', does: 'checks it' },
       ]);
       await ready(s, 8);
       expect(kinds(a)).toEqual(['clear', 'build', 'review']);
@@ -680,7 +680,7 @@ describe('the lane in the app', () => {
       await w.handlers['bot:stop']('c1');
       await waitUntil(() => s.store.wishes('c1')[0]?.ended);
       const [row] = await w.handlers['bot:onItems']();
-      expect(row).toMatchObject({ off: 'row' });
+      expect(row).toMatchObject({ does: 'was stopped', off: 'row' });
       await w.handlers['bot:startOff']('c1', row);
       expect(await w.handlers['bot:onItems']()).toEqual([]);
       expect(ado.tags(8)).toEqual(['size-l']);

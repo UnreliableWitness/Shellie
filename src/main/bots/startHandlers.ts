@@ -5,6 +5,7 @@ import {
   checkSaid,
   lineWords,
   STARTABLE,
+  YOU_STOPPED,
   type BotOnItem,
   type BotWish,
 } from '../../shared/botStart';
@@ -38,29 +39,29 @@ type Deps = {
   onItems?: (items: BotOnItem[]) => void;
 };
 
-type Said = Pick<BotOnItem, 'state' | 'says' | 'why'>;
+type Said = Pick<BotOnItem, 'state' | 'does' | 'why'>;
 
 /** How a run ended, for the row of its item; null when it came to nothing the row should say. */
-function runSaid(name: string, run: BotRun): Said | null {
+function runSaid(run: BotRun): Said | null {
   if (run.outcome === 'failed')
-    return { state: 'failed', says: `${name} could not`, why: run.reason };
-  if (run.kind === 'implementer') return checkSaid(name, run);
+    return { state: 'failed', does: 'could not', why: run.reason };
+  if (run.kind === 'implementer') return checkSaid(run);
   return run.outcome === 'tried'
     ? {
         state: 'yours',
-        says: `${name} is done, not posted`,
+        does: 'is done, not posted',
         why: 'It practises. Read what it would say, and post it if it is right.',
       }
-    : { state: 'done', says: `${name} is done`, why: null };
+    : { state: 'done', does: 'is done', why: null };
 }
 
 /** The same of its build while that has no task: from then on the row shows the task. */
-function buildSaid(name: string, b: Build): Said | null {
+function buildSaid(b: Build): Said | null {
   if (b.taskId !== null) return null;
   if (isOpenBuild(b) && b.state !== 'failed' && b.state !== 'stuck')
-    return { state: 'busy', says: `${name} is setting up`, why: null };
+    return { state: 'busy', does: 'is setting up', why: null };
   return b.state === 'failed' || b.state === 'stuck'
-    ? { state: 'failed', says: `${name} could not`, why: b.reason }
+    ? { state: 'failed', does: 'could not', why: b.reason }
     : null;
 }
 
@@ -73,6 +74,7 @@ export function createStartHandlers(d: Deps) {
       itemId: wish.itemId,
       repo: wish.repo,
       botId: wish.botId,
+      bot: wish.bot,
       off: 'row' as const,
     };
     // The bot may have come back to it by itself since, as after a reply to its question.
@@ -89,18 +91,18 @@ export function createStartHandlers(d: Deps) {
     const builds = d.bots()?.lane?.all(project) ?? [];
     const build = last && builds.find((b) => b.runId === last.id);
     if (build) {
-      const said = buildSaid(wish.bot, build);
+      const said = buildSaid(build);
       return said && { ...of, ...said, runId: build.runId };
     }
-    const said = last && runSaid(wish.bot, last);
+    const said = last && runSaid(last);
     if (said) return { ...of, ...said, runId: last.id };
     const { ended } = wish;
     return ended
       ? {
           ...of,
-          state: 'failed',
-          says: `${wish.bot} could not`,
-          why: ended.why,
+          ...(ended.why === YOU_STOPPED
+            ? { state: 'done', does: 'was stopped', why: null }
+            : { state: 'failed', does: 'could not', why: ended.why }),
           runId:
             ended.runId && d.store.run(project, ended.runId)
               ? ended.runId
@@ -129,9 +131,9 @@ export function createStartHandlers(d: Deps) {
               itemId: at.itemId,
               repo: at.repo,
               botId: at.botId,
+              bot: name,
               state: 'busy',
-              says:
-                kind === 'triage' ? `${name} reads it` : `${name} checks it`,
+              does: kind === 'triage' ? 'reads it' : 'checks it',
               why: null,
               runId: at.runId,
               off: null,
@@ -143,8 +145,9 @@ export function createStartHandlers(d: Deps) {
       itemId: wish.itemId,
       repo: wish.repo,
       botId: wish.botId,
+      bot: wish.bot,
       state: 'waits',
-      says: lineWords(wish.bot, i + 1),
+      does: lineWords(i + 1),
       why,
       runId: null,
       off: 'queue',

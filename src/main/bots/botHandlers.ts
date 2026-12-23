@@ -1154,10 +1154,31 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   /**
    * Whether Try again on a run of the Implementer is a person's try: the look would not take what only a person
-   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`).
+   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`). Not on
+   * an item a person started the bot on: that is started again (`bot:retry`), and may build.
    */
-  const triesAgain = (run: BotRun, held: ReadonlySet<string>): boolean =>
-    run.kind === 'implementer' && (run.try === true || held.has(jobKey(run)));
+  const triesAgain = (
+    run: BotRun,
+    held: ReadonlySet<string>,
+    started: BotRun | undefined,
+  ): boolean =>
+    run.kind === 'implementer' &&
+    (run.try === true || (held.has(jobKey(run)) && !started));
+
+  /** The last run of the bot on this item that a person started there. */
+  const startedOn = (
+    project: string,
+    botId: string,
+    target: { itemId: number; repo?: string | null },
+  ): BotRun | undefined =>
+    d.store
+      .runs(project)
+      .find(
+        (r) =>
+          r.wish !== undefined &&
+          r.botId === botId &&
+          jobKey(r) === jobKey(target),
+      );
 
   /**
    * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
@@ -1190,7 +1211,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const held = heldHere(d.store.runs(project));
     return runs.map((r) => ({
       ...rowOf(r, file),
-      ...(triesAgain(r, held) ? { byTry: true as const } : {}),
+      ...(triesAgain(r, held, startedOn(project, r.botId, r))
+        ? { byTry: true as const }
+        : {}),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
@@ -2275,7 +2298,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : 0;
       return {
         ...(newer ? { newer } : {}),
-        ...(triesAgain(run, heldHere(d.store.runs(project)))
+        ...(triesAgain(
+          run,
+          heldHere(d.store.runs(project)),
+          startedOn(project, run.botId, run),
+        )
           ? { byTry: true }
           : {}),
         ...(failures > 0
@@ -2399,6 +2426,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (retrying.has(key)) throw new Error(NEWER_GOING);
       retrying.add(key);
       try {
+        // A person started it there, and the bot's own look may never take it.
+        const started = startedOn(project, bot, target);
+        if (started) {
+          await d.store.clearItem(project, target);
+          const r = await starts.handlers['bot:start'](project, bot, {
+            ...target,
+            title: started.itemTitle,
+          });
+          if (!r.ok) throw new Error(r.reason);
+          return;
+        }
         await giveBack(project, target, botId);
       } finally {
         retrying.delete(key);
