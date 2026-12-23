@@ -25,13 +25,21 @@ const canBuild = (v: BotsView, card: BotCard): boolean =>
 const isOn = (v: BotsView, card: BotCard): boolean =>
   ['practising', 'live', 'no-agent'].includes(botState(v, card));
 
-/** Whether the page asks for the OK again: the bot runs here on one from before it could build. */
+/**
+ * Whether the page asks for the OK again: the bot runs here on one from before it could build, or on one for Claude Code
+ * while it has OpenCode. An OpenCode that cannot build is said first: there is nothing to allow then.
+ */
 export const asksToBuild = (v: BotsView, card: BotCard): boolean =>
-  canBuild(v, card) && isOn(v, card) && !mayBuild(v.settings, card.bot);
+  canBuild(v, card) &&
+  isOn(v, card) &&
+  !mayBuild(v.settings, card.bot) &&
+  (agentWords(v, card.agent.model) === null ||
+    !mayBuild(v.settings, card.bot, null));
 
 /** What the person can do when the chosen agent cannot build; null when it can, or none is chosen. */
-export function agentWords(model: string | null): string | null {
-  const why = model === null ? null : whyNoBuild(model);
+export function agentWords(v: BotsView, model: string | null): string | null {
+  const why =
+    model === null ? null : whyNoBuild(model, v.building?.opencode ?? null);
   return (
     why &&
     `${why} With ${BOT_AGENT_LABELS[botAgentOf(model)]} the bot checks and asks, and what is clear waits. Choose Claude Code for it, and it builds too.`
@@ -44,7 +52,7 @@ export function stateSays(v: BotsView, card: BotCard): string {
   const builds =
     canBuild(v, card) &&
     mayBuild(v.settings, card.bot) &&
-    agentWords(card.agent.model) === null;
+    agentWords(v, card.agent.model) === null;
   if (builds && state === 'practising')
     return 'It checks real items, and builds one of the clear ones a day at most. Nothing leaves this computer, and each result is on its own page.';
   if (builds && state === 'live')
@@ -102,7 +110,7 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
         allow: true,
       },
     ];
-  const agent = agentWords(card.agent.model);
+  const agent = agentWords(v, card.agent.model);
   if (agent) out.push({ tone: 'warn', text: agent, agent: true });
   const limit = building.limits[card.bot.id];
   if (!agent && !now && limit && limit.used >= limit.perDay)

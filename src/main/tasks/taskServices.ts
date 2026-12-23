@@ -21,6 +21,15 @@ export type TaskServices = {
    * new one. A tab that has that session already is given back as it is.
    */
   openClaude: (taskId: string, session: string | null) => Promise<TerminalDef>;
+  /**
+   * The same with OpenCode, with the person's own settings and permissions. `model`: the one that conversation was
+   * with, which OpenCode would else change for the person's own.
+   */
+  openOpencode: (
+    taskId: string,
+    session: string | null,
+    model: string,
+  ) => Promise<TerminalDef>;
   /** What may run of a repository's settings on this computer. */
   commandsFor: (repo: Repo) => Promise<GatedConfig>;
   /** What a repository's tests get in their environment on Development, as its Tests tab does. */

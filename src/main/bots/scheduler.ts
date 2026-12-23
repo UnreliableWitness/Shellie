@@ -1093,7 +1093,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       if (bot?.shadow === true && !practising)
         return { wait: 'practising', stops: true };
       // An OK from before it could build lets it check and ask, not this.
-      if (s.enabled && bot && !s.off.includes(botId) && !mayBuild(s, bot))
+      if (
+        s.enabled &&
+        bot &&
+        !s.off.includes(botId) &&
+        !mayBuild(s, bot, model)
+      )
         return { wait: 'needs-tick', stops: true };
       const step = nextStep({
         settings: s,

@@ -190,6 +190,21 @@ describe('LedgerService', () => {
     expect(s.store.get('cc:1')).toBeDefined();
   });
 
+  it('leaves an OpenCode record kept without its reasoning as it was when the message is read again', async () => {
+    const oc = (o: Partial<BudgetRecord>) =>
+      rec({ id: 'oc:old', tool: 'opencode', outputTokens: 5, ...o });
+    const again = oc({ outputTokens: 20, reasoningTokens: 15 });
+    const s = setup({
+      openCode: [[oc({})], [again, { ...again, id: 'oc:new' }]],
+    });
+    await s.svc.pass();
+    const kept = s.store.get('oc:old');
+    await s.svc.pass();
+    expect(s.store.get('oc:old')).toEqual(kept);
+    expect(s.store.get('oc:new')).toMatchObject({ outputTokens: 20 });
+    expect(s.store.get('oc:new')).not.toHaveProperty('reasoningTokens');
+  });
+
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });
@@ -529,6 +544,35 @@ describe('LedgerService', () => {
     expect(last ?? []).toEqual([]);
     expect(s.store.get('cc:m1')!.attribution.level).toBe('task');
     expect(s.store.get('cc:m2')!.attribution.level).toBe('repo');
+  });
+
+  it('counts a bot’s OpenCode sessions once for its task, read before Shellie knew them, and not billed while it practises', async () => {
+    const oc = (id: string, o: Partial<BudgetRecord>) =>
+      rec({ id, tool: 'opencode', cwd: '/data/builds/b1/work', ...o });
+    const s = setup({
+      openCode: [
+        [
+          oc('oc:1', { sessionId: 'B1' }),
+          oc('oc:2', { sessionId: 'H1', parentSessionId: 'B1' }),
+        ],
+      ],
+    });
+    s.state.tasks = [task1];
+    await s.svc.pass();
+    expect(s.store.get('oc:1')!.attribution.level).not.toBe('task');
+    s.state.tasks = [{ ...task1, botSessions: ['B1'] }];
+    s.state.notBillable = new Set(['t1/B1', 't1/H1']);
+    await s.svc.pass();
+    for (const id of ['oc:1', 'oc:2'])
+      expect(s.store.get(id)).toMatchObject({
+        attribution: { level: 'task', taskId: 't1' },
+        billable: false,
+      });
+    expect(s.store.all()).toHaveLength(2);
+    // What it made is used.
+    s.state.notBillable.clear();
+    await s.svc.pass();
+    expect(s.store.get('oc:2')!.billable).toBe(true);
   });
 
   it('applies billable without touching attribution', async () => {

@@ -16,7 +16,7 @@ const allowed = (v: BotsView): BotsView => ({
   ...v,
   settings: {
     ...v.settings,
-    accepted: { implementer: botGrant(v.bots[0].bot) },
+    accepted: { implementer: botGrant(v.bots[0].bot, v.bots[0].agent.model) },
   },
 });
 

@@ -323,6 +323,8 @@ export type BuildingView = {
   }[];
   /** The project has a build only a newer Shellie can read; until that ends it starts no other. */
   newer: string | null;
+  /** Why the OpenCode of this computer cannot build; null when it can. */
+  opencode: string | null;
   /** Why nothing is built here though the bot could: the builds on this computer could not be read. */
   unread?: string;
 };
@@ -664,9 +666,9 @@ export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
   b.rounds.findLast((r) => r.session)?.session ?? null;
 
 const tabNote = (b: Build): string =>
-  b.agent === 'claude' && lastSession(b) !== null
-    ? `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)}).`
-    : 'The tab starts a new conversation.';
+  lastSession(b) === null
+    ? 'The tab starts a new conversation.'
+    : `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)})${b.agent === 'opencode' ? ' and your own OpenCode settings' : ''}.`;
 
 /** Where the step the build is at stands. */
 function stateNow(b: Build, waits: BuildWaits | null): BuildStepState {

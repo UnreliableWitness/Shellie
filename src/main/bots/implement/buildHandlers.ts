@@ -61,9 +61,10 @@ export type BuildHandlerNeeds = {
   repos?: () => Repo[];
   /** Folders of this computer that no page shows, beside the tasks' own. */
   folders?: () => Folder[];
-  /** Whether Claude Code still has the session. */
+  /** Whether Claude Code or OpenCode still has the session. */
   sessionExists?: (id: string) => boolean;
   openClaude?: TaskServices['openClaude'];
+  openOpencode?: TaskServices['openOpencode'];
   /** What the Implementer does in tasks changed. */
   work?: (work: BotWork) => void;
   /** A line of a build that a window follows. */
@@ -240,7 +241,14 @@ export function createBuildHandlers(d: Deps) {
     if (!d.builds) return null;
     const unread = lane ? null : unreadWords();
     if (unread !== null)
-      return { limits: {}, current: null, resting: [], newer: null, unread };
+      return {
+        limits: {},
+        current: null,
+        resting: [],
+        newer: null,
+        opencode: null,
+        unread,
+      };
     if (!lane) return null;
     const { builds } = d;
     const state = lane.state();
@@ -284,6 +292,7 @@ export function createBuildHandlers(d: Deps) {
       )
         ? 'A newer Shellie began a build here that this one cannot read. Update Shellie to see it; until then nothing else is built.'
         : null,
+      opencode: lane.whyNoOpencode(),
     };
   };
 
@@ -373,13 +382,17 @@ export function createBuildHandlers(d: Deps) {
     // No conversation of the bot to go on in: the one the first press began is the one to show.
     const there =
       isAgain && !goesOn
-        ? taskOf(b)?.terminals.findLast((t) => t.kind === 'claude')
+        ? taskOf(b)?.terminals.findLast((t) => t.kind === b.agent)
         : undefined;
     if (there)
       return { ...taken, terminalId: there.id, goesOn, tabError: null };
     try {
-      if (!d.openClaude) throw new Error(BOT_REFUSALS.notStarted);
-      const tab = await d.openClaude(taskId, goesOn ? session : null);
+      if (!d.openClaude || !d.openOpencode)
+        throw new Error(BOT_REFUSALS.notStarted);
+      const tab =
+        b.agent === 'opencode'
+          ? await d.openOpencode(taskId, goesOn ? session : null, b.model)
+          : await d.openClaude(taskId, goesOn ? session : null);
       return { ...taken, terminalId: tab.id, goesOn, tabError: null };
     } catch (e) {
       return {

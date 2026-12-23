@@ -64,6 +64,8 @@ export type LaunchOptions = {
   resume?: boolean;
   /** Set last, over everything Shellie sets. */
   extraEnv?: Record<string, string>;
+  /** OpenCode starts with this model, in place of the person's own. */
+  opencodeModel?: string;
   /** Extra arguments of a run command (`shellie run`), passed as arguments and never in its command line. */
   runArgs?: string[];
   /**
@@ -107,6 +109,22 @@ export type LaunchContext = {
   brainAgent?: OpencodeBrainAgent;
 };
 
+/** What an OpenCode that a bot starts is given (`unwatched`), all with whole paths. */
+export type Unwatched = {
+  /** The task's folder it belongs to. */
+  cwd: string;
+  worktrees: { name: string; path: string }[];
+  /** The brain it may read. */
+  brain: string | null;
+  /** What it may neither read nor change: files, and a folder as `dir/**`. */
+  secrets: string[];
+  /** Files that hold a secret in every folder inside one of `under`. */
+  copies: { under: string[]; entries: CopyEntry[] };
+  /** The start context Claude Code gets as its system prompt. */
+  context: string;
+  env: Record<string, string>;
+};
+
 /** The workspace a terminal runs in; a removed or dropped one falls back to the active home. */
 export const terminalWorkspace = (
   task: Task,
@@ -120,15 +138,19 @@ export const terminalWorkspace = (
  * Throws when an agent that nobody watches could read a secret file Shellie does not know of: this computer could not
  * look for them, or not in every worktree of the task.
  */
-function requireRules(task: Task, prepared: PreparedTab): void {
+function requireRules(
+  task: Task,
+  prepared: PreparedTab,
+  agent = 'Claude Code',
+): void {
   if (prepared.secretsUnread)
     throw new Error(
-      'Claude Code was not started: Shellie could not look for the secret files it must not read',
+      `${agent} was not started: Shellie could not look for the secret files it must not read`,
     );
   const { looked = [] } = prepared;
   if (activeWorkspaces(task).some((w) => !looked.includes(w.worktreePath)))
     throw new Error(
-      'Claude Code was not started: a repository joined the task just now',
+      `${agent} was not started: a repository joined the task just now`,
     );
 }
 
@@ -158,6 +180,8 @@ export function createAgentLaunch(deps: {
   hasSecrets: (task: Task, def: LaunchDef) => boolean;
   runs?: Pick<RunHub, 'names'>;
   sessionExists: (sessionId: string) => boolean;
+  /** Whether OpenCode has the session; null when that is not known. */
+  opencodeSessionExists?: (sessionId: string) => boolean | null;
   /** Writes Claude Code's settings file; null when there is none. */
   claudeSettings: (o: {
     deny?: string[];
@@ -177,6 +201,7 @@ export function createAgentLaunch(deps: {
   now: () => number;
 }) {
   const { platform, repos, git, runs, brainOf, copyOf, discover } = deps;
+  const { opencodeSessionExists = () => null } = deps;
   const { hasSecrets, sessionExists, claudeSettings, brainAgentPlugin } = deps;
   const { terminalEnv, colorScheme, receiverPort, usageDir, now } = deps;
 
@@ -429,7 +454,14 @@ export function createAgentLaunch(deps: {
     if (def.kind === 'run' && def.command)
       return platform.runCommand(def.command, o.runArgs);
     if (def.kind === 'copilot') return platform.copilotCommand();
-    if (def.kind === 'opencode') return platform.opencodeCommand(own?.opencode);
+    if (def.kind === 'opencode')
+      return platform.opencodeCommand(own?.opencode, [
+        // One that is gone is not asked for: the tab starts a new one.
+        ...(def.sessionId && opencodeSessionExists(def.sessionId) !== false
+          ? ['--session', def.sessionId]
+          : []),
+        ...(o.opencodeModel ? ['-m', o.opencodeModel] : []),
+      ]);
     return platform.interactiveShell();
   };
 
@@ -661,7 +693,64 @@ export function createAgentLaunch(deps: {
     };
   };
 
-  return { prepare, build, readOnly, brainToRead, worktreeDenyTargets };
+  /**
+   * The same for an OpenCode that a bot starts, which gets its configuration from the bot: plain paths instead of
+   * rules. For the builder, which stands in the task, and for the reviewer, which does not.
+   */
+  const unwatched = (
+    task: Task,
+    prepared: PreparedTab,
+    start: string,
+  ): Unwatched => {
+    requireRules(task, prepared, 'OpenCode');
+    const { def, runNames } = prepared;
+    const cwd = terminalWorkspace(task, def).worktreePath;
+    const b = brainToRead(task);
+    // The configuration of a tab, which main would add, does not fit a run nobody answers.
+    const { OPENCODE_CONFIG_CONTENT: _, ...fromMain } =
+      terminalEnv(def, {
+        taskId: task.id,
+        ...(runNames ? { runNames } : {}),
+      }) ?? {};
+    return {
+      cwd,
+      worktrees: activeWorkspaces(task)
+        .filter((w) => existsSync(w.worktreePath))
+        .map((w) => ({
+          name: repos.find(w.repoId)?.name ?? path.basename(w.worktreePath),
+          path: w.worktreePath,
+        })),
+      brain: b?.path ?? null,
+      secrets: [
+        ...(prepared.denyPaths ?? []).map((p) => inWorktree(cwd, p)),
+        ...(taskFolderAccess(task, prepared)?.denyRead ?? []).map(
+          (d) => `${d}/**`,
+        ),
+      ],
+      copies: prepared.copyEntries
+        ? { under: copyRoots(task), entries: prepared.copyEntries }
+        : { under: [], entries: [] },
+      context: claudeContext(
+        task,
+        runNames,
+        b && { name: b.name, path: b.path },
+        start,
+      ),
+      env: {
+        ...telemetryEnv(task.id, receiverPort(), usageDir),
+        ...fromMain,
+      },
+    };
+  };
+
+  return {
+    prepare,
+    build,
+    readOnly,
+    unwatched,
+    brainToRead,
+    worktreeDenyTargets,
+  };
 }
 
 export type AgentLaunch = ReturnType<typeof createAgentLaunch>;

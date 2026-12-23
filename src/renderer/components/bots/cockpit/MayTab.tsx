@@ -195,7 +195,7 @@ function mayOf(view: BotsView, card: BotCard): May {
         'Runs commands, uses the web or changes the item’s fields while it checks whether an item is clear',
       ],
       heads: { writes: 'It may', never: 'It never' },
-      note: <NotALockedRoom />,
+      note: <NotALockedRoom model={card.agent.model} />,
       runs: [
         `When a bug, task or issue in ${view.project}, made after the bot was added, is triaged as size S or M, without a high risk, and nobody is working on it`,
         'Again when somebody replies to its questions, once they are quiet for 5 minutes',

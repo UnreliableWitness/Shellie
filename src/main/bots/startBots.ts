@@ -19,6 +19,7 @@ import {
 import { isEnded } from '../../shared/botBuild';
 import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
+import type { AgentProbe } from '../../shared/agents';
 import type { Connection, Repo, Task } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -54,6 +55,8 @@ import { endMarked } from '../platform';
 import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
+import { buildTitle, cleanLeftCalls } from './implement/opencodeCli';
+import { opencodeHere } from './implement/opencodeHere';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
 import { CHECK_MARK } from './implement/check';
@@ -102,6 +105,8 @@ export type BuildNeeds = {
   handlers: Parameters<typeof createLaneTasks>[0];
   usage: Pick<UsageStore, 'setBillable'>;
   sessionExists: (id: string) => boolean;
+  /** Looks for the OpenCode of this computer. */
+  probeOpencode: () => Promise<AgentProbe>;
   /** Each line an agent of a build prints, without secrets. */
   onLine?: (buildId: string, line: string) => void;
 };
@@ -172,7 +177,10 @@ export type StartBotsDeps = {
     'opencodeCommand' | 'claudeCommand' | 'shellCommand'
   >;
   run: typeof runWithInput;
-  reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
+  reader: Pick<
+    OpenCodeReader,
+    'dreamTokens' | 'sessionModels' | 'sessionFolder' | 'sessionTitled'
+  >;
   trackers: { tracker(connectionId: string): Tracker };
   connections: () => Connection[];
   repos: () => Repo[];
@@ -615,6 +623,11 @@ export async function startBots(d: StartBotsDeps): Promise<
       builds: b.store,
       services: b.services,
       usage: b.usage,
+      opencode: opencodeHere({
+        probe: b.probeOpencode,
+        changed: () => d.changed(),
+        now: Date.now,
+      }),
       steps: createSteps({
         ...d,
         ...acts,
@@ -627,9 +640,17 @@ export async function startBots(d: StartBotsDeps): Promise<
           platform: d.platform,
           run: d.run,
           endMarked,
+          remotes: (folder) => d.git.remotes(folder),
           sessionExists: b.sessionExists,
+          opencode: {
+            launch: b.services.launch,
+            platform: d.platform,
+            git: d.git,
+            sessionFolder: (id) => d.reader.sessionFolder(id),
+          },
           logs,
         }),
+        sessionOfMark: (mark) => d.reader.sessionTitled(buildTitle(mark)),
         jobOf: async (project, bot) => {
           const brain = d.brainOf(project);
           const pages = brain && (await readBotPages(d.git, brain.dir));
@@ -648,7 +669,8 @@ export async function startBots(d: StartBotsDeps): Promise<
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
-      mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
+      mayBuild: (project, bot, model) =>
+        mayBuild(settingsOf(project), bot, model),
       room,
       root,
       endMarked: (mark, of) =>
@@ -754,6 +776,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     every,
     changed: d.changed,
   });
+  // Whatever agent the bots have now: a crash can have left keys of providers.
+  void cleanLeftCalls();
   // A build an earlier start left goes on without waiting for the first minute.
   void lane?.tick();
   return {

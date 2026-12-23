@@ -75,6 +75,7 @@ describe('the lane in the app', () => {
         env: Record<string, string | undefined>;
       }[],
     };
+    let titled = (_title: string): string | null => null;
     /** What the builder waits for before it writes; a stop ends the wait. */
     const held = { on: false };
     const run: typeof runWithInput = async (command, x) => {
@@ -185,8 +186,17 @@ describe('the lane in the app', () => {
       model: MODEL,
       run,
       shadow: o.shadow,
+      sessionTitled: (title) => titled(title),
     });
-    return { ...a, conn, seen, held };
+    return {
+      ...a,
+      conn,
+      seen,
+      held,
+      titled: (find: typeof titled) => {
+        titled = find;
+      },
+    };
   };
   const kinds = (a: Awaited<ReturnType<typeof app>>) =>
     a.seen.calls.map((c) => c.kind);
@@ -253,6 +263,47 @@ describe('the lane in the app', () => {
     await two.bots.quit();
   }, 60_000);
 
+  it('keeps a session on the task that Shellie was not told of before it stopped', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+    const [b] = one.builds.all('c1');
+    await one.builds.save({ ...b, model: 'lab/m1', agent: 'opencode' });
+    a.settings.bots.projects.c1.accepted.implementer = botGrant(
+      'implementer',
+      'lab/m1',
+    );
+    a.titled((title) =>
+      title === `Shellie bot build ${b.rounds[0].mark}` ? 'lost-1' : null,
+    );
+    const two = await a.start();
+    await waitUntil(
+      () => a.taskOf(b)!.botSessions?.includes('lost-1') === true,
+    );
+    await two.bots.quit();
+  }, 60_000);
+
+  it('never asks OpenCode about a build with Claude Code: its database can be broken', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+    let asked = 0;
+    a.titled(() => {
+      asked++;
+      throw new Error('database disk image is malformed');
+    });
+    const two = await a.start();
+    await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
+    expect(asked).toBe(0);
+    await two.bots.quit();
+  }, 60_000);
+
   it('a page is there after a restart, and Take over ends the agent before its tab goes on in the session', async () => {
     const a = await app();
     a.held.on = true;
@@ -275,6 +326,9 @@ describe('the lane in the app', () => {
       openClaude: async (_task, session) => {
         opened.push({ session, atWork: two.lane.busy() });
         return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
+      },
+      openOpencode: async () => {
+        throw new Error('It was Claude Code');
       },
       drafts: createDraftStore(a.data),
       botsDir: a.data,

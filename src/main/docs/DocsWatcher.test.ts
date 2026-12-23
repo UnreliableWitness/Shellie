@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DocsWatcher } from './DocsWatcher';
 
 /**
@@ -65,6 +65,31 @@ describe('DocsWatcher', () => {
     );
     w.stopAll();
     expect(events.flat()).toContain('.shellie/task.md');
+  });
+
+  it('reports no other file of that folder', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const file = path.join(folder, 'task.md');
+    writeFileSync(file, '# old');
+    const home = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const events: string[][] = [];
+    const w = new DocsWatcher((_t, paths) => events.push(paths), 10);
+    w.start('t1', home, { file, as: '.shellie/task.md' });
+    const { extra } = (
+      w as unknown as {
+        entries: Map<
+          string,
+          { extra: { emit(...a: unknown[]): void; close(): void } }
+        >;
+      }
+    ).entries.get('t1')!;
+    // Only what is said here, not what the system says of its own.
+    extra.close();
+    extra.emit('change', 'change', 'other.txt');
+    extra.emit('change', 'change', 'task.md');
+    await vi.waitFor(() => expect(events.flat()).toContain('.shellie/task.md'));
+    w.stopAll();
+    expect(events.flat().filter((p) => p.includes('other'))).toEqual([]);
   });
 
   it('follows task.md also when the Changes view started the shared watcher first, without it', async () => {

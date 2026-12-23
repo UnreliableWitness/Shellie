@@ -59,8 +59,8 @@ const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
  * before it is skipped), whatever the exit code: a `--version` that hangs, fails or prints something
  * unparseable gives `version: null`, never "not found".
  */
-async function probe(
-  platform: Platform,
+export async function probeAgent(
+  platform: Pick<Platform, 'probeCommand'>,
   run: ProbeRunner,
   id: AgentId,
 ): Promise<AgentProbe> {
@@ -93,7 +93,7 @@ export async function detectAgents(
   run: ProbeRunner,
 ): Promise<AgentsDetected> {
   const results = await Promise.all(
-    AGENT_IDS.map((id) => probe(platform, run, id)),
+    AGENT_IDS.map((id) => probeAgent(platform, run, id)),
   );
   return {
     checkedAt: new Date().toISOString(),

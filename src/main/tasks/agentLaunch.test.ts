@@ -277,6 +277,43 @@ describe('createAgentLaunch', () => {
     expect(env).toEqual(telemetryEnv('t1', 4319, '/usage'));
   });
 
+  it('gives an OpenCode of a bot plain paths, and nothing of the configuration of a tab', async () => {
+    const x = make({
+      terminalEnv: () => ({ FROM_MAIN: '1', OPENCODE_CONFIG_CONTENT: '{}' }),
+    });
+    const given = x.launch.unwatched(
+      x.task,
+      await x.launch.prepare(x.task, OPENCODE),
+      'BEGIN AT ONCE',
+    );
+    expect(given).toMatchObject({
+      cwd: x.web,
+      worktrees: [{ path: x.web }, { path: x.api }],
+      brain: null,
+      secrets: [path.join(x.web, '.env'), path.join(x.api, '.env')],
+      copies: { under: [], entries: [] },
+    });
+    expect(given.context).toContain('BEGIN AT ONCE');
+    expect(given.env).toEqual({
+      ...telemetryEnv('t1', 4319, '/usage'),
+      FROM_MAIN: '1',
+    });
+  });
+
+  it('starts no OpenCode of a bot when the secret files are not known', async () => {
+    const x = make({
+      discover: async () => {
+        throw new Error('no');
+      },
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const prepared = await x.launch.prepare(x.task, OPENCODE);
+    expect(() => x.launch.unwatched(x.task, prepared, '')).toThrow(
+      'OpenCode was not started',
+    );
+    vi.restoreAllMocks();
+  });
+
   it('puts extra environment over everything else', async () => {
     const x = make({ colorScheme: () => 'dark' });
     const prepared = await x.launch.prepare(x.task, CLAUDE);
@@ -300,6 +337,29 @@ describe('createAgentLaunch', () => {
       }).args;
     expect((await args(old))[0]).toBe('--continue');
     expect((await args(CLAUDE)).slice(0, 2)).toEqual(['--session-id', 'ses-1']);
+  });
+
+  it('goes on in an OpenCode conversation, and starts a new one when it is gone', async () => {
+    const def = { ...OPENCODE, sessionId: 'ses-1' };
+    const args = async (exists: () => boolean | null) => {
+      const x = make({
+        opencodeSessionExists: exists,
+        platform: {
+          opencodeCommand: (_: string | undefined, a: string[] = []) => ({
+            command: 'opencode',
+            args: a,
+          }),
+        } as unknown as Deps['platform'],
+      });
+      return x.launch.build(x.task, def, await x.launch.prepare(x.task, def), {
+        resume: true,
+      }).args;
+    };
+    const goesOn = ['--session', 'ses-1'];
+    expect(await args(() => true)).toEqual(goesOn);
+    expect(await args(() => false)).toEqual([]);
+    // Not known: OpenCode says it itself.
+    expect(await args(() => null)).toEqual(goesOn);
   });
 
   it('gives OpenCode its files, brain and context through main, and says when the project config is left out', async () => {

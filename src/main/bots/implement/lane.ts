@@ -5,6 +5,7 @@ import {
   isUnbilled,
   type Build,
 } from '../../../shared/botBuild';
+import { whyNoOpencode, type AgentProbe } from '../../../shared/agents';
 import { finishWaitsWords } from '../../../shared/buildView';
 import type { NotBuilt } from '../../../shared/botImplement';
 import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
@@ -26,6 +27,7 @@ import { createLaneActs } from './laneActs';
 import { createLaneEnds, type End } from './laneEnds';
 import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
+import { pluginBlock } from './opencodePlugins';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
 import type { PushUrls } from './pushPlace';
 import {
@@ -78,10 +80,12 @@ export type LaneDeps = {
     build: Pick<Build, 'project' | 'bot' | 'model' | 'practising'>,
   ) => Promise<BuildBlock | null>;
   modelOf: (project: string, bot: string) => string | null;
-  /** Whether the person's OK on this computer covers building. */
-  mayBuild: (project: string, bot: BotPage) => boolean;
+  /** Whether the person's OK on this computer covers building, with this model or the bot's own. */
+  mayBuild: (project: string, bot: BotPage, model?: string) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   usage: Pick<UsageStore, 'setBillable'>;
+  /** The OpenCode of this computer; null while that is not known. */
+  opencode: () => AgentProbe | null;
   /** `StepsDeps.root`. */
   root: string;
   /** Ends every process with this mark of an agent call (`BuildRound.mark`) or of a run of the tests (`testMark`). */
@@ -374,13 +378,28 @@ export function createLane(d: LaneDeps) {
       : builds.save({ ...b, state: 'waiting', waitsFor: 'person', reason });
   };
 
-  /** So does one with a repository in its task that others can see: only a person can take that out. */
+  /**
+   * So does one with a repository in its task that others can see, or that OpenCode may not build in: only a person can
+   * take that out.
+   */
   const inPrivate = async (b: Build): Promise<Build> => {
     const task = taskOf(b);
     if (!holdsLane(b) || !task) return b;
     const reason = await d
       .item(b.project)
-      .then((item) => taskBlocked(item, d.repos(), task))
+      .then(
+        async (item) =>
+          (await taskBlocked(item, d.repos(), task)) ??
+          pluginBlock(
+            b.model,
+            activeWorkspaces(task).map((w) => ({
+              name:
+                d.repos().find((r) => r.id === w.repoId)?.name ??
+                'The repository',
+              path: w.worktreePath,
+            })),
+          ),
+      )
       // Each agent call asks again, and is a failure of this computer then.
       .catch(() => null);
     return reason === null
@@ -657,9 +676,10 @@ export function createLane(d: LaneDeps) {
     });
     // Without a model, by the one the bot would use: the look and the job must get the same answer.
     const by = model ?? d.modelOf(project, bot.id);
-    if (!d.mayBuild(project, bot)) return no('ok');
+    if (!d.mayBuild(project, bot, model)) return no('ok');
     if (by === null || !isBotModel(by)) return no('agent');
-    if (whyNoBuild(by) !== null) return no('agent', whyNoBuild(by));
+    const cannot = whyNoBuild(by, whyNoOpencode(d.opencode()));
+    if (cannot !== null) return no('agent', cannot);
     if (practising && builds.practisedToday()) return no('day');
     if (core.taken()) return no('turn');
     if (d.room({ project, bot: bot.id }).left <= 0) return no('limit');
@@ -758,6 +778,7 @@ export function createLane(d: LaneDeps) {
       asleep = null;
       void tick();
     },
+    whyNoOpencode: (): string | null => whyNoOpencode(d.opencode()),
     /** A person paused a bot, switched it off or on, or changed whether it practises: heard at once, not in a while. */
     recheck: async (): Promise<void> => {
       await watch();

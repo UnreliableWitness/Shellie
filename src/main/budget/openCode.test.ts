@@ -55,6 +55,24 @@ describe('parseOpenCodeMessage', () => {
       cacheWrite1hTokens: 0,
     });
   });
+  // 1000 in, 50 out of which 30 are reasoning, as the provider counts them.
+  it.each([
+    ['1.3.17 and later keep it apart', 20, 1050, 50, 30],
+    ['before that it is in the output already', 50, 1050, 50, undefined],
+    ['nothing says which it is', 20, undefined, 20, undefined],
+  ])('counts the reasoning once: %s', (_, output, total, out, reasoning) => {
+    const d = JSON.parse(msg());
+    d.tokens = {
+      ...(total === undefined ? {} : { total }),
+      input: 900,
+      output,
+      reasoning: 30,
+      cache: { read: 60, write: 40 },
+    };
+    const r = parseOpenCodeMessage('m1', 'ses1', JSON.stringify(d));
+    expect(r?.outputTokens).toBe(out);
+    expect(r?.reasoningTokens).toBe(reasoning);
+  });
   it("gives a child session's message its parent and agent", () => {
     const data = JSON.stringify({ ...JSON.parse(msg()), agent: 'explore' });
     expect(parseOpenCodeMessage('m1', 'ses2', data, 'ses1')).toMatchObject({
@@ -274,7 +292,7 @@ describe('OpenCodeReader.terminalSession', () => {
           created,
         );
     };
-    return { file, put, close: () => db.close() };
+    return { file, put, db, close: () => db.close() };
   };
 
   it('finds the earliest top-level session in the folder since a time, never a job', () => {
@@ -314,6 +332,43 @@ describe('OpenCodeReader.terminalSession', () => {
         new Set(),
       ),
     ).toBeNull();
+  });
+
+  it('waits only a moment for a session when the database is locked or broken', () => {
+    const { file, db, put, close } = makeDb();
+    put('ses_a', '/b', 10);
+    const reader = new OpenCodeReader(file);
+    db.exec('BEGIN EXCLUSIVE');
+    const from = Date.now();
+    expect(reader.sessionExists('ses_a')).toBeNull();
+    expect(() => reader.sessionFolder('ses_a')).toThrow('locked');
+    expect(() => reader.sessionTitled('x')).toThrow('locked');
+    // The long wait of the other questions would make it six seconds; a busy computer stretches a short one.
+    expect(Date.now() - from).toBeLessThan(3000);
+    db.exec('ROLLBACK');
+    expect(reader.sessionExists('ses_a')).toBe(true);
+    close();
+    writeFileSync(
+      file,
+      'no database at all, whatever its name says '.repeat(99),
+    );
+    expect(reader.sessionExists('ses_a')).toBeNull();
+  });
+
+  it('finds a session by its exact title, and the folder of one', () => {
+    const { file, put, close } = makeDb();
+    put('ses_a', '/b', 10, { title: 'Shellie bot build 1' });
+    put('ses_b', '/c', 20, { title: 'Shellie bot build 1' });
+    put('ses_c', '/d', 30, { title: 'Shellie bot build 10' });
+    const reader = new OpenCodeReader(file);
+    expect(reader.sessionTitled('Shellie bot build 1')).toBe('ses_b');
+    expect(reader.sessionTitled('Shellie bot build %')).toBeNull();
+    expect(reader.sessionFolder('ses_a')).toBe('/b');
+    expect(reader.sessionFolder('ses_gone')).toBeNull();
+    close();
+    const none = new OpenCodeReader('/nope/opencode.db');
+    expect(none.sessionTitled('x')).toBeNull();
+    expect(none.sessionFolder('x')).toBeNull();
   });
 
   it('says whether a session exists; unknown (null) without a database', () => {

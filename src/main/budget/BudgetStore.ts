@@ -8,7 +8,7 @@ import type {
 } from '../../shared/budget';
 import { priceBook } from '../pricing/priceBook';
 import { normalizeModel, round6 } from '../pricing/RateTable';
-import { budgetMonth, dayKey, tokensOf, vendorOf } from '../../shared/budget';
+import { budgetMonth, dayKey, saysMore, vendorOf } from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
 import { JsonFileStore } from '../usage/JsonFileStore';
@@ -283,7 +283,7 @@ export class BudgetStore {
     const fresh = input.records.filter((rec) => {
       const prev = cur.seen[rec.id];
       if (typeof prev === 'string') return false;
-      if (prev) return tokensOf(rec) > tokensOf(prev);
+      if (prev) return saysMore(rec, prev);
       return dayKey(new Date(rec.at)) >= keepFrom;
     });
     // Nothing new: skip the write entirely (the file can be megabytes; passes run every 30 s).
@@ -354,7 +354,7 @@ export class BudgetStore {
           // Older history is frozen: a resumed session copying it must not re-add it once its ids were pruned.
           if (!prev && day < keepFrom) continue;
           // A repeat only wins when it is larger; Claude Code and OpenCode both re-write messages with more tokens.
-          if (prev && tokensOf(rec) <= tokensOf(prev)) continue;
+          if (prev && !saysMore(rec, prev)) continue;
           const proto = {
             tool: rec.tool,
             model: rec.model,

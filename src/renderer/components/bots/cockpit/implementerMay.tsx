@@ -1,3 +1,5 @@
+import { botAgentOf } from '../../../../shared/bots';
+
 /** What building adds to what the Implementer may do: what the person says yes to, in the card and on the page alike. */
 export const BUILD_MAY = [
   'Run any command on this computer, without asking, in the folder of its task. It has a full terminal there: it runs the tests, and whatever else it needs',
@@ -15,9 +17,18 @@ export const BUILD_NEVER = [
 ];
 
 /** How far that can be trusted, as an agent with a terminal is not held by a list. */
-export const NotALockedRoom = () => (
-  <p className="muted small">
-    This is what it is told and what Shellie checks. It is not a locked room: a
-    command can reach the rest of this computer, as yours can.
-  </p>
+export const NotALockedRoom = ({ model }: { model: string | null }) => (
+  <>
+    <p className="muted small">
+      This is what it is told and what Shellie checks. It is not a locked room:
+      a command can reach the rest of this computer, as yours can.
+    </p>
+    {model !== null && botAgentOf(model) === 'opencode' && (
+      <p className="small">
+        <strong>With OpenCode</strong> Shellie keeps it from opening your files
+        with secrets, but a command or a script can still read one, and also the
+        keys in your OpenCode provider settings.
+      </p>
+    )}
+  </>
 );

@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildKey } from '../../shared/botFix';
@@ -2086,15 +2093,60 @@ describe('the Implementer', () => {
       ).toBeNull();
     });
 
-    it('with OpenCode says that it cannot build, and what to do', async () => {
-      at({}, 'opencode/some-model');
+    it('with an OpenCode that cannot build says why, and what to do', async () => {
+      at(
+        {
+          building: sampleBuilding([], {
+            opencode: 'OpenCode is not on this computer.',
+          }),
+        },
+        'opencode/some-model',
+      );
       render(<BotScreen botId="implementer" />);
       const s = await stands();
       expect(
-        s.getByText(/^OpenCode cannot build yet\..*Choose Claude Code/),
+        s.getByText(/^OpenCode is not on this computer\..*Choose Claude Code/),
       ).toBeVisible();
       expect(s.getByRole('button', { name: 'Choose an agent' })).toBeVisible();
       expect(s.queryByText(/builds one of the clear ones/)).toBeNull();
+    });
+
+    it('asks again when an OK for Claude Code has to cover OpenCode, and says what is weaker', async () => {
+      const api = at({}, 'lab/some-model');
+      render(<BotScreen botId="implementer" />);
+      expect(await asks()).toBeVisible();
+      expect(
+        screen.getByText(/You allowed it to build with Claude Code/),
+      ).toBeVisible();
+      expect(
+        (await region('It never')).getByText(
+          /a command or a script can still read one/,
+        ),
+      ).toBeVisible();
+      await userEvent.click(
+        screen.getByRole('checkbox', { name: /I have read/ }),
+      );
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Allow on this computer' }),
+      );
+      expect(callsOf(api.calls, 'bot:accept')).toEqual([
+        ['implementer', botSeen(bot, 'lab/some-model')],
+      ]);
+    });
+
+    it('does not ask again with an OK for OpenCode, and says nothing of it for Claude Code', async () => {
+      at({}, 'lab/some-model', botGrant(bot, 'lab/some-model'));
+      render(<BotScreen botId="implementer" />);
+      expect(
+        (await stands()).getByText(
+          /builds one of the clear ones a day at most/,
+        ),
+      ).toBeVisible();
+      cleanup();
+      at({}, undefined, GRANT_BEFORE_BUILDS);
+      render(<BotScreen botId="implementer" />);
+      await asks();
+      expect(screen.queryByText(/a command or a script/)).toBeNull();
     });
 
     it('saves a build limit from 1 to 200 million tokens, and refuses another', async () => {

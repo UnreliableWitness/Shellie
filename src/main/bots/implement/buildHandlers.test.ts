@@ -43,6 +43,7 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
         current: () => state.current,
         state: () => state,
         busy: () => state.going,
+        whyNoOpencode: () => null,
         tick: async () => undefined,
       }) as unknown as Lane,
     tasks: () => [TASK],
@@ -54,6 +55,10 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
     openClaude: async (_task, session) => {
       order.push(`tab ${session}`);
       return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
+    },
+    openOpencode: async (_task, session, model) => {
+      order.push(`opencode tab ${session} ${model}`);
+      return { id: 'tab2', kind: 'opencode', label: 'OpenCode' };
     },
     work: (w) => works.push(w),
     buildLine: (l) => lines.push(l),
@@ -294,6 +299,28 @@ describe('what a person asks of a build', () => {
 });
 
 describe('Take over', () => {
+  it('opens OpenCode in the session of a build that ran with it, else a new one', async () => {
+    given({
+      state: 'stuck',
+      agent: 'opencode',
+      model: 'lab/m1',
+      taskId: TASK.id,
+    });
+    const m = make();
+    expect(await m.handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      terminalId: 'tab2',
+      goesOn: true,
+    });
+    const gone = make({ sessionExists: () => false });
+    expect(await gone.handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      goesOn: false,
+    });
+    expect(order.filter((x) => x.includes('tab'))).toEqual([
+      'opencode tab kept lab/m1',
+      'opencode tab null lab/m1',
+    ]);
+  });
+
   it('opens the tab after the agent ended, in its session', async () => {
     given({ state: 'running' }, true);
     expect(await make().handlers['build:takeOver'](P, 'b1')).toEqual({
@@ -501,6 +528,7 @@ describe('what the page gets', () => {
         },
       ],
       newer: expect.stringContaining('newer Shellie'),
+      opencode: null,
     });
   });
 
@@ -514,6 +542,7 @@ describe('what the page gets', () => {
       current: null,
       resting: [],
       newer: null,
+      opencode: null,
       unread: expect.stringMatching(
         /^What was built on this computer could not be read.*~\/bots\/builds\.json/,
       ),

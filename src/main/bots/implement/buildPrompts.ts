@@ -50,7 +50,7 @@ const about = (f: Finding): string =>
     : `${f.repo}/${f.file}${f.line === null ? '' : ` line ${f.line}`}`;
 
 const PULL_REQUEST_IS_SHELLIES =
-  'Shellie pushes the branch and opens the pull request, not you.';
+  'Shellie pushes the branch and opens the pull request, not you. Here every push goes nowhere, whatever the remote, also a temporary one that a test makes: a test that fails only for that is not yours to fix, so name it in `unchecked`.';
 
 /** Said to the builder every time: with one still running its session does not end, and the round is lost. */
 const STOP_YOURS =

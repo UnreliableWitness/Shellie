@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { holdsLane, isUnbilled, type Build } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
+import { isOpencodeModel } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
 import type { ItemDetails } from '../../../shared/tracker';
@@ -30,6 +31,8 @@ import {
   type RepositoryPlaces,
   type WorkRepository,
 } from './look';
+import { askOpencode } from './opencodeHere';
+import { isInGit, pluginBlock } from './opencodePlugins';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
 export type StepsDeps = {
@@ -49,6 +52,8 @@ export type StepsDeps = {
   run: typeof runWithInput;
   agent: Pick<ReturnType<typeof buildAgent>, 'run'>;
   usage: Pick<UsageStore, 'setBillable'>;
+  /** The session OpenCode began for the call with this mark; null when there is none. */
+  sessionOfMark: (mark: string) => string | null;
   brainOf: (project: string) => { dir: string } | null;
   /** The bot's job, in the team's words, as its page has it now. */
   jobOf: (project: string, bot: string) => Promise<string>;
@@ -218,6 +223,13 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     );
     if (blocked) throw new Error(blocked);
     await leaks.prepare(b.taskId ?? '');
+    // Shellie can stop before it is told the session of the last call.
+    const { mark } = b.rounds.at(-1) ?? {};
+    const lost =
+      mark && isOpencodeModel(b.model)
+        ? await askOpencode(() => d.sessionOfMark(mark))
+        : null;
+    if (lost !== null) await keepSession(b, lost);
     let used: { tokens: number; eur: number | null } = { tokens: 0, eur: 0 };
     try {
       return await withCeiling({
@@ -236,6 +248,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
                   await keepSession(b, id);
                   await heard.session(id);
                 },
+                helper: (id) => keepSession(b, id),
                 mark: heard.mark,
                 used: (total) => {
                   used = total;
@@ -285,13 +298,21 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       if (blocked) return { ok: false, reason: blocked };
       const others = await taken(b);
       if (others) return others;
-      const home = (await namesOf(b)).find((n) => n.name === b.repositories[0]);
+      const names = await namesOf(b);
+      const home = names.find((n) => n.name === b.repositories[0]);
       const at = home && d.repos().find((r) => samePath(r.path, home.path));
       if (!at)
         return {
           ok: false,
           reason: `${b.repositories[0] ?? 'The repository'} is not on this computer.`,
         };
+      // Only what git has: a worktree gets nothing else of the checkout. Each call asks again in the worktree.
+      const plugin = await pluginBlock(
+        b.model,
+        names.filter((n) => b.repositories.includes(n.name)),
+        isInGit(d.git),
+      );
+      if (plugin) return { ok: false, reason: plugin };
       const input = await setup.defaultInput(at.id, {
         id: String(itemId),
         type,

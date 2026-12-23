@@ -116,9 +116,12 @@ export function buildStepOf(line: string, worktrees: string[]): string | null {
   } catch {
     return null;
   }
-  if (!used) return null;
+  if (!used || used.done) return null;
   const { tool, input } = used;
-  const file = inWorktrees(input.file_path ?? input.notebook_path, worktrees);
+  const file = inWorktrees(
+    input.file_path ?? input.filePath ?? input.notebook_path,
+    worktrees,
+  );
   const say = (words: string) => clip(oneLine(words), STEP_MAX);
   switch (tool) {
     case 'read':
@@ -127,6 +130,7 @@ export function buildStepOf(line: string, worktrees: string[]): string | null {
     case 'multiedit':
     case 'notebookedit':
     case 'write':
+    case 'apply_patch':
       return say(file ? `Editing ${file}` : 'Writing');
     case 'grep':
     case 'glob':

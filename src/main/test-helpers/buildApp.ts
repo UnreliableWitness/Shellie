@@ -44,6 +44,8 @@ export async function buildApp(o: {
   /** Where the agents send what they use. */
   receiverPort?: number;
   onLine?: (buildId: string, line: string) => void;
+  /** The session OpenCode has under a title. */
+  sessionTitled?: (title: string) => string | null;
 }) {
   const { conn } = o;
   let services: TaskServices | null = null;
@@ -135,6 +137,8 @@ export async function buildApp(o: {
       reader: {
         dreamTokens: () => ({ tokens: 0, byModel: {} }),
         sessionModels: () => [],
+        sessionFolder: () => null,
+        sessionTitled: o.sessionTitled ?? (() => null),
       },
       trackers,
       connections: () => [conn],
@@ -151,7 +155,7 @@ export async function buildApp(o: {
           }
         : {}),
       configBase: async () => 'origin/main',
-      models: { known: () => null, get: async () => null },
+      models: { known: () => ['lab/m1'], get: async () => ['lab/m1'] },
       onBattery: () => false,
       agentWorking: () => false,
       dreamRunning: () => false,
@@ -167,6 +171,11 @@ export async function buildApp(o: {
         handlers: app.h,
         usage: app.usage,
         sessionExists: claudeSessionExists,
+        probeOpencode: async () => ({
+          found: true,
+          version: '1.19.3',
+          path: '/bin/opencode',
+        }),
         onLine: o.onLine,
       },
     });

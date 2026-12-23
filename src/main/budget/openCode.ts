@@ -17,6 +17,34 @@ import { writeHitsFromOpenCodeTool } from '../workspaces/sessionLog';
 
 const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 
+/**
+ * The tokens of one request as OpenCode writes them, in a message and in what it says as it goes. It prices reasoning as
+ * output, but where it counts it differs: 1.2.10 and 1.3.0 have it in `output` already, 1.3.17 and later beside it. Only
+ * its `total` tells which, so without one the reasoning is not added. `reasoningTokens`: what was added.
+ */
+export function openCodeTokens(
+  tokens: unknown,
+): BudgetTokens & { reasoningTokens?: number } {
+  const t = (tokens ?? {}) as Record<string, unknown>;
+  const cache = (t.cache ?? {}) as Record<string, unknown>;
+  const [input, output, read, write] = [
+    n(t.input),
+    n(t.output),
+    n(cache.read),
+    n(cache.write),
+  ];
+  const apart = input + output + read + write < n(t.total) ? n(t.reasoning) : 0;
+  return {
+    inputTokens: input,
+    outputTokens: output + apart,
+    ...(apart > 0 ? { reasoningTokens: apart } : {}),
+    cacheReadTokens: read,
+    // OpenCode does not say which cache TTL it wrote; priced as 5-minute writes (spec, our call).
+    cacheWrite5mTokens: write,
+    cacheWrite1hTokens: 0,
+  };
+}
+
 /** One OpenCode `message` row as a budget record; null unless it is a finished assistant message. A child session (a subagent) carries its parent. */
 export function parseOpenCodeMessage(
   id: string,
@@ -31,11 +59,7 @@ export function parseOpenCodeMessage(
     modelID?: string;
     providerID?: string;
     path?: { cwd?: string };
-    tokens?: {
-      input?: number;
-      output?: number;
-      cache?: { read?: number; write?: number };
-    };
+    tokens?: unknown;
     time?: { created?: number; completed?: number | null };
   };
   try {
@@ -60,12 +84,7 @@ export function parseOpenCodeMessage(
     at: new Date(d.time.created).toISOString(),
     cwd: d.path?.cwd ?? null,
     fast: false,
-    inputTokens: n(d.tokens?.input),
-    outputTokens: n(d.tokens?.output),
-    cacheReadTokens: n(d.tokens?.cache?.read),
-    // OpenCode does not say which cache TTL it wrote; priced as 5-minute writes (spec, our call).
-    cacheWrite5mTokens: n(d.tokens?.cache?.write),
-    cacheWrite1hTokens: 0,
+    ...openCodeTokens(d.tokens),
     ...(parentSessionId && {
       parentSessionId,
       ...(agent && { agentLabel: agent }),
@@ -111,6 +130,9 @@ const json = (raw: string): Record<string, unknown> => {
 
 /** How many answers a reader's memo keeps before it starts again. */
 const MEMO_MAX = 200;
+
+/** How long a look for one session waits for a busy database: the whole app waits with it. */
+const BRIEF_MS = 100;
 
 /** Reads OpenCode's SQLite database read-only; OpenCode may be writing (WAL), so a busy database waits briefly. */
 export class OpenCodeReader {
@@ -268,14 +290,57 @@ export class OpenCodeReader {
     }
   }
 
-  /** Whether OpenCode has a session with this id; null (unknown) when there is no database. */
+  /** Whether OpenCode has a session with this id; null (unknown) when there is no database or it cannot be read. */
   sessionExists(id: string): boolean | null {
     if (!existsSync(this.file)) return null;
-    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
     try {
-      return (
-        db.prepare('SELECT 1 FROM session WHERE id = ?').get(id) !== undefined
-      );
+      const db = new DatabaseSync(this.file, {
+        readOnly: true,
+        timeout: BRIEF_MS,
+      });
+      try {
+        return (
+          db.prepare('SELECT 1 FROM session WHERE id = ?').get(id) !== undefined
+        );
+      } finally {
+        db.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  /** The folder a session belongs to, in which alone OpenCode goes on with it; null when there is no such session. */
+  sessionFolder(id: string): string | null {
+    if (!existsSync(this.file)) return null;
+    const db = new DatabaseSync(this.file, {
+      readOnly: true,
+      timeout: BRIEF_MS,
+    });
+    try {
+      const row = db
+        .prepare('SELECT directory FROM session WHERE id = ?')
+        .get(id) as { directory: string } | undefined;
+      return row?.directory ?? null;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** The newest session with exactly this title; null when there is none. */
+  sessionTitled(title: string): string | null {
+    if (!existsSync(this.file)) return null;
+    const db = new DatabaseSync(this.file, {
+      readOnly: true,
+      timeout: BRIEF_MS,
+    });
+    try {
+      const row = db
+        .prepare(
+          'SELECT id FROM session WHERE title = ? ORDER BY time_created DESC, id DESC LIMIT 1',
+        )
+        .get(title) as { id: string } | undefined;
+      return row?.id ?? null;
     } finally {
       db.close();
     }

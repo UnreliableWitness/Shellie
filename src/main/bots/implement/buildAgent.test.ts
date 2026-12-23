@@ -1,3 +1,4 @@
+import { claudeSessionExists } from '../../services/claudeSessions';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -151,6 +152,7 @@ function make(
   const logs = createRunLogs(path.join(root, 'logs'));
   let n = 0;
   const agent = buildAgent({
+    remotes: async () => [],
     launch: createAgentLaunch({
       platform,
       repos: { find: () => repo, list: () => [repo] },
@@ -303,6 +305,22 @@ describe('how the builder is started', () => {
     expect(await z.call({ resume: 'old-1' })).toEqual({ end: 'session-gone' });
   });
 
+  it('looks for the session where Claude Code keeps them', async () => {
+    // The app's own function has a second argument: the folder to look in.
+    const projects = path.join(root, 'claude', 'projects', 'any');
+    fs.mkdirSync(projects, { recursive: true });
+    fs.writeFileSync(path.join(projects, 'old-1.jsonl'), '');
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, 'claude'));
+    try {
+      const x = make(good(), { sessionExists: claudeSessionExists });
+      expect(await x.call({ resume: 'old-1' })).toMatchObject({
+        end: 'report',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('pushes nowhere, after what the environment tells git already', async () => {
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', 'core.pager');
@@ -312,13 +330,15 @@ describe('how the builder is started', () => {
       const x = make(good());
       await x.call();
       expect(x.started().env).toMatchObject({
-        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_COUNT: '4',
         GIT_CONFIG_KEY_0: 'core.pager',
         GIT_CONFIG_VALUE_0: 'cat',
         GIT_CONFIG_KEY_1: 'remote.origin.pushurl',
         GIT_CONFIG_VALUE_1: '',
         GIT_CONFIG_KEY_2: 'remote.origin.pushurl',
         GIT_CONFIG_VALUE_2: 'shellie-does-the-pushing://no',
+        GIT_CONFIG_KEY_3: 'url.shellie-does-the-pushing://no/.pushInsteadOf',
+        GIT_CONFIG_VALUE_3: '',
         FROM_MAIN: '1',
         SHELLIE_TASK_ID: 't1',
         SHELLIE_TERMINAL_ID: '',
@@ -327,7 +347,31 @@ describe('how the builder is started', () => {
       vi.unstubAllEnvs();
     }
     for (const bad of [undefined, 'x', '-1', '1.5'])
-      expect(pushNowhere({ GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe('2');
+      expect(pushNowhere([], { GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe(
+        '3',
+      );
+  });
+
+  it('pushes nowhere at each remote the task’s worktrees have, and does not start when those cannot be read', async () => {
+    const x = make(good(), { remotes: async () => ['origin', 'my.fork'] });
+    await x.call();
+    const { env } = x.started();
+    const n = Number(env.GIT_CONFIG_COUNT);
+    expect(env).toMatchObject({
+      [`GIT_CONFIG_KEY_${n - 3}`]: 'remote.my.fork.pushurl',
+      [`GIT_CONFIG_VALUE_${n - 3}`]: '',
+      [`GIT_CONFIG_KEY_${n - 2}`]: 'remote.my.fork.pushurl',
+      [`GIT_CONFIG_VALUE_${n - 2}`]: 'shellie-does-the-pushing://no',
+    });
+    const y = make(good(), {
+      remotes: async () => {
+        throw new Error('not a repository');
+      },
+    });
+    expect(await y.call()).toEqual({
+      end: 'failed',
+      reason: 'not a repository',
+    });
   });
 
   it('pushes nowhere, whatever the settings of the person or the repository put in the environment', async () => {
@@ -344,9 +388,9 @@ describe('how the builder is started', () => {
       const x = make(good(), { env });
       await x.call({ practising: true });
       const told = x.settings().env;
-      const n = Number(told.GIT_CONFIG_COUNT) - 2;
+      const n = Number(told.GIT_CONFIG_COUNT) - 3;
       expect(told).toEqual({
-        ...pushNowhere({ GIT_CONFIG_COUNT: n }),
+        ...pushNowhere([], { GIT_CONFIG_COUNT: n }),
         OTEL_METRICS_EXPORTER: 'none',
       });
       expect(x.started().env).toMatchObject(told);

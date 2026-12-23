@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentProbe } from '../../../shared/agents';
 import type { Build } from '../../../shared/botBuild';
 import type { BotPage } from '../../../shared/bots';
 import { finishWaitsWords } from '../../../shared/buildView';
@@ -92,6 +93,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       removal: 'removed' as 'removed' | 'stays' | 'later',
       /** What the tracker says of who can see a repository; private when it is not named. */
       isPublic: {} as Record<string, boolean | null>,
+      opencode: null as AgentProbe | null,
       /** Where git would push a worktree now. */
       pushUrls: async (folder: string) => [
         folder === root
@@ -220,6 +222,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         }),
       } as unknown as LaneDeps['services'],
       tasks: () => k.tasks,
+      opencode: () => flags.opencode,
       repos: () => k.repos,
       projects: () => [P],
       removeTask,
@@ -1038,6 +1041,19 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       expect(s.lane.builder.free({ ...ask, practising })).toBe(false);
   });
 
+  it('takes an item for an OpenCode that can build, and not for one that cannot', async () => {
+    const s = await shellie();
+    const ask = { project: P, bot, model: 'opencode/x', practising: false };
+    const at = (version: string) => {
+      s.flags.opencode = { found: true, version, path: '/bin/opencode' };
+      return s.lane.builder.free(ask);
+    };
+    expect(at('1.19.3')).toBe(true);
+    expect(s.lane.whyNoOpencode()).toBeNull();
+    expect(at('1.17.19')).toBe(false);
+    expect(s.lane.whyNoOpencode()).toContain('1.17.20 or later');
+  });
+
   it('a build that cannot be read keeps the lane closed for its project', async () => {
     fs.mkdirSync(path.join(root, 'bots'), { recursive: true });
     fs.writeFileSync(
@@ -1284,6 +1300,24 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await s.later();
     await until(() => s.builds.get('b1')?.waitsFor === 'person');
     expect(s.builds.get('b1')?.reason).toContain('shop-api is public');
+    expect(agent.calls).toBe(1);
+  });
+
+  it('does not build on with OpenCode when its repository has a plugin of its own by then', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.lane.stop();
+    const at = path.join(root, 'wt', 'b1', '.opencode', 'plugin');
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'a.js'), '');
+    await s.builds.save({ ...s.builds.get('b1')!, model: 'opencode/some' });
+    await s.later();
+    await until(() => s.builds.get('b1')?.waitsFor === 'person');
+    expect(s.builds.get('b1')?.reason).toContain(
+      'has an OpenCode plugin of its own',
+    );
     expect(agent.calls).toBe(1);
   });
 

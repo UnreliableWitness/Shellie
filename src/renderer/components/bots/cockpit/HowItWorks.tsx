@@ -165,6 +165,8 @@ function HowItBuilds() {
           <strong>What it cannot do.</strong> It does not push, open or merge a
           pull request. It builds one item at a time on a computer, takes
           nothing a colleague has, and does not work where the code is public.
+          With OpenCode it needs version 1.17.20 or later, and does not build in
+          a repository that has an OpenCode plugin of its own.
         </p>
         <p>
           <strong>What makes it stop.</strong> After three rounds of building
