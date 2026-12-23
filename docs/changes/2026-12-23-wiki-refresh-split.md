@@ -19,3 +19,11 @@ A reader must give the whole chosen part of the wiki, or throw: a page it leaves
 
 - That wiki has 5 pages and no pictures; pictures are covered by the tests only.
 - The brain's lock is still held while the wiki is read. Reading outside it comes with Confluence, where reading can take minutes.
+
+## To settle before the Confluence reader
+
+From the final review:
+
+- `picture` is called after pages are written and before the commit, so it must answer from files already fetched and not throw. The reader downloads first and gives its own warning for what failed.
+- A reader needs the final file names, to spot two titles that end up the same and to link pages to each other: export `safeSegment`. Today two such pages overwrite each other silently, as before the split.
+- `WikiPage` needs a title of its own once a file name can carry a page id, and `WikiRead` a count of pages left out.
