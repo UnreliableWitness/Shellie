@@ -597,7 +597,8 @@ describe('Sprint page', () => {
           buildId: 'b1',
           state: 'busy',
           yours: false,
-          says: 'Bot is building',
+          says: 'Implementer is building',
+          bot: 'Implementer',
         },
       }),
     });
@@ -613,7 +614,8 @@ describe('Sprint page', () => {
           buildId: 'b1',
           state: 'busy',
           yours: false,
-          says: 'Bot is building',
+          says: 'Implementer is building',
+          bot: 'Implementer',
         },
       }),
     );

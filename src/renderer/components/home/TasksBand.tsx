@@ -1,5 +1,6 @@
 import { useSignals } from '../../hooks/useTaskSignals';
 import { taskMark } from '../../taskMark';
+import type { StartableBot } from '../../../shared/botStart';
 import type { TaskSignal } from '../../../shared/pulse';
 import { railTag } from '../railTag';
 import type { AgentId } from '../../../shared/agents';
@@ -18,7 +19,7 @@ import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
 import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
-import { ItemStart, useStartableBots } from '../bots/ItemBots';
+import { ItemStart, useStartableBotsOf } from '../bots/ItemBots';
 import { WorkItemTypeIcon } from '../ui';
 import { Band } from './Band';
 
@@ -88,7 +89,9 @@ function TaskRow({
 function UpNextRow({
   connectionId,
   item,
+  bots,
 }: {
+  bots: StartableBot[];
   connectionId: string;
   item: HomeItem;
 }) {
@@ -97,7 +100,6 @@ function UpNextRow({
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const label = `${item.type} ${item.id} ${item.title}`;
-  const bots = useStartableBots(connectionId);
   const github =
     connections.find((c) => c.id === connectionId)?.provider === 'github';
   // Several repos share the project: New task asks which one.
@@ -211,6 +213,7 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
     (connectionId) =>
       connections.find((c) => c.id === connectionId)?.provider ?? null,
   );
+  const botsOf = useStartableBotsOf(next.map((n) => n.connectionId));
   if (next.length === 0) return null;
   // The soonest sprint's name and how long it has left.
   const sprint = next[0].sprint;
@@ -230,7 +233,11 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
     >
       <div role="group" aria-label="Up next" className="home-upnext">
         {next.map((n) => (
-          <UpNextRow key={`${n.connectionId}:${n.item.id}`} {...n} />
+          <UpNextRow
+            key={`${n.connectionId}:${n.item.id}`}
+            bots={botsOf(n.connectionId)}
+            {...n}
+          />
         ))}
       </div>
     </Band>

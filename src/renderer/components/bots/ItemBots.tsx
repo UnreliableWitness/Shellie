@@ -14,23 +14,34 @@ import { StartAgentMenu } from '../StartAgentMenu';
  * is asked when a menu opens.
  */
 export function useStartableBots(connectionId: string | null): StartableBot[] {
-  const [bots, setBots] = useState<StartableBot[]>([]);
+  return useStartableBotsOf(connectionId ? [connectionId] : NONE)(connectionId);
+}
+
+const NONE: string[] = [];
+
+/** The same for a list with items of several projects: each is asked once, whatever the number of its rows. */
+export function useStartableBotsOf(
+  connectionIds: string[],
+): (connectionId: string | null) => StartableBot[] {
+  const [bots, setBots] = useState<Record<string, StartableBot[]>>({});
+  const asked = [...new Set(connectionIds)].sort().join('\n');
   useEffect(() => {
-    setBots([]);
-    if (!connectionId) return;
+    setBots({});
     let live = true;
-    void api()
-      .invoke('bot:startable', connectionId)
-      .then(
-        (all) => live && setBots(all),
-        () => undefined,
-      );
+    for (const id of asked.split('\n').filter(Boolean))
+      void api()
+        .invoke('bot:startable', id)
+        .then(
+          (all) => live && setBots((now) => ({ ...now, [id]: all })),
+          () => undefined,
+        );
     return () => {
       live = false;
     };
-  }, [connectionId]);
-  return bots;
+  }, [asked]);
+  return (id) => (id === null ? undefined : bots[id]) ?? NO_BOTS;
 }
+const NO_BOTS: StartableBot[] = [];
 
 /** What a bot does with an item that has no task here. */
 export const useBotOnItem = (

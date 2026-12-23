@@ -232,7 +232,8 @@ function TaskCell({
   const s = taskStatusOf(task);
   // What the bot does there says more than that the task is active.
   if (bot && task.status !== 'done') {
-    const says = bot.says.replace(/^Bot\b/, 'Implementer');
+    const { says } = bot;
+    const name = bot.bot && says.startsWith(`${bot.bot} `) ? bot.bot : null;
     const state =
       bot.state === 'stuck' ? 'failed' : bot.yours ? 'yours' : 'busy';
     return (
@@ -249,8 +250,8 @@ function TaskCell({
       >
         <Bot16Regular aria-hidden="true" />
         <span className="item-bot-text">
-          <span className="item-bot-name">Implementer </span>
-          {says.replace(/^Implementer /, '')}
+          {name && <span className="item-bot-name">{name} </span>}
+          {name ? says.slice(name.length + 1) : says}
         </span>
       </button>
     );
