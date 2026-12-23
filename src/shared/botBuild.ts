@@ -250,6 +250,13 @@ const BuildRoundSchema = z.object({
   reviewSession: z.string().nullable(),
   /** Why the first review was not taken, while a second reviewer is asked. */
   reviewRefused: z.string().nullable().default(null),
+  /**
+   * What the processes of the last agent call have in their environment. Known before the first of them is there, so
+   * that those a crash of Shellie left running can be ended.
+   */
+  mark: z.string().optional(),
+  /** When agents worked on it while the build cost nothing (`isUnbilled`), in epoch ms: hours, once it does. */
+  stretches: z.array(z.tuple([z.number(), z.number()])).optional(),
 });
 export type BuildRound = z.infer<typeof BuildRoundSchema>;
 
@@ -273,6 +280,11 @@ export const BuildSchema = z.object({
   model: z.string(),
   /** Nothing is written to the tracker and nothing is pushed until a person says so. */
   practising: z.boolean(),
+  /**
+   * It practised, a person made it real, and nothing of it is used yet: it costs the customer nothing until a pull
+   * request is open or a person takes it over.
+   */
+  unbilled: z.boolean().optional(),
   taskId: z.string().nullable(),
   /** The step it is at, or goes on with. */
   step: z.enum(['task', 'build', 'review', 'pull-request']),
@@ -345,6 +357,10 @@ export const BuildSchema = z.object({
     .object({ reason: z.string(), question: z.string().nullable() })
     .nullable(),
   pulls: z.array(PullRequestRefSchema),
+  /** A person discards its task, or did: kept before the task goes, for what is then still to be said on the item. */
+  discarded: z.boolean().optional(),
+  /** The build is over and its item free; its task still has to go, if there is nothing in it (`removeEmpty`). */
+  taskLeaves: z.boolean().optional(),
   /** The addresses of those of `pulls` that were there already, and were only linked. */
   linkedPulls: z.array(z.string()).default([]),
   startedAt: z.string(),
@@ -362,6 +378,11 @@ export const holdsLane = (b: Pick<Build, 'state'>): boolean =>
 export const isEnded = (b: Pick<Build, 'state'>): boolean =>
   b.state === 'opened' || b.state === 'taken-over' || b.state === 'let-go';
 
+/** Whether what the build uses costs a customer nothing, for as long as nothing of it is used. */
+export const isUnbilled = (
+  b: Pick<Build, 'practising' | 'unbilled'>,
+): boolean => b.practising || b.unbilled === true;
+
 /** Whether something is still to be done with the build, by the bot or by a person. */
 export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
   holdsLane(b) || b.state === 'ready' || b.state === 'stuck';
@@ -376,6 +397,7 @@ export const again = (b: Build, replies: string[]): Build => ({
     ? { taskId: null, setUp: false, started: false }
     : { step: 'build' }),
   state: 'running',
+  taskLeaves: undefined,
   waitsFor: null,
   reason: null,
   stuck: null,

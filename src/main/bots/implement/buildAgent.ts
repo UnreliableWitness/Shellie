@@ -444,6 +444,7 @@ export type BuildAgentCall = {
    * for a reviewer outside the bots' folder too, or the ledger counts it as the bot's and not as the task's.
    */
   out: string;
+  /** Its hours do not count (`isUnbilled`). */
   practising: boolean;
   log: { project: string; id: string };
   /** Takes secret values out of a text (`LeakWatch.mask`). */
@@ -613,7 +614,10 @@ export function buildAgent(d: BuildAgentDeps) {
     // Before the process is there: whatever happens to Shellie then, the session is known.
     if (resume === null) await o.heard.session(session);
     if (o.signal.aborted) return stopped(o.signal);
+    // Before it too: what a crash of Shellie leaves running is found by this alone.
     const mark = newId();
+    await o.heard.mark(mark);
+    if (o.signal.aborted) return stopped(o.signal);
     const env = {
       ...(o.practising ? withoutActiveTime(start.env) : start.env),
       [CALL_MARK]: mark,

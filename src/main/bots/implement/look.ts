@@ -16,7 +16,9 @@ import {
   type BotItem,
 } from '../../../shared/botTracker';
 import type { BotPage } from '../../../shared/bots';
+import type { Repo, Task } from '../../../shared/types';
 import { isSameUser, stateCategoryOf } from '../../../shared/workItemStart';
+import { activeWorkspaces } from '../../../shared/workspaces';
 import type { ItemsPart, MarksPart, ReposPart } from '../../trackers/Tracker';
 import { TrackerError } from '../../trackers/TrackerError';
 import type { BotRun } from '../BotStore';
@@ -251,7 +253,15 @@ export async function lookBlocked(
   );
   const all =
     home && !isAsked ? [...repos, { place: home, name: home }] : repos;
-  for (const r of all) {
+  return publicBlocked(d, all);
+}
+
+/** Why a bot may not work with these repositories, by the first that is public or may be; null when it may. */
+async function publicBlocked(
+  d: Pick<ImplementLookDeps, 'tracker'>,
+  repos: { name: string; place: string }[],
+): Promise<string | null> {
+  for (const r of repos) {
     const isPublic = await publicOf(d, r.place, r.name);
     if (isPublic === true)
       return `${r.name} is public, so anyone could give this bot work. It does not run here.`;
@@ -260,6 +270,52 @@ export async function lookBlocked(
       return `Shellie cannot tell whether ${r.name} is public, so this bot does not run here.`;
   }
   return null;
+}
+
+/** Where repositories on this computer are in the tracker, `place` as in `WorkRepository`. */
+export type RepositoryPlaces = {
+  placesOf: (
+    repos: Pick<Repo, 'name' | 'path'>[],
+  ) => Promise<RepositoryPlace[]>;
+};
+/** `identity`: the `remoteIdentity` of the repository's `origin`; null when it could not be read. */
+export type RepositoryPlace = {
+  name: string;
+  place: string;
+  identity: string | null;
+};
+
+/**
+ * Why a bot may not work in this task, or push it: by all its repositories, also those that joined after the item was
+ * checked. Null when each is known to be private.
+ */
+export async function taskBlocked(
+  d: Pick<ImplementLookDeps, 'tracker'> & RepositoryPlaces,
+  known: Repo[],
+  task: Task,
+): Promise<string | null> {
+  return (await taskAsked(d, known, task)).blocked;
+}
+
+/** `taskBlocked`, with the repositories as they were asked about, by their id in Shellie. */
+export async function taskAsked(
+  d: Pick<ImplementLookDeps, 'tracker'> & RepositoryPlaces,
+  known: Repo[],
+  task: Task,
+): Promise<{ blocked: string | null; asked: Map<string, RepositoryPlace> }> {
+  const ids = [...new Set(activeWorkspaces(task).map((w) => w.repoId))];
+  const repos = known.filter((r) => ids.includes(r.id));
+  if (repos.length < ids.length)
+    return {
+      blocked:
+        'A repository of the task is gone from Shellie, so Shellie cannot tell who can see it.',
+      asked: new Map(),
+    };
+  const places = await d.placesOf(repos);
+  return {
+    blocked: await publicBlocked(d, places),
+    asked: new Map(repos.map((r, n) => [r.id, places[n]])),
+  };
 }
 
 /**

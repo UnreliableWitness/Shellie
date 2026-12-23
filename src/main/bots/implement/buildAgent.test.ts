@@ -141,7 +141,11 @@ function make(
     agentCommands: { claude: 'claude --permission-mode plan' },
   } as unknown as Repo;
   const order: string[] = [];
-  const heard = { sessions: [] as string[], used: [] as unknown[] };
+  const heard = {
+    sessions: [] as string[],
+    marks: [] as string[],
+    used: [] as unknown[],
+  };
   const task = testTask({ worktreePath: worktree });
   const logs = createRunLogs(path.join(root, 'logs'));
   let n = 0;
@@ -201,6 +205,10 @@ function make(
         session: async (id: string) => {
           order.push(`session ${id}`);
           heard.sessions.push(id);
+        },
+        mark: async (mark: string) => {
+          order.push('mark');
+          heard.marks.push(mark);
         },
         used: async (u: unknown) => {
           heard.used.push(u);
@@ -269,7 +277,8 @@ describe('how the builder is started', () => {
   it('saves the session before the process is there', async () => {
     const x = make(good());
     await x.call();
-    expect(x.order).toEqual(['session new-1', 'start']);
+    expect(x.order).toEqual(['session new-1', 'mark', 'start']);
+    expect(x.heard.marks).toEqual(['new-2']);
   });
 
   it('goes on in a session Claude Code still has, and says when it is gone', async () => {

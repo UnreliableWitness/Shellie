@@ -21,7 +21,13 @@ import {
 import type { ItemDeps } from './item';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
-import { lookTriaged, type WorkRepository } from './look';
+import { gitPushUrls, type PushUrls } from './pushPlace';
+import {
+  lookTriaged,
+  type RepositoryPlace,
+  type RepositoryPlaces,
+  type WorkRepository,
+} from './look';
 
 /** How long a repository that was private is taken for private by the look. */
 export const PRIVATE_KEPT_MS = 10 * 60_000;
@@ -72,6 +78,16 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   /** The connections whose sign-in was checked and has no name: the next look would get the same answer. */
   const nameless = new Set<string>();
 
+  const whereIs = async (
+    conn: Connection,
+    folder: string,
+  ): Promise<Omit<RepositoryPlace, 'name'>> => {
+    const remote = await readRemote(d.remotes, folder);
+    return remote.ok
+      ? { place: placeOf(conn, remote.identity), identity: remote.identity }
+      : { place: '', identity: null };
+  };
+
   const workOf = async (
     project: string,
     conn: Connection,
@@ -96,11 +112,10 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       targets
         .filter((t) => !described || t.role === 'work')
         .map(async (t) => {
-          const remote = t.path ? await readRemote(d.remotes, t.path) : null;
           return {
             name: t.name,
             here: t.path !== '',
-            place: remote?.ok ? placeOf(conn, remote.identity) : '',
+            place: t.path ? (await whereIs(conn, t.path)).place : '',
             path: t.path,
           };
         }),
@@ -122,7 +137,9 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   /** What a build needs to write on its item (`item.ts`). */
   const itemDepsOf = async (
     project: string,
-  ): Promise<ItemDeps & ImplementDeps> => {
+  ): Promise<
+    ItemDeps & ImplementDeps & RepositoryPlaces & { pushUrls: PushUrls }
+  > => {
     const deps = await depsOf(project, false);
     const conn = d.connection(project);
     const t = d.tracker(project);
@@ -131,6 +148,14 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       ...deps,
       tracker: { ...deps.tracker, items: t.items, marks: t.marks },
       place: conn.project,
+      pushUrls: d.remotes.pushUrls ?? gitPushUrls(d.git),
+      placesOf: (repos) =>
+        Promise.all(
+          repos.map(async (r) => ({
+            name: r.name,
+            ...(await whereIs(conn, r.path)),
+          })),
+        ),
     };
   };
 

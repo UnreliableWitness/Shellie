@@ -87,6 +87,8 @@ const MAX_SUMMARIES = 200;
 
 /** A Done page lists at most this many commits; `commitCount` has the full number. */
 const MAX_SUMMARY_COMMITS = 50;
+/** The most commits of a reflog that `untouched` looks at: they go on one command line. */
+const REFLOG_MAX = 500;
 /** Generated files a PR description gains nothing from. */
 const LOCK_FILES = [
   'package-lock.json',
@@ -349,6 +351,66 @@ export class GitClient {
     ]);
     const commits = base ? await count([`${base}..${ref}`]) : unpushed;
     return { commits, unpushed };
+  }
+
+  /**
+   * Whether nothing at all was made in the worktree since the task's branch left `baseSha`: no commit, no changed or new
+   * file, also none git was told to look past, no stash, and it is still on that branch. What git ignores does not
+   * count, as every setup leaves such files. It throws whenever git cannot say: that is never a yes.
+   */
+  async untouched(
+    worktree: string,
+    o: { branch: string; baseSha: string },
+  ): Promise<boolean> {
+    const ref = `refs/heads/${o.branch}`;
+    const zero = async (args: string[]) => {
+      const said = (await this.run(worktree, args)).trim();
+      if (!/^\d+$/.test(said)) throw new Error('git did not count the commits');
+      return Number(said) === 0;
+    };
+    const base = `${o.baseSha}^{commit}`;
+    await this.run(worktree, ['rev-parse', '--verify', '--quiet', base]);
+    const on = await this.run(worktree, ['branch', '--show-current']);
+    if (on.trim() !== o.branch) return false;
+    if (!(await zero(['rev-list', '--count', ref, '--not', o.baseSha])))
+      return false;
+    const stashes = await this.run(worktree, ['stash', 'list', '--format=%gs']);
+    const isOfBranch = (line: string) =>
+      ['WIP on', 'On'].some((w) => line.startsWith(`${w} ${o.branch}:`));
+    if (stashes.split('\n').some(isOfBranch)) return false;
+    // Commits that were reset away or made on no branch: only this folder's reflog still leads to them. Without one it
+    // is not known.
+    await this.run(worktree, ['reflog', 'exists', 'HEAD']);
+    const been = await this.run(worktree, ['rev-list', '-g', 'HEAD']);
+    const heads = [...new Set(been.split('\n').filter(Boolean))];
+    if (heads.length === 0 || heads.length > REFLOG_MAX) return false;
+    const elsewhere = ['--not', o.baseSha, '--branches', '--remotes'];
+    if (!(await zero(['rev-list', '--count', ...heads, ...elsewhere])))
+      return false;
+    // Sparse checkouts have such files too, and then the task stays.
+    const marked = await this.run(worktree, ['ls-files', '-v']);
+    if (marked.split('\n').some((l) => l !== '' && !l.startsWith('H ')))
+      return false;
+    // Last, so that it is the latest word. The person's settings must not hide a new file.
+    const files = await this.run(worktree, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=all',
+      '--ignore-submodules=none',
+    ]);
+    return files.trim() === '';
+  }
+
+  /** Whether there is a branch of that name. It throws when git cannot say (`branchExists` says no then). */
+  async hasBranch(cwd: string, branch: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
+    const refs = await this.run(cwd, [
+      'for-each-ref',
+      '--format=%(refname)',
+      ref,
+    ]);
+    return refs.split('\n').includes(ref);
   }
 
   async validBranchName(cwd: string, branch: string): Promise<boolean> {
