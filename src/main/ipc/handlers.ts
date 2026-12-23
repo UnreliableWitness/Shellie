@@ -139,7 +139,6 @@ import type {
   SetupState,
   SetupStepDef,
   Task,
-  TaskStatus,
   TaskSummary,
   SetupSummary,
   TaskView,
@@ -416,6 +415,7 @@ import {
   type DreamSent,
   type DreamToSend,
 } from '../dreams/dreamHandlers';
+import { createTaskOps } from '../tasks/taskOps';
 import { throttleByKey } from './throttleByKey';
 import {
   deletesFolder,
@@ -1425,80 +1425,20 @@ export function createHandlers(s: Services): Handlers {
   };
 
   const setupStates = new Map<string, SetupState>();
-  const inFlight = new Set<string>();
-  /** Tasks a `shellie use` is adding a repository to now; it holds no claim, so tabs and `shellie run` go on. */
-  const usingRepository = new Set<string>();
-  /** The claims (by action) refused while a `shellie use` runs: they change or remove the task's worktrees. */
-  const WAITS_FOR_USE = new Set([
-    'finish',
-    'discard',
-    'reopen',
-    'retry the setup of',
-    'cancel the setup of',
-  ]);
-
-  /** Synchronous guard: call before the first await of an operation that changes a task's status. */
-  const claim = (taskId: string, allowed: TaskStatus[], action: string) => {
-    if (usingRepository.has(taskId) && WAITS_FOR_USE.has(action))
-      throw new Error(
-        'A repository is being added to this task. Try again when it is done.',
-      );
-    const status = taskById(taskId).status;
-    if (!allowed.includes(status))
-      throw new Error(`Cannot ${action} a task that is ${status}`);
-    if (inFlight.has(taskId)) throw new Error('Task is busy');
-    inFlight.add(taskId);
-  };
-  const release = (taskId: string) => {
-    inFlight.delete(taskId);
-  };
-  /** Runs `fn` holding the task's claim, released when it ends however it ends. */
-  const withClaim = async <T>(
-    taskId: string,
-    allowed: TaskStatus[],
-    action: string,
-    fn: () => Promise<T>,
-  ): Promise<T> => {
-    claim(taskId, allowed, action);
-    try {
-      return await fn();
-    } finally {
-      release(taskId);
-    }
-  };
-
-  const taskById = (id: string): Task => {
-    const t = s.store.state.tasks.find((x) => x.id === id);
-    if (!t) throw new Error(`Unknown task ${id}`);
-    return t;
-  };
-
-  const listTasks = async (): Promise<TaskView[]> =>
-    Promise.all(
-      s.store.state.tasks.map(async (t) => ({
-        ...t,
-        worktreeMissing:
-          t.status !== 'done' &&
-          t.status !== 'setting-up' &&
-          // The task's working folder: the home unless Finish dropped it, then the repo that took over.
-          !(await pathExists(activeHome(t).worktreePath)),
-      })),
-    );
-
-  const tasksChanged = async () =>
-    s.broadcast('tasks:changed', await listTasks());
-
-  /** Changes one stored task (if it is still there) in a single store write, then tells the windows. */
-  const mutateTask = async (id: string, change: (t: Task) => void) => {
-    await s.store.update((st) => {
-      const t = st.tasks.find((x) => x.id === id);
-      if (t) change(t);
-    });
-    await tasksChanged();
-  };
-
-  const patchTask = (id: string, patch: Partial<Task>) =>
-    mutateTask(id, (t) => Object.assign(t, patch));
+  const ops = createTaskOps({
+    store: s.store,
+    broadcast: (e, p) => s.broadcast(e, p),
+  });
+  const {
+    taskById,
+    claim,
+    release,
+    withClaim,
+    listTasks,
+    tasksChanged,
+    mutateTask,
+    patchTask,
+  } = ops;
 
   const brain: NonNullable<Services['brain']> = s.brain ?? {
     store: new BrainStore(path.join(s.usageDir, 'brains.json')),
@@ -1675,11 +1615,7 @@ export function createHandlers(s: Services): Handlers {
     git: s.git,
     ...(s.dataRoot ? { root: s.dataRoot } : {}),
     tasks: () => s.store.state.tasks,
-    claim: (id) => {
-      if (inFlight.has(id)) return false;
-      inFlight.add(id);
-      return true;
-    },
+    claim: ops.tryClaim,
     release,
     mutate: mutateTask,
     notice: (message) => s.broadcast('notice', { level: 'warn', message }),
@@ -2750,8 +2686,7 @@ export function createHandlers(s: Services): Handlers {
   const expireEnvironment = async (taskId: string) => {
     const task = s.store.state.tasks.find((t) => t.id === taskId);
     // A claimed task (setup, Finish, a switch) is left alone: the 30 s check comes back while it stays past its bound.
-    if (!task || !productionOver(task) || inFlight.has(taskId)) return;
-    inFlight.add(taskId);
+    if (!task || !productionOver(task) || !ops.tryClaim(taskId)) return;
     try {
       await endProduction(task);
       await respawnSecretTabs(taskById(taskId), 'production');
@@ -3726,7 +3661,7 @@ export function createHandlers(s: Services): Handlers {
    * the task's branch when the task has none (fetch, worktree, copies, node_modules, its `setup:` commands in a run
    * tab `setup · <repo>`), then the brief is rewritten. A task without a repository gets it as its home. The task
    * stays ready and its claim is not held, so tabs and `shellie run` go on; Finish, Discard, Reopen and the setup's
-   * retry and cancel are refused meanwhile (`usingRepository`). Uses of one task wait for each other, so a second use
+   * retry and cancel are refused meanwhile (`TaskOps.startUsing`). Uses of one task wait for each other, so a second use
    * of a repository answers `already`; a use that stopped after its worktree was made is finished by the next one.
    * A refusal rejects with `UseRefused`.
    */
@@ -3802,9 +3737,8 @@ export function createHandlers(s: Services): Handlers {
       refuse(agentRefusalOf(target.name, now));
     if (signal?.aborted) throw new Error('Cancelled');
     // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
-    if (inFlight.has(taskId))
+    if (!ops.startUsing(taskId))
       refuse('This task is busy. Try again when it is done.');
-    usingRepository.add(taskId);
     try {
       const made = await makeUsed(taskId, target, repos, out, have ?? null);
       outcome('made');
@@ -3823,7 +3757,7 @@ export function createHandlers(s: Services): Handlers {
       outcome('failed');
       throw e;
     } finally {
-      usingRepository.delete(taskId);
+      ops.endUsing(taskId);
     }
   };
 
@@ -4298,7 +4232,8 @@ export function createHandlers(s: Services): Handlers {
    * the task's marks in `creating`, dropped once the store has (or refused) it.
    */
   const registerTask = async (task: Task, keys: string[]): Promise<Task> => {
-    inFlight.add(task.id);
+    // A new id: nothing else can hold its claim.
+    ops.tryClaim(task.id);
     try {
       await s.store.update((st) => {
         st.tasks.push(task);
@@ -7076,10 +7011,7 @@ export function createHandlers(s: Services): Handlers {
       return added;
     },
     'tasks:addWorkspace': async (taskId, folder) => {
-      if (usingRepository.has(taskId))
-        throw new Error(
-          'A repository is being added to this task. Try again when it is done.',
-        );
+      ops.refuseWhileUsing(taskId);
       const added = await workspaces.add(taskId, folder);
       reposChanged();
       await tasksChanged();
@@ -7124,10 +7056,7 @@ export function createHandlers(s: Services): Handlers {
       return targets.map(windowRow);
     },
     'tasks:removeWorkspace': async (taskId, workspaceId) => {
-      if (usingRepository.has(taskId))
-        throw new Error(
-          'A repository is being added to this task. Try again when it is done.',
-        );
+      ops.refuseWhileUsing(taskId);
       await workspaces.remove(taskId, workspaceId);
       await tasksChanged();
     },
