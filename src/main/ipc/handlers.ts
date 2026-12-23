@@ -248,7 +248,10 @@ import {
   type SetupRunner,
 } from '../services/SetupRunner';
 import type { TaskStore } from '../services/TaskStore';
-import type { TerminalManager } from '../services/TerminalManager';
+import {
+  UNKNOWN_EXIT,
+  type TerminalManager,
+} from '../services/TerminalManager';
 import type { CopilotFileTailer } from '../usage/CopilotFileTailer';
 import { usageCsv } from '../usage/csv';
 import type { SettingsStore } from '../usage/SettingsStore';
@@ -348,6 +351,7 @@ import {
   type PreparedTab,
   terminalWorkspace,
 } from '../tasks/agentLaunch';
+import { hasIgnoredWork } from '../tasks/ignoredWork';
 import { itemKeyOf } from '../tasks/itemKeyOf';
 import { agentTerminal, withoutSetupTab } from '../tasks/setupPlan';
 import { createTaskOps, setWorkspace } from '../tasks/taskOps';
@@ -3795,9 +3799,13 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * Whether it is proven that a task holds nothing of anybody: what Shellie may take away without being asked. Whatever
-   * cannot be told makes it a no. The checks of Discard are not enough: they count nothing where git fails.
+   * cannot be told makes it a no. The checks of Discard are not enough: they count nothing where git fails. `setupEnd`:
+   * `taskSetup.endedAt`, asked before the task's terminals are stopped.
    */
-  const isEmpty = async (task: Task): Promise<boolean> => {
+  const isEmpty = async (
+    task: Task,
+    setupEnd: number | null,
+  ): Promise<boolean> => {
     if (hasNoRepo(task) || isReopening(task) || task.existingBranch)
       return false;
     if (s.terminals.runningCount(task.id) > 0) return false;
@@ -3811,7 +3819,8 @@ export function createHandlers(s: Services): Handlers {
             !(await s.git.untouched(w.worktreePath, {
               branch: w.branch,
               baseSha: w.baseSha,
-            }))
+            })) ||
+            (await hasIgnoredWork(s.git, w.worktreePath, setupEnd))
           )
             return false;
         } else if (await s.git.hasBranch(repo.path, w.branch)) return false;
@@ -3822,13 +3831,22 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
+  /** Whether each terminal of a task is known to have ended: one of another start of Shellie may still run. */
+  const isQuiet = (task: Task): boolean =>
+    task.terminals.every(
+      (d) => (s.terminals.exitCode(d.id) ?? UNKNOWN_EXIT) !== UNKNOWN_EXIT,
+    );
+
   /** Takes a task whose setup failed away; false when it had to be empty and is not, so it stays. */
   const cancelSetup = (taskId: string, onlyEmpty = false): Promise<boolean> =>
     withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
       const task = taskById(taskId);
-      if (onlyEmpty && !(await isEmpty(task))) return false;
+      const setupEnd = taskSetup.endedAt(taskId);
+      const mayGo = async () => !onlyEmpty || isEmpty(task, setupEnd);
+      if (onlyEmpty && !isQuiet(task)) return false;
+      if (!(await mayGo())) return false;
       await stopTaskProcesses(taskId);
-      if (onlyEmpty && !(await isEmpty(task))) return false;
+      if (!(await mayGo())) return false;
       if (task.repoId === null) {
         // A task without a repo has only its folder to remove.
         await removeNoRepoFolder(task);
@@ -3897,7 +3915,10 @@ export function createHandlers(s: Services): Handlers {
   ): Promise<boolean> =>
     withClaim(taskId, ['ready'], 'discard', async () => {
       const task = taskById(taskId);
-      if (o.onlyEmpty && !(await isEmpty(task))) return false;
+      const setupEnd = taskSetup.endedAt(taskId);
+      const mayGo = async () => !o.onlyEmpty || isEmpty(task, setupEnd);
+      if (o.onlyEmpty && !isQuiet(task)) return false;
+      if (!(await mayGo())) return false;
       // Checks that cannot run never keep the task from going; work they find does, unless confirmed (#244).
       const checks = await discardChecks(task).catch(() => null);
       if (checks && !o.confirmed) {
@@ -3917,7 +3938,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         await stopTaskProcesses(taskId);
         // As late as can be: a person may have begun in it since.
-        if (o.onlyEmpty && !(await isEmpty(task))) return false;
+        if (!(await mayGo())) return false;
         // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
         s.stopRuns?.(taskId, 'The task was discarded');
         for (const d of task.terminals) forgetTab(d.id);

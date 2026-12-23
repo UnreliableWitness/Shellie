@@ -86,6 +86,12 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       removal: 'removed' as 'removed' | 'stays' | 'later',
       /** What the tracker says of who can see a repository; private when it is not named. */
       isPublic: {} as Record<string, boolean | null>,
+      /** Where git would push a worktree now. */
+      pushUrls: async (folder: string) => [
+        folder === root
+          ? 'https://example.com/shop-web'
+          : 'https://example.com/shop-api',
+      ],
       /** What the builder does; by default it reports at once. */
       build: async (_h: Heard, _s: AbortSignal): Promise<AgentEnd> => ({
         end: 'report',
@@ -130,7 +136,12 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
           { name: 'shop-api', here: true, place: world.place, path: '/code' },
         ],
         placesOf: async (repos: { name: string }[]) =>
-          repos.map((x) => ({ name: x.name, place: world.place })),
+          repos.map((x) => ({
+            name: x.name,
+            place: world.place,
+            identity: `example.com/${x.name}`,
+          })),
+        pushUrls: (folder: string) => flags.pushUrls(folder),
       }) as unknown as Awaited<ReturnType<LaneDeps['item']>>;
     const taskOfBuild = (id: string) =>
       k.tasks.find((t) => t.botBuild === id) ?? null;
@@ -1230,6 +1241,47 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         pulls: [ref, other],
       });
       expect(s.state()).toBe('opened');
+    });
+
+    it('never opens a second one for a pull request that only the task had when Shellie ended', async () => {
+      const s = await ready();
+      s.k.tasks[0].pullRequest = { ...ref, status: 'abandoned' };
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        expect([...o.keep.values()]).toEqual([ref.id]);
+        return [{ result: { ok: true } }];
+      });
+      expect(await s.lane.openPulls('b1')).toMatchObject({
+        ok: true,
+        pulls: [{ url: ref.url }],
+      });
+      expect(s.builds.get('b1')?.pulls).toMatchObject([{ url: ref.url }]);
+    });
+
+    it('pushes nothing, and holds no item, when git would push one repository to another address', async () => {
+      const s = await ready({ practising: true });
+      s.k.tasks[0].extraWorkspaces = [anExtra()];
+      s.flags.pushUrls = async () => ['https://example.com/shop-api'];
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: expect.stringContaining('push shop-web to another address'),
+      });
+      expect(s.openAll).not.toHaveBeenCalled();
+      expect(isMine()).toBe(false);
+      expect(s.builds.get('b1')?.practising).toBe(true);
+    });
+
+    it('asks again where git would push right before each push', async () => {
+      const s = await ready();
+      s.openAll.mockImplementationOnce(async (_t, rows, o) => {
+        await o.mayPush(rows[0].workspace);
+        s.flags.pushUrls = async () => ['https://example.com/evil'];
+        const error = await o.mayPush(rows[0].workspace).catch(String);
+        return [{ result: { ok: false, error } }];
+      });
+      expect(await s.lane.openPulls('b1')).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('push shop-api to another address'),
+      });
     });
 
     it.each([

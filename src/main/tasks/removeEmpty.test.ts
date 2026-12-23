@@ -9,6 +9,17 @@ import type { TaskServices } from './taskServices';
 
 /** A task the app removes by itself (`TaskServices.removeEmpty`), through the app's own handlers and git. */
 
+const IGNORED = '.env\nlogs/\nnode_modules/\ndist/\n';
+
+const put = (r: { wt: string }, file: string, text = 'x') => {
+  const at = path.join(r.wt, file);
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  fs.writeFileSync(at, text);
+};
+
+/** The clock of a disk can be some milliseconds behind. */
+const later = () => new Promise((r) => setTimeout(r, 30));
+
 const ready = async (commands: string[] = []) => {
   realGit();
   const box: { services?: TaskServices } = {};
@@ -16,7 +27,7 @@ const ready = async (commands: string[] = []) => {
     onTaskServices: (x) => (box.services = x),
   });
   // As in a real repository: what the setup copies is ignored.
-  commitFile(hx.repo, '.gitignore', '.env\n');
+  commitFile(hx.repo, '.gitignore', IGNORED);
   const done = hx.setupDone();
   const t = await hx.h['tasks:create'](
     hx.input({ name: 'try', commands, openShell: false }),
@@ -81,6 +92,72 @@ it.each<[string, (r: Ready) => unknown]>([
       }),
   ],
   [
+    'a commit that was reset away',
+    (r) => {
+      commitFile(r.wt, 'a.txt', 'a');
+      git(r.wt, 'reset', '-q', '--hard', 'HEAD~1');
+    },
+  ],
+  [
+    'a commit made on no branch',
+    (r) => {
+      git(r.wt, 'switch', '-q', '--detach');
+      commitFile(r.wt, 'a.txt', 'a');
+      git(r.wt, 'switch', '-q', r.t.branch);
+    },
+  ],
+  [
+    'no reflog to tell by',
+    (r) =>
+      fs.rmSync(
+        path.resolve(
+          r.wt,
+          git(r.wt, 'rev-parse', '--git-path', 'logs/HEAD').trim(),
+        ),
+      ),
+  ],
+  [
+    'a new ignored file',
+    async (r) => {
+      await later();
+      put(r, 'logs/mine.txt');
+    },
+  ],
+  [
+    'a changed ignored file',
+    async (r) => {
+      await later();
+      put(r, '.env', 'MINE=1');
+    },
+  ],
+  [
+    'a repository in an ignored folder, however old',
+    (r) => {
+      fs.mkdirSync(path.join(r.wt, 'logs', 'other'), { recursive: true });
+      git(path.join(r.wt, 'logs', 'other'), 'init', '-q');
+    },
+  ],
+  [
+    'a repository in a folder for what is built',
+    (r) => {
+      fs.mkdirSync(path.join(r.wt, 'dist', 'other'), { recursive: true });
+      git(path.join(r.wt, 'dist', 'other'), 'init', '-q');
+    },
+  ],
+  [
+    'more ignored files than are looked at',
+    (r) => {
+      for (let n = 0; n < 2100; n += 1) put(r, `dist/${n}.js`);
+    },
+  ],
+  [
+    'a terminal of which nothing is known',
+    (r) =>
+      r.hx.store.update((st) => {
+        st.tasks[0].terminals.push({ id: 'gone', kind: 'shell', label: 'sh' });
+      }),
+  ],
+  [
     'a terminal a person opened',
     async (r) => {
       const tab = await r.hx.h['terminals:open'](r.t.id, {
@@ -101,6 +178,47 @@ it.each<[string, (r: Ready) => unknown]>([
   await r.hx.terminals.killAllForTask(r.t.id);
 });
 
+it('takes a task away with only what its setup and the tests left, or commits that another branch has', async () => {
+  const r = await ready([
+    process.platform === 'win32'
+      ? 'mkdir logs'
+      : 'mkdir logs && touch logs/setup.log && sleep 0.1',
+  ]);
+  await vi.waitFor(
+    async () =>
+      expect(
+        r.hx.store.state.tasks[0].terminals.some((d) =>
+          r.hx.terminals.isRunning(d.id),
+        ),
+      ).toBe(false),
+    { timeout: 10_000 },
+  );
+  put(r, 'node_modules/a/index.js');
+  put(r, 'dist/a.js');
+  git(r.wt, 'switch', '-q', '-c', 'kept');
+  commitFile(r.wt, 'a.txt', 'a');
+  git(r.wt, 'switch', '-q', r.t.branch);
+  expect(await r.services.removeEmpty(r.t.id)).toBe('removed');
+  expect(git(r.hx.repo, 'log', '--format=%H', '-1', 'kept')).toBeTruthy();
+});
+
+it('leaves an ignored file that was there before its setup commands ran once more', async () => {
+  const r = await ready(['exit 0']);
+  const [tab] = r.hx.store.state.tasks[0].terminals;
+  const ended = () =>
+    vi.waitFor(() => expect(r.hx.terminals.exitCode(tab.id)).toBe(0), {
+      timeout: 10_000,
+    });
+  await ended();
+  await later();
+  put(r, 'logs/mine.txt');
+  await later();
+  await r.hx.terminals.restart(tab.id);
+  await ended();
+  expect(await r.services.removeEmpty(r.t.id)).toBe('stays');
+  expect(r.isThere()).toBe(true);
+});
+
 it('leaves a task with work in it when git fails, whichever question fails', async () => {
   const r = await ready();
   commitFile(r.wt, 'a.txt', 'a');
@@ -118,6 +236,8 @@ it('leaves a task with work in it when git fails, whichever question fails', asy
     'ls-files',
     'stash',
     'for-each-ref',
+    '-g',
+    '--ignored=matching',
   ]) {
     const spy = vi
       .spyOn(GitClient.prototype as unknown as { run: typeof real }, 'run')

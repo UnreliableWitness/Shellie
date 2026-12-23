@@ -23,6 +23,7 @@ import { createLaneEnds, type End } from './laneEnds';
 import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
+import type { PushUrls } from './pushPlace';
 import { tellChanges } from './tellChanges';
 import { countUsed } from './used';
 
@@ -54,7 +55,9 @@ export type LaneDeps = {
   /** The wiring's `itemDeps` and `putRight`. */
   item: (
     project: string,
-  ) => Promise<ItemDeps & ImplementDeps & RepositoryPlaces>;
+  ) => Promise<
+    ItemDeps & ImplementDeps & RepositoryPlaces & { pushUrls: PushUrls }
+  >;
   putRight: (project: string) => Promise<Build[]>;
   /** `BotScheduler.buildBlock`. */
   blocked: (

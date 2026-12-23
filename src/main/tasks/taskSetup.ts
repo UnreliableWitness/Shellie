@@ -75,7 +75,10 @@ export type TaskSetupDeps = SetupPlanDeps &
   NewTaskDeps & {
     ops: Pick<TaskOps, 'claim' | 'release' | 'patchTask' | 'onChanged'>;
     runner: Pick<SetupRunner, 'run'>;
-    terminals: Pick<TerminalManager, 'on' | 'off' | 'has' | 'exitCode'>;
+    terminals: Pick<
+      TerminalManager,
+      'on' | 'off' | 'has' | 'exitCode' | 'exitedAt' | 'runMs'
+    >;
     telemetry: Pick<Telemetry, 'event' | 'metric' | 'exception'>;
     broadcast: <K extends 'setup' | 'notice'>(
       event: K,
@@ -117,6 +120,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const setupTabs = new Map<string, string | null>();
   /** Whether the home's own commands waited for a yes in each task's last setup, and so did not run. */
   const homeWaits = new Map<string, boolean>();
+  /** When each task's first setup ended, its commands aside: what is there at a retry can be a person's. */
+  const ends = new Map<string, number>();
   /** What `setupDone` looks at again: a setup ended, or the tab with this id was stopped. */
   const waiting = new Set<(stoppedTab?: string) => void>();
 
@@ -312,6 +317,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     } finally {
       release(taskId);
       running.delete(taskId);
+      if (!ends.has(taskId)) ends.set(taskId, Date.now());
     }
     for (const look of waiting) look();
     if (finishedEvent) broadcast('setup', finishedEvent);
@@ -509,6 +515,22 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     failures.delete(taskId);
     setupTabs.delete(taskId);
     homeWaits.delete(taskId);
+    ends.delete(taskId);
+  };
+
+  /**
+   * When the task's setup was over, the commands of its Setup tab included. Null when that is not known: it still runs,
+   * the tab is gone, its commands ran once more, or it was set up before Shellie was started again.
+   */
+  const endedAt = (taskId: string): number | null => {
+    const end = ends.get(taskId);
+    if (end === undefined || running.has(taskId)) return null;
+    const tab = setupTabs.get(taskId);
+    if (!tab) return end;
+    const at = terminals.exitedAt(tab);
+    // Opened during that setup, unless it was started again since.
+    if (at === null || at - terminals.runMs(tab) > end) return null;
+    return Math.max(end, at);
   };
 
   /** Tells `setupDone` that a tab was stopped, which gives no exit. */
@@ -530,6 +552,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     taskOfBuild,
     endReopen,
     stateOf,
+    endedAt,
     forget,
     tabStopped,
   };

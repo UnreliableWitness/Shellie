@@ -32,6 +32,7 @@ import {
   timedOut,
   type runWithInput,
 } from '../../services/prSummary';
+import { PACKAGE_FOLDERS } from '../../tasks/ignoredWork';
 import { plainLine, testReader } from './testOutput';
 
 /**
@@ -1088,23 +1089,14 @@ const listed = (names: string[]): string => {
 };
 
 /**
- * Folders that package tools fill, at times with whole clones of a dependency: a repository in there is not the
- * agent's. They are known by name, since asking git what it ignores would be a git call before the look. Passing them
- * over is safe: git is only ever run at the root and in the real submodules found here, and it is told not to go into
- * any other folder that is recorded as a submodule. When such a folder is not ignored, it shows as uncommitted; when
- * a repository in it was committed as a link, `strayLinks` finds it.
- */
-const PACKAGE_FOLDERS = new Set([
-  'node_modules',
-  'bower_components',
-  '.venv',
-  'venv',
-  '.build',
-]);
-
-/**
  * The repositories below the worktree's root, as paths with forward slashes: the real submodules, whose git folder is
  * kept in the repository's own, and the ones that do not belong. Links are not followed.
+ *
+ * `PACKAGE_FOLDERS` are passed over: a repository in there is not the agent's. They are known by name, since asking git
+ * what it ignores would be a git call before the look. Passing them over is safe: git is only ever run at the root and
+ * in the real submodules found here, and it is told not to go into any other folder that is recorded as a submodule.
+ * When such a folder is not ignored, it shows as uncommitted; when a repository in it was committed as a link,
+ * `strayLinks` finds it.
  */
 async function repositoriesBelow(
   root: string,

@@ -1,11 +1,15 @@
 import { isUnbilled, type Build } from '../../../shared/botBuild';
 import type { PullRequestRef } from '../../../shared/types';
-import { activeWorkspaces } from '../../../shared/workspaces';
+import {
+  activeWorkspaces,
+  type WorkspaceView,
+} from '../../../shared/workspaces';
 import type { PullAsk } from '../../tasks/taskPulls';
 import { isHeld, takeAgain } from './item';
 import type { LaneCore } from './lane';
-import { lookBlocked, taskBlocked } from './look';
+import { lookBlocked, taskAsked } from './look';
 import { pullBody } from './pullBody';
+import { pushBlocked } from './pushPlace';
 import { countUsed } from './used';
 
 export type OpenedPulls =
@@ -72,16 +76,25 @@ export async function openPulls(
       }
       if (rows.length === 0) return no('There is nothing to open.');
 
-      // Those an earlier press made are kept, whatever happened to them since.
-      const keep = new Map(
-        rows.flatMap(({ workspace: w }) =>
-          w.pullRequest && b.pulls.some((p) => p.url === w.pullRequest?.url)
-            ? [[w.id, w.pullRequest.id] as const]
-            : [],
-        ),
+      // Those an earlier press made are kept, whatever happened to them since. The task has each before the build has,
+      // so Shellie may have ended in between.
+      const before = rows.flatMap(({ workspace: w }) =>
+        w.pullRequest ? [{ id: w.id, ref: w.pullRequest }] : [],
       );
-      const seen = await taskBlocked(item, d.repos(), now);
+      const keep = new Map(before.map(({ id, ref }) => [id, ref.id]));
+      const { blocked: seen, asked } = await taskAsked(item, d.repos(), now);
       if (seen) return no(seen);
+      // The push obeys the git settings of the worktree, which the builder could change.
+      const elsewhere = async (w: WorkspaceView) => {
+        const at = asked.get(w.repoId);
+        return at
+          ? pushBlocked(item.pushUrls, w.worktreePath, at)
+          : 'Shellie cannot tell who can see a repository of the task.';
+      };
+      for (const { workspace } of rows) {
+        const reason = await elsewhere(workspace);
+        if (reason) return no(reason);
+      }
       let kept = b;
       if (b.practising) {
         const real = { ...b, practising: false, unbilled: true };
@@ -103,6 +116,8 @@ export async function openPulls(
       }
 
       const made = [...b.pulls];
+      for (const { ref } of before)
+        if (!made.some((p) => p.url === ref.url)) made.push(ref);
       const linkedPulls = [...b.linkedPulls];
       let saving: Promise<void> = Promise.resolve();
       const save = async (change: Partial<Build>) => {
@@ -115,6 +130,10 @@ export async function openPulls(
       const done = await pulls
         .openAll(task.id, rows, {
           keep,
+          mayPush: async (w) => {
+            const reason = await elsewhere(w);
+            if (reason) throw new Error(reason);
+          },
           opened: (ref, existed) => {
             if (!made.some((p) => p.url === ref.url)) {
               made.push(ref);

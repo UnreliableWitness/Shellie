@@ -87,6 +87,8 @@ const MAX_SUMMARIES = 200;
 
 /** A Done page lists at most this many commits; `commitCount` has the full number. */
 const MAX_SUMMARY_COMMITS = 50;
+/** The most commits of a reflog that `untouched` looks at: they go on one command line. */
+const REFLOG_MAX = 500;
 /** Generated files a PR description gains nothing from. */
 const LOCK_FILES = [
   'package-lock.json',
@@ -376,6 +378,15 @@ export class GitClient {
     const isOfBranch = (line: string) =>
       ['WIP on', 'On'].some((w) => line.startsWith(`${w} ${o.branch}:`));
     if (stashes.split('\n').some(isOfBranch)) return false;
+    // Commits that were reset away or made on no branch: only this folder's reflog still leads to them. Without one it
+    // is not known.
+    await this.run(worktree, ['reflog', 'exists', 'HEAD']);
+    const been = await this.run(worktree, ['rev-list', '-g', 'HEAD']);
+    const heads = [...new Set(been.split('\n').filter(Boolean))];
+    if (heads.length === 0 || heads.length > REFLOG_MAX) return false;
+    const elsewhere = ['--not', o.baseSha, '--branches', '--remotes'];
+    if (!(await zero(['rev-list', '--count', ...heads, ...elsewhere])))
+      return false;
     // Sparse checkouts have such files too, and then the task stays.
     const marked = await this.run(worktree, ['ls-files', '-v']);
     if (marked.split('\n').some((l) => l !== '' && !l.startsWith('H ')))

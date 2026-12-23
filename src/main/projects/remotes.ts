@@ -26,7 +26,12 @@ export type RemoteUrl = (
 ) => Promise<string | null>;
 
 /** How remotes are read: `remoteUrl`, each read given at most `timeoutMs` (a dead network drive never answers); default 10 s. */
-export type RemoteReader = { remoteUrl: RemoteUrl; timeoutMs?: number };
+export type RemoteReader = {
+  remoteUrl: RemoteUrl;
+  timeoutMs?: number;
+  /** For tests that name an address of their own: every address a push of `origin` goes to. Else git is asked. */
+  pushUrls?: (folder: string) => Promise<string[]>;
+};
 
 /**
  * `RemoteUrl` on GitClient: `origin`'s URL, null when the folder has no `origin`. Any other failure (a

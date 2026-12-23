@@ -276,7 +276,13 @@ async function publicBlocked(
 export type RepositoryPlaces = {
   placesOf: (
     repos: Pick<Repo, 'name' | 'path'>[],
-  ) => Promise<{ name: string; place: string }[]>;
+  ) => Promise<RepositoryPlace[]>;
+};
+/** `identity`: the `remoteIdentity` of the repository's `origin`; null when it could not be read. */
+export type RepositoryPlace = {
+  name: string;
+  place: string;
+  identity: string | null;
 };
 
 /**
@@ -288,11 +294,28 @@ export async function taskBlocked(
   known: Repo[],
   task: Task,
 ): Promise<string | null> {
+  return (await taskAsked(d, known, task)).blocked;
+}
+
+/** `taskBlocked`, with the repositories as they were asked about, by their id in Shellie. */
+export async function taskAsked(
+  d: Pick<ImplementLookDeps, 'tracker'> & RepositoryPlaces,
+  known: Repo[],
+  task: Task,
+): Promise<{ blocked: string | null; asked: Map<string, RepositoryPlace> }> {
   const ids = [...new Set(activeWorkspaces(task).map((w) => w.repoId))];
   const repos = known.filter((r) => ids.includes(r.id));
-  return repos.length < ids.length
-    ? 'A repository of the task is gone from Shellie, so Shellie cannot tell who can see it.'
-    : publicBlocked(d, await d.placesOf(repos));
+  if (repos.length < ids.length)
+    return {
+      blocked:
+        'A repository of the task is gone from Shellie, so Shellie cannot tell who can see it.',
+      asked: new Map(),
+    };
+  const places = await d.placesOf(repos);
+  return {
+    blocked: await publicBlocked(d, places),
+    asked: new Map(repos.map((r, n) => [r.id, places[n]])),
+  };
 }
 
 /**

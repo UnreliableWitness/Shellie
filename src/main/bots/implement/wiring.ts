@@ -21,8 +21,10 @@ import {
 import type { ItemDeps } from './item';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
+import { gitPushUrls, type PushUrls } from './pushPlace';
 import {
   lookTriaged,
+  type RepositoryPlace,
   type RepositoryPlaces,
   type WorkRepository,
 } from './look';
@@ -76,12 +78,14 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   /** The connections whose sign-in was checked and has no name: the next look would get the same answer. */
   const nameless = new Set<string>();
 
-  const placeOfFolder = async (
+  const whereIs = async (
     conn: Connection,
     folder: string,
-  ): Promise<string> => {
+  ): Promise<Omit<RepositoryPlace, 'name'>> => {
     const remote = await readRemote(d.remotes, folder);
-    return remote.ok ? placeOf(conn, remote.identity) : '';
+    return remote.ok
+      ? { place: placeOf(conn, remote.identity), identity: remote.identity }
+      : { place: '', identity: null };
   };
 
   const workOf = async (
@@ -111,7 +115,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
           return {
             name: t.name,
             here: t.path !== '',
-            place: t.path ? await placeOfFolder(conn, t.path) : '',
+            place: t.path ? (await whereIs(conn, t.path)).place : '',
             path: t.path,
           };
         }),
@@ -133,7 +137,9 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   /** What a build needs to write on its item (`item.ts`). */
   const itemDepsOf = async (
     project: string,
-  ): Promise<ItemDeps & ImplementDeps & RepositoryPlaces> => {
+  ): Promise<
+    ItemDeps & ImplementDeps & RepositoryPlaces & { pushUrls: PushUrls }
+  > => {
     const deps = await depsOf(project, false);
     const conn = d.connection(project);
     const t = d.tracker(project);
@@ -142,11 +148,12 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       ...deps,
       tracker: { ...deps.tracker, items: t.items, marks: t.marks },
       place: conn.project,
+      pushUrls: d.remotes.pushUrls ?? gitPushUrls(d.git),
       placesOf: (repos) =>
         Promise.all(
           repos.map(async (r) => ({
             name: r.name,
-            place: await placeOfFolder(conn, r.path),
+            ...(await whereIs(conn, r.path)),
           })),
         ),
     };

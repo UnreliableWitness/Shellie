@@ -455,6 +455,11 @@ export class TerminalManager extends EventEmitter<{
     return e?.exited ? (e.exitCode ?? UNKNOWN_EXIT) : null;
   }
 
+  /** When the terminal's process ended; null while it runs and for an unknown terminal. */
+  exitedAt(id: string): number | null {
+    return this.entries.get(id)?.exitedAt ?? null;
+  }
+
   /** How long the terminal's process ran: until its exit, or until now while it runs; 0 for an unknown one. */
   runMs(id: string): number {
     const e = this.entries.get(id);

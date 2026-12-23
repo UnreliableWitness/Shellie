@@ -141,7 +141,12 @@ export async function buildApp(o: {
       verify: async () => conn,
       brainOf: () => ({ dir: brain }),
       ...(o.remote
-        ? { remotes: { remoteUrl: async () => o.remote ?? '' } }
+        ? {
+            remotes: {
+              remoteUrl: async () => o.remote ?? '',
+              pushUrls: async () => [o.remote ?? ''],
+            },
+          }
         : {}),
       configBase: async () => 'origin/main',
       models: { known: () => null, get: async () => null },

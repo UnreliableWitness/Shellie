@@ -256,6 +256,23 @@ describe('open', () => {
 });
 
 describe('openAll', () => {
+  it('asks right before each push whether it may, and goes on with the others', async () => {
+    const t = make();
+    const mayPush = vi.fn(async (w: { repoId: string }) => {
+      const before = w.repoId === 'web' ? 0 : 1;
+      expect(t.push).toHaveBeenCalledTimes(before);
+      if (w.repoId === 'api') throw new Error('Not there.');
+    });
+    const rows = await t.pulls.openAll(t.task.id, t.asks(), { mayPush });
+    expect(rows.map((r) => r.result)).toMatchObject([
+      { ok: true },
+      { ok: false, error: 'Not there.', pushed: false },
+      { ok: true },
+    ]);
+    expect(mayPush).toHaveBeenCalledTimes(3);
+    expect(t.push).toHaveBeenCalledTimes(2);
+  });
+
   it('stores each pull request, goes on past a failed row and links the new ones', async () => {
     const t = make();
     t.push.mockImplementation(async (worktree) => {
