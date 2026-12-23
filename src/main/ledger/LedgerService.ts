@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { BudgetRecord } from '../../shared/budget';
-import { vendorOf } from '../../shared/budget';
+import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
+import { saysMore, vendorOf } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { UsageEvent, UsageRecord } from '../../shared/usage';
 import type { FileCursor } from '../budget/claudeTranscripts';
@@ -81,6 +81,14 @@ const OPENCODE_CHUNK = 1000;
 const WORK_CHUNK = 500;
 const UPSERT_CHUNK = 2000;
 
+const tokensIn = (t: BudgetTokens): BudgetTokens => ({
+  inputTokens: t.inputTokens,
+  outputTokens: t.outputTokens,
+  cacheReadTokens: t.cacheReadTokens,
+  cacheWrite5mTokens: t.cacheWrite5mTokens,
+  cacheWrite1hTokens: t.cacheWrite1hTokens,
+});
+
 const asBudget = (r: CostRecord, i: Input): BudgetRecord => ({
   id: r.id,
   tool: r.tool,
@@ -91,11 +99,7 @@ const asBudget = (r: CostRecord, i: Input): BudgetRecord => ({
   cwd: i.c,
   fast: r.fast,
   ...(i.t ? { taskId: i.t } : {}),
-  inputTokens: r.inputTokens,
-  outputTokens: r.outputTokens,
-  cacheReadTokens: r.cacheReadTokens,
-  cacheWrite5mTokens: r.cacheWrite5mTokens,
-  cacheWrite1hTokens: r.cacheWrite1hTokens,
+  ...tokensIn(r),
 });
 
 /**
@@ -345,7 +349,16 @@ export class LedgerService {
         fresh.push(input);
       }
       const prev = out.get(r.id) ?? store.get(r.id);
-      const m = merge(prev, this.build(r, ctx, developer));
+      const m = merge(
+        prev,
+        this.build(
+          prev && r.reasoningTokens && !saysMore(r, prev)
+            ? { ...r, ...tokensIn(prev) }
+            : r,
+          ctx,
+          developer,
+        ),
+      );
       out.set(r.id, {
         ...m,
         billable: this.billableOf(m, input, ctx, prev?.billable ?? true),

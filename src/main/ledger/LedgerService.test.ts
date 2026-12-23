@@ -190,6 +190,21 @@ describe('LedgerService', () => {
     expect(s.store.get('cc:1')).toBeDefined();
   });
 
+  it('leaves an OpenCode record kept without its reasoning as it was when the message is read again', async () => {
+    const oc = (o: Partial<BudgetRecord>) =>
+      rec({ id: 'oc:old', tool: 'opencode', outputTokens: 5, ...o });
+    const again = oc({ outputTokens: 20, reasoningTokens: 15 });
+    const s = setup({
+      openCode: [[oc({})], [again, { ...again, id: 'oc:new' }]],
+    });
+    await s.svc.pass();
+    const kept = s.store.get('oc:old');
+    await s.svc.pass();
+    expect(s.store.get('oc:old')).toEqual(kept);
+    expect(s.store.get('oc:new')).toMatchObject({ outputTokens: 20 });
+    expect(s.store.get('oc:new')).not.toHaveProperty('reasoningTokens');
+  });
+
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });

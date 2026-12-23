@@ -55,6 +55,13 @@ describe('parseOpenCodeMessage', () => {
       cacheWrite1hTokens: 0,
     });
   });
+  it('counts the reasoning as output: OpenCode keeps it apart and prices it so', () => {
+    const d = JSON.parse(msg({ output: 5 }));
+    d.tokens.reasoning = 15;
+    expect(parseOpenCodeMessage('m1', 'ses1', JSON.stringify(d))).toMatchObject(
+      { outputTokens: 20, reasoningTokens: 15 },
+    );
+  });
   it("gives a child session's message its parent and agent", () => {
     const data = JSON.stringify({ ...JSON.parse(msg()), agent: 'explore' });
     expect(parseOpenCodeMessage('m1', 'ses2', data, 'ses1')).toMatchObject({

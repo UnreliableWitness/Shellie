@@ -62,6 +62,8 @@ export type BudgetRecord = BudgetTokens & {
   parentSessionId?: string;
   /** OpenCode: the subagent's agent name, on a child session's requests. */
   agentLabel?: string;
+  /** OpenCode: how much of `outputTokens` is the model's reasoning; left out when there was none. */
+  reasoningTokens?: number;
 };
 
 /** One rollup row: a day x tool x model x provider x vendor x inShellie x fast. */
@@ -104,6 +106,13 @@ export function budgetMonth(
   }
   return { start, end, days };
 }
+
+/**
+ * Whether a request that is read again says more than the copy that was kept. What it says more only by its reasoning
+ * does not count: Shellie left that out until 2026-12-23, and what was kept then stays as it is.
+ */
+export const saysMore = (r: BudgetRecord, kept: BudgetTokens): boolean =>
+  tokensOf(r) - (r.reasoningTokens ?? 0) > tokensOf(kept);
 
 /** All five token kinds added together. */
 export const tokensOf = (t: BudgetTokens): number =>

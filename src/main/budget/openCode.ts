@@ -34,6 +34,7 @@ export function parseOpenCodeMessage(
     tokens?: {
       input?: number;
       output?: number;
+      reasoning?: number;
       cache?: { read?: number; write?: number };
     };
     time?: { created?: number; completed?: number | null };
@@ -51,6 +52,8 @@ export function parseOpenCodeMessage(
   )
     return null;
   const agent = d.agent ?? d.mode;
+  // OpenCode takes the reasoning out of what the provider calls output, for every provider, and prices it as output.
+  const reasoning = n(d.tokens?.reasoning);
   return {
     id: `oc:${id}`,
     tool: 'opencode',
@@ -61,7 +64,8 @@ export function parseOpenCodeMessage(
     cwd: d.path?.cwd ?? null,
     fast: false,
     inputTokens: n(d.tokens?.input),
-    outputTokens: n(d.tokens?.output),
+    outputTokens: n(d.tokens?.output) + reasoning,
+    ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
     cacheReadTokens: n(d.tokens?.cache?.read),
     // OpenCode does not say which cache TTL it wrote; priced as 5-minute writes (spec, our call).
     cacheWrite5mTokens: n(d.tokens?.cache?.write),

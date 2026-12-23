@@ -128,6 +128,24 @@ describe('BudgetStore.apply', () => {
     expect(recentDay(s)[0]).toMatchObject({ requests: 1, outputTokens: 50 });
   });
 
+  it('leaves an OpenCode request kept without its reasoning as it was, and counts a new one with it', async () => {
+    const s = await store();
+    const oc = (id: string, out: number, reasoningTokens?: number) =>
+      rec({
+        id,
+        tool: 'opencode',
+        at: recent,
+        inputTokens: 0,
+        outputTokens: out,
+        ...(reasoningTokens ? { reasoningTokens } : {}),
+      });
+    await s.apply({ ...base, records: [oc('oc:old', 5)] });
+    await s.apply({ ...base, records: [oc('oc:old', 20, 15)] });
+    expect(recentDay(s)[0]).toMatchObject({ requests: 1, outputTokens: 5 });
+    await s.apply({ ...base, records: [oc('oc:new', 20, 15)] });
+    expect(recentDay(s)[0]).toMatchObject({ requests: 2, outputTokens: 25 });
+  });
+
   it('compacts entries older than 2 days to their day key and then skips repeats', async () => {
     const s = await store();
     await s.apply({
