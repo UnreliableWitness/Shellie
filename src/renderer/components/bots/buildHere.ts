@@ -17,7 +17,9 @@ import type { BotLine } from './botWords';
 
 /** Whether the bot builds on this computer at all, whatever it needs before it does. */
 const canBuild = (v: BotsView, card: BotCard): boolean =>
-  card.bot.kind === 'implementer' && v.building !== null;
+  card.bot.kind === 'implementer' &&
+  v.building !== null &&
+  v.building.unread === undefined;
 
 const isOn = (v: BotsView, card: BotCard): boolean =>
   ['practising', 'live', 'no-agent'].includes(botState(v, card));
@@ -62,7 +64,9 @@ export type BuildLine = {
 /** What the bot builds here now, or why it builds nothing, a line each. Empty when there is nothing to say. */
 export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
   const { building } = v;
-  if (!building || !canBuild(v, card) || !isOn(v, card)) return [];
+  if (!building || card.bot.kind !== 'implementer' || !isOn(v, card)) return [];
+  if (building.unread !== undefined)
+    return [{ tone: 'warn', text: building.unread }];
   const out: BuildLine[] = [];
   const now = building.current;
   if (now) {

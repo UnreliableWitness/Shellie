@@ -17,6 +17,7 @@ import type { BuildBlock } from '../scheduler';
 import { BuildStore } from './BuildStore';
 import { handOver, putRight } from './handOver';
 import { isOurs, markOf, type ItemDeps } from './item';
+import { BOT_WORKS_HERE } from '../../tasks/taskServices';
 import { createLane, type LaneDeps } from './lane';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
@@ -358,7 +359,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.lane.builder.free(ask)).toBe(false);
     expect(s.lane.builder.free({ ...ask, model: undefined })).toBe(false);
     expect(s.lane.builder.free({ ...ask, project: 'c2' })).toBe(false);
-    expect(s.lane.working('t-b1')).toBe(true);
+    expect(s.lane.whyNotFinish('t-b1')).toBe(BOT_WORKS_HERE);
     await s.lane.quit();
   });
 
@@ -626,7 +627,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.state()).toBe('taken-over');
     expect(isMine()).toBe(false);
     expect(s.k.tasks).toHaveLength(1);
-    expect(s.lane.working('t-b1')).toBe(false);
+    expect(s.lane.whyNotFinish('t-b1')).toBeNull();
     expect(await s.lane.takeOver('b1')).toMatchObject({ ok: false });
   });
 
@@ -690,7 +691,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     s.k.tasks = [];
     tell(true);
     await until(() => s.state() === 'let-go');
-    expect(world.tags()).toContain('implementer-check-failed');
+    // The end is kept before the item hears of it.
+    await until(() => world.tags().includes('implementer-check-failed'));
     expect(isMine()).toBe(false);
     expect(world.comments()).toEqual([]);
   });
@@ -947,11 +949,21 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
   });
 
   it.each([
-    ['names its task', { taskId: 't9' }, [true, false], [true, false, false]],
-    ['names only its project', {}, [true, true], [true, true, false]],
+    [
+      'names its task',
+      { taskId: 't9' },
+      [/in this task.*Update Shellie/, null],
+      [true, false, false],
+    ],
+    [
+      'names only its project',
+      {},
+      [/in this project.*Update Shellie/, /in this project/],
+      [true, true, false],
+    ],
   ])(
     'a build that cannot be read and %s keeps its task and repositories',
-    async (_what, names, working, uses) => {
+    async (_what, names, finish, uses) => {
       fs.mkdirSync(path.join(root, 'bots'), { recursive: true });
       fs.writeFileSync(
         path.join(root, 'bots', 'builds.json'),
@@ -969,8 +981,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         testTask({ id: 't7', repoId: 'r3', connectionId: 'c2' }),
       ];
       const s = await shellie(k);
-      expect(['t9', 't8'].map((id) => s.lane.working(id))).toEqual(working);
-      expect(s.lane.working('t7')).toBe(false);
+      expect(['t9', 't8'].map((id) => s.lane.whyNotFinish(id))).toEqual(
+        finish.map((x) => x && expect.stringMatching(x)),
+      );
+      expect(s.lane.whyNotFinish('t7')).toBeNull();
       expect(
         [
           { id: 'r1', connectionId: P },

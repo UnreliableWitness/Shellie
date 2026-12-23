@@ -362,11 +362,7 @@ import {
   prFailedProps,
   prHeading,
 } from '../tasks/taskPulls';
-import {
-  BOT_WORKS_HERE,
-  type TaskBuilds,
-  type TaskServices,
-} from '../tasks/taskServices';
+import { type TaskBuilds, type TaskServices } from '../tasks/taskServices';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 import {
@@ -4539,7 +4535,8 @@ export function createHandlers(s: Services): Handlers {
       }
     },
     'tasks:finish': async (taskId, options) => {
-      if (s.builds?.working(taskId)) throw new Error(BOT_WORKS_HERE);
+      const bot = s.builds?.whyNotFinish(taskId) ?? null;
+      if (bot !== null) throw new Error(bot);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {

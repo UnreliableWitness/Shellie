@@ -235,7 +235,7 @@ describe('the lane in the app', () => {
     const two = await a.start();
     await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
     expect(two.builds.all('c1')[0].taskId).toBe(taskId);
-    expect(two.lane.working(taskId!)).toBe(true);
+    expect(two.lane.whyNotFinish(taskId!)).toBe(BOT_WORKS_HERE);
     await expect(
       a.h['tasks:finish'](taskId!, { rows: [] } as never),
     ).rejects.toThrow(BOT_WORKS_HERE);

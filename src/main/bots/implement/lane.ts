@@ -9,7 +9,11 @@ import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
 import { activeWorkspaces, taskConnectionId } from '../../../shared/workspaces';
-import type { TaskServices } from '../../tasks/taskServices';
+import {
+  BOT_WORKS_HERE,
+  buildUnreadHere,
+  type TaskServices,
+} from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import type { Room } from '../ceiling';
 import type { BuildBlock } from '../scheduler';
@@ -609,20 +613,21 @@ export function createLane(d: LaneDeps) {
     /** The project's builds for its page, newest first. */
     all: (project: string): Build[] =>
       builds.all(project).filter((b) => !isUnsettled(b)),
-    /** Whether the build that holds the lane is in this task: a person cannot finish it then. */
-    working: (taskId: string): boolean => {
+    /**
+     * Why a person cannot finish this task now: the build that holds the lane is in it, or one that cannot be read is,
+     * or may be. Null when they can.
+     */
+    whyNotFinish: (taskId: string): string | null => {
       const b = buildIn(taskId);
-      if (b !== null && holdsLane(b)) return true;
+      if (b !== null && holdsLane(b)) return BOT_WORKS_HERE;
+      const unread = builds.unreadable();
+      if (unread.some((u) => u.taskId === taskId)) return buildUnreadHere(true);
       const task = d.tasks().find((t) => t.id === taskId);
-      return builds
-        .unreadable()
-        .some((u) =>
-          u.taskId === null
-            ? u.project !== null &&
-              task !== undefined &&
-              taskConnectionId(task, d.repos()) === u.project
-            : u.taskId === taskId,
-        );
+      const project = task && taskConnectionId(task, d.repos());
+      return project &&
+        unread.some((u) => u.taskId === null && u.project === project)
+        ? buildUnreadHere(false)
+        : null;
     },
     /** Whether the build works in this repository: it is not removed or moved meanwhile. */
     usesRepo: (repo: Pick<Repo, 'id' | 'connectionId'>): boolean => {

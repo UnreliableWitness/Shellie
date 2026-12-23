@@ -489,6 +489,23 @@ describe('what the page gets', () => {
     });
   });
 
+  it('says why nothing is built when the builds could not be read, without a folder', async () => {
+    const h = make({
+      lane: () => null,
+      unread: () => "EACCES, open '/home/robin/bots/builds.json'",
+    });
+    expect(h.buildingOf(P, [])).toEqual({
+      limits: {},
+      current: null,
+      resting: [],
+      newer: null,
+      unread: expect.stringMatching(
+        /^What was built on this computer could not be read.*~\/bots\/builds\.json/,
+      ),
+    });
+    expect(make({ lane: () => null }).buildingOf(P, [])).toBeNull();
+  });
+
   it('says on the build that the item does not know its end yet', () => {
     given({ state: 'stuck' });
     state.owed = [{ id: 'b1', project: P, reason: 'No network.' }];

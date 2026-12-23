@@ -707,6 +707,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const builds = createBuildHandlers({
     ...d,
     lane: () => d.bots()?.lane ?? null,
+    unread: () => d.bots()?.buildsUnread ?? null,
     runLog: async (project, id) =>
       (await d.bots()?.runLog(project, id)) ?? null,
     projects: () => Object.keys(d.settings.get().bots.projects),

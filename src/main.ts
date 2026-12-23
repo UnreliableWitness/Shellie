@@ -119,6 +119,7 @@ import {
   BUILDS_ON,
   botRunsFor,
   botsDirOf,
+  repoBusyFor,
   startBots,
   type Bots,
 } from './main/bots/startBots';
@@ -2238,17 +2239,7 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
-    /** A bot's run of a repository's project reads every repository of it with git: nothing is deleted or switched under it. */
-    const repoBusy = (repo: Repo): string | null => {
-      if (
-        repo.connectionId !== null &&
-        bots?.running()?.project === repo.connectionId
-      )
-        return 'A bot is running for this project. Try again when it is done.';
-      return bots?.lane?.usesRepo(repo)
-        ? 'The Implementer is building in this repository. Try again when it is done.'
-        : null;
-    };
+    const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
     const handlers = createHandlers({
       githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
@@ -2258,7 +2249,7 @@ async function boot(): Promise<void> {
         taskServices = services;
       },
       builds: {
-        working: (taskId) => bots?.lane?.working(taskId) ?? false,
+        whyNotFinish: (taskId) => bots?.lane?.whyNotFinish(taskId) ?? null,
         discarding: async (taskId) =>
           (await bots?.lane?.discarding(taskId)) ?? (() => undefined),
       },

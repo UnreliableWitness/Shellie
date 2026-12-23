@@ -297,6 +297,8 @@ export type BuildingView = {
   resting: { repository: string; says: string; until: string }[];
   /** The project has a build only a newer Shellie can read; until that ends it starts no other. */
   newer: string | null;
+  /** Why nothing is built here though the bot could: the builds on this computer could not be read. */
+  unread?: string;
 };
 
 /** What a bot does in a task, for the task's row and page. */

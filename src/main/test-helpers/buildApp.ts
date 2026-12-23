@@ -50,7 +50,7 @@ export async function buildApp(o: {
   let bots: Bots | null = null;
   // As main has it: the windows ask the bots, which come later.
   const bridge = {
-    working: (id: string) => bots?.lane?.working(id) ?? false,
+    whyNotFinish: (id: string) => bots?.lane?.whyNotFinish(id) ?? null,
     discarding: async (id: string) =>
       (await bots?.lane?.discarding(id)) ?? (() => undefined),
   };

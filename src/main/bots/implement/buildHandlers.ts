@@ -71,6 +71,8 @@ export type BuildHandlerNeeds = {
 type Deps = BuildHandlerNeeds & {
   /** The lane; null until the bots have started, and while nothing is built. */
   lane: () => Lane | null;
+  /** Why there is no lane although it builds: its builds could not be read (`Bots.buildsUnread`). */
+  unread?: () => string | null;
   runLog: (project: string, id: string) => Promise<BotRunLog | null>;
   projects: () => string[];
   settingsOf: (project: string) => BotsSettings;
@@ -179,12 +181,24 @@ export function createBuildHandlers(d: Deps) {
     return lane && b ? viewOf(lane, b) : null;
   };
 
+  const unreadWords = (): string | null => {
+    const why = d.unread?.() ?? null;
+    return (
+      why &&
+      `What was built on this computer could not be read, so nothing is built here. Checking and asking go on. Start Shellie again to try once more. ${hiding(foldersOf(null))(why)}`
+    );
+  };
+
   const buildingOf = (
     project: string,
     bots: BotPage[],
   ): BuildingView | null => {
     const lane = d.lane();
-    if (!lane || !d.builds) return null;
+    if (!d.builds) return null;
+    const unread = lane ? null : unreadWords();
+    if (unread !== null)
+      return { limits: {}, current: null, resting: [], newer: null, unread };
+    if (!lane) return null;
     const { builds } = d;
     const state = lane.state();
     const b = state.current;
@@ -268,7 +282,7 @@ export function createBuildHandlers(d: Deps) {
     d.connectionOf(project);
     if (!d.builds) return no(BUILD_REFUSALS.off);
     const lane = d.lane();
-    if (!lane) return no(BOT_REFUSALS.notStarted);
+    if (!lane) return no(unreadWords() ?? BOT_REFUSALS.notStarted);
     const b = lane.all(project).find((x) => x.id === buildId);
     if (!b) return no(BUILD_REFUSALS.gone);
     const facts = factsOf(lane, b);

@@ -43,8 +43,8 @@ export type TaskServices = {
 
 /** What a bot that builds in a task means for the windows' own actions on it. */
 export type TaskBuilds = {
-  /** The bot works on the task now: a person cannot finish it. */
-  working: (taskId: string) => boolean;
+  /** Why a person cannot finish the task now, as the bot works on it or may do so; null when they can. */
+  whyNotFinish: (taskId: string) => string | null;
   /**
    * The person discards the task: resolves when the bot has let go of its folders. What it gives is called with
    * whether the task is gone; until then the bot does not go on.
@@ -54,3 +54,8 @@ export type TaskBuilds = {
 
 export const BOT_WORKS_HERE =
   'The Implementer is working on this task. Pause the bot or take the task over first.';
+/** For a build this Shellie cannot read: there is no page of it to take the task over on. */
+export const buildUnreadHere = (isOfTask: boolean): string =>
+  isOfTask
+    ? 'A newer Shellie began a build in this task, and this one cannot read it. Update Shellie, then finish the task.'
+    : 'A newer Shellie began a build in this project, and this one cannot read in which task. Update Shellie, then finish the task.';

@@ -2117,6 +2117,29 @@ describe('the Implementer', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it('says why nothing is built when the builds could not be read, and asks no OK', async () => {
+      at(
+        {
+          building: {
+            ...sampleBuilding(),
+            limits: {},
+            unread: 'What was built on this computer could not be read.',
+          },
+        },
+        undefined,
+        GRANT_BEFORE_BUILDS,
+      );
+      render(<BotScreen botId="implementer" />);
+      expect(
+        (await stands()).getByText(
+          /^What was built on this computer could not/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole('checkbox', { name: /I have read/ }),
+      ).toBeNull();
+    });
+
     it('explains how it builds, in five steps', async () => {
       at();
       render(<BotScreen botId="implementer" />);

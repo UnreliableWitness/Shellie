@@ -214,9 +214,13 @@ export function useBuildActs(
       if (!r.ok) return r.reason;
       notify(
         'info',
-        r.taskStays
-          ? `The bot let go of #${b.item.itemId}. Its task stayed, with the work in it.`
-          : `The bot let go of #${b.item.itemId}.`,
+        `The bot let go of #${b.item.itemId}.${
+          r.removedLater
+            ? ' Its task is removed a little later, by itself, if there is no work in it then.'
+            : r.taskStays
+              ? ' Its task stayed: there is work in it, or Shellie could not tell that there is none.'
+              : ''
+        }`,
       );
       return null;
     }
