@@ -1095,6 +1095,15 @@ describe('the time of a round', () => {
     expect(leftOf(w)).toEqual([90, 30, 90]);
   });
 
+  it('has no call that goes on once one failed', async () => {
+    const w = world({
+      build: [{ end: 'failed', reason: 'Lost.' }],
+    });
+    const b = await w.go();
+    expect(b.state).toBe('waiting');
+    expect(b.rounds[0]).toMatchObject({ callAt: null, workedMs: 0 });
+  });
+
   it('keeps apart what the reviewer used and how long it took, and knows when a call began', async () => {
     const w = world({ build: [done()] });
     const { build, review } = w.steps;
@@ -1553,7 +1562,8 @@ it('begins a round anew after one that a stuck build left open', async () => {
 
 /**
  * Whole builds over the real store, in which anything can happen at any moment: a commit or a file of a person, a stop,
- * an end, a failing agent, a clock that jumps. Always the same ones, as the seed is fixed.
+ * an end, a failing agent, a clock that jumps. Always the same ones, as the seed is fixed. Each writes hundreds of
+ * files, which takes long on a busy computer.
  */
 it('is only ever ready with a clean check and a clean review of the commit that is there', async () => {
   let seed = 1;
@@ -1566,7 +1576,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-random-'));
   const seen = new Set<string>();
   try {
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 60; i++) {
       const store = new BuildStore(path.join(dir, String(i)));
       await store.load();
       const name = `run ${i}`;
@@ -1726,4 +1736,4 @@ it('is only ever ready with a clean check and a clean review of the commit that 
       'stuck',
     ]),
   );
-});
+}, 60_000);

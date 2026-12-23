@@ -521,8 +521,7 @@ async function callBuilder(
       run.steps.build(run.build, ask, clock.listen(heard), signal),
   );
   const worked = clock.worked(end);
-  if (worked > 0)
-    await saveRound(run, { workedMs: round.workedMs + worked, callAt: null });
+  await saveRound(run, { workedMs: round.workedMs + worked, callAt: null });
   return end;
 }
 
@@ -665,8 +664,7 @@ async function review(run: Run): Promise<void> {
       run.steps.review(run.build, world, clock.listen(heard), signal),
   );
   const worked = clock.worked(end);
-  if (worked > 0)
-    await saveRound(run, { reviewMs: reviewMs + worked, callAt: null });
+  await saveRound(run, { reviewMs: reviewMs + worked, callAt: null });
   if (end.end !== 'report') run.signal.throwIfAborted();
   switch (end.end) {
     case 'report':
