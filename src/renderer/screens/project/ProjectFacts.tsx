@@ -68,6 +68,7 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   const types = useWorkItemTypes((s) => s.byConnection[id]);
   const month = useHomeStats('month');
   const { signal } = useSignals();
+  const botWork = useStore((s) => s.botWork);
   const brains = useBrains().filter(
     (b) => b.connectionId === id && !b.archived,
   );
@@ -92,7 +93,7 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   const ofProject = new Set(tasksOfProject(tasks, repos, id).map((t) => t.id));
   const open = tasks.filter((t) => ofProject.has(t.id) && t.status !== 'done');
   const waiting = open.filter((t) => {
-    const m = taskMark(t, signal(t));
+    const m = taskMark(t, signal(t), botWork[t.id]);
     return m?.kind === 'waits' || m?.kind === 'broken' || m?.kind === 'merged';
   });
   const cost = month?.costByConnection.find((c) => c.connectionId === id);

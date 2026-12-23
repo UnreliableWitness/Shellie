@@ -1,4 +1,5 @@
 import type { AttentionSnapshot } from '../shared/attention';
+import type { TaskBotWork } from '../shared/buildView';
 import type { TaskSignal } from '../shared/pulse';
 import type { TaskView } from '../shared/types';
 import { attentionLabel } from './components/AttentionDot';
@@ -6,15 +7,19 @@ import { eur } from './format';
 
 /** The one mark a task row may carry. */
 export type TaskMark = {
-  kind: 'broken' | 'busy' | 'waits' | 'merged';
+  kind: 'broken' | 'busy' | 'waits' | 'merged' | 'bot';
   /** Accessible name and first tooltip line. */
   label: string;
 };
 
-/** The first that applies: a broken task, a task at work on itself, something waiting on the developer, merged. */
+/**
+ * The first that applies: a broken task, a task at work on itself, something waiting on the developer, a bot that waits
+ * for them, merged, and what a bot does there by itself.
+ */
 export function taskMark(
   task: TaskView,
   signal: TaskSignal | null,
+  bot?: TaskBotWork,
 ): TaskMark | null {
   if (task.status === 'done') return null;
   if (task.worktreeMissing)
@@ -26,9 +31,10 @@ export function taskMark(
   if (task.status === 'finishing') return { kind: 'busy', label: 'Finishing' };
   if (signal?.state === 'waits')
     return { kind: 'waits', label: signal.story || 'Waiting for you' };
+  if (bot?.yours) return { kind: 'waits', label: bot.says };
   if (signal?.state === 'merged')
     return { kind: 'merged', label: 'Merged: finish this task' };
-  return null;
+  return bot ? { kind: 'bot', label: bot.says } : null;
 }
 
 /** The line on a task row's left edge in the left list: what the task is doing, or what waits on the developer. */
@@ -40,12 +46,17 @@ export type RowEdge = {
 
 /**
  * The first that applies: broken, setting up or finishing, a blocked agent or a PR's trouble, an agent that finished
- * its turn, an agent at work. Only the task's own terminals count; a merged task gets no line of its own.
+ * its turn, a bot that is stuck or waits for the person, an agent at work, a bot at work. Of agents only those in the
+ * task's own terminals count; a merged task gets no line of its own, nor a bot that waits and goes on by itself.
  */
 export function rowEdge(
   task: TaskView,
   signal: TaskSignal | null,
-  agents: { attention: AttentionSnapshot; working: readonly string[] },
+  agents: {
+    attention: AttentionSnapshot;
+    working: readonly string[];
+    bot?: TaskBotWork;
+  },
 ): RowEdge | null {
   if (task.status === 'done') return null;
   const mark = taskMark(task, signal);
@@ -61,9 +72,15 @@ export function rowEdge(
   if (mark?.kind === 'waits') return { kind: 'waits', label: mark.label };
   const done = entry('done');
   if (done) return { kind: 'done', label: `${done.d.label} finished` };
+  const { bot } = agents;
+  if (bot?.yours)
+    return {
+      kind: bot.state === 'stuck' ? 'broken' : 'waits',
+      label: bot.says,
+    };
   const working = terms.find((d) => agents.working.includes(d.id));
   if (working) return { kind: 'busy', label: `${working.label} is working` };
-  return null;
+  return bot?.state === 'busy' ? { kind: 'busy', label: bot.says } : null;
 }
 
 /** A row's tooltip: what the mark means (or the PR's story when there is no mark), the repos, the cost so far. */

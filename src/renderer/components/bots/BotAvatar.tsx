@@ -9,6 +9,25 @@ const ART = import.meta.glob<string>('../../../../assets/bots/*.png', {
 const urlOf = (creature: BotCreature): string | undefined =>
   Object.entries(ART).find(([p]) => p.endsWith(`/${creature}.png`))?.[1];
 
+/** A bot's face by itself, as small as an icon. `label` says what the bot does, as nothing beside it does. */
+export function BotFace({
+  creature,
+  label,
+}: {
+  creature: BotCreature;
+  label: string;
+}) {
+  return (
+    <img
+      className="bot-face-icon"
+      src={urlOf(creature)}
+      alt={label}
+      width={16}
+      height={16}
+    />
+  );
+}
+
 /**
  * A bot's face on its tile. Decoration: the bot's name is always next to it. `dim` for a bot that does not run on
  * this computer.

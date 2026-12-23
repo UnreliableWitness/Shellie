@@ -29,6 +29,7 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const { brains: projectBrains } = useProjectBrains();
   const captureOff = useCaptureOff();
   const { signal } = useSignals();
+  const botWork = useStore((s) => s.botWork);
   const dreams = useDreams();
   const [hidden, setHidden] = useState(readHidden);
   const nudges = useReadingNudges();
@@ -66,7 +67,7 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
       })),
     captureOff,
     tasks: tasks.flatMap((t) => {
-      const mark = taskMark(t, signal(t));
+      const mark = taskMark(t, signal(t), botWork[t.id]);
       return mark &&
         (mark.kind === 'waits' ||
           mark.kind === 'merged' ||
