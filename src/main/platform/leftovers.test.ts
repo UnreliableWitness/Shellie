@@ -132,6 +132,17 @@ describe('watchGroups', () => {
     expect(await ended([seen, left], 'win32')).toEqual([]);
   });
 
+  it('finds the agent under the pty host, which starts it in the app, and leaves the host alone', async () => {
+    const host: Row = [90, me, 40, '09:00:01', 'electron --type=utility'];
+    const agent: Row = [100, 90, 100, '10:00:00', "zsh -lc claude 's-1'"];
+    expect(
+      await ended([
+        [SHELLIE, host, agent, [200, 100, 200, '10:01:00']],
+        [SHELLIE, host, [200, 1, 200, '10:01:00']],
+      ]),
+    ).toEqual([-200]);
+  });
+
   it('finds what a group it knows starts later, with the agent gone', async () => {
     expect(
       await ended([

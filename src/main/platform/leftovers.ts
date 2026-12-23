@@ -104,8 +104,9 @@ const tree = (): Promise<string> =>
 /**
  * Follows what an agent starts while it runs, to end what is left of it afterwards. It finds what `endMarked` cannot: a
  * shell of macOS that loops in the background, whose environment is hidden. Once its parent is gone nothing says any
- * more that it was the agent's, so its group has to be seen before. `named` is a text in the command of the agent, a
- * child of Shellie, that no other child has. Nothing on Windows (`killTree`).
+ * more that it was the agent's, so its group has to be seen before. `named` is a text in the command of the agent that
+ * nothing else under Shellie has. The agent is under Shellie, not always its child: in the app the pty host starts it.
+ * Nothing on Windows (`killTree`).
  */
 export function watchGroups(
   named: string,
@@ -147,12 +148,17 @@ export function watchGroups(
         was?.group === p.group && Math.abs(was.start - p.start) <= SAME_START_MS
       );
     };
+    const under = new Set([process.pid]);
+    for (let size = 0; size !== under.size;) {
+      size = under.size;
+      for (const p of rows) if (under.has(p.parent)) under.add(p.pid);
+    }
     const ours = new Set<number>();
     for (let size = -1; size !== ours.size;) {
       size = ours.size;
       for (const p of rows) {
         if (p.pid === process.pid || ours.has(p.pid)) continue;
-        const isAgent = p.parent === process.pid && p.command.includes(named);
+        const isAgent = under.has(p.parent) && p.command.includes(named);
         if (isAgent || isKnown(p) || ours.has(p.parent) || found.has(p.group)) {
           ours.add(p.pid);
           if (mayEnd(p)) found.add(p.group);
