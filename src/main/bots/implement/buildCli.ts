@@ -123,26 +123,37 @@ export type Env = Record<string, unknown>;
 const NO_PUSH = 'shellie-does-the-pushing://no';
 
 /**
- * Lets no push arrive, after what any of `envs` already tells git. `origin` gets an address that does not work; the
- * empty one first clears a push address of the clone's own. Any other address, also one written out in full, is given
- * that beginning when it is pushed to. Fetching is as it was. What stays open: a second remote with a push address of
- * its own, and an address that the person's git settings rewrite for pushing (git takes the longest that fits).
+ * Lets no push arrive, after what any of `envs` already tells git. `origin` and each of `remotes` get an address that
+ * does not work; the empty one first clears a push address of the clone's own (git 2.46 and later). Any other address,
+ * also one written out in full, is given that beginning when it is pushed to. Fetching is as it was. What stays open: a
+ * remote with a push address of its own that is made later, and an address that the person's git settings rewrite for
+ * pushing (git takes the longest that fits).
  */
-export function pushNowhere(...envs: Env[]): Record<string, string> {
+export function pushNowhere(
+  remotes: string[],
+  ...envs: Env[]
+): Record<string, string> {
   const at = Math.max(
     0,
     ...envs
       .map((e) => Number(e.GIT_CONFIG_COUNT ?? 0))
       .filter(Number.isSafeInteger),
   );
+  const entries = [
+    ...[...new Set(['origin', ...remotes])].flatMap((r) => [
+      [`remote.${r}.pushurl`, ''],
+      [`remote.${r}.pushurl`, NO_PUSH],
+    ]),
+    [`url.${NO_PUSH}/.pushInsteadOf`, ''],
+  ];
   return {
-    GIT_CONFIG_COUNT: String(at + 3),
-    [`GIT_CONFIG_KEY_${at}`]: 'remote.origin.pushurl',
-    [`GIT_CONFIG_VALUE_${at}`]: '',
-    [`GIT_CONFIG_KEY_${at + 1}`]: 'remote.origin.pushurl',
-    [`GIT_CONFIG_VALUE_${at + 1}`]: NO_PUSH,
-    [`GIT_CONFIG_KEY_${at + 2}`]: `url.${NO_PUSH}/.pushInsteadOf`,
-    [`GIT_CONFIG_VALUE_${at + 2}`]: '',
+    GIT_CONFIG_COUNT: String(at + entries.length),
+    ...Object.fromEntries(
+      entries.flatMap(([key, value], i) => [
+        [`GIT_CONFIG_KEY_${at + i}`, key],
+        [`GIT_CONFIG_VALUE_${at + i}`, value],
+      ]),
+    ),
   };
 }
 

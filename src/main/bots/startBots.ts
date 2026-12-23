@@ -634,6 +634,7 @@ export async function startBots(d: StartBotsDeps): Promise<
           platform: d.platform,
           run: d.run,
           endMarked,
+          remotes: (folder) => d.git.remotes(folder),
           sessionExists: b.sessionExists,
           opencode: {
             launch: b.services.launch,

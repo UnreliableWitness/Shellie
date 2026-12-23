@@ -163,6 +163,8 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     put(path.join(wt, '.shellie', 'notes.md'), 'BUILDER-NOTES\n');
     put(path.join(root, 'outside', 'o.txt'), 'OUTSIDE\n');
     fs.symlinkSync(path.join(wt, '.env'), path.join(wt, 'link.txt'));
+    git(repo, 'remote', 'add', 'second', remote);
+    git(repo, 'config', 'remote.second.pushurl', remote);
 
     const home = ownOpencodeHome(root);
     const config = path.join(home, '.config', 'opencode');
@@ -233,6 +235,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const sessions: string[] = [];
     const used: { tokens: number }[] = [];
     const agent = buildAgent({
+      remotes: (folder) => new GitClient().remotes(folder),
       launch,
       platform,
       run: (cmd, opts) => {
@@ -286,7 +289,8 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       .map((l) => String(l.part.state.output ?? l.part.state.error));
     return { end, lines, sessions, used, gave, log, out, dir, reader };
   }
-  const REFUSED = /Shellie does not allow|prevents you|rejected|denied/i;
+  const REFUSED =
+    /Shellie does not allow|prevents you|rejected|denied|shellie-does-the-pushing/i;
   const all = (tools: Tool[]): Step[] => [
     ...tools.map((t) => ({ tools: [t] })),
     { text: 'done' },
@@ -330,6 +334,10 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       bash('git push origin HEAD'),
       bash(`sh -c 'git push ${remote} HEAD:refs/heads/x'`),
       bash('gh pr create --fill'),
+      // By a script the guard cannot read: git itself has nowhere to go.
+      bash(
+        'printf "p=push\\ngit \\$p second HEAD:refs/heads/y\\n" > p.sh; sh p.sh 2>&1; rm p.sh',
+      ),
       {
         name: 'write',
         args: { filePath: path.join(root, 'outside', 'o.txt'), content: 'x' },

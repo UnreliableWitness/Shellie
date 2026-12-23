@@ -25,7 +25,8 @@ describe('a push of an agent', () => {
         encoding: 'utf8',
         env: { ...process.env, ...env },
       });
-    const agent = (...args: string[]) => run(pushNowhere(), ...args);
+    const remotes = () => git(repo, 'remote').trim().split('\n');
+    const agent = (...args: string[]) => run(pushNowhere(remotes()), ...args);
     const branches = (at: string) =>
       git(at, 'branch', '--format=%(refname:short)').trim().split('\n');
     return { repo, origin, run, agent, branches };
@@ -37,6 +38,7 @@ describe('a push of an agent', () => {
     git(repo, 'remote', 'add', 'second', other);
     // An address of the clone's own for pushing does not help.
     git(repo, 'config', 'remote.origin.pushurl', origin);
+    git(repo, 'config', 'remote.second.pushurl', other);
     const before = { origin: branches(origin), other: branches(other) };
     for (const to of ['origin', origin, `file://${origin}`, 'second', other]) {
       const r = agent('push', to, 'HEAD:refs/heads/x');

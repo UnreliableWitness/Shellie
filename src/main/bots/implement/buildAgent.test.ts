@@ -150,6 +150,7 @@ function make(
   const logs = createRunLogs(path.join(root, 'logs'));
   let n = 0;
   const agent = buildAgent({
+    remotes: async () => [],
     launch: createAgentLaunch({
       platform,
       repos: { find: () => repo, list: () => [repo] },
@@ -326,7 +327,31 @@ describe('how the builder is started', () => {
       vi.unstubAllEnvs();
     }
     for (const bad of [undefined, 'x', '-1', '1.5'])
-      expect(pushNowhere({ GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe('3');
+      expect(pushNowhere([], { GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe(
+        '3',
+      );
+  });
+
+  it('pushes nowhere at each remote the task’s worktrees have, and does not start when those cannot be read', async () => {
+    const x = make(good(), { remotes: async () => ['origin', 'my.fork'] });
+    await x.call();
+    const { env } = x.started();
+    const n = Number(env.GIT_CONFIG_COUNT);
+    expect(env).toMatchObject({
+      [`GIT_CONFIG_KEY_${n - 3}`]: 'remote.my.fork.pushurl',
+      [`GIT_CONFIG_VALUE_${n - 3}`]: '',
+      [`GIT_CONFIG_KEY_${n - 2}`]: 'remote.my.fork.pushurl',
+      [`GIT_CONFIG_VALUE_${n - 2}`]: 'shellie-does-the-pushing://no',
+    });
+    const y = make(good(), {
+      remotes: async () => {
+        throw new Error('not a repository');
+      },
+    });
+    expect(await y.call()).toEqual({
+      end: 'failed',
+      reason: 'not a repository',
+    });
   });
 
   it('pushes nowhere, whatever the settings of the person or the repository put in the environment', async () => {
@@ -345,7 +370,7 @@ describe('how the builder is started', () => {
       const told = x.settings().env;
       const n = Number(told.GIT_CONFIG_COUNT) - 3;
       expect(told).toEqual({
-        ...pushNowhere({ GIT_CONFIG_COUNT: n }),
+        ...pushNowhere([], { GIT_CONFIG_COUNT: n }),
         OTEL_METRICS_EXPORTER: 'none',
       });
       expect(x.started().env).toMatchObject(told);

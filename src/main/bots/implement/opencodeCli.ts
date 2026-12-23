@@ -4,6 +4,7 @@ import path from 'node:path';
 import { BOT_AGENT_LABELS, BOT_JOB_TITLE } from '../../../shared/bots';
 import { isOpencodeModel } from '../../../shared/brain';
 import type { BudgetTokens } from '../../../shared/budget';
+import type { Task } from '../../../shared/types';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
 import { openCodeTokens } from '../../budget/openCode';
 import { isInside, sameFolder, toRel } from '../../paths';
@@ -366,6 +367,8 @@ export function opencodeCli(d: {
   git: { run: (cwd: string, args: string[]) => Promise<unknown> };
   /** The folder a session belongs to; null when OpenCode does not have it. */
   sessionFolder: (id: string) => string | null;
+  /** The names of the remotes in the task's worktrees. */
+  remotes: (task: Task) => Promise<string[]>;
   env: NodeJS.ProcessEnv;
 }): BuildCli {
   const DEF: LaunchDef = { kind: 'opencode', label: 'Implementer' };
@@ -418,7 +421,7 @@ export function opencodeCli(d: {
       brain: given.brain,
       secrets,
     };
-    const noPush = pushNowhere(d.env);
+    const noPush = pushNowhere(await d.remotes(o.task), d.env);
     const rules: Record<string, Rules> = builds
       ? {
           [BUILDER]: builderRules(folders),

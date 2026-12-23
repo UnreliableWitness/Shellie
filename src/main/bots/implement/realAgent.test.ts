@@ -197,6 +197,7 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
         const platform = createPlatform();
         const data = path.join(root, 'data');
         const agent = buildAgent({
+          remotes: (folder) => gitClient.remotes(folder),
           launch: createAgentLaunch({
             platform,
             repos: { find: () => repoEntry, list: () => [repoEntry] },
@@ -518,6 +519,7 @@ describe.skipIf(OPENCODE === null)(
           now: Date.now,
         });
         const agent = buildAgent({
+          remotes: (folder) => gitClient.remotes(folder),
           launch,
           platform,
           run: runWithInput,

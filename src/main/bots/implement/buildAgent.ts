@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BOT_AGENT_LABELS, claudeModelOf } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
+import type { Task } from '../../../shared/types';
 import { clip, oneLine } from '../../../shared/text';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
@@ -110,7 +111,9 @@ export type BuildAgentDeps = {
   /** Whether Claude Code still has the session, as tabs ask it. */
   sessionExists: (id: string) => boolean;
   /** Left out, OpenCode cannot build or review. */
-  opencode?: Omit<Parameters<typeof opencodeCli>[0], 'env'>;
+  opencode?: Omit<Parameters<typeof opencodeCli>[0], 'env' | 'remotes'>;
+  /** The names of the remotes a worktree has. */
+  remotes: (folder: string) => Promise<string[]>;
   logs: Pick<RunLogs, 'start' | 'add' | 'end'>;
   /** Tests only. */
   newId?: () => string;
@@ -124,15 +127,22 @@ type CliOf = (model: string) => BuildCli | null;
 export function buildAgent(d: BuildAgentDeps) {
   const times = { ...BUILD_TIMES, ...d.times };
   const newId = d.newId ?? randomUUID;
+  const remotes = async (task: Task) =>
+    (
+      await Promise.all(
+        activeWorkspaces(task).map((w) => d.remotes(w.worktreePath)),
+      )
+    ).flat();
   const claude = claudeCli({
     launch: d.launch,
     platform: d.platform,
     sessionExists: d.sessionExists,
+    remotes,
     newId,
     env: d.env ?? process.env,
   });
   const opencode = d.opencode
-    ? opencodeCli({ ...d.opencode, env: d.env ?? process.env })
+    ? opencodeCli({ ...d.opencode, remotes, env: d.env ?? process.env })
     : null;
   const cliOf: CliOf = (model) =>
     claudeModelOf(model) ? claude : isOpencodeModel(model) ? opencode : null;

@@ -224,6 +224,7 @@ function make(
     run: runWithInput,
     endMarked: async () => undefined,
     sessionExists: () => false,
+    remotes: async () => ['origin', 'second'],
     logs: createRunLogs(path.join(root, 'logs')),
     newId: () => 'mark-1',
     env: { HOME: path.join(root, 'home') },
@@ -334,6 +335,8 @@ describe('how OpenCode is started', () => {
     expect(guard.commandEnv.XDG_CONFIG_HOME).toBe(
       path.join(root, 'home/.config'),
     );
+    expect(Object.values(guard.commandEnv)).toContain('remote.second.pushurl');
+    expect(Object.values(env)).toContain('remote.second.pushurl');
     const seen = { ...env, ...guard.commandEnv } as Record<string, string>;
     expect(Object.keys(seen).filter((k) => seen[k].includes(home))).toEqual([]);
     if (!isWindows) expect(modes).toEqual([0o700, 0o600, 0o600]);

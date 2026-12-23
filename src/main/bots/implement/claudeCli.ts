@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { BrainModel } from '../../../shared/brain';
 import { BOT_AGENT_LABELS, claudeModelOf } from '../../../shared/bots';
 import type { BudgetTokens } from '../../../shared/budget';
+import type { Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
 import type { Platform } from '../../platform/Platform';
@@ -269,6 +270,8 @@ export function claudeCli(d: {
   launch: Pick<AgentLaunch, 'prepare' | 'build' | 'readOnly'>;
   platform: Pick<Platform, 'claudeCommand'>;
   sessionExists: (id: string) => boolean;
+  /** The names of the remotes in the task's worktrees. */
+  remotes: (task: Task) => Promise<string[]>;
   newId: () => string;
   env: NodeJS.ProcessEnv;
 }): BuildCli {
@@ -288,6 +291,7 @@ export function claudeCli(d: {
     const folder = terminalWorkspace(o.task, def).worktreePath;
     // In the settings file too: `env` in the settings of the person or the repository goes over the process's own.
     const noPush = pushNowhere(
+      await d.remotes(o.task),
       processEnv,
       ...(await settingsEnvs(folder, processEnv)),
     );

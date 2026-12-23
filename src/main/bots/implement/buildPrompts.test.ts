@@ -93,6 +93,7 @@ describe('what the builder is told', () => {
   it('says what is not its to do', () => {
     const p = build();
     expect(p).toContain('Do not push');
+    expect(p).toContain('also a temporary one that a test makes');
     expect(p).toContain('do not open pull requests');
     expect(p).toContain('prove it first with a test that fails');
     expect(p).toContain(
@@ -229,6 +230,7 @@ describe('what the builder is told for the next round', () => {
     expect(p).toContain(REPORT);
     expect(p).toContain('all 2 of them');
     expect(p).toContain('Do not push');
+    expect(p).toContain('also a temporary one that a test makes');
   });
 
   it('gives the end of a long output', () => {
