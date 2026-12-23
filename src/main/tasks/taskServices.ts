@@ -1,0 +1,43 @@
+import type { Repo, TaskSummary } from '../../shared/types';
+import type { WorkspaceView } from '../../shared/workspaces';
+import type { LeakWatch } from '../secrets/LeakWatch';
+import type { GatedConfig } from '../services/commandsFor';
+import type { AgentLaunch } from './agentLaunch';
+import type { TaskOps } from './taskOps';
+import type { TaskPulls } from './taskPulls';
+import type { TaskSetup } from './taskSetup';
+
+/**
+ * What works on tasks, as the windows use it. There is one of each per app: a bot that made its own would not see the
+ * claims and the setups of the other, and two could work on one task at once.
+ */
+export type TaskServices = {
+  ops: TaskOps;
+  setup: TaskSetup;
+  pulls: TaskPulls;
+  launch: AgentLaunch;
+  /** What may run of a repository's settings on this computer. */
+  commandsFor: (repo: Repo) => Promise<GatedConfig>;
+  /** What a repository's tests get in their environment on Development, as its Tests tab does. */
+  testsEnv: (repo: Repo) => Record<string, string>;
+  /** What a workspace's branch did since its base; null when git cannot say. */
+  summaryOf: (
+    w: Pick<WorkspaceView, 'worktreePath' | 'baseRef' | 'baseSha' | 'branch'>,
+  ) => Promise<TaskSummary | null>;
+  /** Finds the stored secrets of a task's repositories in a text. */
+  leaks: Pick<LeakWatch, 'prepare' | 'mask'>;
+};
+
+/** What a bot that builds in a task means for the windows' own actions on it. */
+export type TaskBuilds = {
+  /** The bot works on the task now: a person cannot finish it. */
+  working: (taskId: string) => boolean;
+  /**
+   * The person discards the task: resolves when the bot has let go of its folders. What it gives is called with
+   * whether the task is gone; until then the bot does not go on.
+   */
+  discarding: (taskId: string) => Promise<(gone: boolean) => void>;
+};
+
+export const BOT_WORKS_HERE =
+  'The Implementer is working on this task. Pause the bot or take the task over first.';

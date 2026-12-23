@@ -357,6 +357,11 @@ import {
   prFailedProps,
   prHeading,
 } from '../tasks/taskPulls';
+import {
+  BOT_WORKS_HERE,
+  type TaskBuilds,
+  type TaskServices,
+} from '../tasks/taskServices';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 import {
@@ -375,6 +380,10 @@ import { ShownWork } from '../projects/workAtRisk';
 export { itemKeyOf };
 
 export type Services = {
+  /** Given what works on tasks, once: main's bots build with the same ones. */
+  onTaskServices?: (services: TaskServices) => void;
+  /** The tasks a bot builds in (main); absent: none. */
+  builds?: TaskBuilds;
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
   githubReposOf?: (
     connectionId: string,
@@ -3153,6 +3162,22 @@ export function createHandlers(s: Services): Handlers {
       })
       .catch(() => null);
 
+  s.onTaskServices?.({
+    ops,
+    setup: taskSetup,
+    pulls,
+    launch,
+    commandsFor,
+    testsEnv: (repo) =>
+      secretsEnv(
+        s.secrets.valuesFor(repo.id, 'development'),
+        'tests',
+        'development',
+      ),
+    summaryOf,
+    leaks: leakWatch,
+  });
+
   /** What the Finish page shows for one workspace; a folder removed by hand is `missing`, never an error. */
   const workspaceCheck = async (
     task: Task,
@@ -4275,6 +4300,7 @@ export function createHandlers(s: Services): Handlers {
       }
     },
     'tasks:finish': async (taskId, options) => {
+      if (s.builds?.working(taskId)) throw new Error(BOT_WORKS_HERE);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {
@@ -4415,46 +4441,58 @@ export function createHandlers(s: Services): Handlers {
           );
           if (lost) throw new Error(lost);
         }
-        await stopTaskProcesses(taskId);
-        // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
-        s.stopRuns?.(taskId, 'The task was discarded');
-        for (const d of task.terminals) forgetTab(d.id);
-        leakWatch.dropTask(taskId);
-        // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
-        // retried in the background (#115). One on another branch was joined by hand and stays.
-        const left: DiscardedCleanup[] = [];
-        const removed = activeWorkspaces(task).filter((w) =>
-          ownBranch(task, w),
-        );
-        for (const w of removed) {
-          const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
-          if (l) left.push({ ...l, taskId });
-        }
-        // A task without a repo has only its folder (#225).
-        if (hasNoRepo(task))
-          await removeNoRepoFolder(task).catch(() =>
-            console.warn('[discard] scratch folder not removed'),
+        // A bot that builds here stops first, and does not go on while the folders go.
+        const discarded = await s.builds?.discarding(taskId);
+        let gone = false;
+        try {
+          await stopTaskProcesses(taskId);
+          // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
+          s.stopRuns?.(taskId, 'The task was discarded');
+          for (const d of task.terminals) forgetTab(d.id);
+          leakWatch.dropTask(taskId);
+          // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
+          // retried in the background (#115). One on another branch was joined by hand and stays.
+          const left: DiscardedCleanup[] = [];
+          const removed = activeWorkspaces(task).filter((w) =>
+            ownBranch(task, w),
           );
-        await s.store.update((st) => {
-          st.tasks = st.tasks.filter((t) => t.id !== taskId);
-          st.discardedCleanup.push(...left);
-        });
-        taskSetup.forget(taskId);
-        finishResults.delete(taskId);
-        prDrafts.forget(taskId);
-        // The AI usage stays: it was spent. The review notes have nothing left to point at.
-        await reviewStore.remove(taskId).catch(() => undefined);
-        await tasksChanged();
-        tel.event(
-          'task.discarded',
-          { blank: checks?.blank ?? false },
-          {
-            commitsLost: checks?.commitsLost ?? 0,
-            workspaces: removed.length,
-            deferred: left.length,
-            ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
-          },
-        );
+          for (const w of removed) {
+            const l = await removeForFinish(
+              w,
+              s.repos.get(w.repoId).path,
+              true,
+            );
+            if (l) left.push({ ...l, taskId });
+          }
+          // A task without a repo has only its folder (#225).
+          if (hasNoRepo(task))
+            await removeNoRepoFolder(task).catch(() =>
+              console.warn('[discard] scratch folder not removed'),
+            );
+          await s.store.update((st) => {
+            st.tasks = st.tasks.filter((t) => t.id !== taskId);
+            st.discardedCleanup.push(...left);
+          });
+          gone = true;
+          taskSetup.forget(taskId);
+          finishResults.delete(taskId);
+          prDrafts.forget(taskId);
+          // The AI usage stays: it was spent. The review notes have nothing left to point at.
+          await reviewStore.remove(taskId).catch(() => undefined);
+          await tasksChanged();
+          tel.event(
+            'task.discarded',
+            { blank: checks?.blank ?? false },
+            {
+              commitsLost: checks?.commitsLost ?? 0,
+              workspaces: removed.length,
+              deferred: left.length,
+              ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
+            },
+          );
+        } finally {
+          discarded?.(gone);
+        }
       }),
     'tasks:environmentInfo': async (taskId) => {
       const task = taskById(taskId);
