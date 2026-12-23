@@ -8,9 +8,11 @@ import {
   aRound,
 } from '../main/test-helpers/build';
 import {
+  again,
   answeredFindings,
   BuildSchema,
   failedChecks,
+  goOn,
   holdsLane,
   isOpenBuild,
   mustFix,
@@ -115,6 +117,48 @@ describe('a build', () => {
       });
     expect(of('shop-api')).toBe('left-alone');
     expect(of('shop-api', 'shop-web')).toBe('builder');
+  });
+
+  it('keeps the question of a review', () => {
+    const review = { ...aReview(), question: 'Which total?' };
+    const build = aBuild({ rounds: [aRound({ review })] });
+    expect(BuildSchema.parse(build).rounds[0].review?.question).toBe(
+      'Which total?',
+    );
+  });
+
+  it('starts over at the task when it never got further, and else in the task it has', () => {
+    const failed = aBuild({
+      state: 'failed',
+      step: 'task',
+      setUp: false,
+      started: false,
+      reason: 'npm',
+      endedAt: 'then',
+    });
+    expect(again(failed, [])).toEqual(
+      aBuild({ step: 'task', taskId: null, setUp: false, started: false }),
+    );
+    const stuck = aBuild({
+      state: 'stuck',
+      step: 'review',
+      rounds: [aRound()],
+      stuck: { reason: 'r', question: null },
+      failures: { count: 2, since: 'then' },
+      fullLimits: 2,
+    });
+    expect(again(stuck, ['Yes.'])).toEqual(
+      aBuild({ rounds: [aRound()], roundsBefore: 1, replies: ['Yes.'] }),
+    );
+  });
+
+  it('counts failures anew when a person says go on', () => {
+    const waits = aBuild({
+      state: 'waiting',
+      waitsFor: 'person',
+      failures: { count: 3, since: 'then' },
+    });
+    expect(goOn(waits)).toEqual({ ...waits, failures: null });
   });
 
   it('reads a build from before it said why it waits', () => {

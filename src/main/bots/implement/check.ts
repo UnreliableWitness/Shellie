@@ -3,6 +3,7 @@ import { promises as fsp, type Dirent } from 'node:fs';
 import path from 'node:path';
 import {
   BUILD_LIMITS,
+  failedChecks,
   type Build,
   type CheckOutcome,
   type OwnFile,
@@ -82,6 +83,7 @@ export async function testOutcome(
     failed: null,
     failing: null,
     breaks: [],
+    person: false,
     output: '',
     ...over,
   });
@@ -91,7 +93,10 @@ export async function testOutcome(
   try {
     const { config, gate } = await d.commands(o.repo);
     if (refusesAgents(gate))
-      return outcome('not-run', { output: agentRefusalOf(o.repo.name, gate) });
+      return outcome('not-run', {
+        person: true,
+        output: agentRefusalOf(o.repo.name, gate),
+      });
     // What stands in for settings that could not be read is not the repository's own.
     if (config.pageUnread || config.fileError)
       return outcome('not-run', {
@@ -134,7 +139,12 @@ export async function testOutcome(
       breaks.length === 0 &&
       missing(e, tail.slice(-LAST_LINES).join('\n'))
     )
-      return outcome('not-run', { command, exitCode, output: shown() });
+      return outcome('not-run', {
+        command,
+        exitCode,
+        person: true,
+        output: shown(),
+      });
     // Some wrappers end with 0 whatever the tests did.
     const result = exitCode === 0 && !failed ? 'passed' : 'failed';
     return outcome(result, {
@@ -213,15 +223,24 @@ function placesOf(d: CheckDeps, taskId: string | null): Place[] {
 /**
  * What there is before the builder begins: the tests on the untouched worktrees, and what must not be taken for the
  * builder's later. The folders are looked at after the tests, for tests can leave repositories behind.
+ *
+ * Asked again after a round, it adds what came into the task since (`shellie use`), while nothing changed there yet:
+ * once something did, a red test can be the builder's. What was known stays.
  */
 export async function baselineOf(
   d: CheckDeps,
-  build: Pick<Build, 'taskId'>,
+  build: Pick<Build, 'taskId' | 'baseline' | 'before' | 'rounds'>,
   signal: AbortSignal,
 ): Promise<Pick<Build, 'baseline' | 'before'>> {
-  const baseline: TestOutcome[] = [];
-  const before: Build['before'] = [];
-  for (const { place, repo } of placesOf(d, build.taskId)) {
+  const baseline = [...build.baseline];
+  const before = [...build.before];
+  for (const at of placesOf(d, build.taskId)) {
+    const { place, repo } = at;
+    if (baseline.some((t) => t.repoId === repo.id)) continue;
+    if (build.rounds.length > 0) {
+      const now = await look(d, at, NOTHING_KNOWN, signal);
+      if (now.commits !== 0 || failedChecks(now).length > 0) continue;
+    }
     const root = place.worktreePath;
     if (!(await ownGitDir(root, repo.path)))
       throw new Error(`${root} is not a worktree of ${repo.name}.`);
@@ -281,8 +300,37 @@ export async function checkRound(
   ]);
 }
 
+/**
+ * Whether every repository of the task is still at the commit and as clean as the last check of the build found it, so
+ * that what it said, and a review after it, hold for what is there now. It runs no tests.
+ */
+export async function isAsChecked(
+  d: CheckDeps,
+  build: Pick<Build, 'taskId' | 'before' | 'rounds'>,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const tested = new Map(
+    (build.rounds.at(-1)?.checks ?? []).flatMap((c) =>
+      c.test ? [[c.test.repoId, c.test.commit]] : [],
+    ),
+  );
+  const places = placesOf(d, build.taskId);
+  if (places.length !== tested.size) return false;
+  for (const at of places) {
+    const now = await look(d, at, knownOf(build, at.repo), signal);
+    if (
+      now.head === null ||
+      now.head !== tested.get(at.repo.id) ||
+      failedChecks(now).length > 0
+    )
+      return false;
+  }
+  return true;
+}
+
 /** What of a repository is not the builder's, as known so far. */
 type Known = Omit<Build['before'][number], 'repoId'>;
+const NOTHING_KNOWN: Known = { nested: [], marked: [], wrote: [] };
 
 function knownOf(build: Pick<Build, 'before' | 'rounds'>, repo: Repo): Known {
   const before = build.before.find((b) => b.repoId === repo.id);
@@ -890,7 +938,13 @@ export function judgeTests(
     now.result === 'timed-out'
       ? `\`${now.command}\` was not done in time and was stopped.`
       : `\`${now.command}\` fails${now.exitCode === null ? '' : ` with exit code ${now.exitCode}`}.`;
-  if (before?.result !== 'failed' && before?.result !== 'timed-out')
+  // A repository that came in while the builder worked, and that it changed at once.
+  if (!before)
+    return say(
+      'failed',
+      `${what} The tests were not run before the change here, so it cannot be told whether the change did it.`,
+    );
+  if (before.result !== 'failed' && before.result !== 'timed-out')
     return say('failed', what);
 
   const broke = moreThan(now.breaks, before.breaks);

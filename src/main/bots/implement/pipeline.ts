@@ -9,6 +9,7 @@ import {
   type Build,
   type BuildRound,
   type CheckOutcome,
+  type ReviewReport,
 } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
@@ -25,13 +26,15 @@ export type AgentEnd =
   | { end: 'report'; text: string }
   /** The session it had to go on in is not there any more. */
   | { end: 'session-gone' }
-  /** A limit ended it, or left no room to begin. `unused`: nothing of that limit was used when this call began. */
+  /** A limit ended it. `unused`: nothing of that limit was used when this call began. */
   | { end: 'limit'; unused: boolean }
-  /** It ran the full time a call of its kind gets. Ten quiet minutes are `failed`. */
+  /** A limit left no room to begin. */
+  | { end: 'no-room' }
+  /** Its time was over: `BuildAsk.timeLeftMs`, or that of a review. Ten quiet minutes are `failed`. */
   | { end: 'timeout' }
   | { end: 'failed'; reason: string };
 
-/** What an agent call says while it goes. Each is saved at once, one after the other. */
+/** What an agent call says while it goes. Each is saved at once, one after the other; after its end nothing is. */
 export type Heard = {
   session: (id: string) => Promise<void>;
   /** The running total of this call, not of the round. The last one comes before the call ends. */
@@ -42,13 +45,15 @@ export type Heard = {
 export type BuildAsk = {
   /** The session to go on in; null starts a new one. */
   resume: string | null;
-  /** The round before this one, with what it left to do. */
+  /** The round with what is left to do: the one before this, or for a new session the last one that was checked. */
   last: BuildRound | null;
   /** Why its last report was not taken. */
   refused: string | null;
   /** An earlier call was stopped in the middle, so there may be half-done work. */
   cutOff: boolean;
   replies: string[];
+  /** What is left of the time of this round, over all its calls. */
+  timeLeftMs: number;
 };
 
 /** What `readReview` holds a review against. */
@@ -59,7 +64,8 @@ export type ReviewWorld = Omit<
 
 /**
  * What the pipeline has done for it. A step that throws is a failure of this computer: the build waits. A step with
- * a signal must end when that aborts, and may then reject.
+ * a signal must end when that aborts. It may then reject or resolve: what it resolves with is not believed, but for a
+ * task that was made, a setup that ended well and a report that can be read.
  */
 export interface PipelineSteps {
   /** `BuildStore.save`: gives the build back as it is kept. */
@@ -68,10 +74,14 @@ export interface PipelineSteps {
   kept: (id: string) => Build | null;
   now: () => number;
 
-  /** The task that was made for this very build, when Shellie stopped before that was saved. Never a person's task. */
+  /**
+   * The task that was made for this very build, when Shellie stopped before that was saved. Only one whose making was
+   * finished, and never a person's.
+   */
   findTask: (build: Build) => Promise<string | null>;
   makeTask: (
     build: Build,
+    signal: AbortSignal,
   ) => Promise<
     { ok: true; taskId: string } | Extract<Done, { ok: false }> | Taken
   >;
@@ -79,8 +89,9 @@ export interface PipelineSteps {
   setupDone: (build: Build, signal: AbortSignal) => Promise<Done>;
   /** Whether the item was started for this build already. */
   isStarted: (build: Build) => Promise<boolean>;
+  /** It MUST look first whether the item is still held for this build, and else answer `taken`. */
   startItem: (build: Build) => Promise<Done | Taken>;
-  /** `baselineOf`. */
+  /** `baselineOf`. Asked before every round: later ones only add what came into the task since. */
   baseline: (
     build: Build,
     signal: AbortSignal,
@@ -93,6 +104,8 @@ export interface PipelineSteps {
   ) => Promise<AgentEnd>;
   /** `checkRound`. */
   check: (build: Build, signal: AbortSignal) => Promise<CheckOutcome[]>;
+  /** `isAsChecked`. */
+  unchanged: (build: Build, signal: AbortSignal) => Promise<boolean>;
   reviewWorld: (build: Build, signal: AbortSignal) => Promise<ReviewWorld>;
   /** Always a new session. `BuildRound.reviewRefused` tells why the one before it was not taken. */
   review: (
@@ -113,8 +126,16 @@ type Run = {
   readonly signal: AbortSignal;
   /** Whether an open round may have been left in the middle: so it is for any this call did not begin itself. */
   cutOff: boolean;
+  /** The task this call made or found: a person who ended the build meanwhile must know of it. */
+  made: string | null;
 };
 
+/** How long the builder may work on one round, over all its calls. */
+export const BUILD_ROUND_MS = 90 * 60_000;
+/** After so many failed calls in a session, a new one is begun: the old one may be what is wrong. */
+const FAILED_RESUMES = 2;
+/** After so many failures in a row at one step, a person is asked. */
+const FAILURES = 3;
 /** A limit that ended this many calls of one step, each time unused when the call began, is too small for the item. */
 const FULL_LIMITS = 2;
 
@@ -124,7 +145,11 @@ const FULL_LIMITS = 2;
  *
  * `failed` means the task could not be set up, before any code: the caller removes the task and gives the item back.
  * `let-go` means a person has the item: the caller removes the task the bot made, when there is one.
- * When a person ended the build meanwhile, it stops without a word and gives the build as that person left it.
+ * When a person ended the build meanwhile, it stops without a word and gives the build as that person left it, with
+ * `taskId` also when the store does not know that task yet.
+ *
+ * What fails three times in a row waits for a person; `goOn` is their word. Until then the caller tries again by
+ * itself, after a while. `BuildStore.reopen` is a person's Try again.
  */
 export async function advance(
   build: Build,
@@ -132,7 +157,7 @@ export async function advance(
   signal: AbortSignal,
 ): Promise<Build> {
   if (!holdsLane(build)) return build;
-  const run: Run = { build, steps, signal, cutOff: true };
+  const run: Run = { build, steps, signal, cutOff: true, made: null };
   try {
     if (!signal.aborted)
       await save(run, { state: 'running', waitsFor: null, reason: null });
@@ -146,23 +171,6 @@ export async function advance(
   }
 }
 
-/**
- * The build after a person's Try again: three new rounds in the same task, with what was answered on the item. Give it
- * what `BuildStore.reopen` gave.
- */
-export const again = (build: Build, replies: string[]): Build => ({
-  ...build,
-  state: 'running',
-  step: 'build',
-  waitsFor: null,
-  reason: null,
-  stuck: null,
-  endedAt: null,
-  fullLimits: 0,
-  roundsBefore: build.rounds.length,
-  replies,
-});
-
 /** The one thing to do next, told from what was saved and from nothing else. */
 function nextStep(run: Run): Promise<void> {
   const b = run.build;
@@ -172,13 +180,12 @@ function nextStep(run: Run): Promise<void> {
     if (!b.started && !b.practising) return startItem(run);
     return takeBaseline(run);
   }
+  const round = b.rounds.at(-1);
   if (b.step === 'build') {
-    const round = b.rounds.at(-1);
     if (!round || round.endedAt !== null) return beginRound(run);
     return round.report ? check(run) : buildRound(run);
   }
-  if (b.step === 'review') return review(run);
-  return ready(run);
+  return round?.review ? finish(run, round.review) : review(run);
 }
 
 // Saving
@@ -206,29 +213,56 @@ const saveRound = (
     rounds: run.build.rounds.with(-1, { ...lastRound(run), ...round }),
   });
 
+/** What a step that went well clears: the next one starts with a clean slate. */
+const MOVED = { failures: null, fullLimits: 0 } as const;
+
 // Endings
 
 /** Where a step that threw leaves the build: with the person who ended it, or waiting. */
 async function stopped(run: Run, e: unknown): Promise<Build> {
   const ended = (): Build | null => {
     const kept = run.steps.kept(run.build.id);
-    return kept && !holdsLane(kept) ? kept : null;
+    return kept && !holdsLane(kept)
+      ? { ...kept, taskId: kept.taskId ?? run.made }
+      : null;
   };
   const waits: Partial<Build> = run.signal.aborted
     ? {
+        state: 'waiting',
         waitsFor: run.signal.reason === 'restart' ? 'restart' : 'paused',
         reason: null,
       }
-    : { waitsFor: 'computer', reason: errorMessage(e) };
+    : failed(run, errorMessage(e));
   const already = ended();
   if (already) return already;
   try {
-    await wait(run, waits);
+    await save(run, waits);
     return run.build;
   } catch {
     // Not saved, as on a full disk: what was saved before is where the next call goes on.
-    return ended() ?? { ...run.build, ...waits, state: 'waiting' };
+    return ended() ?? { ...run.build, ...waits };
   }
+}
+
+/** What a failure makes of the build: it waits to be tried again, and in the end for a person. Never stuck. */
+function failed(run: Run, reason: string): Partial<Build> {
+  const before = run.build.failures;
+  const count = (before?.count ?? 0) + 1;
+  return {
+    state: 'waiting',
+    waitsFor: count < FAILURES ? 'computer' : 'person',
+    reason,
+    failures: { count, since: before?.since ?? nowOf(run) },
+    fullLimits: 0,
+  };
+}
+
+/** Right before what cannot be taken back: nobody stopped the build or ended it. */
+function stillGoing(run: Run): void {
+  run.signal.throwIfAborted();
+  const kept = run.steps.kept(run.build.id);
+  // `stopped` gives the build as that person left it.
+  if (kept && !holdsLane(kept)) throw new Error('This build has ended.');
 }
 
 const wait = (run: Run, why: Partial<Build>): Promise<void> =>
@@ -238,7 +272,7 @@ const over = (
   run: Run,
   state: 'failed' | 'let-go',
   reason: string,
-): Promise<void> => save(run, { state, reason, endedAt: nowOf(run) });
+): Promise<void> => save(run, { ...MOVED, state, reason, endedAt: nowOf(run) });
 
 /** The build cannot go on without a person. `round` is what is still to be kept of the last round. */
 const stuck = (
@@ -251,6 +285,7 @@ const stuck = (
     run,
     { ...round, endedAt: lastRound(run).endedAt ?? at },
     {
+      ...MOVED,
       state: 'stuck',
       stuck: {
         reason: clip(why.reason, BUILD_LIMITS.reason),
@@ -261,23 +296,9 @@ const stuck = (
   );
 };
 
-/** The change is good. Opening the pull request is for a person's press. */
-const ready = (run: Run, round?: Partial<BuildRound>): Promise<void> => {
-  const at = nowOf(run);
-  const change = {
-    step: 'pull-request',
-    state: 'ready',
-    endedAt: at,
-    fullLimits: 0,
-  } as const;
-  return round
-    ? saveRound(run, { ...round, endedAt: at }, change)
-    : save(run, change);
-};
-
-/** A limit ended an agent call, or left no room for it. */
+/** A limit ended an agent call. */
 function limited(run: Run, unused: boolean): Promise<void> {
-  const fullLimits = run.build.fullLimits + (unused ? 1 : 0);
+  const fullLimits = unused ? run.build.fullLimits + 1 : 0;
   if (fullLimits < FULL_LIMITS)
     return wait(run, { waitsFor: 'limit', fullLimits });
   return stuck(run, {
@@ -289,53 +310,71 @@ function limited(run: Run, unused: boolean): Promise<void> {
 // Step 2: the task
 
 async function makeTask(run: Run): Promise<void> {
-  const { findTask, makeTask: make } = run.steps;
-  const found = await findTask(run.build);
-  if (found !== null) return save(run, { taskId: found });
-  const made = await make(run.build);
-  if (made.ok) return save(run, { taskId: made.taskId });
+  const found = await run.steps.findTask(run.build);
+  if (found !== null) {
+    run.made = found;
+    return save(run, { ...MOVED, taskId: found });
+  }
+  stillGoing(run);
+  const made = await run.steps.makeTask(run.build, run.signal);
+  if (made.ok) {
+    run.made = made.taskId;
+    return save(run, { ...MOVED, taskId: made.taskId });
+  }
+  run.signal.throwIfAborted();
   return over(run, 'taken' in made ? 'let-go' : 'failed', made.reason);
 }
 
 async function setUp(run: Run): Promise<void> {
   const done = await run.steps.setupDone(run.build, run.signal);
-  if (done.ok) return save(run, { setUp: true });
+  if (done.ok) return save(run, { ...MOVED, setUp: true });
   // Stopped waiting is no failed setup.
   run.signal.throwIfAborted();
   return over(run, 'failed', done.reason);
 }
 
 async function startItem(run: Run): Promise<void> {
-  if (await run.steps.isStarted(run.build)) return save(run, { started: true });
+  const started = { ...MOVED, started: true };
+  if (await run.steps.isStarted(run.build)) return save(run, started);
+  stillGoing(run);
   const done = await run.steps.startItem(run.build);
-  if (done.ok) return save(run, { started: true });
+  if (done.ok) return save(run, started);
   if ('taken' in done) return over(run, 'let-go', done.reason);
   throw new Error(done.reason);
 }
 
 /** Saved together with the step to building, so it is never taken on code the builder changed. */
-async function takeBaseline(run: Run): Promise<void> {
+const takeBaseline = (run: Run): Promise<void> =>
+  withBaseline(run, (taken) =>
+    save(run, { ...MOVED, ...taken, step: 'build' }),
+  );
+
+/** Goes on with the tests from before the change. When they cannot be run here, the build waits. */
+async function withBaseline(
+  run: Run,
+  next: (taken: Pick<Build, 'baseline' | 'before'>) => Promise<void>,
+): Promise<void> {
   const taken = await run.steps.baseline(run.build, run.signal);
+  run.signal.throwIfAborted();
   const notRun = taken.baseline.find((t) => t.result === 'not-run');
-  if (notRun)
-    throw new Error(
-      `The tests of ${notRun.repo} could not be run here: ${notRun.output}`,
-    );
-  return save(run, { ...taken, step: 'build', fullLimits: 0 });
+  if (!notRun) return next(taken);
+  const reason = `The tests of ${notRun.repo} could not be run here: ${notRun.output}`;
+  if (!notRun.person) throw new Error(reason);
+  return wait(run, { waitsFor: 'person', reason });
 }
 
 // Step 3: build and test
 
 /** A new round, in the session of the one before it; or stuck, when there were enough. */
-function beginRound(run: Run): Promise<void> {
+async function beginRound(run: Run): Promise<void> {
   const { rounds, roundsBefore } = run.build;
   const last = rounds.at(-1);
-  if (last && rounds.length - roundsBefore >= MAX_BUILD_ROUNDS)
+  const these = rounds.slice(roundsBefore);
+  if (last && these.length >= MAX_BUILD_ROUNDS)
     return stuck(run, {
       reason: `Not done after ${MAX_BUILD_ROUNDS} rounds. ${whatFailed(last)}`,
-      question: null,
+      question: questionOf(these),
     });
-  run.cutOff = last?.usedUp === 'time';
   const round: BuildRound = {
     session: last?.session ?? null,
     startedAt: nowOf(run),
@@ -345,12 +384,28 @@ function beginRound(run: Run): Promise<void> {
     report: null,
     refused: null,
     usedUp: null,
+    workedMs: 0,
+    failedResumes: 0,
+    recheck: false,
     checks: [],
     review: null,
     reviewSession: null,
     reviewRefused: null,
   };
-  return save(run, { rounds: [...rounds, round], fullLimits: 0 });
+  const begin = (taken: Partial<Build>): Promise<void> => {
+    run.cutOff = last?.usedUp === 'time';
+    return save(run, { ...MOVED, ...taken, rounds: [...rounds, round] });
+  };
+  // The first round begins right after the baseline.
+  return last ? withBaseline(run, begin) : begin({});
+}
+
+/** The latest question of a review, else of the builder. */
+function questionOf(rounds: BuildRound[]): string | null {
+  const asked = rounds.findLast((r) => r.review?.question)?.review?.question;
+  if (asked) return asked;
+  const said = rounds.findLast((r) => r.report?.result === 'stuck')?.report;
+  return said?.result === 'stuck' ? said.question : null;
 }
 
 /** What kept a round from being the last one. */
@@ -360,7 +415,11 @@ function whatFailed(r: BuildRound): string {
   if (r.usedUp === 'refused')
     return `The builder's report was not taken: ${r.refused}`;
   const says = [
-    ...failedChecks(r).map((c) => `${c.repo}: ${c.says}`),
+    ...failedChecks(r).map((c) =>
+      c.what === 'clean'
+        ? `${c.repo}: these files are not committed, and some may be a person's: ${listed(c.files)}.`
+        : `${c.repo}: ${c.says}`,
+    ),
     ...(r.review ? mustFix(r.review) : []).map((f) =>
       f.criterion === null
         ? `${f.file}: ${f.says}`
@@ -371,22 +430,48 @@ function whatFailed(r: BuildRound): string {
 }
 
 async function buildRound(run: Run): Promise<void> {
-  let end = await callBuilder(run, lastRound(run).session, run.cutOff);
-  if (end.end === 'session-gone' && !run.signal.aborted)
+  const { session, failedResumes, workedMs } = lastRound(run);
+  if (workedMs >= BUILD_ROUND_MS) return timeOver(run);
+  const anew = session !== null && failedResumes >= FAILED_RESUMES;
+  let resumed = !anew && session !== null;
+  let end = await callBuilder(run, anew ? null : session, anew || run.cutOff);
+  if (end.end === 'session-gone' && !run.signal.aborted) {
+    resumed = false;
     end = await callBuilder(run, null, true);
+  }
   if (end.end !== 'report') run.signal.throwIfAborted();
   switch (end.end) {
     case 'report':
       run.cutOff = false;
       return takeBuildReport(run, end.text);
+    case 'timeout':
+      return timeOver(run);
+    case 'failed':
+      return saveRound(
+        run,
+        resumed ? { failedResumes: failedResumes + 1 } : {},
+        failed(run, end.reason),
+      );
+    default:
+      return otherEnd(run, end);
+  }
+}
+
+const timeOver = (run: Run): Promise<void> =>
+  saveRound(run, { endedAt: nowOf(run), usedUp: 'time' }, MOVED);
+
+/** The endings that are the same for a builder and a reviewer. */
+function otherEnd(
+  run: Run,
+  end: Exclude<AgentEnd, { end: 'report' | 'timeout' | 'failed' }>,
+): Promise<void> {
+  switch (end.end) {
     case 'limit':
       return limited(run, end.unused);
-    case 'timeout':
-      return saveRound(run, { endedAt: nowOf(run), usedUp: 'time' });
+    case 'no-room':
+      return wait(run, { waitsFor: 'limit' });
     case 'session-gone':
       throw new Error('The agent did not start a new session.');
-    case 'failed':
-      throw new Error(end.reason);
   }
 }
 
@@ -397,19 +482,38 @@ function callBuilder(
 ): Promise<AgentEnd> {
   const { rounds, roundsBefore, replies } = run.build;
   const round = lastRound(run);
-  const last = rounds.at(-2) ?? null;
+  const earlier = rounds.slice(0, -1);
+  const previous = earlier.at(-1) ?? null;
+  // A new session knows nothing, so it gets what was last found, also when a round without a check came between.
+  const found = earlier.findLast((r) => r.checks.length > 0 || r.review);
   // A session that already went on with the last round is only told why its report was not taken.
-  const told = resume !== null && round.refused !== null;
+  const last =
+    resume === null
+      ? (found ?? previous)
+      : round.refused === null
+        ? previous
+        : null;
   const ask: BuildAsk = {
     resume,
-    last: told ? null : last,
-    refused: round.refused ?? last?.refused ?? null,
+    last,
+    refused: round.refused ?? previous?.refused ?? null,
     cutOff,
     replies:
       resume === null || rounds.length === roundsBefore + 1 ? replies : [],
+    timeLeftMs: Math.max(0, BUILD_ROUND_MS - round.workedMs),
   };
-  return callAgent(run, 'session', (heard, signal) =>
-    run.steps.build(run.build, ask, heard, signal),
+  const since = run.steps.now();
+  return callAgent(
+    run,
+    {
+      session: (session) =>
+        resume === null ? { session, failedResumes: 0 } : { session },
+      // Never less for a clock that was put back.
+      always: () => ({
+        workedMs: round.workedMs + Math.max(0, run.steps.now() - since),
+      }),
+    },
+    (heard, signal) => run.steps.build(run.build, ask, heard, signal),
   );
 }
 
@@ -419,58 +523,104 @@ async function takeBuildReport(run: Run, text: string): Promise<void> {
   if ('failed' in report) {
     // An agent that was stopped had no time to write a good one.
     run.signal.throwIfAborted();
-    return saveRound(run, {
-      ...(lastRound(run).refused === null
-        ? {}
-        : { usedUp: 'refused', endedAt: nowOf(run) }),
-      refused: report.failed,
-    });
+    return saveRound(
+      run,
+      {
+        ...(lastRound(run).refused === null
+          ? {}
+          : { usedUp: 'refused', endedAt: nowOf(run) }),
+        refused: report.failed,
+        failedResumes: 0,
+      },
+      MOVED,
+    );
   }
-  const taken = { report, refused: null };
+  const taken = { report, refused: null, failedResumes: 0 };
   return report.result === 'stuck'
     ? stuck(run, report, taken)
-    : saveRound(run, taken, { fullLimits: 0 });
+    : saveRound(run, taken, MOVED);
 }
 
 /** Shellie's own check. One that could not be done, or waits for a person, is not kept: it is done again. */
 async function check(run: Run): Promise<void> {
   const checks = await run.steps.check(run.build, run.signal);
-  const [notHere] = uncheckedHere({ checks });
-  if (notHere) throw new Error(`${notHere.repo}: ${notHere.says}`);
-  if (uncommitted({ ...lastRound(run), checks }) === 'left-alone')
-    return wait(run, { waitsFor: 'person', reason: theirFiles(checks) });
+  run.signal.throwIfAborted();
+  const notHere = uncheckedHere({ checks });
+  if (notHere.length > 0) {
+    const c = notHere.find((x) => x.test?.person) ?? notHere[0];
+    const reason = `${c.repo}: ${c.says}`;
+    if (!c.test?.person) throw new Error(reason);
+    return wait(run, { waitsFor: 'person', reason });
+  }
+  const theirs = inTheWay({ ...lastRound(run), checks });
+  if (theirs) return wait(run, { waitsFor: 'person', reason: theirs });
+  const done = { checks, recheck: false };
   return failedChecks({ checks }).length > 0
-    ? saveRound(run, { checks, endedAt: nowOf(run) })
-    : saveRound(run, { checks }, { step: 'review' });
+    ? saveRound(run, { ...done, endedAt: nowOf(run) }, MOVED)
+    : saveRound(run, done, { ...MOVED, step: 'review' });
 }
 
-function theirFiles(checks: CheckOutcome[]): string {
-  const files = failedChecks({ checks })
-    .filter((c) => c.what === 'clean')
-    .flatMap((c) => c.files.map((f) => `${c.repo}/${f}`));
+/**
+ * What a person left in the way of the build, in words; null when nothing. After a good check nobody but a person can
+ * have left files or changed the branch: the builder had ended.
+ */
+function inTheWay(r: BuildRound): string | null {
+  const whose = uncommitted(r);
+  if (whose === 'left-alone' || (r.recheck && whose === 'builder')) {
+    const files = failedChecks(r)
+      .filter((c) => c.what === 'clean')
+      .flatMap((c) => c.files.map((f) => `${c.repo}/${f}`));
+    return `These files are not committed, and the bot did not make them: ${listed(files)}. Commit them or take them out of the task's folder.`;
+  }
+  const moved = failedChecks(r).filter(
+    (c) => c.what === 'branch' || c.what === 'nested-git',
+  );
+  return r.recheck && moved.length > 0
+    ? moved.map((c) => `${c.repo}: ${c.says}`).join(' ')
+    : null;
+}
+
+function listed(files: string[]): string {
   const more = files.length - BUILD_LIMITS.files;
-  return `These files are not committed, and the bot did not make them: ${files.slice(0, BUILD_LIMITS.files).join(', ')}${more > 0 ? ` and ${more} more` : ''}. Commit them or take them out of the task's folder.`;
+  return `${files.slice(0, BUILD_LIMITS.files).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
 // Step 4: review
 
+/** Whether what was checked is still what is there. A person can commit or leave files at any moment. */
+async function asChecked(run: Run): Promise<boolean> {
+  const same = await run.steps.unchanged(run.build, run.signal);
+  run.signal.throwIfAborted();
+  return same;
+}
+
+/** Back to the check, for the same round. A review of what was there before is no longer worth anything. */
+const checkAgain = (run: Run): Promise<void> =>
+  saveRound(
+    run,
+    { recheck: true, review: null, reviewRefused: null },
+    { step: 'build' },
+  );
+
 async function review(run: Run): Promise<void> {
+  if (!(await asChecked(run))) return checkAgain(run);
   const world = await run.steps.reviewWorld(run.build, run.signal);
-  const end = await callAgent(run, 'reviewSession', (heard, signal) =>
-    run.steps.review(run.build, world, heard, signal),
+  run.signal.throwIfAborted();
+  const end = await callAgent(
+    run,
+    { session: (id) => ({ reviewSession: id }), always: () => ({}) },
+    (heard, signal) => run.steps.review(run.build, world, heard, signal),
   );
   if (end.end !== 'report') run.signal.throwIfAborted();
   switch (end.end) {
     case 'report':
       return takeReview(run, end.text, world);
-    case 'limit':
-      return limited(run, end.unused);
     case 'timeout':
       throw new Error('The review was not done in the time it has.');
-    case 'session-gone':
-      throw new Error('The agent did not start a new session.');
     case 'failed':
       throw new Error(end.reason);
+    default:
+      return otherEnd(run, end);
   }
 }
 
@@ -481,25 +631,30 @@ async function takeReview(
 ): Promise<void> {
   const { criteria, rounds } = run.build;
   const found = readReview(text, { ...world, criteria, round: rounds.length });
-  if ('failed' in found) {
-    run.signal.throwIfAborted();
-    if (lastRound(run).reviewRefused === null)
-      return saveRound(run, { reviewRefused: found.failed });
-    // The next try starts afresh, with two reviewers again.
-    return saveRound(
-      run,
-      { reviewRefused: null },
-      {
-        state: 'waiting',
-        waitsFor: 'computer',
-        reason: `Two reviews were not taken. The last one: ${found.failed}`,
-      },
-    );
-  }
-  const kept = { review: found, reviewRefused: null };
-  return mustFix(found).length > 0
-    ? saveRound(run, { ...kept, endedAt: nowOf(run) }, { step: 'build' })
-    : ready(run, kept);
+  if (!('failed' in found))
+    return saveRound(run, { review: found, reviewRefused: null }, MOVED);
+  run.signal.throwIfAborted();
+  if (lastRound(run).reviewRefused === null)
+    return saveRound(run, { reviewRefused: found.failed }, { fullLimits: 0 });
+  // The next try starts afresh, with two reviewers again.
+  return saveRound(
+    run,
+    { reviewRefused: null },
+    failed(run, `Two reviews were not taken. The last one: ${found.failed}`),
+  );
+}
+
+/** What a review comes to: another round, or ready. Opening the pull request is for a person's press. */
+async function finish(run: Run, found: ReviewReport): Promise<void> {
+  if (mustFix(found).length > 0)
+    return saveRound(run, { endedAt: nowOf(run) }, { step: 'build' });
+  if (!(await asChecked(run))) return checkAgain(run);
+  const at = nowOf(run);
+  return saveRound(
+    run,
+    { endedAt: at },
+    { ...MOVED, step: 'pull-request', state: 'ready', endedAt: at },
+  );
 }
 
 // An agent call
@@ -510,18 +665,25 @@ async function takeReview(
  */
 async function callAgent(
   run: Run,
-  sessionIn: 'session' | 'reviewSession',
+  /** What to save of the round for a session, and with everything that is saved. */
+  its: {
+    session: (id: string) => Partial<BuildRound>;
+    always: () => Partial<BuildRound>;
+  },
   begin: (heard: Heard, signal: AbortSignal) => Promise<AgentEnd>,
 ): Promise<AgentEnd> {
   const { tokens, eur } = lastRound(run);
   const stop = new AbortController();
   let saving = Promise.resolve();
+  let ended = false;
   let lost: { error: unknown } | null = null;
   const keep = (round: Partial<BuildRound>): Promise<void> => {
+    if (ended) return Promise.resolve();
+    const all = { ...its.always(), ...round };
     saving = saving.then(async () => {
       if (lost) return;
       try {
-        await saveRound(run, round);
+        await saveRound(run, all);
       } catch (error) {
         lost = { error };
         stop.abort();
@@ -530,7 +692,7 @@ async function callAgent(
     return saving;
   };
   const heard: Heard = {
-    session: (id) => keep({ [sessionIn]: id }),
+    session: (id) => keep(its.session(id)),
     used: (u) =>
       keep({
         tokens: tokens + u.tokens,
@@ -544,6 +706,14 @@ async function callAgent(
     end: 'failed',
     reason: errorMessage(e),
   }));
+  // The time it took since it last said something.
+  const was: Partial<BuildRound> = lastRound(run);
+  if (
+    its.always().workedMs !== undefined &&
+    its.always().workedMs !== was.workedMs
+  )
+    void keep({});
+  ended = true;
   await saving;
   // Read through a function: the compiler does not see that `keep` sets it.
   const failure = ((): { error: unknown } | null => lost)();

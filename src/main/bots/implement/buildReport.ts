@@ -314,38 +314,37 @@ function placeOf(f: Said, world: ReviewWorld): Place | 'outside' | null {
   if (!named || named.length > 2000) return null;
   const read = readings(named);
   const { file, line } = read[read.length - 1];
-  const p = inWorktree(file, world.worktrees)?.file ?? file;
+  const at = inWorktree(file, world.worktrees);
+  const p = at?.file ?? file;
   const all = Object.keys(world.changedFiles);
   // First in the repository it names, then in any: a reviewer can mistake one for the other.
-  for (const repos of [
-    (at: InRepo | null) => reposOf(f.repo, at, world.changedFiles),
-    () => all,
-  ]) {
-    const exact = exactly(read, repos, world);
-    const found =
-      exact.length > 0
-        ? exact
-        : repos(inWorktree(file, world.worktrees)).flatMap((repo) =>
-            world.changedFiles[repo]
-              .filter((c) => fits(p, c))
-              .map((c) => ({ repo, file: c, line })),
-          );
-    if (found.length > 1) break;
-    if (found.length === 1) {
-      const [place] = found;
-      // A line said of a folder is no line of the file in it.
-      const folder = `/${place.file}/`
-        .toLowerCase()
-        .includes(`/${p}/`.toLowerCase())
-        ? !`/${place.file}`.toLowerCase().endsWith(`/${p}`.toLowerCase())
-        : false;
-      return {
-        ...place,
-        line: folder ? null : (counted(f.line) ?? place.line),
-      };
-    }
-  }
-  return isUnchanged(named, f.repo, world) ? 'outside' : null;
+  const own = (x: InRepo | null) => reposOf(f.repo, x, world.changedFiles);
+  const parts = (repos: string[]): Place[] =>
+    repos.flatMap((repo) =>
+      world.changedFiles[repo]
+        .filter((c) => fits(p, c))
+        .map((c) => ({ repo, file: c, line })),
+    );
+
+  const [exact] = [exactly(read, own, world), exactly(read, () => all, world)]
+    // The first that finds any says it, also when it finds too many.
+    .filter((found) => found.length > 0);
+  if (exact?.length === 1)
+    return { ...exact[0], line: counted(f.line) ?? exact[0].line };
+  // Before a part of a path is looked for: the name of one file can be the end of another's.
+  if (isUnchanged(named, f.repo, world)) return 'outside';
+  if (exact) return null;
+  const [part] = [parts(own(at)), parts(all)].filter(
+    (found) => found.length > 0,
+  );
+  if (part?.length !== 1) return null;
+  const [place] = part;
+  // A line said of a folder is no line of the file in it.
+  const whole = `/${place.file}`.toLowerCase();
+  const folder =
+    `${whole}/`.includes(`/${p}/`.toLowerCase()) &&
+    !whole.endsWith(`/${p}`.toLowerCase());
+  return { ...place, line: folder ? null : (counted(f.line) ?? place.line) };
 }
 
 /** A place that shows a criterion; it may be in a file that did not change. Null without a repository or a file. */
@@ -372,9 +371,6 @@ function shownAt(x: unknown, world: ReviewWorld): Place | null {
       };
 }
 
-/** A review with the question that only a person can answer, when the reviewer saw one. */
-export type ReadReview = ReviewReport & { question?: string };
-
 /**
  * What a reviewer handed back: the text of its report file, checked against the change. `round` counts from 1 over
  * all rounds of the build and makes the findings' ids. A criterion that is not met becomes a finding to fix, so
@@ -386,7 +382,7 @@ export type ReadReview = ReviewReport & { question?: string };
 export function readReview(
   report: string,
   o: ReviewWorld & { criteria: Build['criteria']; round: number },
-): ReadReview | Unread {
+): ReviewReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
   const missing = missingList(r, ['criteria', 'findings']);

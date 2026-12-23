@@ -26,6 +26,7 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   setUp: true,
   started: true,
   fullLimits: 0,
+  failures: null,
   criteria: [
     { text: 'The total is right.', from: 'the item' },
     { text: 'The code stays.', from: 'a comment' },
@@ -53,6 +54,9 @@ export const aRound = (over: Partial<BuildRound> = {}): BuildRound => ({
   report: null,
   refused: null,
   usedUp: null,
+  workedMs: 0,
+  failedResumes: 0,
+  recheck: false,
   checks: [],
   review: null,
   reviewSession: null,
@@ -108,6 +112,7 @@ export const aTest = (over: Partial<TestOutcome> = {}): TestOutcome => ({
   failed: 0,
   failing: [],
   breaks: [],
+  person: false,
   output: 'ok',
   ...over,
 });

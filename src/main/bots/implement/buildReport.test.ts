@@ -361,6 +361,39 @@ describe('where a must-fix is', () => {
       expect(find({ file: 'package.json', repo })).toHaveProperty('failed');
   });
 
+  it('takes a whole path for what it is before a part of another', () => {
+    const one = (file: string, repo?: string) =>
+      readReview(
+        JSON.stringify({
+          criteria: met,
+          findings: [{ kind: 'must-fix', repo, file, says: 'x' }],
+        }),
+        {
+          criteria,
+          changedFiles: { shop: ['src/index.ts'], api: ['lib/a.ts'] },
+          trackedFiles: {
+            shop: new Set(['src/index.ts', 'index.ts', 'a.ts']),
+            api: new Set(['lib/a.ts']),
+          },
+          worktrees: HERE,
+          round: 1,
+        },
+      );
+    // The root's own file did not change, though its name is the end of one that did.
+    for (const file of ['index.ts', '/t/shop/index.ts:3', 'a.ts'])
+      expect(one(file, 'shop')).toMatchObject({
+        findings: [],
+        dropped: { mustFix: 1 },
+      });
+    // A whole path in another repository than the named one still goes first.
+    expect(one('lib/a.ts', 'shop')).toMatchObject({
+      findings: [{ repo: 'api', file: 'lib/a.ts' }],
+    });
+    expect(one('src/index')).toMatchObject({
+      findings: [{ repo: 'shop', file: 'src/index.ts' }],
+    });
+  });
+
   it('cuts the text it could not place', () => {
     const r = find({ file: `x\n${'y'.repeat(5000)}` });
     if (!('failed' in r)) throw new Error('taken');

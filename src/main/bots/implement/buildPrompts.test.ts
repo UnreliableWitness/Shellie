@@ -22,6 +22,8 @@ const REPORT = path.join('/out', 'report.json');
 const tests = (over: Partial<TestOutcome> = {}): TestOutcome =>
   aTest({ passed: 414, output: 'the output', ...over });
 const red = tests({ result: 'failed', passed: 413, failed: 1 });
+const redCheck = (test: TestOutcome) =>
+  aCheck({ state: 'as-before', says: 'As before.', test });
 const failing = aRound({
   checks: [
     aCheck({ state: 'failed', says: 'The tests fail.', test: red }),
@@ -68,7 +70,7 @@ const review = (o: Partial<Parameters<typeof reviewPrompt>[0]> = {}) =>
       { name: 'shop-api', path: '/task/shop-api', diffFile: '/in/api.diff' },
     ],
     baseline: [],
-    tests: [tests()],
+    checks: [aCheck({ test: tests() })],
     rounds: [],
     ...o,
   });
@@ -276,10 +278,12 @@ describe('what a reviewer is told', () => {
     ])
       expect(p).toContain(part);
     expect(p).not.toContain('red before');
-    expect(review({ tests: [] })).toContain('It could not run any.');
-    expect(review({ baseline: [red], tests: [red] })).toContain('red before');
+    expect(review({ checks: [] })).toContain('It could not run any.');
+    expect(review({ baseline: [red], checks: [redCheck(red)] })).toContain(
+      'red before',
+    );
     const late = tests({ result: 'timed-out', output: 'waits for a port' });
-    const said = review({ baseline: [late], tests: [late] });
+    const said = review({ baseline: [late], checks: [redCheck(late)] });
     expect(said).toContain('red before');
     expect(said).toContain('was not done in time');
     expect(said).toContain('waits for a port');
@@ -326,4 +330,24 @@ it('tells the builder what people answered, in its own session and in a new one'
   expect(next({ replies })).not.toContain('Go through the criteria once more');
   for (const p of [next({ replies: [] }), build({ replies: [] })])
     expect(p).not.toContain('What was answered');
+});
+
+it('tells a new session why the last report was not taken', () => {
+  expect(build({ halfDone: true, refused: 'It skips criterion 2.' })).toContain(
+    'Shellie did not take its report: It skips criterion 2.',
+  );
+  expect(build({ halfDone: true })).not.toContain('did not take');
+});
+
+it('tells the reviewer what Shellie makes of the tests', () => {
+  const says = 'Nobody can tell whether any test ran.';
+  const test = aTest({ result: 'failed', exitCode: 1 });
+  const p = review({
+    checks: [
+      aCheck({ what: 'clean', says: 'Nothing is uncommitted.' }),
+      aCheck({ state: 'as-before', says, test }),
+    ],
+  });
+  expect(p).toContain(says);
+  expect(p).not.toContain('Nothing is uncommitted.');
 });

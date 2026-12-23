@@ -2,6 +2,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
+  again,
   BuildSchema,
   holdsLane,
   isEnded,
@@ -244,22 +245,17 @@ export class BuildStore {
     });
   }
 
-  /** Runs a build again that is ready, stuck or failed, because a person asked. It throws when the lane is taken. */
-  reopen(id: string): Promise<Build> {
+  /**
+   * Runs a build again that is ready, stuck or failed, because a person asked (`again`). `replies` is what was answered
+   * on its item. It throws when the lane is taken.
+   */
+  reopen(id: string, replies: string[]): Promise<Build> {
     return this.change(id, (was) => {
       if (!was) throw new Error('This build is no longer there.');
       if (isEnded(was)) throw new Error('This build has ended.');
       if (holdsLane(was)) throw new Error('This build is going already.');
       if (this.current()) throw new Error(ANOTHER);
-      return {
-        next: {
-          ...was,
-          state: 'running',
-          waitsFor: null,
-          stuck: null,
-          endedAt: null,
-        },
-      };
+      return { next: again(was, replies) };
     });
   }
 
