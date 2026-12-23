@@ -1302,7 +1302,12 @@ export class AdoClient {
 
   async updateWorkItem(
     id: number,
-    change: { state?: string; assignedTo?: string },
+    change: {
+      state?: string;
+      assignedTo?: string;
+      unassign?: string;
+      rev?: number;
+    },
   ): Promise<void> {
     const ops = [
       ...(change.state
@@ -1317,12 +1322,21 @@ export class AdoClient {
             },
           ]
         : []),
+      // The item has one assignee; `rev` keeps this off one that was given to somebody else since.
+      ...(change.unassign
+        ? [{ op: 'add', path: '/fields/System.AssignedTo', value: '' }]
+        : []),
     ];
     if (ops.length === 0) return;
     await this.send<Json>(
       'PATCH',
       `/_apis/wit/workitems/${id}?${API}`,
-      ops,
+      [
+        ...(change.rev !== undefined
+          ? [{ op: 'test', path: '/rev', value: change.rev }]
+          : []),
+        ...ops,
+      ],
       { write: true },
       'application/json-patch+json',
     );

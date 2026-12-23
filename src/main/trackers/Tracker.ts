@@ -44,8 +44,14 @@ export interface ItemsPart {
     place: string,
     type: string,
   ): Promise<{ name: string; category: StateCategory | null }[]>;
-  /** `closed`: a GitHub issue that is closed; its state then reads as if it were not on the board. */
-  forStart(key: ItemKey): Promise<{
+  /**
+   * `closed`: a GitHub issue that is closed; its state then reads as if it were not on the board. `fresh`: also the
+   * status on a GitHub board is read now, not taken from a read of up to 30 seconds ago.
+   */
+  forStart(
+    key: ItemKey,
+    opts?: { fresh?: boolean },
+  ): Promise<{
     type: string;
     state: string;
     assignedTo: string | null;
@@ -54,7 +60,14 @@ export interface ItemsPart {
   details(key: ItemKey): Promise<ItemDetails>;
   update(
     key: ItemKey,
-    change: { state?: string; assignedTo?: string },
+    change: {
+      state?: string;
+      assignedTo?: string;
+      /** Takes this person off the item. */
+      unassign?: string;
+      /** Azure DevOps only: changes nothing and throws when the item is no longer at this revision. */
+      rev?: number;
+    },
   ): Promise<void>;
   estimate(key: ItemKey): Promise<{
     type: string;

@@ -132,23 +132,30 @@ const apmTargetsInApmYml = async (repoPath: string, targets: string[]) => {
 
 /**
  * Why an item can no longer be started for `user`: somebody else has it, it was closed, or it was started without
- * being theirs. Null when it is to do, or started and theirs (a start that is done again).
+ * being theirs. Null when it is to do, or started and theirs, or by this very task (a start that is done again).
  */
 const takenSince = (
   current: Awaited<ReturnType<ItemsPart['forStart']>>,
   category: StateCategory | null,
   user: string | null,
+  /** The state an earlier start of this task gave it, and who had it before that. */
+  known: { state: string | null; assignee: string | null },
 ): string | null => {
   const { state, assignedTo, closed } = current;
-  const mine = isSameUser(assignedTo, user);
+  const mine =
+    isSameUser(assignedTo, user) || isSameUser(assignedTo, known.assignee);
   if (assignedTo && !mine) return 'is assigned to somebody else now';
   if (closed || category === 'done' || category === 'removed')
     return 'is closed now';
-  if (category === 'todo' || (category === 'doing' && mine)) return null;
+  const isStarted = mine || state === known.state;
+  if (category === 'todo' || (category === 'doing' && isStarted)) return null;
   return category === 'doing'
     ? 'was started meanwhile'
     : `is in the state "${state}" now`;
 };
+
+/** The work item is somebody else's by now, or closed: starting it again later changes nothing. */
+export class ItemTaken extends Error {}
 
 export type SetupPlanDeps = {
   ops: Pick<TaskOps, 'taskById' | 'mutateTask'>;
@@ -407,11 +414,16 @@ export function createSetupPlans(deps: SetupPlanDeps) {
    * Starts the work item of a task with a repository: its state, and assigned to this person when nobody has it, by
    * the project's start settings. Gives the state it is in then. What the tracker refuses is thrown. `read`: the
    * label's read, used when it is fresh. `unlessTaken`: an item that is no longer free to start (`takenSince`) is left
-   * alone and that is thrown, as is a sign-in that cannot be looked up.
+   * alone and `ItemTaken` is thrown; a sign-in that cannot be looked up is thrown too. `assignee`: who may have it
+   * beside this person.
    */
   const startWorkItem = async (
     task: Task,
-    o: { read?: StartRead; unlessTaken?: boolean } = {},
+    o: {
+      read?: StartRead;
+      unlessTaken?: boolean;
+      assignee?: string | null;
+    } = {},
   ): Promise<{ detail: string; state: string; moved: boolean }> => {
     try {
       const repo = repos.get(task.repoId!);
@@ -423,7 +435,11 @@ export function createSetupPlans(deps: SetupPlanDeps) {
         o.read && Date.now() - o.read.at < START_READ_MAX_AGE_MS
           ? o.read
           : undefined;
-      const current = fresh?.current ?? (await client.items.forStart(key));
+      const current =
+        fresh?.current ??
+        (await (o.unlessTaken
+          ? client.items.forStart(key, { fresh: true })
+          : client.items.forStart(key)));
       const states =
         fresh?.states ??
         (await client.items.typeStates(connection.project, current.type));
@@ -445,9 +461,15 @@ export function createSetupPlans(deps: SetupPlanDeps) {
             connection.provider === 'github',
           ),
           user,
+          {
+            state: task.itemStart?.state ?? null,
+            assignee: o.assignee ?? null,
+          },
         );
         if (taken)
-          throw new Error(`The work item ${taken}, so it was left as it is.`);
+          throw new ItemTaken(
+            `The work item ${taken}, so it was left as it is.`,
+          );
       }
       const plan = planStartUpdate(
         current,
@@ -456,6 +478,14 @@ export function createSetupPlans(deps: SetupPlanDeps) {
         user,
         connection.provider,
       );
+      // Before the write: after a crash the item is started, and nothing else tells by whom.
+      if (o.unlessTaken && (plan.state || plan.assignTo))
+        await mutateTask(task.id, (t) => {
+          t.itemStart = {
+            state: plan.state ?? t.itemStart?.state ?? null,
+            assigned: plan.assignTo ?? t.itemStart?.assigned ?? null,
+          };
+        });
       if (plan.state || plan.assignTo)
         await client.items.update(key, {
           ...(plan.state ? { state: plan.state } : {}),

@@ -442,7 +442,8 @@ export function githubItems(
       }));
     },
 
-    async forStart(key) {
+    async forStart(key, opts) {
+      if (opts?.fresh) reader?.drop();
       const issue = await getIssue(key);
       const labels = (issue.labels ?? []).map(labelName);
       return {
@@ -508,6 +509,13 @@ export function githubItems(
       if (change.assignedTo) {
         await client.rest('POST', `${path(key)}/assignees`, {
           assignees: [change.assignedTo],
+        });
+        reader?.drop();
+      }
+      // Only this one: whoever was added beside them stays.
+      if (change.unassign) {
+        await client.rest('DELETE', `${path(key)}/assignees`, {
+          assignees: [change.unassign],
         });
         reader?.drop();
       }

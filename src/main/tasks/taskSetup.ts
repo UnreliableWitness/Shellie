@@ -27,6 +27,7 @@ import type { Telemetry } from '../telemetry/AppInsightsClient';
 import { createNewTasks, type NewTaskDeps } from './newTask';
 import {
   createSetupPlans,
+  ItemTaken,
   SETUP_TAB,
   setupTerminal,
   type SetupPlanDeps,
@@ -37,8 +38,20 @@ const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
 
 /** How something ended, with the reason in plain words when it did not end well. */
 export type Outcome = { ok: true } | { ok: false; reason: string };
+/** `cutOff`: Shellie quit before the setup was done. Nothing is wrong with it, and it can be run again. */
+export type SetupOutcome =
+  | { ok: true }
+  | { ok: false; reason: string; cutOff?: true };
+/** `taken`: the item is somebody else's by now, or closed. */
+export type StartOutcome =
+  | { ok: true }
+  | { ok: false; reason: string; taken?: true };
 
-const failed = (reason: string): Outcome => ({ ok: false, reason });
+const failed = (reason: string) => ({ ok: false as const, reason });
+const cutOff = (reason: string) => ({
+  ...failed(reason),
+  cutOff: true as const,
+});
 
 const applySetupEvent = (state: SetupState, e: SetupEvent) => {
   if (e.type === 'log') state.log.push(e.line);
@@ -165,13 +178,16 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       );
     try {
       const task = taskById(taskId);
+      const waited = homeWaits.get(taskId) ?? homeWaited(task);
       const built = await buildPlan(task, finished === undefined);
       const { plan } = built;
-      homeWaits.set(taskId, built.homeWaits);
       // A retry reads the item again: its state may have changed since.
       let preread = finished === undefined ? built.read : undefined;
       steps = planSteps(plan);
       const resume = finished ? resumeSteps(steps, finished) : null;
+      // The commands run with the tabs. Accepted since, they still did not run when that step is not done again.
+      const isPast = finished?.some((s) => s.kind === 'terminals') ?? false;
+      homeWaits.set(taskId, built.homeWaits || (isPast && waited));
       const current: SetupState = {
         // Done before stays done, also behind a step that fails again: the next retry does not run it twice.
         steps: steps.map((def, i) => ({
@@ -358,13 +374,16 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   };
 
   /** How the setup ended as far as can be seen now; undefined while it, or a command of it, still runs. */
-  const setupOutcome = (taskId: string): Outcome | undefined => {
+  const setupOutcome = (taskId: string): SetupOutcome | undefined => {
     const task = store.state.tasks.find((t) => t.id === taskId);
     if (!task) return failed('The task was removed.');
     if (running.has(taskId)) return undefined;
     // First: when the end of a setup cannot be stored, the task still reads as setting up.
     if (task.status === 'setup-failed' || failures.has(taskId))
-      return failed(setupFailure(taskId));
+      // Nothing is known of a setup that a quit ended: this Shellie never ran one for the task.
+      return failures.has(taskId) || setupStates.has(taskId)
+        ? failed(setupFailure(taskId))
+        : cutOff(setupFailure(taskId));
     if (task.status === 'done') return failed('The task was finished.');
     if (task.status !== 'ready') return undefined;
     // Its own commands did not run, whatever else did.
@@ -390,14 +409,17 @@ export function createTaskSetup(deps: TaskSetupDeps) {
    * Waits until the task's setup has ended with its commands, which run in the Setup tab after the task is ready:
    * `ok` when they ended with 0 or there were none. Ends early when the task or the tab goes, or `signal` aborts.
    */
-  const setupDone = (taskId: string, signal: AbortSignal): Promise<Outcome> =>
+  const setupDone = (
+    taskId: string,
+    signal: AbortSignal,
+  ): Promise<SetupOutcome> =>
     new Promise((resolve) => {
       const STOPPED = 'The Setup tab was stopped before its commands ended.';
       const isTab = (id: string) => {
         const task = store.state.tasks.find((t) => t.id === taskId);
         return task !== undefined && setupTabOf(task) === id;
       };
-      const end = (outcome: Outcome) => {
+      const end = (outcome: SetupOutcome) => {
         waiting.delete(look);
         stopListening();
         terminals.off('exit', onExit);
@@ -430,27 +452,35 @@ export function createTaskSetup(deps: TaskSetupDeps) {
         tab &&
         !terminals.has(tab)
       )
-        look(tab);
+        end(cutOff(STOPPED));
       else look();
     });
 
   /**
    * Starts the work item of a task made with `startItem: 'after'`, as the setup of a person's task does, and brings
    * its state in `task.md` up to date. An item that was closed, started or taken by somebody else since is left alone,
-   * and that is the reason given. `ok` too when there is no item, or the start settings ask for nothing.
+   * and that is the reason given, with `taken`. `ok` too when there is no item, the start settings ask for nothing, or
+   * an earlier call started it. `assignee`: who had the item when it was agreed to work on it all the same.
    */
-  const startItem = async (taskId: string): Promise<Outcome> => {
+  const startItem = async (
+    taskId: string,
+    o: { assignee?: string | null } = {},
+  ): Promise<StartOutcome> => {
     try {
       const task = taskById(taskId);
       if (task.repoId === null || !startsItem(task, repos.get(task.repoId)))
         return { ok: true };
-      const { state } = await startWorkItem(task, { unlessTaken: true });
+      const { state } = await startWorkItem(task, {
+        unlessTaken: true,
+        ...o,
+      });
       await writeItemState(task, state).catch((e: unknown) =>
         // The item is started: a brief with its old state is no reason to say it is not.
         console.warn('[setup] state not written to task.md', errorMessage(e)),
       );
       return { ok: true };
     } catch (e) {
+      if (e instanceof ItemTaken) return { ...failed(e.message), taken: true };
       return failed(errorMessage(e));
     }
   };
@@ -461,6 +491,13 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const next = withStateLine(old, state, task.agreed);
     if (next !== old) await fs.writeFile(file, next, 'utf8');
   };
+
+  /**
+   * The task that was made for this build, also when Shellie stopped before the build knew. It is stored in one write,
+   * so one that is there was made.
+   */
+  const taskOfBuild = (buildId: string): Task | null =>
+    store.state.tasks.find((t) => t.botBuild === buildId) ?? null;
 
   /** The task's setup state as its page shows it. */
   const stateOf = (taskId: string): SetupState | null =>
@@ -490,6 +527,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     retry,
     setupDone,
     startItem,
+    taskOfBuild,
     endReopen,
     stateOf,
     forget,
