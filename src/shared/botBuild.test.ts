@@ -69,8 +69,26 @@ describe('a build', () => {
     expect(of(['a.ts', 'n/b.ts', 'n/c/'], ['a.ts', 'n/'])).toBe('left-alone');
     expect(of(['note.ts'], ['not'])).toBe('builder');
     expect(of(['caf\u00e9.ts'], ['cafe\u0301.ts'])).toBe('left-alone');
-    // More than are kept: nobody can tell whose the others are.
+    // More than are kept: only their folders tell whose they are.
     expect(of(['a.ts'], ['a.ts'], 1)).toBe('builder');
+    const many = (moreFolders: string[], leftAlone: string[]) =>
+      uncommitted({
+        checks: [
+          aCheck({
+            what: 'clean',
+            state: 'failed',
+            files: ['out/a'],
+            moreFiles: 7,
+            moreFolders,
+          }),
+        ],
+        report: aDone({
+          leftAlone: leftAlone.map((file) => ({ repo: 'shop-api', file })),
+        }),
+      });
+    expect(many(['out', 'out/deep'], ['out/'])).toBe('left-alone');
+    expect(many(['out', 'src'], ['out/'])).toBe('builder');
+    expect(many(['out', ''], ['out/'])).toBe('builder');
     // The same name in another repository is another file.
     expect(
       uncommitted({

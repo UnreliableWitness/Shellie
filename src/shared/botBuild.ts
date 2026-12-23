@@ -39,9 +39,20 @@ export const BUILD_LIMITS = {
   files: 20,
   /** Files kept that are not committed. */
   uncommitted: 1000,
+  /** Places kept where the code broke. */
+  breaks: 200,
 } as const;
 
 const count = z.number().int().nonnegative();
+
+/**
+ * Files that are not the builder's: uncommitted before it began, or written by the tests as Shellie ran them. `file`
+ * and `content` as `check.ts` makes them; `content` is null for a file git does not track.
+ */
+const OwnFilesSchema = z
+  .array(z.object({ file: z.string(), content: z.string().nullable() }))
+  .default([]);
+export type OwnFile = z.infer<typeof OwnFilesSchema>[number];
 
 const TestOutcomeSchema = z.object({
   /** The repository's name, as in `Build.repositories`. */
@@ -65,6 +76,11 @@ const TestOutcomeSchema = z.object({
   failed: count.nullable(),
   /** The tests that failed, by name, each as often as it failed; null when the output does not tell them all. */
   failing: z.array(z.string()).nullable().default(null),
+  /**
+   * What broke outside the tests, as code that does not compile: file, code and words, without the line, and as often
+   * as it has places.
+   */
+  breaks: z.array(z.string()).default([]),
   /** The end of what the command printed. */
   output: z.string(),
 });
@@ -100,6 +116,10 @@ const CheckOutcomeSchema = z.object({
   files: z.array(z.string()).default([]),
   /** How many more there are than `files` holds. */
   moreFiles: count.default(0),
+  /** The folders those are in, all of them; an empty text is the repository's own. */
+  moreFolders: z.array(z.string()).default([]),
+  /** For `tests`: what they wrote and left, so that a later round is not blamed for it. */
+  wrote: OwnFilesSchema,
   /** What was found, in plain words. */
   says: z.string(),
   /** There for `tests`. */
@@ -281,6 +301,8 @@ export const BuildSchema = z.object({
         nested: z.array(z.string()),
         /** The files git was told to look past (`skip-worktree`, `assume-unchanged`). */
         marked: z.array(z.string()),
+        /** The files that were not committed, also those the first run of the tests left. */
+        wrote: OwnFilesSchema,
       }),
     )
     .default([]),
@@ -330,7 +352,7 @@ const fileKey = (file: string): string =>
 
 /**
  * Whose files a round left uncommitted: none, the builder's (one or more), or only files the builder found and left
- * alone, which are a person's. A folder the builder named stands for all in it. A file it named without a repository
+ * alone, which are a person's. A folder the builder named stands for all in it, also for the files past those kept. A file it named without a repository
  * counts when only one repository has it uncommitted.
  */
 export function uncommitted(
@@ -352,9 +374,11 @@ export function uncommitted(
   const persons = checks.every((c) => {
     const theirs = left.filter((l) => isIn(l, c));
     return (
-      c.moreFiles === 0 &&
+      (c.moreFiles === 0 || c.moreFolders.length > 0) &&
       c.files.length > 0 &&
-      c.files.every((f) => theirs.some((l) => covers(l.file, f)))
+      [...c.files, ...c.moreFolders].every((f) =>
+        theirs.some((l) => covers(l.file, f)),
+      )
     );
   });
   return persons ? 'left-alone' : 'builder';

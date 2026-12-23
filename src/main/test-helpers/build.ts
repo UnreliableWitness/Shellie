@@ -107,6 +107,7 @@ export const aTest = (over: Partial<TestOutcome> = {}): TestOutcome => ({
   passed: 3,
   failed: 0,
   failing: [],
+  breaks: [],
   output: 'ok',
   ...over,
 });
@@ -121,6 +122,8 @@ export const aCheck = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
   compared: false,
   files: [],
   moreFiles: 0,
+  moreFolders: [],
+  wrote: [],
   says: 'Fine.',
   test: null,
   ...over,

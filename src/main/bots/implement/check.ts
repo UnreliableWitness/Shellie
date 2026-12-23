@@ -5,7 +5,9 @@ import {
   BUILD_LIMITS,
   type Build,
   type CheckOutcome,
+  type OwnFile,
   type TestOutcome,
+  uncommitted,
 } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
@@ -79,6 +81,7 @@ export async function testOutcome(
     passed: null,
     failed: null,
     failing: null,
+    breaks: [],
     output: '',
     ...over,
   });
@@ -121,9 +124,16 @@ export async function testOutcome(
       : text;
   };
   const ended = (exitCode: number | null, e?: unknown) => {
-    const { passed, failed, failing } = reader.end();
-    // Without a count no test ran as far as anyone can tell; with one, what is missing came after the tests.
-    if (e && passed === null && failed === null && missing(e, tail.join('\n')))
+    const { passed, failed, failing, breaks } = reader.end();
+    // Without a count no test ran as far as anyone can tell; with one, what is missing came after the tests. Code that
+    // broke may well speak of something that is not there too.
+    if (
+      e &&
+      passed === null &&
+      failed === null &&
+      breaks.length === 0 &&
+      missing(e, tail.slice(-LAST_LINES).join('\n'))
+    )
       return outcome('not-run', { command, exitCode, output: shown() });
     // Some wrappers end with 0 whatever the tests did.
     const result = exitCode === 0 && !failed ? 'passed' : 'failed';
@@ -136,6 +146,7 @@ export async function testOutcome(
         result === 'passed'
           ? []
           : (failing?.map((n) => shortName(d.mask(n))) ?? null),
+      breaks: breaksOf(breaks.map((b) => shortName(d.mask(b)))),
       output: shown(),
     });
   };
@@ -161,11 +172,22 @@ export async function testOutcome(
   }
 }
 
+/** Those that fit. What is left out is one entry that says how many, so that one more is still another list. */
+const breaksOf = (all: string[]): string[] => {
+  const more = all.length - BUILD_LIMITS.breaks;
+  return more > 0
+    ? [...all.slice(0, BUILD_LIMITS.breaks), `and ${more} more`]
+    : all;
+};
+
+/** Where a shell or an interpreter says that something is missing: at the end, before a few words of npm. */
+const LAST_LINES = 20;
+
 /** Whether the command ended since a program is not there: the shell says so with its exit code, or in words. */
 const missing = (e: unknown, output: string): boolean =>
   (e instanceof ExitError && [126, 127, 9009].includes(e.exitCode ?? 0)) ||
   programMissing(e) ||
-  /is not recognized as an internal or external command/.test(output);
+  /command not found|is not recognized|No module named/.test(output);
 
 /** A name that fits. Two that are the same up to the cut stay two. */
 const shortName = (name: string): string =>
@@ -209,9 +231,17 @@ export async function baselineOf(
     baseline.push({ ...test, commit });
     const { nested, submodules } = await repositoriesBelow(root, signal);
     const marked: string[] = [];
-    for (const dir of ['', ...submodules])
+    const dirty: DirtyFile[] = [];
+    for (const dir of ['', ...submodules]) {
       marked.push(...(await markedFiles(git, root, dir)));
-    before.push({ repoId: repo.id, nested, marked });
+      dirty.push(...(await dirtyFiles(git, root, dir)));
+    }
+    before.push({
+      repoId: repo.id,
+      nested,
+      marked,
+      wrote: await ownFiles(root, dirty),
+    });
   }
   return { baseline, before };
 }
@@ -219,12 +249,27 @@ export async function baselineOf(
 /** Looks at every repository of the build's task, and runs its tests. It never changes anything by itself. */
 export async function checkRound(
   d: CheckDeps,
-  build: Pick<Build, 'taskId' | 'baseline' | 'before'>,
+  build: Pick<Build, 'taskId' | 'baseline' | 'before' | 'rounds'>,
   signal: AbortSignal,
 ): Promise<CheckOutcome[]> {
   const places = placesOf(d, build.taskId);
+  // All looks first: what the tests of one repository take in time must not decide what is seen in the next.
+  const looks: Look[] = [];
+  for (const at of places)
+    looks.push(await look(d, at, knownOf(build, at.repo), signal));
+  // The build will wait for the person whose files these are, and check again: the tests are for then.
+  const waits =
+    uncommitted({
+      checks: looks.flatMap((l) => l.checks),
+      report: build.rounds.at(-1)?.report ?? null,
+    }) === 'left-alone';
   const seen: { look: Look; tests: CheckOutcome }[] = [];
-  for (const at of places) seen.push(await checkPlace(d, at, build, signal));
+  for (const [i, at] of places.entries())
+    seen.push(
+      waits
+        ? { look: looks[i], tests: notRunHere(at.repo) }
+        : await checkPlace(d, at, build, looks[i], signal),
+    );
   // One repository with a change is enough; one that nobody could count says nothing about the others.
   const nothing = seen.every((s) => s.look.commits === 0);
   return seen.flatMap(({ look, tests }, i) => [
@@ -236,53 +281,92 @@ export async function checkRound(
   ]);
 }
 
+/** What of a repository is not the builder's, as known so far. */
+type Known = Omit<Build['before'][number], 'repoId'>;
+
+function knownOf(build: Pick<Build, 'before' | 'rounds'>, repo: Repo): Known {
+  const before = build.before.find((b) => b.repoId === repo.id);
+  return {
+    nested: before?.nested ?? [],
+    marked: before?.marked ?? [],
+    wrote: [
+      ...(before?.wrote ?? []),
+      ...build.rounds.flatMap((r) =>
+        r.checks.flatMap((c) => (c.test?.repoId === repo.id ? c.wrote : [])),
+      ),
+    ],
+  };
+}
+
+const notRunHere = (repo: Repo): CheckOutcome =>
+  check(repo.name, 'tests', 'skipped', 'The tests were not run here.');
+
 /**
- * The look and the tests of one repository. They hold for one state of it, so it is looked at again after the tests;
- * when something moved, as by a person who works there, both are done once more.
+ * The tests of one repository, after `first` look. They hold for one commit, so it is looked at again after them; when
+ * that moved, as by a person who works there, they are run once more. Files that differ then are no fault: tests write
+ * files. So whether all is committed is said by the first look, before any run.
  */
 async function checkPlace(
   d: CheckDeps,
   at: Place,
-  build: Pick<Build, 'baseline' | 'before'>,
+  build: Pick<Build, 'baseline' | 'before' | 'rounds'>,
+  first: Look,
   signal: AbortSignal,
 ): Promise<{ look: Look; tests: CheckOutcome }> {
   const { repo, place } = at;
-  const known = build.before.find((b) => b.repoId === repo.id) ?? null;
+  const root = place.worktreePath;
+  const known = knownOf(build, repo);
   const baseline = build.baseline.find((t) => t.repoId === repo.id) ?? null;
-  let now = await look(d, at, known, signal);
+  const asFirst = (l: Look): Look => ({
+    ...l,
+    checks: l.checks.map(
+      (c) =>
+        (c.what === 'clean' && first.checks.find((f) => f.what === 'clean')) ||
+        c,
+    ),
+  });
+  let now = first;
   for (let again = false; ; again = true) {
     if (now.commits === null)
-      return {
-        look: now,
-        tests: check(
-          repo.name,
-          'tests',
-          'skipped',
-          'The tests were not run here.',
-        ),
-      };
-    const ran = await testOutcome(
-      d,
-      { repo, worktree: place.worktreePath },
-      signal,
-    );
+      return { look: asFirst(now), tests: notRunHere(repo) };
+    const ran = await testOutcome(d, { repo, worktree: root }, signal);
     const test = { ...ran, commit: now.head };
-    const after = await look(d, at, known, signal);
-    if (sameState(now, after))
-      return { look: now, tests: judgeTests(test, baseline) };
-    if (again)
-      return {
-        look: after,
-        tests: check(
+    const after = await look(d, at, known, signal, first.nested);
+    const moved = after.head !== now.head || after.branch !== now.branch;
+    if (moved && !again) {
+      now = after;
+      continue;
+    }
+    const tests = moved
+      ? check(
           repo.name,
           'tests',
           'failed',
-          'The commit or the files changed while the tests ran, twice. So nobody can say what the tests hold for.',
+          'The commit changed while the tests ran, twice. So nobody can say what the tests hold for.',
           { test },
-        ),
-      };
-    now = after;
+        )
+      : judgeTests(test, baseline);
+    const wrote = await writtenSince(root, first, after);
+    return { look: asFirst(after), tests: { ...tests, wrote } };
   }
+}
+
+/**
+ * What appeared or changed between two looks while only the tests ran, as far as Shellie knows: a person who worked
+ * there then is not told apart. A file that was uncommitted before and nobody's yet stays that way, also when the
+ * tests wrote over it: it may be one the builder forgot.
+ */
+async function writtenSince(
+  root: string,
+  before: Look,
+  after: Look,
+): Promise<OwnFile[]> {
+  const others = new Set(before.dirty.filter((f) => !f.own).map((f) => f.file));
+  const files = after.dirty.filter((f) => !others.has(f.file));
+  const nested = after.nested
+    .filter((n) => !before.nested.includes(n))
+    .map((n) => ({ file: `${n}/`, tracked: false }));
+  return ownFiles(root, [...files, ...nested]);
 }
 
 const check = (
@@ -300,6 +384,8 @@ const check = (
   compared: false,
   files: [],
   moreFiles: 0,
+  moreFolders: [],
+  wrote: [],
   says,
   test: null,
   ...over,
@@ -316,10 +402,12 @@ type Look = {
   commits: number | null;
   /** The commit the worktree is at; null when git was not asked. */
   head: string | null;
+  branch: string | null;
+  /** The repositories inside it that are no submodules. */
+  nested: string[];
+  /** Every file that is not committed; `own` when it is known not to be the builder's. */
+  dirty: (DirtyFile & { own: boolean })[];
 };
-
-const sameState = (a: Look, b: Look): boolean =>
-  a.head === b.head && JSON.stringify(a.checks) === JSON.stringify(b.checks);
 
 type Git = (cwd: string, args: string[]) => Promise<string>;
 
@@ -342,8 +430,10 @@ const gitOf =
 async function look(
   d: CheckDeps,
   { place, repo }: Place,
-  before: Build['before'][number] | null,
+  known: Known,
   signal: AbortSignal,
+  /** For a look after the tests: what was there before them. Repositories that came since are theirs. */
+  nestedBefore?: string[],
 ): Promise<Look> {
   const root = place.worktreePath;
   // Both before any git call here, so that git answers for this repository and not for one the agent made by accident.
@@ -354,12 +444,17 @@ async function look(
     checks: [check(repo.name, NESTED_GIT, 'failed', says)],
     commits: null,
     head: null,
+    branch: null,
+    nested,
+    dirty: [],
   });
   if (!(await ownGitDir(root, repo.path)))
     return stop(
       `The .git file of the worktree is gone or changed: it no longer belongs to ${repo.name}.`,
     );
-  const fresh = nested.filter((n) => !before?.nested.includes(n));
+  const fresh = nestedBefore
+    ? []
+    : nested.filter((n) => !isKnownNested(known, n));
   if (fresh.length > 0)
     return stop(
       `There is another git repository inside this one, which does not belong here: ${listed(fresh)}`,
@@ -375,6 +470,7 @@ async function look(
   const onBranch = head !== null && branch === place.branch;
   const change = onBranch ? await changeOf(d, git, place, repo, signal) : null;
   const links = change ? await strayLinks(git, root, change.links) : [];
+  const { clean, dirty } = await cleanCheck(git, repo, root, submodules, known);
   return {
     checks: [
       links.length > 0
@@ -398,10 +494,13 @@ async function look(
             'failed',
             `The worktree is on ${branch ? `the branch ${branch}` : 'no branch'}, not on the task's branch ${place.branch}.`,
           ),
-      await cleanCheck(git, repo, root, submodules, before),
+      clean,
     ],
     commits: change && change.commits,
     head,
+    branch,
+    nested,
+    dirty,
   };
 }
 
@@ -502,50 +601,157 @@ async function cleanCheck(
   repo: Repo,
   root: string,
   submodules: string[],
-  before: Build['before'][number] | null,
-): Promise<CheckOutcome> {
+  known: Known,
+): Promise<{ clean: CheckOutcome; dirty: Look['dirty'] }> {
+  const dirty: Look['dirty'] = [];
   const files = new Set<string>();
   /** Changed, and hidden from git since before the build: not the builder's doing. */
   const hidden: string[] = [];
   for (const dir of ['', ...submodules]) {
-    const status = await git(path.join(root, dir), [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      // Said here, for a person's settings can hide them. What git ignores is never listed. Every file by itself: a
-      // new folder can hold a person's and the builder's.
-      '--untracked-files=all',
-      // Git does not go into submodules by itself: each real one has its own turn.
-      '--ignore-submodules=dirty',
-    ]);
-    for (const f of statusPaths(status)) {
-      const file = path.posix.join(dir, f);
-      // A whole repository, which git names as a folder. What was there before the build is not the builder's.
-      if (!before?.nested.includes(file.replace(/\/$/, ''))) files.add(file);
+    for (const f of await dirtyFiles(git, root, dir)) {
+      const own = await isOwn(root, known, f);
+      dirty.push({ ...f, own });
+      if (!own) files.add(f.file);
     }
     const marked = await markedFiles(git, root, dir);
     for (const f of await changedOf(git, root, dir, marked))
-      if (before?.marked.includes(f)) hidden.push(f);
+      if (known.marked.includes(f)) hidden.push(f);
       else files.add(f);
   }
+  const own = dirty.filter((f) => f.own).map((f) => f.file);
+  const also = [
+    ...(own.length > 0
+      ? [
+          ` Written by the tests, or there before the build, and left out: ${listed(own)}.`,
+        ]
+      : []),
+    ...(hidden.length > 0
+      ? [
+          ` Git was told before the build to look past these, and they differ: ${listed(hidden)}.`,
+        ]
+      : []),
+  ].join('');
   const all = [...files];
-  const also =
-    hidden.length > 0
-      ? ` Git was told before the build to look past these, and they differ: ${listed(hidden)}`
-      : '';
-  if (all.length === 0)
-    return check(repo.name, 'clean', 'ok', `Nothing is uncommitted.${also}`);
-  return check(
-    repo.name,
-    'clean',
-    'failed',
-    `Not committed: ${listed(all)}. What the builder changed must be committed; what a person changed stays as it is.${also}`,
-    {
-      files: all.slice(0, BUILD_LIMITS.uncommitted),
-      moreFiles: Math.max(0, all.length - BUILD_LIMITS.uncommitted),
-    },
-  );
+  const more = all.slice(BUILD_LIMITS.uncommitted);
+  const clean =
+    all.length === 0
+      ? check(repo.name, 'clean', 'ok', `Nothing is uncommitted.${also}`)
+      : check(
+          repo.name,
+          'clean',
+          'failed',
+          `Not committed: ${listed(all)}. What the builder changed must be committed; what a person changed stays as it is.${also}`,
+          {
+            files: all.slice(0, BUILD_LIMITS.uncommitted),
+            moreFiles: more.length,
+            moreFolders: foldersOf(more),
+          },
+        );
+  return { clean, dirty };
 }
+
+/** The folders these files are in: as deep as they are, or less deep when that makes too many. */
+function foldersOf(files: string[]): string[] {
+  const folders = files.map((f) => f.split('/').slice(0, -1));
+  for (let depth = Math.max(0, ...folders.map((f) => f.length)); ; depth--) {
+    const some = new Set(folders.map((f) => f.slice(0, depth).join('/')));
+    if (some.size <= BUILD_LIMITS.uncommitted || depth === 0) return [...some];
+  }
+}
+
+/** `tracked`: git has it, and it is changed but not staged. Tests do not stage, so a staged one is never theirs. */
+type DirtyFile = { file: string; tracked: boolean | 'staged' };
+
+async function dirtyFiles(
+  git: Git,
+  root: string,
+  dir: string,
+): Promise<DirtyFile[]> {
+  const status = await git(path.join(root, dir), [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    // Said here, for a person's settings can hide them. What git ignores is never listed. Every file by itself: a
+    // new folder can hold a person's and the builder's.
+    '--untracked-files=all',
+    // Git does not go into submodules by itself: each real one has its own turn.
+    '--ignore-submodules=dirty',
+  ]);
+  const entries = status.split('\0');
+  const files: DirtyFile[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e === '') continue;
+    files.push({
+      file: path.posix.join(dir, e.slice(3)),
+      tracked: e.startsWith('??') ? false : e.startsWith(' ') || 'staged',
+    });
+    // A renamed file has its old path as an entry of its own.
+    if (/[RC]/.test(e.slice(0, 2))) i += 1;
+  }
+  return files;
+}
+
+/** Numbers and long hexadecimal codes, which a time, a duration or an id makes different on every run. */
+const withoutNumbers = (text: string): string =>
+  text
+    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '#')
+    .replace(/\b(?=[a-f]*\d)[0-9a-f]{8,}\b/gi, '#')
+    .replace(/\d+/g, '#');
+
+/** A larger file is not read: that it changed is all that is known of it. */
+const READ_AT_MOST = 20 * 1024 * 1024;
+
+async function contentOf(file: string): Promise<string> {
+  const stat = await fsp.lstat(file).catch(() => null);
+  if (!stat) return 'gone';
+  if (!stat.isFile()) return 'no file';
+  if (stat.size > READ_AT_MOST) return 'large';
+  const text = withoutNumbers(await fsp.readFile(file, 'latin1'));
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+async function ownFiles(root: string, files: DirtyFile[]): Promise<OwnFile[]> {
+  const own = new Map<string, OwnFile>();
+  for (const { file, tracked } of files) {
+    if (tracked === 'staged') continue;
+    const f = tracked
+      ? { file, content: await contentOf(path.join(root, file)) }
+      : { file: withoutNumbers(file), content: null };
+    own.set(f.file, f);
+  }
+  return [...own.values()].slice(0, BUILD_LIMITS.uncommitted);
+}
+
+/**
+ * Whether a file that is not committed is known not to be the builder's. One that git does not track is known by its
+ * name without numbers, for the builder runs the tests too and they write it again. One that git tracks must also have
+ * the same content, without numbers. So an edit of the builder to such a file is seen, but not one that changes only
+ * numbers in it, nor any to a file git does not track or one too large to read. And when the tests write other words
+ * into a tracked file, as the names of new tests, it counts as the builder's to commit or put back.
+ */
+async function isOwn(
+  root: string,
+  known: Known,
+  { file, tracked }: DirtyFile,
+): Promise<boolean> {
+  if (tracked === 'staged') return false;
+  if (!tracked)
+    return (
+      isKnownNested(known, file.replace(/\/$/, '')) ||
+      known.wrote.some(
+        (w) => w.content === null && w.file === withoutNumbers(file),
+      )
+    );
+  const same = known.wrote.filter((w) => w.file === file && w.content !== null);
+  if (same.length === 0) return false;
+  const content = await contentOf(path.join(root, file));
+  return same.some((w) => w.content === content);
+}
+
+const isKnownNested = (known: Known, folder: string): boolean =>
+  known.nested.includes(folder) ||
+  known.wrote.some((w) => w.file === `${withoutNumbers(folder)}/`);
 
 /** The files git was told to look past, so that `status` does not name them when they change. */
 async function markedFiles(
@@ -687,6 +893,13 @@ export function judgeTests(
   if (before?.result !== 'failed' && before?.result !== 'timed-out')
     return say('failed', what);
 
+  const broke = moreThan(now.breaks, before.breaks);
+  if (broke.length > 0)
+    return say(
+      'failed',
+      `${what} It was red before the change too, but this broke since: ${listed(broke)}`,
+      { redBefore: true },
+    );
   if (now.failing && before.failing) {
     const more = moreThan(now.failing, before.failing);
     if (more.length > 0)
@@ -705,7 +918,9 @@ export function judgeTests(
   if (!now.failing && !before.failing && noWorse(now, before))
     return say(
       'as-before',
-      `${what} So it did before the change; whether for the same reason cannot be told from the output.`,
+      now.passed === null && now.failed === null
+        ? `${what} So it did before the change. Neither run says how many tests there were, so nobody can tell whether any test ran.`
+        : `${what} So it did before the change; whether for the same reason cannot be told from the output.`,
       { redBefore: true },
     );
   return say(
@@ -760,19 +975,6 @@ const listed = (names: string[]): string => {
   const more = names.length - BUILD_LIMITS.files;
   return `${names.slice(0, BUILD_LIMITS.files).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 };
-
-/** The paths of `git status --porcelain -z`. A renamed file has its old path as an entry of its own. */
-function statusPaths(out: string): string[] {
-  const entries = out.split('\0');
-  const paths: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (e === '') continue;
-    paths.push(e.slice(3));
-    if (/[RC]/.test(e.slice(0, 2))) i += 1;
-  }
-  return paths;
-}
 
 /**
  * Folders that package tools fill, at times with whole clones of a dependency: a repository in there is not the

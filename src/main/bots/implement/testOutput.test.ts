@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { BUILD_LIMITS } from '../../../shared/botBuild';
 import { plainLine, testReader } from './testOutput';
 
-const read = (text: string) => {
+const whole = (text: string) => {
   const r = testReader();
   for (const l of text.split('\n')) r.line(plainLine(l));
   return r.end();
+};
+/** Without what broke, which has tests of its own. */
+const read = (text: string) => {
+  const { breaks: _, ...counts } = whole(text);
+  return counts;
 };
 
 describe('what a test command printed', () => {
@@ -116,6 +121,32 @@ ERROR tests/test_b.py - ImportError: no module
     const one = ' FAIL  a.test.ts > one\n      Tests  1 failed | 1 passed (2)';
     expect(read(one).failing).toHaveLength(1);
     expect(read(`${one}\n${line}`).failing).toBeNull();
+  });
+
+  it('keeps what broke by file, code and words, once for each place', () => {
+    const cs = (at: string) =>
+      `/src/A.cs(${at}): error CS1002: ; expected [/src/A.csproj::TargetFramework=net8.0]`;
+    expect(
+      whole(
+        [
+          cs('3,5'),
+          cs('3,5'),
+          cs('9,1'),
+          "\u001b[96msrc/a.ts\u001b[0m:1:7 - \u001b[91merror\u001b[0m\u001b[90m TS2322: \u001b[0mType 'x'.",
+          "src/b.ts(1,7): error TS2322: Type 'y'.",
+          'CSC : error CS5001: No Main',
+          'Test host process crashed : Stack overflow.',
+        ].join('\n'),
+      ).breaks,
+    ).toEqual([
+      '/src/A.cs: CS1002: ; expected',
+      '/src/A.cs: CS1002: ; expected',
+      'CSC: CS5001: No Main',
+      'Test host process crashed : Stack overflow.',
+      "src/a.ts: TS2322: Type 'x'.",
+      "src/b.ts: TS2322: Type 'y'.",
+    ]);
+    expect(whole('all is well').breaks).toEqual([]);
   });
 
   it('counts the errors of vitest as failures', () => {

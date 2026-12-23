@@ -19,7 +19,7 @@ import type { Repo, Task } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import type { GatedConfig } from '../../services/commandsFor';
 import { runWithInput } from '../../services/prSummary';
-import { aTest } from '../../test-helpers/build';
+import { aDone, aRound, aTest } from '../../test-helpers/build';
 import {
   cleanupTempRepos,
   commitFile,
@@ -85,8 +85,11 @@ beforeEach(() => {
 });
 afterEach(cleanupTempRepos);
 
-const checkIt = (baseline: TestOutcome[] = [], before: Build['before'] = []) =>
-  checkRound(deps, { taskId: 't1', baseline, before }, signal);
+const checkIt = (
+  baseline: TestOutcome[] = [],
+  before: Build['before'] = [],
+  rounds: Build['rounds'] = [],
+) => checkRound(deps, { taskId: 't1', baseline, before, rounds }, signal);
 const of = (checks: CheckOutcome[], what: CheckOutcome['what'], at = 0) =>
   checks.filter((c) => c.what === what)[at];
 /** The tests of the repository: a script that prints `out` on standard error and ends with `code`. */
@@ -284,7 +287,11 @@ describe('the check after a round', () => {
     task = { ...task, worktreePath: path.join(worktree, 'gone') };
     await expect(checkIt()).rejects.toThrow('ENOENT');
     await expect(
-      checkRound(deps, { taskId: null, baseline: [], before: [] }, signal),
+      checkRound(
+        deps,
+        { taskId: null, baseline: [], before: [], rounds: [] },
+        signal,
+      ),
     ).rejects.toThrow('gone');
   });
 
@@ -369,7 +376,7 @@ describe('a repository inside the repository', () => {
       { taskId: 't1' },
       signal,
     );
-    expect(before).toEqual([
+    expect(before).toMatchObject([
       { repoId: 'r1', nested: ['vendor/old'], marked: [] },
     ]);
     let checks = await checkIt(baseline, before);
@@ -450,6 +457,16 @@ describe('the tests of a repository', () => {
     }
     script(1, "'vitest' is not recognized as an internal or external command,");
     expect((await outcome()).result).toBe('not-run');
+    for (const said of [
+      '/usr/bin/python: No module named pytest',
+      'zsh: command not found: vitest',
+      "The term 'dotnet' is not recognized as a name of a cmdlet",
+    ]) {
+      script(1, said);
+      expect(await outcome()).toMatchObject({ result: 'not-run', exitCode: 1 });
+    }
+    script(1, 'a.cs(1,1): error CS0246: No module named x');
+    expect((await outcome()).result).toBe('failed');
     // They ran: what is missing is something after them.
     script(127, 'Tests:       1 failed, 1 total\n');
     expect((await outcome()).result).toBe('failed');
@@ -490,7 +507,7 @@ describe('the tests of a repository', () => {
     script(0);
     let n = 0;
     run.mockImplementation(async (...a) => {
-      writeFileSync(path.join(worktree, `run${++n}.log`), '');
+      commitFile(worktree, `run${++n}.ts`, 'x');
       return runWithInput(...a);
     });
     const checks = await checkIt();
@@ -565,6 +582,117 @@ describe('the tests of a repository', () => {
   });
 });
 
+describe('what the tests themselves write', () => {
+  /** Tests that write `file` with `text`, both JavaScript; `n` counts the runs. */
+  const writes = (file: string, text: string) => {
+    gated.run = { test: 'node ../tests.cjs' };
+    writeFileSync(
+      path.join(path.dirname(worktree), 'tests.cjs'),
+      `const fs = require('node:fs');
+      let n = 1; try { n = Number(fs.readFileSync('../n', 'utf8')) + 1; } catch {}
+      fs.writeFileSync('../n', String(n));
+      fs.writeFileSync(${file}, ${text});`,
+    );
+  };
+  const start = () => baselineOf(deps, { taskId: 't1' }, signal);
+  const runTests = () =>
+    testOutcome(deps, { repo: deps.repo('r1') as Repo, worktree }, signal);
+
+  it.each([
+    ['a report', "'report.xml'", "'<ok/>'"],
+    ['a report with the time in its name', '`report-${n}.xml`', "'<ok/>'"],
+    ['a tracked file, each time anew', "'README.md'", '`run ${n}`'],
+  ])('is not held against a round: %s', async (_, file, text) => {
+    writes(file, text);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    // The builder runs them too.
+    await runTests();
+    const first = await checkIt(baseline, before);
+    expect(failedChecks({ checks: first })).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(3);
+    const again = await checkIt(baseline, before, [aRound({ checks: first })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+  });
+
+  it('is known from an earlier round when the baseline did not write it', async () => {
+    script(0);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    writes("'report.xml'", "'<ok/>'");
+    const checks = await checkIt(baseline, before);
+    expect(failedChecks({ checks })).toEqual([]);
+    expect(of(checks, 'tests').wrote).toMatchObject([{ file: 'report.xml' }]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+    expect(of(again, 'clean').says).toContain('report.xml');
+  });
+
+  it('does not hide what the builder left or changed', async () => {
+    writes("'README.md'", '`run ${n}`');
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    writeFileSync(path.join(worktree, 'README.md'), 'edited');
+    writeFileSync(path.join(worktree, 'forgotten.ts'), 'x');
+    const checks = await checkIt(baseline, before);
+    expect(of(checks, 'clean').files.toSorted()).toEqual([
+      'README.md',
+      'forgotten.ts',
+    ]);
+    // The run wrote over the one and left the other: neither is its own now.
+    expect(of(checks, 'tests').wrote).toEqual([]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(of(again, 'clean').files).toContain('forgotten.ts');
+  });
+
+  it('can be a repository', async () => {
+    script(0);
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    run.mockImplementationOnce(async (...a) => {
+      const made = path.join(worktree, 'tmp', 'repo-1');
+      mkdirSync(made, { recursive: true });
+      git(made, 'init', '-q');
+      return runWithInput(...a);
+    });
+    const checks = await checkIt(baseline, before);
+    expect(failedChecks({ checks })).toEqual([]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(failedChecks({ checks: again })).toEqual([]);
+  });
+
+  it('leaves what was uncommitted before the build to nobody', async () => {
+    writeFileSync(path.join(worktree, 'setup.lock'), 'x');
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    expect(of(await checkIt(baseline, before), 'clean').state).toBe('ok');
+  });
+});
+
+describe('files a person left', () => {
+  it('make the tests wait: the build does too', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    script(0);
+    writeFileSync(path.join(worktree, 'mine.ts'), 'x');
+    const report = aDone({
+      leftAlone: [{ repo: 'shop-api', file: 'mine.ts' }],
+    });
+    const checks = await checkIt([], [], [aRound({ report })]);
+    expect(of(checks, 'tests').state).toBe('skipped');
+    expect(of(checks, 'clean').files).toEqual(['mine.ts']);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('are told by their folder when they are too many to keep', async () => {
+    const dir = path.join(worktree, 'pile', 'deep');
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < BUILD_LIMITS.uncommitted + 1; i++)
+      writeFileSync(path.join(dir, `f${i}`), '');
+    const clean = of(await checkIt(), 'clean');
+    expect(clean).toMatchObject({ moreFiles: 1, moreFolders: ['pile/deep'] });
+  });
+});
+
 describe('tests held against the ones before', () => {
   const red = (failing: string[] | null, over: Partial<TestOutcome> = {}) =>
     aTest({
@@ -575,6 +703,7 @@ describe('tests held against the ones before', () => {
       failing,
       ...over,
     });
+  const uncounted = { passed: null, failed: null };
   const missing = red(null, {
     result: 'not-run',
     exitCode: 127,
@@ -677,6 +806,30 @@ describe('tests held against the ones before', () => {
       red(['a', 'b']),
       { state: 'failed', compared: true },
     ],
+    [
+      'broken since',
+      red(null, { ...uncounted, breaks: ['A.cs: CS1002: ; expected'] }),
+      red(null, uncounted),
+      { state: 'failed', redBefore: true },
+    ],
+    [
+      'broken in one more place',
+      red(null, { ...uncounted, breaks: ['A.cs: x', 'B.cs: x'] }),
+      red(null, { ...uncounted, breaks: ['B.cs: x'] }),
+      { state: 'failed' },
+    ],
+    [
+      'broken since, with the same counts',
+      red(null, { breaks: ['A.cs: x'] }),
+      red(null),
+      { state: 'failed' },
+    ],
+    [
+      'broken as before',
+      red(null, { ...uncounted, breaks: ['B.cs: x'] }),
+      red(null, { ...uncounted, breaks: ['A.cs: x', 'B.cs: x'] }),
+      { state: 'as-before', compared: false },
+    ],
     ['never started', missing, missing, { state: 'skipped', computer: true }],
     ['starts no more', missing, aTest(), { state: 'failed', computer: false }],
     [
@@ -690,6 +843,14 @@ describe('tests held against the ones before', () => {
     ['never a command', none, none, { state: 'skipped', computer: false }],
   ])('%s', (_, now, before, want) => {
     expect(judgeTests(now, before)).toMatchObject(want);
+  });
+
+  it('says it when nobody can tell whether any test ran', () => {
+    const none = red(null, uncounted);
+    expect(judgeTests(none, none).says).toContain(
+      'nobody can tell whether any test ran',
+    );
+    expect(judgeTests(red(null), red(null)).says).not.toContain('any test ran');
   });
 
   it('names the new ones only', () => {
