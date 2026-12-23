@@ -1,6 +1,6 @@
 # Confluence as a brain's wiki (design, 2026-12-23)
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-23.
 
 ## Intent
 
