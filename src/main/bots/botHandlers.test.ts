@@ -2777,6 +2777,35 @@ describe('the Brain keeper on the screens', () => {
     expect((await on['bot:run'](P, 'im1'))?.build?.id).toBe('b1');
   });
 
+  it('shows a build whose run is not kept any more, and tells the lane of a pause at once', async () => {
+    const build = aBuild({ project: P, runId: 'gone', state: 'ready' });
+    const recheck = vi.fn(async () => undefined);
+    const lane = {
+      recheck,
+      all: () => [build],
+      state: () => ({
+        current: null,
+        going: false,
+        wait: null,
+        standsStill: false,
+        unreadable: [],
+        owed: [],
+        resting: [],
+      }),
+    };
+    const on = h({
+      builds: { all: () => [build], tokensToday: () => 0 },
+      bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
+    });
+    expect(await on['bot:run'](P, 'gone')).toMatchObject({
+      run: { id: 'gone', implement: { result: 'clear' } },
+      build: { id: 'b1' },
+    });
+    await on['bot:pause'](P, true);
+    await on['bot:pause'](P, false);
+    expect(recheck).toHaveBeenCalledTimes(2);
+  });
+
   it('Try again leaves an item that a build on this computer is stuck on', async () => {
     await h()['bot:add'](P, 'implementer');
     ado.add(23);

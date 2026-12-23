@@ -33,7 +33,14 @@ export type BuildAct =
   | 'openTab';
 
 /** Why the build that holds the lane does not go on (the lane's `LaneWait`). */
-export type BuildWait = BotWait | 'build-limit' | 'tracker' | 'later';
+export type BuildWait =
+  | BotWait
+  /** The bot was put back to practising, and the build is a real one. */
+  | 'practising'
+  | 'build-limit'
+  | 'tracker'
+  | 'later'
+  | 'no-connection';
 
 /** What the lane knows of a build that its record does not. */
 export type BuildFacts = {
@@ -64,6 +71,10 @@ export type BuildFacts = {
   comment: string | null;
   /** Why the item does not show yet how the build ended. */
   owed: string | null;
+  /** It waits for the bot to be switched on again, or is paused for long (`LaneState.standsStill`). */
+  standsStill?: boolean;
+  /** Its setup failed and nothing is built in its repository until a person does something (`setupFails.ts`). */
+  holdsRepository?: boolean;
 };
 export type Folder = { path: string; as: string };
 
@@ -88,8 +99,10 @@ export type BuildWaits = {
   says: string;
   /** Nothing happens until the person does something. */
   yours: boolean;
-  /** There when it is the person's: that nothing else is built meanwhile, and what ends that. */
+  /** That nothing else is built meanwhile, and what ends that: when it is the person's, or stands still. */
   holds?: string;
+  /** It goes on by itself, but not before a person switches the bot on, or ends a pause that is long already. */
+  standsStill?: true;
 };
 
 export type BuildTestView = {
@@ -261,6 +274,13 @@ export type BuildView = {
   };
   /** Its task, when that is still on this computer. */
   taskId: string | null;
+  /**
+   * What becomes of the task of a build that was let go: it goes by itself a little later, it was finished, or it
+   * stays, as there is work in it or that cannot be told. Null when it is gone, and for any other build.
+   */
+  taskAfter: 'later' | 'finished' | 'stays' | null;
+  /** It failed, and nothing is built in this repository until a person does something; null when that is not so. */
+  holdsRepository: string | null;
   startedAt: string;
   endedAt: string | null;
   canOpenPulls: boolean;
@@ -294,7 +314,13 @@ export type BuildingView = {
     waits: BuildWaits | null;
   } | null;
   /** The project's repositories in which no build starts for a while, after a task could not be set up there. */
-  resting: { repository: string; says: string; until: string }[];
+  resting: {
+    repository: string;
+    says: string;
+    /** Null: until a person does something about the build that failed, whose run this is. */
+    until: string | null;
+    runId: string | null;
+  }[];
   /** The project has a build only a newer Shellie can read; until that ends it starts no other. */
   newer: string | null;
   /** Why nothing is built here though the bot could: the builds on this computer could not be read. */
@@ -326,7 +352,13 @@ export type BuildLog = {
 };
 
 /** How a person's action ended, with the reason in plain words when it did not go. */
-export type BuildActed = { ok: true } | { ok: false; reason: string };
+export type BuildActed =
+  | {
+      ok: true;
+      /** What could not be done with it. */
+      note?: string;
+    }
+  | { ok: false; reason: string };
 export type BuildTakenOver =
   | {
       ok: true;
@@ -336,6 +368,8 @@ export type BuildTakenOver =
       /** The tab goes on in the bot's session; false: it is a new one. */
       goesOn: boolean;
       tabError: string | null;
+      /** What could not be done with it. */
+      note?: string;
     }
   | { ok: false; reason: string };
 
@@ -346,6 +380,10 @@ export const LOG_LINES = 200;
 export const FOLLOW_MS = 60_000;
 
 export const YOU_STOPPED = 'You stopped it.';
+
+/** Why a person cannot finish the task of a build that goes on; one that waits is not called working. */
+export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
+  `The ${bot} is ${isWorking ? 'working' : 'not done'} here. Take the task over, or let go of the item, first.`;
 
 /** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */
 export const BUILD_REFUSALS = {
@@ -415,7 +453,18 @@ export function buildRefusal(
   }
 }
 
+/** The waits that only a person ends, beside those the build itself names. */
+const YOURS: BuildWait[] = ['practising', 'no-connection'];
+
 const WAITS: Record<BuildWait, Omit<BuildWaits, 'yours'>> = {
+  practising: {
+    why: 'person',
+    says: 'The bot is back to practising, and this build is a real one. It goes on when the bot is live again.',
+  },
+  'no-connection': {
+    why: 'person',
+    says: 'The project’s connection is not in Shellie any more.',
+  },
   'build-limit': {
     why: 'limit',
     says: 'Its tokens for today are used up. It goes on tomorrow, or when you raise its limit.',
@@ -514,10 +563,18 @@ export function hiding(folders: Folder[]): (text: string) => string {
   return (text) => rules.reduce((t, r) => t.replace(r.at, () => r.as), text);
 }
 
+const holdsWords = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task'>,
+): string =>
+  lostTask(b, f)
+    ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
+    : `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? 'take it over or ' : ''}let it go.`;
+
 /** Why the build does not go on now; null when it does, or has ended. */
 export function buildWaits(
   b: Pick<Build, 'state' | 'waitsFor' | 'reason' | 'step'>,
-  f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task'>,
+  f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task' | 'standsStill'>,
 ): BuildWaits | null {
   if (!holdsLane(b) || f.going) return null;
   const reason = b.reason === null ? null : hiding(f.folders)(b.reason);
@@ -530,7 +587,18 @@ export function buildWaits(
         ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
         : `Nothing else is built on this computer until you go on${openTask(f) ? ', take over' : ''} or let it go.`,
     };
-  const by = (w: Omit<BuildWaits, 'yours'>) => ({ ...w, yours: false });
+  if (f.wait !== null && YOURS.includes(f.wait))
+    return {
+      ...WAITS[f.wait],
+      yours: true,
+      holds: holdsWords(b, f),
+    };
+  const by = (w: Omit<BuildWaits, 'yours'>) => ({
+    ...w,
+    yours: false,
+    ...(w.why === 'paused' ? { holds: holdsWords(b, f) } : {}),
+    ...(f.standsStill ? { standsStill: true as const } : {}),
+  });
   // What keeps the lane now says more than what ended the last step.
   if (f.wait === null)
     return by({ why: 'restart', says: 'It goes on by itself in a moment.' });
@@ -552,18 +620,42 @@ export function buildWaits(
   }
 }
 
-/** The same on the page of another project, which shows nothing else of the build. */
-export const elsewhere = (
+/** How the bot stands in the project of a build, for the page of another project: "The bot is …". */
+const STANDS: Partial<Record<BuildWait, string>> = {
+  off: 'is off',
+  'switched-off': 'was switched off',
+  'team-paused': 'is paused for the whole team',
+  paused: 'is paused',
+  'no-brain': 'cannot read the brain',
+  'no-bot': 'is gone or off',
+  'needs-tick': 'needs your OK again',
+  'model-missing': 'has no model to go on with',
+  held: 'cannot start',
+  practising: 'is back to practising',
+};
+
+/** The same on the page of another project, which shows nothing else of the build: which one, where and why. */
+export function elsewhere(
   waits: BuildWaits | null,
-  b: Pick<Build, 'item'>,
+  b: Pick<Build, 'item' | 'step'>,
   project: string,
-): BuildWaits | null =>
-  waits?.yours
-    ? {
-        ...waits,
-        says: `The bot waits for you on #${b.item.itemId} ${b.item.title} in ${project}.`,
-      }
-    : waits;
+  wait: BuildWait | null,
+): BuildWaits | null {
+  if (!waits) return null;
+  const item = `#${b.item.itemId} ${b.item.title}`;
+  const half = b.step === 'task' ? 'begun' : 'half built';
+  const says = (): string => {
+    if (wait === 'no-connection')
+      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Take it over or let it go in its task.`;
+    const stands = wait && STANDS[wait];
+    if (stands)
+      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on, take over or let it go there.`;
+    if (waits.yours)
+      return `The bot waits for you on ${item} in ${project}. ${waits.says}`;
+    return `This computer builds one item at a time, and ${item} in ${project} has its turn. It waits: ${waits.says}`;
+  };
+  return { ...waits, says: says() };
+}
 
 /** The builder's last session, which a tab can go on in. */
 export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
@@ -840,6 +932,15 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       since: f.going ? (last?.callAt ?? null) : null,
     },
     taskId: f.task?.id ?? null,
+    taskAfter:
+      b.state !== 'let-go' || !f.task
+        ? null
+        : f.task.done
+          ? 'finished'
+          : b.taskLeaves || f.owed !== null
+            ? 'later'
+            : 'stays',
+    holdsRepository: f.holdsRepository ? (b.repositories[0] ?? null) : null,
     startedAt: b.startedAt,
     endedAt: b.endedAt,
     canOpenPulls: can('openPulls'),

@@ -4,6 +4,7 @@ import {
   REPLY_LINE,
 } from '../../../shared/botImplement';
 import type { BotPage } from '../../../shared/bots';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
 import { carriesTags, hasTag } from '../../../shared/botTags';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
@@ -93,6 +94,7 @@ function setup(
         async ({ id }: { id: number }, _o?: { strict?: boolean }) =>
           of(id).comments ?? [],
       ),
+      details: vi.fn(async ({ id }: { id: number }) => details(of(id))),
     },
     marks: {
       taggedItems: vi.fn(
@@ -138,6 +140,27 @@ function setup(
   return { d, tracker, items };
 }
 
+/** The item as a tracker tells it whole: its tags among the fields, and what every write moves among the others. */
+const details = (i: {
+  title: string;
+  tags: string[];
+  rev?: number;
+  text?: string;
+}): ItemDetails => ({
+  title: i.title,
+  place: PLACE,
+  headline: [
+    { label: 'Title', value: i.title },
+    { label: 'State', value: 'To Do' },
+    { label: 'Tags', value: i.tags.join('; ') },
+  ],
+  texts: [{ label: 'Description', text: i.text ?? 'As it was.' }],
+  other: [{ name: 'System.ChangedDate', value: `rev ${i.rev}` }],
+  url: '',
+  links: [],
+  comments: [],
+});
+
 const look = (
   d: ImplementLookDeps,
   o: Partial<Parameters<typeof lookTriaged>[1]> = {},
@@ -166,6 +189,33 @@ async function both(fake: Partial<Fake>, o: Parameters<typeof setup>[1] = {}) {
   });
   return { found: (await look(d)).found, target };
 }
+
+describe('setup commands that wait for a yes', () => {
+  const waits = (w: boolean) => {
+    const s = setup([{ id: 1 }]);
+    const setupWaits = vi.fn(async () => w);
+    return { d: { ...s.d, setupWaits }, setupWaits };
+  };
+  it('keep the bot from a check that could not be built, and say where the yes is given', async () => {
+    const { d } = waits(true);
+    const { note, found } = await look(d);
+    expect(found).toEqual([]);
+    expect(note).toMatch(/setup commands of web .*yes.*settings of web/);
+  });
+  it('count for the bot that looks, and for a build that begins; not for a try', async () => {
+    const { d, setupWaits } = waits(true);
+    await look(d);
+    expect(setupWaits).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'web' }),
+      BOT,
+    );
+    expect(await lookBlocked(d, undefined, {})).toContain('setup commands');
+    expect(await lookBlocked(d)).toBeNull();
+  });
+  it('that were accepted keep nothing', async () => {
+    expect((await look(waits(false).d)).found).toHaveLength(1);
+  });
+});
 
 describe('which items the Implementer takes', () => {
   it.each<[string, Partial<Fake>]>([

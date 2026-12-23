@@ -16,6 +16,7 @@ import {
   type BotItem,
 } from '../../../shared/botTracker';
 import type { BotPage } from '../../../shared/bots';
+import type { ItemDetails } from '../../../shared/tracker';
 import type { Repo, Task } from '../../../shared/types';
 import { isSameUser, stateCategoryOf } from '../../../shared/workItemStart';
 import { activeWorkspaces } from '../../../shared/workspaces';
@@ -46,7 +47,12 @@ export type ImplementLookDeps = {
   tracker: {
     items: Pick<
       ItemsPart,
-      'forBot' | 'forStart' | 'typeStates' | 'pullRequests' | 'comments'
+      | 'forBot'
+      | 'forStart'
+      | 'typeStates'
+      | 'pullRequests'
+      | 'comments'
+      | 'details'
     >;
     marks: Pick<MarksPart, 'taggedItems' | 'staleBotClaims'>;
     repos: Pick<ReposPart, 'isPublic'>;
@@ -65,7 +71,14 @@ export type ImplementLookDeps = {
     free: (bot: BotPage) => boolean;
     /** The last check of the item on this computer, when it came to clear. */
     run: (key: string) => Pick<BotRun, 'id' | 'implement'> | null;
+    /** Whether nothing is built in this repository now, as its setup failed (`setupFails.ts`). */
+    rests?: (repository: string) => Promise<boolean>;
   };
+  /**
+   * Whether the setup commands of this repository wait for the person's yes on this computer. With the bot that looks:
+   * only when it may build here, as a check runs no setup.
+   */
+  setupWaits?: (r: WorkRepository, bot?: BotPage) => Promise<boolean>;
   /** The project's repositories with role `work`. */
   workRepositories: () => Promise<WorkRepository[]>;
   now: () => number;
@@ -199,7 +212,48 @@ export const heardOf = (
     .digest('hex')
     .slice(0, 16);
 
-/** Whether the item is as a check that came to clear left it: the same revision, and the same said by people. */
+/** Fields that move with the item's state, its place on a board or any write, and so with what the bot does itself. */
+const MOVES =
+  /(?:Changed(?:Date|By)|StateChangeDate|Activated(?:Date|By)|Reason|BoardColumn\w*|BoardLane|Rank|Priority\w*Order|BacklogPriority)$/;
+
+/**
+ * What a person can change of an item, as one short text: its title, its texts, its fields and the tags that are not
+ * the Implementer's. Its state and who has it are for `readTarget` to judge, its comments for `heardOf`.
+ */
+export const contentOf = (
+  item: Pick<ItemDetails, 'title' | 'headline' | 'texts' | 'other'>,
+): string => {
+  const tags = (value: string) =>
+    value
+      .split(/[;,]/)
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => t !== '' && !t.startsWith('implementer-'))
+      .sort();
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        item.title,
+        item.texts.map((t) => [t.label, t.text]),
+        item.headline.flatMap(({ label, value }) =>
+          ['Title', 'State', 'Assigned to'].includes(label)
+            ? []
+            : label === 'Tags' || label === 'Labels'
+              ? tags(value).map((t) => ['tag', t])
+              : [[label, value]],
+        ),
+        item.other.flatMap(({ name, value }) =>
+          MOVES.test(name) ? [] : [[name, value]],
+        ),
+      ]),
+    )
+    .digest('hex')
+    .slice(0, 16);
+};
+
+/**
+ * Whether the item is as a check that came to clear left it. At the same revision nobody touched it; at another one it
+ * is what a person can change of it that counts, for the bot's own tags move an item too. And people said the same.
+ */
 export async function isAsChecked(
   d: Pick<ImplementLookDeps, 'tracker'>,
   place: string,
@@ -207,12 +261,16 @@ export async function isAsChecked(
   run: Pick<BotRun, 'implement'>,
 ): Promise<boolean> {
   const given = run.implement?.given;
-  if (given?.rev === undefined || given.rev !== item.rev) return false;
+  if (given?.rev === undefined) return false;
+  const key = botItemKey(place, item.repo, item.id);
+  if (
+    given.rev !== item.rev &&
+    (given.content === undefined ||
+      contentOf(await d.tracker.items.details(key)) !== given.content)
+  )
+    return false;
   // An edited comment need not move the item.
-  const comments = await d.tracker.items.comments(
-    botItemKey(place, item.repo, item.id),
-    { strict: true },
-  );
+  const comments = await d.tracker.items.comments(key, { strict: true });
   return heardOf(comments) === given.comments;
 }
 
@@ -234,10 +292,14 @@ const publicOf = (
 /**
  * Why the bot does not look at all, as its page says it; null when it may. A run, a try and a post ask too, with the
  * item they are about (`at`): what anyone can write must not reach the agent, nor its questions what anyone can read.
+ *
+ * `builds`: a build may follow, or begins now. Then the setup commands need a yes too: without one no task can be set
+ * up, so the check would be paid for nothing.
  */
 export async function lookBlocked(
   d: ImplementLookDeps,
   at?: { place: string; repo: string | null },
+  builds?: { bot?: BotPage },
 ): Promise<string | null> {
   if (!d.brain) return 'The project has no brain yet.';
   const repos = await d.workRepositories();
@@ -253,7 +315,22 @@ export async function lookBlocked(
   );
   const all =
     home && !isAsked ? [...repos, { place: home, name: home }] : repos;
-  return publicBlocked(d, all);
+  return (
+    (await publicBlocked(d, all)) ??
+    (builds ? await setupBlocked(d, repos, builds.bot) : null)
+  );
+}
+
+/** That the setup commands of a repository wait for a yes on this computer, and where it is given; null when none do. */
+async function setupBlocked(
+  d: Pick<ImplementLookDeps, 'setupWaits'>,
+  repos: WorkRepository[],
+  bot?: BotPage,
+): Promise<string | null> {
+  for (const r of repos)
+    if (await d.setupWaits?.(r, bot))
+      return `The setup commands of ${r.name} wait for your yes on this computer. Read and accept them in the settings of ${r.name}.`;
+  return null;
 }
 
 /** Why a bot may not work with these repositories, by the first that is public or may be; null when it may. */
@@ -283,6 +360,8 @@ export type RepositoryPlace = {
   name: string;
   place: string;
   identity: string | null;
+  /** `unusualPort` of that address: another port can be another server. */
+  port?: string | null;
 };
 
 /**
@@ -364,7 +443,9 @@ export async function lookTriaged(
     seen: Map<string, number>;
   },
 ): Promise<{ found: BotFound[]; note?: string }> {
-  const note = (await lookBlocked(d)) ?? (await projectBlocked(d, o.place));
+  const note =
+    (await lookBlocked(d, undefined, { bot: o.bot })) ??
+    (await projectBlocked(d, o.place));
   if (note) return { found: [], note };
 
   const { since } = o.bot;
@@ -529,6 +610,9 @@ async function lookCleared(
     const takeOver = hasTag(item.tags, IMPLEMENTER_TAGS.claim);
     const holds =
       run && !takeOver && (await isAsChecked(d, o.place, item, run));
+    // It would stand before the items of other repositories at every look. One that somebody changed is checked again.
+    const home = run?.implement?.repositories[0];
+    if (holds && home !== undefined && (await cleared.rests?.(home))) continue;
     return [
       {
         itemId: item.id,

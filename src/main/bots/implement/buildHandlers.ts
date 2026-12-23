@@ -39,6 +39,8 @@ import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
 import { buildStepOf } from './buildProgress';
 import type { BuildStore } from './BuildStore';
+import type { BotRun } from '../BotStore';
+import { clearSaid } from './handOver';
 import { stuckComment } from './item';
 import type { Lane } from './lane';
 
@@ -159,6 +161,10 @@ export function createBuildHandlers(d: Deps) {
       owed: owed
         ? `The work item does not show this yet: ${owed.reason} Shellie tries again by itself.`
         : null,
+      standsStill: isCurrent && now.standsStill,
+      holdsRepository: now.resting.some(
+        (r) => r.until === null && r.build === b.id,
+      ),
     };
   };
   const viewOf = (lane: Lane, b: Build): BuildView =>
@@ -168,9 +174,13 @@ export function createBuildHandlers(d: Deps) {
     const lane = d.lane();
     if (!lane) return [];
     let over = 0;
+    // A person has to do something about these too.
+    const held = new Set(
+      lane.state().resting.flatMap((r) => (r.until === null ? [r.build] : [])),
+    );
     return lane
       .all(project)
-      .filter((b) => isOpenBuild(b) || ++over <= BUILDS_SHOWN)
+      .filter((b) => isOpenBuild(b) || held.has(b.id) || ++over <= BUILDS_SHOWN)
       .map((b) => viewOf(lane, b));
   };
 
@@ -179,6 +189,39 @@ export function createBuildHandlers(d: Deps) {
     const lane = d.lane();
     const b = lane?.all(project).find((x) => x.runId === runId);
     return lane && b ? viewOf(lane, b) : null;
+  };
+
+  /** The check a build came of, by the build, for one whose run is not kept any more. */
+  const runOf = (project: string, runId: string): BotRun | null => {
+    const b = d
+      .lane()
+      ?.all(project)
+      .find((x) => x.runId === runId);
+    if (!b) return null;
+    return {
+      id: b.runId,
+      botId: b.bot,
+      kind: 'implementer',
+      itemId: b.item.itemId,
+      repo: b.item.repo,
+      itemTitle: b.item.title,
+      startedAt: b.startedAt,
+      endedAt: b.startedAt,
+      read: [],
+      outcome: b.practising ? 'tried' : 'posted',
+      reason: null,
+      sessionId: null,
+      model: b.model,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      posted: !b.practising,
+      notes: ['The check itself is not kept any more.'],
+      feedback: null,
+      ...(b.practising ? { shadow: true as const } : {}),
+      implement: clearSaid(b),
+    };
   };
 
   const unreadWords = (): string | null => {
@@ -225,14 +268,16 @@ export function createBuildHandlers(d: Deps) {
         itemId: b.item.itemId,
         itemTitle: b.item.title,
         going: state.going,
-        waits: b.project === project ? waits : elsewhere(waits, b, name),
+        waits:
+          b.project === project ? waits : elsewhere(waits, b, name, state.wait),
       },
       resting: state.resting
         .filter((r) => r.project === project)
         .map((r) => ({
           repository: r.repository,
           says: `The last task in ${r.repository} could not be set up: ${hide(r.reason)}`,
-          until: new Date(r.until).toISOString(),
+          until: r.until === null ? null : new Date(r.until).toISOString(),
+          runId: lane.all(project).find((x) => x.id === r.build)?.runId ?? null,
         })),
       newer: state.unreadable.some(
         (u) => u.project === null || u.project === project,
@@ -279,11 +324,13 @@ export function createBuildHandlers(d: Deps) {
     what: BuildAct,
     run: (lane: Lane, b: Build) => Promise<T>,
   ): Promise<T | { ok: false; reason: string }> => {
-    d.connectionOf(project);
     if (!d.builds) return no(BUILD_REFUSALS.off);
     const lane = d.lane();
     if (!lane) return no(unreadWords() ?? BOT_REFUSALS.notStarted);
     const b = lane.all(project).find((x) => x.id === buildId);
+    // A task is to be had back also when its project's connection is gone.
+    if (!b || !['takeOver', 'openTab', 'letGo'].includes(what))
+      d.connectionOf(project);
     if (!b) return no(BUILD_REFUSALS.gone);
     const facts = factsOf(lane, b);
     // A press after the one that opened them gets what that one did.
@@ -358,7 +405,10 @@ export function createBuildHandlers(d: Deps) {
         const r = isTaken
           ? no(BUILD_REFUSALS.gone)
           : await lane.takeOver(buildId);
-        if (r.ok) return showTab(b, r.taskId, r.session, false);
+        if (r.ok) {
+          const shown = await showTab(b, r.taskId, r.session, false);
+          return shown.ok && r.note ? { ...shown, note: r.note } : shown;
+        }
         // It is the person's already, maybe since the lane was asked.
         const now = find(project, buildId);
         const facts = now && factsOf(lane, now);
@@ -467,6 +517,7 @@ export function createBuildHandlers(d: Deps) {
     handlers,
     viewsOf,
     ofRun,
+    runOf,
     buildingOf,
     changed,
     /** A line an agent of a build printed, without secrets (`BuildNeeds.onLine`). */

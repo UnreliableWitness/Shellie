@@ -125,3 +125,15 @@ it('refuses when git cannot tell', async () => {
     await pushBlocked(async () => [URL], m.wt, { ...asked, identity: null }),
   ).toContain('cannot tell where git would push web');
 });
+
+it('takes another port for another server', async () => {
+  const m = made();
+  const to = (url: string) => git(m.wt, 'config', 'remote.origin.pushurl', url);
+  to('https://github.com:8443/acme/web.git');
+  expect(await m.ask()).not.toBeNull();
+  // The scheme's own port, and the one GitHub names for ssh through a firewall, are the same place.
+  to('https://github.com:443/acme/web.git');
+  expect(await m.ask()).toBeNull();
+  to('ssh://git@ssh.github.com:443/acme/web.git');
+  expect(await m.ask()).toBeNull();
+});

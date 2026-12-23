@@ -5,15 +5,15 @@ import {
   isUnbilled,
   type Build,
 } from '../../../shared/botBuild';
+import { finishWaitsWords } from '../../../shared/buildView';
+import type { NotBuilt } from '../../../shared/botImplement';
 import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
 import { activeWorkspaces, taskConnectionId } from '../../../shared/workspaces';
-import {
-  BOT_WORKS_HERE,
-  buildUnreadHere,
-  type TaskServices,
-} from '../../tasks/taskServices';
+import { samePath } from '../../paths';
+import { setupWaits } from '../../services/commandsFor';
+import { buildUnreadHere, type TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import type { Room } from '../ceiling';
 import type { BuildBlock } from '../scheduler';
@@ -28,6 +28,13 @@ import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
 import type { PushUrls } from './pushPlace';
+import {
+  homesThatFailed,
+  setupMarkOf,
+  setupRest,
+  type SetupRest,
+} from './setupFails';
+import { namedWork } from './steps';
 import { tellChanges } from './tellChanges';
 import { countUsed } from './used';
 
@@ -47,7 +54,7 @@ export type LaneDeps = {
   steps: PipelineSteps;
   services: Pick<
     TaskServices,
-    'ops' | 'setup' | 'pulls' | 'summaryOf' | 'addHours'
+    'ops' | 'setup' | 'pulls' | 'summaryOf' | 'addHours' | 'commandsFor'
   >;
   tasks: () => Task[];
   repos: () => Repo[];
@@ -62,12 +69,13 @@ export type LaneDeps = {
   ) => Promise<
     ItemDeps & ImplementDeps & RepositoryPlaces & { pushUrls: PushUrls }
   >;
-  putRight: (project: string) => Promise<Build[]>;
+  /** `silent`: the builds that are stuck and may not say so on their item now. */
+  putRight: (project: string, silent: string[]) => Promise<Build[]>;
+  /** Whether the project's connection is still in Shellie. Without it nothing can be said on its items any more. */
+  connected: (project: string) => boolean;
   /** `BotScheduler.buildBlock`. */
   blocked: (
-    project: string,
-    bot: string,
-    model: string,
+    build: Pick<Build, 'project' | 'bot' | 'model' | 'practising'>,
   ) => Promise<BuildBlock | null>;
   modelOf: (project: string, bot: string) => string | null;
   /** Whether the person's OK on this computer covers building. */
@@ -76,8 +84,8 @@ export type LaneDeps = {
   usage: Pick<UsageStore, 'setBillable'>;
   /** `StepsDeps.root`. */
   root: string;
-  /** Ends every process that has this mark of an agent call (`BuildRound.mark`). */
-  endMarked: (mark: string) => Promise<void>;
+  /** Ends every process with this mark of an agent call (`BuildRound.mark`) or of a run of the tests (`testMark`). */
+  endMarked: (mark: string, of: 'agent' | 'tests') => Promise<void>;
   event?: ImplementEvent;
   changed: () => void;
   now: () => number;
@@ -92,18 +100,25 @@ const MINUTE = 60_000;
 const RETRY_MS = 10 * MINUTE;
 /** The same when a limit ended it while its own still has room: that of the subscription, which says no more. */
 const LIMIT_RETRY_MS = 30 * MINUTE;
-/** How long a repository rests after a task could not be set up in it. */
-export const SETUP_REST_MS = 60 * MINUTE;
-
-type Rest = {
-  project: string;
-  repository: string;
-  reason: string;
-  until: number;
-};
+/** A timer that fires so long after Shellie heard of a sleep: the computer is awake, and nobody told. */
+const SLEPT_MS = 5 * MINUTE;
+/** A pause a person may have forgotten, while the build in it keeps every other one from starting. */
+const LONG_PAUSE_MS = 60 * MINUTE;
+/** Waits that end only when a person does something, so they are told at once. */
+const STANDS_STILL: LaneWait[] = [
+  'off',
+  'switched-off',
+  'no-bot',
+  'needs-tick',
+];
 
 /** Why nothing goes on now, for the page. `tracker`: the items could not be asked about yet. */
-export type LaneWait = BuildBlock['wait'] | 'build-limit' | 'tracker' | 'later';
+export type LaneWait =
+  | BuildBlock['wait']
+  | 'build-limit'
+  | 'tracker'
+  | 'later'
+  | 'no-connection';
 
 export type LaneState = {
   /** The build that holds the lane, over all projects. */
@@ -111,12 +126,14 @@ export type LaneState = {
   /** A step of it runs now. */
   going: boolean;
   wait: LaneWait | null;
+  /** It waits for the bot to be switched on again, or is paused for long: the person is told. */
+  standsStill: boolean;
   /** Builds in the file this Shellie cannot read and that may still go on: their projects start no other. */
   unreadable: { project: string | null; taskId: string | null }[];
   /** Ends the tracker does not know of yet, with why; they are tried again. */
   owed: { id: string; project: string; reason: string }[];
-  /** Repositories in which no build starts for a while. */
-  resting: Rest[];
+  /** Repositories in which no build starts, for a while or until a person does something. */
+  resting: ({ project: string } & SetupRest)[];
 };
 
 /** What a person's action needs of the lane (`laneActs.ts`). */
@@ -144,10 +161,13 @@ export type LaneCore = {
 
 export function createLane(d: LaneDeps) {
   const { builds } = d;
+  const ANOTHER = 'Another build is going on this computer.';
   const windows = tellChanges(d.changed);
   let closed = false;
-  let asleep = false;
+  /** Since when the computer sleeps, as far as Shellie heard. */
+  let asleep: number | null = null;
   let wait: LaneWait | null = null;
+  let standsStill = false;
   let going: {
     id: string;
     abort: AbortController;
@@ -163,32 +183,72 @@ export function createLane(d: LaneDeps) {
   /** Those where something went wrong since: they are read once more when the tracker answers. */
   const doubted = new Set<string>();
   const notBefore = new Map<string, number>();
-  const rests = new Map<string, Rest>();
+  /** The settings of the repositories whose setup failed, as last read (`setupFails.ts`). */
+  const setupMarks = new Map<string, string | null>();
   /** The builds a person's action is at, with the end of the last one. */
   const acting = new Map<string, Promise<unknown>>();
   const counter = stepCounter(d);
   /**
-   * An agent that a crash of Shellie left running, ended before anything else works in its task: two in one worktree
-   * would write over each other. By the mark of its own call, for other agents run on this computer too.
+   * An agent or tests that a crash of Shellie left running, ended before anything else works in the task: two in one
+   * worktree would write over each other. By the mark of that very call, for other agents run on this computer too.
    */
-  const lastMark = builds.current()?.rounds.at(-1)?.mark;
-  const swept: Promise<void> = lastMark
-    ? d
-        .endMarked(lastMark)
-        .catch((e: unknown) =>
-          console.warn('[builds] an agent was not ended', errorMessage(e)),
-        )
-    : Promise.resolve();
+  const before = builds.current();
+  const lastMark = before?.rounds.at(-1)?.mark;
+  const swept: Promise<unknown> = Promise.all(
+    [
+      ...(lastMark ? [d.endMarked(lastMark, 'agent')] : []),
+      ...(before?.testMark ? [d.endMarked(before.testMark, 'tests')] : []),
+    ].map((ended) =>
+      ended.catch((e: unknown) =>
+        console.warn('[builds] a process was not ended', errorMessage(e)),
+      ),
+    ),
+  );
 
   const restKey = (project: string, repository: string) =>
     `${project}\n${repository.toLowerCase()}`;
-  const restOf = (b: Build): Rest | null => {
-    const key = restKey(b.project, b.repositories[0] ?? '');
-    const rest = rests.get(key);
-    if (rest && rest.until > d.now()) return rest;
-    rests.delete(key);
-    return null;
+  /** Reads the settings of a build's home repository as they are now; null when that cannot be done. */
+  const setupMark = async (
+    project: string,
+    repository: string,
+  ): Promise<string | null> => {
+    try {
+      const work = await (await d.item(project)).workRepositories();
+      const at = namedWork(work).find(
+        (r) => r.name.toLowerCase() === repository.toLowerCase(),
+      );
+      const repo = at && d.repos().find((r) => samePath(r.path, at.path));
+      return repo ? setupMarkOf(await d.services.commandsFor(repo)) : null;
+    } catch {
+      return null;
+    }
   };
+  const restOf = (project: string, repository: string): SetupRest | null =>
+    setupRest(
+      builds.all(project),
+      repository,
+      setupMarks.get(restKey(project, repository)) ?? null,
+      d.now(),
+    );
+  /** `restOf`, by the settings of this moment. */
+  const restNow = async (
+    project: string,
+    repository: string,
+  ): Promise<SetupRest | null> => {
+    if (restOf(project, repository) === null) return null;
+    setupMarks.set(
+      restKey(project, repository),
+      await setupMark(project, repository),
+    );
+    return restOf(project, repository);
+  };
+  const resting = (): LaneState['resting'] =>
+    d.projects().flatMap((project) =>
+      homesThatFailed(builds.all(project)).flatMap((repository) => {
+        const rest = restOf(project, repository);
+        return rest ? [{ project, ...rest }] : [];
+      }),
+    );
 
   /** Also the task of a build that ended before it knew it. */
   const taskOf = (b: Build): Task | null =>
@@ -200,8 +260,16 @@ export function createLane(d: LaneDeps) {
       .unreadable()
       .some((u) => u.project === null || u.project === project);
 
+  /** Why the bot may not go on with the build, or write of its own accord. One that cannot be told is none. */
+  const blockOf = (b: Build): Promise<BuildBlock | null> =>
+    d.blocked(b).catch(() => null);
+  /** A bot that a person put back to practising writes nothing by itself, not for a build from before either. */
+  const isPractising = async (b: Build): Promise<boolean> =>
+    !b.practising && (await blockOf(b))?.wait === 'practising';
+
   const ends = createLaneEnds({
     ...d,
+    isPractising,
     changed: windows.now,
     taskOf,
     // The tracker answers again: whatever else went wrong meanwhile is put right before the next step.
@@ -268,17 +336,9 @@ export function createLane(d: LaneDeps) {
         if (b.waitsFor === 'limit')
           notBefore.set(b.id, d.now() + LIMIT_RETRY_MS);
         return;
-      case 'failed': {
-        const repository = b.repositories[0] ?? '';
-        rests.set(restKey(b.project, repository), {
-          project: b.project,
-          repository,
-          reason: b.reason ?? 'The task could not be set up.',
-          until: d.now() + SETUP_REST_MS,
-        });
+      case 'failed':
         await end(b, 'giveBack');
         return;
-      }
       case 'let-go':
         await end(b, b.discarded ? 'discarded' : 'letGo');
         return;
@@ -328,6 +388,15 @@ export function createLane(d: LaneDeps) {
 
   const steps: PipelineSteps = {
     ...d.steps,
+    // It writes on the item. What stops a build stops it here too, before the next time that is asked.
+    startItem: async (b) => {
+      const block = await blockOf(b);
+      if (block?.stops) {
+        going?.abort.abort('paused' satisfies StopFor);
+        throw new Error('The bot may not go on now.');
+      }
+      return d.steps.startItem(b);
+    },
     save: async (b) => {
       const was = builds.get(b.id);
       const kept = await d.steps.save(b);
@@ -337,19 +406,32 @@ export function createLane(d: LaneDeps) {
     },
   };
 
-  const go = (build: Build): void => {
+  /** Ends the agent when its bot may not go on, and looks then why. */
+  const watch = async (): Promise<void> => {
+    const now = going;
+    const b = now && builds.get(now.id);
+    if (!now || !b || !(await blockOf(b))?.stops) return;
+    now.abort.abort('paused' satisfies StopFor);
+    await now.done;
+    await tick();
+  };
+
+  const go = (from: Build): void => {
+    const build = { ...from, pausedAt: undefined };
     const abort = new AbortController();
     const run = async () => {
-      const unwatch = d.every(WATCH_MS, async () => {
-        const block = await d
-          .blocked(build.project, build.bot, build.model)
-          .catch(() => null);
-        if (block?.stops) abort.abort('paused' satisfies StopFor);
-      });
-      let b: Build;
+      const unwatch = d.every(WATCH_MS, async () => void watch());
+      let b: Build = build;
       try {
         await swept;
-        b = await inPrivate(await withFolders(build));
+        if (b.step === 'task' && !b.setUp)
+          b = {
+            ...b,
+            setupMark:
+              (await setupMark(b.project, b.repositories[0] ?? '')) ??
+              undefined,
+          };
+        b = await inPrivate(await withFolders(b));
         if (b.waitsFor !== 'person' || b.state !== 'waiting') {
           counter.begin(b);
           b = await withFolders(await advance(b, steps, abort.signal));
@@ -387,9 +469,17 @@ export function createLane(d: LaneDeps) {
     const now = righting.get(project);
     if (now) return now;
     const run = (async () => {
-      const gone = await d.putRight(project);
+      const silent: Build[] = [];
+      for (const b of builds.all(project))
+        if (b.state === 'stuck' && (await isPractising(b))) silent.push(b);
+      const gone = await d.putRight(
+        project,
+        silent.map((b) => b.id),
+      );
       righted.add(project);
       doubted.delete(project);
+      // Said on the item once the bot is live again.
+      for (const b of silent) if (!ends.owes(b.id)) await end(b, 'stuck');
       for (const b of gone) {
         // One that goes on sees that it ended, and does the rest itself.
         if (going?.id === b.id) await stop('restart', b.id);
@@ -401,14 +491,49 @@ export function createLane(d: LaneDeps) {
   };
 
   /** Why the build cannot go on now; null when it may. */
-  const waitOf = async (b: Build): Promise<LaneWait | null> => {
-    if ((notBefore.get(b.id) ?? 0) > d.now()) return 'later';
-    if (d.room(b).left <= 0) return 'build-limit';
-    return (await d.blocked(b.project, b.bot, b.model))?.wait ?? null;
+  const waitOf = async (
+    b: Build,
+  ): Promise<{ wait: LaneWait | null; stops: boolean }> => {
+    if (!d.connected(b.project)) return { wait: 'no-connection', stops: false };
+    const block = await d.blocked(b);
+    // What only a person ends is said before what ends by itself.
+    if (block?.stops) return block;
+    if ((notBefore.get(b.id) ?? 0) > d.now())
+      return { wait: 'later', stops: false };
+    if (d.room(b).left <= 0) return { wait: 'build-limit', stops: false };
+    return block ?? { wait: null, stops: false };
   };
 
-  const isOff = () => closed || asleep;
+  /** Keeps since when the bot is off or paused, also over a restart, and tells the person when that is long. */
+  const setPaused = async (id: string, stops: boolean): Promise<void> => {
+    const b = builds.get(id);
+    let since = b?.pausedAt;
+    if (
+      b &&
+      holdsLane(b) &&
+      !acting.has(id) &&
+      stops !== (since !== undefined)
+    ) {
+      since = stops ? new Date(d.now()).toISOString() : undefined;
+      await builds.save({ ...b, pausedAt: since });
+    }
+    setStill(
+      stops &&
+        ((wait !== null && STANDS_STILL.includes(wait)) ||
+          (since !== undefined &&
+            d.now() - Date.parse(since) >= LONG_PAUSE_MS)),
+    );
+  };
+  const setStill = (now: boolean) => {
+    if (standsStill === now) return;
+    standsStill = now;
+    windows.now();
+  };
+
+  const isOff = () => closed || asleep !== null;
   const look = async (): Promise<void> => {
+    // Before the page says it: a person may have changed what failed.
+    for (const r of resting()) await restNow(r.project, r.repository);
     await ends.pay((id) => acting.has(id));
     await tidy();
     if (isOff() || going) return;
@@ -420,10 +545,12 @@ export function createLane(d: LaneDeps) {
       ...doubted,
       ...(isFree(first) ? [first.project] : []),
     ])) {
-      if (righted.has(project)) continue;
+      if (righted.has(project) || !d.connected(project)) continue;
       if (handing.size > 0 || ends.owesIn(project)) {
-        if (project === first?.project) return;
-        continue;
+        if (project !== first?.project) continue;
+        // An end the tracker did not take is why; a hand-over is over in a moment.
+        if (ends.owesIn(project)) setWait('tracker');
+        return;
       }
       try {
         await right(project);
@@ -434,10 +561,13 @@ export function createLane(d: LaneDeps) {
       }
     }
     const b = builds.current();
-    if (!isFree(b)) return setWait(null);
-    if (b.state === 'waiting' && b.waitsFor === 'person') return setWait(null);
-    const why = await waitOf(b);
+    if (!isFree(b) || (b.state === 'waiting' && b.waitsFor === 'person')) {
+      setStill(false);
+      return setWait(null);
+    }
+    const { wait: why, stops } = await waitOf(b);
     setWait(why);
+    await setPaused(b.id, stops);
     // Meanwhile a person can have ended it, or the computer went to sleep.
     if (why !== null || isOff() || going || acting.has(b.id)) return;
     const now = builds.get(b.id);
@@ -470,7 +600,11 @@ export function createLane(d: LaneDeps) {
     });
     return looking;
   };
-  const stopTimer = d.every(LANE_TICK_MS, tick);
+  const stopTimer = d.every(LANE_TICK_MS, () => {
+    // Timers stand still in a sleep: one that runs so much later tells that it is over, whoever missed to say so.
+    if (asleep !== null && d.now() - asleep >= SLEPT_MS) asleep = null;
+    return tick();
+  });
 
   const alone = async <T>(id: string, fn: () => Promise<T>): Promise<T> => {
     const before = acting.get(id);
@@ -507,20 +641,39 @@ export function createLane(d: LaneDeps) {
     opened: counter.opened,
   };
 
+  const whyNot: NonNullable<Builder['whyNot']> = ({
+    project,
+    bot,
+    model,
+    practising,
+  }) => {
+    const no = (why: NotBuilt['why'], says: string | null = null) => ({
+      why,
+      says,
+    });
+    // Without a model, by the one the bot would use: the look and the job must get the same answer.
+    const by = model ?? d.modelOf(project, bot.id);
+    if (!d.mayBuild(project, bot)) return no('ok');
+    if (by === null || !isBotModel(by)) return no('agent');
+    if (whyNoBuild(by) !== null) return no('agent', whyNoBuild(by));
+    if (practising && builds.practisedToday()) return no('day');
+    if (core.taken()) return no('turn');
+    if (d.room({ project, bot: bot.id }).left <= 0) return no('limit');
+    if (isUnread(project))
+      return no('other', 'A newer Shellie began a build in this project.');
+    return isOff() ? no('other', 'Shellie was closing.') : null;
+  };
   const builder: Builder = {
-    free: ({ project, bot, model, practising }) => {
-      // Without a model, by the one the bot would use: the look and the job must get the same answer.
-      const by = model ?? d.modelOf(project, bot.id);
+    free: (o) => whyNot(o) === null,
+    whyNot,
+    mayBuild: d.mayBuild,
+    rests: async (project, repository) =>
+      (await restNow(project, repository)) !== null,
+    setupWaits: async (folder) => {
+      const repo = d.repos().find((r) => samePath(r.path, folder));
       return (
-        !isOff() &&
-        !core.taken() &&
-        !isUnread(project) &&
-        d.mayBuild(project, bot) &&
-        by !== null &&
-        isBotModel(by) &&
-        whyNoBuild(by) === null &&
-        d.room({ project, bot: bot.id }).left > 0 &&
-        !(practising && builds.practisedToday())
+        repo !== undefined &&
+        setupWaits(repo, (await d.services.commandsFor(repo)).gate)
       );
     },
     builds: {
@@ -536,11 +689,13 @@ export function createLane(d: LaneDeps) {
         // It would find a build whose item is not taken yet, and take it away.
         if (righting.size > 0)
           throw new Error('Shellie is still reading the items of its builds.');
-        const rest = restOf(b);
+        const rest = await restNow(b.project, b.repositories[0] ?? '');
         if (rest)
           throw new Error(
             `The last task in ${rest.repository} could not be set up: ${rest.reason}`,
           );
+        // Another one was faster while the settings were read.
+        if (core.taken()) throw new Error(ANOTHER);
         handing.add(b.id);
         try {
           return await builds.save(b);
@@ -592,12 +747,17 @@ export function createLane(d: LaneDeps) {
       windows.end();
     },
     sleep: (): void => {
-      asleep = true;
+      asleep = d.now();
       void stop('restart');
     },
     wake: (): void => {
-      asleep = false;
+      asleep = null;
       void tick();
+    },
+    /** A person paused a bot, switched it off or on, or changed whether it practises: heard at once, not in a while. */
+    recheck: async (): Promise<void> => {
+      await watch();
+      await tick();
     },
     /** Whether an agent or a command of a build runs now. */
     busy: (): boolean => going !== null,
@@ -606,9 +766,10 @@ export function createLane(d: LaneDeps) {
       current: builds.current(),
       going: going !== null,
       wait,
+      standsStill,
       unreadable: builds.unreadable(),
       owed: ends.list(),
-      resting: [...rests.values()].filter((r) => r.until > d.now()),
+      resting: resting(),
     }),
     /** The project's builds for its page, newest first. */
     all: (project: string): Build[] =>
@@ -619,7 +780,8 @@ export function createLane(d: LaneDeps) {
      */
     whyNotFinish: (taskId: string): string | null => {
       const b = buildIn(taskId);
-      if (b !== null && holdsLane(b)) return BOT_WORKS_HERE;
+      if (b !== null && holdsLane(b))
+        return finishWaitsWords('Implementer', going?.id === b.id);
       const unread = builds.unreadable();
       if (unread.some((u) => u.taskId === taskId)) return buildUnreadHere(true);
       const task = d.tasks().find((t) => t.id === taskId);
@@ -627,6 +789,31 @@ export function createLane(d: LaneDeps) {
       return project &&
         unread.some((u) => u.taskId === null && u.project === project)
         ? buildUnreadHere(false)
+        : null;
+    },
+    /**
+     * Why the project's connection cannot be removed now: a build of it goes on, or the item still has the hold of one
+     * that ended. What an end still had to do is done here, when the tracker answers; when it does not, there is
+     * nothing to wait for. Null when it can be removed.
+     */
+    whyNotDisconnect: async (project: string): Promise<string | null> => {
+      const b = builds.current();
+      const first = 'Take the task over, or let go of the item, first.';
+      if (b?.project === project)
+        return `The Implementer has not finished its build of #${b.item.itemId} ${b.item.title} in this project. ${first}`;
+      // Built and waiting for the person: nobody could open its pull requests any more, and it holds its item.
+      const ready = builds
+        .all(project)
+        .find((x) => x.state === 'ready' && !x.practising);
+      if (ready)
+        return `The Implementer built #${ready.item.itemId} ${ready.item.title} in this project, and it waits for you. Open its pull request, take the task over, or let go of the item, first.`;
+      await ends.payFor(project);
+      // What a crash left on the items; without the tracker there is no telling, and nothing to wait for.
+      if (d.connected(project) && !ends.owesIn(project))
+        await right(project).catch(() => undefined);
+      const held = ends.silentIn(project);
+      return held
+        ? `The Implementer is stuck on #${held.item.itemId} ${held.item.title} in this project, and still holds the item. ${first}`
         : null;
     },
     /** Whether the build works in this repository: it is not removed or moved meanwhile. */

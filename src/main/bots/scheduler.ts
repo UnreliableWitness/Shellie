@@ -1,3 +1,4 @@
+import type { Build } from '../../shared/botBuild';
 import type { BotHold, BotWait } from '../../shared/botView';
 import {
   blocksOf,
@@ -184,7 +185,11 @@ const STOPS_BUILD: BotWait[] = [
   'needs-tick',
 ];
 /** Why a build may not go on now, and whether one that is under way stops for it. */
-export type BuildBlock = { wait: BotWait; stops: boolean };
+export type BuildBlock = {
+  /** `practising`: the bot practises now, and the build is a real one. */
+  wait: BotWait | 'practising';
+  stops: boolean;
+};
 
 export type BotStatus = {
   wait: BotWait;
@@ -1070,17 +1075,23 @@ export function startBotScheduler(d: BotSchedulerDeps) {
      * Whether a build of the bot may go on now, by the conditions of every bot but the limits of the short runs, a
      * dream and another bot at work: those have nothing to do with a build. Null when it may.
      */
-    async buildBlock(
-      project: string,
-      botId: string,
-      model: string,
-    ): Promise<BuildBlock | null> {
+    async buildBlock({
+      project,
+      bot: botId,
+      model,
+      practising,
+    }: Pick<
+      Build,
+      'project' | 'bot' | 'model' | 'practising'
+    >): Promise<BuildBlock | null> {
       const { info, bots, unread } = await pages(project);
       const s = botsOf(d.settings(), project);
       const isFor = info && (s.onFor === null || s.onFor === info.onFor);
       if (!info || !isFor) return { wait: 'off', stops: true };
       const now = d.now();
       const bot = bots.find((b) => b.id === botId);
+      if (bot?.shadow === true && !practising)
+        return { wait: 'practising', stops: true };
       // An OK from before it could build lets it check and ask, not this.
       if (s.enabled && bot && !s.off.includes(botId) && !mayBuild(s, bot))
         return { wait: 'needs-tick', stops: true };

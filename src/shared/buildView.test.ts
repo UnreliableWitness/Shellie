@@ -238,15 +238,47 @@ describe('why it waits', () => {
   });
   it('is told on another project’s page with its item and project', () => {
     const b = aBuild({ state: 'waiting', waitsFor: 'person' });
-    expect(elsewhere(buildWaits(b, facts()), b, 'Shop')).toMatchObject({
-      says: 'The bot waits for you on #7 Item 7 in Shop.',
+    expect(elsewhere(buildWaits(b, facts()), b, 'Shop', null)).toMatchObject({
+      says: 'The bot waits for you on #7 Item 7 in Shop. It needs you before it can go on.',
       holds: expect.stringContaining('Nothing else is built'),
     });
     const by = buildWaits(
       aBuild({ state: 'waiting', waitsFor: 'limit' }),
       facts(),
     );
-    expect(elsewhere(by, b, 'Shop')).toBe(by);
+    expect(elsewhere(by, b, 'Shop', null)?.says).toContain(
+      '#7 Item 7 in Shop has its turn. It waits: ',
+    );
+  });
+  it.each([
+    ['paused', 'The bot is paused in Shop, with #7 Item 7 half built.'],
+    ['off', 'The bot is off in Shop,'],
+    ['no-bot', 'The bot is gone or off in Shop,'],
+    ['practising', 'The bot is back to practising in Shop,'],
+    ['build-limit', 'It waits: Its tokens for today are used up.'],
+  ] as const)('says elsewhere what keeps it: %s', (wait, says) => {
+    const b = aBuild({ state: 'waiting', step: 'build' });
+    const w = elsewhere(buildWaits(b, facts({ wait })), b, 'Shop', wait);
+    expect(w?.says).toContain(says);
+    expect(w?.says).toContain('#7 Item 7');
+    expect(w?.says).toContain('Shop');
+  });
+  it('is the person’s when the bot is back to practising, or the project gone', () => {
+    for (const wait of ['practising', 'no-connection'] as const)
+      expect(waits({ step: 'build' }, { wait })).toMatchObject({
+        yours: true,
+        why: 'person',
+        holds: expect.stringContaining('take it over or let it go'),
+      });
+  });
+  it('says what a pause holds up, and that it stands still', () => {
+    expect(
+      waits({ step: 'build' }, { wait: 'paused', standsStill: true }),
+    ).toMatchObject({
+      yours: false,
+      standsStill: true,
+      holds: expect.stringContaining('Nothing else is built'),
+    });
   });
   it('is the person’s, with the reason and what it holds up', () => {
     expect(waits({ waitsFor: 'person', reason: 'You stopped it.' })).toEqual({

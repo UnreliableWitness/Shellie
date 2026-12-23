@@ -5,7 +5,7 @@ import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
 import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
-import { BOT_WORKS_HERE } from '../../tasks/taskServices';
+import { finishWaitsWords } from '../../../shared/buildView';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
 import { aDone, aReview } from '../../test-helpers/build';
@@ -236,10 +236,12 @@ describe('the lane in the app', () => {
     const two = await a.start();
     await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
     expect(two.builds.all('c1')[0].taskId).toBe(taskId);
-    expect(two.lane.whyNotFinish(taskId!)).toBe(BOT_WORKS_HERE);
+    expect(two.lane.whyNotFinish(taskId!)).toBe(
+      finishWaitsWords('Implementer', true),
+    );
     await expect(
       a.h['tasks:finish'](taskId!, { rows: [] } as never),
-    ).rejects.toThrow(BOT_WORKS_HERE);
+    ).rejects.toThrow(finishWaitsWords('Implementer', true));
     expect(two.lane.usesRepo({ id: a.repoId, connectionId: 'c1' })).toBe(true);
     await a.h['tasks:discard'](taskId!);
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');

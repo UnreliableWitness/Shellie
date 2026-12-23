@@ -16,6 +16,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { isEnded } from '../../shared/botBuild';
 import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import type { Connection, Repo, Task } from '../../shared/types';
@@ -55,6 +56,7 @@ import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
+import { CHECK_MARK } from './implement/check';
 import { createLane, type Lane } from './implement/lane';
 import { createLaneTasks } from './implement/laneTasks';
 import { createSteps } from './implement/steps';
@@ -595,6 +597,10 @@ export async function startBots(d: StartBotsDeps): Promise<
     const read = await b.store.load();
     if (read.recovered)
       console.error('[builds] builds.json was unreadable and was moved away');
+    // The page of such a build is that of its run, and a new build of its item goes by it.
+    d.store.keepRuns((project, runId) =>
+      b.store.all(project).some((x) => x.runId === runId && !isEnded(x)),
+    );
     const room = (o: { project: string; bot: string }) =>
       tokenRoom(
         buildLimitOf(settingsOf(o.project), o.bot),
@@ -638,14 +644,15 @@ export async function startBots(d: StartBotsDeps): Promise<
       }),
       projects: () => Object.keys(d.settings.get().bots.projects),
       item,
-      putRight: (project) => implement.putRight(project),
-      blocked: (project, bot, model) =>
-        scheduler.buildBlock(project, bot, model),
+      putRight: (project, silent) => implement.putRight(project, silent),
+      connected: (project) => connection(project) !== null,
+      blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
       mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
       room,
       root,
-      endMarked: (mark) => endMarked(CALL_MARK, mark),
+      endMarked: (mark, of) =>
+        endMarked(of === 'agent' ? CALL_MARK : CHECK_MARK, mark),
       now: Date.now,
       every,
     });

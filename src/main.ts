@@ -2250,6 +2250,8 @@ async function boot(): Promise<void> {
       },
       builds: {
         whyNotFinish: (taskId) => bots?.lane?.whyNotFinish(taskId) ?? null,
+        whyNotDisconnect: async (project) =>
+          (await bots?.lane?.whyNotDisconnect(project)) ?? null,
         discarding: async (taskId) =>
           (await bots?.lane?.discarding(taskId)) ?? (() => undefined),
       },

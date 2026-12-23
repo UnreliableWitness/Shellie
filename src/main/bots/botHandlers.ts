@@ -704,6 +704,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
+  /** A build of the Implementer hears now that its bot was paused, switched off or on, or practises. */
+  const recheck = (): void => void d.bots()?.lane?.recheck();
+
   const builds = createBuildHandlers({
     ...d,
     lane: () => d.bots()?.lane ?? null,
@@ -1421,6 +1424,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }).finally(async () => {
         // Its page is gone: whatever failed after that, it does not go on here.
         if (removed) await d.bots()?.dropBot(project, botId);
+        if (removed) recheck();
         d.changed();
       });
       return {
@@ -1643,6 +1647,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           },
         };
       });
+      recheck();
       void d
         .bots()
         ?.lookNow(project)
@@ -1657,16 +1662,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const bot = bots.find((b) => b.id === botId);
       if (!bot) throw new Error(BOT_REFUSALS.gone);
       if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
-      return update(project, (s) => ({
+      const next = await update(project, (s) => ({
         ...s,
         accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
         acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
       }));
+      recheck();
+      return next;
     },
 
     'bot:switchOff': async (project) => {
       const c = connectionOf(project);
       const next = await update(project, (s) => ({ ...s, enabled: false }));
+      recheck();
       const now = d.bots()?.running() ?? null;
       if (now?.project === project) await d.bots()?.stopRun();
       // The courtesy list: best effort, the brain may be gone.
@@ -1690,7 +1698,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:pause': async (project, paused) => {
       connectionOf(project);
-      return update(project, (s) => ({ ...s, paused: paused === true }));
+      const next = await update(project, (s) => ({
+        ...s,
+        paused: paused === true,
+      }));
+      recheck();
+      return next;
     },
 
     'bot:teamPause': async (project, pause) => {
@@ -1706,6 +1719,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       // A shared brain sends the commit by itself once its git writes are quiet; colleagues have it at their next pull.
       d.afterBrainCommit(brain.id);
+      recheck();
       // This computer's own run stops now; a try by the person goes on.
       if (pause && runningOf(project)?.kind === 'run')
         await d.bots()?.stopRun();
@@ -1717,6 +1731,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await change(project, botId, ({ shadow: _was, ...live }) =>
         shadow === true ? { ...live, shadow: true } : live,
       );
+      recheck();
       if (shadow !== true) return;
       // Its live run here would still post. A practice run posts nothing, and a try is the person's own.
       const now = runningOf(project);
@@ -1734,6 +1749,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             ? [...new Set([...s.off, botId])]
             : s.off.filter((id) => id !== botId),
       }));
+      recheck();
       // Its run stops too; a try is the person's own and goes on.
       const now = runningOf(project);
       if (off === true && now?.kind === 'run' && now.botId === botId)
@@ -2213,7 +2229,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:run': async (project, runId) => {
       const c = connectionOf(project);
-      const run = d.store.run(project, runId);
+      const kept = d.store.run(project, runId);
+      const run = kept ?? builds.runOf(project, runId);
       if (!run) return null;
       const { bots } = await pagesOf(project);
       const build = run.implement ? builds.ofRun(project, runId) : null;

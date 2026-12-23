@@ -136,7 +136,20 @@ export type ImplementResult = Omit<ClearReport, 'verdict' | 'dropped'> & {
      * item is still at it, it can be built without another check.
      */
     rev?: number;
+    /** With `rev`: what a person can change of the item, as a fingerprint. The bot's own tags are not in it. */
+    content?: string;
   };
+  /** For a practice check that came to clear: why no build followed it. */
+  notBuilt?: NotBuilt;
+};
+
+/**
+ * Why a clear item was not built: the person's OK does not cover building, the agent cannot, today's limit of tokens
+ * or the one practice build of the day is used, or another build has its turn. `other` comes with its own words.
+ */
+export type NotBuilt = {
+  why: 'ok' | 'agent' | 'limit' | 'day' | 'turn' | 'other';
+  says: string | null;
 };
 
 /** Why a run or a post failed that wrote its comment and not its tags: its page must not say that nothing was posted. */

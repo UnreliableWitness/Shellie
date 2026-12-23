@@ -1994,7 +1994,12 @@ export type Channels = {
   'build:letGo': {
     args: [connectionId: string, buildId: string];
     result:
-      | { ok: true; taskStays: boolean; removedLater?: boolean }
+      | {
+          ok: true;
+          taskStays: boolean;
+          removedLater?: boolean;
+          note?: string;
+        }
       | { ok: false; reason: string };
   };
   /**

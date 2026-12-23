@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isUnbilled, type Build } from '../../../shared/botBuild';
+import { holdsLane, isUnbilled, type Build } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
@@ -88,6 +88,29 @@ export const buildDir = (root: string, buildId: string): string =>
 
 const zeros = (text: string): string[] => text.split('\0').filter(Boolean);
 
+/**
+ * The repositories that are here, as the check named them: by their folder in its run, which need not be what they are
+ * called in Shellie.
+ */
+export const namedWork = (
+  work: WorkRepository[],
+): { name: string; path: string }[] =>
+  work
+    .filter((r) => r.here)
+    .reduce<{ name: string; path: string }[]>(
+      (all, r) => [
+        ...all,
+        {
+          name: repoFolder(
+            r.name,
+            all.map((x) => x.name),
+          ),
+          path: r.path,
+        },
+      ],
+      [],
+    );
+
 /** The state machine's steps on the app's services. */
 export function createSteps(d: StepsDeps): PipelineSteps {
   const { ops, setup, launch, leaks } = d.services;
@@ -98,28 +121,8 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     return task;
   };
 
-  /**
-   * The repositories as the check named them: by their folder in its run, which need not be what they are called in
-   * Shellie.
-   */
-  const named = (work: WorkRepository[]) =>
-    work
-      .filter((r) => r.here)
-      .reduce<{ name: string; path: string }[]>(
-        (all, r) => [
-          ...all,
-          {
-            name: repoFolder(
-              r.name,
-              all.map((x) => x.name),
-            ),
-            path: r.path,
-          },
-        ],
-        [],
-      );
   const namesOf = async (b: Build) =>
-    named(await (await d.item(b.project)).workRepositories());
+    namedWork(await (await d.item(b.project)).workRepositories());
   const nameIn = (
     names: { name: string; path: string }[],
     repo: Repo,
@@ -155,6 +158,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       commands: d.services.commandsFor,
       mask: maskOf(b),
       env: async (repo) => d.services.testsEnv(repo),
+      mark: async (testMark) => {
+        const now = d.builds.get(b.id);
+        if (now && holdsLane(now)) await d.builds.save({ ...now, testMark });
+      },
     };
   };
 
@@ -274,7 +281,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       const deps = await d.item(b.project);
       const { itemId, repo, type, title, url } = b.item;
       // Asked anew: what follows runs commands on the word of whoever can write the item.
-      const blocked = await lookBlocked(deps, { place: deps.place, repo });
+      const blocked = await lookBlocked(deps, { place: deps.place, repo }, {});
       if (blocked) return { ok: false, reason: blocked };
       const others = await taken(b);
       if (others) return others;

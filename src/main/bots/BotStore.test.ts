@@ -51,6 +51,14 @@ describe('BotStore', () => {
     expect(again.runs('p2').map((r) => r.id)).toEqual(['other']);
     expect(again.runs('nobody')).toEqual([]);
   });
+  it('keeps an old run that something still needs', async () => {
+    const s = await open();
+    s.keepRuns((project, id) => project === 'p1' && id === 'r0');
+    for (let i = 0; i < 205; i += 1) await s.start('p1', run(`r${i}`));
+    expect(s.runs('p1').at(-1)?.id).toBe('r0');
+    expect(s.run('p1', 'r1')).toBeNull();
+    expect(s.runs('p1')).toHaveLength(201);
+  });
   it('a busy bot does not push out another bot’s runs', async () => {
     const s = await open();
     for (let i = 0; i < 3; i += 1)

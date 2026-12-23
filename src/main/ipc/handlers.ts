@@ -5057,6 +5057,9 @@ export function createHandlers(s: Services): Handlers {
     },
     'connections:remove': async (id) => {
       s.connections.get(id);
+      // A build could not tell its item any more how it ended.
+      const build = await s.builds?.whyNotDisconnect(id);
+      if (build) throw new Error(build);
       for (const r of s.repos.list())
         if (r.connectionId === id) await s.repos.setConnection(r.id, null);
       const archived = await brain.store.archiveByConnection(id);
