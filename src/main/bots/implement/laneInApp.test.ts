@@ -1,0 +1,279 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConnectionSchema } from '../../../shared/types';
+import { realGit } from '../../ipc/handlersHarness';
+import { runWithInput } from '../../services/prSummary';
+import { BOT_WORKS_HERE } from '../../tasks/taskServices';
+import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
+import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
+import { aDone, aReview } from '../../test-helpers/build';
+import { buildApp, waitUntil } from '../../test-helpers/buildApp';
+import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
+import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
+import { TrackerRegistry } from '../../trackers/TrackerRegistry';
+import { markOf } from './item';
+
+/** The lane with the app's own handlers, task services, steps, git and bots; only the agents' process is a stand-in. */
+
+const READY = ['triaged', 'size-s', 'risk-low'];
+const MODEL = 'claude-code:haiku';
+const ORG = 'https://dev.azure.com/acme';
+
+describe('the lane in the app', () => {
+  let server: AdoServer;
+  let ado: AdoItems;
+  beforeEach(async () => {
+    realGit();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    server = await startAdoServer();
+    ado = adoItems(server, { org: '', project: 'Shop', now: Date.now });
+    server.route('GET', '/Shop/_apis/wit/workitemtypes', {
+      body: {
+        value: [
+          { name: 'To Do', category: 'Proposed' },
+          { name: 'Doing', category: 'InProgress' },
+          { name: 'Done', category: 'Completed' },
+        ],
+      },
+    });
+    server.route('GET', '/_apis/connectionData', {
+      body: {
+        authenticatedUser: {
+          id: 'u1',
+          providerDisplayName: 'Robin',
+          properties: { Account: { $value: 'robin@example.com' } },
+        },
+      },
+    });
+    server.route('GET', '/_apis/projects/', {
+      body: { visibility: 'private' },
+    });
+    ado.add(7, {
+      'System.WorkItemType': 'Bug',
+      'System.Tags': READY.join('; '),
+    });
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await server.close();
+  });
+
+  type Kind = 'clear' | 'build' | 'review';
+  const app = async (o: { shadow?: boolean } = {}) => {
+    const web = makeRepo('web');
+    addOrigin(web);
+    const seen = {
+      calls: [] as {
+        kind: Kind;
+        cwd: string;
+        env: Record<string, string | undefined>;
+      }[],
+    };
+    /** What the builder waits for before it writes; a stop ends the wait. */
+    const held = { on: false };
+    const run: typeof runWithInput = async (command, x) => {
+      const report = /(\/\S*?\/out\/[\w-]+\.(?:json|md))/.exec(x.input)?.[1];
+      if (!report) return runWithInput(command, x);
+      const kind: Kind = report.includes(`${path.sep}review${path.sep}`)
+        ? 'review'
+        : report.includes(`${path.sep}build${path.sep}`)
+          ? 'build'
+          : 'clear';
+      seen.calls.push({ kind, cwd: x.cwd, env: { ...x.env } });
+      const text = {
+        clear: {
+          verdict: 'clear',
+          criteria: [{ text: 'total.mjs adds up', from: { item: true } }],
+          repositories: ['web'],
+          approach: 'A new file.',
+          questions: [],
+        },
+        build: aDone({
+          criteria: [
+            { criterion: 1, did: 'Adds total.mjs.', proof: 'A new test.' },
+          ],
+        }),
+        review: aReview(),
+      }[kind];
+      if (kind === 'review')
+        Object.assign(text, {
+          criteria: [
+            {
+              criterion: 1,
+              met: true,
+              says: 'It does.',
+              shows: ['total.mjs:1'],
+            },
+          ],
+        });
+      const id = `ses-${seen.calls.length}`;
+      const say = (line: unknown) => x.onLine?.(JSON.stringify(line));
+      say({ type: 'system', subtype: 'init', session_id: id });
+      say({
+        type: 'assistant',
+        session_id: id,
+        parent_tool_use_id: null,
+        message: {
+          id: `m-${id}`,
+          model: 'claude-haiku-5-5',
+          content: [],
+          usage: { input_tokens: 0, output_tokens: 900 },
+        },
+      });
+      if (kind === 'build') {
+        while (held.on) {
+          if (x.signal?.aborted) throw new Error('stopped');
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        if (!fs.existsSync(path.join(x.cwd, 'total.mjs'))) {
+          fs.writeFileSync(
+            path.join(x.cwd, 'total.mjs'),
+            'export const total = (l) => l.reduce((a, b) => a + b, 0);\n',
+          );
+          fs.writeFileSync(
+            path.join(x.cwd, 'total.test.mjs'),
+            "import assert from 'node:assert';\nimport test from 'node:test';\nimport { total } from './total.mjs';\ntest('adds', () => assert.equal(total([1, 2]), 3));\n",
+          );
+          git(x.cwd, 'add', '-A');
+          git(x.cwd, 'commit', '-q', '-m', 'Add the total');
+        }
+      }
+      fs.mkdirSync(path.dirname(report), { recursive: true });
+      fs.writeFileSync(report, JSON.stringify(text));
+      const result = {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: id,
+        result: 'done',
+        modelUsage: {
+          'claude-haiku-5-5': { inputTokens: 0, outputTokens: 1000 },
+        },
+      };
+      say(result);
+      return JSON.stringify(result);
+    };
+    const conn = ConnectionSchema.parse({
+      id: 'c1',
+      name: 'Shop',
+      organizationUrl: ORG,
+      project: 'Shop',
+      user: 'Robin',
+      userUniqueName: 'robin@example.com',
+      status: 'ok',
+      checkedAt: null,
+    });
+    // Only an address of Azure DevOps tells who sees a repository; what is asked of it is answered here.
+    const toServer: typeof fetch = (url, init) =>
+      fetch(String(url).replace(ORG, server.url), init);
+    const a = await buildApp({
+      conn,
+      trackers: (c) =>
+        new TrackerRegistry(c, toServer, async () => ['web'], NO_WIKI_CLONES),
+      token: async () => 'pat',
+      repo: web,
+      remote: `${ORG}/Shop/_git/web`,
+      model: MODEL,
+      run,
+      shadow: o.shadow,
+    });
+    return { ...a, seen, held };
+  };
+  const kinds = (a: Awaited<ReturnType<typeof app>>) =>
+    a.seen.calls.map((c) => c.kind);
+
+  it('builds what the check found clear: task, code, own check, review, ready', async () => {
+    const a = await app();
+    const s = await a.start();
+    await s.tick();
+    await waitUntil(
+      () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+    );
+    const [b] = s.builds.all('c1');
+    const task = a.taskOf(b)!;
+    expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+    expect(git(task.worktreePath!, 'log', '--format=%s', '-1').trim()).toBe(
+      'Add the total',
+    );
+    expect(b.rounds[0].checks.filter((c) => c.state !== 'ok')).toEqual([]);
+    expect(b.rounds[0].checks.map((c) => c.what)).toContain('tests');
+    // Its sessions are the task's in the ledger, and its tokens only its own limit's.
+    expect(task.botSessions).toEqual(
+      expect.arrayContaining([b.rounds[0].session, b.rounds[0].reviewSession]),
+    );
+    expect(s.builds.tokensToday('implementer', 'c1')).toBe(2000);
+    expect(s.store.runs('c1')).toHaveLength(1);
+    expect(s.store.runs('c1')[0].tokens).toBe(1000);
+    // The agents work outside the bots' folder, whose use is counted by the folder.
+    for (const c of a.seen.calls.slice(1))
+      expect(c.cwd).not.toContain(`${path.sep}bots${path.sep}`);
+    expect(ado.tags(7)).toContain(`implementer-working-${markOf(b.runId)}`);
+    expect(
+      a.events.filter(([n, p]) => n === 'bot.implement' && p.step === 'review'),
+    ).toHaveLength(1);
+    await s.bots.quit();
+  }, 60_000);
+
+  it('goes on after a quit in the same task, and Finish is refused and Discard stops it', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    const [{ taskId }] = one.builds.all('c1');
+    await one.bots.quit();
+    expect(one.builds.all('c1')[0]).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'restart',
+    });
+
+    const two = await a.start();
+    await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
+    expect(two.builds.all('c1')[0].taskId).toBe(taskId);
+    expect(two.lane.working(taskId!)).toBe(true);
+    await expect(
+      a.h['tasks:finish'](taskId!, { rows: [] } as never),
+    ).rejects.toThrow(BOT_WORKS_HERE);
+    expect(two.lane.usesRepo({ id: a.repoId, connectionId: 'c1' })).toBe(true);
+    await a.h['tasks:discard'](taskId!);
+    await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
+    expect(ado.tags(7)).toContain('implementer-check-failed');
+    expect(ado.tags(7).join()).not.toContain('implementer-working');
+    await two.bots.quit();
+  }, 60_000);
+
+  it('runs a check beside a build, and what the build used is not in the limit of the project', async () => {
+    const a = await app();
+    a.held.on = true;
+    // The first check used 1000 and the build 900 by now; together they would leave nothing.
+    a.settings.bots.projects.c1.limit = { kind: 'tokens', perDay: 1500 };
+    const s = await a.start();
+    await s.tick();
+    await waitUntil(() => s.builds.tokensToday('implementer', 'c1') === 900);
+    ado.add(8, { 'System.Tags': 'size-l' });
+    expect(s.lane.busy()).toBe(true);
+    const beside = await s.bots.tryItem('c1', 'implementer', 8);
+    expect(beside.outcome).toBe('tried');
+    expect(s.lane.busy()).toBe(true);
+    expect(s.builds.all('c1')).toHaveLength(1);
+    await s.bots.quit();
+  }, 60_000);
+
+  it('practises on a clear item without a write, once a day', async () => {
+    const a = await app({ shadow: true });
+    const s = await a.start();
+    const rev = ado.items.get(7)!.rev;
+    await s.tick();
+    await s.bots.lookNow('c1');
+    await waitUntil(
+      () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+    );
+    const [b] = s.builds.all('c1');
+    expect(b.practising).toBe(true);
+    expect(ado.items.get(7)!.rev).toBe(rev);
+    expect(ado.items.get(7)!.fields['System.State']).toBe('To Do');
+    expect(s.builds.practisedToday()).toBe(true);
+    await s.bots.quit();
+  }, 60_000);
+});

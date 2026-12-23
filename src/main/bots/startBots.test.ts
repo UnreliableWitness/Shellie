@@ -27,7 +27,13 @@ import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
 import { buildKey } from '../../shared/botFix';
-import { botRunsFor, botsDirOf, remoteRepoName, startBots } from './startBots';
+import {
+  BUILDS_ON,
+  botRunsFor,
+  botsDirOf,
+  remoteRepoName,
+  startBots,
+} from './startBots';
 
 let dir: string;
 let store: BotStore;
@@ -648,6 +654,16 @@ describe('the Implementer, on the app’s services', () => {
     expect(ado.tags(7)).toEqual(READY);
     expect(store.run('c1', 'lost')?.outcome).toBe('stopped');
   });
+});
+
+it('builds nothing yet: no lane, and no file of it', async () => {
+  expect(BUILDS_ON).toBe(false);
+  const s = await start();
+  expect(s.lane).toBeNull();
+  expect(s.atWork()).toBe(false);
+  s.wake();
+  await s.quit();
+  expect(fs.readdirSync(dir)).toEqual([]);
 });
 
 describe('remoteRepoName', () => {
