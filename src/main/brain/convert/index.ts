@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { docxToMarkdown } from './docx';
 import { drawioToMarkdown } from './drawio';
-import { mailToMarkdown, readMail } from './mail';
+import { mailToMarkdown, readMail, type MailMessage } from './mail';
 import { pdfToMarkdown } from './pdf';
 import { pptxToMarkdown } from './pptx';
 import { firstHeading, type ConvertOptions, type Converted } from './types';
@@ -34,9 +34,11 @@ function plain(markdown: string): Converted {
   };
 }
 
+/** `mail`: a .eml/.msg already read with `readMail`, converted as it is instead of parsed again. */
 export async function convertFile(
   absPath: string,
   opts: ConvertOptions = {},
+  mail?: MailMessage,
 ): Promise<Converted | 'unsupported' | 'not-a-mail'> {
   switch (path.extname(absPath).toLowerCase()) {
     case '.pdf':
@@ -55,11 +57,10 @@ export async function convertFile(
       return plain(xmlToMarkdown(await fs.readFile(absPath, 'utf8')));
     case '.eml':
     case '.msg': {
-      const mail = await readMail(
-        await fs.readFile(absPath),
-        path.extname(absPath),
-      );
-      return mail === 'not-a-mail' ? mail : mailToMarkdown(mail, opts);
+      const msg =
+        mail ??
+        (await readMail(await fs.readFile(absPath), path.extname(absPath)));
+      return msg === 'not-a-mail' ? msg : mailToMarkdown(msg, opts);
     }
     case '.md':
     case '.txt':

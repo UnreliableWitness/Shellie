@@ -2,8 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
+import { readMail } from './convert/mail';
 import { scaffoldBrain } from './scaffold';
 import {
   EMPTY_MAIL_MESSAGE,
@@ -13,6 +14,12 @@ import {
   removeSource,
 } from './sources';
 import { readState, writeState } from './state';
+
+// Counted, to see that a mail already read is not parsed again.
+vi.mock('./convert/mail', async (original) => {
+  const real = await original<typeof import('./convert/mail')>();
+  return { ...real, readMail: vi.fn(real.readMail) };
+});
 
 const VTT = `WEBVTT
 
@@ -223,6 +230,39 @@ describe('brain sources', () => {
     const attRow = rows.find((s) => s.path === a.path);
     expect(attRow?.attachedTo).toBe(r.path);
     expect(attRow).not.toHaveProperty('from');
+  });
+
+  it('takes a mail already read as it is, without parsing it again', async () => {
+    const fixtures = path.join(__dirname, 'convert', '__fixtures__', 'mail');
+    const f = path.join(root, 'quote.eml');
+    await fs.copyFile(path.join(fixtures, 'reply-en.eml'), f);
+    const buf = await fs.readFile(f);
+    const msg = await readMail(buf, '.eml');
+    if (msg === 'not-a-mail') throw new Error('not a mail');
+    vi.mocked(readMail).mockClear();
+    const r = await addSource(
+      git,
+      dir,
+      { file: f, mail: msg, buf },
+      'mail',
+      now,
+    );
+    if (!r.ok) throw new Error(r.message);
+    expect(readMail).not.toHaveBeenCalled();
+
+    // The same file added the usual way, to a brain of its own, gives the same source.
+    const other = path.join(root, 'other');
+    await scaffoldBrain(git, other, 'Acme');
+    const plain = await addSource(git, other, { file: f }, 'mail', now);
+    expect(readMail).toHaveBeenCalledTimes(1);
+    expect(plain).toEqual(r);
+    if (!plain.ok) throw new Error(plain.message);
+    expect(await fs.readFile(path.join(other, plain.path), 'utf8')).toBe(
+      await fs.readFile(path.join(dir, r.path), 'utf8'),
+    );
+    expect(
+      await fs.readFile(path.join(dir, r.path.replace(/\.md$/, '.eml'))),
+    ).toEqual(buf);
   });
 
   it("refuses Outlook's page with the plain words and writes nothing", async () => {

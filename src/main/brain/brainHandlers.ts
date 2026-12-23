@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import {
   BrainOptionsSchema,
@@ -221,23 +220,12 @@ import {
 } from './share/folder/scrubMarker';
 import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
-import { findSecrets, secretMessage, secretValues } from './secrets';
-import {
-  addSource,
-  countSources,
-  listSources,
-  noteMailAttachments,
-  removeSource,
-} from './sources';
-import {
-  NOT_CHOSEN_REASON,
-  attachmentChoices,
-  namedAttachments,
-  safeFileName,
-} from './mailAttachments';
+import { secretValues } from './secrets';
+import { addSource, countSources, listSources, removeSource } from './sources';
+import { attachmentChoices } from './mailAttachments';
+import { addMail } from './mailAdd';
 import { NOT_A_MAIL_MESSAGE } from './convert';
 import { readMail } from './convert/mail';
-import { guessSourceType, type MailAttachmentNote } from './sourceFile';
 import { recordRun, type RunRecorder } from './runRecorder';
 import type { RunLog } from './runLog';
 import { withTokens } from './runTokens';
@@ -248,25 +236,12 @@ import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
 import { oneLine } from '../../shared/text';
 import { taskFileOf } from '../docs/worktreeFiles';
 
-/** A mail Shellie could not read at all (gone, broken); never the library's own words. */
-const CANT_READ_MAIL_MESSAGE = "Shellie can't read this mail.";
 /** A file that is no mail was asked to go in as one. */
 const MAIL_TYPE_ONLY_MESSAGE =
   'only an Outlook mail (.eml or .msg) can go in as a mail; pick another type';
 /** A mail added to a brain whose skills could not be brought up to mails: it waits for them. */
 const MAIL_WAITS_FOR_SKILLS_MESSAGE =
   "Added. Shellie captures mails once this brain's skills are updated.";
-/** Why a ticked attachment stayed out, in plain words, for the mail's front matter. */
-const LEFT_OUT_REASON: Record<
-  Exclude<AddSourceResult, { ok: true }>['reason'],
-  string
-> = {
-  unsupported: "Shellie can't read this kind of file",
-  duplicate: 'Already in the brain',
-  'needs-ocr': 'It has no text Shellie can read',
-  secret: 'It looks like it holds a password or key',
-  error: 'Shellie could not read this file',
-};
 
 /** After a scrub of a brain in a Teams folder that had sent the value already. */
 const SENT_BEFORE =
@@ -1583,31 +1558,33 @@ export function createBrainHandlers(
       let b = live(id);
       const capture = captureWith(model);
       const out: AddSourceResult[] = [];
-      const add = async (
+      const added = async (
         file: string,
         type: SourceType,
+        r: AddSourceResult,
         note: string | undefined,
-        extra: {
-          attachedTo?: string;
-          mailAttachments?: MailAttachmentNote[];
-          keepOriginal?: boolean;
-        } = {},
-        queue = true,
       ) => {
-        const r = await addSource(
-          d.git,
-          b.path,
-          { file, note, ...extra },
-          type,
-          undefined,
-          { rasterize: d.rasterize },
-        );
         const bytes = await fs.stat(file).then(
           (s) => s.size,
           () => 0,
         );
         sourceAdded(type, formatOf(file), bytes, r, !!note?.trim());
-        if (r.ok && queue) capture(id, r.path);
+      };
+      const add = async (
+        file: string,
+        type: SourceType,
+        note: string | undefined,
+      ) => {
+        const r = await addSource(
+          d.git,
+          b.path,
+          { file, note },
+          type,
+          undefined,
+          { rasterize: d.rasterize },
+        );
+        await added(file, type, r, note);
+        if (r.ok) capture(id, r.path);
         return r;
       };
       const isMailPath = (p: string) => /^\.(eml|msg)$/i.test(path.extname(p));
@@ -1647,186 +1624,24 @@ export function createBrainHandlers(
           out.push(await add(f.path, type, f.note));
           continue;
         }
-        const format = path.extname(f.path).slice(1).toLowerCase();
-        const msg = await fs
-          .readFile(f.path)
-          .then((buf) => readMail(buf, path.extname(f.path)))
-          .catch(() => null);
-        if (msg === null || msg === 'not-a-mail') {
-          out.push({
-            ok: false,
-            reason: 'unsupported',
-            message: `${name}: ${msg === null ? CANT_READ_MAIL_MESSAGE : NOT_A_MAIL_MESSAGE}`,
-          });
-          d.event('brain.mail.added', {
-            format,
-            outcome: 'unsupported',
-            offered: imagesBucket(0),
-            ticked: imagesBucket(0),
-            added: imagesBucket(0),
-          });
-          continue;
-        }
-        // The ticks the person left: the names asked for, else what Shellie offered ticked.
-        const choices = attachmentChoices(msg).filter((a) => !a.hidden);
-        const asked = f.attachments && new Set(f.attachments);
-        const going = choices.filter(
-          (a) => !a.reason && (asked ? asked.has(a.name) : a.ticked),
-        );
-        let attached = 0;
-        const mailAdded = (outcome: string) =>
-          d.event('brain.mail.added', {
-            format,
-            outcome,
-            offered: imagesBucket(choices.length),
-            ticked: imagesBucket(going.length),
-            added: imagesBucket(attached),
-          });
-        // What the Markdown leaves out (hidden HTML, the plain-text part) is scanned too: the file itself is kept.
-        const hidden = [msg.text, msg.html].flatMap((t) =>
-          t ? findSecrets(t) : [],
-        );
-        if (hidden.length) {
-          out.push({
-            ok: false,
-            reason: 'secret',
-            message: secretMessage(hidden, { name, converted: false }),
-          });
-          mailAdded('secret');
-          continue;
-        }
-        // The mail's own file waits until its attachments are in: it carries every one of them.
-        const mail = await add(
-          f.path,
-          type,
-          f.note,
-          {
-            mailAttachments: choices.map((a) =>
-              going.includes(a)
-                ? { name: a.name, added: true }
-                : {
-                    name: a.name,
-                    added: false,
-                    reason: a.reason ?? NOT_CHOSEN_REASON,
-                  },
-            ),
-            ...(choices.length ? { keepOriginal: false } : {}),
-          },
-          false,
-        );
-        out.push(mail);
-        // A mail that did not go in takes none of its attachments with it.
-        if (!mail.ok) {
-          mailAdded(mail.reason);
-          continue;
-        }
-        const queued: string[] = [];
-        const notes = new Map<string, MailAttachmentNote>(
-          choices
-            .filter((a) => !going.includes(a))
-            .map((a) => [
-              a.name,
-              {
-                name: a.name,
-                added: false,
-                reason: a.reason ?? NOT_CHOSEN_REASON,
-              },
-            ]),
-        );
-        const bytesOf = new Map(
-          namedAttachments(msg).map((a) => [a.name, a.bytes]),
-        );
-        const dir = going.length
-          ? await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-mail-'))
-          : null;
-        try {
-          for (const [i, a] of going.entries()) {
-            const label = `${a.name} (in ${name}): `;
-            // Its own folder, so the source keeps the attachment's real name.
-            const tmpName = safeFileName(a.name, i + 1);
-            try {
-              await fs.mkdir(path.join(dir!, String(i)));
-              const tmp = path.join(dir!, String(i), tmpName);
-              await fs.writeFile(tmp, bytesOf.get(a.name) ?? Buffer.alloc(0));
-              const r = await add(
-                tmp,
-                guessSourceType(tmpName),
-                f.note,
-                { attachedTo: mail.path },
-                false,
-              );
-              if (r.ok) {
-                attached += 1;
-                queued.push(r.path);
-                notes.set(a.name, {
-                  name: a.name,
-                  added: true,
-                  source: r.path,
-                });
-              } else if (r.reason === 'duplicate' && r.existing) {
-                notes.set(a.name, {
-                  name: a.name,
-                  added: true,
-                  source: r.existing,
-                });
-              } else {
-                notes.set(a.name, {
-                  name: a.name,
-                  added: false,
-                  reason: LEFT_OUT_REASON[r.reason],
-                });
-              }
-              out.push(
-                r.ok
-                  ? r
-                  : {
-                      ...r,
-                      message:
-                        label +
-                        (r.message.startsWith(`${tmpName}: `)
-                          ? r.message.slice(tmpName.length + 2)
-                          : r.message),
-                    },
-              );
-            } catch {
-              // One attachment that cannot be written never loses the rest of the batch.
-              notes.set(a.name, {
-                name: a.name,
-                added: false,
-                reason: LEFT_OUT_REASON.error,
-              });
-              out.push({
-                ok: false,
-                reason: 'error',
-                message: `${label}Shellie could not read this file.`,
-              });
-            }
-          }
-        } finally {
-          if (dir) await fs.rm(dir, { recursive: true, force: true });
-        }
-        // The mail's front matter now says what became of each attachment, and its own file goes in only when all did.
-        if (choices.length) {
-          try {
-            await noteMailAttachments(
-              d.git,
-              b.path,
-              mail.path,
-              choices.map((a) => notes.get(a.name)!),
-              {
-                buf: await fs.readFile(f.path),
-                ext: path.extname(f.path),
-              },
-            );
-          } catch (e) {
-            console.warn('[brain] mail attachments not noted', errorMessage(e));
-          }
-        }
+        const m = await addMail(d.git, b.path, f, {
+          convert: { rasterize: d.rasterize },
+          onAdded: (file, t, r) => added(file, t, r, f.note),
+        });
+        out.push(...m.results);
         // The mail is captured first, then its attachments; a brain whose skills could not be updated waits.
-        if (mailCapture) capture(id, mail.path);
-        else mail.warnings.push(MAIL_WAITS_FOR_SKILLS_MESSAGE);
-        for (const p of queued) capture(id, p);
-        mailAdded('ok');
+        if (m.mail) {
+          if (mailCapture) capture(id, m.mail.path);
+          else m.mail.warnings.push(MAIL_WAITS_FOR_SKILLS_MESSAGE);
+          for (const p of m.queued) capture(id, p);
+        }
+        d.event('brain.mail.added', {
+          format: path.extname(f.path).slice(1).toLowerCase(),
+          outcome: m.outcome,
+          offered: imagesBucket(m.offered),
+          ticked: imagesBucket(m.ticked),
+          added: imagesBucket(m.attached),
+        });
       }
       changed(id);
       return out;
