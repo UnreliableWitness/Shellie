@@ -36,6 +36,9 @@ export const stepOfNow = (
         (k) => b.steps[k] === 'busy',
       ) ?? null);
 
+const waitsForIt = (head: string, limit: string | null): string =>
+  `${head} Shellie waits for what it runs${limit ? `, at most ${limit} in all` : ''}.`;
+
 /** What to say when nothing new came for a while, and what happens then; null before that. */
 export function quietWords(n: BuildNow, at: number): string | null {
   const ms = at - Date.parse(n.heardAt);
@@ -60,8 +63,12 @@ export function quietWords(n: BuildNow, at: number): string | null {
     case 'review': {
       if (n.quietMs !== null)
         return `${head} After ${whole(n.quietMs)} without a word Shellie stops the agent and tries again later.`;
-      return `${head} Shellie waits for what it runs${limit ? `, at most ${limit} in all` : ''}.`;
+      return waitsForIt(head, limit);
     }
+    case 'tidy':
+      return n.quietMs !== null
+        ? `${head} After ${whole(n.quietMs)} without a word Shellie stops the agent and goes back to the version before.`
+        : waitsForIt(head, limit);
     default:
       return `${head} Shellie waits for it.`;
   }
@@ -76,7 +83,7 @@ export function lastOfAgent(
     did: null,
     said: null,
   };
-  if (now.what !== 'agent' && now.what !== 'review') return last;
+  if (!['agent', 'tidy', 'review'].includes(now.what)) return last;
   for (const l of lines.toReversed()) {
     if (l.who === 'shellie' || l.at === null || l.at < now.since) break;
     if (l.kind === 'did' || l.kind === 'said') last[l.kind] ??= l.text;

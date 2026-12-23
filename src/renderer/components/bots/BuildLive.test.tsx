@@ -80,6 +80,7 @@ describe('what goes on now', () => {
     ],
     ['firstRound', 'The builder works', 'Building'],
     ['check', 'Running the tests in shop-api', 'Building'],
+    ['tidy', 'Tidying up the change', 'Building'],
     ['review', 'Waiting for the reviewer’s first word', 'Reviewing'],
   ])('%s: is said in its step, with since when', async (name, says, step) => {
     await showSample(name);
@@ -100,6 +101,16 @@ describe('what goes on now', () => {
     expect(screen.getByText('4 min 00 s, at most 30 min')).toBeVisible();
     act(() => vi.advanceTimersByTime(3000));
     expect(screen.getByText('4 min 03 s, at most 30 min')).toBeVisible();
+  });
+
+  it('says how long tidying up may take, what the agent said, and what is counted', async () => {
+    await showSample('tidy');
+    expect(screen.getByText(/min \d\d s, at most 20 min$/)).toBeVisible();
+    expect(
+      screen.getAllByText(/There is a helper that rounds/)[0],
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /What it used/ }));
+    expect(screen.getByText(/^Building, with the tidying up:/)).toBeVisible();
   });
 
   it('says it when nothing new came, with what happens then', async () => {

@@ -32,7 +32,11 @@ function Used({ b }: { b: BuildView }) {
     <Rail title="What it used" tip={<UsedTip b={b} />}>
       <span>{usedWords(used)}</span>
       <span>
-        {minutesWords(worked)} <MinutesTip label="How long it worked" />
+        {minutesWords(worked)}{' '}
+        <MinutesTip
+          label="How long it worked"
+          tidied={b.rounds.some((r) => r.tidy)}
+        />
       </span>
       <span className="muted small">
         {b.state === 'stuck' && b.rounds.length === 3

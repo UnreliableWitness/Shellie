@@ -276,6 +276,19 @@ const stuck = () =>
     },
   );
 
+const TIDYING: NonNullable<Build['tidy']> = {
+  round: 1,
+  at: 'working',
+  came: null,
+  begun: true,
+  workedMs: 0,
+  left: null,
+  shared: false,
+  stayed: false,
+  files: 0,
+  aside: [],
+};
+
 const SAMPLES = {
   /** Board 1 and 4. */
   building: () => sample({ rounds: [OPEN_ROUND] }),
@@ -304,6 +317,24 @@ const SAMPLES = {
           callAt: null,
           workedMs: 22 * MIN,
           report: REPORT,
+        },
+      ],
+    }),
+  /** The agent goes over its own change once more, after a good check. */
+  tidying: () =>
+    sample({
+      setupMs: 7 * MIN,
+      beforeMs: 4 * MIN,
+      step: 'review',
+      tidy: TIDYING,
+      rounds: [
+        {
+          ...OPEN_ROUND,
+          callAt: AT('14:40'),
+          workedMs: 22 * MIN,
+          checkMs: 2 * MIN,
+          report: REPORT,
+          checks: GREEN,
         },
       ],
     }),
@@ -915,6 +946,38 @@ export function liveSamples(at = Date.now()) {
           ],
           [0.4, mark('Round 1 passed the check', { tone: 'good' })],
           [0.3, phase('The reviewer reads the change', { open: true })],
+        ),
+      },
+    },
+    tidy: {
+      b: sampleBuild('tidying'),
+      live: {
+        ...NONE,
+        now: now({
+          what: 'tidy',
+          round: 1,
+          since: ago(1.6),
+          limitMs: 20 * MIN,
+        }),
+        lines: log(
+          ...shift(2, BUILT),
+          [
+            4.4,
+            phase('The tests in shop-api: 414 passed', {
+              ms: 2 * MIN,
+              tone: 'good',
+            }),
+          ],
+          [1.7, mark('Round 1 passed the check', { tone: 'good' })],
+          [1.6, phase('Tidying up the change', { open: true })],
+          [1.4, did('Reading basket/money.ts')],
+          [
+            0.8,
+            said(
+              'There is a helper that rounds amounts already, so the new one can go.',
+            ),
+          ],
+          [0.3, did('Editing basket/discount.ts')],
         ),
       },
     },

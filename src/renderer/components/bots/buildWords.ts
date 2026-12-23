@@ -515,6 +515,12 @@ function reviewSaid(b: BuildView): string {
   return parts.join(' · ') || 'Nothing to fix';
 }
 
+const TIDYING: Record<NonNullable<BuildView['tidying']>, string> = {
+  working: 'Tidying up the change',
+  check: 'Shellie checks the tidied change',
+  back: 'Going back to the version before',
+};
+
 function stepSays(b: BuildView, key: BuildStepKey): string {
   const state = b.steps[key];
   const { now, of } = b.round;
@@ -563,6 +569,8 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
           ' · ',
         );
       }
+      if (b.tidying)
+        return `Round ${now} of at most ${of} · ${TIDYING[b.tidying]}`;
       return [
         `Round ${now} of at most ${of}`,
         state === 'busy' &&
@@ -607,6 +615,7 @@ const times = (...parts: [words: string, ms: number | null][]): string | null =>
 export const roundTook = (r: BuildRoundView): string | null =>
   times(
     ['built', r.build.workedMs],
+    ['tidied up', r.tidy?.workedMs ?? null],
     ['checked', r.check.workedMs],
     ['reviewed', r.review.workedMs],
   );
@@ -623,6 +632,7 @@ function tookSaid(b: BuildView, key: BuildStepKey): string | null {
   if (key === 'build' && isOver)
     return times(
       ['built', sum((r) => r.build.workedMs)],
+      ['tidied up', sum((r) => r.tidy?.workedMs ?? null)],
       ['checked', sum((r) => r.check.workedMs)],
     );
   if (key === 'review' && isOver)
@@ -641,7 +651,7 @@ export function buildStepRows(b: BuildView): BuildStepRow[] {
         state === 'busy' || state === 'waiting' || state === 'yours';
       const worked =
         key === 'build'
-          ? last?.build.workedMs
+          ? last && last.build.workedMs + (last.tidy?.workedMs ?? 0)
           : key === 'review'
             ? last?.review.workedMs
             : undefined;

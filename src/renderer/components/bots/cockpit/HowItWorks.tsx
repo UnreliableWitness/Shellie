@@ -17,6 +17,7 @@ import {
   trackerWords,
   type TrackerWords,
 } from '../botWords';
+import { TidyUp } from './TidyUp';
 
 type Step = { what: string; more: string };
 
@@ -145,8 +146,11 @@ const BUILD_STEPS = [
   },
 ];
 
+const TIDIES =
+  ' Then the agent tidies up its change once, and Shellie checks again.';
+
 /** From a clear item to a pull request, and what a person should know before they let a bot do that. */
-function HowItBuilds() {
+function HowItBuilds({ tidies }: { tidies: boolean }) {
   return (
     <section aria-label="How it builds" className="bots-section">
       <h2 className="home-band-title">How it builds</h2>
@@ -156,7 +160,10 @@ function HowItBuilds() {
             <strong>
               {i + 1}. {s.title}
             </strong>
-            <span className="muted small">{s.says}</span>
+            <span className="muted small">
+              {s.says}
+              {tidies && s.title === 'Shellie checks' && TIDIES}
+            </span>
           </li>
         ))}
       </ol>
@@ -227,6 +234,7 @@ export function HowItWorks({
             : go({ kind: 'bot-edit', botId: bot.id, at })
       : undefined;
   const steps = stepsOf(bot, trackerWords(view));
+  const tidies = view.settings.tidies.includes(bot.id);
   const agent: ReactNode = asksOk ? (
     <>
       <strong>
@@ -261,6 +269,9 @@ export function HowItWorks({
         >
           <span className="muted small">3. This agent does the job</span>
           {agent}
+          {bot.kind === 'implementer' && (
+            <TidyUp project={project} botId={bot.id} isOn={tidies} />
+          )}
         </li>
         <StepCard
           n={4}
@@ -270,13 +281,15 @@ export function HowItWorks({
         />
       </ol>
       <p className="muted small">
-        The agent is your choice, for this computer only. The rest is the same
-        for the whole team
+        {bot.kind === 'implementer'
+          ? 'The agent, and whether it tidies up, are your choice, for this computer only.'
+          : 'The agent is your choice, for this computer only.'}{' '}
+        The rest is the same for the whole team
         {bot.kind === 'custom'
           ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
           : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}
       </p>
-      {bot.kind === 'implementer' && <HowItBuilds />}
+      {bot.kind === 'implementer' && <HowItBuilds tidies={tidies} />}
     </section>
   );
 }

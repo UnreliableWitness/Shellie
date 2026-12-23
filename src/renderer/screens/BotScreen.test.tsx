@@ -2020,6 +2020,7 @@ describe('the Implementer', () => {
         {
           'bot:accept': () => ({ ok: true }) as never,
           'bot:buildLimitOf': () => ({ ok: true }) as never,
+          'bot:tidyOf': () => undefined,
         },
       );
     const asks = () =>
@@ -2199,6 +2200,29 @@ describe('the Implementer', () => {
       expect(how.getAllByRole('listitem')).toHaveLength(5);
       expect(
         how.getByText(/not billed until the result is used/),
+      ).toBeVisible();
+    });
+
+    it('has a tick to tidy up before the review, off, for this computer', async () => {
+      const api = at();
+      render(<BotScreen botId="implementer" />);
+      const tick = await screen.findByRole('checkbox', {
+        name: 'Tidy up the change before the review',
+      });
+      expect(tick).not.toBeChecked();
+      expect(screen.queryByText(/Then the agent tidies up/)).toBeNull();
+      await userEvent.click(tick);
+      expect(tick).toBeChecked();
+      expect(callsOf(api.calls, 'bot:tidyOf')).toEqual([['implementer', true]]);
+    });
+
+    it('says in how it builds that the agent tidies up, once that is on', async () => {
+      at({ settings: { ...defaultBots(), tidies: ['implementer'] } });
+      render(<BotScreen botId="implementer" />);
+      const how = await region('How it builds');
+      expect(how.getAllByRole('listitem')).toHaveLength(5);
+      expect(
+        how.getByText(/Then the agent tidies up its change/),
       ).toBeVisible();
     });
 

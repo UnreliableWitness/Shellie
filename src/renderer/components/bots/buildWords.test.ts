@@ -39,6 +39,7 @@ describe('where a build stands', () => {
     settingUpAgain: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     testingBefore: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     checking: ['Building', null, [], ['task', 'takeOver', 'stop']],
+    tidying: ['Building', null, [], ['task', 'takeOver', 'stop']],
     reviewing: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
     secondTry: ['Building', null, [], ['task', 'takeOver', 'stop']],
     ready: [
@@ -332,6 +333,16 @@ describe('the steps', () => {
       ['Review', 'todo', 'By a fresh agent that did not write the code'],
       ['Pull request', 'todo', 'You open it'],
     ]);
+  });
+
+  it('says that the change is tidied up, in the row of the building', () => {
+    expect(rowOf('tidying', 'build')).toMatchObject({
+      name: 'Building',
+      state: 'busy',
+      says: 'Round 1 of at most 3 · Tidying up the change',
+    });
+    expect(rowOf('tidying', 'review').state).toBe('todo');
+    expect(buildStepRows(sampleBuild('tidying'))).toHaveLength(5);
   });
 
   it('says what came of a build that is ready', () => {
