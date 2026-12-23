@@ -119,6 +119,7 @@ describe('brainJobReason', () => {
     for (const r of [
       result({ result: 'Claude AI usage limit reached|1765800000' }),
       result({ result: "You've hit your limit · resets 3pm" }),
+      result({ result: "You've hit your 5-hour limit · resets 3pm" }),
       result({ result: 'API Error', api_error_status: 429 }),
     ])
       expect(brainJobReason(claudeExit(r))).toBe('out-of-usage');

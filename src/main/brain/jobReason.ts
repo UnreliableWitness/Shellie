@@ -14,12 +14,12 @@ import { programMissing, timedOut } from '../services/prSummary';
 const NOT_SIGNED_IN =
   /not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|authentication_failed|\b401\b|unauthori[sz]ed|api key is missing|LoadAPIKeyError|ProviderAuthError/i;
 /**
- * "Claude AI usage limit reached|<time>", a session, weekly or 5-hour limit, "You've hit your limit", out of extra usage,
+ * "Claude AI usage limit reached|<time>", a session, weekly or 5-hour limit, "You've hit your limit" or "your 5-hour limit", out of extra usage,
  * a rate limit or an API 429, OpenCode's "Free usage limit reached". Not a context limit ("Context limit reached") or a
  * credit balance that is too low: waiting does not help those, so they are `other`.
  */
-const OUT_OF_USAGE =
-  /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your (usage )?limit|out of (extra )?usage|"api_error_status":\s*429/i;
+export const OUT_OF_USAGE =
+  /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ([\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
 /** Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`). */
 const OWN_NOT_FOUND =
   /(Claude Code \(claude\)|OpenCode \(opencode\)) was not found/;

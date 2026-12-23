@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Brain, BrainSchema } from '../../shared/brain';
 import { claudeContext } from '../../shared/naming';
 import type { Repo, Task } from '../../shared/types';
+import { denyRulesFor } from '../secrets/deny';
 import { testTask } from '../test-helpers/task';
 import { telemetryEnv } from '../usage/telemetryEnv';
 import {
@@ -122,6 +123,7 @@ describe('createAgentLaunch', () => {
       env: {},
       def: CLAUDE,
       denyPaths: ['.env', envFile],
+      looked: [x.web, x.api],
     });
     expect(x.launch.build(x.task, CLAUDE, prepared)).toEqual({
       command: 'claude',
@@ -187,6 +189,92 @@ describe('createAgentLaunch', () => {
     expect(x.launch.build(x.task, CLAUDE, prepared).args).not.toContain(
       '--settings',
     );
+  });
+
+  it('starts a bot with plain claude and its own words about starting, whatever the repository starts with', async () => {
+    const own = { claude: 'claude --permission-mode plan' };
+    const x = make({
+      repos: {
+        find: (id) => ({ id, path: `/r/${id}`, agentCommands: own }) as Repo,
+        list: () => [],
+      },
+    });
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    const last = (claude?: { start: string }) =>
+      x.launch.build(x.task, CLAUDE, prepared, { claude }).args.slice(-2);
+    expect(last()).toEqual([
+      `context=${claudeContext(x.task)}`,
+      `base=${own.claude}`,
+    ]);
+    expect(last({ start: 'Go.' })).toEqual([
+      '/cfg/s.json',
+      `context=${claudeContext(x.task, undefined, undefined, 'Go.')}`,
+    ]);
+  });
+
+  it('starts no bot after a failed search for secret files; a tab starts, as before', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const x = make({ discover: () => Promise.reject(new Error('EACCES')) });
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    expect(prepared.secretsUnread).toBe(true);
+    const words = 'could not look for the secret files';
+    expect(() =>
+      x.launch.build(x.task, CLAUDE, prepared, { claude: {} }),
+    ).toThrow(words);
+    expect(() => x.launch.readOnly(x.task, prepared)).toThrow(words);
+    expect(x.launch.build(x.task, CLAUDE, prepared).args).toContain(
+      '--add-dir',
+    );
+    vi.restoreAllMocks();
+  });
+
+  it('starts no bot without a settings file, also when it only gives flags', async () => {
+    const x = make({ claudeSettings: () => null });
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    expect(() =>
+      x.launch.build(x.task, CLAUDE, prepared, { claude: { flags: ['-p'] } }),
+    ).toThrow('its settings file with the deny rules could not be written');
+  });
+
+  it('refuses a second settings file, and another terminal than the prepared one', async () => {
+    const x = make();
+    const prepared = await x.launch.prepare(x.task, CLAUDE);
+    for (const flags of [['--settings', '/x'], ['--settings=/x']])
+      expect(() =>
+        x.launch.build(x.task, CLAUDE, prepared, { claude: { flags } }),
+      ).toThrow('gets its settings file from Shellie');
+    for (const over of [
+      { kind: 'opencode' as const },
+      { workspaceId: 'x1' },
+      { sessionId: 'ses-2' },
+    ])
+      expect(() =>
+        x.launch.build(x.task, { ...CLAUDE, ...over }, prepared),
+      ).toThrow('not the terminal that was prepared');
+  });
+
+  it('gives no folder of a repository that joined after its secret files were looked for', async () => {
+    const x = make();
+    const alone = { ...x.task, extraWorkspaces: [] };
+    const prepared = await x.launch.prepare(alone, CLAUDE);
+    expect(x.launch.build(x.task, CLAUDE, prepared).args).not.toContain(x.api);
+    expect(() =>
+      x.launch.build(x.task, CLAUDE, prepared, { claude: {} }),
+    ).toThrow('a repository joined the task just now');
+  });
+
+  it('gives a reader that stands elsewhere the same rules with whole paths', async () => {
+    const x = make();
+    const { read, deny, env } = x.launch.readOnly(
+      x.task,
+      await x.launch.prepare(x.task, CLAUDE),
+    );
+    expect(read).toEqual([x.web, x.api]);
+    const own = denyRulesFor([path.join(x.web, '.env')]);
+    for (const rule of [...own, ...denyRulesFor([path.join(x.api, '.env')])])
+      expect(deny).toContain(rule);
+    expect(deny.some((r) => r.includes('./'))).toBe(false);
+    expect(env).toEqual(telemetryEnv('t1', 4319, '/usage'));
   });
 
   it('puts extra environment over everything else', async () => {

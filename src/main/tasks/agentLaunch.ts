@@ -53,6 +53,10 @@ export type PreparedTab = {
   denyPaths?: string[];
   /** A task folder's `copy:` entries, denied in every worktree of the folder. */
   copyEntries?: CopyEntry[];
+  /** The worktrees secret files were looked for in: no other one is made readable. */
+  looked?: string[];
+  /** That search failed in one of them, so its files are not in `denyPaths`. A tab of a person starts all the same. */
+  secretsUnread?: true;
 };
 
 export type LaunchOptions = {
@@ -62,12 +66,18 @@ export type LaunchOptions = {
   extraEnv?: Record<string, string>;
   /** Extra arguments of a run command (`shellie run`), passed as arguments and never in its command line. */
   runArgs?: string[];
-  /** For Claude Code only, beside what every tab gets; refused for anything else. A person's tab passes none. */
+  /**
+   * For Claude Code that a bot starts; refused for anything else. A person's tab passes none. The rules are all that
+   * holds an agent nobody watches, so it starts plain `claude`, never the repository's own start command, and not at
+   * all when a rule may be missing.
+   */
   claude?: {
-    /** Command line flags, after Shellie's own. */
+    /** Command line flags, after Shellie's own. Never `--settings`: a second one takes the place of the first. */
     flags?: string[];
-    /** Permission rules (`Bash(git push:*)`) for the settings file; without that file nothing is started. */
+    /** Permission rules (`Bash(git push:*)`) for the settings file, before those every tab gets. */
     deny?: string[];
+    /** What a new session is told about starting, in place of waiting for the user. */
+    start?: string;
   };
 };
 
@@ -103,6 +113,22 @@ export const terminalWorkspace = (
   const w = taskWorkspaces(task).find((x) => x.id === def.workspaceId);
   return w && !w.dropped ? w : activeHome(task);
 };
+
+/**
+ * Throws when an agent that nobody watches could read a secret file Shellie does not know of: this computer could not
+ * look for them, or not in every worktree of the task.
+ */
+function requireRules(task: Task, prepared: PreparedTab): void {
+  if (prepared.secretsUnread)
+    throw new Error(
+      'Claude Code was not started: Shellie could not look for the secret files it must not read',
+    );
+  const { looked = [] } = prepared;
+  if (activeWorkspaces(task).some((w) => !looked.includes(w.worktreePath)))
+    throw new Error(
+      'Claude Code was not started: a repository joined the task just now',
+    );
+}
 
 /**
  * What a task's agents and other tabs are started with: the command, the settings file, the folders and files an agent
@@ -238,6 +264,10 @@ export function createAgentLaunch(deps: {
     });
   };
 
+  /** Whether the folder's secret files are denied. A repository can join the task between `prepare` and the start. */
+  const isLooked = (prepared: PreparedTab, folder: string): boolean =>
+    prepared.looked?.includes(folder) ?? true;
+
   /** The project folders of a task folder: its own, and those of other projects' clones the task works in; real too. */
   const projectFoldersOf = (task: Task): string[] => [
     ...new Set(
@@ -267,6 +297,7 @@ export function createAgentLaunch(deps: {
    */
   const taskFolderAccess = (
     task: Task,
+    prepared: PreparedTab,
   ): { read: string[]; denyEdit: string[]; denyRead: string[] } | null => {
     const folder = task.taskFolder;
     if (!folder) return null;
@@ -280,13 +311,27 @@ export function createAgentLaunch(deps: {
     );
     const outside = activeWorkspaces(task)
       .map((w) => w.worktreePath)
-      .filter((p) => !isInside(folder, p) && existsSync(p));
+      .filter(
+        (p) => !isInside(folder, p) && isLooked(prepared, p) && existsSync(p),
+      );
     return {
       read: unique([folder, ...readOnly.filter(existsSync), ...outside]),
       denyEdit: [...readOnly, ...denyRead],
       denyRead,
     };
   };
+
+  /** Claude Code's rules for the copied and local files of a task folder. */
+  const taskFolderDenyRules = (
+    task: Task,
+    prepared: PreparedTab,
+    denyRead: string[],
+  ): string[] => [
+    ...copyRoots(task).flatMap((f) =>
+      taskFolderCopyDenyRules(f, prepared.copyEntries ?? []),
+    ),
+    ...denyRead.flatMap(folderDenyRules),
+  ];
 
   /**
    * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
@@ -298,18 +343,25 @@ export function createAgentLaunch(deps: {
     prepared: PreparedTab,
     o: LaunchOptions,
   ): Command => {
-    const { def, runNames, denyPaths = [], copyEntries = [] } = prepared;
+    const { def, runNames, denyPaths = [] } = prepared;
     // The repo's own start command (#191); a repo removed since falls back to the default.
-    const own = repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
+    const own = o.claude
+      ? undefined
+      : repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
     if (def.kind === 'claude') {
       const cwd = terminalWorkspace(task, def).worktreePath;
       // A task folder's folders go in the settings file instead of a flag per workspace.
-      const folders = taskFolderAccess(task);
+      const folders = taskFolderAccess(task, prepared);
       const dirs = folders
         ? []
         : activeWorkspaces(task)
             // A folder removed by hand would make Claude refuse to start.
-            .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
+            .filter(
+              (w) =>
+                w.worktreePath !== cwd &&
+                isLooked(prepared, w.worktreePath) &&
+                existsSync(w.worktreePath),
+            )
             .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
@@ -323,18 +375,15 @@ export function createAgentLaunch(deps: {
           ? {
               deny: [
                 ...deny,
-                ...copyRoots(task).flatMap((f) =>
-                  taskFolderCopyDenyRules(f, copyEntries),
-                ),
-                ...folders.denyRead.flatMap(folderDenyRules),
+                ...taskFolderDenyRules(task, prepared, folders.denyRead),
                 ...editDenyRulesFor(folders.denyEdit),
               ],
               additionalDirectories: folders.read,
             }
           : { deny },
       );
-      // A tab of a person starts without its rules when the file cannot be written; a caller's own rules are a promise.
-      if (!themeFile && o.claude?.deny?.length)
+      // A tab of a person starts without its rules when the file cannot be written.
+      if (!themeFile && o.claude)
         throw new Error(
           'Claude Code was not started: its settings file with the deny rules could not be written',
         );
@@ -365,6 +414,7 @@ export function createAgentLaunch(deps: {
             path: b.path,
             ...(plugin ? { agent: CLAUDE_BRAIN_AGENT } : {}),
           },
+          o.claude?.start,
         ),
         [...(def.sessionId ? ['--session-id', def.sessionId] : []), ...flags],
         own?.claude,
@@ -382,10 +432,13 @@ export function createAgentLaunch(deps: {
   /** A worktree's deny targets, kept briefly so a task opening Claude and OpenCode walks each repo once. */
   const denyCache = new Map<
     string,
-    { at: number; targets: Promise<string[]> }
+    { at: number; targets: Promise<string[] | null> }
   >();
   const DENY_CACHE_MS = 30_000;
-  const worktreeDenyTargets = (worktreePath: string): Promise<string[]> => {
+  /** Null when the search failed. */
+  const searchDenyTargets = (
+    worktreePath: string,
+  ): Promise<string[] | null> => {
     const hit = denyCache.get(worktreePath);
     if (hit && now() - hit.at < DENY_CACHE_MS) return hit.targets;
     const targets = discover(worktreePath)
@@ -395,15 +448,18 @@ export function createAgentLaunch(deps: {
           (t) => t.endsWith('/**') || existsSync(path.resolve(worktreePath, t)),
         ),
       )
-      // No rules rather than a failed tab, and not remembered: the next tab tries again. Nothing found is logged.
+      // Not remembered: the next tab tries again. Nothing found is logged.
       .catch(() => {
         denyCache.delete(worktreePath);
         console.warn('[secrets] could not look for secret files to deny');
-        return [] as string[];
+        return null;
       });
     denyCache.set(worktreePath, { at: now(), targets });
     return targets;
   };
+  /** No rules rather than a failed tab. */
+  const worktreeDenyTargets = async (worktreePath: string): Promise<string[]> =>
+    (await searchDenyTargets(worktreePath)) ?? [];
 
   /**
    * The untracked secret files in the task's worktrees, for an agent tab: relative to the tab's own folder, absolute
@@ -412,18 +468,23 @@ export function createAgentLaunch(deps: {
   const agentDenyPaths = async (
     task: Task,
     def: LaunchDef,
-  ): Promise<string[]> => {
+  ): Promise<{ paths: string[]; looked: string[]; failed: boolean }> => {
     const own = terminalWorkspace(task, def);
+    const workspaces = activeWorkspaces(task);
     const lists = await Promise.all(
-      activeWorkspaces(task).map(async (w) => {
+      workspaces.map(async (w) => {
         if (!existsSync(w.worktreePath)) return [];
-        const targets = await worktreeDenyTargets(w.worktreePath);
+        const targets = await searchDenyTargets(w.worktreePath);
         return w.id === own.id
           ? targets
-          : targets.map((t) => inWorktree(w.worktreePath, t));
+          : (targets?.map((t) => inWorktree(w.worktreePath, t)) ?? null);
       }),
     );
-    return [...new Set(lists.flat())];
+    return {
+      paths: [...new Set(lists.flatMap((l) => l ?? []))],
+      looked: workspaces.map((w) => w.worktreePath),
+      failed: lists.includes(null),
+    };
   };
 
   /** The `shellie run` names for an agent tab, when its repo has a stored secret; undefined otherwise. */
@@ -446,7 +507,7 @@ export function createAgentLaunch(deps: {
    */
   const prepare = async (task: Task, def: LaunchDef): Promise<PreparedTab> => {
     const runNames = await agentRunNames(task, def);
-    const [denyPaths, copyEntries] = await Promise.all([
+    const [secret, copyEntries] = await Promise.all([
       agentDenyPaths(task, def),
       taskFolderCopyEntries(task),
     ]);
@@ -454,8 +515,10 @@ export function createAgentLaunch(deps: {
       env: {},
       def,
       ...(runNames ? { runNames } : {}),
-      ...(denyPaths.length > 0 ? { denyPaths } : {}),
+      ...(secret.paths.length > 0 ? { denyPaths: secret.paths } : {}),
       ...(copyEntries.length > 0 ? { copyEntries } : {}),
+      looked: secret.looked,
+      ...(secret.failed ? { secretsUnread: true as const } : {}),
     };
   };
 
@@ -476,6 +539,18 @@ export function createAgentLaunch(deps: {
   } => {
     if (o.claude && def.kind !== 'claude')
       throw new Error('Only Claude Code takes extra flags and deny rules');
+    // The command is made of the prepared definition, the folder and the environment of the given one.
+    if (
+      (['kind', 'workspaceId', 'sessionId'] as const).some(
+        (k) => def[k] !== prepared.def[k],
+      )
+    )
+      throw new Error('This is not the terminal that was prepared');
+    if (o.claude) {
+      if (o.claude.flags?.some((f) => /^--settings(=|$)/.test(f)))
+        throw new Error('Claude Code gets its settings file from Shellie');
+      requireRules(task, prepared);
+    }
     const cmd = terminalCommand(task, prepared, o);
     // OpenCode's counterpart of Claude's --add-dir for the brain, given through its config.
     const brain = def.kind === 'opencode' ? brainToRead(task) : undefined;
@@ -494,7 +569,8 @@ export function createAgentLaunch(deps: {
           )
         : undefined;
     const cwd = terminalWorkspace(task, def).worktreePath;
-    const folders = def.kind === 'opencode' ? taskFolderAccess(task) : null;
+    const folders =
+      def.kind === 'opencode' ? taskFolderAccess(task, prepared) : null;
     const denyPaths = [
       ...(prepared.denyPaths ?? []),
       ...(folders && prepared.copyEntries
@@ -549,7 +625,39 @@ export function createAgentLaunch(deps: {
     };
   };
 
-  return { prepare, build, brainToRead, worktreeDenyTargets };
+  /**
+   * For an agent of the task that stands in a folder of its own and only reads: the folders it may read, the rules
+   * that keep it from the same files as the task's agents, all with whole paths, and what the ledger knows it by.
+   */
+  const readOnly = (
+    task: Task,
+    prepared: PreparedTab,
+  ): { read: string[]; deny: string[]; env: Record<string, string> } => {
+    requireRules(task, prepared);
+    const home = terminalWorkspace(task, prepared.def).worktreePath;
+    const paths = (prepared.denyPaths ?? []).flatMap((p) =>
+      folderPaths(home).map((h) => inWorktree(h, p)),
+    );
+    const folders = taskFolderAccess(task, prepared);
+    const b = brainToRead(task);
+    return {
+      read: [
+        ...activeWorkspaces(task)
+          .map((w) => w.worktreePath)
+          .filter(existsSync),
+        ...(b ? [b.path] : []),
+      ],
+      deny: [
+        ...denyRulesFor([...new Set(paths)]),
+        ...(folders
+          ? taskFolderDenyRules(task, prepared, folders.denyRead)
+          : []),
+      ],
+      env: telemetryEnv(task.id, receiverPort(), usageDir),
+    };
+  };
+
+  return { prepare, build, readOnly, brainToRead, worktreeDenyTargets };
 }
 
 export type AgentLaunch = ReturnType<typeof createAgentLaunch>;

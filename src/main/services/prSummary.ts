@@ -266,15 +266,15 @@ export class ExitError extends Error {
 /** After a timeout's kill, how long the run waits for its pipes to close before it rejects anyway. */
 export const KILL_WAIT_MS = 2000;
 
-/** The longest line `onLine` is given. */
+/** The longest line `onLine` is given, unless `lineMax` says otherwise. */
 const LINE_MAX = 65_536;
 
 /** Cuts text that arrives in pieces into lines; `end` gives an unterminated last one. */
-function lineCutter(give: (line: string) => void) {
+function lineCutter(give: (line: string) => void, max: number) {
   let line = '';
   // A line far past the cut is not kept whole in memory.
   const add = (text: string) => {
-    if (line.length < LINE_MAX * 2) line += text;
+    if (line.length < max * 2) line += text;
   };
   const flush = () => {
     const whole = line;
@@ -318,10 +318,12 @@ export function runWithInput(
     signal?: AbortSignal;
     /**
      * Called for each whole line of standard output as it arrives (without its line end, cut at
-     * `LINE_MAX` characters), and for an unterminated last line when the run ends. For showing what a run is
+     * `lineMax` characters), and for an unterminated last line when the run ends. For showing what a run is
      * doing; the promise still resolves to the whole output.
      */
     onLine?: (line: string) => void;
+    /** For lines that must stay whole to be read (JSON); `LINE_MAX` when left out. */
+    lineMax?: number;
     /** `onLine` is given the lines of standard error too, as they arrive between the others. */
     bothOutputs?: boolean;
     /**
@@ -378,19 +380,20 @@ export function runWithInput(
       );
     };
     o.signal?.addEventListener('abort', onAbort, { once: true });
+    const lineMax = o.lineMax ?? LINE_MAX;
     const giveLine = (line: string) => {
       const whole = line.endsWith('\r') ? line.slice(0, -1) : line;
       try {
-        o.onLine?.(whole.slice(0, LINE_MAX));
+        o.onLine?.(whole.slice(0, lineMax));
       } catch (e) {
         console.error('[run] a line could not be handled', e);
       }
     };
     // Chunks end anywhere, also inside a character: decoded as a stream, then cut into lines.
     const outText = new StringDecoder('utf8');
-    const outLines = lineCutter(giveLine);
+    const outLines = lineCutter(giveLine, lineMax);
     const errText = new StringDecoder('utf8');
-    const errLines = lineCutter(giveLine);
+    const errLines = lineCutter(giveLine, lineMax);
     const take = (text: string) => {
       if (out.length < 4_000_000) out += text;
       if (o.onLine) outLines.take(text);
