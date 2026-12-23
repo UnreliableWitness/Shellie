@@ -447,6 +447,10 @@ const SAMPLES = {
     }),
   /** Built and reviewed, and then its task was removed. */
   readyNoTask: () => sample(READY, { task: null }),
+  stuckNoTask: () => {
+    const { build, facts } = stuck();
+    return { build, facts: { ...facts, task: null } };
+  },
   takenOver: () =>
     sample({
       state: 'taken-over',

@@ -92,11 +92,25 @@ describe('what a person can do', () => {
       holding,
       ['openPulls', 'takeOver', 'letGo'],
     ],
+    ['ready, task gone', { state: 'ready' }, { task: null }, ['letGo']],
+    ['stuck, task gone', { state: 'stuck' }, { task: null }, ['letGo']],
     [
-      'ready, task gone',
-      { state: 'ready' },
+      'failed before it had a task',
+      { state: 'failed', step: 'task', taskId: null },
       { task: null },
       ['tryAgain', 'letGo'],
+    ],
+    [
+      'waiting for a person, task gone',
+      { state: 'waiting', waitsFor: 'person' },
+      { ...holding, task: null },
+      ['letGo'],
+    ],
+    [
+      'waiting for a person before it had a task',
+      { state: 'waiting', waitsFor: 'person', step: 'task', taskId: null },
+      { ...holding, task: null },
+      ['letGo', 'goOn'],
     ],
     ['stuck', { state: 'stuck' }, {}, ['takeOver', 'tryAgain', 'letGo']],
     ['failed', { state: 'failed' }, {}, ['tryAgain', 'letGo']],
@@ -117,6 +131,22 @@ describe('what a person can do', () => {
       if (can.includes(act)) expect(why).toBeNull();
       else expect(why).toMatch(/^[A-Z].+\.$/);
     }
+  });
+
+  it('says what is left to do when the task is gone, also while another build goes on', () => {
+    const says =
+      'Its task is gone. Let it go, and the bot can take the item again.';
+    for (const f of [{}, holding])
+      expect(view({ state: 'stuck' }, { ...f, task: null }).tryAgainLater).toBe(
+        says,
+      );
+    expect(
+      buildRefusal(
+        'goOn',
+        aBuild({ state: 'waiting', waitsFor: 'person' }),
+        facts({ ...holding, task: null }),
+      ),
+    ).toBe(says);
   });
 
   it('says why Try again has to wait, only for a build that ended', () => {
@@ -220,8 +250,13 @@ describe('why it waits', () => {
       holds:
         'Nothing else is built on this computer until you go on, take over or let it go.',
     });
-    expect(waits({ waitsFor: 'person' }, { task: null })?.holds).toBe(
+    expect(
+      waits({ waitsFor: 'person', step: 'task' }, { task: null })?.holds,
+    ).toBe(
       'Nothing else is built on this computer until you go on or let it go.',
+    );
+    expect(waits({ waitsFor: 'person' }, { task: null })?.holds).toBe(
+      'Its task is gone. Nothing else is built on this computer until you let it go.',
     );
   });
   it('is what keeps the lane now, before what ended the last step', () => {

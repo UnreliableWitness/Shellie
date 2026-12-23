@@ -91,7 +91,8 @@ describe('where a build stands', () => {
       ['tryAgain'],
       ['task', 'letGo'],
     ],
-    readyNoTask: ['Built, but its task is gone', 'tryAgain', [], ['letGo']],
+    readyNoTask: ['Built, but its task is gone', null, [], ['letGo']],
+    stuckNoTask: ['Stuck after three rounds', null, [], ['letGo']],
     oneMerged: ['1 of 2 pull requests is still open', null, [], ['task']],
     waitsForLimit: [
       'Waiting for its limit',
@@ -164,11 +165,11 @@ describe('where a build stands', () => {
   it('leaves a way out when the task of a ready build is gone', () => {
     for (const practising of [false, true]) {
       const b = sampleBuild('readyNoTask', { practising });
-      expect(buildButtons(b)).toMatchObject({
-        main: 'tryAgain',
-        top: ['letGo'],
-      });
+      expect(buildButtons(b)).toMatchObject({ main: null, top: ['letGo'] });
       const { head, words } = buildHead(b);
+      expect(words).toEqual([
+        'Let it go, and the bot can take the item again.',
+      ]);
       expect(`${head} ${words.join(' ')}`).not.toMatch(/pull request/);
     }
     expect(rowOf('readyNoTask', 'pullRequest').says).toBe(

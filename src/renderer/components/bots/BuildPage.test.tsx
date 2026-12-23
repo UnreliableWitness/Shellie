@@ -488,15 +488,17 @@ describe('what no longer holds', () => {
     expect(screen.getAllByText('The connection was lost.')).toHaveLength(1);
   });
 
-  it('says why a ready build without its task cannot be tried again now', async () => {
-    await open(
-      sampleBuild('readyNoTask', {
-        canTryAgain: false,
-        tryAgainLater: 'Another build is going on this computer.',
-      }),
-    );
-    expect(
-      screen.getByText('Another build is going on this computer.'),
-    ).toBeVisible();
+  it.each([
+    ['readyNoTask', 'Let it go, and the bot can take the item again.'],
+    [
+      'stuckNoTask',
+      'Its task is gone. Let it go, and the bot can take the item again.',
+    ],
+  ] as const)('says what to do when the task is gone (%s)', async (n, says) => {
+    await open(sampleBuild(n));
+    expect(screen.getAllByText(/the bot can take the item again/)).toEqual([
+      screen.getByText(says),
+    ]);
+    expect(screen.getByRole('button', { name: 'Let it go' })).toBeEnabled();
   });
 });
