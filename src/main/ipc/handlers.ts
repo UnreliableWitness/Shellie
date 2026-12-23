@@ -3175,6 +3175,9 @@ export function createHandlers(s: Services): Handlers {
         'development',
       ),
     summaryOf,
+    removeEmpty: (taskId) => removeEmpty(taskId),
+    addHours: (taskId, worked) =>
+      s.time.addAgent(taskId, 'claude-code', worked),
     leaks: leakWatch,
   });
 
@@ -3707,6 +3710,208 @@ export function createHandlers(s: Services): Handlers {
       s.expiryTimers,
     );
 
+  /** Whether a path is there. It throws when that cannot be told (`pathExists` says no then). */
+  const isThere = (p: string): Promise<boolean> =>
+    fs.lstat(p).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return false;
+        throw e;
+      },
+    );
+
+  /**
+   * Whether it is proven that a task holds nothing of anybody: what Shellie may take away without being asked. Whatever
+   * cannot be told makes it a no. The checks of Discard are not enough: they count nothing where git fails.
+   */
+  const isEmpty = async (task: Task): Promise<boolean> => {
+    if (hasNoRepo(task) || isReopening(task) || task.existingBranch)
+      return false;
+    if (s.terminals.runningCount(task.id) > 0) return false;
+    try {
+      for (const w of activeWorkspaces(task)) {
+        const repo = s.repos.find(w.repoId);
+        if (!repo || !ownBranch(task, w)) return false;
+        if (await isThere(w.worktreePath)) {
+          if (
+            !w.baseSha ||
+            !(await s.git.untouched(w.worktreePath, {
+              branch: w.branch,
+              baseSha: w.baseSha,
+            }))
+          )
+            return false;
+        } else if (await s.git.hasBranch(repo.path, w.branch)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Takes a task whose setup failed away; false when it had to be empty and is not, so it stays. */
+  const cancelSetup = (taskId: string, onlyEmpty = false): Promise<boolean> =>
+    withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
+      const task = taskById(taskId);
+      if (onlyEmpty && !(await isEmpty(task))) return false;
+      await stopTaskProcesses(taskId);
+      if (onlyEmpty && !(await isEmpty(task))) return false;
+      if (task.repoId === null) {
+        // A task without a repo has only its folder to remove.
+        await removeNoRepoFolder(task);
+        taskSetup.forget(taskId);
+        await s.store.update((st) => {
+          st.tasks = st.tasks.filter((t) => t.id !== taskId);
+        });
+        await tasksChanged();
+        tel.event('setup.cancelled');
+        return true;
+      }
+      const repo = s.repos.get(task.repoId);
+      if (isReopening(task)) {
+        // A failed reopen goes back to Done; the task, its branches and its history stay. Only the worktrees
+        // this reopen made are removed: a kept one stays as it was.
+        const remade = [
+          ...(task.reopen
+            ? [{ repoPath: repo.path, worktreePath: task.worktreePath }]
+            : []),
+          ...task.extraWorkspaces
+            .filter((w) => !w.dropped && w.reopen !== null)
+            .map((w) => ({
+              repoPath: s.repos.get(w.repoId).path,
+              worktreePath: w.worktreePath,
+            })),
+        ];
+        for (const r of remade) {
+          if (await pathExists(r.worktreePath))
+            await s.git.worktreeRemove(r.repoPath, r.worktreePath, true);
+          await s.git.worktreePrune(r.repoPath);
+        }
+        taskSetup.forget(taskId);
+        await endReopen(taskId, {
+          status: 'done',
+          terminals: [],
+          openPeriods: withPeriodClosed(task, new Date().toISOString()),
+        });
+        tel.event('task.reopenCancelled');
+        return true;
+      }
+      if (await pathExists(task.worktreePath))
+        await s.git.worktreeRemove(repo.path, task.worktreePath, true);
+      await s.git.worktreePrune(repo.path);
+      // A failed setup made the home worktree only: its task folder goes with it.
+      if (task.taskFolder && s.dataRoot)
+        await removeTaskFolder(s.dataRoot, task.taskFolder);
+      // A branch the task did not make (a dream's kept proposals) is never deleted here.
+      if (
+        !task.existingBranch &&
+        (await s.git.branchExists(repo.path, task.branch))
+      )
+        await s.git.deleteBranch(repo.path, task.branch);
+      taskSetup.forget(taskId);
+      await s.store.update((st) => {
+        st.tasks = st.tasks.filter((t) => t.id !== taskId);
+      });
+      await tasksChanged();
+      tel.event('setup.cancelled');
+      return true;
+    });
+
+  /** Takes a task away with its folders and branches; false when it had to be empty and is not, so it stays. */
+  const discard = (
+    taskId: string,
+    o: { confirmed?: boolean; onlyEmpty?: boolean },
+  ): Promise<boolean> =>
+    withClaim(taskId, ['ready'], 'discard', async () => {
+      const task = taskById(taskId);
+      if (o.onlyEmpty && !(await isEmpty(task))) return false;
+      // Checks that cannot run never keep the task from going; work they find does, unless confirmed (#244).
+      const checks = await discardChecks(task).catch(() => null);
+      if (checks && !o.confirmed) {
+        const lost = lostWork(
+          checks.workspaces.map((check) => ({
+            check,
+            folder: true,
+            branch: true,
+          })),
+          checks.workspaces.length > 1,
+        );
+        if (lost) throw new Error(lost);
+      }
+      // A bot that builds here stops first, and does not go on while the folders go.
+      const discarded = await s.builds?.discarding(taskId);
+      let gone = false;
+      try {
+        await stopTaskProcesses(taskId);
+        // As late as can be: a person may have begun in it since.
+        if (o.onlyEmpty && !(await isEmpty(task))) return false;
+        // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
+        s.stopRuns?.(taskId, 'The task was discarded');
+        for (const d of task.terminals) forgetTab(d.id);
+        leakWatch.dropTask(taskId);
+        // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
+        // retried in the background (#115). One on another branch was joined by hand and stays.
+        const left: DiscardedCleanup[] = [];
+        const removed = activeWorkspaces(task).filter((w) =>
+          ownBranch(task, w),
+        );
+        for (const w of removed) {
+          const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
+          if (l) left.push({ ...l, taskId });
+        }
+        // A task without a repo has only its folder (#225).
+        if (hasNoRepo(task))
+          await removeNoRepoFolder(task).catch(() =>
+            console.warn('[discard] scratch folder not removed'),
+          );
+        await s.store.update((st) => {
+          st.tasks = st.tasks.filter((t) => t.id !== taskId);
+          st.discardedCleanup.push(...left);
+        });
+        gone = true;
+        taskSetup.forget(taskId);
+        finishResults.delete(taskId);
+        prDrafts.forget(taskId);
+        // The AI usage stays: it was spent. The review notes have nothing left to point at.
+        await reviewStore.remove(taskId).catch(() => undefined);
+        await tasksChanged();
+        tel.event(
+          'task.discarded',
+          { blank: checks?.blank ?? false },
+          {
+            commitsLost: checks?.commitsLost ?? 0,
+            workspaces: removed.length,
+            deferred: left.length,
+            ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
+          },
+        );
+        return true;
+      } finally {
+        discarded?.(gone);
+      }
+    });
+
+  /** `TaskServices.removeEmpty`. */
+  const removeEmpty = async (
+    taskId: string,
+  ): Promise<'removed' | 'stays' | 'later'> => {
+    const task = s.store.state.tasks.find((t) => t.id === taskId);
+    if (!task) return 'removed';
+    const inSetup = task.terminals.some(
+      (d) => d.setupCommands && s.terminals.isRunning(d.id),
+    );
+    if (task.status === 'setting-up' || inSetup || !ops.tryClaim(taskId))
+      return 'later';
+    // The removal takes it itself, before anything else can.
+    ops.release(taskId);
+    if (task.status !== 'setup-failed' && task.status !== 'ready')
+      return 'stays';
+    const removed = await (task.status === 'setup-failed'
+      ? cancelSetup(taskId, true)
+      : discard(taskId, { onlyEmpty: true }));
+    return removed ? 'removed' : 'stays';
+  };
+
   return {
     ...brainHandlers,
     ...dreams.handlers,
@@ -4036,69 +4241,9 @@ export function createHandlers(s: Services): Handlers {
     'tasks:create': (input) => taskSetup.create(input),
     'tasks:setupState': async (taskId) => taskSetup.stateOf(taskId),
     'tasks:retrySetup': (taskId) => taskSetup.retry(taskId),
-    'tasks:cancelSetup': (taskId) =>
-      withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
-        const task = taskById(taskId);
-        await stopTaskProcesses(taskId);
-        if (task.repoId === null) {
-          // A task without a repo has only its folder to remove.
-          await removeNoRepoFolder(task);
-          taskSetup.forget(taskId);
-          await s.store.update((st) => {
-            st.tasks = st.tasks.filter((t) => t.id !== taskId);
-          });
-          await tasksChanged();
-          tel.event('setup.cancelled');
-          return;
-        }
-        const repo = s.repos.get(task.repoId);
-        if (isReopening(task)) {
-          // A failed reopen goes back to Done; the task, its branches and its history stay. Only the worktrees
-          // this reopen made are removed: a kept one stays as it was.
-          const remade = [
-            ...(task.reopen
-              ? [{ repoPath: repo.path, worktreePath: task.worktreePath }]
-              : []),
-            ...task.extraWorkspaces
-              .filter((w) => !w.dropped && w.reopen !== null)
-              .map((w) => ({
-                repoPath: s.repos.get(w.repoId).path,
-                worktreePath: w.worktreePath,
-              })),
-          ];
-          for (const r of remade) {
-            if (await pathExists(r.worktreePath))
-              await s.git.worktreeRemove(r.repoPath, r.worktreePath, true);
-            await s.git.worktreePrune(r.repoPath);
-          }
-          taskSetup.forget(taskId);
-          await endReopen(taskId, {
-            status: 'done',
-            terminals: [],
-            openPeriods: withPeriodClosed(task, new Date().toISOString()),
-          });
-          tel.event('task.reopenCancelled');
-          return;
-        }
-        if (await pathExists(task.worktreePath))
-          await s.git.worktreeRemove(repo.path, task.worktreePath, true);
-        await s.git.worktreePrune(repo.path);
-        // A failed setup made the home worktree only: its task folder goes with it.
-        if (task.taskFolder && s.dataRoot)
-          await removeTaskFolder(s.dataRoot, task.taskFolder);
-        // A branch the task did not make (a dream's kept proposals) is never deleted here.
-        if (
-          !task.existingBranch &&
-          (await s.git.branchExists(repo.path, task.branch))
-        )
-          await s.git.deleteBranch(repo.path, task.branch);
-        taskSetup.forget(taskId);
-        await s.store.update((st) => {
-          st.tasks = st.tasks.filter((t) => t.id !== taskId);
-        });
-        await tasksChanged();
-        tel.event('setup.cancelled');
-      }),
+    'tasks:cancelSetup': async (taskId) => {
+      await cancelSetup(taskId);
+    },
     'tasks:gitSummary': async (taskId, workspaceId) => {
       const w = workspaceById(taskById(taskId), workspaceId);
       // A missing folder keeps failing, so the renderer hides the git state.
@@ -4425,75 +4570,9 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'tasks:discardChecks': async (taskId) => discardChecks(taskById(taskId)),
-    'tasks:discard': (taskId, confirmDiscardUnsaved) =>
-      withClaim(taskId, ['ready'], 'discard', async () => {
-        const task = taskById(taskId);
-        // Checks that cannot run never keep the task from going; work they find does, unless confirmed (#244).
-        const checks = await discardChecks(task).catch(() => null);
-        if (checks && !confirmDiscardUnsaved) {
-          const lost = lostWork(
-            checks.workspaces.map((check) => ({
-              check,
-              folder: true,
-              branch: true,
-            })),
-            checks.workspaces.length > 1,
-          );
-          if (lost) throw new Error(lost);
-        }
-        // A bot that builds here stops first, and does not go on while the folders go.
-        const discarded = await s.builds?.discarding(taskId);
-        let gone = false;
-        try {
-          await stopTaskProcesses(taskId);
-          // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
-          s.stopRuns?.(taskId, 'The task was discarded');
-          for (const d of task.terminals) forgetTab(d.id);
-          leakWatch.dropTask(taskId);
-          // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
-          // retried in the background (#115). One on another branch was joined by hand and stays.
-          const left: DiscardedCleanup[] = [];
-          const removed = activeWorkspaces(task).filter((w) =>
-            ownBranch(task, w),
-          );
-          for (const w of removed) {
-            const l = await removeForFinish(
-              w,
-              s.repos.get(w.repoId).path,
-              true,
-            );
-            if (l) left.push({ ...l, taskId });
-          }
-          // A task without a repo has only its folder (#225).
-          if (hasNoRepo(task))
-            await removeNoRepoFolder(task).catch(() =>
-              console.warn('[discard] scratch folder not removed'),
-            );
-          await s.store.update((st) => {
-            st.tasks = st.tasks.filter((t) => t.id !== taskId);
-            st.discardedCleanup.push(...left);
-          });
-          gone = true;
-          taskSetup.forget(taskId);
-          finishResults.delete(taskId);
-          prDrafts.forget(taskId);
-          // The AI usage stays: it was spent. The review notes have nothing left to point at.
-          await reviewStore.remove(taskId).catch(() => undefined);
-          await tasksChanged();
-          tel.event(
-            'task.discarded',
-            { blank: checks?.blank ?? false },
-            {
-              commitsLost: checks?.commitsLost ?? 0,
-              workspaces: removed.length,
-              deferred: left.length,
-              ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
-            },
-          );
-        } finally {
-          discarded?.(gone);
-        }
-      }),
+    'tasks:discard': async (taskId, confirmDiscardUnsaved) => {
+      await discard(taskId, { confirmed: confirmDiscardUnsaved });
+    },
     'tasks:environmentInfo': async (taskId) => {
       const task = taskById(taskId);
       const repoIds = [...new Set(activeWorkspaces(task).map((w) => w.repoId))];

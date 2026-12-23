@@ -24,6 +24,14 @@ export type TaskServices = {
   summaryOf: (
     w: Pick<WorkspaceView, 'worktreePath' | 'baseRef' | 'baseSha' | 'branch'>,
   ) => Promise<TaskSummary | null>;
+  /**
+   * Takes a task away, folders and branches, when it is proven that it holds nothing of anybody: the only removal that
+   * nobody confirmed. `stays`: something is in it, a person has a terminal open there, or it cannot be told. `later`:
+   * its setup still runs, or something else is at it, so ask again.
+   */
+  removeEmpty: (taskId: string) => Promise<'removed' | 'stays' | 'later'>;
+  /** Counts a stretch in which Claude Code worked on the task, in epoch ms; the same one twice counts once. */
+  addHours: (taskId: string, worked: [number, number]) => Promise<void>;
   /** Finds the stored secrets of a task's repositories in a text. */
   leaks: Pick<LeakWatch, 'prepare' | 'mask'>;
 };

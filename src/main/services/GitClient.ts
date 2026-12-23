@@ -351,6 +351,57 @@ export class GitClient {
     return { commits, unpushed };
   }
 
+  /**
+   * Whether nothing at all was made in the worktree since the task's branch left `baseSha`: no commit, no changed or new
+   * file, also none git was told to look past, no stash, and it is still on that branch. What git ignores does not
+   * count, as every setup leaves such files. It throws whenever git cannot say: that is never a yes.
+   */
+  async untouched(
+    worktree: string,
+    o: { branch: string; baseSha: string },
+  ): Promise<boolean> {
+    const ref = `refs/heads/${o.branch}`;
+    const zero = async (args: string[]) => {
+      const said = (await this.run(worktree, args)).trim();
+      if (!/^\d+$/.test(said)) throw new Error('git did not count the commits');
+      return Number(said) === 0;
+    };
+    const base = `${o.baseSha}^{commit}`;
+    await this.run(worktree, ['rev-parse', '--verify', '--quiet', base]);
+    const on = await this.run(worktree, ['branch', '--show-current']);
+    if (on.trim() !== o.branch) return false;
+    if (!(await zero(['rev-list', '--count', ref, '--not', o.baseSha])))
+      return false;
+    const stashes = await this.run(worktree, ['stash', 'list', '--format=%gs']);
+    const isOfBranch = (line: string) =>
+      ['WIP on', 'On'].some((w) => line.startsWith(`${w} ${o.branch}:`));
+    if (stashes.split('\n').some(isOfBranch)) return false;
+    // Sparse checkouts have such files too, and then the task stays.
+    const marked = await this.run(worktree, ['ls-files', '-v']);
+    if (marked.split('\n').some((l) => l !== '' && !l.startsWith('H ')))
+      return false;
+    // Last, so that it is the latest word. The person's settings must not hide a new file.
+    const files = await this.run(worktree, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=all',
+      '--ignore-submodules=none',
+    ]);
+    return files.trim() === '';
+  }
+
+  /** Whether there is a branch of that name. It throws when git cannot say (`branchExists` says no then). */
+  async hasBranch(cwd: string, branch: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
+    const refs = await this.run(cwd, [
+      'for-each-ref',
+      '--format=%(refname)',
+      ref,
+    ]);
+    return refs.split('\n').includes(ref);
+  }
+
   async validBranchName(cwd: string, branch: string): Promise<boolean> {
     if (branch.length === 0 || branch.startsWith('-')) return false;
     try {
