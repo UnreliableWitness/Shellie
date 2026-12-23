@@ -55,12 +55,23 @@ describe('parseOpenCodeMessage', () => {
       cacheWrite1hTokens: 0,
     });
   });
-  it('counts the reasoning as output: OpenCode keeps it apart and prices it so', () => {
-    const d = JSON.parse(msg({ output: 5 }));
-    d.tokens.reasoning = 15;
-    expect(parseOpenCodeMessage('m1', 'ses1', JSON.stringify(d))).toMatchObject(
-      { outputTokens: 20, reasoningTokens: 15 },
-    );
+  // 1000 in, 50 out of which 30 are reasoning, as the provider counts them.
+  it.each([
+    ['1.3.17 and later keep it apart', 20, 1050, 50, 30],
+    ['before that it is in the output already', 50, 1050, 50, undefined],
+    ['nothing says which it is', 20, undefined, 20, undefined],
+  ])('counts the reasoning once: %s', (_, output, total, out, reasoning) => {
+    const d = JSON.parse(msg());
+    d.tokens = {
+      ...(total === undefined ? {} : { total }),
+      input: 900,
+      output,
+      reasoning: 30,
+      cache: { read: 60, write: 40 },
+    };
+    const r = parseOpenCodeMessage('m1', 'ses1', JSON.stringify(d));
+    expect(r?.outputTokens).toBe(out);
+    expect(r?.reasoningTokens).toBe(reasoning);
   });
   it("gives a child session's message its parent and agent", () => {
     const data = JSON.stringify({ ...JSON.parse(msg()), agent: 'explore' });

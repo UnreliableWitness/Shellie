@@ -17,6 +17,34 @@ import { writeHitsFromOpenCodeTool } from '../workspaces/sessionLog';
 
 const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 
+/**
+ * The tokens of one request as OpenCode writes them, in a message and in what it says as it goes. It prices reasoning as
+ * output, but where it counts it differs: 1.2.10 and 1.3.0 have it in `output` already, 1.3.17 and later beside it. Only
+ * its `total` tells which, so without one the reasoning is not added. `reasoningTokens`: what was added.
+ */
+export function openCodeTokens(
+  tokens: unknown,
+): BudgetTokens & { reasoningTokens?: number } {
+  const t = (tokens ?? {}) as Record<string, unknown>;
+  const cache = (t.cache ?? {}) as Record<string, unknown>;
+  const [input, output, read, write] = [
+    n(t.input),
+    n(t.output),
+    n(cache.read),
+    n(cache.write),
+  ];
+  const apart = input + output + read + write < n(t.total) ? n(t.reasoning) : 0;
+  return {
+    inputTokens: input,
+    outputTokens: output + apart,
+    ...(apart > 0 ? { reasoningTokens: apart } : {}),
+    cacheReadTokens: read,
+    // OpenCode does not say which cache TTL it wrote; priced as 5-minute writes (spec, our call).
+    cacheWrite5mTokens: write,
+    cacheWrite1hTokens: 0,
+  };
+}
+
 /** One OpenCode `message` row as a budget record; null unless it is a finished assistant message. A child session (a subagent) carries its parent. */
 export function parseOpenCodeMessage(
   id: string,
@@ -31,12 +59,7 @@ export function parseOpenCodeMessage(
     modelID?: string;
     providerID?: string;
     path?: { cwd?: string };
-    tokens?: {
-      input?: number;
-      output?: number;
-      reasoning?: number;
-      cache?: { read?: number; write?: number };
-    };
+    tokens?: unknown;
     time?: { created?: number; completed?: number | null };
   };
   try {
@@ -52,8 +75,6 @@ export function parseOpenCodeMessage(
   )
     return null;
   const agent = d.agent ?? d.mode;
-  // OpenCode takes the reasoning out of what the provider calls output, for every provider, and prices it as output.
-  const reasoning = n(d.tokens?.reasoning);
   return {
     id: `oc:${id}`,
     tool: 'opencode',
@@ -63,13 +84,7 @@ export function parseOpenCodeMessage(
     at: new Date(d.time.created).toISOString(),
     cwd: d.path?.cwd ?? null,
     fast: false,
-    inputTokens: n(d.tokens?.input),
-    outputTokens: n(d.tokens?.output) + reasoning,
-    ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
-    cacheReadTokens: n(d.tokens?.cache?.read),
-    // OpenCode does not say which cache TTL it wrote; priced as 5-minute writes (spec, our call).
-    cacheWrite5mTokens: n(d.tokens?.cache?.write),
-    cacheWrite1hTokens: 0,
+    ...openCodeTokens(d.tokens),
     ...(parentSessionId && {
       parentSessionId,
       ...(agent && { agentLabel: agent }),

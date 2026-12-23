@@ -62,7 +62,7 @@ export type BudgetRecord = BudgetTokens & {
   parentSessionId?: string;
   /** OpenCode: the subagent's agent name, on a child session's requests. */
   agentLabel?: string;
-  /** OpenCode: how much of `outputTokens` is the model's reasoning; left out when there was none. */
+  /** OpenCode: the reasoning Shellie added to `outputTokens`; left out when OpenCode had it in there, or had none. */
   reasoningTokens?: number;
 };
 
