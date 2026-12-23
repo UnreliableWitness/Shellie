@@ -30,6 +30,11 @@ export type BotFound = {
    * posted it.
    */
   live?: true;
+  /**
+   * An item the Implementer found clear before (`implementer-clear`), now that a build can start. `run`: the run on
+   * this computer whose check still holds, so it is built from that; null when it is to be checked again first.
+   */
+  cleared?: { run: string | null };
 };
 
 /** `{ repo }` where there is one, nothing on Azure DevOps. */

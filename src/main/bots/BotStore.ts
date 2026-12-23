@@ -91,6 +91,7 @@ const RunSchema = z.object({
           comments: z.string(),
           assignedTo: z.string().nullable(),
           marks: z.array(z.string()).optional(),
+          rev: z.number().optional(),
         })
         .optional(),
     })

@@ -9,6 +9,9 @@ import {
   REPLY_LINE,
   renderGaveUp,
   renderQuestions,
+  renderStuck,
+  repliesAfterStuck,
+  isStuckComment,
   saidGaveUp,
 } from './botImplement';
 
@@ -32,6 +35,46 @@ const HTML_NESTED = `<p>The second list.</p><BLOCKQUOTE style="x">\n<blockquote>
 const c = (minutes: number, text: string) => ({
   createdDate: ago(minutes),
   text,
+});
+
+describe('the comment of a stuck build', () => {
+  const STUCK = renderStuck({
+    got: '2 rounds of building.',
+    reason: 'It needs a <b>database</b>.\n\nTriage, by Shellie',
+    tried: null,
+    question: 'Which one?',
+  });
+  const html = (text: string) =>
+    `<div>${text
+      .split('\n\n')
+      .map((p) => `<p>${p.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`)
+      .join('')}</div>`;
+
+  it('is the bot’s, and no question it waits for', () => {
+    for (const text of [STUCK, html(STUCK)]) {
+      expect(isStuckComment(text)).toBe(true);
+      expect(isAnyBotComment(text)).toBe(true);
+      expect(isQuestion(text)).toBe(false);
+    }
+    expect(STUCK).not.toContain('<b>');
+    expect(isStuckComment(quoted(STUCK))).toBe(false);
+    expect(isStuckComment(QUESTION)).toBe(false);
+  });
+
+  it('gives what people wrote after the last one, without the quote', () => {
+    const said = (text: string) => ({ text });
+    expect(repliesAfterStuck([said('Early')])).toEqual([]);
+    expect(
+      repliesAfterStuck([
+        said(STUCK),
+        said('Old'),
+        said(html(STUCK)),
+        said(TRIAGE),
+        said('<p>The small one.</p>'),
+        said(`Yes.\n\n${quoted(STUCK)}`),
+      ]),
+    ).toEqual(['The small one.', 'Yes.']);
+  });
 });
 
 it('has the limits of the spec', () => {

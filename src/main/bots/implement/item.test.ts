@@ -1,0 +1,401 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Build } from '../../../shared/botBuild';
+import {
+  IMPLEMENTER_SIGNATURE,
+  isAnyBotComment,
+  isQuestion,
+} from '../../../shared/botImplement';
+import { aBuild, aRound } from '../../test-helpers/build';
+import {
+  trackedItem,
+  TRACKERS,
+  type Off,
+  type TrackedItem,
+} from '../../test-helpers/trackedItem';
+import {
+  giveBack,
+  isHeld,
+  letGo,
+  letGoOf,
+  markOf,
+  opened,
+  repliesTo,
+  stuck,
+  take,
+  takeAgain,
+  takenOver,
+  type ItemDeps,
+  type Put,
+} from './item';
+
+const ME = 'an@example.com';
+const OTHER = 'bo@example.com';
+const READY = ['triaged', 'size-s', 'risk-low'];
+const workingOf = (runId: string) => [
+  'implementer-working',
+  `implementer-working-${markOf(runId)}`,
+];
+const HELD = [...READY, ...workingOf('r1')];
+const ANOTHERS = [...READY, ...workingOf('r9')];
+const OK = { ok: true };
+
+describe.each(TRACKERS)('the item of a build, on %s', (name) => {
+  let world: TrackedItem;
+  let build: Build;
+  beforeEach(async () => {
+    world = await trackedItem(name);
+    world.retag(HELD);
+    build = aBuild({
+      item: { ...aBuild().item, ...world.target },
+      startedAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+  });
+  afterEach(() => world.close());
+
+  const on = (over: Partial<ItemDeps> = {}, off?: Off) => {
+    const c = world.computer(off);
+    const d: ItemDeps = {
+      tracker: c.tracker,
+      place: world.place,
+      me: ME,
+      github: world.github,
+      hasTask: () => false,
+      ...over,
+    };
+    return { d, gone: c.gone };
+  };
+  const at = () => ({ place: world.place, ...world.target });
+  const sorted = (tags: string[]) => [...tags].sort();
+  const expectTags = (tags: string[]) =>
+    expect(sorted(world.tags())).toEqual(sorted(tags));
+  const stuckBuild = () =>
+    (build = {
+      ...build,
+      state: 'stuck',
+      rounds: [aRound(), aRound()],
+      stuck: { reason: 'The tests need a database.', question: 'Which one?' },
+    });
+
+  describe('take', () => {
+    const CHECKING = ['implementer-checking', 'implementer-checking-00aa11'];
+
+    it('changes the claim of the check into the hold of the build, in one write', async () => {
+      world.retag([...READY, ...CHECKING, 'implementer-clear']);
+      expect(await take(on().d, at(), markOf('r1'), () => true)).toEqual(OK);
+      expectTags(HELD);
+      expect(world.writes()).toBe(1);
+      // Once more after a crash: nothing to write.
+      expect(await take(on().d, at(), markOf('r1'), () => false)).toEqual(OK);
+      expect(world.writes()).toBe(1);
+    });
+
+    it.each<[string, string[], boolean]>([
+      ['the caller says no', READY, false],
+      ['another build has it', ANOTHERS, true],
+      [
+        'a tag of a build without a mark is on it',
+        [...READY, 'implementer-working'],
+        true,
+      ],
+    ])('writes nothing when %s', async (_name, tags, may) => {
+      world.retag(tags);
+      expect(await take(on().d, at(), markOf('r1'), () => may)).toMatchObject({
+        ok: false,
+        lost: true,
+      });
+      expectTags(tags);
+      expect(world.writes()).toBe(0);
+    });
+
+    it('of two computers at the same moment, one keeps it', async () => {
+      for (let round = 0; round < 10; round += 1) {
+        world.retag([...READY, 'implementer-clear']);
+        const { rev } = (await on().d.tracker.items.forBot(
+          world.place,
+          7,
+          world.target.repo,
+        ))!;
+        const runs = [`a${round}`, `b${round}`];
+        const got = await Promise.all(
+          runs.map((r) =>
+            take(on().d, at(), markOf(r), (item) => item.rev === rev),
+          ),
+        );
+        expect(got.filter((g) => g.ok)).toHaveLength(1);
+        const winner = runs[got.findIndex((g) => g.ok)];
+        expectTags([...READY, ...workingOf(winner)]);
+      }
+    });
+  });
+
+  it('giveBack puts the item back as the check left it', async () => {
+    build = { ...build, state: 'failed', marks: ['implementer-clear'] };
+    expect(await giveBack(on().d, build)).toEqual(OK);
+    expectTags([...READY, 'implementer-clear']);
+    world.retag(ANOTHERS);
+    expect(await giveBack(on().d, build)).toEqual(OK);
+    expectTags(ANOTHERS);
+  });
+
+  it.each([
+    ['opened', opened],
+    ['takenOver', takenOver],
+  ])('%s leaves the item to people, without a comment', async (_n, end) => {
+    for (const tags of [HELD, [...READY, 'implementer-check-failed']]) {
+      world.retag(tags);
+      expect(await end(on().d, build)).toEqual(OK);
+      expectTags([...READY, 'implementer-checked']);
+    }
+    expect(world.comments()).toEqual([]);
+    world.retag(ANOTHERS);
+    expect(await end(on().d, build)).toMatchObject({ ok: false, lost: true });
+    expectTags(ANOTHERS);
+  });
+
+  describe('stuck', () => {
+    it('says once how far it got and what stopped it', async () => {
+      stuckBuild();
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expectTags([...READY, 'implementer-check-failed']);
+      expect(world.comments()).toHaveLength(1);
+      const [text] = world.comments();
+      expect(text).toContain('2 rounds of building');
+      expect(text).toContain('The tests need a database.');
+      expect(text).toContain('Which one?');
+      expect(text).toContain('There is no pull request.');
+      expect(text).toContain(IMPLEMENTER_SIGNATURE);
+      expect(isAnyBotComment(text)).toBe(true);
+      expect(isQuestion(text)).toBe(false);
+    });
+
+    it('says it again after a Try again that got stuck too', async () => {
+      stuckBuild();
+      await stuck(on().d, build);
+      expect(await takeAgain(on().d, build)).toEqual(OK);
+      expectTags(HELD);
+      build = { ...build, rounds: [...build.rounds, aRound()] };
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expect(world.comments()).toHaveLength(2);
+    });
+
+    it('leaves a closed item, and one another computer has, without a comment', async () => {
+      stuckBuild();
+      world.setState('Done');
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expectTags(READY);
+      world.setState('To Do');
+      world.retag(ANOTHERS);
+      expect(await stuck(on().d, build)).toMatchObject({ lost: true });
+      expectTags(ANOTHERS);
+      expect(world.comments()).toEqual([]);
+    });
+
+    it('gives Try again what people wrote after it, and nothing older', async () => {
+      stuckBuild();
+      world.say('Before.');
+      await stuck(on().d, build);
+      expect(await repliesTo(on().d, build)).toEqual([]);
+      world.say('Use the small one.');
+      world.say('Done.\n\nTriage, by Shellie');
+      expect(await repliesTo(on().d, build)).toEqual(['Use the small one.']);
+    });
+  });
+
+  it.each<[string, () => void]>([
+    ['somebody else has it', () => world.assign(OTHER)],
+    ['it was closed', () => world.setState('Done')],
+    ['another build has it', () => world.retag(ANOTHERS)],
+  ])('takeAgain leaves the item when %s', async (_name, change) => {
+    stuckBuild();
+    world.retag([...READY, 'implementer-check-failed']);
+    change();
+    const before = world.tags();
+    expect(await takeAgain(on().d, build)).toMatchObject({ lost: true });
+    expectTags(before);
+  });
+
+  describe('letGo', () => {
+    beforeEach(() => {
+      world.setState('Doing');
+      world.assign(ME);
+    });
+
+    it('makes the item new again', async () => {
+      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expect(world.state()).toBe('To Do');
+      expect(world.assignee()).toBeNull();
+      expectTags(READY);
+      const writes = world.writes();
+      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expect(world.writes()).toBe(writes);
+    });
+
+    it('keeps an assignee the bot did not set', async () => {
+      expect(await letGo(on().d, build, null)).toEqual(OK);
+      expect(world.state()).toBe('To Do');
+      expect(world.assignee()).toBe(ME);
+    });
+
+    it('changes only the tags of an item somebody else has, or that it never started', async () => {
+      world.assign(OTHER);
+      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expect([world.state(), world.assignee()]).toEqual(['Doing', OTHER]);
+      expectTags(READY);
+      world.retag(HELD);
+      world.assign(ME);
+      expect(await letGo(on().d, { ...build, started: false }, ME)).toEqual(OK);
+      expect([world.state(), world.assignee()]).toEqual(['Doing', ME]);
+      expectTags(READY);
+    });
+
+    it('takes another computer’s item back only when a person says so', async () => {
+      world.retag(ANOTHERS);
+      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expectTags(ANOTHERS);
+      expect(world.state()).toBe('Doing');
+      const o = { token: null, started: true, assigned: ME };
+      expect(await letGoOf(on().d, world.target, o)).toEqual(OK);
+      expectTags(READY);
+      expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
+    });
+  });
+
+  describe('isHeld', () => {
+    it.each<[string, () => void, boolean]>([
+      ['it is as it was', () => undefined, true],
+      ['it was started and is mine', () => world.assign(ME), true],
+      ['it was closed', () => world.setState('Done'), false],
+      ['its tag is gone', () => world.retag(READY), false],
+      ['another build has it', () => world.retag(ANOTHERS), false],
+      ['somebody else has it', () => world.assign(OTHER), false],
+    ])('when %s', async (_name, change, held) => {
+      change();
+      expect((await isHeld(on().d, build)).held).toBe(held);
+      expect(world.writes()).toBe(0);
+    });
+
+    it('lets whoever had it at the check keep it, and knows another task', async () => {
+      world.assign(OTHER);
+      const had = { ...build, assignedTo: OTHER };
+      expect((await isHeld(on().d, had)).held).toBe(true);
+      const hasTask: ItemDeps['hasTask'] = (_r, _i, own) => own?.id !== 'b1';
+      expect((await isHeld(on({ hasTask }).d, had)).held).toBe(true);
+      expect((await isHeld(on({ hasTask: () => true }).d, had)).held).toBe(
+        false,
+      );
+    });
+
+    it('does not guess when nobody is known to be signed in', async () => {
+      world.assign(ME);
+      await expect(isHeld(on({ me: null }).d, build)).rejects.toThrow(
+        'not known who is signed in',
+      );
+    });
+
+    it('needs no tag for a build that practises', async () => {
+      const practising = { ...build, practising: true };
+      world.retag([...READY, 'implementer-clear']);
+      expect((await isHeld(on().d, practising)).held).toBe(true);
+      world.retag(ANOTHERS);
+      expect((await isHeld(on().d, practising)).held).toBe(false);
+    });
+  });
+
+  it('a build that practises makes no call at all', async () => {
+    const refuse = new Proxy({} as never, {
+      get: () => {
+        throw new Error('No call is made');
+      },
+    });
+    const { d } = on({ tracker: refuse });
+    const b = { ...stuckBuild(), practising: true };
+    const ends = [
+      giveBack(d, b),
+      stuck(d, b),
+      opened(d, b),
+      takenOver(d, b),
+      letGo(d, b, ME),
+      takeAgain(d, b),
+    ];
+    for (const end of ends) expect(await end).toEqual(OK);
+  });
+
+  /** Each end, cut off right before or right after each of its writes, and then done again after a restart. */
+  type End = {
+    end: (d: ItemDeps, b: Build) => Promise<Put>;
+    writes: number;
+    tags: string[];
+    comments: number;
+  };
+  it.each<[string, End]>([
+    ['giveBack', { end: giveBack, writes: 1, tags: READY, comments: 0 }],
+    [
+      'stuck',
+      {
+        end: stuck,
+        writes: 2,
+        tags: [...READY, 'implementer-check-failed'],
+        comments: 1,
+      },
+    ],
+    [
+      'opened',
+      {
+        end: opened,
+        writes: 1,
+        tags: [...READY, 'implementer-checked'],
+        comments: 0,
+      },
+    ],
+    [
+      'letGo',
+      {
+        end: (d, b) => letGo(d, b, ME),
+        writes: 2,
+        tags: READY,
+        comments: 0,
+      },
+    ],
+  ])('%s can be cut off at any write', async (_name, o) => {
+    for (let write = 1; write <= o.writes; write += 1)
+      for (const landed of [false, true]) {
+        world.retag(HELD);
+        world.setState('Doing');
+        world.assign(ME);
+        // Each time another build to say it about.
+        stuckBuild().stuck!.reason = `Reason ${write} ${landed}.`;
+        const said = world.comments().length;
+        const first = on({}, { at: write, landed });
+        expect(await Promise.race([o.end(first.d, build), first.gone])).toBe(
+          'off',
+        );
+        expect(await o.end(on().d, build)).toEqual(OK);
+        expectTags(o.tags);
+        expect(world.comments().length - said).toBe(o.comments);
+        if (_name === 'letGo')
+          expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
+      }
+  });
+
+  it('says in plain words when the tracker refuses', async () => {
+    const { d } = on();
+    d.tracker = {
+      ...d.tracker,
+      marks: {
+        ...d.tracker.marks,
+        updateItemTags: async () => {
+          throw new Error('Not allowed');
+        },
+      },
+    };
+    expect(await opened(d, build)).toEqual({
+      ok: false,
+      reason: 'Not allowed',
+    });
+    stuckBuild();
+    expect(await stuck(d, build)).toMatchObject({ ok: false });
+    expect(await stuck(d, build)).toMatchObject({ ok: false });
+    expect(world.comments()).toHaveLength(1);
+  });
+});

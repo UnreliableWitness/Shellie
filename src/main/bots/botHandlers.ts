@@ -74,6 +74,7 @@ import {
   sizeOf,
   tagOps,
   withoutCheck,
+  WORKING_OPS,
   type KindTags,
 } from '../../shared/botTags';
 import {
@@ -1200,6 +1201,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     }
     const tags = await tagsOfBot(project, botId);
     const item = await t.items.forBot(c.project, itemId, repo);
+    if (item && WORKING_OPS.claimMarks(item.tags).length > 0)
+      throw new Error('This item is being built');
     // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
     const fresh =
       item &&

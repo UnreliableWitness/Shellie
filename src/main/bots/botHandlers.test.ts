@@ -2727,6 +2727,17 @@ describe('the Brain keeper on the screens', () => {
     expect(scheduler.s.looked).toEqual([P]);
   });
 
+  it('Try again leaves an item that a build has', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    const tags = 'triaged; implementer-working; implementer-working-00c1a1';
+    ado.retag(23, tags);
+    await expect(h()['bot:retry'](P, 23, 'implementer')).rejects.toThrow(
+      'This item is being built',
+    );
+    expect(ado.tags(23)).toEqual(tags.split('; '));
+  });
+
   it.each([
     ['feature', 'implementer-check-failed'],
     ['person', 'implementer-check-failed'],

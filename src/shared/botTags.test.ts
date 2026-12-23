@@ -15,12 +15,45 @@ import {
   TRIAGE_OPS,
   withClaim,
   withFailed,
+  withBuildEnd,
   withCheck,
+  withoutWorking,
+  withWorking,
   withTriage,
   withoutCheck,
   withoutClaim,
   withoutFailed,
 } from './botTags';
+
+describe('the hold of a build', () => {
+  const mark = 'implementer-working-00c1a1';
+  it('replaces what the check left, and leaves the item as it should', () => {
+    const held = withWorking(
+      [
+        'a',
+        'Implementer-Checking',
+        'implementer-checking-beef00',
+        'implementer-clear',
+      ],
+      '00c1a1',
+    );
+    expect(held).toEqual(['a', 'implementer-working', mark]);
+    expect(withoutWorking(held)).toEqual(['a']);
+    expect(withoutWorking(held, ['implementer-clear'])).toEqual([
+      'a',
+      'implementer-clear',
+    ]);
+    expect(withBuildEnd(held, 'done')).toEqual(['a', 'implementer-checked']);
+    expect(withBuildEnd(held, 'failed')).toEqual([
+      'a',
+      'implementer-check-failed',
+    ]);
+  });
+  it('has a mark that GitHub’s labels are cleaned of', () => {
+    expect(isClaimMark(mark, KIND_CLAIMS)).toBe(true);
+    expect(isClaimMark('implementer-working', KIND_CLAIMS)).toBe(false);
+  });
+});
 
 describe('bot tags', () => {
   it('parses what people type', () => {

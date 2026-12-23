@@ -87,6 +87,19 @@ describe('BuildStore', () => {
     expect(again.open('p2')).toEqual([]);
   });
 
+  it('takes away only a build of which nothing was made', async () => {
+    const s = await open();
+    await s.save(aBuild({ step: 'task', taskId: null }));
+    await s.remove('b1');
+    await s.remove('b1');
+    expect(s.all('p1')).toEqual([]);
+    expect(s.current()).toBeNull();
+    expect((await onDisk()).builds).toEqual([]);
+    await s.save(aBuild());
+    await expect(s.remove('b1')).rejects.toThrow('has begun');
+    expect(s.get('b1')).not.toBeNull();
+  });
+
   it('tells its listeners of a save, until they leave', async () => {
     const s = await open();
     const heard = vi.fn();

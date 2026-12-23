@@ -174,6 +174,28 @@ describe('a claim left by a quit', () => {
     );
     expect(writes).toEqual([['triaged']]);
   });
+
+  it('stays, and its run is done, when a build came of it', async () => {
+    const ended: unknown[] = [];
+    const none = async () => {
+      throw new Error('Nothing is asked of the tracker');
+    };
+    await releaseOwnClaims(
+      {
+        tracker: { items: { forBot: none }, marks: { updateItemTags: none } },
+        store: {
+          unfinished: () => [
+            { project: 'c1', run: { id: 'r1', itemId: 3, claimRev: 7 } },
+          ],
+          finish: async (...a: unknown[]) => ended.push(a),
+        } as unknown as BotStore,
+        now: () => 0,
+        built: () => ({ comment: null }),
+      },
+      { project: 'c1', place: 'Shellie' },
+    );
+    expect(ended).toMatchObject([['c1', 'r1', { outcome: 'posted' }]]);
+  });
 });
 
 describe('posting on an item that carries a claim', () => {

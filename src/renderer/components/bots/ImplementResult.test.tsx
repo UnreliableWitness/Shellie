@@ -173,6 +173,18 @@ describe('a run of the Implementer', () => {
     expect(screen.getByText('shop-api')).toBeVisible();
   });
 
+  it('that is clear and in the hands of a build says that', async () => {
+    await open(implementRun({ ...nothing, result: 'clear' }), {
+      'bot:teamRun': () =>
+        onItem([
+          ...TRIAGED,
+          'implementer-working',
+          'implementer-working-00c1a1',
+        ]),
+    });
+    await waitFor(() => says('Clear', 'It is clear, and it is being built.'));
+  });
+
   it.each<
     [string, Parameters<typeof implementRun>, Partial<BotRunView>, string]
   >([

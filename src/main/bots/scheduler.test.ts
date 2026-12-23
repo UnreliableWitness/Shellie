@@ -623,6 +623,15 @@ describe('the Implementer', () => {
     expect(tryImplementJobs).toEqual([]);
   });
 
+  it('live: hands on that the item was found clear before', async () => {
+    implementFinds = { found: [{ ...find(9), cleared: { run: 'r1' } }] };
+    start();
+    await tick();
+    expect(implementJobs).toMatchObject([
+      { itemId: 9, cleared: { run: 'r1' } },
+    ]);
+  });
+
   it('practising: a new item runs as its try, once, and at most five a day', async () => {
     pages = [ok(practising)];
     implementFinds = { found: [1, 2, 3, 4, 5, 6].map((i) => find(i)) };

@@ -1,4 +1,5 @@
-import { answerState } from '../../../shared/botImplement';
+import { createHash } from 'node:crypto';
+import { answerState, isAnyBotComment } from '../../../shared/botImplement';
 import {
   BOT_TAGS,
   hasTag,
@@ -18,7 +19,9 @@ import type { BotPage } from '../../../shared/bots';
 import { isSameUser, stateCategoryOf } from '../../../shared/workItemStart';
 import type { ItemsPart, MarksPart, ReposPart } from '../../trackers/Tracker';
 import { TrackerError } from '../../trackers/TrackerError';
+import type { BotRun } from '../BotStore';
 import { STALE_CLAIM_MS } from '../run/itemLock';
+import type { OwnBuild } from './item';
 
 /**
  * Which items the Implementer takes: a triaged bug, task or issue of size S or M and no high risk that nobody
@@ -53,7 +56,14 @@ export type ImplementLookDeps = {
   /** The project has a brain. */
   brain: boolean;
   /** A Shellie task on this computer has the item: somebody is on it. */
-  hasTask: (repo: string | null, itemId: number) => boolean;
+  hasTask: (repo: string | null, itemId: number, own?: OwnBuild) => boolean;
+  /** Left out while nothing builds: a clear item then waits. */
+  cleared?: {
+    /** Whether a build of a live bot can start on this computer now. */
+    free: (bot: BotPage) => boolean;
+    /** The last check of the item on this computer, when it came to clear. */
+    run: (key: string) => Pick<BotRun, 'id' | 'implement'> | null;
+  };
   /** The project's repositories with role `work`. */
   workRepositories: () => Promise<WorkRepository[]>;
   now: () => number;
@@ -89,6 +99,7 @@ async function judge(
   past: readonly string[] = [],
   statesOf: ItemsPart['typeStates'] = (at, type) =>
     d.tracker.items.typeStates(at, type),
+  own?: OwnBuild,
 ): Promise<Judged> {
   const has = (tag: string) => hasTag(item.tags, tag);
   if (item.closedDate !== null) return 'changed';
@@ -109,7 +120,7 @@ async function judge(
   )
     return 'later';
   // A task can go without anything happening to the item.
-  if (d.hasTask(item.repo, item.id)) return 'later';
+  if (d.hasTask(item.repo, item.id, own)) return 'later';
 
   const key = botItemKey(place, item.repo, item.id);
   const current = await d.tracker.items.forStart(key);
@@ -149,12 +160,58 @@ export async function readTarget(
     claimed?: boolean;
     /** The bot's own marks that do not stand in the way (`CHECK_MARKS`): a person wants it to look again. */
     past?: readonly string[];
+    /** The build that asks: the task it made is no reason to leave the item. */
+    own?: OwnBuild;
   },
 ): Promise<ImplementTarget | null> {
   const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
   if (!item) return null;
-  const judged = await judge(d, o.place, item, o.asked, o.claimed, o.past);
+  const judged = await judge(
+    d,
+    o.place,
+    item,
+    o.asked,
+    o.claimed,
+    o.past,
+    undefined,
+    o.own,
+  );
   return typeof judged === 'string' ? null : judged;
+}
+
+/**
+ * The people's comments as one short text. Another one, one that was rewritten and one that was taken away each make
+ * it another text; what bots write does not.
+ */
+export const heardOf = (
+  comments: { createdDate: string; text: string }[],
+): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(
+        comments
+          .filter((c) => !isAnyBotComment(c.text))
+          .map((c) => [c.createdDate, c.text]),
+      ),
+    )
+    .digest('hex')
+    .slice(0, 16);
+
+/** Whether the item is as a check that came to clear left it: the same revision, and the same said by people. */
+export async function isAsChecked(
+  d: Pick<ImplementLookDeps, 'tracker'>,
+  place: string,
+  item: BotItem,
+  run: Pick<BotRun, 'implement'>,
+): Promise<boolean> {
+  const given = run.implement?.given;
+  if (given?.rev === undefined || given.rev !== item.rev) return false;
+  // An edited comment need not move the item.
+  const comments = await d.tracker.items.comments(
+    botItemKey(place, item.repo, item.id),
+    { strict: true },
+  );
+  return heardOf(comments) === given.comments;
 }
 
 /**
@@ -274,6 +331,7 @@ export async function lookTriaged(
   const keyOf = (i: BotItem) => jobKey({ repo: i.repo, itemId: i.id });
   const isAsked = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.asked);
   const isPicked = (i: BotItem) => isAsked(i) && o.pickedHere.has(keyOf(i));
+  const isClear = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.clear);
   // An item picked here may be older than the bot, so the lists of those start at the beginning and are cut back.
   const askedSince = o.pickedHere.size > 0 ? EVER : since;
   const inReach = (i: BotItem) =>
@@ -302,9 +360,12 @@ export async function lookTriaged(
       IMPLEMENTER_TAGS,
     )
   ).filter((i) =>
-    isAsked(i)
-      ? !o.skip.includes(keyOf(i))
-      : !o.onlyAnswers && !skipNew.includes(keyOf(i)),
+    // One that was being checked again before its build is among the clear ones (`lookCleared`).
+    d.cleared && isClear(i)
+      ? false
+      : isAsked(i)
+        ? !o.skip.includes(keyOf(i))
+        : !o.onlyAnswers && !skipNew.includes(keyOf(i)),
   );
   const items = [
     ...[...asked, ...stale.filter(isAsked)].filter(inReach).sort(oldestFirst),
@@ -322,18 +383,30 @@ export async function lookTriaged(
     states.set(type, known);
     return known;
   };
+  const isHomePrivate = async (item: BotItem): Promise<boolean> => {
+    const home = item.repo ?? o.place;
+    const known = isPrivate.get(home) ?? (await publicOf(d, home)) === false;
+    isPrivate.set(home, known);
+    return known;
+  };
   const found: BotFound[] = [];
+  // An answer goes first, and before new items the one clear item a build can begin with now.
+  let cleared =
+    d.cleared && !o.bot.shadow && d.cleared.free(o.bot) ? d.cleared : null;
   for (const item of items) {
+    if (cleared && !isAsked(item)) {
+      found.push(
+        ...(await lookCleared(d, o, cleared, isHomePrivate, statesOf)),
+      );
+      cleared = null;
+    }
     if (found.length === FOUND_MAX) break;
     const key = keyOf(item);
     if (o.seen.get(key) === item.rev) continue;
     const live = o.bot.shadow === true && isAsked(item);
     if (live && !o.postedHere.has(key)) continue;
     // An item anyone could have written. Not kept in `seen`: its repository can become private.
-    const home = item.repo ?? o.place;
-    if (!isPrivate.has(home))
-      isPrivate.set(home, (await publicOf(d, home)) === false);
-    if (!isPrivate.get(home)) continue;
+    if (!(await isHomePrivate(item))) continue;
     const judged = await judge(
       d,
       o.place,
@@ -352,5 +425,62 @@ export async function lookTriaged(
       ...(live ? { live: true as const } : {}),
     });
   }
+  if (cleared && found.length < FOUND_MAX)
+    found.push(...(await lookCleared(d, o, cleared, isHomePrivate, statesOf)));
   return { found };
+}
+
+/**
+ * The first item that was found clear before and is still the bot's to take: bugs first, then the oldest. It is built
+ * from its check when that was done here and the item is as it was then; else it is checked again first.
+ */
+async function lookCleared(
+  d: ImplementLookDeps,
+  o: Pick<Parameters<typeof lookTriaged>[1], 'place' | 'bot' | 'skip' | 'seen'>,
+  cleared: NonNullable<ImplementLookDeps['cleared']>,
+  isHomePrivate: (item: BotItem) => Promise<boolean>,
+  statesOf: ItemsPart['typeStates'],
+): Promise<BotFound[]> {
+  const { clear } = IMPLEMENTER_MARKS;
+  const tagged = await d.tracker.marks.taggedItems(
+    o.place,
+    {
+      all: [clear],
+      none: DONE_WITH.filter((t) => t !== clear),
+      createdSince: EVER,
+    },
+    o.skip,
+  );
+  for (const item of tagged.sort(bugsFirst)) {
+    const key = jobKey({ repo: item.repo, itemId: item.id });
+    const run = cleared.run(key);
+    // What a person gave it here may be older than the bot, and of any size.
+    const picked = run?.implement?.picked === true;
+    if (!picked && Date.parse(item.createdDate) < Date.parse(o.bot.since))
+      continue;
+    if (o.seen.get(key) === item.rev || !(await isHomePrivate(item))) continue;
+    const judged = await judge(
+      d,
+      o.place,
+      item,
+      picked,
+      false,
+      [clear],
+      statesOf,
+    );
+    if (judged === 'changed') o.seen.set(key, item.rev);
+    if (typeof judged === 'string') continue;
+    const takeOver = hasTag(item.tags, IMPLEMENTER_TAGS.claim);
+    const holds =
+      run && !takeOver && (await isAsChecked(d, o.place, item, run));
+    return [
+      {
+        itemId: item.id,
+        takeOver,
+        ...withRepo(item.repo),
+        cleared: { run: holds ? run.id : null },
+      },
+    ];
+  }
+  return [];
 }

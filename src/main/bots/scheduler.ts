@@ -876,6 +876,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         model,
         signal: abort.signal,
         ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
+        ...(next.cleared ? { cleared: next.cleared } : {}),
       });
     } catch (e) {
       // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this

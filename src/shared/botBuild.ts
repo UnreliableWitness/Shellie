@@ -287,6 +287,10 @@ export const BuildSchema = z.object({
     .nullable(),
   /** Why it waits, failed or was let go, in plain words. Why it is stuck is in `stuck`. */
   reason: z.string().nullable().default(null),
+  /** Who had the item when it was checked; with anybody else on it since, it is no longer the bot's. */
+  assignedTo: z.string().nullable().default(null),
+  /** The marks of the check that were on the item when the build took it: they go back on when it gives it back. */
+  marks: z.array(z.string()).default([]),
   /** The task's setup ended well. */
   setUp: z.boolean().default(false),
   /** The work item was started for this build; never while practising. */

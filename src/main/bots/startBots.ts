@@ -609,7 +609,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     implement: implement.run,
     tryImplement: implement.tryRun,
     implementLook: implement.look,
-    releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
+    releaseOwnClaims: (o) =>
+      releaseOwnClaims({ ...triageDeps(o.project), built: implement.built }, o),
     now: Date.now,
     every:
       d.every ??

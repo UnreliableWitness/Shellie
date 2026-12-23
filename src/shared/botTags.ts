@@ -152,6 +152,16 @@ export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 export const IMPLEMENTER_OPS = tagOps(IMPLEMENTER_TAGS);
 
 /**
+ * The hold of a build on its item: `implementer-working` and a mark of that build's own (`implementer-working-3fa9c1`),
+ * as a check has. Only the computer with the build knows the mark; every other sees that the item is somebody's. It
+ * never goes stale: the unfinished work is on one computer.
+ */
+export const WORKING_OPS = tagOps({
+  ...IMPLEMENTER_TAGS,
+  claim: IMPLEMENTER_MARKS.working,
+});
+
+/**
  * The tags of an item after the Implementer's check: the claim comes off, and what an earlier check came to is
  * replaced. That is an answered question, or any of the three when a person posts a try.
  */
@@ -170,7 +180,10 @@ export function withCheck(
   );
 }
 
-/** What a check of the Implementer can come to on an item. */
+/**
+ * What a check of the Implementer can come to on an item, and what Try again takes off. `implementer-working` is none
+ * of them, on purpose: an item that is being built stays so until its build lets go of it.
+ */
 export const CHECK_MARKS = [
   IMPLEMENTER_TAGS.failed,
   IMPLEMENTER_MARKS.asked,
@@ -180,6 +193,30 @@ export const CHECK_MARKS = [
 /** The item as the Implementer never saw it, for a fresh check: what a check came to comes off. */
 export const withoutCheck = (tags: string[]): string[] =>
   CHECK_MARKS.reduce(without, tags);
+
+/** The item in the hands of the build with this mark: its check's claim and all a check came to are replaced. */
+export const withWorking = (tags: string[], token: string): string[] =>
+  WORKING_OPS.withClaim(
+    withoutCheck(IMPLEMENTER_OPS.withoutClaim(tags)),
+    token,
+  );
+
+/** The build let go of the item. `back`: the marks of the check that were on it before (`Build.marks`). */
+export const withoutWorking = (
+  tags: string[],
+  back: readonly string[] = [],
+): string[] => back.reduce(withTag, WORKING_OPS.withoutClaim(tags));
+
+/** The build is over for the bot: a pull request is open, a person took over (`done`), or it is stuck (`failed`). */
+export const withBuildEnd = (
+  tags: string[],
+  end: 'done' | 'failed',
+): string[] => {
+  const free = withoutCheck(WORKING_OPS.withoutClaim(tags));
+  return end === 'done'
+    ? WORKING_OPS.withDone(free)
+    : WORKING_OPS.withFailed(free);
+};
 
 /** The tags of a bot, or of a stored run's bot; a run without a kind is Triage's. */
 export const kindTags = (b: { kind?: string; id: string }): KindTags =>
@@ -210,6 +247,7 @@ export const KIND_CLAIMS: readonly string[] = [
   BOT_TAGS.claim,
   KEEPER_TAGS.claim,
   IMPLEMENTER_TAGS.claim,
+  IMPLEMENTER_MARKS.working,
 ];
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */

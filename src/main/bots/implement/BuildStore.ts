@@ -259,6 +259,21 @@ export class BuildStore {
     });
   }
 
+  /**
+   * Takes away a build of which nothing was made yet: its item could not be taken after all. One that is not there is
+   * fine. It throws for a build with a task or a round.
+   */
+  async remove(id: string): Promise<void> {
+    const b = this.get(id);
+    if (!b) return;
+    if (b.taskId !== null || b.rounds.length > 0)
+      throw new Error('This build has begun, so it is not taken away.');
+    await this.store.update((f) => {
+      f.builds = f.builds.filter((raw) => fieldsOf(raw).id !== id);
+    });
+    for (const fn of this.listeners) fn();
+  }
+
   /** Writes what `make` makes of the build, counts what it used more, and throws when it was refused. */
   private async change(
     id: string,

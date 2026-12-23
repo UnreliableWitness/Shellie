@@ -1,9 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { linesOf } from '../../../shared/botCustom';
 import {
   answerState,
   COMMENT_ONLY,
-  isAnyBotComment,
   isAsking,
   isQuestion,
   MAX_ROUNDS,
@@ -43,7 +42,15 @@ import { ITEM_FAILURES, itemLock, writeTags } from '../run/itemLock';
 import type { Lock } from '../run/lock';
 import { RECENT_ITEMS, type TriageDeps } from '../triage';
 import {
+  buildCleared,
+  buildOf,
+  handOver,
+  lastCheck,
+  type Builder,
+} from './handOver';
+import {
   DONE_WITH,
+  heardOf,
   lookBlocked,
   readTarget,
   type ImplementLookDeps,
@@ -61,7 +68,8 @@ import { checkClearReport, isClearReport } from './report';
  *   check    what it hands back, against what is there (`report.ts`)
  *   post     the item and its comments are read again first: one that somebody closed, started or took, or wrote on
  *            since the agent read it, is left as it is. Then the questions (or that it gave up), if any, and the tag
- *            that says what the check came to
+ *            that says what the check came to. A clear item goes to a build at once when one can start here: then the
+ *            claim becomes the build's hold on it (`handOver.ts`)
  *
  * No question is posted beside one that is still open, nor a second "I gave up". So when a computer was lost between
  * the comment and the tags, the next run (with the agent) posts nothing twice: when it would ask again, it only
@@ -70,6 +78,8 @@ import { checkClearReport, isClearReport } from './report';
  */
 export type ImplementDeps = Omit<TriageDeps, 'prepare'> &
   ImplementLookDeps & {
+    /** What builds a clear item; left out, it only gets its tag and waits. */
+    builder?: Builder;
     /** As Triage's, with only these of the project's repositories in the folder: the `work` ones. */
     prepare: (
       o: Parameters<TriageDeps['prepare']>[0] & {
@@ -137,22 +147,6 @@ export function heldHere(runs: KeptRun[]): Set<string> {
 /** Somebody still has to answer, or is answering. */
 const isOpen = (s: AnswerState) =>
   s.state === 'waiting' || s.state === 'settling';
-
-/**
- * The people's comments as one short text. Another one, one that was rewritten and one that was taken away each make
- * it another text; what bots write does not.
- */
-const heardOf = (comments: Comments): string =>
-  createHash('sha256')
-    .update(
-      JSON.stringify(
-        comments
-          .filter((c) => !isAnyBotComment(c.text))
-          .map((c) => [c.createdDate, c.text]),
-      ),
-    )
-    .digest('hex')
-    .slice(0, 16);
 
 /** Whether the comment of a try is on the item: posting it was cut short after that. */
 function isPosted(run: BotRun, comments: Comments): boolean {
@@ -223,11 +217,14 @@ function clearPath(
     place,
     IMPLEMENTER_OPS,
   );
+  /** The item's revision with this run's claim on it. */
+  let claimRev: number | undefined;
   const lock: Lock<Target> = {
     jitterMs: items.jitterMs,
     async claim({ item }, o) {
       const held = await items.claim(item, o);
       if (!held) return null;
+      claimRev = held.record?.claimRev;
       // The item lock leaves its claim on an item that changed since. Here a changed item is one a person may just
       // have closed or taken, and nobody would ever take the claim off that.
       const off = (change: (tags: string[]) => string[]) =>
@@ -388,6 +385,8 @@ function clearPath(
               comments: heardOf(folder.comments),
               assignedTo,
               ...(marks.length > 0 ? { marks } : {}),
+              // A run that posts puts the revision after its own tags here.
+              ...(d.builder && verdict === 'clear' ? { rev: item.rev } : {}),
             },
           },
           there,
@@ -401,7 +400,7 @@ function clearPath(
       };
     },
     record: ({ implement, comment }) => ({ implement, comment }),
-    async post({ item }, made, wrote) {
+    async post({ item }, made, wrote, run) {
       // Asked again here: the run took minutes, and a person or another computer may have taken the item.
       const now = await readTarget(d, {
         ...at(item),
@@ -439,11 +438,49 @@ function clearPath(
         wrote();
       }
       const outcome = outcomeOf(implement);
+      const posted = { implement, comment, reason: null };
+      // A practising bot runs for real on the answer to a question of its own, and still builds nothing for real.
+      const builder =
+        outcome === 'clear' && run && !run.job.bot.shadow
+          ? d.builder
+          : undefined;
+      if (builder && run) {
+        // The agent read the item as it was then, and what is built must be what it says now.
+        if (now.item.rev !== claimRev) throw new TargetGone(CHANGED);
+        const { job } = run;
+        if (builder.free({ ...job, practising: false })) {
+          const build = buildOf(d, now.item, {
+            run: { id: run.id, implement },
+            job,
+          });
+          const to = await handOver({ ...d, builder }, place, build, (i) =>
+            isMine(i.tags),
+          );
+          if ('lost' in to) throw new TargetGone(to.lost);
+          if ('build' in to) {
+            wrote();
+            return { record: posted, notes };
+          }
+        }
+      }
+      let from = 0;
       try {
-        await writeTags(d, at(item), (tags) => withCheck(tags, outcome));
+        await writeTags(d, at(item), (tags, current) => {
+          from = current.rev;
+          return withCheck(tags, outcome);
+        });
       } catch (e) {
         if (comment === null) throw e;
         throw new SetupFailure(COMMENT_ONLY, { cause: e });
+      }
+      const { given } = implement;
+      if (builder && given) {
+        // Only what is certain to be this write: on Azure DevOps each change is one revision.
+        const after = await d.tracker.items
+          .forBot(place, item.id, item.repo)
+          .catch(() => null);
+        if (after && from === claimRev && (d.github || after.rev === from + 1))
+          implement = { ...implement, given: { ...given, rev: after.rev } };
       }
       return {
         record: {
@@ -489,7 +526,16 @@ export async function clearItem(
 ): Promise<BotResult> {
   const reason = await lookBlocked(d, job);
   if (reason) return leftAlone(reason);
-  return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
+  if (!job.cleared)
+    return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
+  if (job.cleared.run !== null)
+    return buildCleared(d, { job, runId: job.cleared.run, practising: false });
+  // Checked again before its build: an earlier check found it clear.
+  const picked =
+    isPicked(d, job) ||
+    lastCheck(d.store, job.project, jobKey(job))?.implement?.picked === true;
+  const past = [IMPLEMENTER_MARKS.clear];
+  return runBot(d, clearPath(d, job.place, picked, { past }), job);
 }
 
 /**
@@ -507,7 +553,16 @@ export async function tryClear(
       : { outcome: 'failed', reason, runId: null };
   const picked = !job.shadow || isPicked(d, job);
   const past = job.shadow ? [] : CHECK_MARKS;
-  return tryBot(d, clearPath(d, job.place, picked, { past }), job);
+  const tried = await tryBot(d, clearPath(d, job.place, picked, { past }), job);
+  // A practising bot goes on by itself; for a person's own try they say so. What stands in its way is no failure of
+  // the check, which is done.
+  if (job.shadow && tried.outcome === 'tried' && tried.runId !== null)
+    await buildCleared(d, {
+      job,
+      runId: tried.runId,
+      practising: true,
+    }).catch(() => undefined);
+  return tried;
 }
 
 /**

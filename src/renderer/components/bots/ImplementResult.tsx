@@ -27,6 +27,8 @@ type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {
   bot?: BotRunView['bot'];
   /** The item says that nobody has to answer it any more; left out while that is not known. */
   answered?: boolean;
+  /** A build has the item now. */
+  building?: boolean;
 };
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
@@ -34,10 +36,18 @@ export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
 /** What the check came to, in a sentence; null for questions that are not on the item. */
-function why({ run, askedBefore, newer, answered }: Shown): string | null {
+function why({
+  run,
+  askedBefore,
+  newer,
+  answered,
+  building,
+}: Shown): string | null {
   switch (run.implement?.result) {
     case 'clear':
-      return 'It is clear. Building it comes with the next release.';
+      return building
+        ? 'It is clear, and it is being built.'
+        : 'It is clear. Building it comes with the next release.';
     case 'feature':
       return 'This asks for something new. I only take bugs and small changes to what is already there.';
     case 'gave-up':
@@ -242,6 +252,12 @@ const isAnswered = (item: OnItem): boolean =>
   item !== 'failed' &&
   (item.closed === true || !hasTag(item.tags, IMPLEMENTER_MARKS.asked));
 
+/** Whether a build has the item: it carries the tag of one, on this computer or another. */
+const isBuilding = (item: OnItem): boolean =>
+  item !== null &&
+  item !== 'failed' &&
+  hasTag(item.tags, IMPLEMENTER_MARKS.working);
+
 function ItemTags({ item }: { item: OnItem }) {
   const tags = item === null || item === 'failed' ? item : item.tags;
   return (
@@ -416,6 +432,7 @@ export function ImplementResult({
           askedBefore={view.askedBefore}
           newer={newer}
           answered={isAnswered(onItem)}
+          building={isBuilding(onItem)}
           next={view.next}
         >
           {isPostable(run) && !newer && (

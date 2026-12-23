@@ -23,6 +23,8 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   state: 'running',
   waitsFor: null,
   reason: null,
+  assignedTo: null,
+  marks: [],
   setUp: true,
   started: true,
   fullLimits: 0,
