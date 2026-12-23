@@ -521,7 +521,8 @@ export function marksOf(was: Build, now: Build): Mark[] {
       say(tidyWords(tidied), isGood ? 'good' : 'warn');
       for (const x of tidied.aside)
         say(
-          `What it did there is still in git: ${x.repo} ${x.commit.slice(0, 10)}${x.files > 0 ? `, with ${plural(x.files, 'file')} it had not committed` : ''}`,
+          `What was put back is still in git: ${x.repo} ${x.commit.slice(0, 10)}${x.files > 0 ? `, with ${plural(x.files, 'file')} that ${x.files === 1 ? 'was' : 'were'} not committed` : ''}`,
+          x.files > 0 ? 'warn' : undefined,
         );
     }
     // The check of what was tidied is told by what that came to.

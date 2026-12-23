@@ -33,9 +33,8 @@ export function TidyUp({
       </label>
       <Refused why={error} />
       <span className="muted small">
-        The agent goes over its own change once more and makes it simpler. When
-        the tests fail after that, Shellie goes back to the version before. It
-        costs more time and tokens.
+        The agent makes its own change simpler, once. When the tests fail then,
+        Shellie goes back to the version before. It takes more time and tokens.
       </span>
     </div>
   );

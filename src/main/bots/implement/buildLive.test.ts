@@ -378,7 +378,7 @@ describe('what a save of the build says', () => {
       },
       [
         'Tidying up broke the tests: back to the version before',
-        'What it did there is still in git: shop-api 0123456789, with 1 file it had not committed',
+        'What was put back is still in git: shop-api 0123456789, with 1 file that was not committed',
       ],
     ],
     [
