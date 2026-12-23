@@ -38,6 +38,10 @@ export async function buildApp(o: {
   model: string;
   run: typeof runWithInput;
   shadow?: boolean;
+  /** From when on the bot takes items; the last hour when left out. */
+  since?: string;
+  /** Where the agents send what they use. */
+  receiverPort?: number;
   onLine?: (buildId: string, line: string) => void;
 }) {
   const { conn } = o;
@@ -71,6 +75,9 @@ export async function buildApp(o: {
     claudeThemeSettings: (x) =>
       claudeSettingsFile(path.join(brain, '..', 'claude'), x),
   });
+  const { receiverPort } = o;
+  if (receiverPort)
+    await app.settings.update((now) => ({ ...now, receiverPort }));
   const repo = await app.h['repos:add'](o.repo);
   await app.h['repos:setConnection'](repo.id, conn.id);
   await app.h['repos:setOverride'](repo.id, 'run', { test: 'node --test' });
@@ -84,7 +91,7 @@ export async function buildApp(o: {
         id: 'implementer',
         name: 'Implementer',
         kind: 'implementer',
-        since: new Date(Date.now() - 3_600_000).toISOString(),
+        since: o.since ?? new Date(Date.now() - 3_600_000).toISOString(),
         job: 'Keep the change small.',
         ...(shadow ? { shadow } : {}),
       }),

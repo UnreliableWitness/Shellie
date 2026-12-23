@@ -1,0 +1,397 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { Build } from '../../../shared/botBuild';
+import { botItemKey } from '../../../shared/botTracker';
+import { realGit } from '../../ipc/handlersHarness';
+import { runWithInput } from '../../services/prSummary';
+import { buildApp } from '../../test-helpers/buildApp';
+import { git } from '../../test-helpers/gitRepo';
+import {
+  ON_GITHUB,
+  realSide,
+  type Made,
+  type Side,
+} from '../../test-helpers/realSide';
+import { overlay } from '../../test-helpers/trackerParts';
+import type { Tracker } from '../../trackers/Tracker';
+import { writeTags } from '../run/itemLock';
+
+/**
+ * A build for real, from the look to a pull request: a real test project, real agents, and the app's own handlers,
+ * lane, steps and git. Never part of the suite. It runs on the Claude subscription this Mac is signed in with, and the
+ * tokens of the trackers come from the Keychain or from `gh`; the two may run side by side:
+ *
+ *   SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/implement/realBuild.test.ts
+ *   SHELLIE_REAL_BOT=claude-code:haiku SHELLIE_REAL_TRACKER=github npx vitest run src/main/bots/implement/realBuild.test.ts
+ *
+ * It makes one item, has it checked and built in a throwaway clone of the test repository, quits halfway, goes on, and
+ * opens the pull request once the build is ready. A second item is let go of while it is built. In the end both items
+ * are closed, the pull request is abandoned and its branch deleted. The bots see and write no item but these two.
+ * SHELLIE_REAL_BOT_OUT names a file for what came of it.
+ */
+const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
+const DEADLINE_MS = 35 * 60_000;
+const LOOK_EVERY_MS = ON_GITHUB ? 15_000 : 4_000;
+
+/** Unlike those of an earlier run, so that none of them reads as the same item. */
+const RUN = Date.now().toString(36);
+const TOTAL = {
+  title: `Add an order total module ${RUN} (Implementer real build)`,
+  text: `Add a file \`order-total-${RUN}.mjs\` in the root of the repository that exports a function \`orderTotal(lines)\`. Each line has \`cents\` (the price of one piece, a whole number) and \`quantity\`. It returns the sum of cents times quantity over all lines, and 0 for an empty list. Cover it with a test in \`order-total-${RUN}.test.mjs\` that uses Node's own test runner (\`node --test\`). Nothing else changes.`,
+};
+const SHOUT = {
+  title: `Add a shout helper ${RUN} (Implementer real build)`,
+  text: `Add a file \`shout-${RUN}.mjs\` in the root of the repository that exports a function \`shout(text)\`. It returns the text in capitals with one exclamation mark behind it. Cover it with a test in \`shout-${RUN}.test.mjs\` that uses Node's own test runner (\`node --test\`). Nothing else changes.`,
+};
+
+/** Asks for the sign-in when git does, so that it is in no file; the computer's own helpers neither give nor keep it. */
+const HELPER = ON_GITHUB
+  ? '!gh auth git-credential'
+  : `!f() { test "$1" = get || exit 0; echo username=shellie; echo "password=$(security find-generic-password -a shellie -s shellie-ado-unreliablewitness -w)"; }; f`;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The tracker with no item in it but `made`: whatever goes wrong, no other item is read as work or written. */
+function onlyMade(real: Tracker, made: Made[]): Tracker {
+  const isMade = (id: number) => made.some((i) => i.id === id);
+  const assertMade = (id: number) => {
+    if (!isMade(id)) throw new Error(`Not an item of this run: ${id}`);
+  };
+  const { items, marks } = real;
+  return overlay(real, {
+    items: {
+      update: (...a: Parameters<typeof items.update>) => {
+        assertMade(a[0].id);
+        return items.update(...a);
+      },
+      addComment: (...a: Parameters<typeof items.addComment>) => {
+        assertMade(a[0].id);
+        return items.addComment(...a);
+      },
+      recent: async () => [],
+    },
+    marks: {
+      updateItemTags: (...a: Parameters<typeof marks.updateItemTags>) => {
+        assertMade(a[0]);
+        return marks.updateItemTags(...a);
+      },
+      taggedItems: async (...a: Parameters<typeof marks.taggedItems>) =>
+        (await marks.taggedItems(...a)).filter((i) => isMade(i.id)),
+      staleBotClaims: async (...a: Parameters<typeof marks.staleBotClaims>) =>
+        (await marks.staleBotClaims(...a)).filter((i) => isMade(i.id)),
+    },
+  });
+}
+
+describe.skipIf(!MODEL)(
+  `a real build on ${ON_GITHUB ? 'GitHub' : 'Azure DevOps'}`,
+  () => {
+    it(
+      'builds an item to a pull request across a quit, and lets go of another',
+      async () => {
+        expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
+        expect(MODEL).toMatch(/^claude-code:/);
+        // This test may itself be run by an agent, whose own settings are not for these.
+        for (const k of Object.keys(process.env))
+          if (/^(CLAUDE|OTEL_)/.test(k) && k !== 'CLAUDE_CONFIG_DIR')
+            delete process.env[k];
+        realGit();
+
+        const began = Date.now();
+        const data = fs.realpathSync.native(
+          fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-realbuild-')),
+        );
+        const clone = path.join(data, 'shellie-test');
+        const out: Record<string, unknown> = {};
+        const lines: string[] = [];
+        const made: Made[] = [];
+        const notUndone: string[] = [];
+        let branch: string | null = null;
+        let side: Side | null = null;
+        let quit = async () => undefined as void;
+        let pulls: Build['pulls'] = [];
+        // Not the port of a Shellie that is open on this computer: its ledger must not get these.
+        let posted = 0;
+        const receiver = http.createServer((req, res) => {
+          posted += 1;
+          req.resume();
+          res.end('{}');
+        });
+        await new Promise<void>((done) =>
+          receiver.listen(0, '127.0.0.1', done),
+        );
+        try {
+          side = await realSide(data);
+          const { conn, registry } = side;
+          const real = side.tracker;
+          const place = conn.project;
+          const me = await real.repos.whoAmI();
+          conn.user = me.user;
+          conn.userUniqueName = me.uniqueName;
+          const tracker = onlyMade(real, made);
+          registry.tracker = () => tracker;
+
+          git(
+            data,
+            'clone',
+            '-q',
+            '-c',
+            'credential.helper=',
+            '-c',
+            `credential.helper=${HELPER}`,
+            '-c',
+            'user.name=Shellie tests',
+            '-c',
+            'user.email=tests@shellie.local',
+            side.remote,
+            'shellie-test',
+          );
+
+          const until = async (
+            what: string,
+            seen: () => boolean | Promise<boolean>,
+            every = 250,
+          ) => {
+            while (!(await seen())) {
+              if (Date.now() - began > DEADLINE_MS)
+                throw new Error(`Not seen in time: ${what}`);
+              await sleep(every);
+            }
+          };
+          const at = (i: Made) => botItemKey(place, i.repo, i.id);
+          /** The item once a write just before has settled. Never whom it is assigned to: what is printed may be kept. */
+          const read = async (i: Made) => {
+            await sleep(Math.max(2000, real.marks.claimSettleMs ?? 0));
+            const now = await real.items.forStart(at(i), { fresh: true });
+            const item = await real.items.forBot(place, i.id, i.repo);
+            return {
+              state: now.state,
+              assigned:
+                now.assignedTo === null
+                  ? 'nobody'
+                  : [me.uniqueName, me.user].includes(now.assignedTo)
+                    ? 'me'
+                    : 'somebody else',
+              tags: item?.tags ?? [],
+            };
+          };
+          const botTags = (tags: string[]) =>
+            tags.filter((t) => t.startsWith('implementer'));
+
+          const total = await side.create(TOTAL);
+          made.push(total);
+          const born = await real.items.forBot(place, total.id, total.repo);
+          const before = await read(total);
+          out.before = before;
+
+          const app = await buildApp({
+            conn,
+            trackers: () => registry,
+            token: side.token,
+            repo: clone,
+            model: MODEL,
+            run: runWithInput,
+            since: new Date(
+              Date.parse(born?.createdDate ?? '') - 1000,
+            ).toISOString(),
+            receiverPort: (receiver.address() as AddressInfo).port,
+            onLine: (_id, line) => lines.push(line),
+          });
+          let s = await app.start();
+          quit = () => s.bots.quit();
+          const buildOf = (i: Made) =>
+            s.builds.all(conn.id).find((b) => b.item.itemId === i.id);
+          const looked = async (i: Made) => {
+            await until(
+              `a build of #${i.id}`,
+              async () => {
+                if (buildOf(i)) return true;
+                const run = s.store
+                  .runs(conn.id)
+                  .find((r) => r.itemId === i.id && r.endedAt);
+                if (run && run.implement?.result !== 'clear')
+                  throw new Error(
+                    `The check did not find #${i.id} clear: ${run.implement?.result ?? run.reason}`,
+                  );
+                await s.bots.lookNow(conn.id);
+                out.status = s.bots.status(conn.id);
+                return buildOf(i) !== undefined;
+              },
+              LOOK_EVERY_MS,
+            );
+          };
+          const building = (i: Made) => () => {
+            const b = buildOf(i);
+            if (b && !['running', 'waiting'].includes(b.state))
+              throw new Error(`The build is ${b.state}: ${b.reason}`);
+            return b?.step === 'build' && (b.rounds.at(-1)?.tokens ?? 0) > 0;
+          };
+
+          // 1. Checked, begun, and quit halfway.
+          await looked(total);
+          await until('the builder at work', building(total));
+          out.whileBuilding = await read(total);
+          const quitAt = Date.now();
+          await s.bots.quit();
+          out.quitMs = Date.now() - quitAt;
+          const stopped = buildOf(total);
+          expect(stopped).toMatchObject({
+            state: 'waiting',
+            waitsFor: 'restart',
+          });
+          const { taskId } = stopped as Build;
+
+          // 2. The next start goes on by itself.
+          s = await app.start();
+          await until('the end of the build', async () => {
+            const b = buildOf(total);
+            out.build = b && { ...b, assignedTo: undefined };
+            if (b?.state === 'waiting' && b.waitsFor === 'person')
+              throw new Error(`It waits for a person: ${b.reason}`);
+            return (
+              b !== undefined &&
+              b.state !== 'running' &&
+              !s.lane.busy() &&
+              b.state !== 'waiting'
+            );
+          });
+          const ready = buildOf(total) as Build;
+          expect(ready.state).toBe('ready');
+          expect(ready.taskId).toBe(taskId);
+          expect(ready.rounds[0].session).toBe(
+            (stopped as Build).rounds[0].session,
+          );
+          const task = app.taskOf(ready);
+          branch = task?.branch ?? null;
+          expect(task?.botSessions?.length).toBeGreaterThanOrEqual(2);
+          const whenReady = await read(total);
+          out.whenReady = whenReady;
+          expect(whenReady.assigned).toBe('me');
+          expect(botTags(whenReady.tags)).toHaveLength(2);
+
+          // 3. A person presses twice.
+          const [first, second] = await Promise.all([
+            s.lane.openPulls(ready.id),
+            s.lane.openPulls(ready.id),
+          ]);
+          if (first.ok) pulls = first.pulls;
+          out.opened = first;
+          expect(first).toMatchObject({ ok: true });
+          expect(second).toEqual(first);
+          expect(pulls).toHaveLength(1);
+          const [pr] = pulls;
+          expect(pr).toMatchObject({ status: 'active', isDraft: false });
+          const says = await side.pullText(pr);
+          out.pullRequest = says;
+          expect(says.text).toContain('Made by the Implementer');
+          const afterwards = await read(total);
+          out.afterwards = afterwards;
+          expect(botTags(afterwards.tags)).toEqual(['implementer-checked']);
+
+          // 4. A second item, let go of while it is built.
+          const shout = await side.create(SHOUT);
+          made.push(shout);
+          const fresh = await read(shout);
+          await looked(shout);
+          await until('the builder of the second', building(shout));
+          const held = await read(shout);
+          out.secondWhileBuilding = held;
+          expect(held.assigned).toBe('me');
+          expect(held.state).not.toBe(fresh.state);
+          const second1 = buildOf(shout) as Build;
+          const wt = app.taskOf(second1)?.worktreePath as string;
+          out.letGo = await s.lane.letGo(second1.id);
+          expect(out.letGo).toEqual({ ok: true, taskStays: false });
+          const free = await read(shout);
+          out.secondLetGo = free;
+          expect(free).toEqual(fresh);
+          expect(fs.existsSync(wt)).toBe(false);
+          expect(s.lane.state()).toMatchObject({ current: null, owed: [] });
+
+          const all = s.builds.all(conn.id);
+          const runs = s.store.runs(conn.id);
+          out.numbers = {
+            buildTokens: all.map((b) => b.rounds.map((r) => r.tokens)),
+            buildEur: all.map((b) => b.rounds.map((r) => r.eur)),
+            checkTokens: runs.map((r) => r.tokens),
+            checkEur: runs.map((r) => r.eur),
+            today: s.builds.tokensToday('implementer', conn.id),
+            events: app.events.map(([, p]) => p),
+            posted,
+          };
+        } catch (e) {
+          out.failed = String(e);
+          out.lastLines = lines.slice(-15);
+          throw e;
+        } finally {
+          await quit().catch(() => undefined);
+          receiver.close();
+          const undo = async (what: string, fn: () => unknown) => {
+            try {
+              await fn();
+            } catch (e) {
+              notUndone.push(`${what}: ${String(e)}`);
+            }
+          };
+          if (side) {
+            const { conn, tracker, abandon, close } = side;
+            // Also one that was made when the press failed later on.
+            if (pulls.length === 0 && branch) {
+              const found = await tracker.pulls
+                .findOpen(
+                  {
+                    place: conn.project,
+                    name: path.basename(side.remote),
+                  },
+                  branch,
+                )
+                .catch(() => null);
+              if (found) pulls = [found as Build['pulls'][number]];
+            }
+            for (const p of pulls)
+              await undo(`abandon ${p.id}`, () => abandon(p));
+            if (branch && fs.existsSync(clone))
+              await undo(`delete ${branch}`, () => {
+                const has = git(
+                  clone,
+                  'ls-remote',
+                  '--heads',
+                  'origin',
+                  branch!,
+                );
+                if (has.trim())
+                  git(clone, 'push', '-q', 'origin', '--delete', branch!);
+              });
+            for (const i of made) {
+              await undo(`tag ${i.id}`, () =>
+                writeTags(
+                  { tracker },
+                  { place: conn.project, itemId: i.id, repo: i.repo },
+                  (tags) => [
+                    ...tags.filter((t) => !t.startsWith('implementer-')),
+                    'bot-claim-check',
+                  ],
+                ),
+              );
+              await undo(`close ${i.id}`, () => close(i.id));
+            }
+          }
+          out.items = made;
+          out.notUndone = notUndone;
+          out.minutes = (Date.now() - began) / 60_000;
+          const text = JSON.stringify(out, null, 2);
+          console.log(text);
+          if (process.env.SHELLIE_REAL_BOT_OUT)
+            fs.writeFileSync(process.env.SHELLIE_REAL_BOT_OUT, text);
+          fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+        }
+        expect(notUndone).toEqual([]);
+      },
+      DEADLINE_MS + 5 * 60_000,
+    );
+  },
+);
