@@ -2969,3 +2969,37 @@ describe('two bots on two models', () => {
     expect(jobs.map((j) => j.itemId)).toEqual([-9, 7]);
   });
 });
+
+describe('whether a build may go on', () => {
+  const ask = async () => {
+    const s = await start();
+    return s.buildBlock('c1', 'triage', MODEL);
+  };
+  it('whatever the short runs used, and beside a dream', async () => {
+    flags.room = false;
+    flags.computerRoom = false;
+    flags.dream = true;
+    expect(await ask()).toBeNull();
+  });
+  it.each<[string, boolean, () => void]>([
+    ['paused', true, () => (settings.c1 = on({ paused: true }))],
+    ['off', true, () => (settings.c1 = on({ enabled: false }))],
+    ['needs-tick', true, () => (settings.c1 = on({ accepted: {} }))],
+    ['no-bot', true, () => (settings.c1 = on({ off: ['triage'] }))],
+    ['team-paused', true, () => (flags.teamPaused = true)],
+    // The pages could not be read this once.
+    [
+      'no-bot',
+      false,
+      () => {
+        readFails = true;
+        pages = [];
+      },
+    ],
+    ['agents-busy', false, () => (flags.working = true)],
+    ['battery', false, () => (flags.battery = true)],
+  ])('%s; it stops one under way: %s', async (wait, stops, change) => {
+    change();
+    expect(await ask()).toEqual({ wait, stops });
+  });
+});

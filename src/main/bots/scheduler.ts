@@ -171,6 +171,20 @@ export function nextStep(
   return { run, held };
 }
 
+/**
+ * What stops a build that is under way: a person said so. All else, as an agent at work or the battery, only keeps
+ * one from beginning a step.
+ */
+const STOPS_BUILD: BotWait[] = [
+  'off',
+  'team-paused',
+  'paused',
+  'no-bot',
+  'needs-tick',
+];
+/** Why a build may not go on now, and whether one that is under way stops for it. */
+export type BuildBlock = { wait: BotWait; stops: boolean };
+
 export type BotStatus = {
   wait: BotWait;
   /** Bot pages that cannot be run, and why. */
@@ -547,7 +561,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const read = info?.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
-    return { info, bots: read.bots };
+    return { info, bots: read.bots, unread: 'failed' in read && !!read.failed };
   }
 
   /** Drops what is kept for bots that are no longer in the brain; gives their ids. */
@@ -1051,6 +1065,54 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     /** Why this bot starts nothing on this computer, in a word and in a sentence; of the bot being made: `NEW_BOT`. */
     holdOfBot,
+    /**
+     * Whether a build of the bot may go on now, by the conditions of every bot but the limits of the short runs, a
+     * dream and another bot at work: those have nothing to do with a build. Null when it may.
+     */
+    async buildBlock(
+      project: string,
+      botId: string,
+      model: string,
+    ): Promise<BuildBlock | null> {
+      const { info, bots, unread } = await pages(project);
+      const s = botsOf(d.settings(), project);
+      const isFor = info && (s.onFor === null || s.onFor === info.onFor);
+      if (!info || !isFor) return { wait: 'off', stops: true };
+      const now = d.now();
+      const step = nextStep({
+        settings: s,
+        setup: d.store.setup(project),
+        teamPaused:
+          info.brainDir !== null && d.teamPaused
+            ? await d.teamPaused(info.brainDir)
+            : false,
+        hasBrain: info.brainDir !== null,
+        bots: bots.filter((b) => b.id === botId),
+        hold: () =>
+          holdOf({
+            ...holdFacts(project, botId),
+            // A build keeps the model it began with.
+            model,
+            known: d.modelKnown(model),
+            setup: d.store.modelSetup(project, model),
+            priced: d.modelPriced(model),
+            own: null,
+          }),
+        hasRoom: true,
+        agentWorking: d.agentWorking(),
+        onBattery: d.onBattery(),
+        dreamRunning: false,
+        botRunning: false,
+        now,
+      });
+      if (!('wait' in step)) return null;
+      // Nobody took the bot away: its page could not be read this once.
+      const isUnread = unread && step.wait === 'no-bot';
+      return {
+        wait: step.wait,
+        stops: STOPS_BUILD.includes(step.wait) && !isUnread,
+      };
+    },
     running(): {
       project: string;
       /** Known before the run has its record (`runId`). */
