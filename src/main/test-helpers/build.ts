@@ -22,6 +22,10 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   step: 'build',
   state: 'running',
   waitsFor: null,
+  reason: null,
+  setUp: true,
+  started: true,
+  fullLimits: 0,
   criteria: [
     { text: 'The total is right.', from: 'the item' },
     { text: 'The code stays.', from: 'a comment' },
@@ -31,6 +35,8 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   baseline: [],
   before: [],
   rounds: [],
+  roundsBefore: 0,
+  replies: [],
   stuck: null,
   pulls: [],
   startedAt: '2026-12-23T09:00:00.000Z',
@@ -45,9 +51,12 @@ export const aRound = (over: Partial<BuildRound> = {}): BuildRound => ({
   tokens: 0,
   eur: 0,
   report: null,
+  refused: null,
+  usedUp: null,
   checks: [],
   review: null,
   reviewSession: null,
+  reviewRefused: null,
   ...over,
 });
 

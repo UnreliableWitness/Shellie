@@ -110,7 +110,13 @@ export type CheckOutcome = z.infer<typeof CheckOutcomeSchema>;
 
 /** Files the builder found changed or uncommitted that it did not make: a person's, which it does not touch. */
 const LeftAloneSchema = z
-  .array(z.object({ repo: z.string(), file: z.string() }))
+  .array(
+    z.object({
+      /** Null when the builder did not say which repository. */
+      repo: z.string().nullable(),
+      file: z.string(),
+    }),
+  )
   .default([]);
 
 const BuildReportSchema = z.discriminatedUnion('result', [
@@ -196,9 +202,15 @@ const BuildRoundSchema = z.object({
   /** Their price; null when it is not known. */
   eur: z.number().nullable(),
   report: BuildReportSchema.nullable(),
+  /** Why the builder's last report was not taken. It is asked once more; a second one uses the round up. */
+  refused: z.string().nullable().default(null),
+  /** The round ended without a report: two were not taken, or its time was over. */
+  usedUp: z.enum(['refused', 'time']).nullable().default(null),
   checks: z.array(CheckOutcomeSchema),
   review: ReviewReportSchema.nullable(),
   reviewSession: z.string().nullable(),
+  /** Why the first review was not taken, while a second reviewer is asked. */
+  reviewRefused: z.string().nullable().default(null),
 });
 export type BuildRound = z.infer<typeof BuildRoundSchema>;
 
@@ -239,7 +251,18 @@ export const BuildSchema = z.object({
     'let-go',
     'failed',
   ]),
-  waitsFor: z.enum(['limit', 'computer', 'paused', 'restart']).nullable(),
+  /** `person`: somebody's files stand in the way, and only they know what to do with them. */
+  waitsFor: z
+    .enum(['limit', 'computer', 'person', 'paused', 'restart'])
+    .nullable(),
+  /** Why it waits, failed or was let go, in plain words. Why it is stuck is in `stuck`. */
+  reason: z.string().nullable().default(null),
+  /** The task's setup ended well. */
+  setUp: z.boolean().default(false),
+  /** The work item was started for this build; never while practising. */
+  started: z.boolean().default(false),
+  /** How often in a row this step was stopped by a limit that was unused when it began. */
+  fullLimits: count.default(0),
   /** What "done" means, as the check found it; the order is fixed, for the reports count in it. */
   criteria: z.array(
     z.object({ text: z.string(), from: z.string() }),
@@ -263,6 +286,10 @@ export const BuildSchema = z.object({
     .default([]),
   /** Oldest first. Try again adds to them, so there can be more than `MAX_BUILD_ROUNDS`. */
   rounds: z.array(BuildRoundSchema),
+  /** How many of the rounds are from before the last Try again. */
+  roundsBefore: count.default(0),
+  /** What people answered on the item before the last Try again. */
+  replies: z.array(z.string()).default([]),
   stuck: z
     .object({ reason: z.string(), question: z.string().nullable() })
     .nullable(),
@@ -303,7 +330,8 @@ const fileKey = (file: string): string =>
 
 /**
  * Whose files a round left uncommitted: none, the builder's (one or more), or only files the builder found and left
- * alone, which are a person's. A folder the builder named stands for all in it.
+ * alone, which are a person's. A folder the builder named stands for all in it. A file it named without a repository
+ * counts when only one repository has it uncommitted.
  */
 export function uncommitted(
   r: Pick<BuildRound, 'checks' | 'report'>,
@@ -313,17 +341,20 @@ export function uncommitted(
     (c) => c.what === 'clean' && c.state === 'failed',
   );
   if (checks.length === 0) return 'none';
+  const covers = (named: string, f: string): boolean => {
+    const [t, file] = [fileKey(named), fileKey(f)];
+    return file === t || file.startsWith(`${t}/`);
+  };
+  const isIn = (l: (typeof left)[number], c: CheckOutcome): boolean =>
+    l.repo === null
+      ? checks.every((x) => x === c || !x.files.some((f) => covers(l.file, f)))
+      : l.repo === c.repo;
   const persons = checks.every((c) => {
-    const theirs = left
-      .filter((l) => l.repo === c.repo)
-      .map((l) => fileKey(l.file));
+    const theirs = left.filter((l) => isIn(l, c));
     return (
       c.moreFiles === 0 &&
       c.files.length > 0 &&
-      c.files.every((f) => {
-        const file = fileKey(f);
-        return theirs.some((t) => file === t || file.startsWith(`${t}/`));
-      })
+      c.files.every((f) => theirs.some((l) => covers(l.file, f)))
     );
   });
   return persons ? 'left-alone' : 'builder';

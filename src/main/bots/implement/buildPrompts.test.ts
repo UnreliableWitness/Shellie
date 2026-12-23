@@ -305,3 +305,15 @@ describe('what a reviewer is told', () => {
     expect(review({ rounds: [failing] })).not.toContain('Answered before');
   });
 });
+
+it('tells the builder what people answered, in its own session and in a new one', () => {
+  const replies = ['The code stays.', 'Also ```` when empty.'];
+  for (const p of [next({ replies }), build({ replies })]) {
+    expect(p).toContain('````text\nThe code stays.\n````');
+    expect(p).toContain('Also ` ` ` ` when empty.');
+  }
+  // With an answer there is something to go on with.
+  expect(next({ replies })).not.toContain('Go through the criteria once more');
+  for (const p of [next({ replies: [] }), build({ replies: [] })])
+    expect(p).not.toContain('What was answered');
+});

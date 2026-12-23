@@ -71,12 +71,12 @@ function perCriterion(
  * claims; Shellie's own check and the review come after it.
  *
  * `repositories` are the build's: with one, a file left alone is in that one. Else a file named without its repository
- * has an empty `repo`: it is not known.
+ * has no `repo`: it is not known.
  */
 export function readBuildReport(
   report: string,
   criteria: Build['criteria'],
-  repositories: Build['repositories'] = [],
+  repositories: Build['repositories'],
 ): BuildReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
@@ -90,10 +90,10 @@ export function readBuildReport(
       const file = text(f ? f.file : x);
       if (!file) return [];
       const repo =
-        text(f?.repo) ?? (repositories.length === 1 ? repositories[0] : '');
+        text(f?.repo) ?? (repositories.length === 1 ? repositories[0] : null);
       return [
         {
-          repo: clip(repo, BUILD_LIMITS.place),
+          repo: repo && clip(repo, BUILD_LIMITS.place),
           file: clip(tidy(file), BUILD_LIMITS.place),
         },
       ];

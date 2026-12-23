@@ -87,6 +87,39 @@ describe('a build', () => {
     ).toBe('builder');
   });
 
+  it('takes a file named without its repository for the only one it can be', () => {
+    const of = (...repos: string[]) =>
+      uncommitted({
+        checks: repos.map((repo) =>
+          aCheck({ repo, what: 'clean', state: 'failed', files: ['n/a.ts'] }),
+        ),
+        report: aDone({ leftAlone: [{ repo: null, file: 'n' }] }),
+      });
+    expect(of('shop-api')).toBe('left-alone');
+    expect(of('shop-api', 'shop-web')).toBe('builder');
+  });
+
+  it('reads a build from before it said why it waits', () => {
+    const {
+      reason,
+      setUp,
+      started,
+      fullLimits,
+      roundsBefore,
+      replies,
+      ...old
+    } = aBuild({ setUp: false, started: false });
+    expect(BuildSchema.parse(old)).toEqual({
+      ...old,
+      reason,
+      setUp,
+      started,
+      fullLimits,
+      roundsBefore,
+      replies,
+    });
+  });
+
   it('waits for the computer for what could not be checked here', () => {
     const waits = aCheck({ state: 'skipped', computer: true });
     const checks = [aCheck({ state: 'skipped' }), waits];

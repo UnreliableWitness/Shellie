@@ -415,10 +415,10 @@ describe('BuildStore', () => {
     expect((await open()).get('b1')?.rounds[0].report?.leftAlone).toEqual([]);
   });
 
-  it('changes a build that failed only when it is reopened', async () => {
+  it('runs a build that failed only when it is reopened, and lets a person take it', async () => {
     const s = await open();
     await s.save(aBuild({ state: 'failed' }));
-    for (const state of ['ready', 'stuck', 'opened', 'let-go'] as const)
+    for (const state of ['ready', 'stuck', 'opened', 'running'] as const)
       await expect(s.save(aBuild({ state }))).rejects.toThrow(
         'This build has stopped.',
       );
@@ -426,5 +426,9 @@ describe('BuildStore', () => {
     expect(s.get('b1')).toMatchObject({ state: 'failed', endedAt: 'then' });
     expect((await s.reopen('b1')).state).toBe('running');
     expect((await s.save(aBuild({ state: 'let-go' }))).state).toBe('let-go');
+    for (const state of ['taken-over', 'let-go'] as const) {
+      await s.save(aBuild({ id: state, state: 'failed' }));
+      expect((await s.save(aBuild({ id: state, state }))).state).toBe(state);
+    }
   });
 });

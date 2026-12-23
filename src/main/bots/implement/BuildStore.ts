@@ -114,10 +114,12 @@ function refusal(next: Build, was: Build | null, lane: boolean): string | null {
   if (was && was.rounds.length > next.rounds.length)
     return 'A build cannot lose a round.';
   const stopped = was !== null && !holdsLane(was) && !isEnded(was);
-  // One that failed is over but for `reopen`; one that is ready or stuck can still be opened, taken over or let go.
+  // A person can take over or let go of any that stopped; only one that did not fail can come to anything else.
+  const byPerson = next.state === 'taken-over' || next.state === 'let-go';
   if (
     stopped &&
-    (holdsLane(next) || (was.state === 'failed' && next.state !== was.state))
+    (holdsLane(next) ||
+      (was.state === 'failed' && next.state !== was.state && !byPerson))
   )
     return 'This build has stopped. Only a person starts it again.';
   if (was || !holdsLane(next)) return null;

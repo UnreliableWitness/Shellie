@@ -4,7 +4,9 @@ import { aBuild, aDone, aFinding } from '../../test-helpers/build';
 import { readBuildReport, readReview } from './buildReport';
 
 const { criteria } = aBuild();
-const build = (r: unknown) => readBuildReport(JSON.stringify(r), criteria);
+const both = ['shop-api', 'shop-web'];
+const build = (r: unknown) =>
+  readBuildReport(JSON.stringify(r), criteria, both);
 const met = [
   { criterion: 1, met: true, says: 'It does.', shows: [] },
   { criterion: 2, met: true, says: 'It does.', shows: [] },
@@ -48,7 +50,7 @@ describe('the report of a build round', () => {
     ['[]', 'The report is not an object.'],
     ['{ "failed": "x" }', 'The report says neither done nor stuck.'],
   ])('is not taken when it is %j', (text, failed) => {
-    expect(readBuildReport(text, criteria)).toEqual({ failed });
+    expect(readBuildReport(text, criteria, both)).toEqual({ failed });
   });
 
   it('is refused when it skips a criterion', () => {
@@ -152,8 +154,8 @@ describe('the files a builder left alone', () => {
         leftAlone: [
           { repo: 'shop-api', file: 'src/x.ts' },
           { repo: 'shop-api', file: 'a b.txt' },
-          { repo: '', file: 'no-repository.ts' },
-          { repo: '', file: 'x.ts' },
+          { repo: null, file: 'no-repository.ts' },
+          { repo: null, file: 'x.ts' },
         ],
       });
       // One repository: it can be no other.
