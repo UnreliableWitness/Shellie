@@ -4817,6 +4817,7 @@ button.brain-reads-row:hover {
 }
 .wiki-picker .row > select {
   min-width: 0;
+  max-width: 100%;
 }
 /* Beside a long list its name stands with the field, not halfway down. */
 .wiki-picker > label:has(+ .search-list) {
