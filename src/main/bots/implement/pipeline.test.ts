@@ -122,6 +122,7 @@ function world(plan: {
     },
     reviewWorld: async () => ({
       changedFiles: { 'shop-api': ['src/basket.ts'] },
+      trackedFiles: { 'shop-api': new Set(['src/basket.ts', 'src/other.ts']) },
       worktrees: { 'shop-api': '/t/shop-api' },
     }),
     review: async (_b, _w, heard, signal) => {
@@ -879,6 +880,9 @@ describe('a run that is cut off at any moment', () => {
           signal.throwIfAborted();
           return {
             changedFiles: { 'shop-api': ['src/basket.ts'] },
+            trackedFiles: {
+              'shop-api': new Set(['src/basket.ts', 'src/other.ts']),
+            },
             worktrees: { 'shop-api': '/t/shop-api' },
           };
         }),

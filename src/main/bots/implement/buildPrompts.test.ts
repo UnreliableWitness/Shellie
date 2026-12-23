@@ -244,6 +244,16 @@ describe('what the builder is told for the next round', () => {
 });
 
 describe('what a reviewer is told', () => {
+  it('asks for the one question only a person can answer', () => {
+    const p = review();
+    expect(p).toContain('"question": ');
+    expect(p).toContain('when a person must decide');
+  });
+
+  it('asks for paths as git has them', () => {
+    expect(review()).toContain('exactly as the diff names it');
+  });
+
   it('asks for a file in the diff and for what shows each criterion', () => {
     const p = review();
     expect(p).toContain(
