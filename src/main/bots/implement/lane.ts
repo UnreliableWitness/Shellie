@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { holdsLane, isEnded, type Build } from '../../../shared/botBuild';
-import { claudeModelOf } from '../../../shared/bots';
+import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
@@ -49,6 +49,8 @@ export type LaneDeps = {
     model: string,
   ) => Promise<BuildBlock | null>;
   modelOf: (project: string, bot: string) => string | null;
+  /** Whether the person's OK on this computer covers building. */
+  mayBuild: (project: string, bot: BotPage) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   usage: Pick<UsageStore, 'setBillable'>;
   /** `StepsDeps.root`. */
@@ -422,8 +424,10 @@ export function createLane(d: LaneDeps) {
         !isOff() &&
         !core.taken() &&
         !isUnread(project) &&
+        d.mayBuild(project, bot) &&
         by !== null &&
-        claudeModelOf(by) !== null &&
+        isBotModel(by) &&
+        whyNoBuild(by) === null &&
         d.room({ project, bot: bot.id }).left > 0 &&
         !(practising && builds.practisedToday())
       );

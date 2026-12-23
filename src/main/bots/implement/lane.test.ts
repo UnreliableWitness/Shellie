@@ -75,6 +75,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       offline: false,
       setupFails: false,
       blank: true,
+      allowed: true,
       /** What the builder does; by default it reports at once. */
       build: async (_h: Heard, _s: AbortSignal): Promise<AgentEnd> => ({
         end: 'report',
@@ -189,6 +190,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       },
       blocked: async () => flags.block,
       modelOf: () => 'claude-code:haiku',
+      mayBuild: () => flags.allowed,
       room,
       usage: { setBillable: billable },
       root: path.join(root, 'builds'),
@@ -651,6 +653,23 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.lane.builder.free({ ...ask, practising: false })).toBe(true);
     s.k.now += 24 * 60 * MIN;
     expect(s.lane.builder.free({ ...ask, practising: true })).toBe(true);
+  });
+
+  it('takes nothing without the OK for building, or for an agent that cannot build', async () => {
+    const s = await shellie();
+    const ask = {
+      project: P,
+      bot,
+      model: 'claude-code:haiku',
+      practising: false,
+    };
+    expect(s.lane.builder.free(ask)).toBe(true);
+    expect(s.lane.builder.free({ ...ask, model: 'opencode/some-model' })).toBe(
+      false,
+    );
+    s.flags.allowed = false;
+    for (const practising of [true, false])
+      expect(s.lane.builder.free({ ...ask, practising })).toBe(false);
   });
 
   it('a build that cannot be read keeps the lane closed for its project', async () => {

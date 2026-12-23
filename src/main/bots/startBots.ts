@@ -11,6 +11,7 @@ import {
   botsPlace,
   claudeModelOf,
   computerLimitOf,
+  mayBuild,
   withoutBot,
   type BotsAll,
   type BotsSettings,
@@ -630,6 +631,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       blocked: (project, bot, model) =>
         scheduler.buildBlock(project, bot, model),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
+      mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
       room,
       root,
       now: Date.now,

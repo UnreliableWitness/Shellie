@@ -41,7 +41,10 @@ export const BOT_READS = [
   'wiki',
 ] as const;
 export type BotRead = (typeof BOT_READS)[number];
-/** What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now.) */
+/**
+ * What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now, and `pull-request` the
+ * Implementer's: what it builds, which a person opens as a pull request.)
+ */
 export const BOT_WRITES = [
   'comment',
   'tags',
@@ -49,7 +52,11 @@ export const BOT_WRITES = [
   'fix',
   'wiki',
 ] as const;
-export type BotWrite = (typeof BOT_WRITES)[number] | 'proposal' | 'question';
+export type BotWrite =
+  | (typeof BOT_WRITES)[number]
+  | 'proposal'
+  | 'question'
+  | 'pull-request';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
 
@@ -141,7 +148,7 @@ export const BOT_KINDS: Record<
     name: 'Implementer',
     trigger: 'triaged-work-item',
     reads: ['brain', 'repos', 'work-items'],
-    writes: ['comment', 'tags'],
+    writes: ['comment', 'tags', 'pull-request'],
     defaultJob: IMPLEMENTER_JOB,
     creature: 'jelly',
   },
@@ -284,6 +291,9 @@ export function botGrant(
   return `custom:${b.starts}|${sorted(b.reads)}|${sorted(b.writes)}|${sorted(b.tags)}`;
 }
 
+/** What a colleague accepted of the Implementer before it could build: it still checks and asks on it, and builds nothing. */
+export const GRANT_BEFORE_BUILDS = 'implementer:comment,tags';
+
 /**
  * What a colleague's tick is given for one bot, as the page they read showed it: the screen sends it back, and
  * only a bot that still matches it is accepted. A bot that changed between reading and ticking keeps waiting.
@@ -316,6 +326,8 @@ const WRITE_WORDS: Record<BotWrite, string> = {
   wiki: 'one change to a page of the project’s wiki',
   proposal: 'a proposal for the brain',
   question: 'a question for a person',
+  'pull-request':
+    'a change to the code, which a person opens as a pull request',
 };
 
 /**
@@ -632,7 +644,7 @@ export const READY_BOTS: readonly {
     name: BOT_KINDS.implementer.name,
     kind: 'implementer',
     job: IMPLEMENTER_JOB,
-    does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not. It builds nothing yet.',
+    does: 'Takes each small, low-risk bug or task that was triaged, asks on the item when it is not clear, and builds what is clear. You open the pull request.',
   },
   {
     id: 'keeper',
@@ -754,6 +766,17 @@ export const botModelLabel = (model: string): string =>
       ? `${BOT_AGENT_LABELS.claude} · ${botModelName(model)}`
       : BOT_AGENT_LABELS.claude
     : model;
+
+/**
+ * Why an agent cannot build yet, in a sentence. An agent without a line here can: the lane, the look and the pages all
+ * ask `whyNoBuild`.
+ */
+const CANNOT_BUILD: Partial<Record<BotAgent, string>> = {
+  opencode: 'OpenCode cannot build yet.',
+};
+/** Why the Implementer cannot build with this model; null when it can. */
+export const whyNoBuild = (model: string): string | null =>
+  CANNOT_BUILD[botAgentOf(model)] ?? null;
 
 /** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
 export const NO_PRICE =
@@ -882,9 +905,23 @@ const reachesBack = (s: BotsSettings, b: BotPage): boolean => {
   return was !== undefined && Date.parse(b.since) < Date.parse(was);
 };
 
+/** Whether the grant kept for the bot lets it run: the one of now, or for the Implementer the one without builds. */
+const isGranted = (s: BotsSettings, b: BotPage): boolean =>
+  s.accepted[b.id] === botGrant(b) ||
+  (b.kind === 'implementer' && s.accepted[b.id] === GRANT_BEFORE_BUILDS);
+
 /** Whether the colleague's OK covers the bot as it is now. */
 const accepts = (s: BotsSettings, b: BotPage): boolean =>
-  s.accepted[b.id] === botGrant(b) && !reachesBack(s, b);
+  isGranted(s, b) && !reachesBack(s, b);
+
+/**
+ * Whether the colleague's OK also covers building. One given before the bot could build does not: with it the bot goes
+ * on checking and asking, and its page asks again.
+ */
+export const mayBuild = (s: BotsSettings, b: BotPage): boolean =>
+  b.kind === 'implementer' &&
+  s.accepted[b.id] === botGrant(b) &&
+  !reachesBack(s, b);
 
 /**
  * Whether the OKs kept here were given for this organization and project (`botsPlace`). Null, from before it was
@@ -915,11 +952,7 @@ export function unrecordedSince(
 ): Record<string, string> {
   return Object.fromEntries(
     bots
-      .filter(
-        (b) =>
-          s.accepted[b.id] === botGrant(b) &&
-          s.acceptedSince[b.id] === undefined,
-      )
+      .filter((b) => isGranted(s, b) && s.acceptedSince[b.id] === undefined)
       .map((b) => [b.id, b.since]),
   );
 }

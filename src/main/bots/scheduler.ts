@@ -5,6 +5,7 @@ import {
   NO_PRICE,
   botsOf,
   NEW_BOT,
+  mayBuild,
   unrecordedSince,
   waitingForTick,
   withoutBot,
@@ -1079,6 +1080,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const isFor = info && (s.onFor === null || s.onFor === info.onFor);
       if (!info || !isFor) return { wait: 'off', stops: true };
       const now = d.now();
+      const bot = bots.find((b) => b.id === botId);
+      // An OK from before it could build lets it check and ask, not this.
+      if (s.enabled && bot && !s.off.includes(botId) && !mayBuild(s, bot))
+        return { wait: 'needs-tick', stops: true };
       const step = nextStep({
         settings: s,
         setup: d.store.setup(project),

@@ -65,6 +65,8 @@ function writeWords(write: BotWrite, tags: string[]): string {
       return 'proposes a change to the brain';
     case 'question':
       return 'asks the team a question';
+    case 'pull-request':
+      return 'builds it for a person to open as a pull request';
   }
 }
 

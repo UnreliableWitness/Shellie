@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NO_PRICE,
   botGrant,
+  GRANT_BEFORE_BUILDS,
   defaultBots,
   NEW_BOT,
   type BotPage,
@@ -2971,9 +2972,21 @@ describe('two bots on two models', () => {
 });
 
 describe('whether a build may go on', () => {
+  const page = { ...bot, id: 'implementer', kind: 'implementer' } as BotPage;
+  const mine = (over: Partial<BotsSettings> = {}) =>
+    on({
+      agents: { implementer: MODEL },
+      accepted: { implementer: botGrant(page) },
+      acceptedSince: { implementer: page.since },
+      ...over,
+    });
+  beforeEach(() => {
+    pages = [{ ok: true, bot: page }];
+    settings.c1 = mine();
+  });
   const ask = async () => {
     const s = await start();
-    return s.buildBlock('c1', 'triage', MODEL);
+    return s.buildBlock('c1', 'implementer', MODEL);
   };
   it('whatever the short runs used, and beside a dream', async () => {
     flags.room = false;
@@ -2982,10 +2995,18 @@ describe('whether a build may go on', () => {
     expect(await ask()).toBeNull();
   });
   it.each<[string, boolean, () => void]>([
-    ['paused', true, () => (settings.c1 = on({ paused: true }))],
-    ['off', true, () => (settings.c1 = on({ enabled: false }))],
-    ['needs-tick', true, () => (settings.c1 = on({ accepted: {} }))],
-    ['no-bot', true, () => (settings.c1 = on({ off: ['triage'] }))],
+    ['paused', true, () => (settings.c1 = mine({ paused: true }))],
+    ['off', true, () => (settings.c1 = mine({ enabled: false }))],
+    ['needs-tick', true, () => (settings.c1 = mine({ accepted: {} }))],
+    [
+      'needs-tick',
+      true,
+      () =>
+        (settings.c1 = mine({
+          accepted: { implementer: GRANT_BEFORE_BUILDS },
+        })),
+    ],
+    ['no-bot', true, () => (settings.c1 = mine({ off: ['implementer'] }))],
     ['team-paused', true, () => (flags.teamPaused = true)],
     // The pages could not be read this once.
     [

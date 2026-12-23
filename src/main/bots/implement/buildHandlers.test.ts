@@ -196,6 +196,30 @@ describe('what a person asks of a build', () => {
     }
   });
 
+  it('does not go on with a build whose task is gone, and says what to do', async () => {
+    const { handlers, viewsOf } = make({ tasks: () => [] });
+    const no = {
+      ok: false,
+      reason:
+        'Its task is gone. Let it go, and the bot can take the item again.',
+    };
+    for (const state of ['ready', 'stuck'] as const) {
+      given({ state, step: state === 'ready' ? 'pull-request' : 'build' });
+      expect(await handlers['build:tryAgain'](P, 'b1')).toEqual(no);
+      expect(viewsOf(P)[0]).toMatchObject({
+        canTryAgain: false,
+        canLetGo: true,
+      });
+    }
+    given({ state: 'waiting', waitsFor: 'person' });
+    expect(await handlers['build:goOn'](P, 'b1')).toEqual(no);
+    expect(lane.tryAgain).not.toHaveBeenCalled();
+    expect(lane.goOn).not.toHaveBeenCalled();
+    // One that never got past making its task makes a new one.
+    given({ state: 'failed', step: 'task', taskId: null });
+    expect(await handlers['build:tryAgain'](P, 'b1')).toEqual({ ok: true });
+  });
+
   it('opens nothing twice: a press after the first gets what that one opened', async () => {
     given({
       state: 'opened',
