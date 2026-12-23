@@ -15,15 +15,25 @@ const FILES = ['', '.opencode/'].flatMap((d) => [
   `${d}opencode.jsonc`,
 ]);
 
+/** By exact name: OpenCode loads a script whose name starts with a dot too, and a later one may load other kinds. */
+const HARMLESS = ['.gitkeep', '.DS_Store', 'README.md'];
+
 const isFilled = (v: unknown): boolean =>
   Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null;
 
 /** The first file that brings a plugin, by its path in the repository; null when none does. */
 export async function pluginIn(folder: string): Promise<string | null> {
   for (const at of FOLDERS) {
-    const names = await fs.readdir(path.join(folder, at)).catch(() => []);
-    // Whatever could be code: a later OpenCode can take more than the .js and .ts files of today.
-    const name = names.find((n) => !/^\.|\.(md|txt|json)$/i.test(n));
+    let names: string[];
+    try {
+      // Through links as well, as OpenCode does.
+      names = await fs.readdir(path.join(folder, at));
+    } catch (e) {
+      const { code = '' } = e as NodeJS.ErrnoException;
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+      return at;
+    }
+    const name = names.find((n) => !HARMLESS.includes(n));
     if (name) return `${at}/${name}`;
   }
   for (const at of FILES) {
@@ -40,6 +50,23 @@ export async function pluginIn(folder: string): Promise<string | null> {
   }
   return null;
 }
+
+/** Whether a worktree would get the file too: git has it, or a link on the way to it. */
+export const isInGit =
+  (git: { run: (cwd: string, args: string[]) => Promise<string> }) =>
+  async (folder: string, file: string): Promise<boolean> => {
+    const parts = file.split('/');
+    const ways = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+    const out = await git.run(folder, ['ls-files', '-s', '-z', '--', ways[0]]);
+    return out.split('\0').some((entry) => {
+      const [about, name] = entry.split('\t');
+      return (
+        name === file ||
+        name?.startsWith(`${file}/`) ||
+        (about.startsWith('120000') && ways.includes(name))
+      );
+    });
+  };
 
 /** Why a bot with this model does not build in these repositories; null when it may. Claude Code always may. */
 export async function pluginBlock(

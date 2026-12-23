@@ -30,7 +30,7 @@ import {
   type RepositoryPlaces,
   type WorkRepository,
 } from './look';
-import { pluginBlock } from './opencodePlugins';
+import { isInGit, pluginBlock } from './opencodePlugins';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
 export type StepsDeps = {
@@ -298,8 +298,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       const plugin = await pluginBlock(
         b.model,
         names.filter((n) => b.repositories.includes(n.name)),
-        async (folder, file) =>
-          (await d.git.run(folder, ['ls-files', '--', file])).trim() !== '',
+        isInGit(d.git),
       );
       if (plugin) return { ok: false, reason: plugin };
       const input = await setup.defaultInput(at.id, {

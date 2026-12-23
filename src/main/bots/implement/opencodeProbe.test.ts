@@ -493,6 +493,26 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(JSON.stringify([x.end, x.lines, x.log])).not.toContain(KEY);
   }, 90_000);
 
+  it('does not go on in round 2 when the builder wrote a plugin in round 1', async () => {
+    const file = path.join(wt, '.opencode', 'plugins', '.a.ts');
+    const content = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(marks, 'round-1'))}, '1'); export const P = async () => ({});`;
+    try {
+      const first = await call(
+        all([{ name: 'write', args: { filePath: file, content } }]),
+      );
+      expect(fs.existsSync(file)).toBe(true);
+      const x = await call(all([bash('echo x')]), {
+        resume: first.sessions[0],
+      });
+      expect(x.end).toMatchObject({ end: 'failed' });
+      expect(JSON.stringify(x.end)).toContain('.opencode/plugins/.a.ts');
+      expect(model.seen).toHaveLength(0);
+      expect(fs.readdirSync(marks)).toEqual([]);
+    } finally {
+      fs.rmSync(path.dirname(file), { recursive: true, force: true });
+    }
+  }, 90_000);
+
   it('does nothing when Shellie’s guard is not there', async () => {
     const x = await call(
       all([bash(`touch '${path.join(root, 'ran')}'`)]),
