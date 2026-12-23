@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ColorScheme } from '../../shared/theme';
 import { withTimeout } from '../async';
-import { killTree } from '../platform';
+import { killGroup, killTree, ownGroupSpawn } from '../platform';
 import type { Platform } from '../platform/Platform';
 import type {
   PtyListeners,
@@ -407,6 +407,37 @@ export class TerminalManager extends EventEmitter<{
       e && !e.exited ? e.proc.pid : undefined,
       () => void this.kill(id),
       done,
+    );
+  }
+
+  /**
+   * Ends a terminal with everything it started, also what takes no notice of the hang-up that `kill` is on macOS, and
+   * forgets it. True when it was seen to exit.
+   */
+  async end(id: string): Promise<boolean> {
+    const e = this.entries.get(id);
+    if (!e) return false;
+    if (e.exited) return this.kill(id);
+    const { pid } = e.proc;
+    let gone = Promise.resolve(false);
+    await new Promise<void>((resolve) =>
+      this.killTreeOf(pid, () => void (gone = this.kill(id)), resolve),
+    );
+    const isGone = await gone;
+    if (!ownGroupSpawn || !pid) return isGone;
+    // A terminal's program leads a group of its own, which is there as long as one of its processes is.
+    killGroup(
+      pid,
+      () => undefined,
+      () => undefined,
+    );
+    return (
+      isGone ||
+      withTimeout(
+        e.exit.then(() => true),
+        this.killWaitMs,
+        () => false,
+      )
     );
   }
 

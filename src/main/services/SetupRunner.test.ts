@@ -3,6 +3,7 @@ import {
   symlinkSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -1410,6 +1411,75 @@ describe('SetupRunner: reopen with more repos', () => {
     );
     expect(existsSync(path.join(p.worktreePath, 'built.txt'))).toBe(false);
     expect(await git.branchExists(api, 'feature/x')).toBe(true);
+  });
+
+  it('copies nothing more and opens no tab once it is stopped', async () => {
+    const repo = makeRepo();
+    for (const f of ['a.env', 'b.env'])
+      writeFileSync(path.join(repo, f), 'A=1');
+    mkdirSync(path.join(repo, 'local'));
+    for (const n of [1, 2, 3])
+      writeFileSync(path.join(repo, 'local', `${n}.txt`), 'x');
+    const stop = new AbortController();
+    const startTerminals = vi.fn(async () => {});
+    const p = plan(repo, {
+      copy: ['a.env', 'b.env', 'local'],
+      commands: ['npm ci'],
+    });
+    const done = await new SetupRunner(git, testPlatform()).run(p, {
+      onEvent: (e) => {
+        if (e.type === 'log' && e.line.startsWith('copied a.env')) stop.abort();
+      },
+      startTerminals,
+      signal: stop.signal,
+    });
+    expect(done.ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(path.join(p.worktreePath, 'a.env'))).toBe(true);
+    expect(existsSync(path.join(p.worktreePath, 'b.env'))).toBe(false);
+    expect(existsSync(path.join(p.worktreePath, 'local'))).toBe(false);
+    expect(startTerminals).not.toHaveBeenCalled();
+  });
+
+  it('leaves no secret value in what was copied when it is stopped between two files', async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, 'conf'));
+    for (const f of ['.env', '.env.local'])
+      writeFileSync(path.join(repo, 'conf', f), 'TOKEN=abc\nA=1\n');
+    const stop = new AbortController();
+    const copy = fsp.cp;
+    const cp = vi.spyOn(fsp, 'cp').mockImplementation((from, to, o) =>
+      copy(from, to, {
+        ...o,
+        filter: async (a, b) => {
+          const goes = await o?.filter?.(a, b);
+          // The first file is copied, the second is not.
+          if (a.includes('.env')) stop.abort();
+          return goes ?? true;
+        },
+      }),
+    );
+    try {
+      const p = plan(repo, { repoId: 'r1', copy: ['conf'] });
+      const done = await new SetupRunner(git, testPlatform(), () => [
+        'TOKEN',
+      ]).run(p, {
+        onEvent: () => undefined,
+        startTerminals: async () => {},
+        signal: stop.signal,
+      });
+      expect(done.ok).toBe(false);
+      const to = path.join(p.worktreePath, 'conf');
+      await vi.waitFor(() => {
+        const there = readdirSync(to);
+        expect(there).toHaveLength(1);
+        const text = readFileSync(path.join(to, there[0]), 'utf8');
+        expect(text).toContain('A=1');
+        expect(text).not.toContain('abc');
+      });
+    } finally {
+      cp.mockRestore();
+    }
   });
 
   it('ends a command with what it started when it is stopped', async () => {

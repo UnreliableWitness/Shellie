@@ -52,7 +52,8 @@ class Tabs extends EventEmitter<{
     this.printed.set(id, (this.printed.get(id) ?? '') + text);
     this.emit('data', id, text);
   }
-  kill = async (id: string) => {
+  end = async (id: string) => {
+    if (!this.codes.has(id)) return false;
     this.killed.push(id);
     this.codes.delete(id);
     return this.ends;
@@ -72,6 +73,8 @@ async function make(
     gate?: GatedConfig['gate'];
     connection?: Partial<Connection>;
     git?: Partial<Record<'fetch' | 'worktreeAdd', () => Promise<never>>>;
+    /** What happens while a tab is opened. */
+    opening?: (label: string) => Promise<void>;
   } = {},
 ) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-task-setup-'));
@@ -193,6 +196,7 @@ async function make(
     hasSessionsIn: () => false,
     verifyConnection,
     spawnTerminal: async (_task, def) => {
+      await o.opening?.(def.label);
       tabs.codes.set(def.id, null);
     },
     startRestored: async () => {},
@@ -600,6 +604,36 @@ describe('who follows a setup', () => {
     expect(x.setup.isStopped(tab)).toBe(true);
     expect(x.setup.endedAt(t.id)).toBeGreaterThan(0);
   });
+
+  it.each([
+    // The person's shell is there when the setup is stopped, and stays theirs.
+    ['before', 'Setup', []],
+    ['while', null, ['Setup']],
+  ])(
+    'has no Setup tab when it is stopped %s that opens',
+    async (_when, not, ended) => {
+      let go = () => undefined as void;
+      const opened: string[] = [];
+      const x = await make({
+        setup: ['npm ci'],
+        opening: async (label) => {
+          opened.push(label);
+          if (not !== null || label === 'Setup')
+            await new Promise<void>((resolve) => (go = resolve));
+        },
+      });
+      const t = await x.setup.create(x.input({ openShell: true }));
+      await vi.waitFor(() => expect(opened).toHaveLength(not === null ? 2 : 1));
+      const shell = x.tabs.codes;
+      await x.setup.stopSetup(t.id);
+      go();
+      await vi.waitFor(() => expect(x.task(t.id).terminals).toHaveLength(1));
+      expect(x.task(t.id).terminals[0].label).not.toBe('Setup');
+      if (not !== null) expect(opened).not.toContain(not);
+      expect(x.tabs.killed).toHaveLength(ended.length);
+      expect([...shell.keys()]).toEqual([x.task(t.id).terminals[0].id]);
+    },
+  );
 
   it('does not call a tab ended that was not seen to end', async () => {
     const x = await make({ setup: ['npm ci'] });

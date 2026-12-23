@@ -667,6 +667,7 @@ export class SetupRunner {
           plan.worktreePath,
           log,
         );
+        hooks.signal?.throwIfAborted();
         await hooks.startTerminals(commands);
         return {
           detail: terminalsDetail(plan.startTerminalsLabel, commands),
@@ -727,6 +728,7 @@ export class SetupRunner {
           x.worktreePath,
           log,
         );
+        hooks.signal?.throwIfAborted();
         if (commands.length > 0)
           await hooks.startWorkspaceSetup?.(x.workspaceId, commands);
         return { detail: commands.join(', ') || 'Nothing to run' };
@@ -811,7 +813,9 @@ export class SetupRunner {
     const entries = w.localFiles
       ? [...copy].sort((a, b) => depth(a) - depth(b))
       : copy;
+    const { signal } = log;
     for (const rel of entries) {
+      signal?.throwIfAborted();
       const started = Date.now();
       let dest: string | null;
       if (w.localFiles) {
@@ -841,7 +845,21 @@ export class SetupRunner {
           log(`skipped ${rel} (not present in ${path.basename(w.repoPath)})`);
           continue;
         }
-        await fs.cp(src, dest, { recursive: true });
+        try {
+          await fs.cp(src, dest, {
+            recursive: true,
+            // Asked before each file.
+            filter: () => {
+              signal?.throwIfAborted();
+              return true;
+            },
+          });
+        } catch (e) {
+          // What is there already keeps no secret value either.
+          if (names.length > 0 && (await pathExists(dest)))
+            await stripCopied(w.worktreePath, dest, names, log);
+          throw e;
+        }
       }
       if (names.length > 0) await stripCopied(w.worktreePath, dest, names, log);
       const ms = Date.now() - started;
@@ -878,6 +896,7 @@ export class SetupRunner {
         .filter(Boolean),
     );
     const visit = async (rel: string, from: string): Promise<void> => {
+      log.signal?.throwIfAborted();
       const src = path.join(from, rel);
       const dest = path.join(w.worktreePath, rel);
       let st;
@@ -989,6 +1008,7 @@ export class SetupRunner {
     let firstError = '';
     try {
       for (const target of targets) {
+        log.signal?.throwIfAborted();
         const cmd = `apm install --target ${target}`;
         log(`$ ${cmd}`);
         try {

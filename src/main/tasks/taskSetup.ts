@@ -103,7 +103,7 @@ export type TaskSetupDeps = SetupPlanDeps &
       | 'exitedAt'
       | 'runMs'
       | 'buffer'
-      | 'kill'
+      | 'end'
     >;
     telemetry: Pick<Telemetry, 'event' | 'metric' | 'exception'>;
     broadcast: <K extends 'setup' | 'notice'>(
@@ -291,25 +291,37 @@ export function createTaskSetup(deps: TaskSetupDeps) {
           if (setupTab[0])
             for (const w of watches.get(taskId) ?? [])
               w.tab(setupTab[0].id, commands);
+          /** Opens tabs until the setup is stopped; those that are open then stay, but for the Setup tab. */
+          const open = async (of: Task, defs: TerminalDef[]) => {
+            const opened: TerminalDef[] = [];
+            for (const def of defs) {
+              if (signal.aborted) break;
+              await spawnTerminal(of, def);
+              if (signal.aborted && setupTab.includes(def)) {
+                await terminals.end(def.id);
+                break;
+              }
+              tel.event('terminal.opened', { kind: def.kind, initial: true });
+              opened.push(def);
+            }
+            return opened;
+          };
           if (isReopening(cur)) {
             const restored = restoredTerminals(cur);
             await startRestored(cur, restored);
-            for (const def of setupTab) {
-              await spawnTerminal({ ...cur, terminals: restored }, def);
-              tel.event('terminal.opened', { kind: def.kind, initial: true });
-            }
+            const opened = await open(
+              { ...cur, terminals: restored },
+              setupTab,
+            );
             await mutateTask(taskId, (t) => {
-              t.terminals = [...restored, ...setupTab];
+              t.terminals = [...restored, ...opened];
             });
             return;
           }
           const defs = [...initialTerminals(cur), ...setupTab];
-          for (const def of defs) {
-            await spawnTerminal({ ...cur, terminals: defs }, def);
-            tel.event('terminal.opened', { kind: def.kind, initial: true });
-          }
+          const opened = await open({ ...cur, terminals: defs }, defs);
           await mutateTask(taskId, (t) => {
-            t.terminals = [...t.terminals, ...defs];
+            t.terminals = [...t.terminals, ...opened];
           });
         },
         updateWorkItem: async () => {
@@ -635,7 +647,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const task = store.state.tasks.find((t) => t.id === taskId);
     const tab = task && setupTabOf(task);
     if (!tab || terminals.exitCode(tab) !== null) return;
-    if (await terminals.kill(tab)) stopped.set(tab, Date.now());
+    if (await terminals.end(tab)) stopped.set(tab, Date.now());
     tabStopped(tab);
   };
 
