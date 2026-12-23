@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from 'react';
 import type { ConfluenceWiki } from '../../../../shared/brain';
+import { siteHost } from '../../../../shared/brainWiki';
 import { errorMessage } from '../../../../shared/errors';
 import { api } from '../../../api';
 import { Failed } from '../../ui/LoadState';
-import { ConnectSite, hostOf, type ConfluenceSite } from './ConnectSite';
+import { ConnectSite, type ConfluenceSite } from './ConnectSite';
 import { SearchList } from './SearchList';
 
 type Asked<T> = { value: T | null; error: string | null };
@@ -41,6 +42,7 @@ export function ConfluencePicker({
 }) {
   const id = useId();
   const [tries, setTries] = useState(0);
+  const [pageTries, setPageTries] = useState(0);
   const sites = useAsked(`${tries}`, () => api().invoke('confluence:sites'));
   const [picked, setPicked] = useState<string | null>(null);
   /** The sign-in form: for another site, or for a new token of the one shown. */
@@ -55,7 +57,7 @@ export function ConfluencePicker({
   );
   const spaceId = value?.spaceId ?? null;
   const pages = useAsked(
-    siteUrl && spaceId && `${siteUrl} ${spaceId} ${tries}`,
+    siteUrl && spaceId && `${siteUrl} ${spaceId} ${tries} ${pageTries}`,
     () => api().invoke('confluence:pages', siteUrl!, spaceId!),
   );
 
@@ -69,9 +71,9 @@ export function ConfluencePicker({
     chooseSite(s.siteUrl);
     again();
   };
-  const failed = (what: string, why: string) => (
+  const failed = (what: string, why: string, retry: () => void) => (
     <div>
-      <Failed what={what} note={why} onRetry={again} />
+      <Failed what={what} note={why} onRetry={retry} />
       <button
         type="button"
         className="btn btn-ghost btn-sm"
@@ -113,7 +115,7 @@ export function ConfluencePicker({
         >
           {sites.value.map((s) => (
             <option key={s.siteUrl} value={s.siteUrl}>
-              {hostOf(s.siteUrl)}
+              {siteHost(s.siteUrl)}
             </option>
           ))}
         </select>
@@ -127,7 +129,7 @@ export function ConfluencePicker({
         </button>
       </div>
       {spaces.error ? (
-        failed('The spaces could not be read.', spaces.error)
+        failed('The spaces could not be read.', spaces.error, again)
       ) : !spaces.value ? (
         <div className="small muted">Loading spaces…</div>
       ) : (
@@ -160,7 +162,9 @@ export function ConfluencePicker({
         />
       )}
       {!value ? null : pages.error ? (
-        failed('The pages could not be read.', pages.error)
+        failed('The pages could not be read.', pages.error, () =>
+          setPageTries((n) => n + 1),
+        )
       ) : !pages.value ? (
         <div className="small muted">Loading pages…</div>
       ) : (

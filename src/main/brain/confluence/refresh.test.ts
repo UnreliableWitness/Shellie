@@ -231,19 +231,19 @@ describe('refreshConfluence', () => {
   it('says when the sign-in is what is wrong', async () => {
     expect(await make({}, { signIn: async () => null }).run()).toMatchObject({
       ran: true,
-      problem: { signIn: true },
+      problem: { signIn: 1 },
       result: { ok: false, message: 'Connect acme.atlassian.net first' },
     });
     expect(await make({ before: () => json({}, 401) }).run()).toMatchObject({
       ran: true,
-      problem: { signIn: true },
+      problem: { signIn: 1 },
       result: { ok: false },
     });
     // An expired token: the site does not refuse it, it answers as to an anonymous visitor.
     for (const open of [false, true])
       expect(await make({ token: 'another', open }).run()).toMatchObject({
         ran: true,
-        problem: { signIn: true },
+        problem: { signIn: 1 },
         result: {
           ok: false,
           message: 'acme.atlassian.net did not accept the sign-in',

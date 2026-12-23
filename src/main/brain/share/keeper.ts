@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
 import type { Brain, WikiChoice } from '../../../shared/brain';
-import { isConfluence } from '../../../shared/brainWiki';
+import { wikiFields } from '../../../shared/brainWiki';
 import {
   isKeeper,
   NEWER_SHELLIE,
@@ -23,8 +23,6 @@ import { KEEPER_MESSAGE, SHARED_FACTS_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { TEMPLATES_VERSION } from '../templates';
-import { pathExists } from '../../fsRetry';
-import { absPath } from '../paths';
 import {
   CONFLUENCE_FILE,
   sharedWiki,
@@ -124,14 +122,11 @@ async function saveSharedFacts(
   await withBrainGit(dir, async () => {
     const files = ['brain/shared.json'];
     await writeShared(dir, patch, now);
-    // Without a choice there is a file to write only when an earlier choice left one.
     if (
       confluence !== undefined &&
-      (confluence || (await pathExists(absPath(dir, CONFLUENCE_FILE))))
-    ) {
-      await writeConfluenceFile(dir, confluence, now);
+      (await writeConfluenceFile(dir, confluence, now))
+    )
       files.push(CONFLUENCE_FILE);
-    }
     await git.run(dir, ['add', '--', ...files]);
     const unchanged = await succeeds(git, dir, [
       'diff',
@@ -184,12 +179,7 @@ export async function saveWikiChoice(
 ): Promise<Brain> {
   const b = d.brains.get(id);
   if (!b) throw new Error(`Unknown brain ${id}`);
-  const patch = {
-    ...(choice && isConfluence(choice)
-      ? { wiki: null, confluence: choice }
-      : { wiki: choice, confluence: null }),
-    lastRefreshAt: null,
-  };
+  const patch = { ...wikiFields(choice), lastRefreshAt: null };
   await saveSharedFacts(d.git, b, patch, now);
   return d.brains.patch(id, patch);
 }

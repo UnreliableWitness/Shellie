@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { siteHost } from '../../../../shared/brainWiki';
 import { api, tryInvoke } from '../../../api';
 import { useStore } from '../../../store';
 import { trackBrain } from '../brainActions';
-import { ConnectSite, hostOf } from './ConnectSite';
+import { ConnectSite } from './ConnectSite';
 
 /** Who this computer is signed in as to the Confluence site a brain follows, and the form for another sign-in. */
 export function SiteSignIn({
@@ -47,7 +48,7 @@ export function SiteSignIn({
   return (
     <div className="brain-source-account">
       <span className="muted small">
-        Signed in to {hostOf(siteUrl)} as {email}
+        Signed in to {siteHost(siteUrl)} as {email}
       </span>
       <button
         type="button"

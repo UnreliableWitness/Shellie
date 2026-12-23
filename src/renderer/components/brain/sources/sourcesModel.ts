@@ -1,5 +1,5 @@
 import { azureReady, type BrainView } from '../../../../shared/brain';
-import { wikiLabel } from '../../../../shared/brainWiki';
+import { siteHost, wikiLabel } from '../../../../shared/brainWiki';
 import type { AzureStatus } from '../../../../shared/brainAzure';
 import {
   type BrainRunChannel,
@@ -21,7 +21,6 @@ import {
 } from '../../../../shared/brainShare';
 import { dayStart } from '../../../../shared/time';
 import { compact, hhmm, plural, shortDate } from '../../../format';
-import { hostOf } from '../confluence/ConnectSite';
 import { keeperElsewhere, teamsStatusOf } from '../sharing';
 
 export type SourceId =
@@ -187,7 +186,7 @@ function confluenceNeeds(
   counts: Record<string, number>,
 ): Pick<SourceRow, 'tone' | 'state' | 'needs'> | null {
   if (!brain.confluence || brain.archived) return null;
-  const host = hostOf(brain.confluence.siteUrl);
+  const host = siteHost(brain.confluence.siteUrl);
   if (!brain.confluenceEmail)
     return {
       tone: 'warn',
@@ -291,12 +290,10 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       brain,
     );
   if (brain.confluence) {
-    const leftOut = refreshes
-      .filter((r) => r.channel === 'wiki' && r.counts.leftOut !== undefined)
-      .reduce<BrainRunView | null>(
-        (a, r) => (a && Date.parse(a.at) > Date.parse(r.at) ? a : r),
-        null,
-      )?.counts.leftOut;
+    const leftOut = lastRun(
+      refreshes.filter((r) => r.counts.leftOut !== undefined),
+      'wiki',
+    )?.counts.leftOut;
     if (leftOut !== undefined)
       lines.push({
         label: 'Left out',
@@ -326,9 +323,8 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       ...row,
       sub: joined(start, health ? plural(health.mirrorPages, 'page') : null),
       strip: log ? dayStrip(refreshes, 'wiki', now) : null,
-      ...(asks
-        ? asks
-        : failed
+      ...(asks ??
+        (failed
           ? {
               tone: 'bad' as const,
               state: 'Last refresh failed',
@@ -350,7 +346,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
               }
             : brain.lastRefreshAt
               ? {}
-              : { state: 'Not refreshed yet' }),
+              : { state: 'Not refreshed yet' })),
       last: joined(
         brain.lastRefreshAt ? when(brain.lastRefreshAt, now) : null,
         last && !failed

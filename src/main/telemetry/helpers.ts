@@ -1,3 +1,4 @@
+import { siteName } from '../../shared/brainWiki';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -281,7 +282,7 @@ export function sensitiveValues(src: {
     if (b.sharing?.folder) out.push(b.sharing.folder.path);
     if (b.confluence)
       out.push(
-        new URL(b.confluence.siteUrl).hostname.split('.')[0],
+        siteName(b.confluence.siteUrl),
         b.confluence.spaceName,
         b.confluence.rootTitle ?? '',
       );

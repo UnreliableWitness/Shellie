@@ -14,10 +14,9 @@ import { isBrainFolder } from '../scaffold';
 import { BUSY } from '../share/share';
 import { acquireLock, releaseLock } from '../state';
 import { writeWikiCopy } from '../wikiCopy';
-import { ConfluenceClient, ConfluenceError } from './ConfluenceClient';
+import { ConfluenceError } from './ConfluenceClient';
+import { openSite, type SiteAccess } from './openSite';
 import { PagesLostError, readConfluence } from './read';
-import { connectFirst } from './siteHandlers';
-import type { ConfluenceSignIn } from './SiteStore';
 
 /** Pictures downloaded before, outside git, like the clone of an Azure DevOps wiki. */
 const PICTURE_CACHE = '.mirror/confluence';
@@ -25,18 +24,15 @@ const PICTURE_CACHE = '.mirror/confluence';
 const LOCK_TRIES = 30;
 const LOCK_WAIT_MS = 1000;
 
-export type RefreshDeps = {
+export type RefreshDeps = SiteAccess & {
   git: GitClient;
-  signIn: (siteUrl: string) => Promise<ConfluenceSignIn | null>;
   now: () => Date;
   /** The brain as it is now when this computer may refresh it, else why not. */
   still: () => Promise<Brain | string>;
-  fetchImpl?: typeof fetch;
-  wait?: (ms: number) => Promise<void>;
 };
 
-/** What only a person can put right: the sign-in, or whether this many lost pages may go. */
-export type ConfluenceProblem = { signIn: true } | { lost: number };
+/** What only a person can put right, as the run's counts say it: the sign-in, or whether this many lost pages may go. */
+export type ConfluenceProblem = { signIn: 1 } | { lost: number };
 
 export type ConfluenceRefresh = {
   /** False: nothing was tried or written for a reason outside Confluence, so it is no run. */
@@ -67,27 +63,21 @@ export async function refreshConfluence(
   if (typeof b === 'string') return refused(b);
   const choice = b.confluence;
   if (!choice) return refused('This brain has no wiki');
-  const signIn = await d.signIn(choice.siteUrl);
-  if (!signIn) return failed(connectFirst(choice.siteUrl), { signIn: true });
-
-  const client = new ConfluenceClient(signIn, d.fetchImpl, d.wait);
   let read;
   try {
-    // First: without a sign-in that works, pages look deleted.
-    await client.check();
     read = await readConfluence({
-      client,
+      client: await openSite(d, choice.siteUrl),
       choice,
       copyDir: absPath(b.path, MIRROR_SOURCE),
       pictureCache: absPath(b.path, PICTURE_CACHE),
       acceptLost,
     });
   } catch (e) {
-    const problem =
+    const problem: ConfluenceProblem | undefined =
       e instanceof PagesLostError
         ? { lost: e.lost }
         : e instanceof ConfluenceError && e.kind === 'unauthorized'
-          ? ({ signIn: true } as const)
+          ? { signIn: 1 }
           : undefined;
     return failed(errorMessage(e), problem);
   }

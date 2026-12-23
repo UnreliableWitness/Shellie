@@ -1,5 +1,5 @@
 import type { BrainRun } from '../../shared/brainRuns';
-import { followsWiki, isConfluence } from '../../shared/brainWiki';
+import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
 import {
   refreshConfluence,
   type ConfluenceRefresh,
@@ -880,13 +880,7 @@ function wikiRun(
   done: ConfluenceRefresh | null,
 ): Pick<BrainRun, 'outcome' | 'counts'> {
   const r = done?.result;
-  if (!r?.ok) {
-    const p = done?.problem;
-    return {
-      outcome: 'failed',
-      counts: !p ? {} : 'signIn' in p ? { signIn: 1 } : { lost: p.lost },
-    };
-  }
+  if (!r?.ok) return { outcome: 'failed', counts: done?.problem ?? {} };
   return {
     outcome: r.added + r.changed + r.removed > 0 ? 'changed' : 'nothing',
     counts: {
@@ -1389,15 +1383,21 @@ export function createBrainHandlers(
     await fn(b.path, await myInstall());
     changed(id);
   };
+  /** Who keeps the brain, when that is another computer; null: this one does its automatic work. */
+  const keptBy = async (b: Brain): Promise<string | null> => {
+    const me = await myInstall();
+    if (isAutomatic(b, me)) return null;
+    return (await keeperOf(b.path, me))?.name ?? 'its keeper';
+  };
   /** The brain when this computer may refresh its Confluence copy, else why not: only the keeper's does. */
   const mayRefresh = async (id: string): Promise<Brain | string> => {
     const b = d.brains.get(id);
     if (!b) return 'This brain is no longer in Shellie';
     if (b.archived) return ARCHIVED;
-    const me = await myInstall();
-    if (isAutomatic(b, me)) return b;
-    const keeper = await keeperOf(b.path, me);
-    return `This brain is refreshed on ${keeper?.name ?? 'its keeper'}'s Shellie`;
+    const keeper = await keptBy(b);
+    return keeper === null
+      ? b
+      : `This brain is refreshed on ${keeper}'s Shellie`;
   };
   /** Refreshes the Azure DevOps wiki's copy, holding the brain's lock throughout. */
   const refreshAzure = async (b: Brain): Promise<ConfluenceRefresh> => {
@@ -1506,12 +1506,9 @@ export function createBrainHandlers(
   /** Refuses Confluence for a shared brain another computer keeps: only the keeper's reads it. */
   const mayFollow = async (b: Brain, choice: WikiChoice | null) => {
     if (!choice || !isConfluence(choice)) return;
-    const me = await myInstall();
-    if (isAutomatic(b, me)) return;
-    const keeper = await keeperOf(b.path, me);
-    throw new Error(
-      `Only ${keeper?.name ?? 'its keeper'} can choose Confluence for this brain`,
-    );
+    const keeper = await keptBy(b);
+    if (keeper !== null)
+      throw new Error(`Only ${keeper} can choose Confluence for this brain`);
   };
   return privateErrors({
     'brainHome:get': async () => d.home.get(),
@@ -1552,7 +1549,7 @@ export function createBrainHandlers(
         connectionId: input.connectionId,
         project: input.project,
         path: dir,
-        ...(wiki && isConfluence(wiki) ? { confluence: wiki } : { wiki }),
+        ...wikiFields(wiki),
         templatesVersion,
         options: {
           agent: input.agent,

@@ -32,7 +32,6 @@ import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isSyncCommit, outsideEdits, uncommittedWikiEdits } from '../health';
 import type { BrainJobRunner } from '../jobs';
-import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
 import { readState, withBrainLock, writeState } from '../state';
@@ -502,10 +501,7 @@ export async function freshShareCommit(
     });
     await writeShared(dir, sharedFactsOf(b), o.now);
     // Also over one an earlier share left: its choice may be another.
-    const confluence =
-      b.confluence !== null ||
-      (await pathExists(absPath(dir, CONFLUENCE_FILE)));
-    if (confluence) await writeConfluenceFile(dir, b.confluence, o.now);
+    const confluence = await writeConfluenceFile(dir, b.confluence, o.now);
     // The old history's commits are not in the shared one; null makes /sync start from its first commit, the share.
     await writeState(dir, (s) => ({ ...s, lastSyncCommit: null }));
     // Likewise a long read's commit: null makes /write update compare with the share commit (the file's last).

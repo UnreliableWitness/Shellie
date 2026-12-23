@@ -1,3 +1,4 @@
+import { siteName } from './shared/brainWiki';
 import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -1137,7 +1138,12 @@ async function boot(): Promise<void> {
         tasks: store.state.tasks,
         connections: connections.list(),
         username,
-        extra: [...learned, ...confluenceSites.list().map((c) => c.email)],
+        extra: [
+          ...learned,
+          ...confluenceSites
+            .list()
+            .flatMap((c) => [siteName(c.siteUrl), c.email]),
+        ],
       });
     lap('tasksMs');
     const usageDir = path.join(userData, 'usage');

@@ -9,7 +9,7 @@ import {
   type ConfluenceWiki,
 } from '../../../shared/brain';
 import type { SharedFacts } from '../../../shared/brainShare';
-import { readTextIfExists, writeJsonAtomic } from '../../fsRetry';
+import { pathExists, readTextIfExists, writeJsonAtomic } from '../../fsRetry';
 import { absPath } from '../paths';
 import { parseJsonOrNull } from './gitUtil';
 
@@ -34,17 +34,24 @@ export async function readConfluenceFile(
   return text === null ? null : fileOf(parseJsonOrNull(text));
 }
 
+/**
+ * Writes the choice; without one only over a file an earlier choice left, which would count again. Says whether it
+ * wrote.
+ */
 export async function writeConfluenceFile(
   dir: string,
   confluence: ConfluenceWiki | null,
   now: Date,
-): Promise<void> {
+): Promise<boolean> {
+  const at = absPath(dir, CONFLUENCE_FILE);
+  if (!confluence && !(await pathExists(at))) return false;
   const file: ConfluenceFile = {
     format: 1,
     confluence,
     at: now.toISOString(),
   };
-  await writeJsonAtomic(absPath(dir, CONFLUENCE_FILE), file);
+  await writeJsonAtomic(at, file);
+  return true;
 }
 
 /** Which wiki a shared brain follows: the later choice wins; an older Shellie only ever writes `shared.json`. */

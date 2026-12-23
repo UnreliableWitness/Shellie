@@ -1,16 +1,13 @@
 import { useId, useState, type KeyboardEvent } from 'react';
-import { errorMessage } from '../../../../shared/errors';
+import { siteHost } from '../../../../shared/brainWiki';
 import { api, tryInvoke } from '../../../api';
+import { useBusyCall } from '../../../hooks/useBusyCall';
 import { useStore } from '../../../store';
 
 export type ConfluenceSite = { siteUrl: string; email: string };
 
 const TOKEN_PAGE =
   'https://id.atlassian.com/manage-profile/security/api-tokens';
-
-/** A site as people write it: without `https://`. */
-export const hostOf = (siteUrl: string): string =>
-  siteUrl.replace(/^https:\/\//, '');
 
 /** Signs in to a Confluence site; `site`: the one that needs a new token. Not a form: it can stand inside one. */
 export function ConnectSite({
@@ -24,31 +21,27 @@ export function ConnectSite({
 }) {
   const id = useId();
   const notify = useStore((s) => s.notify);
-  const [address, setAddress] = useState(site ? hostOf(site.siteUrl) : '');
+  const [address, setAddress] = useState(site ? siteHost(site.siteUrl) : '');
   const [email, setEmail] = useState(site?.email ?? '');
   const [token, setToken] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const ready = !busy && !!address.trim() && !!email.trim() && !!token.trim();
+  const { busy, error, call } = useBusyCall();
+  const ready =
+    busy === null && !!address.trim() && !!email.trim() && !!token.trim();
 
-  const connect = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const made = await api().invoke('confluence:connect', {
-        siteUrl: address,
-        email,
-        token,
-      });
-      setToken('');
-      setBusy(false);
-      onConnected(made);
-    } catch (e) {
-      setToken('');
-      setError(errorMessage(e));
-      setBusy(false);
-    }
-  };
+  const connect = () =>
+    call('connect', async () => {
+      try {
+        onConnected(
+          await api().invoke('confluence:connect', {
+            siteUrl: address,
+            email,
+            token,
+          }),
+        );
+      } finally {
+        setToken('');
+      }
+    });
   const onEnter = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -121,7 +114,7 @@ export function ConnectSite({
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={busy}
+            disabled={busy !== null}
             onClick={onCancel}
           >
             Cancel

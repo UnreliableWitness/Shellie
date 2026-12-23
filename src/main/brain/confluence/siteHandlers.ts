@@ -1,10 +1,8 @@
 /** What the screens ask of Confluence: signing in to a site, and its spaces and pages to choose from. */
+import { siteName } from '../../../shared/brainWiki';
 import type { Handlers } from '../../../shared/ipc';
-import {
-  ConfluenceClient,
-  connectSite,
-  type Container,
-} from './ConfluenceClient';
+import { connectSite, type Container } from './ConfluenceClient';
+import { openSite } from './openSite';
 import { normalizeSiteUrl, type SiteStore } from './SiteStore';
 
 type SiteChannels =
@@ -13,10 +11,6 @@ type SiteChannels =
   | 'confluence:signOut'
   | 'confluence:spaces'
   | 'confluence:pages';
-
-/** What to say when nobody is signed in to a site on this computer. */
-export const connectFirst = (siteUrl: string): string =>
-  `Connect ${new URL(siteUrl).hostname} first`;
 
 export function createSiteHandlers(d: {
   /** Absent in tests that connect nothing. */
@@ -32,13 +26,15 @@ export function createSiteHandlers(d: {
     if (!d.sites) throw new Error('Confluence is not available');
     return d.sites;
   };
-  const client = async (siteUrl: string) => {
-    const signIn = await store().get(siteUrl);
-    if (!signIn) throw new Error(connectFirst(siteUrl));
-    const asked = new ConfluenceClient(signIn, d.fetchImpl, d.wait);
-    await asked.check();
-    return asked;
-  };
+  const client = (siteUrl: string) =>
+    openSite(
+      {
+        signIn: (url) => store().get(url),
+        fetchImpl: d.fetchImpl,
+        wait: d.wait,
+      },
+      siteUrl,
+    );
   return {
     'confluence:sites': async () => d.sites?.list() ?? [],
     'confluence:connect': async (input) => {
@@ -47,7 +43,7 @@ export function createSiteHandlers(d: {
       const token = input.token.trim();
       if (!email || !token)
         throw new Error('Enter your email address and an API token');
-      d.remember([new URL(siteUrl).hostname.split('.')[0], email]);
+      d.remember([siteName(siteUrl), email]);
       await store().set(
         await connectSite({ siteUrl, email, token }, d.fetchImpl),
       );

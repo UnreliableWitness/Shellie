@@ -71,8 +71,9 @@ export async function readConfluence(opts: {
     throw new Error('The chosen page is no longer in Confluence');
 
   const items = await withParents(client, pages);
-  const { kept, leftOut } = await choosePages(client, choice, items);
+  // First: it can stop the refresh, and asks far less than a restriction check of every page.
   await checkMissing(client, choice, before, items, opts.acceptLost ?? 0);
+  const { kept, leftOut } = await choosePages(client, choice, items);
 
   const paths = pagePaths(kept, items, choice);
   return convertPages({ ...opts, pages, kept, leftOut, paths });
