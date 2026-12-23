@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -109,6 +110,21 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('starting bots', () => {
+  it('clears the OpenCode folders of a Shellie that is gone, whatever the bots use, and no other', async () => {
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const [left, used] = [gone, process.ppid].map((pid) =>
+      fs.mkdtempSync(path.join(os.tmpdir(), `shellie-call-${pid}-`)),
+    );
+    try {
+      fs.writeFileSync(path.join(left, 'opencode.json'), '{}');
+      await start();
+      await vi.waitFor(() => expect(fs.existsSync(left)).toBe(false));
+      expect(fs.existsSync(used)).toBe(true);
+    } finally {
+      for (const d of [left, used])
+        fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
   it('with bots off it starts no run and asks nothing of anyone', async () => {
     bots = { projects: { c1: defaultBots() } };
     const s = await start();

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isWindows } from '../../test-helpers/shell';
 import { GUARD_SOURCE, type GuardOptions } from './opencodeGuard';
 
@@ -199,16 +199,92 @@ describe('Shellie’s guard in OpenCode', () => {
     });
   });
 
-  it('is quick with a command that holds a whole file', async () => {
-    const { tries } = await guard();
-    const text = Array.from(
-      { length: 4000 },
-      (_, i) => `const v${i} = f("it's", $x) / a${i % 900}.b;`,
-    ).join('\n');
-    const from = Date.now();
-    const command = `cat > a.ts <<'EOF'\n${text}\nEOF`;
-    expect(await tries('bash', { command })).toBe('allowed');
-    expect(Date.now() - from).toBeLessThan(10_000);
+  describe('asks the disk little', () => {
+    const asked = async (command: string) => {
+      const { tries } = await guard();
+      const looks = [
+        vi.spyOn(fs.realpathSync, 'native'),
+        vi.spyOn(fs, 'readdirSync'),
+      ];
+      try {
+        const answer = await tries('bash', { command });
+        const count = looks.reduce((n, l) => n + l.mock.calls.length, 0);
+        return { answer, count };
+      } finally {
+        for (const l of looks) l.mockRestore();
+      }
+    };
+    const lines = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) =>
+          `import x${i} from './lib/m${i}'; const v${i} = f("it's", $x) / a${i}.b;`,
+      ).join('\n');
+    const cds = (n: number) =>
+      Array.from({ length: n }, (_, i) => `cd d${i}`).join(' && ');
+
+    it.each([
+      ['a whole file', () => `cat > a.ts <<'EOF'\n${lines(4000)}\nEOF`],
+      [
+        'five folders and a file',
+        () => `${cds(5)} && cat > a.ts <<'EOF'\n${lines(300)}\nEOF`,
+      ],
+      [
+        'forty folders and many words',
+        () =>
+          `${cds(40)} && echo ${Array.from({ length: 5000 }, (_, i) => `w${i} src/w${i}`).join(' ')}`,
+      ],
+    ])('for %s', async (_, command) => {
+      fs.mkdirSync(path.join(wt, 'src'));
+      const { answer, count } = await asked(command());
+      expect(answer).toBe('allowed');
+      expect(count).toBeLessThan(300);
+    });
+
+    it('and still sees a secret among all that', async () => {
+      const { tries } = await guard();
+      const long = `echo ${Array.from({ length: 5000 }, (_, i) => `w${i}`).join(' ')}`;
+      for (const command of [
+        `${long}; cat .env`,
+        `${cds(5)}; ${long}; cat ${'../'.repeat(5)}.env`,
+        // Too many folders to follow: the name alone is enough.
+        `${cds(40)}; ${long}; cat .env`,
+        `${cds(40)}; cat ../x/SECRETS/a`,
+      ])
+        expect(await tries('bash', { command }), command.slice(-40)).toBe(
+          SECRET,
+        );
+    });
+
+    it.skipIf(isWindows)('and still follows a link', async () => {
+      const { tries } = await guard();
+      fs.mkdirSync(path.join(wt, 'src'));
+      fs.symlinkSync(path.join(wt, '.env'), path.join(wt, 'src/plain'));
+      fs.symlinkSync(path.join(wt, 'secrets'), path.join(wt, 'folder'));
+      const away = `${cds(40)}; cd ${wt}`;
+      for (const command of [
+        'cat src/plain',
+        'cat SRC/../src/plain',
+        'cat folder/new.txt',
+        'cd src && cat plain',
+        'cd folder && cat new.txt',
+        `${away}/src; cat plain`,
+        // Folders that are not there do not push out one that is.
+        `f() { cat plain; }; (cd src; f); ${cds(6)}`,
+        `${away}; cat folder/new.txt`,
+      ])
+        expect(await tries('bash', { command }), command).toBe(SECRET);
+    });
+
+    it.skipIf(isWindows)(
+      'and sees a link that came after the last command',
+      async () => {
+        const { tries } = await guard();
+        expect(await tries('bash', { command: 'cat later' })).toBe('allowed');
+        fs.symlinkSync(path.join(wt, '.env'), path.join(wt, 'later'));
+        expect(await tries('bash', { command: 'cat later' })).toBe(SECRET);
+      },
+    );
   });
 
   it('writes only in the folders it has, also through a patch', async () => {

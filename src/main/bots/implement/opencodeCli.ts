@@ -51,6 +51,22 @@ const REVIEWER = 'shellie-reviewer';
 /** How the folder of a call begins, before the process and what nobody can guess. */
 const HOME = 'shellie-call-';
 
+const remove = (folder: string) =>
+  fs.rm(folder, { recursive: true, force: true, maxRetries: 5 });
+
+/**
+ * What a Shellie that is gone could not clean up, with settings of providers in it: the process is in the name, so the
+ * folder of one that runs stays. Never fails.
+ */
+export const cleanLeftCalls = async (): Promise<void> => {
+  const names = await fs.readdir(os.tmpdir()).catch((): string[] => []);
+  for (const name of names) {
+    const pid = Number(new RegExp(`^${HOME}(\\d+)-`).exec(name)?.[1] ?? 0);
+    if (pid > 0 && !processAlive(pid))
+      await remove(path.join(os.tmpdir(), name)).catch(() => undefined);
+  }
+};
+
 /** The name of a call's session, by which it is found when Shellie stopped before it knew the id. */
 export const buildTitle = (mark: string): string =>
   `${BOT_JOB_TITLE} build ${mark}`;
@@ -563,22 +579,11 @@ export function opencodeCli(d: {
     };
   }
 
-  const remove = (folder: string) =>
-    fs.rm(folder, { recursive: true, force: true, maxRetries: 5 });
   const clean = async (o: BuildAgentCall) => {
     const home = homes.get(o.out);
     homes.delete(o.out);
     await fs.rm(contextOf(o), { force: true });
     if (home) await remove(home);
-  };
-  /** What a Shellie that is gone could not clean up: the process is in the name. */
-  const cleanLeft = async () => {
-    const names = await fs.readdir(os.tmpdir()).catch(() => []);
-    for (const name of names) {
-      const pid = Number(new RegExp(`^${HOME}(\\d+)-`).exec(name)?.[1] ?? 0);
-      if (pid > 0 && !processAlive(pid))
-        await remove(path.join(os.tmpdir(), name)).catch(() => undefined);
-    }
   };
 
   return {
@@ -596,7 +601,7 @@ export function opencodeCli(d: {
       if (!isOpencodeModel(o.model))
         throw new Error(`Not a model of ${BOT_AGENT_LABELS.opencode}`);
       await clean(o);
-      await cleanLeft();
+      await cleanLeftCalls();
       try {
         return await start(o, session, mark);
       } catch (e) {

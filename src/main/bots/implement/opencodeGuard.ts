@@ -58,16 +58,52 @@ export const ShellieGuard = async ({ directory }) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
   const same = (p) => p.normalize('NFC').toLowerCase();
-  // The real path, also of a file that is not there yet.
-  const real = (p) => {
-    for (let at = p, rest = ''; ; ) {
-      try { return path.join(fs.realpathSync.native(at), rest); } catch {}
-      const up = path.dirname(at);
-      if (up === at) return p;
-      rest = path.join(path.basename(at), rest);
-      at = up;
+  const posix = process.platform !== 'win32';
+  // What the disk said, for one tool call: the next one can find other files and links.
+  const known = new Map();
+  const lists = new Map();
+  const fresh = () => { known.clear(); lists.clear(); };
+  // A name that a system can only read in one way: no short name of Windows, no letters with two forms.
+  const PLAIN = /^[\w.-]*\w$/;
+  // The names in a folder; null when the list does not say all, or for the first few: a folder can be large.
+  const listOf = (dir) => {
+    const seen = lists.get(dir) ?? 0;
+    if (typeof seen === 'number' && seen < 5) {
+      lists.set(dir, seen + 1);
+      return null;
     }
+    if (typeof seen === 'number') {
+      let list = null;
+      try {
+        const all = fs.readdirSync(dir);
+        // The root of a Mac has names it does not list, and folders that look empty.
+        if (dir !== path.dirname(dir) && !/^\/(\.|dev\b)/.test(dir) && !all.some((n) => /[^\x00-\x7f]/.test(n))) list = new Set(all.map((n) => n.toLowerCase()));
+      } catch {}
+      lists.set(dir, list);
+    }
+    return lists.get(dir);
   };
+  // The real path, also of a file that is not there yet.
+  const look = (p) => {
+    // No system opens a longer path.
+    if (p.length > (posix ? 4096 : 32767)) return { is: false, at: p };
+    const todo = [];
+    let at = p;
+    for (; !known.has(at); at = path.dirname(at)) {
+      todo.push(at);
+      if (path.dirname(at) === at) break;
+    }
+    for (const one of todo.reverse()) {
+      const dir = path.dirname(one);
+      let found = null;
+      if (dir === one || !isAbsent(dir, path.basename(one))) try { found = fs.realpathSync.native(one); } catch {}
+      known.set(one, { is: found !== null, at: found ?? (dir === one ? one : path.join(known.get(dir).at, path.basename(one))) });
+    }
+    return known.get(p);
+  };
+  // Surely not there, so no link either.
+  const isAbsent = (dir, name) => !look(dir).is || (PLAIN.test(name) && listOf(dir)?.has(name.toLowerCase()) === false);
+  const real = (p) => look(p).at;
   const both = (p) => [...new Set([p, real(p)])].map(same);
   const within = (root, f) => f === root || f.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
   const holds = (at, dir, f) => f === at || (dir && within(at, f));
@@ -100,8 +136,7 @@ export const ShellieGuard = async ({ directory }) => {
   // What a command names, as the shell would: a program or script that opens a file by itself is not seen.
   const env = { ...process.env, ...o.commandEnv };
   const home = env.HOME || env.USERPROFILE || os.homedir();
-  const posix = process.platform !== 'win32';
-  const names = new Set([...o.secrets, ...o.copies].map((s) => same(path.basename(path.normalize(s.path)))));
+  const names = new Set([...secrets.map((s) => s.at), ...o.secrets.map((s) => s.path), ...o.copies.map((c) => c.path)].map((p) => same(path.basename(path.normalize(p)))));
   const BLANK = '\0'; // Stands for what cannot be worked out.
   const expand = (text, vars, cwd) => {
     const of = (name) => {
@@ -118,6 +153,7 @@ export const ShellieGuard = async ({ directory }) => {
   };
   // The system goes up from where a link leads, a program that tidies the path first from the link.
   const places = (from, text) => {
+    if (!/\\|(^|\/)\.\.(\/|$)/.test(text)) return [path.resolve(from, text)];
     let to = path.isAbsolute(text) ? path.parse(text).root : from;
     for (const part of text.slice(path.isAbsolute(text) ? to.length : 0).split(/[\\/]/)) to = part === '..' ? path.dirname(real(to)) : path.join(to, part);
     return [path.resolve(from, text), to];
@@ -149,34 +185,62 @@ export const ShellieGuard = async ({ directory }) => {
   };
   const namesSecret = (command, from) => {
     const vars = { ...env };
-    const dirs = [from];
+    // Where it can stand: from each folder it may go to another or not. Of too many, those that are there and the last ones are kept.
+    let dirs = [from];
+    // Where it stands when every cd works.
+    let now = from;
     let isLost = false;
-    // A command can hold a whole file. What is not a secret from one folder can be one from the next.
     const fine = new Set();
+    const isNamed = (text) => {
+      const end = text.split(BLANK).at(-1);
+      // Of a name that is itself in part unknown, nothing can be said.
+      const whole = end === text || /^[\\/]/.test(end) ? end : end.replace(/^[^\\/]*/, '');
+      return whole.split(/[\\/]/).some((x) => x && names.has(same(x)));
+    };
+    const closed = new Map();
+    const isClosed = (dir) => {
+      if (!closed.has(dir)) closed.set(dir, isSecret(dir));
+      return closed.get(dir);
+    };
+    const isIn = (froms, text) => {
+      const parts = text.replace(/^(\.\/+)+/, '').split('/');
+      const isPlain = parts.every((x) => PLAIN.test(x) && !names.has(same(x)));
+      return froms.some((dir) => {
+        // A name nobody knows, of what is not there, is no secret and no link to one.
+        if (isPlain && isAbsent(dir, parts[0]) && !isClosed(dir)) return false;
+        const key = dir + BLANK + text;
+        if (fine.has(key)) return false;
+        if (places(dir, text).some(isSecret)) return true;
+        fine.add(key);
+        return false;
+      });
+    };
     const isOne = (word) => {
-      if (fine.has(word)) return false;
-      const parts = [word, ...word.split(/[=,:@]+/), ...(/^-\w/.test(word) ? [word.slice(2)] : [])];
-      const found = parts.some((p) => p && dirs.some((dir) => {
-        const text = expand(p, vars, dir);
-        if (!text.includes(BLANK) && places(dir, text).some(isSecret)) return true;
-        if (!text.includes(BLANK) && (!isLost || path.isAbsolute(text))) return false;
-        const known = text.split(BLANK).at(-1);
-        // Of a name that is itself in part unknown, nothing can be said.
-        const whole = known === text || /^[\\/]/.test(known) ? known : known.replace(/^[^\\/]*/, '');
-        return whole.split(/[\\/]/).some((x) => x && names.has(same(x)));
-      }));
-      if (!found && !/[$%]/.test(word)) fine.add(word);
-      return found;
+      const parts = new Set([word, ...word.split(/[=,:@]+/), ...(/^-\w/.test(word) ? [word.slice(2)] : [])]);
+      return [...parts].some((p) => {
+        if (!p) return false;
+        const texts = /^~\+|pwd/i.test(p) ? dirs.map((dir) => [dir, expand(p, vars, dir)]) : [[null, expand(p, vars, from)]];
+        return texts.some(([dir, text]) => {
+          if (text.includes(BLANK)) return isNamed(text);
+          if (path.isAbsolute(text)) return isIn([from], text);
+          return (isLost && isNamed(text)) || isIn(dir ? [dir] : dirs, text);
+        });
+      });
     };
-    const goTo = (word) => {
-      fine.clear();
-      for (const dir of [...dirs]) {
+    const goTo = (word, stays) => {
+      const next = [];
+      for (const dir of [...dirs.filter((d) => d !== now), now]) {
         const text = expand(word, vars, dir);
-        if (text.includes(BLANK) || dirs.length > 50) isLost = true;
-        else for (const to of places(dir, text)) if (!dirs.includes(to)) dirs.push(to);
+        if (text.includes(BLANK)) isLost = true;
+        else next.push(...places(dir, text).reverse());
       }
+      if (stays && next.length && !expand(word, vars, now).includes(BLANK)) now = next.at(-1);
+      // Only a folder that is there can hold a link; for the others the name says enough.
+      const all = [...new Set([...dirs, ...next].reverse())].sort((a, b) => look(b).is - look(a).is);
+      if (all.length > 10) isLost = true;
+      dirs = [...new Set([now, from, ...all])].slice(0, 10);
     };
-    const look = (text, depth) => {
+    const reads = (text, depth) => {
       // What another command prints: that command is looked at by itself.
       const inner = [];
       let plain = text.replace(/\$\(\s*pwd(\s+-[LP])?\s*\)|\x60\s*pwd(\s+-[LP])?\s*\x60/g, '$$PWD');
@@ -189,7 +253,7 @@ export const ShellieGuard = async ({ directory }) => {
       let first = true;
       for (const word of [...words, null]) {
         if (word === null) {
-          if (goes === 'cd') goTo('~');
+          if (goes === 'cd') goTo('~', true);
           goes = false;
           first = true;
           continue;
@@ -197,22 +261,26 @@ export const ShellieGuard = async ({ directory }) => {
         const set = /^(\w+)=([^]*)$/.exec(word);
         if (set) vars[set[1]] = expand(set[2], vars, from);
         if (goes && !/^-/.test(word)) {
-          goTo(word);
+          goTo(word, goes === 'cd');
           goes = false;
         } else if (first && /^(cd|chdir|pushd|sl|set-location|push-location)$/i.test(word)) goes = 'cd';
         else if (/^(-C|--cwd|--chdir|--directory|--prefix)$/.test(word)) goes = 'option';
-        else if (/^--(cwd|chdir|directory|prefix)=/.test(word)) goTo(word.slice(word.indexOf('=') + 1));
+        else if (/^--(cwd|chdir|directory|prefix)=/.test(word)) goTo(word.slice(word.indexOf('=') + 1), false);
         else if (goes === 'cd' && word === '-') goes = false;
         // After "then", "do" and the like, and after what is set for one command, a command begins as well.
         first = Boolean(set) || /^(then|do|else|if|while|until|builtin|command|exec|time|!|\{)$/.test(word);
         if (isOne(word)) return true;
-        if (depth < 5 && /[\s;|&<>()"']/.test(word) && look(word, depth + 1)) return true;
+        if (depth < 5 && /[\s;|&<>()"']/.test(word) && reads(word, depth + 1)) return true;
       }
-      return inner.some((x) => look(x, depth + 1));
+      return inner.some((x) => reads(x, depth + 1));
     };
     const loose = command.split(/[\s"'\x60;|&<>()=]+/).filter(Boolean);
     // Twice: a folder that is gone to later can matter to what stands before it.
-    return look(command, 0) || look(command, 0) || loose.some(isOne);
+    for (let i = 0; i < 2; i++) {
+      now = from;
+      if (reads(command, 0)) return true;
+    }
+    return loose.some(isOne);
   };
   const tell = (line) => {
     try { fs.appendFileSync(o.events, JSON.stringify({ type: 'shellie', ...line }) + '\n', { mode: 0o600 }); } catch {}
@@ -235,6 +303,7 @@ export const ShellieGuard = async ({ directory }) => {
       if (event.type === 'message.part.updated' && part?.type === 'tool' && ['completed', 'error'].includes(part.state?.status)) tell({ says: 'end', call: part.callID });
     },
     'tool.execute.before': async ({ tool, callID }, { args }) => {
+      fresh();
       const file = args?.filePath ?? args?.path;
       const files = tool === 'apply_patch' || tool === 'patch' ? patched(args?.patchText) : [];
       tell({
@@ -260,6 +329,7 @@ export const ShellieGuard = async ({ directory }) => {
     },
     'tool.execute.after': async ({ tool }, out) => {
       if (tool !== 'grep' || typeof out?.output !== 'string') return;
+      fresh();
       let hides = false;
       let hid = false;
       const lines = out.output.split('\n').filter((l) => {

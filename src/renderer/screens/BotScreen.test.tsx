@@ -2120,7 +2120,7 @@ describe('the Implementer', () => {
       ).toBeVisible();
       expect(
         (await region('It never')).getByText(
-          /a script it writes can still read one/,
+          /a command or a script can still read one/,
         ),
       ).toBeVisible();
       await userEvent.click(
@@ -2146,7 +2146,7 @@ describe('the Implementer', () => {
       at({}, undefined, GRANT_BEFORE_BUILDS);
       render(<BotScreen botId="implementer" />);
       await asks();
-      expect(screen.queryByText(/a script it writes/)).toBeNull();
+      expect(screen.queryByText(/a command or a script/)).toBeNull();
     });
 
     it('saves a build limit from 1 to 200 million tokens, and refuses another', async () => {

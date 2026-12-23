@@ -26,7 +26,7 @@ export const NotALockedRoom = ({ model }: { model: string | null }) => (
     {model !== null && botAgentOf(model) === 'opencode' && (
       <p className="small">
         <strong>With OpenCode</strong> Shellie keeps it from opening your files
-        with secrets, but a script it writes can still read one, and also the
+        with secrets, but a command or a script can still read one, and also the
         keys in your OpenCode provider settings.
       </p>
     )}

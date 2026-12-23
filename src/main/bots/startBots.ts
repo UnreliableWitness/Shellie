@@ -55,7 +55,7 @@ import { endMarked } from '../platform';
 import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
-import { buildTitle } from './implement/opencodeCli';
+import { buildTitle, cleanLeftCalls } from './implement/opencodeCli';
 import { opencodeHere } from './implement/opencodeHere';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
@@ -776,6 +776,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     every,
     changed: d.changed,
   });
+  // Whatever agent the bots have now: a crash can have left keys of providers.
+  void cleanLeftCalls();
   // A build an earlier start left goes on without waiting for the first minute.
   void lane?.tick();
   return {
