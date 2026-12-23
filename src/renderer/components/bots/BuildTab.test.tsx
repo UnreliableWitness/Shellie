@@ -149,7 +149,7 @@ describe('the Bot view of a task', () => {
     const finish = screen.getByRole('button', { name: 'Finish' });
     expect(finish).toBeDisabled();
     expect(finish).toHaveAccessibleDescription(
-      /Take the task over, or let go of the item, first/,
+      /Take the task over first, or wait until it is done/,
     );
   });
 
@@ -329,15 +329,17 @@ describe('Finish of a bot’s task', () => {
     return screen.findByRole('button', { name: 'Finish and clean up' });
   };
   it.each([
-    ['building', 'working'],
-    ['stopped', 'not done'],
-  ] as const)('says why it waits (%s)', async (name, does) => {
+    [
+      'building',
+      'working here. Take the task over first, or wait until it is done.',
+    ],
+    [
+      'stopped',
+      'not done here. Take the task over, or let go of the item, first.',
+    ],
+  ] as const)('says why it waits (%s)', async (name, says) => {
     const button = await finish(name);
-    expect(
-      await screen.findByText(
-        `The Implementer is ${does} here. Take the task over, or let go of the item, first.`,
-      ),
-    ).toBeVisible();
+    expect(await screen.findByText(`The Implementer is ${says}`)).toBeVisible();
     expect(button).toBeDisabled();
     await userEvent.click(
       screen.getByRole('button', { name: 'See what it does' }),
