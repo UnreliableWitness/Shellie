@@ -1126,8 +1126,9 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     });
 
     /** Asked by a practising bot, posted by the person, and answered. */
-    const answered = async (who: Partial<BotJob>) => {
+    const answered = async (who: Partial<BotJob>, o: Partial<Builder> = {}) => {
       const a = await computer();
+      Object.assign(a.deps.builder!, o);
       world.retag(READY);
       world.assign(null);
       const shadow = job({ bot: SHADOW, shadow: true, ...who });
@@ -1158,6 +1159,42 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       expect(a.builds.practisedToday()).toBe(false);
       expect(world.tags().join()).not.toContain('working');
     });
+
+    it('practising: the build after an answer does not wait for the one a day', async () => {
+      const day: Partial<Builder> = {
+        whyNot: ({ wish: by }) =>
+          by === undefined ? { why: 'day', says: null } : null,
+      };
+      const one = await answered({ wish: 'w1' }, day);
+      expect(one.a.builds.all(P)).toHaveLength(1);
+      expect(one.run.implement?.notBuilt).toBeUndefined();
+    });
+
+    it('practising: says so when another build has the lane after an answer', async () => {
+      const { a, run } = await answered(
+        { wish: 'w1' },
+        { whyNot: () => ({ why: 'turn', says: null }) },
+      );
+      expect(a.builds.all(P)).toEqual([]);
+      expect(run.implement?.notBuilt?.why).toBe('turn');
+    });
+
+    it.each([
+      ['nobody started stays clear', undefined, 0],
+      ['a person started is built', 'w1', 1],
+    ] as const)(
+      'while its repository rests, an item that %s',
+      async (_what, by, builds) => {
+        const a = await computer();
+        a.deps.builder!.rests = async () => true;
+        world.retag(READY);
+        world.assign(null);
+        const r = await clearItem(a.deps, job({ wish: by }));
+        expect(r.outcome).toBe('posted');
+        expect(a.builds.all(P)).toHaveLength(builds);
+        if (builds === 0) expectTags(CLEAR);
+      },
+    );
 
     it('practising: after an answer on an item nobody started it says that none is built', async () => {
       const { a, run } = await answered({});

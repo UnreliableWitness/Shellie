@@ -366,6 +366,8 @@ type Gate = { why: string; ends: boolean };
 
 /** How long a start waits after a limit stopped it in its run: the limit said that there was room. */
 const LIMITED_REST_MS = LOOK_MS;
+/** How long the row of a start that could not go keeps saying why, also when its item is done with. */
+const WHY_KEPT_MS = 24 * 3_600_000;
 
 const isStartable = (b: BotPage): b is BotPage & { kind: StartableKind } =>
   STARTABLE.some((kind) => kind === b.kind);
@@ -830,7 +832,44 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       await d.freeStart?.({ project, place, wish }).catch(() => undefined);
   }
 
+  /**
+   * The starts a person took off while what they left on the item is not put right yet: `asking` while the tracker is
+   * asked, `later` when it did not answer. None of them runs any more.
+   */
+  const leaving = new Map<string, 'asking' | 'later'>();
+
+  /**
+   * Forgets a start the person took off, once the question a cut off run of it may have asked is put right: the
+   * reply is read by that run. Without the tracker it stays in the line, with why, and is tried again.
+   */
+  async function takeOff(project: string, wish: BotWish): Promise<void> {
+    const place = d.project(project)?.place;
+    if (place !== undefined) {
+      leaving.set(wish.id, 'asking');
+      try {
+        await d.settleStart?.({ project, place, wish });
+      } catch (e) {
+        leaving.set(wish.id, 'later');
+        rests.set(wish.id, d.now() + LIMITED_REST_MS);
+        waitsFor.set(
+          wish.id,
+          `It is taken off once the tracker answers, because its question may be on the item: ${reason(e)}`,
+        );
+        d.changed();
+        return;
+      }
+    }
+    await d.store.dropWish(project, wish.id);
+    leaving.delete(wish.id);
+    waitsFor.delete(wish.id);
+    rests.delete(wish.id);
+    d.changed();
+    // Another bot at work on the item has a claim of this computer's too.
+    if (!isAtWork(project, wish)) await free(project, wish);
+  }
+
   const isLeft = (project: string, wish: BotWish): boolean =>
+    !leaving.has(wish.id) &&
     d.store.wishes(project).some((w) => w.id === wish.id && !w.ended);
 
   /** Runs the first start of a person that can go; false when none can. */
@@ -838,6 +877,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     for (const { project, wish } of d.store.waiting()) {
       if (closed) return false;
       if ((rests.get(wish.id) ?? 0) > d.now()) continue;
+      const left = leaving.get(wish.id);
+      if (left === 'later') await takeOff(project, wish);
+      if (left) continue;
       const waits = (why: string) => {
         if (waitsFor.get(wish.id) === why) return;
         waitsFor.set(wish.id, why);
@@ -1032,6 +1074,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     tidied.set(project, d.now());
     for (const w of d.store.wishes(project)) {
       if (!w.ended) continue;
+      // Why it could not is there to be read first; the person can clear it sooner.
+      if (
+        w.ended.why !== null &&
+        d.now() - Date.parse(w.ended.at) < WHY_KEPT_MS
+      )
+        continue;
       const last = d.store
         .runs(project)
         .find((r) => r.implement && !r.try && jobKey(r) === jobKey(w));
@@ -1719,15 +1767,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     async startOff(project: string, target: BotTarget): Promise<void> {
       const wish = wishOn(project, target);
       if (!wish || current?.wish === wish.id) return;
+      if (!wish.ended) return takeOff(project, wish);
       await d.store.dropWish(project, wish.id);
-      waitsFor.delete(wish.id);
-      rests.delete(wish.id);
       d.changed();
-      const place = d.project(project)?.place;
-      if (wish.ended || place === undefined) return;
-      // It may have been cut off during its run, by sleep or a crash.
-      await d.settleStart?.({ project, place, wish }).catch(() => undefined);
-      await free(project, wish);
     },
     /** What a person started and still waits, over all projects, in the order it goes. */
     line(): { project: string; wish: BotWish; why: string | null }[] {

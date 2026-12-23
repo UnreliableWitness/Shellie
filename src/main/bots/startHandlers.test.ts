@@ -186,11 +186,12 @@ describe.each([null, 'web'])('the row of an item, in repository %s', (repo) => {
   });
 
   it('says why it ended, not what an earlier run of it failed on', async () => {
-    await store.addWish('c1', wish());
+    await store.addWish('c1', wish({ at: '2026-12-05T09:50:00.000Z' }));
     await store.start(
       'c1',
       run({
-        startedAt: '2026-12-05T09:59:00.000Z',
+        // After the press, and before the start ended for another reason.
+        startedAt: '2026-12-05T09:55:00.000Z',
         outcome: 'failed',
         limited: true,
         reason: 'The limit is used up',
