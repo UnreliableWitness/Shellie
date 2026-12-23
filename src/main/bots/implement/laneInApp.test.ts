@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BotOnItem } from '../../../shared/botStart';
 import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
 import { runWithInput } from '../../services/prSummary';
@@ -530,4 +531,160 @@ describe('the lane in the app', () => {
     expect(kinds(a)).toEqual(['clear', 'build']);
     await two.bots.quit();
   }, 60_000);
+
+  describe('an item a person starts the bot on', () => {
+    type App = Awaited<ReturnType<typeof app>>;
+    type Started = Awaited<ReturnType<App['start']>>;
+    /** What the windows ask, and what they are told of the rows. */
+    const window = (a: App, s: Started) => {
+      const rows: BotOnItem[][] = [];
+      const { handlers } = createBotHandlers({
+        store: s.store,
+        settings: {
+          get: () => a.settings,
+          updateBotsOf: async () => undefined,
+        },
+        bots: () => s.bots,
+        builds: s.builds,
+        tasks: () => a.store.state.tasks,
+        repos: () => a.services.repos.list(),
+        onItems: (items) => rows.push(items),
+        drafts: createDraftStore(a.data),
+        botsDir: a.data,
+        git: new GitClient(),
+        installId: 'i1',
+        connection: () => a.conn,
+        tracker: () => null,
+        brainOf: () => ({
+          id: 'b1',
+          name: 'Shop',
+          dir: a.brain,
+          shared: false,
+        }),
+        usage: () => ({ day: '2026-12-23', tokens: 0, eur: 0 }),
+        testModel: async () => null,
+        afterBrainCommit: () => undefined,
+        changed: () => undefined,
+        progress: () => undefined,
+        now: Date.now,
+      });
+      return {
+        handlers,
+        said: () => [...new Set(rows.flat().map((r) => r.says))],
+        press: (itemId: number) =>
+          handlers['bot:start']('c1', 'implementer', {
+            itemId,
+            repo: null,
+            title: `Item ${itemId}`,
+          }),
+      };
+    };
+    const ready = (s: Started, itemId: number) =>
+      waitUntil(
+        () =>
+          s.builds
+            .all('c1')
+            .some((b) => b.item.itemId === itemId && b.state === 'ready') &&
+          !s.lane.busy(),
+      );
+    beforeEach(() => {
+      // Not triaged, large, a type the bot does not take, and older than the bot.
+      for (const id of [8, 9])
+        ado.add(id, {
+          'System.WorkItemType': 'Feature',
+          'System.Tags': 'size-l',
+          'System.CreatedDate': '2020-01-01T00:00:00Z',
+        });
+    });
+
+    it('goes from the press to ready, without a look', async () => {
+      const a = await app();
+      const s = await a.start();
+      const w = window(a, s);
+      const item = { itemId: 8, repo: null };
+      expect(await w.handlers['bot:startable']('c1', item)).toEqual([
+        {
+          botId: 'implementer',
+          name: 'Implementer',
+          kind: 'implementer',
+          practising: false,
+          why: null,
+        },
+      ]);
+      expect(await w.press(8)).toEqual({ ok: true });
+      await waitUntil(() => s.store.runs('c1')[0]);
+      expect(await w.handlers['bot:onItems']()).toMatchObject([
+        { itemId: 8, state: 'busy', says: 'Implementer checks it' },
+      ]);
+      await ready(s, 8);
+      expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+      const [b] = s.builds.all('c1');
+      expect(b).toMatchObject({ practising: false, person: true });
+      expect(ado.tags(8)).toContain(`implementer-working-${markOf(b.runId)}`);
+      expect(w.said()).toContain('Implementer checks it');
+      // From here on the row shows its task.
+      expect(await w.handlers['bot:onItems']()).toEqual([]);
+      expect(await w.handlers['bot:work']()).toMatchObject({
+        [b.taskId!]: { state: 'waiting', yours: true },
+      });
+      expect((await w.handlers['bot:startable']('c1', item))[0].why).toBe(
+        'The item has a task on this computer.',
+      );
+      expect(
+        a.events
+          .filter(([name]) => name === 'bot.implement')
+          .every(([, p]) => p.person === true),
+      ).toBe(true);
+      await s.bots.quit();
+    }, 60_000);
+
+    it('practising: the second waits for the first, also over a restart, and nothing on the items changes', async () => {
+      const a = await app({ shadow: true });
+      const revs = [8, 9].map((id) => ado.items.get(id)!.rev);
+      a.held.on = true;
+      const one = await a.start();
+      const first = window(a, one);
+      await first.press(8);
+      await waitUntil(() => kinds(a).includes('build'));
+      expect(await first.press(9)).toEqual({ ok: true });
+      expect(await first.press(9)).toMatchObject({ ok: false });
+      await waitUntil(() =>
+        first.said().includes('Implementer waits, next in line'),
+      );
+      await one.bots.quit();
+
+      const two = await a.start();
+      const w = window(a, two);
+      expect(await w.handlers['bot:onItems']()).toMatchObject([
+        { itemId: 9, state: 'waits', off: 'queue' },
+      ]);
+      a.held.on = false;
+      // The second goes by itself once the first is ready.
+      await ready(two, 9);
+      expect(two.builds.all('c1').map((b) => b.state)).toEqual([
+        'ready',
+        'ready',
+      ]);
+      expect(two.builds.all('c1').every((b) => b.practising)).toBe(true);
+      expect(two.builds.practisedToday()).toBe(false);
+      expect([8, 9].map((id) => ado.items.get(id)!.rev)).toEqual(revs);
+      await two.bots.quit();
+    }, 90_000);
+
+    it('a stop during its check ends it, and the row says so until it is put away', async () => {
+      const a = await app();
+      const s = await a.start();
+      const w = window(a, s);
+      await w.press(8);
+      await waitUntil(() => s.bots.running());
+      await w.handlers['bot:stop']('c1');
+      await waitUntil(() => s.store.wishes('c1')[0]?.ended);
+      const [row] = await w.handlers['bot:onItems']();
+      expect(row).toMatchObject({ off: 'row' });
+      await w.handlers['bot:startOff']('c1', row);
+      expect(await w.handlers['bot:onItems']()).toEqual([]);
+      expect(ado.tags(8)).toEqual(['size-l']);
+      await s.bots.quit();
+    }, 60_000);
+  });
 });

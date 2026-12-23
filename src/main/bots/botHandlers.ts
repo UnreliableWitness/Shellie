@@ -153,11 +153,20 @@ import { dayWindow } from '../dreams/limit';
 import { botModelPriced } from './limit';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
+import {
+  createStartHandlers,
+  START_CHANNELS,
+  type StartHandlers,
+} from './startHandlers';
+import type { BotOnItem } from '../../shared/botStart';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
-/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`. */
-type OwnHandlers = Omit<Pick<Handlers, BotChannel>, keyof BuildHandlers>;
-export type BotHandlers = OwnHandlers & BuildHandlers;
+/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`, a person's starts in `startHandlers.ts`. */
+type OwnHandlers = Omit<
+  Pick<Handlers, BotChannel>,
+  keyof BuildHandlers | keyof StartHandlers
+>;
+export type BotHandlers = OwnHandlers & BuildHandlers & StartHandlers;
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
@@ -228,6 +237,8 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   /** The brain's run log (createRunRecorder): a keeper proposal answered. Absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
   changed: () => void;
+  /** What bots do with items that have no task here changed. */
+  onItems?: (items: BotOnItem[]) => void;
   progress: (p: {
     project: string;
     runId: string | null;
@@ -2395,10 +2406,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
   };
 
+  const starts = createStartHandlers({
+    store: d.store,
+    bots: d.bots,
+    projects: () => Object.keys(d.settings.get().bots.projects),
+    connectionOf,
+    onItems: d.onItems,
+  });
+
   return {
-    handlers: { ...handlers, ...builds.handlers },
+    handlers: { ...handlers, ...builds.handlers, ...starts.handlers },
     buildLine: builds.line,
-    buildsChanged: builds.changed,
+    buildsChanged: () => {
+      builds.changed();
+      starts.changed();
+    },
     line(project, runId, line) {
       const s = stepOf(line);
       if (!s) return;
@@ -2461,6 +2483,6 @@ export function noBotHandlers(): BotHandlers {
     throw new Error('Bots are not available');
   };
   return Object.fromEntries(
-    [...BOT_CHANNELS, ...BUILD_CHANNELS].map((c) => [c, no]),
+    [...BOT_CHANNELS, ...BUILD_CHANNELS, ...START_CHANNELS].map((c) => [c, no]),
   ) as unknown as BotHandlers;
 }

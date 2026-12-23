@@ -1955,6 +1955,7 @@ async function boot(): Promise<void> {
         return taskServices.openOpencode(taskId, session, model);
       },
       work: (work) => broadcast('bot:work', work),
+      onItems: (items) => broadcast('bot:onItems', items),
       buildLine: (line) => broadcast('build:line', line),
       runs: brainRuns,
       settings,
