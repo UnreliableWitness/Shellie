@@ -313,7 +313,7 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     expectTags(READY);
   });
 
-  it('a hand-over that is refused leaves no build and nothing on the item', async () => {
+  it('a hand-over that is refused leaves no build that goes on and nothing on the item', async () => {
     const a = await computer();
     const { marks } = a.deps.tracker;
     const tracker = {
@@ -331,6 +331,10 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     };
     const r = await clearItem({ ...a.deps, tracker }, job());
     expect(r.outcome).toBe('failed');
+    // The write may still land: a later look settles it.
+    expect(a.builds.all(P)).toMatchObject([{ state: 'failed' }]);
+    expect(a.builds.current()).toBeNull();
+    await settle(a.deps, P);
     expect(a.builds.all(P)).toEqual([]);
     expect(a.begun).toEqual([]);
     expectTags(READY);
@@ -459,6 +463,32 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       await settle(deps, P);
       expect(a.builds.all(P)).toEqual([]);
       expectTags(CLEAR);
+    });
+
+    it('is found by a later look when the write lands late', async () => {
+      const a = await waiting();
+      const { marks } = a.deps.tracker;
+      let land: () => unknown = () => undefined;
+      const updateItemTags: typeof marks.updateItemTags = async (...x) => {
+        if (!x[2].includes('implementer-working'))
+          return marks.updateItemTags(...x);
+        land = () => marks.updateItemTags(...x);
+        throw new Error('timeout');
+      };
+      const deps = {
+        ...a.deps,
+        tracker: { ...a.deps.tracker, marks: { ...marks, updateItemTags } },
+      };
+      const run = a.store.runs(P)[0].id;
+      await expect(clearItem(deps, job({ cleared: { run } }))).rejects.toThrow(
+        'timeout',
+      );
+      expectTags(CLEAR);
+      await land();
+      expect(world.tags()).toContain('implementer-working');
+      await settle(a.deps, P);
+      expectTags(CLEAR);
+      expect(a.builds.all(P)).toEqual([]);
     });
 
     it('is settled at a start too', async () => {
@@ -674,6 +704,23 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       expect(await b.start()).toEqual([]);
       expect(b.builds.all(P)).toEqual([]);
       expectTags(READY);
+    });
+
+    it('an older build of the item does not end the one that was just let go', async () => {
+      const START = { state: 'Doing', assigned: ME };
+      const bare = [...READY, 'implementer-working'];
+      const endedAt = new Date().toISOString();
+      await saved({ id: 'b0', runId: 'r0', state: 'opened', endedAt }, bare);
+      await saved({ id: 'b1', runId: 'r1' }, bare);
+      world.setState('Doing');
+      world.assign(ME);
+      const a = await computer();
+      const [gone] = await a.start();
+      expect(gone).toMatchObject({ id: 'b1', state: 'let-go' });
+      expectTags(bare);
+      expect(await letGo(a.deps, gone, START)).toEqual({ ok: true });
+      expectTags(READY);
+      expect(world.state()).toBe('To Do');
     });
 
     it('gives back what a start set that the build does not know of', async () => {

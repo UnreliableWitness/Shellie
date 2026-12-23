@@ -138,6 +138,11 @@ export async function take(
   may: (item: BotItem) => boolean,
 ): Promise<Put> {
   const isMine = (tags: string[]) => isWorking(tags, token);
+  /** Not without its mark: a write that landed beside the winner's leaves it there. */
+  const lose = async (reason: string): Promise<Put> => {
+    const isOff = await dropMark(d, at, token);
+    return { ok: false, reason, lost: true, ...(isOff ? {} : { left: true }) };
+  };
   try {
     const wrote = await writeTags(d, at, (tags, item) => {
       if (isMine(tags)) return tags;
@@ -147,7 +152,8 @@ export async function take(
     });
     if (wrote === 'gone') return lost(GONE);
   } catch (e) {
-    if (e instanceof NotOurs) return lost(e.message);
+    // Also from the read after a write that failed, and that may have landed.
+    if (e instanceof NotOurs) return lose(e.message);
     throw e;
   }
   const settle = d.tracker.marks.claimSettleMs;
@@ -157,13 +163,7 @@ export async function take(
   if (now === undefined) return { ok: true };
   if (now === null) return lost(GONE);
   if (isMine(now.tags)) return { ok: true };
-  const isOff = await dropMark(d, at, token);
-  return {
-    ok: false,
-    reason: 'Another computer builds it.',
-    lost: true,
-    ...(isOff ? {} : { left: true }),
-  };
+  return lose('Another computer builds it.');
 }
 
 /**
@@ -221,23 +221,23 @@ function notAnothers(tags: string[], token: string): void {
     throw new NotOurs(NOT_OURS);
 }
 
+/** Whether a check's claim on the item is old enough to be taken over (`itemLock`): it was not changed for so long. */
+const isStale = (d: Pick<ItemDeps, 'now'>, item: BotItem): boolean =>
+  Date.parse(item.changedDate) <= (d.now ?? Date.now)() - STALE_CLAIM_MS;
+
 /**
- * `withBuildEnd`, and without the claim of a check that was left beside the hold, when it is old enough to be taken
- * over (`itemLock`): no look comes back to an item that is done. A newer one may be of a computer at work.
+ * Without the claim of a check that was left beside the hold, when it was old at the read of `seen`: no look comes
+ * back to an item that is done. A newer one may be of a computer at work.
  */
-function ended(
+function withoutStale(
   d: Pick<ItemDeps, 'now'>,
   tags: string[],
-  item: BotItem,
-  end: 'done' | 'failed',
+  seen: BotItem,
 ): string[] {
-  const old = (d.now ?? Date.now)() - STALE_CLAIM_MS;
-  return withBuildEnd(
-    Date.parse(item.changedDate) <= old
-      ? IMPLEMENTER_OPS.withoutClaim(tags)
-      : tags,
-    end,
-  );
+  const marks = (t: string[]) => asSet(IMPLEMENTER_OPS.claimMarks(t));
+  return isStale(d, seen) && marks(tags) === marks(seen.tags)
+    ? IMPLEMENTER_OPS.withoutClaim(tags)
+    : tags;
 }
 
 /** The task could not be set up, before any code: the item is as it was before the build took it. */
@@ -271,7 +271,7 @@ async function finished(d: ItemDeps, b: Build): Promise<Put> {
     )
       return tags;
     notAnothers(tags, token);
-    return ended(d, tags, item, 'done');
+    return withBuildEnd(withoutStale(d, tags, item), 'done');
   });
 }
 
@@ -304,9 +304,12 @@ export async function stuck(d: ItemDeps, b: Build): Promise<Put> {
   const token = markOf(b.runId);
   const at = atOf(d, b.item);
   let said = false;
+  // As it was before the comment, which is a change too.
+  let seen: BotItem;
   try {
     const item = await read(d, at);
     if (!item) return lost(GONE);
+    seen = item;
     if (!isOurs(item.tags, token))
       // Done before, when only the end of it was not kept.
       return hasTag(item.tags, IMPLEMENTER_TAGS.failed) && !isWorking(item.tags)
@@ -331,8 +334,9 @@ export async function stuck(d: ItemDeps, b: Build): Promise<Put> {
   } catch (e) {
     return plainly(e);
   }
-  const done = await put(d, at, (tags, item) => {
-    if (isOurs(tags, token)) return ended(d, tags, item, 'failed');
+  const done = await put(d, at, (tags) => {
+    if (isOurs(tags, token))
+      return withBuildEnd(withoutStale(d, tags, seen), 'failed');
     if (hasTag(tags, IMPLEMENTER_TAGS.failed) && !isWorking(tags)) return tags;
     throw new NotOurs(NOT_OURS);
   });
@@ -369,7 +373,7 @@ export async function takeAgain(d: ItemDeps, b: Build): Promise<Put> {
       (now) =>
         now.rev === item.rev &&
         now.closedDate === null &&
-        !hasTag(now.tags, IMPLEMENTER_TAGS.claim) &&
+        (!hasTag(now.tags, IMPLEMENTER_TAGS.claim) || isStale(d, now)) &&
         !hasTag(now.tags, IMPLEMENTER_TAGS.done),
     );
   } catch (e) {
