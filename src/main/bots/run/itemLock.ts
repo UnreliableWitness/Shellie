@@ -6,7 +6,11 @@ import {
   TRIAGE_OPS,
   type TagOps,
 } from '../../../shared/botTags';
-import type { BotItem } from '../../../shared/botTracker';
+import {
+  jobKey,
+  type BotItem,
+  type BotTarget,
+} from '../../../shared/botTracker';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import type { BotRun, BotStore } from '../BotStore';
 import type { Held, Lock } from './lock';
@@ -117,12 +121,12 @@ export async function release(
  * another computer (or a person) was first.
  */
 async function claimTags(
-  d: Claims & { claimToken?: () => string },
+  d: Claims,
   o: At,
   item: BotItem,
   ops: TagOps,
+  token: string,
 ): Promise<number | null> {
-  const token = d.claimToken?.() ?? randomBytes(3).toString('hex');
   const claimed = await d.tracker.marks.updateItemTags(
     item.id,
     item.rev,
@@ -171,14 +175,14 @@ export function itemLock(
   place: string,
   ops: TagOps,
 ): Lock<BotItem> {
-  const held = (at: At, ownRev: number): Held => ({
-    record: { claimRev: ownRev },
+  const held = (at: At, ownRev: number, token: string): Held => ({
+    record: { claimRev: ownRev, claim: token },
     release: (wrote) => release(d, at, false, wrote ? null : ownRev, ops),
     failed: (count) => release(d, at, count >= ITEM_FAILURES, ownRev, ops),
   });
   return {
     jitterMs: CLAIM_JITTER_MS,
-    async claim(found, { takeOver, posting, person }) {
+    async claim(found, { takeOver, posting, person, own, token: given }) {
       const at = { place, itemId: found.id, repo: found.repo };
       let item: BotItem | null = found;
       // Posting a try: the caller said plainly why a done item is refused; a failed one may be posted.
@@ -191,10 +195,12 @@ export function itemLock(
       if (hasTag(item.tags, ops.tags.claim)) {
         // A person who posts takes over what an earlier post left behind: on GitHub no claim goes beside another.
         if (!takeOver && !posting) return null;
+        // One that this computer left itself, asleep or closed during its run, is not waited for.
+        const isOwn = own?.some((t) => ops.claimIs(found.tags, t)) === true;
         // The list this came from can be minutes old: another computer may have taken the item over since. Only
         // a claim that is old on this very read is taken.
         const changed = Date.parse(item.changedDate);
-        if (!(changed <= d.now() - STALE_CLAIM_MS)) return null;
+        if (!isOwn && !(changed <= d.now() - STALE_CLAIM_MS)) return null;
         // Taking over is a change of its own: of two computers that try, the revision lets one through.
         const freed = await d.tracker.marks.updateItemTags(
           item.id,
@@ -206,11 +212,25 @@ export function itemLock(
         item = await d.tracker.items.forBot(place, found.id, found.repo);
         if (!item || hasTag(item.tags, ops.tags.claim)) return null;
       }
-      const ownRev = await claimTags(d, at, item, ops);
-      return ownRev === null ? null : held(at, ownRev);
+      const token = given ?? d.claimToken?.() ?? randomBytes(3).toString('hex');
+      const ownRev = await claimTags(d, at, item, ops, token);
+      return ownRev === null ? null : held(at, ownRev, token);
     },
   };
 }
+
+/** The marks of the claims this computer made on an item: of its runs, and of the start that asks (`claim`). */
+export const ownClaims = (
+  store: Pick<BotStore, 'runs'>,
+  o: BotTarget & { project: string; claim?: string },
+): string[] => [
+  ...(o.claim === undefined ? [] : [o.claim]),
+  ...store
+    .runs(o.project)
+    .flatMap((r) =>
+      r.claim !== undefined && jobKey(r) === jobKey(o) ? [r.claim] : [],
+    ),
+];
 
 /** The tags a stored run's claim was made under. */
 const opsOf = (run: { kind?: string; botId: string }): TagOps =>

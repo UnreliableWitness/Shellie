@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderQuestions } from '../../../shared/botImplement';
 import type { BotOnItem } from '../../../shared/botStart';
 import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
@@ -686,5 +687,82 @@ describe('the lane in the app', () => {
       expect(ado.tags(8)).toEqual(['size-l']);
       await s.bots.quit();
     }, 60_000);
+
+    it('a crash right after its claim, or its question, does not keep it from the item', async () => {
+      const a = await app();
+      const one = await a.start();
+      const w = window(a, one);
+      a.held.on = true;
+      await w.press(9);
+      await waitUntil(() => kinds(a).includes('build'));
+      expect(await w.press(8)).toEqual({ ok: true });
+      const [, wish] = one.store.wishes('c1');
+      await one.bots.quit();
+      ado.items.get(8)!.fields['System.Tags'] =
+        `implementer-checking; implementer-checking-${wish.claim}`;
+      a.held.on = false;
+      const two = await a.start();
+      await ready(two, 8);
+      expect(ado.tags(8).join()).not.toContain('checking');
+      await two.bots.quit();
+    }, 90_000);
+
+    it('without the file of the builds the Implementer is there, with why it cannot start', async () => {
+      const a = await app();
+      fs.mkdirSync(path.join(a.data, 'bots', 'builds.json'), {
+        recursive: true,
+      });
+      const s = await a.start({ unread: true });
+      const [bot] = await s.bots.startable('c1', { itemId: 8, repo: null });
+      expect(bot.why).toMatch(/builds on this computer could not be read/);
+      await s.bots.quit();
+    }, 60_000);
+  });
+
+  describe('an answered item in a repository whose setup fails', () => {
+    afterEach(() => vi.useRealTimers());
+    it('is checked once in three hours, and built when the settings change', async () => {
+      const a = await app();
+      await a.h['repos:setOverride'](a.repoId, 'setup', ['exit 3']);
+      const quiet = new Date(Date.now() - 30 * 60_000).toISOString();
+      const asked = renderQuestions({
+        approach: null,
+        questions: [{ question: 'Which?', why: 'w', otherwise: 'The first.' }],
+      });
+      const item = ado.items.get(7)!;
+      item.fields['System.Tags'] = [...READY, 'implementer-asked'].join('; ');
+      item.comments.push(
+        {
+          text: asked,
+          by: 'Robin',
+          at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        },
+        { text: 'The second.', by: 'Robin', at: quiet },
+      );
+      const began = Date.now();
+      // Before the start, which keeps the clock it finds.
+      vi.useFakeTimers({ toFake: ['Date'], now: began });
+      const s = await a.start();
+      for (let min = 0; min <= 180; min += 6) {
+        vi.setSystemTime(began + min * 60_000);
+        await s.bots.lookNow('c1');
+        await waitUntil(() => !s.lane.busy());
+      }
+      expect(kinds(a)).toEqual(['clear']);
+      // Once, and once more after the hour's rest; from then on it waits for a person or other settings.
+      expect(s.builds.all('c1').map((b) => [b.state, b.marks])).toEqual([
+        ['failed', ['implementer-clear']],
+        ['failed', ['implementer-clear']],
+      ]);
+      expect(ado.tags(7)).toEqual([...READY, 'implementer-clear']);
+      await a.h['repos:setOverride'](a.repoId, 'setup', []);
+      vi.setSystemTime(began + 190 * 60_000);
+      await s.bots.lookNow('c1');
+      await waitUntil(
+        () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
+      );
+      expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+      await s.bots.quit();
+    }, 120_000);
   });
 });

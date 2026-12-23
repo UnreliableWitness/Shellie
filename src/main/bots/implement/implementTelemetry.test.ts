@@ -49,6 +49,12 @@ describe('checkProps', () => {
     expect(checkProps(run({}))).not.toHaveProperty('person');
   });
 
+  it('says of a question that could not be posted that the check failed', () => {
+    expect(
+      checkProps(run({ outcome: 'failed', implement: said('asked', 1) })),
+    ).toMatchObject({ outcome: 'failed' });
+  });
+
   it.each<[ImplementResult['result'], number]>([
     ['clear', 0],
     ['asked', 2],

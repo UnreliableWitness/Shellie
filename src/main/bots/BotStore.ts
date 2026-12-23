@@ -197,6 +197,8 @@ const RunSchema = z.object({
   wish: z.string().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
+  /** The mark of that claim on a work item: a claim with it is this computer's. */
+  claim: z.string().optional(),
   /** "Was this right?" Kept on this computer only. */
   feedback: z.object({ right: z.boolean(), note: z.string() }).nullable(),
 });
@@ -220,6 +222,7 @@ const WishSchema = z.object({
   title: z.string(),
   at: z.string(),
   practising: z.boolean(),
+  claim: z.string(),
   ended: z
     .object({
       at: z.string(),
@@ -558,9 +561,12 @@ export class BotStore {
     });
   }
 
-  /** What a person started here, oldest first: what waits for its turn, and how the rest ended. */
+  /** What a person started here, oldest first: what waits for its turn, and how the rest ended lately. */
   wishes(project: string): BotWish[] {
-    return this.project(project)?.wishes ?? [];
+    const since = this.now() - WISH_KEPT_MS;
+    return (this.project(project)?.wishes ?? []).filter(
+      (w) => !w.ended || Date.parse(w.ended.at) >= since,
+    );
   }
 
   /** Those of every project that wait for their turn, in the order they go. */

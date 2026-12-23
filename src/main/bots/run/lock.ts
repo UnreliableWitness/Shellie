@@ -17,10 +17,17 @@ export type Lock<T> = {
    * Puts this computer's claim on the target; null when another computer (or a person) holds it, or it is done or
    * left alone. `takeOver`: a claim nobody finished may be taken. `posting`: the claim is for posting a try a person
    * asked for, not for a run the scheduler found. `person`: a person started the run, also on a target that failed.
+   * `own`: the marks of this computer's earlier claims on it, which it need not wait for. `token`: the mark to write.
    */
   claim: (
     target: T,
-    o: { takeOver: boolean; posting: boolean; person?: boolean },
+    o: {
+      takeOver: boolean;
+      posting: boolean;
+      person?: boolean;
+      own?: readonly string[];
+      token?: string;
+    },
   ) => Promise<Held | null>;
 };
 

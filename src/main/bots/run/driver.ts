@@ -4,6 +4,7 @@ import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
 import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
+import { ownClaims } from './itemLock';
 import type { Lock } from './lock';
 
 /**
@@ -95,6 +96,10 @@ export type BotJob = {
   cleared?: { run: string | null };
   /** A person started it on this item (`BotWish`): the limits of the bot's own look do not count. */
   wish?: string;
+  /** `BotWish.claim`. */
+  claim?: string;
+  /** The start by a person that this run follows from, as after a reply to its question. */
+  follows?: string;
 };
 
 export type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
@@ -292,14 +297,22 @@ export function newRun(
   d: Pick<RunDeps, 'newId' | 'now'>,
   o: Pick<
     BotJob,
-    'bot' | 'model' | 'draft' | 'itemId' | 'repo' | 'shadow' | 'wish'
+    | 'bot'
+    | 'model'
+    | 'draft'
+    | 'itemId'
+    | 'repo'
+    | 'shadow'
+    | 'wish'
+    | 'follows'
   >,
   about: { title: string; record?: Partial<BotRun> },
 ): BotRun {
+  const wish = o.wish ?? o.follows;
   return {
     ...(o.draft ? { draft: true } : {}),
     ...(o.shadow ? { shadow: true } : {}),
-    ...(o.wish !== undefined ? { wish: o.wish } : {}),
+    ...(wish !== undefined ? { wish } : {}),
     id: d.newId(),
     botId: o.bot.id,
     botName: o.bot.name,
@@ -435,7 +448,9 @@ export async function runBot<T, F extends Folder, M extends Made>(
   const held = await path.lock.claim(target, {
     takeOver: job.takeOver ?? false,
     posting: false,
-    ...(job.wish !== undefined ? { person: true } : {}),
+    ...(job.wish !== undefined
+      ? { person: true, own: ownClaims(d.store, job), token: job.claim }
+      : {}),
   });
   if (!held) return { outcome: 'lost-claim', runId: null };
 

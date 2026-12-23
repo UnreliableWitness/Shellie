@@ -16,7 +16,11 @@ export type ImplementEvent = (name: string, props: TelemetryProps) => void;
  * what it came to, or how the run ended when it came to nothing. What is not known is left out, never sent as 0.
  */
 export function checkProps(run: BotRun): TelemetryProps {
-  const said = run.implement;
+  // Kept from just before it was said, also when saying it failed.
+  const said =
+    run.outcome === 'failed' || run.outcome === 'stopped'
+      ? undefined
+      : run.implement;
   return {
     step: 'clear',
     mode: run.try ? 'try' : run.shadow ? 'practice' : 'live',

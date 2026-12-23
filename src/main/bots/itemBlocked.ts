@@ -3,18 +3,30 @@ import {
   BOT_TAGS,
   hasTag,
   IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
   IMPLEMENTER_TAGS,
   kindTags,
+  tagOps,
+  TRIAGE_OPS,
+  WORKING_OPS,
 } from '../../shared/botTags';
-import { botItemKey, jobKey } from '../../shared/botTracker';
+import type { BotWish } from '../../shared/botStart';
+import { botItemKey, jobKey, type BotTarget } from '../../shared/botTracker';
 import { isSameUser, stateCategoryOf } from '../../shared/workItemStart';
 import type { ImplementDeps } from './implement/clear';
+import { markOf } from './implement/item';
 import { lookBlocked } from './implement/look';
 import type { ItemAsked } from './scheduler';
-import { STALE_CLAIM_MS } from './run/itemLock';
+import {
+  ownClaims,
+  STALE_CLAIM_MS,
+  writeTags,
+  type Claims,
+} from './run/itemLock';
 
 type Deps = Pick<
   ImplementDeps,
+  | 'store'
   | 'tracker'
   | 'me'
   | 'github'
@@ -51,10 +63,26 @@ export async function itemBlocked(
     item.changedBy && !isSameUser(item.changedBy, d.me)
       ? ` ${item.changedBy} was the last to change it.`
       : '';
+  const isLeft =
+    has(IMPLEMENTER_MARKS.working) &&
+    d.store
+      .runs(o.project)
+      .some(
+        (r) =>
+          jobKey(r) === jobKey(o) &&
+          WORKING_OPS.claimIs(item.tags, markOf(r.id)),
+      );
+  if (isLeft)
+    return 'A build that ended on this computer still has to let go of the item. Try again in a few minutes.';
   if (has(IMPLEMENTER_MARKS.working))
     return `A bot is building this item on another computer.${by}`;
   const fresh = d.now() - Date.parse(item.changedDate) <= STALE_CLAIM_MS;
-  const holder = o.bots.find((b) => has(kindTags(b).claim));
+  // A claim this computer left itself, asleep or closed during a run, is taken over: nothing runs on the item here.
+  const own = ownClaims(d.store, o);
+  const holder = o.bots.find((b) => {
+    const ops = tagOps(kindTags(b));
+    return has(ops.tags.claim) && !own.some((t) => ops.claimIs(item.tags, t));
+  });
   if (holder && fresh)
     return `${holder.name} is at work on this item on another computer.${by}`;
   if (bot.kind === 'triage')
@@ -73,4 +101,38 @@ export async function itemBlocked(
   if (pulls.some((p) => !p.merged && p.closedDate === null))
     return 'The item has an open pull request.';
   return lookBlocked(d, { place, repo: o.repo }, { bot });
+}
+
+/** The claim of a start that does not go on comes off, when it is still this computer's. Never throws. */
+export async function freeStart(
+  d: Claims & Pick<ImplementDeps, 'store'>,
+  o: { project: string; place: string; wish: BotWish },
+): Promise<void> {
+  const { itemId, repo, claim } = o.wish;
+  const own = ownClaims(d.store, { project: o.project, itemId, repo, claim });
+  await writeTags(d, { place: o.place, itemId, repo }, (tags) =>
+    [TRIAGE_OPS, IMPLEMENTER_OPS].reduce(
+      (now, ops) =>
+        own.some((t) => ops.claimIs(now, t)) ? ops.withoutClaim(now) : now,
+      tags,
+    ),
+  ).catch(() => undefined);
+}
+
+/**
+ * Whether the row of a start has nothing to say any more: the item is gone or closed, or the question it asked
+ * (`asked`) was answered and read somewhere else.
+ */
+export async function isRowOver(
+  d: Pick<ImplementDeps, 'tracker'>,
+  o: BotTarget & { place: string; asked: boolean },
+): Promise<boolean> {
+  const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
+  if (!item || item.closedDate !== null) return true;
+  return (
+    o.asked &&
+    ![IMPLEMENTER_MARKS.asked, IMPLEMENTER_TAGS.claim].some((t) =>
+      hasTag(item.tags, t),
+    )
+  );
 }

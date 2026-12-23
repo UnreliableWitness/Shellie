@@ -62,6 +62,7 @@ describe.each([null, 'web'])('the row of an item, in repository %s', (repo) => {
     title: 'Item',
     at: AT,
     practising: false,
+    claim: 'c0c0c0',
     ...over,
   });
   const run = (over: Partial<BotRun> = {}): BotRun => ({
@@ -163,9 +164,41 @@ describe.each([null, 'web'])('the row of an item, in repository %s', (repo) => {
     expect((await api.handlers['bot:onItems']())[0].why).toBe(
       'The item is closed.',
     );
-    await store.start('c1', run({ id: 'later', implement: said({}) }));
+    await store.start(
+      'c1',
+      run({
+        id: 'later',
+        startedAt: '2026-12-05T10:05:00.000Z',
+        implement: said({}),
+      }),
+    );
     expect(await api.handlers['bot:onItems']()).toMatchObject([
       { runId: 'later', does: 'found it clear' },
+    ]);
+  });
+
+  it('is done when its run is not kept any more', async () => {
+    await store.addWish('c1', wish());
+    await store.endWish('c1', 'w', { why: null, runId: 'trimmed' });
+    expect(await api.handlers['bot:onItems']()).toMatchObject([
+      { state: 'done', does: 'is done', runId: null },
+    ]);
+  });
+
+  it('says why it ended, not what an earlier run of it failed on', async () => {
+    await store.addWish('c1', wish());
+    await store.start(
+      'c1',
+      run({
+        startedAt: '2026-12-05T09:59:00.000Z',
+        outcome: 'failed',
+        limited: true,
+        reason: 'The limit is used up',
+      }),
+    );
+    await store.endWish('c1', 'w', { why: 'The item is closed.', runId: null });
+    expect(await api.handlers['bot:onItems']()).toMatchObject([
+      { state: 'failed', why: 'The item is closed.' },
     ]);
   });
 

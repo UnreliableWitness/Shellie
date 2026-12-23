@@ -20,6 +20,8 @@ export type BotWish = BotTarget & {
   at: string;
   /** The bot practised when it was asked: it is not run for real on that word. */
   practising: boolean;
+  /** The mark of its claims on the item (`tagOps`), known before the first is written: this computer knows its own. */
+  claim: string;
   /** It had its turn, or cannot have it any more: why (null when it went well), and the run it had. */
   ended?: { at: string; why: string | null; runId: string | null };
 };

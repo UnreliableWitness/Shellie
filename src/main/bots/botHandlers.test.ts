@@ -89,6 +89,7 @@ const fakeScheduler = () => {
     forgotten: [] as Parameters<Bots['forget']>[2][],
     dropped: [] as string[],
     stopped: 0,
+    stoppedBy: [] as unknown[],
     tries: [] as {
       project: string;
       botId: string;
@@ -112,8 +113,9 @@ const fakeScheduler = () => {
     running: () => s.now,
     holdOfBot: (_project: string, bot: { id: string }) =>
       s.held[bot.id] ?? { hold: null, reason: null },
-    stopRun: async () => {
+    stopRun: async (by?: unknown) => {
       s.stopped += 1;
+      s.stoppedBy.push(by);
       s.now = null;
     },
     lookNow: async (project: string) => {
@@ -916,6 +918,8 @@ describe('the pause for the whole team', () => {
     };
     await h()['bot:teamPause'](P, { reason: 'The reviewer posts twice' });
     expect(sent).toEqual(['b1']);
+    // Not the run itself: a start by the person then waits.
+    expect(scheduler.s.stoppedBy).toEqual(['pause']);
     expect(scheduler.s.stopped).toBe(1);
     expect(git(brain!, 'log', '-1', '--format=%s').trim()).toBe(
       'Brain: bot pause for the whole team',
@@ -4749,5 +4753,33 @@ describe('making a bot by asking', () => {
     await expect(a.handlers['bot:draftSave'](P, NEW_BOT)).rejects.toThrow(
       BOT_REFUSALS.gone,
     );
+  });
+});
+
+it('a task says what its bot does by the name the bot has', async () => {
+  set({ enabled: true });
+  await store.start(
+    P,
+    run({ id: 'im1', kind: 'implementer', botName: 'Fixer $1' }),
+  );
+  const build = aBuild({
+    project: P,
+    id: 'b1',
+    runId: 'im1',
+    taskId: 't1',
+    state: 'ready',
+  });
+  const bots = {
+    ...scheduler.bots,
+    lane: {
+      all: () => [build],
+      state: () => ({ current: null, owed: [], resting: [] }),
+    },
+  } as unknown as Bots;
+  const task = { id: 't1', repoId: 'r1', extraWorkspaces: [] } as never;
+  expect(
+    await h({ bots: () => bots, tasks: () => [task] })['bot:work'](),
+  ).toMatchObject({
+    t1: { says: 'Fixer $1 is done, your turn', bot: 'Fixer $1' },
   });
 });

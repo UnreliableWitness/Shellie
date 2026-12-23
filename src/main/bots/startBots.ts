@@ -771,10 +771,19 @@ export async function startBots(d: StartBotsDeps): Promise<
     tryImplement: implement.tryRun,
     implementLook: implement.look,
     itemBlocked: implement.itemBlocked,
-    ...(lane
+    settleStart: implement.settleStart,
+    freeStart: implement.freeStart,
+    isRowOver: implement.isRowOver,
+    ...(d.builds
       ? {
           // `wish`: only that there is one counts, and here a person asks.
-          buildGate: (o) => lane.builder.whyNot?.({ ...o, wish: '' }) ?? null,
+          buildGate: (o) =>
+            lane
+              ? (lane.builder.whyNot?.({ ...o, wish: '' }) ?? null)
+              : {
+                  why: 'other',
+                  says: `The builds on this computer could not be read, so nothing is built: ${buildsUnread}`,
+                },
         }
       : {}),
     releaseOwnClaims: async (o) => {

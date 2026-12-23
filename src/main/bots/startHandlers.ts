@@ -77,7 +77,10 @@ export function createStartHandlers(d: Deps) {
       bot: wish.bot,
       off: 'row' as const,
     };
-    // The bot may have come back to it by itself since, as after a reply to its question.
+    const { ended } = wish;
+    if (!ended) return null;
+    // The run it had, or a later one: the bot may have come back to it by itself, as after a reply to its question. An
+    // earlier one, as before a limit, is not why it ended.
     const last = d.store
       .runs(project)
       .find(
@@ -86,7 +89,7 @@ export function createStartHandlers(d: Deps) {
           r.botId === wish.botId &&
           !r.try &&
           ['posted', 'tried', 'failed'].includes(r.outcome) &&
-          r.startedAt >= wish.at,
+          (r.id === ended.runId || r.startedAt > ended.at),
       );
     const builds = d.bots()?.lane?.all(project) ?? [];
     const build = last && builds.find((b) => b.runId === last.id);
@@ -96,19 +99,17 @@ export function createStartHandlers(d: Deps) {
     }
     const said = last && runSaid(last);
     if (said) return { ...of, ...said, runId: last.id };
-    const { ended } = wish;
-    return ended
-      ? {
-          ...of,
-          ...(ended.why === YOU_STOPPED
-            ? { state: 'done', does: 'was stopped', why: null }
-            : { state: 'failed', does: 'could not', why: ended.why }),
-          runId:
-            ended.runId && d.store.run(project, ended.runId)
-              ? ended.runId
-              : null,
-        }
-      : null;
+    return {
+      ...of,
+      ...(ended.why === YOU_STOPPED
+        ? { state: 'done', does: 'was stopped', why: null }
+        : ended.why === null
+          ? // Its run is not kept any more.
+            { state: 'done', does: 'is done', why: null }
+          : { state: 'failed', does: 'could not', why: ended.why }),
+      runId:
+        ended.runId && d.store.run(project, ended.runId) ? ended.runId : null,
+    };
   };
 
   const now = (): BotOnItem[] => {

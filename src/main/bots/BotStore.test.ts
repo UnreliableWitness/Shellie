@@ -49,6 +49,7 @@ describe('what a person started', () => {
     title: 'Item',
     at: new Date(now).toISOString(),
     practising: false,
+    claim: 'c0c0c0',
   });
   it('is one per item while it waits, in order over all projects, and survives a restart', async () => {
     const s = await open();

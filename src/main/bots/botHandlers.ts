@@ -1,3 +1,4 @@
+import type { BotWork } from '../../shared/buildView';
 import {
   buildKey,
   buildMark,
@@ -718,8 +719,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   /** A build of the Implementer hears now that its bot was paused, switched off or on, or practises. */
   const recheck = (): void => void d.bots()?.lane?.recheck();
 
+  /** What bots do in tasks, with the name of the bot that built there. */
+  const named = (work: BotWork): BotWork =>
+    Object.fromEntries(
+      Object.entries(work).map(([taskId, w]) => {
+        const of = d
+          .bots()
+          ?.lane?.all(w.project)
+          .find((b) => b.id === w.buildId);
+        const bot =
+          (of && d.store.run(w.project, of.runId)?.botName) ?? 'Implementer';
+        // A function: a name may have a `$` in it.
+        const says = w.says.replace(/^Bot\b/, () => bot);
+        return [taskId, { ...w, says, bot }];
+      }),
+    );
+
   const builds = createBuildHandlers({
     ...d,
+    work: (work) => d.work?.(named(work)),
     lane: () => d.bots()?.lane ?? null,
     unread: () => d.bots()?.buildsUnread ?? null,
     runLog: async (project, id) =>
@@ -1714,7 +1732,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const next = await update(project, (s) => ({ ...s, enabled: false }));
       recheck();
       const now = d.bots()?.running() ?? null;
-      if (now?.project === project) await d.bots()?.stopRun();
+      if (now?.project === project) await d.bots()?.stopRun('pause');
       // The courtesy list: best effort, the brain may be gone.
       const brain = d.brainOf(project);
       if (brain) {
@@ -1760,7 +1778,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       recheck();
       // This computer's own run stops now; a try by the person goes on.
       if (pause && runningOf(project)?.kind === 'run')
-        await d.bots()?.stopRun();
+        await d.bots()?.stopRun('pause');
       d.changed();
     },
 
@@ -2453,7 +2471,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   });
 
   return {
-    handlers: { ...handlers, ...builds.handlers, ...starts.handlers },
+    handlers: {
+      ...handlers,
+      ...builds.handlers,
+      ...starts.handlers,
+      'bot:work': async () => named(await builds.handlers['bot:work']()),
+    },
     buildLine: builds.line,
     buildsChanged: () => {
       builds.changed();

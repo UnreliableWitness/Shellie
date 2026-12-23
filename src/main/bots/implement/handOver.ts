@@ -87,7 +87,9 @@ export function buildOf(
   const { run, job } = o;
   const said = run.implement;
   if (said?.result !== 'clear') throw new Error('This item is not clear.');
-  const marks = CHECK_MARKS.filter((tag) => hasTag(item.tags, tag));
+  const marks = CHECK_MARKS.filter(
+    (tag) => tag !== IMPLEMENTER_MARKS.asked && hasTag(item.tags, tag),
+  );
   return {
     id: d.newId(),
     project: job.project,
@@ -111,7 +113,8 @@ export function buildOf(
     reason: null,
     assignedTo: said.given?.assignedTo ?? null,
     itemAt: item.changedDate,
-    // The check that just ended had no time to say so on the item. Given back, it waits as clear, not for a new check.
+    // The check that just ended had no time to say so on the item. Given back, it waits as clear, not for a new check:
+    // as one that was asked about it would get that at every look.
     marks: marks.length > 0 ? marks : [IMPLEMENTER_MARKS.clear],
     itemTags: item.tags,
     setUp: false,
