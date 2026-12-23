@@ -20,6 +20,7 @@ export function checkProps(run: BotRun): TelemetryProps {
   return {
     step: 'clear',
     mode: run.try ? 'try' : run.shadow ? 'practice' : 'live',
+    ...(run.wish !== undefined ? { person: true } : {}),
     outcome: said?.result ?? run.outcome,
     ...(said ? { round: said.round } : {}),
     ...(run.endedAt
@@ -80,6 +81,7 @@ export function stepCounter(d: { event?: ImplementEvent; now: () => number }): {
     try {
       d.event?.('bot.implement', {
         mode: b.practising ? 'practice' : 'live',
+        ...(b.person ? { person: true } : {}),
         round: b.rounds.length,
         ...props,
       });

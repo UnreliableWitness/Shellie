@@ -178,13 +178,14 @@ export function itemLock(
   });
   return {
     jitterMs: CLAIM_JITTER_MS,
-    async claim(found, { takeOver, posting }) {
+    async claim(found, { takeOver, posting, person }) {
       const at = { place, itemId: found.id, repo: found.repo };
       let item: BotItem | null = found;
       // Posting a try: the caller said plainly why a done item is refused; a failed one may be posted.
       if (
         !posting &&
-        (hasTag(item.tags, ops.tags.done) || hasTag(item.tags, ops.tags.failed))
+        (hasTag(item.tags, ops.tags.done) ||
+          (hasTag(item.tags, ops.tags.failed) && !person))
       )
         return null;
       if (hasTag(item.tags, ops.tags.claim)) {

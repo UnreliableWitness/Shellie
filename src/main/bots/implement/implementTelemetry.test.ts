@@ -41,6 +41,14 @@ const run = (over: Partial<BotRun> = {}): BotRun => ({
 });
 
 describe('checkProps', () => {
+  it('says that a person started it, and nothing of the start', () => {
+    expect(checkProps(run({ wish: 'SECRET' }))).toMatchObject({ person: true });
+    expect(checkProps(run({ wish: 'SECRET' }))).not.toMatchObject({
+      wish: expect.anything(),
+    });
+    expect(checkProps(run({}))).not.toHaveProperty('person');
+  });
+
   it.each<[ImplementResult['result'], number]>([
     ['clear', 0],
     ['asked', 2],

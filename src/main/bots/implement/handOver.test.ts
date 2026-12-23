@@ -16,7 +16,14 @@ import { BotStore } from '../BotStore';
 import type { BotJob } from '../run/driver';
 import { releaseOwnClaims } from '../run/itemLock';
 import { BuildStore } from './BuildStore';
-import { clearItem, tryClear, type ImplementDeps } from './clear';
+import {
+  clearItem,
+  pickedHere,
+  postedHere,
+  tryClear,
+  type ImplementDeps,
+} from './clear';
+import { itemBlocked } from '../itemBlocked';
 import {
   buildCleared,
   builtFrom,
@@ -34,6 +41,12 @@ const bot: BotPage = {
   kind: 'implementer',
   since: '2026-12-01T00:00:00Z',
   job: 'Work as we do here.',
+};
+const TRIAGE: BotPage = {
+  ...bot,
+  id: 'triage',
+  name: 'Triage',
+  kind: 'triage',
 };
 const ME = 'an@example.com';
 const READY = ['triaged', 'size-s', 'risk-low'];
@@ -822,6 +835,186 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       fs.writeFileSync(file, JSON.stringify(f));
       await (await computer()).start();
       expectTags(heldBy(build));
+    });
+  });
+
+  describe('an item a person started the bot on', () => {
+    const started = (over: Partial<BotJob> = {}) =>
+      job({ wish: 'w1', takeOver: true, ...over });
+    const SHADOW = { ...bot, shadow: true };
+    /** Not triaged, large, risky and somebody else's: the bot's look never takes it. */
+    const NOT_ITS_OWN = ['size-l', 'risk-high'];
+    beforeEach(() => {
+      world.retag(NOT_ITS_OWN);
+      world.assign('robin@example.com');
+    });
+    const whyNot = (c: Computer, over: { bot?: BotPage } = {}) =>
+      itemBlocked(c.deps, {
+        ...world.target,
+        project: P,
+        place: world.place,
+        bot,
+        bots: [bot, TRIAGE],
+        ...over,
+      });
+
+    it('is checked and built, whatever its tags, its type and who has it', async () => {
+      const a = await computer();
+      let waited = 0;
+      const deps = { ...a.deps, wait: async () => void (waited += 1) };
+      expect(await whyNot(a)).toBeNull();
+      expect((await clearItem(deps, started())).outcome).toBe('posted');
+      expect(waited).toBe(0);
+      const [build] = a.builds.all(P);
+      expect(build).toMatchObject({ person: true, practising: false });
+      expect(a.store.runs(P)[0]).toMatchObject({
+        wish: 'w1',
+        implement: { picked: true },
+      });
+      expectTags([
+        ...NOT_ITS_OWN,
+        'implementer-working',
+        `implementer-working-${markOf(build.runId)}`,
+      ]);
+      expect(await whyNot(a)).toBe('A bot is building this item already.');
+      expect(await whyNot(await computer('b'))).toMatch(
+        /^A bot is building this item on another computer\./,
+      );
+    });
+
+    it('is checked again when the bot left it to a person or found it clear before', async () => {
+      for (const tag of ['implementer-check-failed', 'implementer-clear']) {
+        world.retag([...NOT_ITS_OWN, tag]);
+        const a = await computer(tag);
+        expect(await whyNot(a), tag).toBeNull();
+        await clearItem(a.deps, started());
+        const [build] = a.builds.all(P);
+        expect(world.tags(), tag).toContain(
+          `implementer-working-${markOf(build.runId)}`,
+        );
+        expect(world.tags(), tag).not.toContain(tag);
+      }
+    });
+
+    it('practising it writes nothing, and builds past the one of the day', async () => {
+      const a = await computer();
+      const asked: (string | undefined)[] = [];
+      a.deps.builder!.whyNot = (o) => {
+        asked.push(o.wish);
+        return null;
+      };
+      const r = await tryClear(a.deps, started({ bot: SHADOW, shadow: true }));
+      expect(r.outcome).toBe('tried');
+      expect(asked).toEqual(['w1']);
+      expect(world.writes()).toBe(0);
+      expect(a.builds.all(P)).toMatchObject([
+        { practising: true, person: true },
+      ]);
+      // The bot still has its own practice build of the day.
+      expect(a.builds.practisedToday()).toBe(false);
+      expect(await whyNot(a)).toBe('A bot is building this item already.');
+    });
+
+    it('that is not clear is asked about, and its reply is read without `triaged`', async () => {
+      const a = await computer();
+      const call: ImplementDeps['call'] = async (x) => {
+        // A person's item can be a new feature: that is no reason to leave it.
+        expect(x.prompt).not.toContain('`feature`');
+        fs.writeFileSync(
+          path.join(x.out, 'report.json'),
+          JSON.stringify({
+            verdict: 'unclear',
+            questions: [
+              { question: 'Which list?', why: 'w', otherwise: 'The first.' },
+            ],
+          }),
+        );
+        return { sessionId: 's', others: [] };
+      };
+      await clearItem({ ...a.deps, call }, started());
+      expect(world.comments()).toHaveLength(1);
+      expectTags([...NOT_ITS_OWN, 'implementer-asked']);
+      const look = () =>
+        lookTriaged(a.deps, {
+          place: world.place,
+          bot,
+          skip: [],
+          postedHere: postedHere(a.store.runs(P)),
+          pickedHere: pickedHere(a.store.runs(P)),
+          seen: new Map(),
+        });
+      expect((await look()).found).toEqual([]);
+      // Ten minutes later, by the computer's clock: the reply is quiet.
+      world.say('The second.', new Date(Date.now() + 30_000));
+      a.deps.now = () => Date.now() + 11 * 60_000;
+      expect((await look()).found).toEqual(found());
+      await clearItem({ ...a.deps, call }, job());
+      expect(a.calls()).toBe(0);
+      expect(a.store.runs(P)).toHaveLength(2);
+    });
+
+    it('on two computers at once is run by one, and the other can say why it is not', async () => {
+      const [a, b] = [await computer('a'), await computer('b')];
+      const [x, y] = await Promise.all([
+        clearItem(a.deps, started()),
+        clearItem(b.deps, started({ wish: 'w2' })),
+      ]);
+      expect([x.outcome, y.outcome].sort()).toEqual(['lost-claim', 'posted']);
+      const lost = x.outcome === 'posted' ? b : a;
+      expect(lost.calls() + (lost === a ? b : a).calls()).toBe(1);
+      expect(await whyNot(lost)).toMatch(/on another computer\./);
+      expect(a.builds.all(P).length + b.builds.all(P).length).toBe(1);
+    });
+
+    it('takes over a claim nobody finished, and leaves a fresh one', async () => {
+      world.retag(['implementer-checking', 'implementer-checking-aaaaaa']);
+      const a = await computer();
+      expect(await whyNot(a)).toMatch(
+        /^Implementer is at work on this item on another computer\./,
+      );
+      expect((await clearItem(a.deps, started())).outcome).toBe('lost-claim');
+      a.deps.now = () => Date.now() + 40 * 60_000;
+      expect(await whyNot(a)).toBeNull();
+      expect((await clearItem(a.deps, started())).outcome).toBe('posted');
+    });
+
+    it('says why an item cannot be started', async () => {
+      const a = await computer();
+      world.retag(['implementer-checked']);
+      expect(await whyNot(a)).toBe('Implementer has done this item already.');
+      world.retag(['triaged']);
+      expect(await whyNot(a, { bot: TRIAGE })).toBe(
+        'Triage has done this item already.',
+      );
+      world.retag(['triage-failed']);
+      expect(await whyNot(a, { bot: TRIAGE })).toBeNull();
+      world.retag(['triaging', 'triaging-aaaaaa']);
+      expect(await whyNot(a)).toMatch(/^Triage is at work on this item/);
+      world.retag([]);
+      world.setState('Doing');
+      expect(await whyNot(a)).toBe(
+        'Somebody started this item already: it is Doing.',
+      );
+      world.setState('To Do');
+      const { items, repos } = a.deps.tracker;
+      const isPublic = repos.isPublic;
+      repos.isPublic = async () => true;
+      expect(await whyNot(a)).toMatch(/public/);
+      repos.isPublic = isPublic;
+      a.deps.setupWaits = async () => true;
+      expect(await whyNot(a)).toMatch(/setup commands/);
+      a.deps.setupWaits = undefined;
+      const open = { ...a.deps.tracker, items: { ...items } };
+      open.items.pullRequests = async () =>
+        [{ merged: false, closedDate: null }] as never;
+      expect(
+        await whyNot({ ...a, deps: { ...a.deps, tracker: open } as never }),
+      ).toBe('The item has an open pull request.');
+      a.deps.hasTask = () => true;
+      expect(await whyNot(a)).toBe('The item has a task on this computer.');
+      a.deps.hasTask = () => false;
+      world.setState('Done');
+      expect(await whyNot(a)).toBe('The item is closed.');
     });
   });
 });

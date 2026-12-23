@@ -93,6 +93,8 @@ export type BotJob = {
   shadow?: boolean;
   /** `BotFound.cleared`: the Implementer found the item clear before. */
   cleared?: { run: string | null };
+  /** A person started it on this item (`BotWish`): the limits of the bot's own look do not count. */
+  wish?: string;
 };
 
 export type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
@@ -288,12 +290,16 @@ export function failure(
 
 export function newRun(
   d: Pick<RunDeps, 'newId' | 'now'>,
-  o: Pick<BotJob, 'bot' | 'model' | 'draft' | 'itemId' | 'repo' | 'shadow'>,
+  o: Pick<
+    BotJob,
+    'bot' | 'model' | 'draft' | 'itemId' | 'repo' | 'shadow' | 'wish'
+  >,
   about: { title: string; record?: Partial<BotRun> },
 ): BotRun {
   return {
     ...(o.draft ? { draft: true } : {}),
     ...(o.shadow ? { shadow: true } : {}),
+    ...(o.wish !== undefined ? { wish: o.wish } : {}),
     id: d.newId(),
     botId: o.bot.id,
     botName: o.bot.name,
@@ -418,7 +424,9 @@ export async function runBot<T, F extends Folder, M extends Made>(
   job: BotJob,
 ): Promise<BotResult> {
   // Not all computers look at the same second, but those that do should not all claim in the same one.
-  await d.wait(Math.floor(d.random() * path.lock.jitterMs));
+  // A person's press is on one computer, and they wait for it.
+  if (job.wish === undefined)
+    await d.wait(Math.floor(d.random() * path.lock.jitterMs));
   // Sleep or quit came during the wait: claim nothing that would then be left behind.
   if (job.signal.aborted) return { outcome: 'stopped', runId: null };
   const target = await path.find(job);
@@ -427,6 +435,7 @@ export async function runBot<T, F extends Folder, M extends Made>(
   const held = await path.lock.claim(target, {
     takeOver: job.takeOver ?? false,
     posting: false,
+    ...(job.wish !== undefined ? { person: true } : {}),
   });
   if (!held) return { outcome: 'lost-claim', runId: null };
 

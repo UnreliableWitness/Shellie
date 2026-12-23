@@ -366,6 +366,7 @@ function clearPath(
         round: answerState(folder.comments, d.now()).rounds,
         size: sizeOf(item.tags),
         risk: riskOf(item.tags),
+        person: isStarted(d, job),
       }),
     isReport: isClearReport,
     async decide(written, folder, { item, assignedTo }) {
@@ -464,7 +465,7 @@ function clearPath(
         const { job } = run;
         if (builder.free({ ...job, practising: false })) {
           const build = buildOf(d, now.item, {
-            run: { id: run.id, implement },
+            run: { id: run.id, implement, wish: job.wish },
             job,
           });
           // Asked again when the write is: whatever changed since the claim, the agent did not see.
@@ -521,6 +522,16 @@ function clearPath(
   };
 }
 
+/** Whether a person started the bot on the item here: also for what follows from that, as a reply to its question. */
+const isStarted = (
+  d: Pick<ImplementDeps, 'store'>,
+  o: Pick<BotJob, 'project' | 'itemId' | 'repo' | 'wish'>,
+) =>
+  o.wish !== undefined ||
+  d.store
+    .runs(o.project)
+    .some((r) => r.wish !== undefined && jobKey(r) === jobKey(o));
+
 /** Whether a person picked the item of this job on this computer, now or when its questions were posted. */
 const isPicked = (
   d: Pick<ImplementDeps, 'store'>,
@@ -544,6 +555,9 @@ export async function clearItem(
 ): Promise<BotResult> {
   const reason = await lookBlocked(d, job, { bot: job.bot });
   if (reason) return leftAlone(reason);
+  // A person chose the item, whatever an earlier check came to.
+  if (job.wish !== undefined)
+    return runBot(d, clearPath(d, job.place, true, { past: CHECK_MARKS }), job);
   if (!job.cleared)
     return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
   if (job.cleared.run !== null)
@@ -574,8 +588,9 @@ export async function tryClear(
     return job.shadow
       ? leftAlone(reason)
       : { outcome: 'failed', reason, runId: null };
-  const picked = !job.shadow || isPicked(d, job);
-  const past = job.shadow ? [] : CHECK_MARKS;
+  const own = !job.shadow || job.wish !== undefined;
+  const picked = own || isPicked(d, job);
+  const past = own ? CHECK_MARKS : [];
   const tried = await tryBot(d, clearPath(d, job.place, picked, { past }), job);
   // A practising bot goes on by itself; for a person's own try they say so. What stands in its way is no failure of
   // the check, which is done.

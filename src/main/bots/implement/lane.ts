@@ -669,6 +669,7 @@ export function createLane(d: LaneDeps) {
     bot,
     model,
     practising,
+    wish,
   }) => {
     const no = (why: NotBuilt['why'], says: string | null = null) => ({
       why,
@@ -680,7 +681,8 @@ export function createLane(d: LaneDeps) {
     if (by === null || !isBotModel(by)) return no('agent');
     const cannot = whyNoBuild(by, whyNoOpencode(d.opencode()));
     if (cannot !== null) return no('agent', cannot);
-    if (practising && builds.practisedToday()) return no('day');
+    if (practising && wish === undefined && builds.practisedToday())
+      return no('day');
     if (core.taken()) return no('turn');
     if (d.room({ project, bot: bot.id }).left <= 0) return no('limit');
     if (isUnread(project))

@@ -1,5 +1,13 @@
 import type { Build } from '../../shared/botBuild';
 import type { BotHold, BotWait } from '../../shared/botView';
+import type { NotBuilt } from '../../shared/botImplement';
+import {
+  noBuildWords,
+  STARTABLE,
+  type BotWish,
+  type StartableBot,
+  type StartableKind,
+} from '../../shared/botStart';
 import {
   blocksOf,
   botModelOf,
@@ -18,7 +26,12 @@ import {
 } from '../../shared/bots';
 import { SHADOW_PER_DAY } from '../../shared/bots';
 import { kindTags } from '../../shared/botTags';
-import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
+import {
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotTarget,
+} from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
 import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
 import { dayWindow } from '../dreams/limit';
@@ -300,6 +313,17 @@ export type BotSchedulerDeps = {
     o: { project: string } & Parameters<typeof lookTriaged>[1],
   ) => ReturnType<typeof lookTriaged>;
   releaseOwnClaims: (o: { project: string; place: string }) => Promise<void>;
+  /**
+   * Why this bot cannot take this item now on a person's word, in plain words; null when it can. It throws when the
+   * tracker does not answer.
+   */
+  itemBlocked?: (o: ItemAsked) => Promise<string | null>;
+  /** Why the bot could not build what it finds clear on a person's word; null when it could. */
+  buildGate?: (o: {
+    project: string;
+    bot: BotPage;
+    practising: boolean;
+  }) => NotBuilt | null;
   now: () => number;
   /** Calls `fn` every `ms`; returns how to stop. */
   every: (ms: number, fn: () => Promise<void>) => () => void;
@@ -315,6 +339,23 @@ export type BotSchedulerDeps = {
   forgetSwitchOn: (project: string) => Promise<void>;
 };
 
+export type ItemAsked = BotTarget & {
+  project: string;
+  place: string;
+  bot: BotPage;
+  /** Every bot of the project: whose claim is on the item. */
+  bots: BotPage[];
+};
+
+/** Why a bot cannot start on a person's word. `ends`: waiting does not help, the person has to do something first. */
+type Gate = { why: string; ends: boolean };
+
+/** How long a start waits after a limit stopped it in its run: the limit said that there was room. */
+const LIMITED_REST_MS = LOOK_MS;
+
+const isStartable = (b: BotPage): b is BotPage & { kind: StartableKind } =>
+  STARTABLE.some((kind) => kind === b.kind);
+
 type Queued = BotFound & { botId: string };
 
 /** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
@@ -328,7 +369,7 @@ const dayStart = (now: number): number => {
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
  * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
  * but its target is still to be done, unless it is too big for the limit (`tooBig`). One that had no repository to
- * read (`unread`) counts for neither.
+ * read (`unread`) counts for neither, and one a person started not for the day.
  */
 export function shadowDone(
   store: Pick<BotStore, 'runs'>,
@@ -342,7 +383,9 @@ export function shadowDone(
   const from = dayStart(now);
   return {
     targets: [...new Set(mine.filter(isPractised).map(jobKey))],
-    today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
+    today: mine.filter(
+      (r) => r.wish === undefined && Date.parse(r.startedAt) >= from,
+    ).length,
   };
 }
 
@@ -493,7 +536,19 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     isMade?: boolean;
     /** An ask about a bot holds the turn: no item is being worked on. */
     isAsk?: boolean;
+    /** A person started it: the id of their wish. */
+    wish?: string;
+    /** The person stopped it, not sleep or a quit. */
+    byPerson?: boolean;
   } | null = null;
+  /** Why the starts of a person that wait do so, by their id; one that only waits for its turn has none. */
+  const waitsFor = new Map<string, string>();
+  /** Starts that a limit stopped in their run, and until when they are left alone. */
+  const rests = new Map<string, number>();
+  /** The computer went to sleep: nothing starts before the next minute it is awake. */
+  let asleep = false;
+  /** A person started something while the turn was taken. */
+  let kicked = false;
   let busy = false;
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
@@ -657,6 +712,240 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     ];
   }
 
+  /** Once a session, before anything of the project runs: the claims an earlier one left come off. */
+  async function releaseOnce(project: string, place: string): Promise<void> {
+    if (released.has(project)) return;
+    await d.releaseOwnClaims({ project, place });
+    released.add(project);
+  }
+
+  /** What runs a bot on an item, for real or as practice. */
+  const runnerOf = (
+    bot: BotPage,
+    shadow: boolean,
+  ): ((job: BotJob) => Promise<BotResult>) => {
+    const wiring = wiringOf(bot);
+    const run = shadow
+      ? bot.kind === 'keeper'
+        ? d.shadowKeeper
+        : (wiring?.tryRun ?? (bot.kind === 'custom' ? d.tryCustom : d.tryItem))
+      : bot.kind === 'keeper'
+        ? d.keeper
+        : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
+    if (!run) throw new Error('This bot cannot practise here');
+    return run;
+  };
+
+  /**
+   * Why the bot cannot start here on a person's word. They chose, so what only keeps a bot from working by itself (an
+   * agent at work, the battery, a dream, failures of the last hour, the runs of a day of practice) does not count.
+   */
+  async function gateOf(
+    project: string,
+    bot: BotPage,
+    info: NonNullable<ReturnType<BotSchedulerDeps['project']>>,
+  ): Promise<Gate | null> {
+    const s = botsOf(d.settings(), project);
+    const ends = (why: string): Gate => ({ why, ends: true });
+    const waits = (why: string): Gate => ({ why, ends: false });
+    if (!s.enabled || (s.onFor !== null && s.onFor !== info.onFor))
+      return ends('Bots are off for this project on this computer.');
+    if (s.off.includes(bot.id))
+      return ends(`${bot.name} is switched off on this computer.`);
+    if (waitingForTick(s, [bot]).length > 0)
+      return ends('It needs your OK first. Give it on the bot’s page.');
+    const off = d.store.setup(project).off;
+    if (off !== null) return waits(`Bots switched themselves off here: ${off}`);
+    if (info.brainDir !== null && (await d.teamPaused?.(info.brainDir)))
+      return waits('A colleague paused the bots for the whole team.');
+    if (s.paused) return waits('Bots are paused on this computer.');
+    if (holdFacts(project, bot.id).known === null)
+      await d.readModels?.().catch(() => undefined);
+    const facts = holdFacts(project, bot.id);
+    const hold = holdOf({ ...facts, setup: { ...facts.setup, failures: 0 } });
+    if (hold) return waits(`${holdReason(hold, facts.setup)}.`);
+    if (d.computerHasRoom?.() === false)
+      return waits('This computer’s limit for bots is used up for today.');
+    if (!d.hasRoom(project))
+      return waits('The project’s limit for bots is used up for today.');
+    if (bot.kind !== 'implementer') return null;
+    const no = d.buildGate?.({
+      project,
+      bot,
+      practising: bot.shadow === true,
+    });
+    if (!no) return null;
+    return { why: noBuildWords(no), ends: no.why === 'ok' };
+  }
+
+  /** Whether the build of another item is all that is in the way: the start then only waits for its turn. */
+  const isBuilding = (project: string, bot: BotPage): boolean =>
+    bot.kind === 'implementer' &&
+    d.buildGate?.({ project, bot, practising: bot.shadow === true })?.why ===
+      'turn';
+
+  /** Ends a wish and says why on its row. */
+  async function endWish(
+    project: string,
+    wish: BotWish,
+    why: string | null,
+    runId: string | null = null,
+  ): Promise<void> {
+    await d.store.endWish(project, wish.id, { why, runId });
+    waitsFor.delete(wish.id);
+    rests.delete(wish.id);
+    d.changed();
+  }
+
+  const isLeft = (project: string, wish: BotWish): boolean =>
+    d.store.wishes(project).some((w) => w.id === wish.id && !w.ended);
+
+  /** Runs the first start of a person that can go; false when none can. */
+  async function serve(): Promise<boolean> {
+    for (const { project, wish } of d.store.waiting()) {
+      if (closed) return false;
+      if ((rests.get(wish.id) ?? 0) > d.now()) continue;
+      const waits = (why: string) => {
+        if (waitsFor.get(wish.id) === why) return;
+        waitsFor.set(wish.id, why);
+        d.changed();
+      };
+      try {
+        if (await serveOne(project, wish, waits)) return true;
+      } catch (e) {
+        waits(`It could not start yet: ${reason(e)}`);
+      }
+    }
+    return false;
+  }
+
+  /** Whether the wish had its run. It throws when the tracker, or the brain, does not answer. */
+  async function serveOne(
+    project: string,
+    wish: BotWish,
+    waits: (why: string) => void,
+  ): Promise<boolean> {
+    const { info, bots, unread } = await pages(project);
+    if (!info) {
+      await endWish(project, wish, 'The project is not in Shellie any more.');
+      return false;
+    }
+    await releaseOnce(project, info.place);
+    // Shellie was gone between the end of its run and this line.
+    const had = d.store
+      .runs(project)
+      .find(
+        (r) =>
+          r.wish === wish.id &&
+          !['running', 'stopped'].includes(r.outcome) &&
+          (!r.limited || r.tooBig),
+      );
+    if (had) {
+      await endWish(project, wish, had.reason, had.id);
+      return false;
+    }
+    const bot = bots.find((b) => b.id === wish.botId);
+    if (!bot || !isStartable(bot)) {
+      if (unread) waits('The brain could not be read.');
+      else
+        await endWish(project, wish, 'The project has no such bot any more.');
+      return false;
+    }
+    const practising = bot.shadow === true;
+    if (practising !== wish.practising) {
+      await endWish(
+        project,
+        wish,
+        practising
+          ? 'The bot practises since you started it. Start it again if that is fine.'
+          : 'The bot works for real since you started it. Start it again if that is fine.',
+      );
+      return false;
+    }
+    const gate = await gateOf(project, bot, info);
+    if (gate) {
+      if (gate.ends) await endWish(project, wish, gate.why);
+      else waits(gate.why);
+      return false;
+    }
+    const target = { itemId: wish.itemId, repo: wish.repo };
+    const asked = { ...target, project, place: info.place, bot, bots };
+    const blocked = await d.itemBlocked?.(asked);
+    if (blocked) {
+      await endWish(project, wish, blocked);
+      return false;
+    }
+    // Taken out of the line, or paused, while all that was read. From here on nothing waits before the run.
+    if (closed || asleep || !isLeft(project, wish)) return false;
+    const s = botsOf(d.settings(), project);
+    const model = botModelOf(s, bot.id);
+    if (model === null || !s.enabled || s.paused || s.off.includes(bot.id))
+      return false;
+    waitsFor.delete(wish.id);
+    const abort = new AbortController();
+    const mine: NonNullable<typeof current> = {
+      project,
+      botId: bot.id,
+      ...target,
+      abort,
+      isTry: false,
+      wish: wish.id,
+      ...(practising ? { practice: true } : {}),
+    };
+    current = mine;
+    d.changed();
+    let result: BotResult;
+    try {
+      result = await runnerOf(
+        bot,
+        practising,
+      )({
+        project,
+        place: info.place,
+        bot,
+        ...target,
+        model,
+        signal: abort.signal,
+        wish: wish.id,
+        ...(practising ? { shadow: true } : { takeOver: true }),
+      });
+    } catch (e) {
+      result = { outcome: 'failed', reason: reason(e), runId: null };
+    } finally {
+      current = null;
+    }
+    const { outcome, kind, runId } = result;
+    if (outcome === 'posted' || outcome === 'tried') {
+      await d.store.setupOk(project);
+      if (!result.noAgent) await d.store.modelOk(project, model);
+      await endWish(project, wish, null, runId);
+    } else if (outcome === 'stopped') {
+      // Sleep and a quit keep it: it goes again.
+      if (mine.byPerson) await endWish(project, wish, 'You stopped it.', runId);
+    } else if (outcome === 'failed' && kind === 'limit') {
+      rests.set(wish.id, d.now() + LIMITED_REST_MS);
+      waits(`${result.reason ?? 'A limit is used up'}.`);
+    } else {
+      // The bot itself leaves it for a while too. A person's start says nothing of the others: no failure is counted.
+      if (outcome === 'failed') leaveAlone(project, null, jobKey(target));
+      if (result.reason === WRONG_MODEL)
+        await d.store.modelOff(project, model, WRONG_MODEL);
+      const lost = async () =>
+        (runId !== null && d.store.run(project, runId)?.reason) ||
+        (await d.itemBlocked?.(asked).catch(() => null)) ||
+        'Another computer took it first.';
+      await endWish(
+        project,
+        wish,
+        result.reason ??
+          (outcome === 'failed' ? 'It could not run.' : await lost()),
+        runId,
+      );
+    }
+    d.changed();
+    return true;
+  }
+
   /** One project's turn; true when it ran an item. */
   async function turn(project: string, read: BotsSettings): Promise<boolean> {
     const info = d.project(project);
@@ -727,10 +1016,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     }
     const tracker = d.tracker(project);
     if (!tracker) throw new Error('The project’s connection is not there');
-    if (!released.has(project)) {
-      await d.releaseOwnClaims({ project, place: info.place });
-      released.add(project);
-    }
+    await releaseOnce(project, info.place);
     const now = d.now();
     let queue = queues.get(project) ?? [];
     if (
@@ -877,17 +1163,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     say('running');
     let result: BotResult;
     try {
-      const wiring = wiringOf(bot);
-      const run = shadowRun
-        ? bot.kind === 'keeper'
-          ? d.shadowKeeper
-          : (wiring?.tryRun ??
-            (bot.kind === 'custom' ? d.tryCustom : d.tryItem))
-        : bot.kind === 'keeper'
-          ? d.keeper
-          : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
-      if (!run) throw new Error('This bot cannot practise here');
-      result = await run({
+      result = await runnerOf(
+        bot,
+        shadowRun,
+      )({
         project,
         place: info.place,
         bot,
@@ -964,15 +1243,18 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     return true;
   }
 
-  async function pass(): Promise<void> {
+  /** What a person started goes first; true when anything ran. */
+  async function pass(onlyWishes: boolean): Promise<boolean> {
+    if (await serve()) return true;
+    if (onlyWishes) return false;
     const all = d.settings();
     const projects = Object.keys(all.projects)
       .filter((p) => all.projects[p].enabled)
       .sort((a, b) => lastRunOf(a) - lastRunOf(b));
     for (const project of projects) {
-      if (closed) return;
+      if (closed) return false;
       try {
-        if (await turn(project, botsOf(all, project))) return;
+        if (await turn(project, botsOf(all, project))) return true;
       } catch (e) {
         // A look that threw (a run's error is the run's, above): counted like any setup failure, and the timer goes on.
         lookFailed.add(project);
@@ -984,6 +1266,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         });
       }
     }
+    return false;
   }
 
   /** A colleague's removal may arrive with a sync while the bot runs here: its run or try then stops. */
@@ -999,21 +1282,38 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (current === now && isGone(read, botId)) await dropBot(project, botId);
   }
 
-  const tick = (): Promise<void> => {
+  /** The turn is free again: what a person started need not wait for the minute. */
+  const after = (ran: boolean) => {
+    const again = ran || kicked;
+    kicked = false;
+    if (again && !closed && !asleep && d.store.waiting().length > 0)
+      void tick(true);
+  };
+  /** A person started something, or what it waited for is over. */
+  const kick = (): void => {
+    if (busy) kicked = true;
+    else after(true);
+  };
+  const tick = (onlyWishes = false): Promise<void> => {
     if (closed) return chain;
     if (busy) {
+      if (onlyWishes) return chain;
       void stopGone().catch(() => undefined);
       return chain;
     }
     busy = true;
-    chain = pass()
-      .catch(() => undefined)
-      .finally(() => {
+    chain = pass(onlyWishes)
+      .catch(() => false)
+      .then((ran) => {
         busy = false;
+        after(ran);
       });
     return chain;
   };
-  const stopTimer = d.every(TICK_MS, tick);
+  const stopTimer = d.every(TICK_MS, () => {
+    asleep = false;
+    return tick();
+  });
 
   const abortRun = () => current?.abort.abort();
 
@@ -1039,6 +1339,46 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return;
     abortRun();
     await chain;
+  }
+
+  /**
+   * The bots of the project a person can start on an item, and why each cannot now. Without an item only their names
+   * are given, and nothing is asked of the tracker.
+   */
+  async function startable(
+    project: string,
+    target?: BotTarget,
+  ): Promise<StartableBot[]> {
+    const { info, bots } = await pages(project);
+    const s = botsOf(d.settings(), project);
+    if (!info || !s.enabled) return [];
+    const mine = bots.filter(isStartable);
+    const why = async (bot: BotPage): Promise<string | null> => {
+      const gate = await gateOf(project, bot, info);
+      if (gate && !isBuilding(project, bot)) return gate.why;
+      return target
+        ? ((await d
+            .itemBlocked?.({
+              ...target,
+              project,
+              place: info.place,
+              bot,
+              bots,
+            })
+            .catch((e: unknown) => reason(e))) ?? null)
+        : null;
+    };
+    return Promise.all(
+      STARTABLE.flatMap((kind) => mine.filter((b) => b.kind === kind)).map(
+        async (b) => ({
+          botId: b.id,
+          name: b.name,
+          kind: b.kind,
+          practising: b.shadow === true,
+          why: target ? await why(b) : null,
+        }),
+      ),
+    );
   }
 
   return {
@@ -1080,9 +1420,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       bot: botId,
       model,
       practising,
+      person,
     }: Pick<
       Build,
-      'project' | 'bot' | 'model' | 'practising'
+      'project' | 'bot' | 'model' | 'practising' | 'person'
     >): Promise<BuildBlock | null> {
       const { info, bots, unread } = await pages(project);
       const s = botsOf(d.settings(), project);
@@ -1120,8 +1461,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             own: null,
           }),
         hasRoom: true,
-        agentWorking: d.agentWorking(),
-        onBattery: d.onBattery(),
+        // A person who started it said that it may go now.
+        agentWorking: !person && d.agentWorking(),
+        onBattery: !person && d.onBattery(),
         dreamRunning: false,
         botRunning: false,
         now,
@@ -1143,6 +1485,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       runId: string | null;
       /** There for a run of a bot that practises, which posts nothing. */
       practice?: true;
+      /** There when a person started it: the id of their `BotWish`. */
+      wish?: string;
     } | null {
       if (!current || current.isAsk) return null;
       const { project, botId, itemId, repo } = current;
@@ -1161,12 +1505,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         repo,
         runId: run?.run.id ?? null,
         ...(current.practice ? { practice: true as const } : {}),
+        ...(current.wish !== undefined ? { wish: current.wish } : {}),
       };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
       if (current && !current.isTry)
         leaveAlone(current.project, null, jobKey(current));
+      if (current) current.byPerson = true;
       abortRun();
       await chain;
     },
@@ -1211,8 +1557,66 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     /** The computer goes to sleep: the run stops and its claim comes off, so another computer can take the item. */
     suspend(): void {
+      asleep = true;
       abortRun();
     },
+    startable,
+    /**
+     * A person starts a bot on an item: it goes after what runs now, before all the bots found. A second press is
+     * told that it is in line already.
+     */
+    async start(
+      project: string,
+      botId: string,
+      o: BotTarget & { title: string; id: string },
+    ): Promise<{ ok: true } | { ok: false; reason: string }> {
+      const no = (why: string) => ({ ok: false as const, reason: why });
+      const target = { itemId: o.itemId, repo: o.repo };
+      const bot = (await startable(project, target)).find(
+        (b) => b.botId === botId,
+      );
+      if (!bot) return no('The project has no such bot any more.');
+      if (bot.why) return no(bot.why);
+      if (
+        current &&
+        !current.isTry &&
+        current.project === project &&
+        jobKey(current) === jobKey(target)
+      )
+        return no('A bot is at work on this item already.');
+      const added = await d.store.addWish(project, {
+        id: o.id,
+        botId,
+        bot: bot.name,
+        ...target,
+        title: o.title,
+        at: new Date(d.now()).toISOString(),
+        practising: bot.practising,
+      });
+      if (!added) return no('A bot has this item in line already.');
+      d.changed();
+      kick();
+      return { ok: true };
+    },
+    /** Takes an item out of the line, or puts away how its start ended. One that is at work now stays. */
+    async startOff(project: string, target: BotTarget): Promise<void> {
+      const wish = d.store
+        .wishes(project)
+        .find((w) => jobKey(w) === jobKey(target));
+      if (!wish || current?.wish === wish.id) return;
+      await d.store.dropWish(project, wish.id);
+      waitsFor.delete(wish.id);
+      rests.delete(wish.id);
+      d.changed();
+    },
+    /** What a person started and still waits, over all projects, in the order it goes. */
+    line(): { project: string; wish: BotWish; why: string | null }[] {
+      return d.store
+        .waiting()
+        .filter(({ wish }) => wish.id !== current?.wish)
+        .map((w) => ({ ...w, why: waitsFor.get(w.wish.id) ?? null }));
+    },
+    kick,
     async quit(): Promise<void> {
       closed = true;
       stopTimer();
@@ -1256,6 +1660,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           current = null;
           busy = false;
           d.changed();
+          after(false);
         });
       return run;
     },
@@ -1331,6 +1736,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           current = null;
           busy = false;
           d.changed();
+          after(false);
         });
       return run;
     },

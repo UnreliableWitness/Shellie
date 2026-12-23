@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { ImplementResult } from '../../shared/botImplement';
 import { BotReportSchema } from '../../shared/bots';
+import type { BotWish } from '../../shared/botStart';
 import { jobKey, type BotTarget } from '../../shared/botTracker';
 import { dayWindow } from '../dreams/limit';
 import { JsonFileStore } from '../usage/JsonFileStore';
@@ -192,6 +193,8 @@ const RunSchema = z.object({
   tooBig: z.boolean().optional(),
   /** No repository could be read, so nothing was checked: its target is still to be done, and it was no practice. */
   unread: z.boolean().optional(),
+  /** A person started it on this item: the id of their `BotWish`. */
+  wish: z.string().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */
@@ -207,6 +210,27 @@ const SetupSchema = z.object({
 });
 export type ModelSetup = z.infer<typeof SetupSchema>;
 const noFailures = (): ModelSetup => ({ failures: 0, lastAt: null, off: null });
+
+const WishSchema = z.object({
+  id: z.string(),
+  botId: z.string(),
+  bot: z.string(),
+  itemId: z.number().int(),
+  repo: z.string().nullable(),
+  title: z.string(),
+  at: z.string(),
+  practising: z.boolean(),
+  ended: z
+    .object({
+      at: z.string(),
+      why: z.string().nullable(),
+      runId: z.string().nullable(),
+    })
+    .optional(),
+}) satisfies z.ZodType<BotWish>;
+/** How long a wish that ended is kept for its row, and how many of them a project keeps. */
+const WISH_KEPT_MS = 14 * 24 * 3_600_000;
+const WISHES_KEPT = 50;
 
 const ProjectSchema = z.object({
   runs: z.array(RunSchema).default([]),
@@ -253,6 +277,8 @@ const ProjectSchema = z.object({
     .object({ day: z.string(), bots: z.record(z.string(), z.number()) })
     .nullable()
     .default(null),
+  /** The items a person started a bot on, oldest first: those that wait for their turn, and how the others ended. */
+  wishes: z.array(WishSchema).catch([]).default([]),
 });
 type Project = z.infer<typeof ProjectSchema>;
 const FileSchema = z.object({
@@ -529,6 +555,62 @@ export class BotStore {
         tokens: c.tokens + used.tokens,
         eur: c.eur === null || used.eur === null ? null : c.eur + used.eur,
       };
+    });
+  }
+
+  /** What a person started here, oldest first: what waits for its turn, and how the rest ended. */
+  wishes(project: string): BotWish[] {
+    return this.project(project)?.wishes ?? [];
+  }
+
+  /** Those of every project that wait for their turn, in the order they go. */
+  waiting(): { project: string; wish: BotWish }[] {
+    return Object.entries(this.store.value.projects)
+      .flatMap(([project, p]) =>
+        p.wishes
+          .filter((w) => !w.ended)
+          .map((wish) => ({ project, wish: { ...wish } })),
+      )
+      .sort((a, b) => Date.parse(a.wish.at) - Date.parse(b.wish.at));
+  }
+
+  /** Puts the item in line; false when it is in line already. How an earlier start of it ended is forgotten. */
+  async addWish(project: string, wish: BotWish): Promise<boolean> {
+    let added = false;
+    await this.write(project, (p) => {
+      const key = jobKey(wish);
+      added = !p.wishes.some((w) => !w.ended && jobKey(w) === key);
+      if (!added) return;
+      const since = this.now() - WISH_KEPT_MS;
+      const others = p.wishes.filter(
+        (w) =>
+          jobKey(w) !== key && (!w.ended || Date.parse(w.ended.at) >= since),
+      );
+      const spare = others.filter((w) => w.ended).length - WISHES_KEPT;
+      let left = 0;
+      p.wishes = [
+        ...others.filter((w) => !w.ended || (left += 1) > spare),
+        wish,
+      ];
+    });
+    return added;
+  }
+
+  endWish(
+    project: string,
+    id: string,
+    o: { why: string | null; runId: string | null },
+  ): Promise<void> {
+    return this.write(project, (p) => {
+      p.wishes = p.wishes.map((w) =>
+        w.id === id && !w.ended ? { ...w, ended: { at: this.iso(), ...o } } : w,
+      );
+    });
+  }
+
+  dropWish(project: string, id: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.wishes = p.wishes.filter((w) => w.id !== id);
     });
   }
 

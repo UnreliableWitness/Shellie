@@ -31,7 +31,7 @@ const FileSchema = z.looseObject({
     })
     .nullable()
     .catch(null),
-  /** The local day the last practice build began. Apart from the builds: a person can make one real the same day. */
+  /** The local day the bot's own last practice build began. Apart from the builds: a person can make one real the same day. */
   practised: z.string().nullable().catch(null),
 });
 type BuildFile = z.infer<typeof FileSchema>;
@@ -297,7 +297,8 @@ export class BuildStore {
       box.made = make(was);
       const { next } = box.made;
       this.count(f, next, tokensIn(next.rounds) - tokensIn(was?.rounds ?? []));
-      if (!was && next.practising) f.practised = dayWindow(this.now()).day;
+      if (!was && next.practising && !next.person)
+        f.practised = dayWindow(this.now()).day;
       const builds = was
         ? f.builds.with(at, buildOver(next, was, raw))
         : [next, ...f.builds];

@@ -23,6 +23,8 @@ import type { ItemDeps } from './item';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
 import { gitPushUrls, type PushUrls } from './pushPlace';
+import { itemBlocked } from '../itemBlocked';
+import type { ItemAsked } from '../scheduler';
 import {
   lookTriaged,
   type RepositoryPlace,
@@ -290,6 +292,9 @@ export function createImplementWiring(d: ImplementWiringDeps) {
         runId,
         practising: job.bot.shadow === true,
       }),
+    /** Why a person cannot start this bot, or Triage, on this item now. A repository is private as the look knows it. */
+    itemBlocked: async (o: ItemAsked): Promise<string | null> =>
+      itemBlocked(await depsOf(o.project, true), o),
     itemDeps: itemDepsOf,
     /** `putRight` for the project; to be called before `releaseOwnClaims`, which then gets `built`. */
     putRight: async (project: string, silent?: readonly string[]) => {

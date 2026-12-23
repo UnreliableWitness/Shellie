@@ -40,6 +40,8 @@ export function clearPrompt(o: {
   /** Triage's rating; null for an item a person picked that has none. */
   size: BotSize | null;
   risk: BotRisk | null;
+  /** A person started the bot on this item: it takes a feature then, and any size. */
+  person?: boolean;
 }): string {
   const before =
     o.round > 0
@@ -76,8 +78,12 @@ ${READ_ONLY}
 Take the first that fits:
 
 - \`person\`: a comment says that a person does this item, that you should not build it, or that it can be closed.
-- \`feature\`: it asks for a new screen, flow or capability. A small addition to something that is there (a button, a column, a setting) is a bounded change, not a feature.
-- \`too-big\`: it is larger than size M (M is a day or two, or a few places in the code) or ${o.risk ? 'riskier than Triage said' : 'high risk'}.${rating(o.size, o.risk)}
+${
+  o.person
+    ? `- \`too-big\`: it is more than one change that a person can still review, such as several features in one item. A colleague picked this item for you, so a new feature, a large item or a risky one is yours too.${rating(o.size, o.risk)}`
+    : `- \`feature\`: it asks for a new screen, flow or capability. A small addition to something that is there (a button, a column, a setting) is a bounded change, not a feature.
+- \`too-big\`: it is larger than size M (M is a day or two, or a few places in the code) or ${o.risk ? 'riskier than Triage said' : 'high risk'}.${rating(o.size, o.risk)}`
+}
 - \`unclear\`: a question is left that only a person can answer. Also when it is already fixed, or nothing in these repositories has to change: then ask one question, which says what you found and asks whether the item can be closed.
 - \`clear\`: everything else. A bug whose right behaviour is evident is clear, also when nobody wrote criteria.
 ${before}
@@ -104,7 +110,7 @@ ${reportFile(o.out)}
 
 \`\`\`json
 {
-  "verdict": "clear | unclear | feature | too-big | person",
+  "verdict": "clear | unclear | ${o.person ? '' : 'feature | '}too-big | person",
   "criteria": [
     { "text": "One thing that is true when this is done.", "from": { "item": true } },
     { "text": "…", "from": { "comment": true } },
