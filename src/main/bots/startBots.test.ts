@@ -656,8 +656,11 @@ describe('the Implementer, on the app’s services', () => {
   });
 });
 
-it('builds nothing yet: no lane, and no file of it', async () => {
-  expect(BUILDS_ON).toBe(false);
+it('is switched on in the app', () => {
+  expect(BUILDS_ON).toBe(true);
+});
+
+it('builds nothing without what building needs: no lane, and no file of it', async () => {
   const s = await start();
   expect(s.lane).toBeNull();
   expect(s.atWork()).toBe(false);

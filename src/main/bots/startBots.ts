@@ -87,10 +87,10 @@ import { releaseOwnClaims } from './run/itemLock';
 import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
 
 /**
- * Whether the Implementer builds what it found clear. Off until its screens are there: then main gives `startBots` no
+ * Whether the Implementer builds what it found clear, once the person allowed that. False: main gives `startBots` no
  * `builds`, so nothing is built, no file is made, and a clear item waits with its tag.
  */
-export const BUILDS_ON: boolean = false;
+export const BUILDS_ON: boolean = true;
 
 /** What building needs beside what the bots have; left out, nothing is built. */
 export type BuildNeeds = {
