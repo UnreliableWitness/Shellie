@@ -45,6 +45,8 @@ Everything else is Claude's proposal. The ones worth checking are under "Calls m
 
 `refreshMirror` in `src/main/brain/mirror.ts` does everything: it fetches the wiki's git repository into `<brain>/.mirror`, reads the pages, copies linked pictures to `sources/wiki/.attachments/`, writes changed pages with their front matter, removes pages that are gone, warns about credentials, and commits. `BrainWikiSchema` (`src/shared/brain.ts`) describes only an Azure DevOps wiki, and `wikiOf` in `brainHandlers.ts` refuses other projects.
 
+Three things start a refresh: the scheduler (on a shared brain only the keeper's), the refresh buttons (any computer), and starting a task whose brain has a wiki (any computer; the task waits at most 8 seconds, the refresh itself goes on and holds the brain's lock).
+
 ## Design
 
 ### 1. Split the refresh
@@ -77,14 +79,20 @@ Code that shows a wiki's name and start page goes through one shared helper inst
 - Pictures and files come through the page's attachment list. The download answers with a redirect: the sign-in is not sent on to another host.
 - On 429, wait as `Retry-After` says, within a limit, then fail the refresh.
 - **All or nothing:** any failed listing, body or restriction check fails the whole refresh and writes nothing. So does a space that suddenly lists no pages while the brain has some. A failed picture is a warning, as today.
+- **Pages that are no longer listed:** Confluence is assumed to leave out pages the signed-in person may not see, so a deleted page and lost access look alike. Shellie looks each missing page up. Found in the trash or moved out of the chosen part: removed from the copy. Not found: also removed, since it may have been restricted. But when more than 10 pages and more than a fifth of the copy are "not found" at once, the refresh stops, changes nothing, and the Sources row asks: "38 pages can no longer be seen with this sign-in. Remove them from the brain, or check the sign-in?"
+- **The chosen start page is not found:** the refresh fails and says so; nothing is removed.
+- **A page whose parent is not listed and cannot be looked up** is left out and counted with the restricted ones: a hidden parent may be a restricted one.
+- **The brain's lock** is taken only for writing. Reading from Confluence can take minutes and must not hold up the brain's jobs.
+- **Starting a task does not refresh Confluence.** Its copy is at most about a day old while the keeper's Shellie is open. Azure DevOps wikis keep refreshing at task start.
 
 ### 5. Restricted pages
 
 - A page that only some people may view is left out, with everything under it. This holds for **every brain, shared or not**: a brain's git history goes along when it is shared later.
 - Confluence reports a page's own restriction, not an inherited one (`GET /pages/{id}/restriction-state`: "Inherited restrictions are not included"). So Shellie follows the parents itself, including those above the chosen start page.
-- Restricting a page does not raise its version, so this is checked for every page at every refresh: one small request per page.
+- Restricting a page is assumed not to raise its version, so this is checked for every page at every refresh: one small request per page.
 - If the chosen start page, or a parent of it, is restricted, the wiki cannot be followed and Shellie says why.
-- The refresh says how many pages were left out, not which.
+- The refresh says how many pages were left out, not which. Pages the signed-in person cannot see at all are not in that count.
+- Folders, whiteboards and databases can be parents too, and each has its own `restriction-state` request. They are checked the same way.
 - A page restricted later leaves `sources/wiki/` and the cache at the next refresh. What was already committed stays in the git history, and what the agent wrote from it stays on the brain's pages.
 - A space that is itself closed to most of the company is not a page restriction. The choice screen says that everyone who shares the brain will be able to read what is copied.
 
@@ -113,10 +121,12 @@ File names come from page titles through today's `safeSegment`. Two titles that 
 
 ### 7. Shared brains
 
-- Only the keeper's computer refreshes, with the keeper's own sign-in. If a colleague chooses the wiki and the keeper has not connected that site, the keeper's Sources row asks them to.
+- Only the keeper's computer refreshes, by schedule and by button, with the keeper's own sign-in. Two people with different access would otherwise make pages come and go. Elsewhere the row says "Runs on <keeper>'s Shellie", and the main process refuses too.
+- For the same reason only the keeper chooses a Confluence wiki; on another computer the panel says who can. This also means the choice is always made by a Shellie that knows Confluence.
+- After a hand-over the new keeper's row asks them to connect the site. Until then nothing is refreshed and the copy stays.
 - An older Shellie cannot read a `shared.json` with a Confluence choice in it: the whole file fails to parse, the skills version included. So `shared.json` keeps `wiki: null`, and the choice goes into its own file, `brain/confluence.json`, with the time it was made. Older versions leave a file they do not know alone.
 - If both files name a wiki, because an older Shellie chose an Azure DevOps one meanwhile, the later choice wins.
-- An older Shellie shows such a brain as following no wiki, and does not refresh it. The skills text changes too (see 9), so `TEMPLATES_VERSION` goes up and the existing "update Shellie" message appears.
+- An older Shellie shows such a brain as following no wiki, and does not refresh it. Choosing Confluence does not apply newer skills by itself, because that would hold every agent job on colleagues' older versions. The choice screen says instead that colleagues need to update Shellie to see the wiki in Sources. The copied pages reach them either way.
 
 ### 8. Screens
 
@@ -154,7 +164,7 @@ Each is its own pull request. Nothing is visible to users before step 3.
 - Shared: a brain with `confluence.json` opened by the last release before this.
 - Screens at 960 × 600 and 1440 × 900, dark and light.
 
-**Not yet proven:** the API facts come from Atlassian's published API definition (2026-12-23), not from a live site. How to find the `cloudId`, the exact markup of macros on Cloud, and whether folders can carry view restrictions must be checked on a real site at the start of step 2.
+**Not yet proven:** the API facts come from Atlassian's published API definition (2026-12-23), not from a live site. That restricting a page leaves its version alone, that hidden pages are absent from the listing, how to find the `cloudId`, and the exact markup of macros on Cloud must be checked on a real site at the start of step 2.
 
 ## Calls made
 
@@ -163,6 +173,9 @@ Each is its own pull request. Nothing is visible to users before step 3.
 3. People's names in mentions are not looked up.
 4. Unknown macros leave a visible line.
 5. The choice of a shared brain lives in its own file.
+6. On a shared brain only the keeper chooses and refreshes a Confluence wiki.
+7. Starting a task does not refresh Confluence.
+8. A refresh that would lose many pages at once stops and asks.
 
 ## Left to the builder
 
