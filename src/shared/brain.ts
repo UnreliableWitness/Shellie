@@ -85,7 +85,11 @@ export const ConfluenceWikiSchema = z.object({
   rootTitle: z.string().nullable(),
 });
 export type ConfluenceWiki = z.infer<typeof ConfluenceWikiSchema>;
-export type WikiChoice = BrainWiki | ConfluenceWiki;
+export const WikiChoiceSchema = z.union([
+  ConfluenceWikiSchema,
+  BrainWikiSchema,
+]);
+export type WikiChoice = z.infer<typeof WikiChoiceSchema>;
 
 /**
  * How git signs in to a `repo` home when not as the machine's git does by itself: as an account of the GitHub CLI

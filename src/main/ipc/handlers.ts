@@ -1251,7 +1251,10 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          u.hostname === 'github.com')
+          u.hostname === 'github.com' ||
+          // A page of a Confluence wiki, and where its API tokens are made.
+          u.hostname.endsWith('.atlassian.net') ||
+          u.hostname === 'id.atlassian.com')
       );
     } catch {
       return false;

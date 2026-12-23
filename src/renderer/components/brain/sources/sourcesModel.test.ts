@@ -263,6 +263,127 @@ describe('sourceRows', () => {
   });
 });
 
+describe('wiki row of a brain that follows Confluence', () => {
+  const confluence = {
+    kind: 'confluence' as const,
+    siteUrl: 'https://acme.atlassian.net',
+    spaceId: '1',
+    spaceKey: 'HB',
+    spaceName: 'Handbook',
+    rootPageId: '7',
+    rootTitle: 'Build / run',
+  };
+  const brain = (over: Partial<BrainView> = {}) =>
+    brainView({
+      wiki: null,
+      confluence,
+      confluenceEmail: 'ann@acme.example',
+      lastRefreshAt: at(0, 7, 12),
+      ...over,
+    });
+
+  it('says what it follows, and how many pages it left out', () => {
+    const r = rowOf(
+      {
+        brain: brain(),
+        runs: runs(run('wiki', 0, 'nothing', { leftOut: 3 })),
+      },
+      'wiki',
+    );
+    expect(r.name).toBe('Confluence');
+    expect(r.sub).toMatch(/^Handbook \/ Build \/ run · \d+ pages$/);
+    expect(line(r, 'Left out')).toBe('3 pages');
+    expect(r.lines.find((l) => l.label === 'Left out')?.help).toBe(
+      'Pages that only some people may view in Confluence, and everything under them. Shellie does not copy those into any brain. Counted at the last refresh.',
+    );
+    expect(r.needs).toBeNull();
+    expect(line(rowOf({}, 'wiki'), 'Left out')).toBeUndefined();
+  });
+
+  it('keeps the count of the last refresh that worked', () => {
+    const r = rowOf(
+      {
+        brain: brain(),
+        runs: runs(
+          run('wiki', 1, 'nothing', { leftOut: 3 }),
+          run('wiki', 0, 'failed'),
+        ),
+      },
+      'wiki',
+    );
+    expect(line(r, 'Left out')).toBe('3 pages');
+    expect(r.needs?.action).toBe('refresh-wiki');
+  });
+
+  it('asks whether many lost pages may go', () => {
+    const r = rowOf(
+      { brain: brain(), runs: runs(run('wiki', 0, 'failed', { lost: 38 })) },
+      'wiki',
+    );
+    expect(r.tone).toBe('warn');
+    expect(r.needs).toEqual({
+      text: '38 pages can no longer be seen with this sign-in. Remove them from the brain, or check the sign-in?',
+      button: 'Remove 38 pages',
+      action: 'accept-lost',
+      lost: 38,
+      also: { button: 'Check the sign-in', action: 'connect-confluence' },
+    });
+  });
+
+  it('asks for a new token when the sign-in no longer works', () => {
+    const r = rowOf(
+      { brain: brain(), runs: runs(run('wiki', 0, 'failed', { signIn: 1 })) },
+      'wiki',
+    );
+    expect(r.tone).toBe('bad');
+    expect(r.needs).toEqual({
+      text: 'The sign-in to acme.atlassian.net no longer works. The copied pages stay as they are.',
+      button: 'Enter a new token',
+      action: 'connect-confluence',
+    });
+  });
+
+  it('asks to connect on a computer that never was, such as a new keeper’s', () => {
+    const r = rowOf({ brain: brain({ confluenceEmail: null }) }, 'wiki');
+    expect(r).toMatchObject({
+      tone: 'warn',
+      state: 'Not connected',
+      needs: {
+        text: 'Connect acme.atlassian.net to keep this wiki up to date.',
+        button: 'Connect',
+        action: 'connect-confluence',
+      },
+      action: null,
+    });
+    expect(
+      rowOf({ brain: brain({ confluenceEmail: null, archived: true }) }, 'wiki')
+        .needs,
+    ).toBeNull();
+  });
+
+  it('on a colleague’s computer asks nothing and offers no refresh', () => {
+    const r = rowOf(
+      {
+        brain: brain({
+          confluenceEmail: null,
+          sharing: sharing(),
+          keeper: { installId: 'k', name: 'Anna', me: false, members: [] },
+        }),
+        runs: runs(run('wiki', 0, 'failed', { signIn: 1 })),
+      },
+      'wiki',
+    );
+    expect(r).toMatchObject({
+      elsewhere: "Runs on Anna's Shellie",
+      tone: 'ok',
+      state: 'Up to date',
+      needs: null,
+      action: null,
+    });
+    expect(r.lines.map((l) => l.label)).toEqual(['Pages']);
+  });
+});
+
 describe('wiki row', () => {
   it('not set up: the panel itself offers the choice, so nothing is asked twice', () => {
     const r = rowOf({ brain: brainView({ wiki: null }) }, 'wiki');

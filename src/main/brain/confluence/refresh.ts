@@ -16,6 +16,7 @@ import { acquireLock, releaseLock } from '../state';
 import { writeWikiCopy } from '../wikiCopy';
 import { ConfluenceClient, ConfluenceError } from './ConfluenceClient';
 import { PagesLostError, readConfluence } from './read';
+import { connectFirst } from './siteHandlers';
 import type { ConfluenceSignIn } from './SiteStore';
 
 /** Pictures downloaded before, outside git, like the clone of an Azure DevOps wiki. */
@@ -67,10 +68,7 @@ export async function refreshConfluence(
   const choice = b.confluence;
   if (!choice) return refused('This brain has no wiki');
   const signIn = await d.signIn(choice.siteUrl);
-  if (!signIn)
-    return failed(`Connect ${new URL(choice.siteUrl).hostname} first`, {
-      signIn: true,
-    });
+  if (!signIn) return failed(connectFirst(choice.siteUrl), { signIn: true });
 
   let read;
   try {

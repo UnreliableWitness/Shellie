@@ -1,4 +1,4 @@
-import { followsWiki } from '../../../shared/brainWiki';
+import { refreshesWiki } from './sharing';
 import type { BrainView } from '../../../shared/brain';
 import type { TerminalDef } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
@@ -65,7 +65,7 @@ export function RunNow({
         <span className="tag tag-muted">manual</span>
       </div>
       <div className="brain-run">
-        {followsWiki(brain) && (
+        {refreshesWiki(brain) && (
           <Command
             label="Refresh wiki"
             help={HELP.refresh}

@@ -12,6 +12,11 @@ export function keeperElsewhere(brain: BrainView): string | null {
   return brain.keeper && !brain.keeper.me ? brain.keeper.name : null;
 }
 
+/** Whether a refresh can be asked for here: a Confluence wiki is read by the keeper's computer alone. */
+export const refreshesWiki = (brain: BrainView): boolean =>
+  brain.wiki !== null ||
+  (brain.confluence !== null && keeperElsewhere(brain) === null);
+
 /** What a brain in a Teams folder says now (`teamsStatus`); null for any other brain. */
 export const teamsStatusOf = (
   brain: BrainView,

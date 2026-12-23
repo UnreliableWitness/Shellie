@@ -324,7 +324,7 @@ describe('brain handlers', () => {
     expect(broadcasts.at(-1)).toEqual(['brain:changed', { brainId: v.id }]);
     expect(events).toContainEqual([
       'brain.created',
-      { wiki: false, agent: 'claude' },
+      { wiki: false, wikiKind: 'none', agent: 'claude' },
     ]);
     expect(remembered).toEqual(expect.arrayContaining(['Acme', v.path]));
   });
@@ -1836,7 +1836,7 @@ describe('brain handlers', () => {
     expect(v.options.opencodeModel).toBe('opencode/big-pickle');
     expect(events).toContainEqual([
       'brain.created',
-      { wiki: false, agent: 'opencode' },
+      { wiki: false, wikiKind: 'none', agent: 'opencode' },
     ]);
     const plain = await h['brain:create'](NEW);
     expect(plain.options.agent).toBe('claude');
@@ -5621,6 +5621,51 @@ describe('brain handlers', () => {
         expect(
           fake.requests.filter((r) => r.url.includes('/spaces/1/pages')),
         ).toHaveLength(1);
+      });
+
+      it('is chosen for a new brain, and for one there is', async () => {
+        const v = await h['brain:create']({ ...NEW, wiki: space });
+        expect(brains.get(v.id)).toMatchObject({
+          wiki: null,
+          confluence: space,
+        });
+        expect(events.find((e) => e[0] === 'brain.created')?.[1]).toEqual({
+          wiki: true,
+          wikiKind: 'confluence',
+          agent: 'claude',
+        });
+        await h['brain:update'](v.id, { wiki });
+        expect(brains.get(v.id)).toMatchObject({ wiki, confluence: null });
+        await h['brain:update'](v.id, { wiki: space });
+        expect(brains.get(v.id)).toMatchObject({
+          wiki: null,
+          confluence: space,
+        });
+        await expect(
+          h['brain:update'](v.id, {
+            wiki: { ...space, siteUrl: 'https://evil.example' },
+          }),
+        ).rejects.toThrow();
+      });
+
+      it("a colleague of the keeper can choose the project's wiki, not Confluence", async () => {
+        const v = await h['brain:create'](NEW);
+        await share(v.id, v.path, 'someone-else');
+        await expect(h['brain:update'](v.id, { wiki: space })).rejects.toThrow(
+          'Only Dries can choose Confluence for this brain',
+        );
+        expect(brains.get(v.id)?.confluence).toBeNull();
+        await h['brain:update'](v.id, { wiki });
+        expect(brains.get(v.id)?.wiki).toEqual(wiki);
+      });
+
+      it('sends no reason of a failed Confluence call to telemetry', async () => {
+        const e = await h['confluence:spaces'](
+          'https://other.atlassian.net',
+        ).catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(PrivateMessageError);
+        expect((e as Error).message).toContain('other.atlassian.net');
+        expect((e as PrivateMessageError).publicMessage).not.toContain('other');
       });
 
       it("is the keeper's alone on a shared brain", async () => {

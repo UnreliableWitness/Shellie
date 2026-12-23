@@ -258,6 +258,30 @@ describe('BrainAdd right column', () => {
     ).toBeInTheDocument();
   });
 
+  it('leaves the refresh of Confluence to the keeper’s computer', async () => {
+    installFakeApi({});
+    render(
+      <BrainAdd
+        brain={{
+          ...withOptions({}, null),
+          keeper: { installId: 'k', name: 'Anna', me: false, members: [] },
+          confluence: {
+            kind: 'confluence',
+            siteUrl: 'https://acme.atlassian.net',
+            spaceId: '1',
+            spaceKey: 'HB',
+            spaceName: 'Handbook',
+            rootPageId: null,
+            rootTitle: null,
+          },
+        }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    await screen.findByRole('region', { name: 'What runs by itself' });
+    expect(screen.queryByRole('button', { name: 'Refresh wiki' })).toBeNull();
+  });
+
   it('without a wiki: no refresh row, no sync switch, no Refresh wiki button', async () => {
     installFakeApi({});
     render(

@@ -148,21 +148,36 @@ describe('BrainsForConnection', () => {
     await waitFor(() => expect(screen.getByLabelText('Wiki')).toBeEnabled());
   });
 
-  it('offers no wiki for a GitHub project, and says why', async () => {
+  it('offers a GitHub project Confluence, and asks nothing before it is wanted', async () => {
     const gh: Connection = {
       ...conn,
       organizationUrl: 'https://github.com/acme',
       provider: 'github',
     };
     useStore.setState({ connections: [gh] });
-    const { calls } = installFakeApi({ 'brain:wikis': () => [wiki] });
+    const { calls } = installFakeApi({
+      'brain:wikis': () => [wiki],
+      'brain:create': () => brain,
+      'confluence:sites': () => [
+        { siteUrl: 'https://acme.atlassian.net', email: 'a@b.c' },
+      ],
+      'confluence:spaces': () => [{ id: '1', key: 'HB', name: 'Handbook' }],
+      'confluence:pages': () => [],
+    });
     render(<BrainsForConnection connection={gh} />);
+    const user = userEvent.setup();
+    expect(await screen.findByRole('radio', { name: 'No wiki' })).toBeChecked();
     expect(
-      await screen.findByText(
-        'A wiki can be read into a brain for Azure DevOps projects only.',
-      ),
-    ).toBeVisible();
-    expect(screen.queryByLabelText('Wiki')).toBeNull();
+      calls.some((c) => /^(brain:wikis|confluence:)/.test(c.channel)),
+    ).toBe(false);
+    await user.click(screen.getByRole('radio', { name: 'Confluence' }));
+    await user.click(await screen.findByRole('option', { name: /Handbook/ }));
+    await user.click(screen.getByRole('button', { name: 'Create brain' }));
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'brain:create')?.args[0],
+      ).toMatchObject({ wiki: { kind: 'confluence', spaceName: 'Handbook' } }),
+    );
     expect(calls.some((c) => c.channel === 'brain:wikis')).toBe(false);
   });
 
@@ -186,6 +201,31 @@ describe('BrainsForConnection', () => {
         expect.objectContaining({ path: '/my/folder', wiki: null }),
       ),
     );
+  });
+
+  it('says which part of Confluence a brain follows', async () => {
+    const confluence = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    installFakeApi({
+      'brain:list': () => [
+        { ...brain, confluence },
+        {
+          ...brain,
+          id: 'b2',
+          confluence: { ...confluence, rootPageId: '7', rootTitle: 'Runbook' },
+        },
+      ],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    expect(await screen.findByText('Handbook, whole space')).toBeVisible();
+    expect(screen.getByText('Handbook, Runbook')).toBeVisible();
   });
 
   it('lists a brain and updates an option and the model', async () => {

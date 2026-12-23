@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { BrainCounts, BrainView } from '../../../shared/brain';
+import { wikiLabel } from '../../../shared/brainWiki';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { JoinCard } from '../../components/brain/JoinCard';
@@ -67,16 +68,18 @@ export function BrainsBand({ connection }: { connection: Connection }) {
               ? `refreshed ${ago(b.lastRefreshAt)}`
               : 'never refreshed',
           ].filter(Boolean);
+          const wiki = wikiLabel(b);
           const open = (focus: 'ask' | 'wiki' | 'drop') =>
             go({ kind: 'brain', brainId: b.id, focus });
           return (
             <div key={b.id} className="home-card project-brain">
               <span className="home-card-title">{b.name}</span>
               <span className="muted small">{facts.join(' · ')}</span>
-              {b.wiki && (
+              {wiki && (
                 <span className="muted small">
-                  {b.wiki.wikiName}
-                  {b.wiki.rootPath !== '/' && b.wiki.rootPath}
+                  {wiki.name}
+                  {wiki.start &&
+                    (b.confluence ? ` / ${wiki.start}` : wiki.start)}
                 </span>
               )}
               <span className="project-links">

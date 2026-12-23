@@ -4797,6 +4797,68 @@ button.brain-reads-row:hover {
 .brain-wiki-choice .field {
   width: 100%;
 }
+/* The kind of wiki, and a long list found by typing: both in Sources and in New brain. */
+.brain-source-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.brain-source-account > span {
+  margin-right: 8px;
+}
+.wiki-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.wiki-picker p {
+  margin: 0;
+}
+.search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.search-list > .field {
+  width: 100%;
+}
+.search-list-rows {
+  max-height: 208px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.search-list-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.search-list-row:hover:enabled {
+  background: var(--bg-hover);
+}
+.search-list-row[aria-selected='true'] {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.search-list-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.search-list-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .brain-sources-lines {
   display: flex;
   flex-direction: column;

@@ -173,21 +173,28 @@ export const trackBrain = (
 
 type Notify = (level: 'error', message: string) => void;
 
-/** Copies the linked DevOps wiki into the brain's sources and says what changed. */
+/**
+ * Copies the linked wiki into the brain's sources and says what changed. `acceptLost`: this many pages Confluence no
+ * longer shows may go.
+ */
 export const refreshWiki = async (
   brainId: string,
   notify: (level: 'info' | 'error', message: string) => void,
+  acceptLost?: number,
 ) => {
   trackBrain('refresh');
   const r = await tryInvoke(
-    () => api().invoke('brain:refresh', brainId),
+    () =>
+      acceptLost === undefined
+        ? api().invoke('brain:refresh', brainId)
+        : api().invoke('brain:refresh', brainId, false, acceptLost),
     notify,
   );
   if (!r) return;
   if (r.ok)
     notify(
       'info',
-      `Wiki refreshed: ${r.added} added, ${r.changed} changed, ${r.removed} removed`,
+      `Wiki refreshed: ${r.added} added, ${r.changed} changed, ${r.removed} removed${r.leftOut ? `, ${r.leftOut} left out` : ''}`,
     );
   else notify('error', r.message);
 };

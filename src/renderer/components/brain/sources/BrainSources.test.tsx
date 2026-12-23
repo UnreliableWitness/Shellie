@@ -106,7 +106,7 @@ function deferred() {
 describe('BrainSources', () => {
   it('shows seven rows in three groups with their states in words', async () => {
     setup();
-    await findRow('Azure DevOps wiki');
+    await findRow('Wiki');
     const groups = screen.getAllByRole('group');
     expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
       'Written knowledge',
@@ -118,7 +118,7 @@ describe('BrainSources', () => {
         .getAllByRole('button')
         .map((b) => b.querySelector('.brain-sources-name')?.textContent);
     expect(names(groups[0])).toEqual([
-      'Azure DevOps wiki',
+      'Wiki',
       'Files and notes you add',
       'Dreams',
       'Colleagues',
@@ -131,7 +131,7 @@ describe('BrainSources', () => {
     expect(rowButton('Files and notes you add')).toHaveTextContent(
       '3 waiting to be captured',
     );
-    expect(rowButton('Azure DevOps wiki')).toHaveTextContent('Not set up');
+    expect(rowButton('Wiki')).toHaveTextContent('Not set up');
     expect(rowButton('Colleagues')).toHaveTextContent('Not shared');
     expect(screen.getByText('1 needs you')).toBeInTheDocument();
     expect(screen.getByText('6 not set up')).toBeInTheDocument();
@@ -149,10 +149,7 @@ describe('BrainSources', () => {
       'aria-pressed',
       'true',
     );
-    expect(rowButton('Azure DevOps wiki')).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
+    expect(rowButton('Wiki')).toHaveAttribute('aria-pressed', 'false');
     expect(panel()).toHaveAccessibleName('Source: Files and notes you add');
     expect(within(panel()).getByText('Needs you')).toBeInTheDocument();
     expect(
@@ -387,9 +384,7 @@ describe('BrainSources', () => {
 
 describe('the wiki of a brain that follows none', () => {
   const open = async () =>
-    userEvent.click(
-      await screen.findByRole('button', { name: /Azure DevOps wiki/ }),
-    );
+    userEvent.click(await screen.findByRole('button', { name: /^Wiki/ }));
 
   it('is chosen in the panel', async () => {
     setup({ brain: brainView({ wiki: null }) });
@@ -401,5 +396,88 @@ describe('the wiki of a brain that follows none', () => {
     setup({ brain: brainView({ wiki: null, archived: true }) });
     await open();
     expect(screen.queryByTestId('wiki-choice')).toBeNull();
+  });
+});
+
+describe('the wiki of a brain that follows Confluence', () => {
+  const siteUrl = 'https://acme.atlassian.net';
+  const following = (over: Partial<BrainView> = {}) =>
+    brainView({
+      wiki: null,
+      confluence: {
+        kind: 'confluence',
+        siteUrl,
+        spaceId: '1',
+        spaceKey: 'HB',
+        spaceName: 'Handbook',
+        rootPageId: null,
+        rootTitle: null,
+      },
+      confluenceEmail: 'ann@acme.example',
+      ...over,
+    });
+  const open = async () => userEvent.click(await findRow('Confluence'));
+  const failed = (counts: Record<string, number>) => ({
+    since: daysAgo(30),
+    runs: [{ ...run('wiki', 0, 'failed'), counts }],
+  });
+
+  it('lets lost pages go when the person says so', async () => {
+    const { onAction } = setup({
+      brain: following(),
+      runs: failed({ lost: 38 }),
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove 38 pages' }),
+    );
+    expect(onAction).toHaveBeenCalledWith('accept-lost', 'wiki', 38);
+  });
+
+  it('takes a new token in the panel, and refreshes at once', async () => {
+    const { calls, onAction } = setup({
+      brain: following(),
+      runs: failed({ signIn: 1 }),
+      handlers: {
+        'confluence:connect': () => ({ siteUrl, email: 'ann@acme.example' }),
+      },
+    });
+    await open();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Enter a new token' }),
+    );
+    expect(screen.getByLabelText('Site address')).toHaveAttribute('readonly');
+    await userEvent.type(screen.getByLabelText('API token'), 'new{Enter}');
+    await waitFor(() =>
+      expect(onAction).toHaveBeenCalledWith('refresh-wiki', 'wiki'),
+    );
+    expect(calls.some((c) => c.channel === 'confluence:connect')).toBe(true);
+    expect(screen.queryByLabelText('API token')).toBeNull();
+  });
+
+  it('says who is signed in, and signs out', async () => {
+    const { calls } = setup({
+      brain: following(),
+      handlers: { 'confluence:signOut': () => undefined },
+    });
+    await open();
+    expect(
+      screen.getByText('Signed in to acme.atlassian.net as ann@acme.example'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(calls.find((c) => c.channel === 'confluence:signOut')?.args).toEqual(
+      [siteUrl],
+    );
+  });
+
+  it('shows no sign-in on a colleague’s computer', async () => {
+    setup({
+      brain: following({
+        keeper: { installId: 'k', name: 'Anna', me: false, members: [] },
+      }),
+    });
+    await open();
+    expect(screen.queryByText(/Signed in to/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Refresh now' })).toBeNull();
   });
 });

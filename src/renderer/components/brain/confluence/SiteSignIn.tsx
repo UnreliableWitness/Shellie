@@ -1,0 +1,67 @@
+import { useState } from 'react';
+import { api, tryInvoke } from '../../../api';
+import { useStore } from '../../../store';
+import { trackBrain } from '../brainActions';
+import { ConnectSite, hostOf } from './ConnectSite';
+
+/** Who this computer is signed in as to the Confluence site a brain follows, and the form for another sign-in. */
+export function SiteSignIn({
+  siteUrl,
+  email,
+  open,
+  onOpen,
+  onConnected,
+}: {
+  siteUrl: string;
+  /** Null: nobody. */
+  email: string | null;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  onConnected: () => void;
+}) {
+  const notify = useStore((s) => s.notify);
+  const [busy, setBusy] = useState(false);
+  if (open)
+    return (
+      <div className="brain-wiki-choice">
+        <ConnectSite
+          site={{ siteUrl, email: email ?? '' }}
+          onCancel={() => onOpen(false)}
+          onConnected={() => {
+            onOpen(false);
+            onConnected();
+          }}
+        />
+      </div>
+    );
+  if (email === null) return null;
+  const signOut = async () => {
+    trackBrain('sources-action', { step: 'sign-out', source: 'wiki' });
+    setBusy(true);
+    await tryInvoke(() => api().invoke('confluence:signOut', siteUrl), notify);
+    setBusy(false);
+  };
+  return (
+    <div className="brain-source-account">
+      <span className="muted small">
+        Signed in to {hostOf(siteUrl)} as {email}
+      </span>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={busy}
+        onClick={() => onOpen(true)}
+      >
+        Change
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={busy}
+        onClick={() => void signOut()}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}

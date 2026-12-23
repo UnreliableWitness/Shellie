@@ -122,6 +122,14 @@ export class ConfluenceClient {
     );
   }
 
+  /** Every current page of a space, without its text: what a person chooses from. */
+  pageTitles(spaceId: string): Promise<Container[]> {
+    return this.list(
+      `/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=250`,
+      ContainerSchema,
+    );
+  }
+
   /** The page's status ('current', 'trashed', 'archived') and space, or null when it cannot be found. */
   async pageState(
     id: string,

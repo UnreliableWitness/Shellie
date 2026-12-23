@@ -9,9 +9,9 @@ import {
   type BrainAgent,
   type BrainOptions,
   type BrainView,
-  type BrainWiki,
+  type WikiChoice,
 } from '../../../shared/brain';
-import { azureOnly } from '../../../shared/trackers';
+import { isConfluence, wikiLabel } from '../../../shared/brainWiki';
 import type { Connection } from '../../../shared/types';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
@@ -24,7 +24,7 @@ import {
   isMember,
   SharingControls,
 } from '../../components/brain/SharingControls';
-import { WikiRootPicker } from '../../components/brain/WikiRootPicker';
+import { WikiKindPicker } from '../../components/brain/confluence/WikiKindPicker';
 import { useReaderStatus } from '../../components/PhoneSection';
 import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
@@ -100,7 +100,9 @@ export function CreateBrainForm({
   const [name, setName] = useState(`${connection.project} brain`);
   const [project, setProject] = useState(connection.project);
   const [path, setPath] = useState<string | null>(null);
-  const [wiki, setWiki] = useState<BrainWiki | null>(null);
+  const [wiki, setWiki] = useState<WikiChoice | null>(null);
+  /** Each brain made starts the choice of a wiki over. */
+  const [made, setMade] = useState(0);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const [picked, setPicked] = useState<BrainAgent | null>(null);
   useEffect(() => {
@@ -148,6 +150,7 @@ export function CreateBrainForm({
       setName(`${connection.project} brain`);
       setPath(null);
       setWiki(null);
+      setMade((n) => n + 1);
       onCreated?.(created);
     } catch (e) {
       setError(errorMessage(e));
@@ -181,7 +184,8 @@ export function CreateBrainForm({
         value={project}
         onChange={(e) => {
           setProject(e.target.value);
-          setWiki(null);
+          // The wikis are the project's; Confluence is not.
+          if (wiki && !isConfluence(wiki)) setWiki(null);
         }}
       />
       <label htmlFor={`${id}-agent`}>Agent</label>
@@ -227,19 +231,15 @@ export function CreateBrainForm({
           </button>
         ) : null}
       </div>
-      {azureOnly(connection) ? (
-        <WikiRootPicker
-          connectionId={connection.id}
-          project={settledProject}
-          value={wiki}
-          onChange={setWiki}
-          disabled={settledProject !== project.trim()}
-        />
-      ) : (
-        <p className="small muted">
-          A wiki can be read into a brain for Azure DevOps projects only.
-        </p>
-      )}
+      <WikiKindPicker
+        key={made}
+        connection={connection}
+        project={settledProject}
+        value={wiki}
+        onChange={setWiki}
+        projectPending={settledProject !== project.trim()}
+        optional
+      />
       {error ? (
         <div className="conn-status-bad" role="alert">
           {error}
@@ -385,6 +385,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
     if (Number.isInteger(n) && n > 0 && n !== brain.options.dailyTokenCap)
       void update({ dailyTokenCap: n });
   };
+  const wiki = wikiLabel(brain);
   const archive = () =>
     run(brain.archived ? 'restore' : 'archive', () =>
       api().invoke('brain:update', brain.id, {
@@ -408,8 +409,8 @@ function BrainCard({ brain }: { brain: BrainView }) {
       </div>
       <div className="mono small">{brain.path}</div>
       <div className="small muted">
-        {brain.wiki
-          ? `${brain.wiki.wikiName}, ${brain.wiki.rootPath === '/' ? 'whole wiki' : brain.wiki.rootPath}`
+        {wiki
+          ? `${wiki.name}, ${wiki.start ?? (brain.confluence ? 'whole space' : 'whole wiki')}`
           : 'No wiki'}
       </div>
       <div className="row small">

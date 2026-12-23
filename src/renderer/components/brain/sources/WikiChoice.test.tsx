@@ -133,18 +133,113 @@ describe('WikiChoice', () => {
     expect(follow()).toBeEnabled();
   });
 
-  it('offers no list for a GitHub project', () => {
+  const confluence = {
+    'confluence:sites': () => [
+      { siteUrl: 'https://acme.atlassian.net', email: 'ann@acme.example' },
+    ],
+    'confluence:spaces': () => [{ id: '1', key: 'HB', name: 'Handbook' }],
+    'confluence:pages': () => [],
+  };
+  const COPIED =
+    'Everyone who shares this brain can read what is copied. Pages only some people may view in Confluence are left out.';
+  const UPDATE =
+    'Colleagues need the latest Shellie to see this wiki in Sources.';
+
+  it('offers Confluence next to the wikis of an Azure DevOps project', async () => {
+    const update = vi.fn((..._args: unknown[]) => brainView());
+    const { calls, tracked } = setup({
+      ...confluence,
+      'brain:update': update as never,
+    });
+    render(<WikiChoice brain={brain} />);
+    await choose();
+    expect(screen.queryByText(COPIED)).toBeNull();
+    await userEvent.click(screen.getByRole('radio', { name: 'Confluence' }));
+    // The other kind's choice does not stay behind.
+    expect(follow()).toBeDisabled();
+    expect(screen.queryByLabelText('Wiki')).toBeNull();
+    expect(screen.getByText(COPIED)).toBeInTheDocument();
+    expect(screen.queryByText(UPDATE)).toBeNull();
+    await userEvent.click(
+      await screen.findByRole('option', { name: /Handbook/ }),
+    );
+    await userEvent.click(follow());
+    await waitFor(() =>
+      expect(calls.map((c) => c.channel)).toContain('brain:refresh'),
+    );
+    expect(update).toHaveBeenCalledWith(brain.id, {
+      wiki: {
+        kind: 'confluence',
+        siteUrl: 'https://acme.atlassian.net',
+        spaceId: '1',
+        spaceKey: 'HB',
+        spaceName: 'Handbook',
+        rootPageId: null,
+        rootTitle: null,
+      },
+    });
+    expect(tracked).toContainEqual(
+      expect.objectContaining({
+        props: {
+          action: 'sources-action',
+          step: 'choose-wiki',
+          source: 'wiki',
+          wiki: 'confluence',
+        },
+      }),
+    );
+  });
+
+  it('offers a GitHub project Confluence alone', async () => {
     useStore.setState({
       connections: [{ ...connection, provider: 'github' } as Connection],
     });
-    setup();
+    const { calls } = setup(confluence);
     render(<WikiChoice brain={brain} />);
     expect(
-      screen.getByText(
-        'A wiki can be read into a brain for Azure DevOps projects only.',
-      ),
+      await screen.findByRole('option', { name: /Handbook/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText('Wiki')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(calls.some((c) => c.channel === 'brain:wikis')).toBe(false);
+  });
+
+  it('leaves Confluence to the keeper of a shared brain', async () => {
+    const shared = {
+      ...brain,
+      sharing: { home: 'company' } as never,
+      keeper: { installId: 'i2', name: 'Anna', me: false, members: [] },
+    };
+    const only = 'Only Anna can choose Confluence for this brain.';
+    const { calls } = setup(confluence);
+    const { unmount } = render(<WikiChoice brain={shared} />);
+    expect(screen.getByRole('radio', { name: 'Confluence' })).toBeDisabled();
+    expect(screen.getByText(only)).toBeInTheDocument();
+    await choose();
+    expect(follow()).toBeEnabled();
+    unmount();
+
+    useStore.setState({
+      connections: [{ ...connection, provider: 'github' } as Connection],
+    });
+    render(<WikiChoice brain={shared} />);
+    expect(screen.getByText(only)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(calls.some((c) => c.channel === 'confluence:sites')).toBe(false);
+  });
+
+  it('tells the keeper of a shared brain that colleagues need to update', async () => {
+    setup(confluence);
+    render(
+      <WikiChoice
+        brain={{
+          ...brain,
+          sharing: { home: 'company' } as never,
+          keeper: { installId: 'i1', name: 'Ann', me: true, members: [] },
+        }}
+      />,
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Confluence' }));
+    expect(screen.getByText(UPDATE)).toBeInTheDocument();
   });
 
   it('says so when the project is not connected here', () => {
