@@ -41,6 +41,10 @@ This was also in released versions, for items nobody started. Somebody answered 
 - For real on 2026-12-23, with Claude Code (haiku) on the Azure DevOps test project: an item without tags, started this way, checked, built across a quit, and opened as a pull request, in two minutes. The item is closed and the pull request abandoned. `SHELLIE_REAL_START=person` in `realBuild.test.ts` does it again.
 - The rows and the menus in a browser with sample data, light and dark, 1280 and 900 wide.
 
+## Also: a setup on Windows whose end was not known
+
+On Windows a terminal can close just before the exit code of its program is there; node-pty then says that it ended without a code. A person's Setup tab only missed the number, but the Implementer took it as a setup that may have failed, gave the item back and let the repository rest. The terminal host now waits up to three seconds for the code (`LATE_CODE_MS` in `src/main/terminalHost/host.ts`), for every tab. A host that was started by an older Shellie keeps the old way until its last tab is closed.
+
 ## Known gaps
 
 - Not run for real on GitHub, nor on Windows, nor for Triage.

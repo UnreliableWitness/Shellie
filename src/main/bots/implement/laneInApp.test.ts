@@ -757,6 +757,8 @@ describe('the lane in the app', () => {
         );
       for (let min = 0; min <= 180; min += 6) {
         vi.setSystemTime(began + min * 60_000);
+        // Also what runs every minute: on Windows a task whose folder is still in use goes a little later.
+        await s.tick();
         await s.bots.lookNow('c1');
         // Also one that is handed over and did not begin: the clock stands still until it ended.
         await waitUntil(
@@ -779,9 +781,13 @@ describe('the lane in the app', () => {
       await a.h['repos:setOverride'](a.repoId, 'setup', []);
       vi.setSystemTime(began + 190 * 60_000);
       await s.bots.lookNow('c1');
+      await s.tick();
       await waitUntil(
         () => s.builds.all('c1')[0]?.state === 'ready' && !s.lane.busy(),
-      );
+        60_000,
+      ).catch(() => {
+        throw new Error(`After the settings changed: ${went()}`);
+      });
       expect(kinds(a)).toEqual(['clear', 'build', 'review']);
       await s.bots.quit();
     }, 240_000);
