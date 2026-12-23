@@ -17,6 +17,8 @@ type TaskCtx = {
   base: Extract<Attribution, { level: 'task' }> | null;
   homeRepo: string;
   sessions: string[];
+  /** Those a bot worked in: they count for the task wherever their agent stood. */
+  botSessions: string[];
   worktrees: { path: string; repo: string }[];
   /** Open periods as epoch ms; an open end is Infinity. */
   periods: [number, number][];
@@ -43,6 +45,7 @@ export type AttributionContext = {
   tasks: TaskCtx[];
   byId: Map<string, TaskCtx>;
   bySession: Map<string, TaskCtx>;
+  byBotSession: Map<string, TaskCtx>;
   repos: RepoCtx[];
   brains: Map<string, BrainCtx>;
   /**
@@ -155,6 +158,7 @@ export function attributionContext(
           ...usageSessions(t.id),
         ]),
       ],
+      botSessions: t.botSessions ?? [],
       worktrees: taskWorkspaces(t).map((w) => ({
         path: w.worktreePath,
         repo: repoById.get(w.repoId)?.name ?? '',
@@ -180,6 +184,9 @@ export function attributionContext(
   });
   const bySession = new Map<string, TaskCtx>();
   for (const t of taskCtx) for (const s of t.sessions) bySession.set(s, t);
+  const byBotSession = new Map(
+    taskCtx.flatMap((t) => t.botSessions.map((s) => [s, t] as const)),
+  );
   const dreamsDirs = dreamsDir === '' ? [] : bothPaths(dreamsDir);
   const botsDirs = bots ? bothPaths(bots.dir) : [];
   return {
@@ -194,6 +201,7 @@ export function attributionContext(
     tasks: taskCtx,
     byId: new Map(taskCtx.map((t) => [t.id, t])),
     bySession,
+    byBotSession,
     repos: repoCtx,
     brains: new Map(brains.map((b) => [b.id, b])),
     dreamsDirs,
@@ -286,7 +294,10 @@ function forTask(
   };
 }
 
-/** The task a record belongs to (by task id, a Claude session of its tabs or usage, or OpenCode folder within an open period), and the repo it names. */
+/**
+ * The task a record belongs to, and the repo it names: by task id, a Claude session of its tabs or usage, an OpenCode
+ * session of a bot (a helper's by the session that started it), or an OpenCode folder within an open period.
+ */
 export function taskOf(
   r: BudgetRecord,
   ctx: AttributionContext,
@@ -300,6 +311,14 @@ export function taskOf(
   const cwd = r.cwd;
   if (!cwd || r.tool !== 'opencode') return null;
   const { worktrees } = factsOf(cwd, ctx);
+  const ofBot =
+    ctx.byBotSession.get(r.sessionId) ??
+    (r.parentSessionId ? ctx.byBotSession.get(r.parentSessionId) : undefined);
+  if (ofBot)
+    return {
+      t: ofBot,
+      repo: worktrees.find((w) => w.t === ofBot)?.repo ?? ofBot.homeRepo,
+    };
   if (worktrees.length === 0) return null;
   const at = Date.parse(r.at);
   let best: { t: TaskCtx; repo: string; len: number } | null = null;

@@ -20,7 +20,10 @@ export type BuildAgentCall = {
   log: { project: string; id: string };
   /** Takes secret values out of a text (`LeakWatch.mask`). */
   mask: (text: string) => string;
-  heard: Heard;
+  heard: Heard & {
+    /** A helper of the agent has a session of its own (OpenCode). */
+    helper?: (id: string) => Promise<void>;
+  };
   /** Aborted with a `BotLimitReached` as its reason, the call ended at a limit. */
   signal: AbortSignal;
   /** Each line the agent prints, masked (`buildStepOf`). */

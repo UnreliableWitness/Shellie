@@ -166,6 +166,30 @@ describe('attribute', () => {
     });
   });
 
+  it('gives a bot’s OpenCode sessions to its task wherever they ran, a helper’s by its parent', () => {
+    const t = task({ id: 't1', worktreePath: '/wt/t1', botSessions: ['B1'] });
+    const other = task({ id: 't2', worktreePath: '/wt/t2' });
+    const ctx = attributionContext([t, other], repos, connections);
+    const of = (o: Partial<BudgetRecord>) =>
+      attribute(rec({ id: 'oc:1', tool: 'opencode', ...o }), ctx);
+    const mine = { level: 'task', taskId: 't1', repo: 'web' };
+    // The reviewer stands outside every worktree.
+    expect(of({ sessionId: 'B1', cwd: '/data/builds/b1/work' })).toMatchObject(
+      mine,
+    );
+    expect(
+      of({ sessionId: 'H1', parentSessionId: 'B1', cwd: '/data/builds/b1' }),
+    ).toMatchObject(mine);
+    expect(of({ sessionId: 'B1', cwd: '/wt/t2' })).toMatchObject(mine);
+    // A person's own session is still found by its folder alone.
+    expect(of({ sessionId: 'P1', cwd: '/wt/t2' })).toMatchObject({
+      taskId: 't2',
+    });
+    expect(of({ sessionId: 'P1', cwd: '/data/builds/b1' }).level).not.toBe(
+      'task',
+    );
+  });
+
   it('ignores OpenCode in a reused worktree before the task opened', () => {
     const a = task({
       id: 'A',

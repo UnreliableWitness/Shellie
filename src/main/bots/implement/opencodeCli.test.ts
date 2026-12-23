@@ -229,6 +229,7 @@ function make(
       heard: {
         session: async (id: string) => void said.push(`session ${id}`),
         mark: async (m: string) => void said.push(`mark ${m}`),
+        helper: async (id: string) => void said.push(`helper ${id}`),
         used: async () => undefined,
       },
       signal: new AbortController().signal,
@@ -399,6 +400,20 @@ describe('how OpenCode is started', () => {
       end: 'failed',
       reason: 'OpenCode stopped before it was done',
     });
+  });
+
+  it('tells the session and those of its helpers, each once', async () => {
+    const says = { type: 'shellie', says: 'session' };
+    const x = make({
+      lines: good,
+      events: [
+        { ...says, id: 's1', parent: null },
+        { ...says, id: 's2', parent: 's1' },
+        { ...says, id: 's2', parent: 's1' },
+      ],
+    });
+    await x.call();
+    expect(x.said).toEqual(['mark mark-1', 'session s1', 'helper s2']);
   });
 
   it('tells what it does when a tool starts', async () => {

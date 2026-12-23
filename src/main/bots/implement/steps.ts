@@ -236,6 +236,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
                   await keepSession(b, id);
                   await heard.session(id);
                 },
+                helper: (id) => keepSession(b, id),
                 mark: heard.mark,
                 used: (total) => {
                   used = total;

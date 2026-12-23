@@ -99,6 +99,7 @@ const asBudget = (r: CostRecord, i: Input): BudgetRecord => ({
   cwd: i.c,
   fast: r.fast,
   ...(i.t ? { taskId: i.t } : {}),
+  ...(i.p ? { parentSessionId: i.p } : {}),
   ...tokensIn(r),
 });
 

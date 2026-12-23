@@ -269,12 +269,18 @@ export function buildAgent(d: BuildAgentDeps) {
     };
     let known = session;
     let told = '';
+    const helpers = new Set<string>();
     const tellNews = () => {
       const { session: now } = agent;
       if (now !== null && now !== known) {
         known = now;
         tell(() => o.heard.session(now));
       }
+      for (const id of agent.helpers?.() ?? [])
+        if (!helpers.has(id)) {
+          helpers.add(id);
+          tell(async () => o.heard.helper?.(id));
+        }
       const used = agent.used();
       if (used.tokens === 0 || JSON.stringify(used) === told) return;
       told = JSON.stringify(used);
