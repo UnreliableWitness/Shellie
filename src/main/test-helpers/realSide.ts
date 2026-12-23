@@ -25,7 +25,12 @@ export type Side = {
   registry: TrackerRegistry;
   token: () => Promise<string>;
   tracker: Tracker;
-  create: (o: { title: string; text: string }) => Promise<Made>;
+  /** `tags`: those of a triaged item when left out. */
+  create: (o: {
+    title: string;
+    text: string;
+    tags?: string[];
+  }) => Promise<Made>;
   close: (id: number) => Promise<unknown>;
   /** What a pull request says of itself. */
   pullText: (pr: {
@@ -111,14 +116,14 @@ function azure(dir: string): Side {
         { status: 'abandoned' },
         'application/json',
       ),
-    create: async ({ title, text }) => {
+    create: async ({ title, text, tags = TRIAGED }) => {
       const { id } = await patch(
         `/${PROJECT}/_apis/wit/workitems/$Issue?api-version=7.1`,
         'POST',
         [
           field('Title', title),
           field('Description', text),
-          field('Tags', TRIAGED.join('; ')),
+          ...(tags.length > 0 ? [field('Tags', tags.join('; '))] : []),
         ],
       );
       return { id, repo: null };
@@ -168,11 +173,11 @@ async function github(dir: string): Promise<Side> {
       client.rest('PATCH', `/repos/${OWNER}/${TEST_REPO}/pulls/${pr.id}`, {
         state: 'closed',
       }),
-    create: async ({ title, text }) => {
+    create: async ({ title, text, tags = TRIAGED }) => {
       const { number } = await client.rest<{ number: number }>('POST', issues, {
         title,
         body: text,
-        labels: ['bug', ...TRIAGED],
+        labels: ['bug', ...tags],
       });
       return { id: number, repo: TEST_REPO };
     },
