@@ -59,6 +59,8 @@ describe('SiteStore', () => {
   it('lists sites without their tokens', async () => {
     const { store } = await make();
     await store.set(acme);
+    expect(store.signedInAt(acme.siteUrl)).toEqual(expect.any(String));
+    expect(store.signedInAt('https://none.atlassian.net')).toBeNull();
     expect(store.list()).toEqual([
       { siteUrl: acme.siteUrl, email: acme.email },
     ]);

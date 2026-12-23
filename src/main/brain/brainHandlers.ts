@@ -1325,6 +1325,10 @@ export function createBrainHandlers(
         d.confluence?.sites
           .list()
           .find((x) => x.siteUrl === b.confluence?.siteUrl)?.email ?? null,
+      confluenceSignedInAt:
+        (b.confluence &&
+          d.confluence?.sites.signedInAt(b.confluence.siteUrl)) ??
+        null,
     };
   };
   const sourceAdded = (

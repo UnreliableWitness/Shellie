@@ -343,6 +343,20 @@ describe('wiki row of a brain that follows Confluence', () => {
     });
   });
 
+  it('asks neither again once a newer sign-in was given, for this brain or another one', () => {
+    const asked: Record<string, number>[] = [{ signIn: 1 }, { lost: 38 }];
+    for (const counts of asked) {
+      const failed = run('wiki', 1, 'failed', counts);
+      const needs = (confluenceSignedInAt: string) =>
+        rowOf(
+          { brain: brain({ confluenceSignedInAt }), runs: runs(failed) },
+          'wiki',
+        ).needs?.action;
+      expect(needs(at(0))).toBe('refresh-wiki');
+      expect(needs(at(3))).not.toBe('refresh-wiki');
+    }
+  });
+
   it('asks to connect on a computer that never was, such as a new keeper’s', () => {
     const r = rowOf({ brain: brain({ confluenceEmail: null }) }, 'wiki');
     expect(r).toMatchObject({

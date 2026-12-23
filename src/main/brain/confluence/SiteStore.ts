@@ -44,6 +44,8 @@ const FileSchema = z.object({
       email: z.string(),
       apiBase: z.string(),
       tokenCiphertext: z.string(),
+      /** When the sign-in was given. */
+      at: z.string(),
     }),
   ),
 });
@@ -75,6 +77,13 @@ export class SiteStore {
     }));
   }
 
+  /** When the sign-in to a site was given; null: there is none. */
+  signedInAt(siteUrl: string): string | null {
+    return (
+      this.store.value.sites.find((x) => x.siteUrl === siteUrl)?.at ?? null
+    );
+  }
+
   /** The sign-in with its token; null when there is none or the token cannot be read. */
   async get(siteUrl: string): Promise<ConfluenceSignIn | null> {
     const s = this.store.value.sites.find((x) => x.siteUrl === siteUrl);
@@ -102,6 +111,7 @@ export class SiteStore {
           email: s.email,
           apiBase: s.apiBase,
           tokenCiphertext,
+          at: new Date().toISOString(),
         },
       ];
     });

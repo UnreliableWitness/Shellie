@@ -9,6 +9,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
   wiki: null,
   confluence: null,
   confluenceEmail: null,
+  confluenceSignedInAt: null,
   sharing: null,
   templatesVersion: 6,
   options: {

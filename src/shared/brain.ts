@@ -753,6 +753,8 @@ export type BrainView = Brain & {
   newerShellie: boolean;
   /** Who is signed in on this computer to the Confluence site it follows; null: nobody, or it follows none. */
   confluenceEmail: string | null;
+  /** When that sign-in was given: what an earlier refresh said of the sign-in no longer holds. */
+  confluenceSignedInAt: string | null;
 };
 
 /** Who keeps a shared brain (`me`: this install) and the members who could take it over (the keeper left out). */

@@ -10,6 +10,7 @@ Step 3 of 3 of `docs/superpowers/specs/2026-12-23-confluence-wiki-design.md`; pl
 - **Shared brains.** Only the keeper's computer chooses and refreshes Confluence; main refuses others. A new keeper is asked to connect the site.
 - **What the row says.** Pages left out (view-restricted ones and what is under them), a sign-in that no longer works, and, when many pages vanish at once, whether they may go.
 - **Is the sign-in good?** Atlassian does not refuse a wrong or expired token: it answers as to an anonymous visitor, 404 or, on a site open to all, only what everyone may see. Taken at face value, pages would look deleted. So every connect, list and refresh first asks who is signed in (`ConfluenceClient.check`).
+- A sign-in given after a failed refresh takes back what that refresh asked, on every brain of the site.
 - Links to `*.atlassian.net` and `id.atlassian.com` may now open in the browser.
 - The Read tree calls the copy "Copied wiki" (was "DevOps wiki").
 
@@ -27,3 +28,8 @@ In the dev app on the test site: a wrong token refused; the whole space followed
 - Inline code that holds a backtick, inside a table cell, comes out broken.
 - `brain/confluence.json` is not on the list of files agents may not write, as `brain/shared.json` is not: that needs a new skills version.
 - The app offers no way to follow another wiki once one is chosen, as before.
+- A brain deleted while its wiki is read, when that read then fails, can leave a folder with only `.mirror` in it.
+- "Remove N pages" pressed while a refresh is already reading has to be pressed again.
+- A brain that is busy is only noticed after the space is read.
+- A chosen space or page beyond the first 50 of a list is not shown as chosen.
+- Until the keeper's computer is connected, the run log gets a failed refresh every hour.

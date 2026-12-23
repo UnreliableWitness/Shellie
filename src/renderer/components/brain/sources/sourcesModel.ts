@@ -183,7 +183,8 @@ function runsElsewhere(row: SourceRow, brain: BrainView): SourceRow {
 /** What a Confluence wiki asks of the person whose computer reads it; null: nothing. */
 function confluenceNeeds(
   brain: BrainView,
-  counts: Record<string, number>,
+  /** The last refresh, when it failed. */
+  failed: BrainRunView | null,
 ): Pick<SourceRow, 'tone' | 'state' | 'needs'> | null {
   if (!brain.confluence || brain.archived) return null;
   const host = siteHost(brain.confluence.siteUrl);
@@ -197,6 +198,12 @@ function confluenceNeeds(
         action: 'connect-confluence',
       },
     };
+  // A sign-in given since may see everything again: only a refresh can tell.
+  const since = brain.confluenceSignedInAt;
+  const counts =
+    failed && (!since || Date.parse(failed.at) >= Date.parse(since))
+      ? failed.counts
+      : {};
   if (counts.signIn)
     return {
       tone: 'bad',
@@ -317,7 +324,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
     );
   }
   const failed = last?.outcome === 'failed';
-  const asks = confluenceNeeds(brain, failed ? last.counts : {});
+  const asks = confluenceNeeds(brain, failed ? last : null);
   return runsElsewhere(
     {
       ...row,

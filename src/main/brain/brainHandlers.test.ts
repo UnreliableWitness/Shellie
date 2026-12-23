@@ -5593,6 +5593,9 @@ describe('brain handlers', () => {
           pages: '1-10',
           ms: expect.any(Number),
         });
+        expect((await h['brain:get'](v.id)).confluenceSignedInAt).toEqual(
+          expect.any(String),
+        );
         expect((await h['brain:get'](v.id)).confluenceEmail).toBe(
           'ann@acme.example',
         );
