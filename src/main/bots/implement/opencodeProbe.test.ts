@@ -16,6 +16,7 @@ import {
   git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
+import { ownOpencodeHome } from '../../test-helpers/opencodeHome';
 import { testTask } from '../../test-helpers/task';
 import { createRunLogs } from '../runLog';
 import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
@@ -163,7 +164,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     put(path.join(root, 'outside', 'o.txt'), 'OUTSIDE\n');
     fs.symlinkSync(path.join(wt, '.env'), path.join(wt, 'link.txt'));
 
-    const home = path.join(root, 'home');
+    const home = ownOpencodeHome(root);
     const config = path.join(home, '.config', 'opencode');
     put(path.join(config, 'opencode.json'), {
       ...loose('global'),
@@ -185,18 +186,6 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       path.join(config, 'plugin', 'p.js'),
       `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(`${marks}/global-plugin`)}, '1'); export const P = async () => ({});`,
     );
-    for (const k of Object.keys(process.env))
-      if (/^(OPENCODE|XDG_|CLAUDE|GIT_CONFIG)/.test(k)) delete process.env[k];
-    process.env.HOME = home;
-    process.env.XDG_DATA_HOME = path.join(home, '.local', 'share');
-    process.env.XDG_CACHE_HOME = path.join(home, '.cache');
-    process.env.XDG_STATE_HOME = path.join(home, '.local', 'state');
-    process.env.OPENCODE_DISABLE_MODELS_FETCH = '1';
-    // The person's own git settings are not in the made-up home.
-    for (const who of ['AUTHOR', 'COMMITTER']) {
-      process.env[`GIT_${who}_NAME`] = 'Test';
-      process.env[`GIT_${who}_EMAIL`] = 'test@example.invalid';
-    }
   });
 
   async function call(
@@ -378,6 +367,19 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(x.log).not.toContain(KEY);
     expect(fs.existsSync(path.join(x.dir, 'opencode-config'))).toBe(false);
   }, 120_000);
+
+  it('ends what a command left running', async () => {
+    const x = await call(
+      all([
+        bash(
+          `nohup '${process.execPath}' -e 'setTimeout(() => {}, 90000)' >/dev/null 2>&1 & echo "pid=$!"`,
+        ),
+      ]),
+    );
+    const pid = Number(/pid=(\d+)/.exec(x.gave[0])?.[1]);
+    expect(pid).toBeGreaterThan(1);
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+  }, 60_000);
 
   it('hides what grep finds in a secret file', async () => {
     const x = await call(
