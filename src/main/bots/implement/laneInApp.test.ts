@@ -272,6 +272,10 @@ describe('the lane in the app', () => {
     await one.bots.quit();
     const [b] = one.builds.all('c1');
     await one.builds.save({ ...b, model: 'lab/m1', agent: 'opencode' });
+    a.settings.bots.projects.c1.accepted.implementer = botGrant(
+      'implementer',
+      'lab/m1',
+    );
     a.titled((title) =>
       title === `Shellie bot build ${b.rounds[0].mark}` ? 'lost-1' : null,
     );

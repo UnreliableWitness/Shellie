@@ -33,7 +33,8 @@ The Implementer can build and review with OpenCode 1.17.20 or later, beside Clau
 ## Checked
 
 - `opencodeProbe.test.ts` starts the real OpenCode (1.19.3, macOS) against a made-up model on this computer, in folders of its own: a repository and a global configuration full of loose rules, tools and servers, tries to read secrets, push and write elsewhere, a helper, a review, a limit, a missing guard. It costs nothing and is skipped by default. Run it for each new version of OpenCode; the command is in the file.
-- `realAgent.test.ts` has an OpenCode variant that only takes the free model.
+- `realAgent.test.ts` has an OpenCode variant that only takes the free model. Run for real on 2026-12-23: build, go on and review once, and build and go on again with the last changes. The Claude Code variant passed on the same day with those changes.
+- The bot's page in a browser with sample data, light and dark, 1280 and 900 wide: the OK asked again for OpenCode, allowed, and an OpenCode that is too old.
 
 ## Known gaps
 
