@@ -41,3 +41,30 @@ export const INSTALL_COMMANDS: Record<AgentId, string> = {
   copilot: 'npm i -g @github/copilot',
   opencode: 'npm i -g opencode-ai',
 };
+
+/** The first OpenCode that keeps to Shellie's limits when nobody watches it (tried on 1.17.20 to 1.19.6). */
+export const OPENCODE_BUILDS_FROM = '1.17.20';
+
+const isBefore = (version: string, first: string): boolean => {
+  const [a, b] = [version, first].map((v) =>
+    v.split(/[-+]/)[0].split('.').map(Number),
+  );
+  const at = b.findIndex((n, i) => a[i] !== n);
+  // A test version comes before the version it is named after.
+  return at === -1 ? version.includes('-') : !(a[at] > b[at]);
+};
+
+/** Why the OpenCode of this computer cannot build, in a sentence; null when it can. `null`: not looked for yet. */
+export function whyNoOpencode(probe: AgentProbe | null): string | null {
+  if (probe === null) return 'Shellie is still looking for OpenCode.';
+  if (!probe.found)
+    return probe.timedOut
+      ? 'Shellie could not find out whether OpenCode is on this computer.'
+      : 'OpenCode is not on this computer.';
+  const needs = `Building needs OpenCode ${OPENCODE_BUILDS_FROM} or later`;
+  if (probe.version === null)
+    return `${needs}, and Shellie cannot tell which version is on this computer.`;
+  return isBefore(probe.version, OPENCODE_BUILDS_FROM)
+    ? `${needs}, and this computer has ${probe.version}.`
+    : null;
+}

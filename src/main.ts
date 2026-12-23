@@ -238,7 +238,11 @@ import {
   type EffectiveConfig,
 } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
-import { opencodeModels, runProbe } from './main/services/agentDetector';
+import {
+  opencodeModels,
+  probeAgent,
+  runProbe,
+} from './main/services/agentDetector';
 import { RETRY_EVERY_MS as CLEANUP_RETRY_EVERY_MS } from './main/services/worktreeCleanup';
 import { RepoRegistry } from './main/services/RepoRegistry';
 import { taskWorkspaces } from './shared/workspaces';
@@ -1939,10 +1943,15 @@ async function boot(): Promise<void> {
         { path: userData, as: 'Shellie’s folder' },
         { path: app.getPath('home'), as: '~' },
       ],
-      sessionExists: claudeSessionExists,
+      sessionExists: (id) =>
+        claudeSessionExists(id) || openCodeSessions.sessionExists(id) === true,
       openClaude: async (taskId, session) => {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
         return taskServices.openClaude(taskId, session);
+      },
+      openOpencode: async (taskId, session, model) => {
+        if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
+        return taskServices.openOpencode(taskId, session, model);
       },
       work: (work) => broadcast('bot:work', work),
       buildLine: (line) => broadcast('build:line', line),
@@ -2977,6 +2986,7 @@ async function boot(): Promise<void> {
                 handlers,
                 usage,
                 sessionExists: claudeSessionExists,
+                probeOpencode: () => probeAgent(platform, runProbe, 'opencode'),
                 onLine: (buildId, line) => botApi.buildLine(buildId, line),
               },
             }

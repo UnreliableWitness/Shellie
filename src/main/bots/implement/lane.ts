@@ -5,6 +5,7 @@ import {
   isUnbilled,
   type Build,
 } from '../../../shared/botBuild';
+import { whyNoOpencode, type AgentProbe } from '../../../shared/agents';
 import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
@@ -71,6 +72,8 @@ export type LaneDeps = {
   mayBuild: (project: string, bot: BotPage) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   usage: Pick<UsageStore, 'setBillable'>;
+  /** The OpenCode of this computer; null while that is not known. */
+  opencode: () => AgentProbe | null;
   /** `StepsDeps.root`. */
   root: string;
   /** Ends every process that has this mark of an agent call (`BuildRound.mark`). */
@@ -530,7 +533,7 @@ export function createLane(d: LaneDeps) {
         d.mayBuild(project, bot) &&
         by !== null &&
         isBotModel(by) &&
-        whyNoBuild(by) === null &&
+        whyNoBuild(by, whyNoOpencode(d.opencode())) === null &&
         d.room({ project, bot: bot.id }).left > 0 &&
         !(practising && builds.practisedToday())
       );
@@ -611,6 +614,7 @@ export function createLane(d: LaneDeps) {
       asleep = false;
       void tick();
     },
+    whyNoOpencode: (): string | null => whyNoOpencode(d.opencode()),
     /** Whether an agent or a command of a build runs now. */
     busy: (): boolean => going !== null,
     current: (): Build | null => builds.current(),

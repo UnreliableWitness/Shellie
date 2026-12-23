@@ -297,6 +297,9 @@ describe('the lane in the app', () => {
         opened.push({ session, atWork: two.lane.busy() });
         return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
       },
+      openOpencode: async () => {
+        throw new Error('It was Claude Code');
+      },
       drafts: createDraftStore(a.data),
       botsDir: a.data,
       git: new GitClient(),

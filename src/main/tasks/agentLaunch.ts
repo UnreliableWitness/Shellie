@@ -64,6 +64,8 @@ export type LaunchOptions = {
   resume?: boolean;
   /** Set last, over everything Shellie sets. */
   extraEnv?: Record<string, string>;
+  /** OpenCode starts with this model, in place of the person's own. */
+  opencodeModel?: string;
   /** Extra arguments of a run command (`shellie run`), passed as arguments and never in its command line. */
   runArgs?: string[];
   /**
@@ -449,7 +451,11 @@ export function createAgentLaunch(deps: {
     if (def.kind === 'run' && def.command)
       return platform.runCommand(def.command, o.runArgs);
     if (def.kind === 'copilot') return platform.copilotCommand();
-    if (def.kind === 'opencode') return platform.opencodeCommand(own?.opencode);
+    if (def.kind === 'opencode')
+      return platform.opencodeCommand(own?.opencode, [
+        ...(def.sessionId ? ['--session', def.sessionId] : []),
+        ...(o.opencodeModel ? ['-m', o.opencodeModel] : []),
+      ]);
     return platform.interactiveShell();
   };
 

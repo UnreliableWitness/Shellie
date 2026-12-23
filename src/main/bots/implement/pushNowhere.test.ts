@@ -57,7 +57,11 @@ describe('a push of an agent', () => {
     commitFile(part, 'p.txt', 'p');
     git(
       repo,
-      ...['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q'],
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'add',
+      '-q',
       part,
       'part',
     );
@@ -67,10 +71,7 @@ describe('a push of an agent', () => {
       ['fetch', 'origin'],
       ['fetch', origin],
       ['ls-remote', origin],
-      [
-        ...['-c', 'protocol.file.allow=always'],
-        ...['submodule', 'update', '--init'],
-      ],
+      ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init'],
     ])
       expect(agent(...args), args.join(' ')).toMatchObject({ status: 0 });
     expect(git(path.join(repo, 'part'), 'log', '--format=%s', '-1')).toContain(

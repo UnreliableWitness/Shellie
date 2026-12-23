@@ -2757,6 +2757,7 @@ describe('the Brain keeper on the screens', () => {
     const build = aBuild({ project: P, runId: 'im1', state: 'stuck' });
     const lane = {
       all: () => [build],
+      whyNoOpencode: () => null,
       state: () => ({
         current: null,
         going: false,

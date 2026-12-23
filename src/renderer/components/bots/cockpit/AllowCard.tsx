@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { botModelLabel, botSeen, whyNoBuild } from '../../../../shared/bots';
+import { botModelLabel, botSeen } from '../../../../shared/bots';
 import { itemName } from '../../../../shared/botPr';
 import { needsPerson } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
@@ -113,7 +113,7 @@ export function AllowCard({
               from="allow"
             />
           </RunsWith>
-          {bot.kind === 'implementer' && <CanItBuild card={card} />}
+          {bot.kind === 'implementer' && <CanItBuild view={view} card={card} />}
         </section>
         {limit && (
           <BuildLimit
@@ -229,13 +229,15 @@ function RunsWith({
 }
 
 /** Which agents can build: said before the choice, and what follows from one that cannot. */
-function CanItBuild({ card }: { card: BotCard }) {
+function CanItBuild({ view, card }: { view: BotsView; card: BotCard }) {
   const { model } = card.agent;
-  const cannot = agentWords(model);
+  const cannot = agentWords(view, model);
   return (
     <p className={`small ${cannot ? 'text-warn' : 'muted'}`}>
       {cannot ??
-        `${whyNoBuild('opencode/any')} Shellie has not proved that it keeps to its limits there.`}
+        (view.building?.opencode
+          ? `Claude Code can build here. ${view.building.opencode}`
+          : 'Claude Code and OpenCode can both build. OpenCode does not in a repository that has an OpenCode plugin of its own.')}
     </p>
   );
 }

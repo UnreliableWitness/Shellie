@@ -1804,6 +1804,7 @@ export function createHandlers(s: Services): Handlers {
     prepared: PreparedTab,
     resume = false,
     extraEnv: Record<string, string> = {},
+    opencodeModel?: string,
   ): Promise<void> => {
     const spawnEnvironment = task.environment;
     let started: Promise<void>;
@@ -1812,6 +1813,7 @@ export function createHandlers(s: Services): Handlers {
         resume,
         extraEnv,
         runArgs: runArgs.get(def.id),
+        ...(opencodeModel ? { opencodeModel } : {}),
       });
       started = s.terminals.spawn({
         id: def.id,
@@ -3172,6 +3174,7 @@ export function createHandlers(s: Services): Handlers {
     taskId: string,
     def: NewTerminal,
     session: string | null = null,
+    opencodeModel?: string,
   ): Promise<TerminalDef> => {
     // Claimed first, as before secrets: a task that is not ready (finishing, discarded) refuses at once.
     claim(taskId, ['ready'], 'open a terminal in');
@@ -3182,6 +3185,8 @@ export function createHandlers(s: Services): Handlers {
       // A shell tab is named after the platform's shell (PowerShell, zsh), like the one setup opens.
       ...(def.kind === 'shell' ? { label: s.platform.shellLabel } : {}),
       ...(def.kind === 'claude' ? { sessionId: session ?? randomUUID() } : {}),
+      // OpenCode makes the id of a new one itself.
+      ...(def.kind === 'opencode' && session ? { sessionId: session } : {}),
     };
     // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
     // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
@@ -3198,6 +3203,8 @@ export function createHandlers(s: Services): Handlers {
             full,
             secrets,
             session !== null,
+            {},
+            opencodeModel,
           );
           break;
         }
@@ -3234,16 +3241,27 @@ export function createHandlers(s: Services): Handlers {
     return full;
   };
 
+  /** The task's tab that has this conversation already. */
+  const tabOf = (taskId: string, session: string | null) =>
+    session === null
+      ? undefined
+      : taskById(taskId).terminals.find((t) => t.sessionId === session);
   s.onTaskServices?.({
     ops,
     setup: taskSetup,
     pulls,
     launch,
     openClaude: async (taskId, session) =>
-      (session === null
-        ? undefined
-        : taskById(taskId).terminals.find((t) => t.sessionId === session)) ??
+      tabOf(taskId, session) ??
       openTab(taskId, { kind: 'claude', label: 'Claude Code' }, session),
+    openOpencode: async (taskId, session, model) =>
+      tabOf(taskId, session) ??
+      openTab(
+        taskId,
+        { kind: 'opencode', label: 'OpenCode' },
+        session,
+        session === null ? undefined : model,
+      ),
     commandsFor,
     testsEnv: (repo) =>
       secretsEnv(

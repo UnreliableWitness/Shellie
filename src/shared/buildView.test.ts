@@ -592,6 +592,9 @@ it('says how the tab of a take over goes on', () => {
   expect(view(b).tabNote).toBe(
     'The tab goes on in the bot’s conversation, with the bot’s model (Sonnet).',
   );
+  expect(view({ ...b, agent: 'opencode', model: 'lab/m1' }).tabNote).toBe(
+    'The tab goes on in the bot’s conversation, with the bot’s model (lab/m1) and your own OpenCode settings.',
+  );
   expect(view({ ...b, rounds: [] }).tabNote).toBe(
     'The tab starts a new conversation.',
   );

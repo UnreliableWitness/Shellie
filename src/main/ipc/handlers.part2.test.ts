@@ -168,6 +168,41 @@ describe('handlers: Claude Code sessions', () => {
     );
   });
 
+  it('gives the bots an OpenCode tab that goes on in a session of theirs, also after a restart', async () => {
+    const base = testPlatform();
+    const calls: string[][] = [];
+    let services: TaskServices | null = null;
+    const hx = await harness(fakeCrypto(), {
+      platform: {
+        ...base,
+        opencodeCommand: (_base, args = []) => {
+          calls.push(args);
+          return base.runCommand(echoCmd('opencode'));
+        },
+      },
+      onTaskServices: (s) => {
+        services = s;
+      },
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    await done;
+    const open = (session: string | null) =>
+      services!.openOpencode(t.id, session, 'lab/m1');
+    const tab = await open('ses_1');
+    expect(tab).toMatchObject({ kind: 'opencode', sessionId: 'ses_1' });
+    expect(await open('ses_1')).toEqual(tab);
+    // The model is in the conversation from then on, and the person may have chosen another.
+    await hx.h['terminals:restart'](tab.id);
+    const fresh = await open(null);
+    expect(fresh.sessionId).toBeUndefined();
+    expect(calls).toEqual([
+      ['--session', 'ses_1', '-m', 'lab/m1'],
+      ['--session', 'ses_1'],
+      [],
+    ]);
+  });
+
   it('denies agent tabs the untracked secret files of the task, never the tracked ones', async () => {
     const { platform } = recording();
     const denies: string[][] = [];

@@ -768,15 +768,13 @@ export const botModelLabel = (model: string): string =>
     : model;
 
 /**
- * Why an agent cannot build yet, in a sentence. An agent without a line here can: the lane, the look and the pages all
- * ask `whyNoBuild`.
+ * Why the Implementer cannot build with this model on this computer, in a sentence; null when it can. `opencode`: what
+ * `whyNoOpencode` says of the OpenCode here.
  */
-const CANNOT_BUILD: Partial<Record<BotAgent, string>> = {
-  opencode: 'OpenCode cannot build yet.',
-};
-/** Why the Implementer cannot build with this model; null when it can. */
-export const whyNoBuild = (model: string): string | null =>
-  CANNOT_BUILD[botAgentOf(model)] ?? null;
+export const whyNoBuild = (
+  model: string,
+  opencode: string | null,
+): string | null => (botAgentOf(model) === 'opencode' ? opencode : null);
 
 /** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
 export const NO_PRICE =

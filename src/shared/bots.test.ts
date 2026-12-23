@@ -864,11 +864,10 @@ describe('the Implementer', () => {
     expect(text).not.toContain('pull-request');
   });
 
-  it('only Claude Code can build for now', () => {
-    expect(whyNoBuild('claude-code:haiku')).toBeNull();
-    expect(whyNoBuild('opencode/some-model')).toBe(
-      'OpenCode cannot build yet.',
-    );
+  it('builds with Claude Code, and with an OpenCode that can', () => {
+    expect(whyNoBuild('claude-code:haiku', 'Too old.')).toBeNull();
+    expect(whyNoBuild('opencode/some-model', 'Too old.')).toBe('Too old.');
+    expect(whyNoBuild('opencode/some-model', null)).toBeNull();
   });
 
   it('keeps its id and its tags from a custom bot', () => {

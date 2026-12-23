@@ -18,6 +18,7 @@ import {
 } from '../../shared/bots';
 import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
+import type { AgentProbe } from '../../shared/agents';
 import type { Connection, Repo, Task } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -54,6 +55,7 @@ import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
 import { buildTitle } from './implement/opencodeCli';
+import { opencodeHere } from './implement/opencodeHere';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
 import { createLane, type Lane } from './implement/lane';
@@ -101,6 +103,8 @@ export type BuildNeeds = {
   handlers: Parameters<typeof createLaneTasks>[0];
   usage: Pick<UsageStore, 'setBillable'>;
   sessionExists: (id: string) => boolean;
+  /** Looks for the OpenCode of this computer. */
+  probeOpencode: () => Promise<AgentProbe>;
   /** Each line an agent of a build prints, without secrets. */
   onLine?: (buildId: string, line: string) => void;
 };
@@ -613,6 +617,11 @@ export async function startBots(d: StartBotsDeps): Promise<
       builds: b.store,
       services: b.services,
       usage: b.usage,
+      opencode: opencodeHere({
+        probe: b.probeOpencode,
+        changed: () => d.changed(),
+        now: Date.now,
+      }),
       steps: createSteps({
         ...d,
         ...acts,

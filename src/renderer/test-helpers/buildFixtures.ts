@@ -523,6 +523,7 @@ export const sampleBuilding = (
       : null,
     resting: [],
     newer: null,
+    opencode: null,
     ...over,
   };
 };

@@ -2086,12 +2086,19 @@ describe('the Implementer', () => {
       ).toBeNull();
     });
 
-    it('with OpenCode says that it cannot build, and what to do', async () => {
-      at({}, 'opencode/some-model');
+    it('with an OpenCode that cannot build says why, and what to do', async () => {
+      at(
+        {
+          building: sampleBuilding([], {
+            opencode: 'OpenCode is not on this computer.',
+          }),
+        },
+        'opencode/some-model',
+      );
       render(<BotScreen botId="implementer" />);
       const s = await stands();
       expect(
-        s.getByText(/^OpenCode cannot build yet\..*Choose Claude Code/),
+        s.getByText(/^OpenCode is not on this computer\..*Choose Claude Code/),
       ).toBeVisible();
       expect(s.getByRole('button', { name: 'Choose an agent' })).toBeVisible();
       expect(s.queryByText(/builds one of the clear ones/)).toBeNull();

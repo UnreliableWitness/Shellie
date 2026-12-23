@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentProbe } from '../../../shared/agents';
 import type { Build } from '../../../shared/botBuild';
 import type { BotPage } from '../../../shared/bots';
 import type { Repo, Task } from '../../../shared/types';
@@ -87,6 +88,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       removal: 'removed' as 'removed' | 'stays' | 'later',
       /** What the tracker says of who can see a repository; private when it is not named. */
       isPublic: {} as Record<string, boolean | null>,
+      opencode: null as AgentProbe | null,
       /** Where git would push a worktree now. */
       pushUrls: async (folder: string) => [
         folder === root
@@ -211,6 +213,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         addHours,
       } as unknown as LaneDeps['services'],
       tasks: () => k.tasks,
+      opencode: () => flags.opencode,
       repos: () => k.repos,
       projects: () => [P],
       removeTask,
@@ -755,6 +758,19 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     s.flags.allowed = false;
     for (const practising of [true, false])
       expect(s.lane.builder.free({ ...ask, practising })).toBe(false);
+  });
+
+  it('takes an item for an OpenCode that can build, and not for one that cannot', async () => {
+    const s = await shellie();
+    const ask = { project: P, bot, model: 'opencode/x', practising: false };
+    const at = (version: string) => {
+      s.flags.opencode = { found: true, version, path: '/bin/opencode' };
+      return s.lane.builder.free(ask);
+    };
+    expect(at('1.19.3')).toBe(true);
+    expect(s.lane.whyNoOpencode()).toBeNull();
+    expect(at('1.17.19')).toBe(false);
+    expect(s.lane.whyNoOpencode()).toContain('1.17.20 or later');
   });
 
   it('a build that cannot be read keeps the lane closed for its project', async () => {

@@ -169,6 +169,11 @@ export async function buildApp(o: {
         handlers: app.h,
         usage: app.usage,
         sessionExists: claudeSessionExists,
+        probeOpencode: async () => ({
+          found: true,
+          version: '1.19.3',
+          path: '/bin/opencode',
+        }),
         onLine: o.onLine,
       },
     });
