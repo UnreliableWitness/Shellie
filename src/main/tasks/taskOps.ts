@@ -1,6 +1,12 @@
 import type { Events } from '../../shared/ipc';
-import type { Task, TaskStatus, TaskView } from '../../shared/types';
-import { activeHome } from '../../shared/workspaces';
+import type {
+  PullRequestRef,
+  Task,
+  TaskStatus,
+  TaskSummary,
+  TaskView,
+} from '../../shared/types';
+import { activeHome, HOME_ID } from '../../shared/workspaces';
 import { pathExists } from '../fsRetry';
 import type { TaskStore } from '../services/TaskStore';
 
@@ -12,6 +18,26 @@ const WAITS_FOR_USE = new Set([
   'retry the setup of',
   'cancel the setup of',
 ]);
+
+/** Sets a workspace's own fields: the task's flat ones for the home, else its entry in extraWorkspaces. */
+export const setWorkspace = (
+  t: Task,
+  id: string,
+  patch: {
+    summary?: TaskSummary | null;
+    pullRequest?: PullRequestRef;
+    dropped?: boolean;
+  },
+) => {
+  if (id === HOME_ID) {
+    if (patch.summary !== undefined) t.summary = patch.summary;
+    if (patch.pullRequest !== undefined) t.pullRequest = patch.pullRequest;
+    if (patch.dropped !== undefined) t.homeDropped = patch.dropped;
+    return;
+  }
+  const w = t.extraWorkspaces.find((x) => x.id === id);
+  if (w) Object.assign(w, patch);
+};
 
 /**
  * Finding, claiming and changing stored tasks: one per app, shared by everything in main that acts on a task, so two
@@ -110,6 +136,13 @@ export function createTaskOps(deps: {
   const patchTask = (id: string, patch: Partial<Task>) =>
     mutateTask(id, (t) => Object.assign(t, patch));
 
+  /** `setWorkspace` on a stored task. */
+  const patchWorkspace = (
+    taskId: string,
+    id: string,
+    patch: Parameters<typeof setWorkspace>[2],
+  ) => mutateTask(taskId, (t) => setWorkspace(t, id, patch));
+
   return {
     taskById,
     claim,
@@ -123,6 +156,7 @@ export function createTaskOps(deps: {
     tasksChanged,
     mutateTask,
     patchTask,
+    patchWorkspace,
   };
 }
 

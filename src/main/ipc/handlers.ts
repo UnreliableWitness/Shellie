@@ -78,7 +78,7 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
-import type { ItemDetails, ItemKey } from '../../shared/tracker';
+import type { ItemDetails } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
@@ -132,7 +132,6 @@ import type {
   FinishOptions,
   FinishRowResult,
   PendingCleanup,
-  PullRequestRef,
   Repo,
   RepoOverrides,
   SetupEvent,
@@ -141,7 +140,6 @@ import type {
   Task,
   TaskSummary,
   SetupSummary,
-  TaskView,
   TerminalDef,
   Workspace,
   WorkItemRef,
@@ -294,14 +292,7 @@ import {
   TokenUnavailableError,
   type ConnectionStore,
 } from '../services/ConnectionStore';
-import {
-  orgKeyOf,
-  prAvailability,
-  prDescription,
-  prTitle,
-  PR_DESCRIPTION_MAX,
-  targetBranch,
-} from '../services/azureRepos';
+import { PR_DESCRIPTION_MAX, targetBranch } from '../services/azureRepos';
 import { GitAuthError, type GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { inspectRepo } from '../services/repoInspect';
@@ -415,7 +406,15 @@ import {
   type DreamSent,
   type DreamToSend,
 } from '../dreams/dreamHandlers';
-import { createTaskOps } from '../tasks/taskOps';
+import { itemKeyOf } from '../tasks/itemKeyOf';
+import { createTaskOps, setWorkspace } from '../tasks/taskOps';
+import {
+  createTaskPulls,
+  LeakError,
+  type OpenedPull,
+  prFailedProps,
+  prHeading,
+} from '../tasks/taskPulls';
 import { throttleByKey } from './throttleByKey';
 import {
   deletesFolder,
@@ -430,6 +429,8 @@ import {
 import { entryParts } from '../copyEntry';
 import { localFilesOf, rootOf } from '../projects/localFiles';
 import { ShownWork } from '../projects/workAtRisk';
+
+export { itemKeyOf };
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -744,36 +745,6 @@ export type Services = {
   whatsNew?: { get(): Promise<WhatsNew | null> };
 };
 
-/**
- * The key of a task's work item: its own project is the place. Azure DevOps falls back to the connection's
- * project; a GitHub issue without a repository has no place to look in.
- */
-export const itemKeyOf = (
-  task: Task,
-  connection: Pick<Connection, 'provider' | 'project'>,
-): ItemKey => {
-  const own = task.workItem!.project;
-  if (connection.provider === 'github' && !own)
-    throw new TrackerError(
-      'http',
-      "This task's issue has no repository. Pick the issue again.",
-    );
-  return { place: own ?? connection.project, id: Number(task.workItem!.id) };
-};
-
-/** `itemKeyOf`, or null for a task whose item has no place (a GitHub issue typed by hand). */
-const closesKey = (
-  task: Task,
-  connection: Pick<Connection, 'provider' | 'project'>,
-): ItemKey | null => {
-  try {
-    return itemKeyOf(task, connection);
-  } catch (e) {
-    if (e instanceof TrackerError) return null;
-    throw e;
-  }
-};
-
 /** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
 function withOpenPeriod(task: Task): Task['openPeriods'] {
   const now = new Date().toISOString();
@@ -808,46 +779,6 @@ export async function recoverInterruptedTasks(
     }
   });
   return changed;
-}
-
-/** Finish refused a push: the branch adds a stored value. Names neither the value nor the secret. */
-class LeakError extends Error {
-  /** `found`: the branch adds a stored value; `unchecked`: Shellie could not look, so it does not push either. */
-  constructor(readonly kind: 'found' | 'unchecked') {
-    super(`${kind === 'found' ? LEAK_IN_BRANCH : LEAK_UNCHECKED}; not pushed`);
-    this.name = 'LeakError';
-  }
-}
-
-/** Base branch names that identify no one; scrubbing them would also blank words like `main` in stack traces. */
-const COMMON_BASES = new Set(['main', 'master', 'develop', 'dev', 'trunk']);
-
-/** Why Finish opens no PR when the task's base branch is gone from origin. */
-const targetGone = (target: string) =>
-  `target branch ${target} no longer exists on origin; pick another base branch`;
-
-/** Azure DevOps's 400 for a PR whose source or target branch it cannot find. */
-const isBranchGone = (e: unknown): e is AdoError =>
-  e instanceof AdoError &&
-  e.status === 400 &&
-  /branch no longer exists/i.test(e.message);
-
-/** The `pr.failed` properties: a tracker error's kind and HTTP status, and for Azure DevOps its TF code; else `git`. */
-function prFailedProps(e: unknown): Record<string, string | number> {
-  if (!(e instanceof TrackerError)) return { kind: 'git' };
-  if (!(e instanceof AdoError))
-    return {
-      kind: e.kind,
-      ...(e.status !== undefined ? { status: e.status } : {}),
-    };
-  // A rewritten message keeps Azure DevOps's own error as its cause.
-  const raw = e.cause instanceof Error ? e.cause.message : e.message;
-  const code = /\bTF\d+\b/.exec(raw)?.[0];
-  return {
-    kind: e.kind,
-    ...(e.status !== undefined ? { status: e.status } : {}),
-    ...(code ? { code } : {}),
-  };
 }
 
 /** Keys (repo:branch, repo:worktree) of tasks being created right now, across handler bundles. */
@@ -1094,35 +1025,6 @@ export function createHandlers(s: Services): Handlers {
     // A status being computed now may predate the change: the next call starts again.
     statusRuns.clear();
     s.broadcast('secrets:changed', null);
-  };
-
-  /**
-   * Before a push: refuses when any commit it would send (`base..HEAD`) adds a stored value of any environment, and
-   * when the branch cannot be checked (no base, git failing), unless Finish confirmed the push for this workspace.
-   */
-  const assertNoLeak = async (
-    task: Task,
-    w: { worktreePath: string; baseRef: string; baseSha: string | null },
-    confirmed: boolean | undefined,
-  ) => {
-    if (confirmed) return;
-    const values = s.secrets.allValues(taskRepoIds(task));
-    if (values.length === 0) return;
-    const matcher = LeakMatcher.from(values);
-    if (matcher.empty) return;
-    const base = await s.git.resolveBase(w.worktreePath, w).catch(() => null);
-    if (!base) throw new LeakError('unchecked');
-    let leak: Environment | null;
-    try {
-      leak = await branchLeaks(w.worktreePath, base, matcher);
-    } catch {
-      // Never with the error: git's output could hold the lines it was reading.
-      throw new LeakError('unchecked');
-    }
-    if (leak !== null) {
-      tel.event('secrets.leakDetected', { where: 'push', environment: leak });
-      throw new LeakError('found');
-    }
   };
 
   /** Work item types per connection, with icons, for the session. A failed load is not kept, so the next call retries. */
@@ -1438,6 +1340,7 @@ export function createHandlers(s: Services): Handlers {
     tasksChanged,
     mutateTask,
     patchTask,
+    patchWorkspace,
   } = ops;
 
   const brain: NonNullable<Services['brain']> = s.brain ?? {
@@ -1674,29 +1577,17 @@ export function createHandlers(s: Services): Handlers {
       await fs.rm(task.taskFolder, { recursive: true, force: true });
   };
 
-  /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
-  const prTargetOf = async (repoId: string) => {
-    const repo = s.repos.get(repoId);
-    const connection = repo.connectionId
-      ? s.connections.get(repo.connectionId)
-      : null;
-    const remotes = await s.git.remotes(repo.path).catch(() => [] as string[]);
-    const remoteUrl = remotes.includes('origin')
-      ? await s.git.remoteUrl(repo.path, 'origin')
-      : null;
-    const availability = prAvailability({
-      remoteUrl,
-      connectionOrgUrl: connection?.organizationUrl ?? null,
-      provider: connection?.provider,
-    });
-    // ADO 404 messages and git push errors name them; they may differ from the connection and folder names.
-    if (availability.target)
-      s.rememberSensitive?.([
-        availability.target.project,
-        availability.target.repo,
-      ]);
-    return { connection, remotes, availability };
-  };
+  const pulls = createTaskPulls({
+    ops,
+    git: s.git,
+    repos: s.repos,
+    connections: s.connections,
+    trackers: s.trackers,
+    secrets: s.secrets,
+    telemetry: tel,
+    rememberSensitive: (values) => s.rememberSensitive?.(values),
+  });
+  const { targetOf: prTargetOf, contextOf: prContext } = pulls;
 
   /**
    * Sends a dream's branch (`dream:pr`): the secret check a task's push gets, the push, and a published pull request
@@ -1771,29 +1662,6 @@ export function createHandlers(s: Services): Handlers {
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
     }
-  };
-
-  /**
-   * Where a workspace's pull request would go (the home's by default), see `prTargetOf`. The PR links the
-   * work item only when the repo's connection is in the work item's organization.
-   */
-  const prContext = async (
-    task: Task,
-    w: WorkspaceView = taskWorkspaces(task)[0],
-  ) => {
-    const { connection, remotes, availability } = await prTargetOf(w.repoId);
-    const taskConn = s.connections.find(taskConnectionId(task, s.repos.list()));
-    const taskOrg = taskConn ? orgKeyOf(taskConn) : null;
-    return {
-      connection,
-      availability,
-      target: targetBranch(w.baseRef, remotes),
-      linksWorkItem:
-        Boolean(task.workItem) &&
-        connection !== null &&
-        taskOrg !== null &&
-        orgKeyOf(connection) === taskOrg,
-    };
   };
 
   /** The tracker of a connection; null for one that is gone, so callers skip that entry and never guess Azure DevOps. */
@@ -4344,12 +4212,6 @@ export function createHandlers(s: Services): Handlers {
   const taskTurns = async (task: Task): Promise<Turn[]> =>
     [...(await claudeSessionTurns(task)), ...opencodeSessionTurns(task)].flat();
 
-  /** The PR heading the draft is written for: the work item, else the task name. */
-  const prHeading = (task: Task) =>
-    task.workItem
-      ? `${task.workItem.type} ${task.workItem.id}: ${task.workItem.title}`
-      : task.name;
-
   /**
    * The headless writer of a PR draft (#111): Claude Code in print mode, else OpenCode when Claude Code is not there,
    * from the work item (task.md), what was said in the task's sessions, the commits and the diff. Stored secret
@@ -4826,148 +4688,6 @@ export function createHandlers(s: Services): Handlers {
   /** Each row's outcome of the last Finish with workspaces, so the page can show them after a failure. */
   const finishResults = new Map<string, FinishRowResult[]>();
 
-  /** A summary taken before the push would say "local only" on the Done page. */
-  const markPushed = (
-    summary: TaskSummary | null,
-    branch: string,
-  ): TaskSummary | null =>
-    summary ? { ...summary, pushed: true, upstream: `origin/${branch}` } : null;
-
-  /** True when `origin/<branch>` already contains HEAD, so a retry does not push again. */
-  const onOrigin = (summary: TaskSummary | null, branch: string) =>
-    Boolean(summary?.pushed && summary.upstream === `origin/${branch}`);
-
-  /** Pushes a workspace's branch unless `origin` already has it; returns the summary as it is after the push. */
-  const pushIfNeeded = async (
-    task: Task,
-    w: WorkspaceView,
-    summary: TaskSummary | null,
-    confirmLeak: boolean | undefined,
-  ) => {
-    if (onOrigin(summary, w.branch)) return summary;
-    await assertNoLeak(task, w, confirmLeak);
-    await s.git.push(w.worktreePath, 'origin', w.branch);
-    return markPushed(summary, w.branch);
-  };
-
-  /** Pushes a workspace's branch (unless already there) and finds its active PR, else creates a draft one. */
-  const openPullRequest = async (
-    task: Task,
-    w: WorkspaceView,
-    summary: TaskSummary | null,
-    /** The "what changed and why" from the Finish page, put above the commits. */
-    prSummary: string | undefined,
-    confirmLeak: boolean | undefined,
-  ): Promise<{
-    ref: PullRequestRef;
-    existed: boolean;
-    summary: TaskSummary | null;
-    /** Rewrites this pull request's description with the task's other pull requests listed. */
-    relink: (also: { repo: string; url: string }[]) => Promise<void>;
-  }> => {
-    const c = await prContext(task, w);
-    if (!c.availability.available || !c.availability.target || !c.connection)
-      throw new Error(
-        c.availability.reason ?? 'pull requests are not available',
-      );
-    const connection = c.connection;
-    const { project, repo: repoName } = c.availability.target;
-    summary = await pushIfNeeded(task, w, summary, confirmLeak);
-    const pulls = s.trackers.tracker(connection.id).pulls;
-    const repo = { place: project, name: repoName };
-    const existing = await pulls.findOpen(repo, w.branch);
-    // baseRef is stored when the task starts; the branch may have been deleted or renamed on origin since.
-    const onRemote = (branch: string) =>
-      s.git.remoteBranchExists(w.worktreePath, 'origin', branch);
-    // The errors below name it; a base like release/customer-x must not leave the machine.
-    if (!COMMON_BASES.has(c.target)) s.rememberSensitive?.([c.target]);
-    if (!existing && (await onRemote(c.target)) === false)
-      throw new Error(targetGone(c.target));
-    const describe = (also?: { repo: string; url: string }[]) =>
-      prDescription({
-        heading: prHeading(task),
-        commits: summary?.commits ?? [],
-        commitCount: summary?.commitCount ?? 0,
-        workItemUrl: c.linksWorkItem ? null : (task.workItem?.url ?? null),
-        summary: prSummary,
-        environment: task.environment,
-        alsoInThisTask: also,
-      });
-    const create = () =>
-      pulls.create(repo, {
-        source: w.branch,
-        target: c.target,
-        title: prTitle(task),
-        description: describe(),
-        // The item's place is its own (its repository on GitHub), not the pull request target's.
-        // An issue typed by hand has no repository: the pull request is made without its Closes line.
-        item:
-          task.workItem && c.linksWorkItem ? closesKey(task, connection) : null,
-      });
-    const pr =
-      existing ??
-      (await create().catch(async (e: unknown) => {
-        if (!isBranchGone(e)) throw e;
-        const [source, target] = await Promise.all([
-          onRemote(w.branch),
-          onRemote(c.target),
-        ]);
-        const named = new AdoError(
-          e.kind,
-          e.path,
-          target === false
-            ? targetGone(c.target)
-            : source === false
-              ? `source branch ${w.branch} no longer exists on origin; push it again`
-              : `Azure DevOps says source branch ${w.branch} or target branch ${c.target} no longer exists (${e.message})`,
-          e.status,
-        );
-        named.cause = e;
-        throw named;
-      }));
-    tel.event(existing ? 'pr.linked' : 'pr.created');
-    return {
-      existed: existing !== null,
-      summary,
-      relink: (also) => pulls.updateDescription(repo, pr.id, describe(also)),
-      ref: {
-        id: pr.id,
-        url: pr.url,
-        repositoryId: pr.repositoryId,
-        project,
-        repo: repoName,
-        status: pr.status,
-        isDraft: pr.isDraft,
-      },
-    };
-  };
-
-  /** Sets a workspace's own fields: the task's flat ones for the home, else its entry in extraWorkspaces. */
-  const setWorkspace = (
-    t: Task,
-    id: string,
-    patch: {
-      summary?: TaskSummary | null;
-      pullRequest?: PullRequestRef;
-      dropped?: boolean;
-    },
-  ) => {
-    if (id === HOME_ID) {
-      if (patch.summary !== undefined) t.summary = patch.summary;
-      if (patch.pullRequest !== undefined) t.pullRequest = patch.pullRequest;
-      if (patch.dropped !== undefined) t.homeDropped = patch.dropped;
-      return;
-    }
-    const w = t.extraWorkspaces.find((x) => x.id === id);
-    if (w) Object.assign(w, patch);
-  };
-
-  const patchWorkspace = (
-    taskId: string,
-    id: string,
-    patch: Parameters<typeof setWorkspace>[2],
-  ) => mutateTask(taskId, (t) => setWorkspace(t, id, patch));
-
   const pulse =
     s.pulse ??
     new TaskPulseService({
@@ -5113,6 +4833,7 @@ export function createHandlers(s: Services): Handlers {
     s.stopRuns?.(task.id, 'The task was finished in Shellie');
     leakWatch.dropTask(task.id);
     prDrafts.forget(task.id);
+    pulls.forget(task.id);
     reportFinished(task, options, counts);
     await afterFinish(task.id, options);
   };
@@ -5131,20 +4852,8 @@ export function createHandlers(s: Services): Handlers {
   ): Promise<{ warnings: string[] }> =>
     withClaim(taskId, ['ready'], 'finish', async () => {
       const warnings: string[] = [];
-      // The pull requests of this Finish: the new ones can be rewritten to list the others.
-      const made: {
-        repoName: string;
-        url: string;
-        relink:
-          | ((also: { repo: string; url: string }[]) => Promise<void>)
-          | null;
-      }[] = [];
-      // PRs the previous attempt of this Finish made or linked; a retry keeps those instead of looking again.
-      const madeBefore = new Map(
-        (finishResults.get(taskId) ?? [])
-          .filter((r) => r.ok && r.pullRequest)
-          .map((r) => [r.workspaceId, r.pullRequest!.id]),
-      );
+      // A retry keeps the pull requests the attempt just before it made or linked; any other Finish looks again.
+      if (!finishResults.has(taskId)) pulls.forget(taskId);
       finishResults.delete(taskId);
       const task = taskById(taskId);
       // A worktree on another branch (a long-lived `dev` joined by hand) is not the task's to remove.
@@ -5207,9 +4916,45 @@ export function createHandlers(s: Services): Handlers {
             confirmLeak: confirmed.has(w.id),
           });
         }
+        const opened = new Map(
+          (
+            await pulls.openAll(
+              taskId,
+              rows.flatMap((r) =>
+                r.action === 'pr' || r.action === 'push'
+                  ? [
+                      {
+                        workspace: r.w,
+                        action: r.action,
+                        summary: r.summary,
+                        text: options.prSummaries?.[r.w.id] ?? null,
+                        confirmLeak: r.confirmLeak,
+                      },
+                    ]
+                  : [],
+              ),
+              (ref) => void s.openExternal(ref.url).catch(() => undefined),
+            )
+          ).map((p) => [p.result.workspaceId, p]),
+        );
+        // In the page's order. A dropped workspace is looked at after the pushes, so closer to its removal.
         const failures: string[] = [];
         const results: FinishRowResult[] = [];
         for (const r of rows) {
+          const pulled = opened.get(r.w.id);
+          if (pulled) {
+            r.summary = pulled.summary;
+            results.push(pulled.result);
+            if (!pulled.result.ok)
+              failures.push(
+                `${r.action === 'pr' ? 'Pull request not created' : 'Branch not pushed'} for ${r.repoName}: ${pulled.result.error}`,
+              );
+            if (pulled.linkError !== null)
+              warnings.push(
+                `The pull request descriptions could not be linked: ${r.repoName}: ${pulled.linkError}`,
+              );
+            continue;
+          }
           const result: FinishRowResult = {
             workspaceId: r.w.id,
             action: r.action,
@@ -5219,11 +4964,6 @@ export function createHandlers(s: Services): Handlers {
             error: null,
           };
           results.push(result);
-          const fail = (error: string, text: string) => {
-            result.ok = false;
-            result.error = error;
-            failures.push(text);
-          };
           if (r.action === 'drop') {
             // The page judged "no changes" when it loaded; Claude may have worked since. Never force-remove work.
             const files = await s.git
@@ -5237,98 +4977,13 @@ export function createHandlers(s: Services): Handlers {
               files === null ||
               files.length > 0;
             if (changed) {
-              const error = `${r.repoName} has changes now; reload Finish`;
-              fail(error, `Not removed: ${error}`);
-            }
-          } else if (r.action === 'push') {
-            try {
-              r.summary = await pushIfNeeded(
-                task,
-                r.w,
-                r.summary,
-                r.confirmLeak,
-              );
-              result.pushed = true;
-            } catch (e) {
-              const message = errorMessage(e);
-              if (e instanceof LeakError) result.leak = e.kind;
-              else tel.event('pr.failed', { kind: 'git' });
-              if (e instanceof GitAuthError) result.auth = e.hint;
-              fail(message, `Branch not pushed for ${r.repoName}: ${message}`);
-            }
-          } else if (r.action === 'pr') {
-            try {
-              const stored = r.w.pullRequest;
-              if (stored && madeBefore.get(r.w.id) === stored.id) {
-                // The attempt just before this retry made or linked it: keep it, even if completed or abandoned since.
-                r.summary = await pushIfNeeded(
-                  task,
-                  r.w,
-                  r.summary,
-                  r.confirmLeak,
-                );
-                result.pullRequest = {
-                  id: stored.id,
-                  url: stored.url,
-                  linked: true,
-                };
-                made.push({
-                  repoName: r.repoName,
-                  url: stored.url,
-                  relink: null,
-                });
-              } else {
-                const pr = await openPullRequest(
-                  task,
-                  r.w,
-                  r.summary,
-                  options.prSummaries?.[r.w.id],
-                  r.confirmLeak,
-                );
-                r.summary = pr.summary;
-                await patchWorkspace(taskId, r.w.id, { pullRequest: pr.ref });
-                void s.openExternal(pr.ref.url).catch(() => undefined);
-                result.pullRequest = {
-                  id: pr.ref.id,
-                  url: pr.ref.url,
-                  linked: pr.existed,
-                };
-                made.push({
-                  repoName: r.repoName,
-                  url: pr.ref.url,
-                  relink: pr.existed ? null : pr.relink,
-                });
-              }
-              result.pushed = true;
-            } catch (e) {
-              const message = errorMessage(e);
-              if (e instanceof LeakError) result.leak = e.kind;
-              else tel.event('pr.failed', prFailedProps(e));
-              if (e instanceof GitAuthError) result.auth = e.hint;
-              fail(
-                message,
-                `Pull request not created for ${r.repoName}: ${message}`,
-              );
+              result.ok = false;
+              result.error = `${r.repoName} has changes now; reload Finish`;
+              failures.push(`Not removed: ${result.error}`);
             }
           }
         }
         finishResults.set(taskId, results);
-        // One task, several pull requests: each new one lists the others. A failure here is a warning only.
-        if (made.length >= 2) {
-          for (const [i, m] of made.entries()) {
-            if (!m.relink) continue;
-            const others = made
-              .filter((_, j) => j !== i)
-              .map((o) => ({ repo: o.repoName, url: o.url }));
-            try {
-              await m.relink(others);
-            } catch (e) {
-              warnings.push(
-                `The pull request descriptions could not be linked: ${m.repoName}: ${errorMessage(e)}`,
-              );
-            }
-          }
-        }
         // The link warnings go with the failures: a failed Finish returns no warnings.
         if (failures.length > 0)
           throw new Error([...failures, ...warnings].join('; '));
@@ -6014,7 +5669,7 @@ export function createHandlers(s: Services): Handlers {
       if (!w) throw new Error('This repo is not part of the task');
       try {
         // The same push as the pull request path: the project's token goes to git through its environment.
-        await pushIfNeeded(task, w, null, confirmLeak === true);
+        await pulls.push(task, w, null, confirmLeak === true);
         return { error: null };
       } catch (e) {
         return {
@@ -6187,15 +5842,12 @@ export function createHandlers(s: Services): Handlers {
           summary = await summaryOf(task);
         // Push and open the PR before any cleanup: a failure leaves the task ready with its worktree.
         if (options.createPullRequest) {
-          let pr: Awaited<ReturnType<typeof openPullRequest>>;
+          let pr: OpenedPull;
           try {
-            pr = await openPullRequest(
-              task,
-              taskWorkspaces(task)[0],
-              summary,
-              options.prSummaries?.[HOME_ID],
-              options.confirmLeak,
-            );
+            pr = await pulls.open(task, taskWorkspaces(task)[0], summary, {
+              text: options.prSummaries?.[HOME_ID] ?? null,
+              confirmLeak: options.confirmLeak === true,
+            });
           } catch (e) {
             await patchTask(taskId, { status: 'ready' });
             if (!(e instanceof LeakError))
