@@ -75,6 +75,8 @@ describe('startHealthReports', () => {
     const t: Telemetry = { ...NoopTelemetry, event, metric };
     const stats = new PerfStats();
     stats.record('ipc.ms', 'tasks:list', 4);
+    stats.record('git.wait.ms', 'status', 3000);
+    stats.record('git.start.ms', 'status', 40);
     const h = startHealthReports({
       telemetry: () => t,
       appMetrics: () => metrics,
@@ -84,7 +86,11 @@ describe('startHealthReports', () => {
     });
     h.report();
     h.stop();
-    expect(metric).toHaveBeenCalledTimes(1);
+    expect(metric.mock.calls.map((c) => c[0])).toEqual([
+      'ipc.ms',
+      'git.wait.ms',
+      'git.start.ms',
+    ]);
     expect(event).toHaveBeenCalledWith(
       'app.health',
       undefined,

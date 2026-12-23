@@ -19,6 +19,8 @@ export type ToGitHost =
 export type FromGitHost =
   /** The host is loaded; main sends nothing before it. */
   | { t: 'ready' }
+  /** This command's process is started; that took `ms`. The host's first message about a command. */
+  | { t: 'started'; n: number; ms: number }
   /** Starting this command's process took `ms`; only sent when that is long. */
   | { t: 'slowStart'; n: number; ms: number }
   | { t: 'stderr'; n: number; text: string }

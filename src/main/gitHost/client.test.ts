@@ -12,6 +12,8 @@ import {
 import { runGitHere, setGitRun } from '../services/gitRun';
 import { loopbackGitHost } from '../test-helpers/gitHost';
 import { GitHostClient } from './client';
+import { NoopTelemetry } from '../telemetry/AppInsightsClient';
+import { PerfStats } from '../telemetry/perf';
 import type { FromGitHost, ToGitHost } from './protocol';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -23,7 +25,10 @@ const job = (name = 'status') => ({
   env: { A: '1', B: undefined },
 });
 
-function fakeHosts(readyTimeoutMs?: number) {
+function fakeHosts(
+  readyTimeoutMs?: number,
+  timing: { stats?: PerfStats; now?: () => number } = {},
+) {
   const hosts: {
     posted: ToGitHost[];
     killed: boolean;
@@ -54,11 +59,41 @@ function fakeHosts(readyTimeoutMs?: number) {
       return `here ${j.args[0]}`;
     },
     readyTimeoutMs,
+    ...timing,
   });
   return { client, hosts, here, slow };
 }
 
 describe('GitHostClient', () => {
+  it('records how long a command waited for its start, and how long the start took', async () => {
+    const stats = new PerfStats();
+    const metric = vi.fn();
+    let clock = 1000;
+    const { client, hosts } = fakeHosts(undefined, {
+      stats,
+      now: () => clock,
+    });
+    const a = client.run(job('status'));
+    hosts[0].answer({ t: 'ready' });
+    clock += 3000;
+    hosts[0].answer({ t: 'started', n: 1, ms: 40 });
+    hosts[0].answer({ t: 'done', n: 1, stdout: 'A' });
+    expect(await a).toBe('A');
+    stats.report({ ...NoopTelemetry, metric });
+    expect(metric).toHaveBeenCalledWith(
+      'git.wait.ms',
+      3000,
+      { op: 'status', outcome: 'ok' },
+      { count: 1, min: 3000, max: 3000 },
+    );
+    expect(metric).toHaveBeenCalledWith(
+      'git.start.ms',
+      40,
+      { op: 'status', outcome: 'ok' },
+      { count: 1, min: 40, max: 40 },
+    );
+  });
+
   it('holds commands until the host has loaded, then sends them in order', async () => {
     const { client, hosts, slow } = fakeHosts();
     const a = client.run(job('a'));

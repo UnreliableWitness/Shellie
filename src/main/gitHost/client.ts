@@ -7,6 +7,7 @@ import {
   type GitJob,
   type GitRun,
 } from '../services/gitRun';
+import { gitOperation, type PerfStats } from '../telemetry/perf';
 import type { FromGitHost, ToGitHost } from './protocol';
 
 /** A started host: takes messages; its own messages and its exit go to the callbacks given to the starter. */
@@ -23,6 +24,8 @@ const MAX_LOST = 3;
 type Pending = {
   job: GitJob;
   hooks: GitHooks;
+  /** When `run` was called. */
+  asked: number;
   resolve(stdout: string): void;
   reject(e: Error): void;
 };
@@ -51,6 +54,9 @@ export class GitHostClient {
       onSlowStart?: (args: string[], ms: number) => void;
       runHere?: GitRun;
       readyTimeoutMs?: number;
+      /** Gets `git.wait.ms` (from `run` until the host started the process) and `git.start.ms` (the start itself). */
+      stats?: PerfStats;
+      now?: () => number;
     },
   ) {}
 
@@ -81,6 +87,7 @@ export class GitHostClient {
       this.pending.set(n, {
         job,
         hooks,
+        asked: this.now(),
         resolve: (stdout) => {
           settled();
           resolve(stdout);
@@ -93,6 +100,10 @@ export class GitHostClient {
       if (this.ready) this.send(n);
     });
   };
+
+  private now(): number {
+    return (this.o.now ?? performance.now.bind(performance))();
+  }
 
   private runHere(job: GitJob, hooks: GitHooks): Promise<string> {
     return (this.o.runHere ?? runGitHere)(job, hooks);
@@ -148,6 +159,15 @@ export class GitHostClient {
         this.ready = true;
         for (const n of [...this.pending.keys()]) this.send(n);
         return;
+      case 'started': {
+        const p = this.pending.get(m.n);
+        if (!p || !this.o.stats) return;
+        // The wait holds the host's load and every start queued before this one.
+        const op = gitOperation(p.job.args);
+        this.o.stats.record('git.wait.ms', op, this.now() - p.asked);
+        this.o.stats.record('git.start.ms', op, m.ms);
+        return;
+      }
       case 'slowStart': {
         const p = this.pending.get(m.n);
         if (p) this.o.onSlowStart?.(p.job.args, m.ms);

@@ -71,7 +71,7 @@ export function healthMeasurements(
 }
 
 /**
- * Every `intervalMs` (default 10 minutes) sends the timing summaries (`ipc.ms`, `git.ms`) and one
+ * Every `intervalMs` (default 10 minutes) sends the timing summaries (`ipc.ms`, `git.ms`, `git.wait.ms`, ...) and one
  * `app.health` event. Returns `report`, which sends the same at once (on quit), and `stop`.
  */
 export function startHealthReports(d: HealthDeps): {
