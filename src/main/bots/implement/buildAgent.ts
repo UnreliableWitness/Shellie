@@ -14,6 +14,7 @@ import { abortable, RUN_GRACE_MS, settledWithin } from '../../dreams/dreamRun';
 import { isInside } from '../../paths';
 import type { Platform } from '../../platform/Platform';
 import type { endMarked } from '../../platform';
+import { watchGroups } from '../../platform/leftovers';
 import {
   ExitError,
   programMissing,
@@ -680,9 +681,12 @@ export function buildAgent(d: BuildAgentDeps) {
     };
 
     const ending = new AbortController();
-    const stop = () => ending.abort();
+    // The session is in the command, and no two calls run in one.
+    const started = watchGroups(session);
+    // While it is there: what it started is not known as its own afterwards.
+    const stop = () => void started.look().then(() => ending.abort());
     o.signal.addEventListener('abort', stop, { once: true });
-    if (o.signal.aborted) stop();
+    if (o.signal.aborted) ending.abort();
     let quiet = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waitForMore = () => {
@@ -714,6 +718,8 @@ export function buildAgent(d: BuildAgentDeps) {
           const e = claudeLineOf(line);
           if (e) agent.take(e, line);
           waitForMore();
+          if (e?.type === 'result') void started.look();
+          else if (agent.toolRuns() || agent.inBackground()) started.soon();
           tellNews();
           const masked = clip(maskLine(line, o.mask), LOG_LINE_MAX);
           d.logs.add(o.log.project, o.log.id, masked);
@@ -730,6 +736,7 @@ export function buildAgent(d: BuildAgentDeps) {
     } finally {
       clearTimeout(timer);
       o.signal.removeEventListener('abort', stop);
+      await started.end();
       await telling;
     }
 
