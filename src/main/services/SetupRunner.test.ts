@@ -1412,6 +1412,44 @@ describe('SetupRunner: reopen with more repos', () => {
     expect(await git.branchExists(api, 'feature/x')).toBe(true);
   });
 
+  it('ends a command with what it started when it is stopped', async () => {
+    const home = makeRepo();
+    const api = makeRepo('api');
+    const { events, onEvent } = collect();
+    const stop = new AbortController();
+    const started = Date.now();
+    const running = new SetupRunner(git, testPlatform()).run(
+      plan(home, {
+        restore: { from: 'main' },
+        skipHome: true,
+        extraRestores: [
+          {
+            workspaceId: 'w2',
+            repoName: 'api',
+            repoPath: api,
+            worktreePath: path.join(path.dirname(api), 'api-wt'),
+            branch: 'feature/x',
+            from: 'main',
+            copy: [],
+            commands: [sleepCmd(30)],
+          },
+        ],
+      }),
+      {
+        onEvent: (e) => {
+          onEvent(e);
+          if (e.type === 'log' && e.line.startsWith('$ '))
+            setTimeout(() => stop.abort(), 200);
+        },
+        startTerminals: async () => {},
+        signal: stop.signal,
+      },
+    );
+    expect(await running).toMatchObject({ ok: false });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(events.at(-1)).toMatchObject({ type: 'finished', ok: false });
+  });
+
   it('fails a setup command that outlives its deadline, naming it (#148)', async () => {
     const home = makeRepo();
     const api = makeRepo('api');

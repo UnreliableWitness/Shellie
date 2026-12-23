@@ -120,7 +120,25 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
   : never;
 
+/** Where a step says what it does. Its commands end with everything they started when `signal` aborts. */
+type Log = ((line: string) => void) & { signal?: AbortSignal };
+
+/** Rejects when the signal aborts; never settles otherwise. `off` lets go of the signal. */
+function stopOf(signal: AbortSignal | undefined) {
+  let off = () => undefined as void;
+  const stopped = new Promise<never>((_, reject) => {
+    const stop = () => reject(new Error('It was stopped'));
+    if (signal?.aborted) return stop();
+    signal?.addEventListener('abort', stop, { once: true });
+    off = () => signal?.removeEventListener('abort', stop);
+  });
+  stopped.catch(() => undefined);
+  return { stopped, off };
+}
+
 type SetupHooks = {
+  /** Ends the setup: its step fails, and the commands of it are ended. */
+  signal?: AbortSignal;
   onEvent(e: SetupEvent): void;
   /** Opens the task's tabs, plus a Setup tab running `commands` when there are any. */
   startTerminals(commands: string[]): Promise<void>;
@@ -400,7 +418,7 @@ async function stripCopied(
   root: string,
   target: string,
   names: string[],
-  log: (l: string) => void,
+  log: Log,
 ): Promise<void> {
   const stat = await fs.lstat(target);
   if (stat.isDirectory()) {
@@ -477,7 +495,10 @@ export class SetupRunner {
     }
     const emit = (e: DistributiveOmit<SetupEvent, 'taskId'>) =>
       hooks.onEvent({ taskId: plan.taskId, ...e } as SetupEvent);
-    const log = (line: string) => emit({ type: 'log', line });
+    const log: Log = Object.assign(
+      (line: string) => emit({ type: 'log', line }),
+      { signal: hooks.signal },
+    );
 
     // The state the update step moved the work item to, for the task file written after it. Kept per task across
     // retries: a retry from a later step skips the update step but its item has still moved.
@@ -497,8 +518,14 @@ export class SetupRunner {
       }
       emit({ type: 'step', index, status: 'running' });
       const started = Date.now();
+      const { stopped, off } = stopOf(hooks.signal);
       try {
-        const out = await this.execute(steps[index], plan, hooks, log, moved);
+        hooks.signal?.throwIfAborted();
+        // What git does ends by its own time limit.
+        const out = await Promise.race([
+          this.execute(steps[index], plan, hooks, log, moved),
+          stopped,
+        ]);
         emit({
           type: 'step',
           index,
@@ -520,6 +547,8 @@ export class SetupRunner {
         });
         emit({ type: 'finished', ok: false, failedStep: index });
         return { ok: false, failedStep: index };
+      } finally {
+        off();
       }
     }
     emit({ type: 'finished', ok: true });
@@ -530,7 +559,7 @@ export class SetupRunner {
     step: SetupStepDef,
     plan: SetupPlan,
     hooks: SetupHooks,
-    log: (l: string) => void,
+    log: Log,
     moved: { to: string | null },
   ): Promise<{
     detail?: string;
@@ -651,7 +680,7 @@ export class SetupRunner {
     step: SetupStepDef,
     x: ExtraNew,
     hooks: SetupHooks,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{
     detail?: string;
     warn?: boolean;
@@ -711,7 +740,7 @@ export class SetupRunner {
   private async withoutNeedlessNpmCi(
     commands: string[],
     worktreePath: string,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<string[]> {
     if (
       commands.some((c) => c.trim() === NPM_CI) &&
@@ -729,7 +758,7 @@ export class SetupRunner {
   /** A worktree left by an earlier run of this setup is used as it is. */
   private async reusable(
     w: { repoPath: string; worktreePath: string; branch: string },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<boolean> {
     if (
       (await pathExists(w.worktreePath)) &&
@@ -745,7 +774,7 @@ export class SetupRunner {
   private async restoreWorktree(
     w: { repoPath: string; worktreePath: string; branch: string },
     from: string | null,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<void> {
     if (await this.reusable(w, log)) return;
     if (from === null) {
@@ -772,7 +801,7 @@ export class SetupRunner {
       localFiles?: string | null;
     },
     copy: string[],
-    log: (l: string) => void,
+    log: Log,
     agentConfig = false,
   ): Promise<{ copied: { files: number; bytes: number } }> {
     const names = w.repoId ? this.strippedNames(w.repoId) : [];
@@ -834,7 +863,7 @@ export class SetupRunner {
    */
   private async copyAgentConfigFiles(
     w: { repoPath: string; worktreePath: string; localFiles?: string | null },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<void> {
     const tracked = new Set(
       (
@@ -889,7 +918,7 @@ export class SetupRunner {
    */
   private async cloneNodeModules(
     plan: { repoPath: string; worktreePath: string },
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{ detail: string; warn?: boolean }> {
     const name = path.basename(plan.repoPath);
     const src = path.join(plan.repoPath, 'node_modules');
@@ -933,7 +962,7 @@ export class SetupRunner {
    */
   private async installAgentPackages(
     plan: SetupPlan,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<{ detail: string; warn?: boolean }> {
     if (!(await pathExists(path.join(plan.worktreePath, 'apm.yml')))) {
       log('no apm.yml in the worktree');
@@ -1019,7 +1048,7 @@ export class SetupRunner {
   private async restoreTouched(
     worktree: string,
     before: Set<string>,
-    log: (l: string) => void,
+    log: Log,
   ): Promise<string[]> {
     try {
       const touched = [...(await this.changedTrackedFiles(worktree))].filter(
@@ -1044,7 +1073,7 @@ export class SetupRunner {
   private spawnLogged(
     { command, args, env }: Command,
     cwd: string,
-    log: (l: string) => void,
+    log: Log,
     cmd: string,
     timeoutMs = this.opts.commandTimeoutMs,
   ): Promise<void> {
@@ -1064,6 +1093,7 @@ export class SetupRunner {
         settled = true;
         clearTimeout(timer);
         clearTimeout(drain);
+        log.signal?.removeEventListener('abort', onStop);
         if (err) reject(err);
         else resolve();
       };
@@ -1106,17 +1136,23 @@ export class SetupRunner {
           settle(outcome(code, signal));
         }, EXIT_DRAIN_MS);
       });
+      const end = (why: string) => {
+        timedOut = true;
+        stopReading();
+        this.platform.killTree(
+          child.pid,
+          () => child.kill(),
+          () => settle(new Error(`${cmd} ${why}`)),
+        );
+      };
+      const onStop = () => end('was stopped');
+      log.signal?.addEventListener('abort', onStop, { once: true });
+      if (log.signal?.aborted) onStop();
       if (timeoutMs !== undefined)
-        timer = setTimeout(() => {
-          timedOut = true;
-          stopReading();
-          this.platform.killTree(
-            child.pid,
-            () => child.kill(),
-            () =>
-              settle(new Error(`${cmd} timed out after ${timeoutMs / 1000} s`)),
-          );
-        }, timeoutMs);
+        timer = setTimeout(
+          () => end(`timed out after ${timeoutMs / 1000} s`),
+          timeoutMs,
+        );
     });
   }
 }

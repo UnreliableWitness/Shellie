@@ -24,7 +24,11 @@ import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { testPlatform } from '../test-helpers/shell';
 import { createTaskOps } from './taskOps';
-import { createTaskSetup, type TaskSetupDeps } from './taskSetup';
+import {
+  createTaskSetup,
+  type SetupWatch,
+  type TaskSetupDeps,
+} from './taskSetup';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -34,8 +38,22 @@ afterEach(() => {
 const ME = 'me@example.com';
 
 /** Tabs that run until the test ends them. */
-class Tabs extends EventEmitter<{ exit: [id: string, code: number] }> {
+class Tabs extends EventEmitter<{
+  exit: [id: string, code: number];
+  data: [id: string, text: string];
+}> {
   readonly codes = new Map<string, number | null>();
+  readonly printed = new Map<string, string>();
+  readonly killed: string[] = [];
+  buffer = (id: string) => this.printed.get(id) ?? null;
+  print(id: string, text: string) {
+    this.printed.set(id, (this.printed.get(id) ?? '') + text);
+    this.emit('data', id, text);
+  }
+  kill = async (id: string) => {
+    this.killed.push(id);
+    this.codes.delete(id);
+  };
   has = (id: string) => this.codes.has(id);
   exitCode = (id: string) => this.codes.get(id) ?? null;
   finish(id: string, code: number) {
@@ -522,6 +540,73 @@ describe('what was agreed', () => {
     await x.setup.setupDone(t.id, x.never);
     expect(x.taskMd(t.id)).not.toContain('What was agreed');
     expect(x.task(t.id)).not.toHaveProperty('agreed');
+  });
+});
+
+describe('who follows a setup', () => {
+  const watching = () => {
+    const seen: string[] = [];
+    return {
+      seen,
+      watch: {
+        step: (s) => seen.push(`${s.def.kind} ${s.status}`),
+        line: (l) => seen.push(`line ${l}`),
+        tab: (_id, commands) => seen.push(`tab ${commands.join(';')}`),
+        print: (t) => seen.push(`print ${t}`),
+      } satisfies SetupWatch,
+    };
+  };
+
+  it('hears its steps, its tab and what that prints, until it lets go', async () => {
+    const x = await make({ setup: ['npm ci', 'npm run build'] });
+    const t = await x.setup.create(x.input());
+    const { seen, watch } = watching();
+    const off = x.setup.watchSetup(t.id, watch);
+    const tab = (await x.ready(t.id)).terminals[0].id;
+    x.tabs.print(tab, 'added 3');
+    x.tabs.print('another', 'no');
+    expect(seen).toContain('worktree done');
+    expect(seen.indexOf('worktree running')).toBeLessThan(
+      seen.indexOf('worktree done'),
+    );
+    expect(seen).toContain('tab npm ci;npm run build');
+    expect(seen.at(-1)).toBe('print added 3');
+    off();
+    x.tabs.print(tab, 'more');
+    expect(seen.at(-1)).toBe('print added 3');
+    expect(x.tabs.listenerCount('data')).toBe(0);
+    // One that comes later gets what was printed before.
+    const late = watching();
+    x.setup.watchSetup(t.id, late.watch);
+    expect(late.seen).toEqual([
+      'tab npm ci;npm run build',
+      'print added 3more',
+    ]);
+  });
+
+  it('can end it in its commands, and touches no other tab', async () => {
+    const x = await make({ setup: ['npm ci'] });
+    const t = await x.setup.create(x.input());
+    const tab = (await x.ready(t.id)).terminals[0].id;
+    const done = x.setup.setupDone(t.id, x.never);
+    x.tabs.codes.set('mine', null);
+    await x.setup.stopSetup(t.id);
+    expect(x.tabs.killed).toEqual([tab]);
+    expect(await done).toMatchObject({ ok: false });
+  });
+
+  it('can end it in a step that does not end by itself', async () => {
+    const x = await make({
+      git: { worktreeAdd: () => new Promise<never>(() => undefined) },
+    });
+    const t = await x.setup.create(x.input());
+    const { seen, watch } = watching();
+    x.setup.watchSetup(t.id, watch);
+    await vi.waitFor(() => expect(seen).toContain('worktree running'));
+    await x.setup.stopSetup(t.id);
+    expect(x.task(t.id).status).toBe('setup-failed');
+    expect(x.ops.tryClaim(t.id)).toBe(true);
+    expect(x.tabs.killed).toEqual([]);
   });
 });
 
