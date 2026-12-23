@@ -203,7 +203,7 @@ export function ImplementFound({ run }: { run: BotRunDetail }) {
   );
 }
 
-const Rail = ({
+export const Rail = ({
   title,
   tip,
   children,

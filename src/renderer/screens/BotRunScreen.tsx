@@ -20,6 +20,7 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
+import { BuildPage } from '../components/bots/BuildPage';
 import { BotBack, botPage } from '../components/bots/BotsLoading';
 import {
   ImplementResult,
@@ -260,6 +261,38 @@ function KeeperOutcome({
   return <p>{`${words.charAt(0).toUpperCase()}${words.slice(1)}`}</p>;
 }
 
+/** A run of the Implementer: the build it led to, or what the check came to while there is none. */
+function ImplementRun(props: Parameters<typeof ImplementResult>[0]) {
+  const { project, view, onChanged } = props;
+  const bots = useBots(project);
+  // The project's view follows what the build does; the run has one that is too old for that view.
+  const b =
+    bots?.builds.find((x) => x.runId === view.run.id) ?? view.build ?? null;
+  if (!b) return <ImplementResult {...props} />;
+  return (
+    <BuildPage
+      project={project}
+      view={view}
+      b={b}
+      building={bots?.building ?? null}
+      back={props.back}
+      open={props.open}
+      check={
+        <>
+          {view.run.notes.map((n) => (
+            <p key={n} className="muted small">
+              {n}
+            </p>
+          ))}
+          {props.log}
+          {props.feedback}
+        </>
+      }
+      onActed={onChanged}
+    />
+  );
+}
+
 function OwnRun({
   project,
   runId,
@@ -310,7 +343,7 @@ function OwnRun({
     (run.shadow && (run.outcome === 'tried' || run.outcome === 'posted'));
   if (isImplementRun(s.value))
     return (
-      <ImplementResult
+      <ImplementRun
         project={project}
         view={s.value}
         back={bot ? <BotBack to={botPage(bot.id)} label={bot.name} /> : back}

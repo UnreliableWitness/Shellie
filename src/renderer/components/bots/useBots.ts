@@ -52,23 +52,23 @@ const useBotProject = (): string | null =>
   useStore((s) => activeConnection(s)?.id ?? null);
 
 /**
- * Everything the bot screens show for one project: the active one, or `of`. Fetched on mount and again on
+ * Everything the bot screens show for one project: the active one, or `of` (null: none, so nothing is asked). Fetched on mount and again on
  * `bot:changed`; the step of a running run or a followed build arrives by itself (`bot:progress`, `build:line`). `view` is null while loading, when the first load failed
  * (`failed`), and when there is no project; `retry` loads again. `project` is the one the view is of.
  */
-export function useBotsState(of?: string): {
+export function useBotsState(of?: string | null): {
   view: BotsView | null;
   failed: boolean;
   retry: () => void;
   project: string | null;
 } {
   const active = useBotProject();
-  const project = of ?? active;
+  const project = of === undefined ? active : of;
   return { ...useBotView(project), project };
 }
 
 /** The view alone; null while loading, when it could not be loaded, or without a project. */
-export function useBots(of?: string): BotsView | null {
+export function useBots(of?: string | null): BotsView | null {
   return useBotsState(of).view;
 }
 
