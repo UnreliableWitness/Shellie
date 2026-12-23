@@ -29,10 +29,11 @@
 
 ## Known gaps
 
-- Nothing was run on Windows.
+- No real build was run on Windows; the automatic tests run there.
 - OpenCode was not run for real with this; its lines are covered by tests.
 - Test counts are in the log only for the test tools Shellie can count. `node --test` says "they pass".
 - The `git fetch` of a setup has no time limit of its own, for a person can be signing in. One that hangs is not killed at the 60 minutes; Shellie stops waiting for it after ten seconds.
+- On Windows a progress bar of the tests shows as lines under each other: PowerShell makes a line of each state.
 - Tests that print dots on one line, without a line end or a CR, still count as silence until that line ends.
 - The logs of what the agents printed (`runLog.ts`, for all bots) have the usual file mode, and go by the "last 40" rule only.
 - A secret over a line that Windows' console broke itself is masked too, after a line end and after a move of the cursor. The end of a value that is drawn before its start shows until the start comes. Up to two letters of the start of a value can show while the rest has not come.

@@ -480,9 +480,17 @@ describe('the tests of a repository', () => {
     };
     expect(await outcome()).toMatchObject({ result: 'passed', passed: 5 });
     const all = printed.map((p) => p.text).join('');
-    expect(all.replaceAll('\r', '|')).toBe(
-      '|1 of 5|2 of 5|3 of 5|4 of 5|5 of 5\nTests  5 passed (5)\n',
-    );
+    expect(all.split(/[\r\n]+/).filter(Boolean)).toEqual([
+      '1 of 5',
+      '2 of 5',
+      '3 of 5',
+      '4 of 5',
+      '5 of 5',
+      'Tests  5 passed (5)',
+    ]);
+    // PowerShell, which runs the tests on Windows, makes a line of its own of each state.
+    if (process.platform !== 'win32')
+      expect(all.startsWith('\r1 of 5\r2 of 5')).toBe(true);
     expect(printed.at(-1)!.at - printed[1].at).toBeGreaterThan(120);
   });
 
