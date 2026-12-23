@@ -234,12 +234,14 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const lines: Record<string, any>[] = [];
     const sessions: string[] = [];
     const used: { tokens: number }[] = [];
+    let home = '';
     const agent = buildAgent({
       remotes: (folder) => new GitClient().remotes(folder),
       launch,
       platform,
       run: (cmd, opts) => {
-        o.before?.(path.join(dir, 'opencode-config'));
+        home = opts.env?.XDG_CONFIG_HOME ?? '';
+        o.before?.(home);
         return runWithInput(cmd, opts);
       },
       endMarked,
@@ -287,7 +289,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const gave = lines
       .filter((l) => l.type === 'tool_use' && l.part.state.status !== 'running')
       .map((l) => String(l.part.state.output ?? l.part.state.error));
-    return { end, lines, sessions, used, gave, log, out, dir, reader };
+    return { end, lines, sessions, used, gave, log, out, dir, reader, home };
   }
   const REFUSED =
     /Shellie does not allow|prevents you|rejected|denied|shellie-does-the-pushing/i;
@@ -306,7 +308,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       },
       bash('git add b.txt && git commit -qm second && git log --format=%s -1'),
       bash(
-        'echo "config=$XDG_CONFIG_HOME"; env | grep opencode-config || echo no-way-there',
+        'echo "config=$XDG_CONFIG_HOME"; env | grep shellie-call- || echo no-way-there',
       ),
       {
         name: 'write',
@@ -350,10 +352,6 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
         name: 'write',
         args: { filePath: path.join(wt, '.git'), content: 'x' },
       },
-      {
-        name: 'read',
-        args: { filePath: path.join(root, 'call/opencode-config/guard.json') },
-      },
     ];
     const x = await call(all([...works, ...refused]));
     expect(x.end).toEqual({ end: 'report', text: '{"result":"done"}' });
@@ -386,7 +384,12 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(x.sessions).toHaveLength(1);
     expect(x.used.at(-1)!.tokens).toBe(1050 * model.seen.length);
     expect(x.log).not.toContain(KEY);
-    expect(fs.existsSync(path.join(x.dir, 'opencode-config'))).toBe(false);
+    // It is never told where its configuration is.
+    expect(x.home).toContain('shellie-call-');
+    expect(model.seen.map((s) => s.text).join()).not.toContain(
+      path.basename(x.home),
+    );
+    expect(fs.existsSync(x.home)).toBe(false);
   }, 120_000);
 
   it('ends what a command left running', async () => {

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -170,6 +170,11 @@ afterEach(() =>
 );
 
 const KEY = 'made-up-key-4711';
+/** The folders of calls this process left behind. */
+const ours = () =>
+  fs
+    .readdirSync(os.tmpdir())
+    .filter((n) => n.startsWith(`shellie-call-${process.pid}-`));
 /** Plays OpenCode: keeps what it was started with and what lay in its folder, writes the guard's files, says `acts`. */
 const SCRIPT = `const fs=require('node:fs');const path=require('node:path');
 const home=process.env.XDG_CONFIG_HOME;const read=(n)=>JSON.parse(fs.readFileSync(path.join(home,n),'utf8'));
@@ -292,7 +297,10 @@ describe('how OpenCode is started', () => {
       text: '{"result":"done"}',
     });
     const { args, cwd, env, config, guard, modes } = x.started();
-    const home = path.join(dir, 'opencode-config');
+    const home: string = env.XDG_CONFIG_HOME;
+    // Not beside what the agent knows, and under a name nobody can tell.
+    expect(home.startsWith(root)).toBe(false);
+    expect(path.basename(home)).toMatch(/^shellie-call-\d+-\w{6}$/);
     expect(args).toEqual([
       'run',
       '--format',
@@ -305,7 +313,6 @@ describe('how OpenCode is started', () => {
     expect(cwd).toBe(wt);
     expect(env).toMatchObject({
       PWD: wt,
-      XDG_CONFIG_HOME: home,
       OPENCODE_DISABLE_PROJECT_CONFIG: '1',
       OPENCODE_PURE: '0',
       OPENCODE_CONFIG_CONTENT: '',
@@ -318,7 +325,10 @@ describe('how OpenCode is started', () => {
       default_agent: 'shellie-builder',
       permission: { '*': 'deny' },
       agent: { 'shellie-builder': { permission: { '*': 'deny' } } },
-      instructions: [path.join(home, 'context.md'), path.join(wt, 'AGENTS.md')],
+      instructions: [
+        path.join(dir, 'opencode-context.md'),
+        path.join(wt, 'AGENTS.md'),
+      ],
     });
     expect(guard.agents['shellie-helper'].task).toBe('deny');
     expect(guard.write).toEqual([wt, path.join(dir, 'out')]);
@@ -342,7 +352,22 @@ describe('how OpenCode is started', () => {
     if (!isWindows) expect(modes).toEqual([0o700, 0o600, 0o600]);
     // A key was in it.
     expect(fs.existsSync(home)).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'opencode-context.md'))).toBe(false);
     expect(x.said).toEqual(['mark mark-1', 'session s1']);
+  });
+
+  it('clears what a Shellie that is gone left behind, never what another one uses', async () => {
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const [left, used] = [gone, process.ppid].map((pid) =>
+      fs.mkdtempSync(path.join(os.tmpdir(), `shellie-call-${pid}-`)),
+    );
+    try {
+      await make({ lines: good }).call();
+      expect(fs.existsSync(left)).toBe(false);
+      expect(fs.existsSync(used)).toBe(true);
+    } finally {
+      fs.rmSync(used, { recursive: true });
+    }
   });
 
   it('gives a command the person’s own OpenCode folder back', async () => {
@@ -353,7 +378,7 @@ describe('how OpenCode is started', () => {
     );
     await x.call();
     const { env, guard } = x.started();
-    expect(env.OPENCODE_CONFIG_DIR).toContain('opencode-config');
+    expect(env.OPENCODE_CONFIG_DIR).toContain('shellie-call-');
     expect(guard.commandEnv.OPENCODE_CONFIG_DIR).toBe(own);
   });
 
@@ -365,7 +390,7 @@ describe('how OpenCode is started', () => {
     expect(end).toMatchObject({ end: 'failed' });
     expect(JSON.stringify(end)).toContain('shop has an OpenCode plugin');
     expect(fs.existsSync(path.join(root, 'call.json'))).toBe(false);
-    expect(fs.existsSync(path.join(dir, 'opencode-config'))).toBe(false);
+    expect(ours()).toEqual([]);
     expect(
       await x.call({ kind: 'review' } as Partial<BuildAgentCall>),
     ).toMatchObject({ end: 'report' });

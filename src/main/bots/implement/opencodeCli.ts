@@ -1,5 +1,6 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { BOT_AGENT_LABELS, BOT_JOB_TITLE } from '../../../shared/bots';
 import { isOpencodeModel } from '../../../shared/brain';
@@ -15,6 +16,7 @@ import {
   type LaunchDef,
   type Unwatched,
 } from '../../tasks/agentLaunch';
+import { processAlive } from '../../terminalHost/pidFile';
 import { usedOf } from '../claudeBot';
 import { obj } from '../report';
 import {
@@ -46,6 +48,8 @@ import { providerSettings } from './opencodeProviders';
 const BUILDER = 'shellie-builder';
 const HELPER = 'shellie-helper';
 const REVIEWER = 'shellie-reviewer';
+/** How the folder of a call begins, before the process and what nobody can guess. */
+const HOME = 'shellie-call-';
 
 /** The name of a call's session, by which it is found when Shellie stopped before it knew the id. */
 export const buildTitle = (mark: string): string =>
@@ -373,9 +377,11 @@ export function opencodeCli(d: {
 }): BuildCli {
   const DEF: LaunchDef = { kind: 'opencode', label: 'Implementer' };
 
-  /** Beside `out`: a call that Shellie could not clean up after is cleaned up by the next. */
-  const homeOf = (o: BuildAgentCall) =>
-    path.join(path.dirname(o.out), 'opencode-config');
+  /** The folder of each call that runs, by its `out`. */
+  const homes = new Map<string, string>();
+  /** Beside `out`: OpenCode names this file to the agent, so it does not lie with the keys. */
+  const contextOf = (o: BuildAgentCall) =>
+    path.join(path.dirname(o.out), 'opencode-context.md');
 
   async function start(
     o: BuildAgentCall,
@@ -383,7 +389,11 @@ export function opencodeCli(d: {
     mark: string,
   ): Promise<Started> {
     const { model } = o;
-    const home = homeOf(o);
+    // It holds a copy of the provider settings, so nothing the agent is told or can guess leads there.
+    const home = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), `${HOME}${process.pid}-`)),
+    );
+    homes.set(o.out, home);
     const builds = o.kind === 'build';
     const put = async (name: string, content: unknown) => {
       const file = path.join(home, name);
@@ -461,9 +471,11 @@ export function opencodeCli(d: {
     for (const [name, content] of Object.entries(SEED))
       await put(path.join('opencode', name), content);
     await fs.mkdir(path.join(home, 'home'), { mode: 0o700 });
+    if (builds)
+      await fs.writeFile(contextOf(o), given.context, { mode: 0o600 });
     const instructions = builds
       ? [
-          await put('context.md', given.context),
+          contextOf(o),
           ...(await instructionsOf(given.worktrees.map((w) => w.path))),
         ]
       : [];
@@ -551,8 +563,23 @@ export function opencodeCli(d: {
     };
   }
 
-  const clean = (o: BuildAgentCall) =>
-    fs.rm(homeOf(o), { recursive: true, force: true, maxRetries: 5 });
+  const remove = (folder: string) =>
+    fs.rm(folder, { recursive: true, force: true, maxRetries: 5 });
+  const clean = async (o: BuildAgentCall) => {
+    const home = homes.get(o.out);
+    homes.delete(o.out);
+    await fs.rm(contextOf(o), { force: true });
+    if (home) await remove(home);
+  };
+  /** What a Shellie that is gone could not clean up: the process is in the name. */
+  const cleanLeft = async () => {
+    const names = await fs.readdir(os.tmpdir()).catch(() => []);
+    for (const name of names) {
+      const pid = Number(new RegExp(`^${HOME}(\\d+)-`).exec(name)?.[1] ?? 0);
+      if (pid > 0 && !processAlive(pid))
+        await remove(path.join(os.tmpdir(), name)).catch(() => undefined);
+    }
+  };
 
   return {
     name: BOT_AGENT_LABELS.opencode,
@@ -569,6 +596,7 @@ export function opencodeCli(d: {
       if (!isOpencodeModel(o.model))
         throw new Error(`Not a model of ${BOT_AGENT_LABELS.opencode}`);
       await clean(o);
+      await cleanLeft();
       try {
         return await start(o, session, mark);
       } catch (e) {
