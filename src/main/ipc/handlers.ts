@@ -99,6 +99,7 @@ import type {
   FinishRowResult,
   PendingCleanup,
   Repo,
+  NewTerminal,
   RepoOverrides,
   Task,
   TaskSummary,
@@ -247,7 +248,10 @@ import {
   type SetupRunner,
 } from '../services/SetupRunner';
 import type { TaskStore } from '../services/TaskStore';
-import type { TerminalManager } from '../services/TerminalManager';
+import {
+  UNKNOWN_EXIT,
+  type TerminalManager,
+} from '../services/TerminalManager';
 import type { CopilotFileTailer } from '../usage/CopilotFileTailer';
 import { usageCsv } from '../usage/csv';
 import type { SettingsStore } from '../usage/SettingsStore';
@@ -347,6 +351,7 @@ import {
   type PreparedTab,
   terminalWorkspace,
 } from '../tasks/agentLaunch';
+import { hasIgnoredWork } from '../tasks/ignoredWork';
 import { itemKeyOf } from '../tasks/itemKeyOf';
 import { agentTerminal, withoutSetupTab } from '../tasks/setupPlan';
 import { createTaskOps, setWorkspace } from '../tasks/taskOps';
@@ -357,6 +362,7 @@ import {
   prFailedProps,
   prHeading,
 } from '../tasks/taskPulls';
+import { type TaskBuilds, type TaskServices } from '../tasks/taskServices';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 import {
@@ -375,6 +381,10 @@ import { ShownWork } from '../projects/workAtRisk';
 export { itemKeyOf };
 
 export type Services = {
+  /** Given what works on tasks, once: main's bots build with the same ones. */
+  onTaskServices?: (services: TaskServices) => void;
+  /** The tasks a bot builds in (main); absent: none. */
+  builds?: TaskBuilds;
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
   githubReposOf?: (
     connectionId: string,
@@ -539,6 +549,7 @@ export type Services = {
   claudeThemeSettings?: (o: {
     deny?: string[];
     additionalDirectories?: string[];
+    env?: Record<string, string>;
   }) => string | null;
   /**
    * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
@@ -3152,6 +3163,97 @@ export function createHandlers(s: Services): Handlers {
       })
       .catch(() => null);
 
+  /** Opens a tab in the task. `session`: Claude Code goes on in it instead of starting a conversation. */
+  const openTab = async (
+    taskId: string,
+    def: NewTerminal,
+    session: string | null = null,
+  ): Promise<TerminalDef> => {
+    // Claimed first, as before secrets: a task that is not ready (finishing, discarded) refuses at once.
+    claim(taskId, ['ready'], 'open a terminal in');
+    release(taskId);
+    const full: TerminalDef = {
+      id: randomUUID(),
+      ...def,
+      // A shell tab is named after the platform's shell (PowerShell, zsh), like the one setup opens.
+      ...(def.kind === 'shell' ? { label: s.platform.shellLabel } : {}),
+      ...(def.kind === 'claude' ? { sessionId: session ?? randomUUID() } : {}),
+    };
+    // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
+    // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
+    let started: Promise<void>;
+    for (let attempt = 0; ; attempt++) {
+      const env = taskById(taskId).environment;
+      const secrets = await prepareTab(taskById(taskId), full);
+      // Not withClaim: a synchronous spawn holds the claim for no tick, so the other open's claim never sees it.
+      claim(taskId, ['ready'], 'open a terminal in');
+      try {
+        if (taskById(taskId).environment === env) {
+          started = startTerminal(
+            taskById(taskId),
+            full,
+            secrets,
+            session !== null,
+          );
+          break;
+        }
+        if (attempt >= 2) throw new Error('Task is busy');
+      } finally {
+        release(taskId);
+      }
+    }
+    await started;
+    await updateTerminals(taskId, (list) => [...list, full]);
+    // A switch, an expiry or Finish in the gap before the tab was listed missed it: it still holds the old
+    // environment's values, so it starts again with the current ones (or stops when the task is no longer ready).
+    if (
+      spawnedWithSecrets.has(full.id) &&
+      spawnedEnv.get(full.id) !== taskById(taskId).environment
+    ) {
+      let claimed = false;
+      try {
+        claim(taskId, ['ready'], 'open a terminal in');
+        claimed = true;
+      } catch {
+        // Busy or no longer ready: the tab must not keep the old values.
+      }
+      try {
+        if (claimed) {
+          await s.terminals.kill(full.id);
+          await spawnTerminal(taskById(taskId), full, session !== null);
+        } else await stopTab(full.id);
+      } finally {
+        if (claimed) release(taskId);
+      }
+    }
+    tel.event('terminal.opened', { kind: full.kind, initial: false });
+    return full;
+  };
+
+  s.onTaskServices?.({
+    ops,
+    setup: taskSetup,
+    pulls,
+    launch,
+    openClaude: async (taskId, session) =>
+      (session === null
+        ? undefined
+        : taskById(taskId).terminals.find((t) => t.sessionId === session)) ??
+      openTab(taskId, { kind: 'claude', label: 'Claude Code' }, session),
+    commandsFor,
+    testsEnv: (repo) =>
+      secretsEnv(
+        s.secrets.valuesFor(repo.id, 'development'),
+        'tests',
+        'development',
+      ),
+    summaryOf,
+    removeEmpty: (taskId) => removeEmpty(taskId),
+    addHours: (taskId, worked) =>
+      s.time.addAgent(taskId, 'claude-code', worked),
+    leaks: leakWatch,
+  });
+
   /** What the Finish page shows for one workspace; a folder removed by hand is `missing`, never an error. */
   const workspaceCheck = async (
     task: Task,
@@ -3681,6 +3783,225 @@ export function createHandlers(s: Services): Handlers {
       s.expiryTimers,
     );
 
+  /** Whether a path is there. It throws when that cannot be told (`pathExists` says no then). */
+  const isThere = (p: string): Promise<boolean> =>
+    fs.lstat(p).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return false;
+        throw e;
+      },
+    );
+
+  /**
+   * Whether it is proven that a task holds nothing of anybody: what Shellie may take away without being asked. Whatever
+   * cannot be told makes it a no. The checks of Discard are not enough: they count nothing where git fails. `setupEnd`:
+   * `taskSetup.endedAt`, asked before the task's terminals are stopped.
+   */
+  const isEmpty = async (
+    task: Task,
+    setupEnd: number | null,
+  ): Promise<boolean> => {
+    if (hasNoRepo(task) || isReopening(task) || task.existingBranch)
+      return false;
+    if (s.terminals.runningCount(task.id) > 0) return false;
+    try {
+      for (const w of activeWorkspaces(task)) {
+        const repo = s.repos.find(w.repoId);
+        if (!repo || !ownBranch(task, w)) return false;
+        if (await isThere(w.worktreePath)) {
+          if (
+            !w.baseSha ||
+            !(await s.git.untouched(w.worktreePath, {
+              branch: w.branch,
+              baseSha: w.baseSha,
+            })) ||
+            (await hasIgnoredWork(s.git, w.worktreePath, setupEnd))
+          )
+            return false;
+        } else if (await s.git.hasBranch(repo.path, w.branch)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Whether each terminal of a task is known to have ended: one of another start of Shellie may still run. */
+  const isQuiet = (task: Task): boolean =>
+    task.terminals.every(
+      (d) => (s.terminals.exitCode(d.id) ?? UNKNOWN_EXIT) !== UNKNOWN_EXIT,
+    );
+
+  /** Takes a task whose setup failed away; false when it had to be empty and is not, so it stays. */
+  const cancelSetup = (taskId: string, onlyEmpty = false): Promise<boolean> =>
+    withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
+      const task = taskById(taskId);
+      const setupEnd = taskSetup.endedAt(taskId);
+      const mayGo = async () => !onlyEmpty || isEmpty(task, setupEnd);
+      if (onlyEmpty && !isQuiet(task)) return false;
+      if (!(await mayGo())) return false;
+      await stopTaskProcesses(taskId);
+      if (!(await mayGo())) return false;
+      if (task.repoId === null) {
+        // A task without a repo has only its folder to remove.
+        await removeNoRepoFolder(task);
+        taskSetup.forget(taskId);
+        await s.store.update((st) => {
+          st.tasks = st.tasks.filter((t) => t.id !== taskId);
+        });
+        await tasksChanged();
+        tel.event('setup.cancelled');
+        return true;
+      }
+      const repo = s.repos.get(task.repoId);
+      if (isReopening(task)) {
+        // A failed reopen goes back to Done; the task, its branches and its history stay. Only the worktrees
+        // this reopen made are removed: a kept one stays as it was.
+        const remade = [
+          ...(task.reopen
+            ? [{ repoPath: repo.path, worktreePath: task.worktreePath }]
+            : []),
+          ...task.extraWorkspaces
+            .filter((w) => !w.dropped && w.reopen !== null)
+            .map((w) => ({
+              repoPath: s.repos.get(w.repoId).path,
+              worktreePath: w.worktreePath,
+            })),
+        ];
+        for (const r of remade) {
+          if (await pathExists(r.worktreePath))
+            await s.git.worktreeRemove(r.repoPath, r.worktreePath, true);
+          await s.git.worktreePrune(r.repoPath);
+        }
+        taskSetup.forget(taskId);
+        await endReopen(taskId, {
+          status: 'done',
+          terminals: [],
+          openPeriods: withPeriodClosed(task, new Date().toISOString()),
+        });
+        tel.event('task.reopenCancelled');
+        return true;
+      }
+      if (await pathExists(task.worktreePath))
+        await s.git.worktreeRemove(repo.path, task.worktreePath, true);
+      await s.git.worktreePrune(repo.path);
+      // A failed setup made the home worktree only: its task folder goes with it.
+      if (task.taskFolder && s.dataRoot)
+        await removeTaskFolder(s.dataRoot, task.taskFolder);
+      // A branch the task did not make (a dream's kept proposals) is never deleted here.
+      if (
+        !task.existingBranch &&
+        (await s.git.branchExists(repo.path, task.branch))
+      )
+        await s.git.deleteBranch(repo.path, task.branch);
+      taskSetup.forget(taskId);
+      await s.store.update((st) => {
+        st.tasks = st.tasks.filter((t) => t.id !== taskId);
+      });
+      await tasksChanged();
+      tel.event('setup.cancelled');
+      return true;
+    });
+
+  /** Takes a task away with its folders and branches; false when it had to be empty and is not, so it stays. */
+  const discard = (
+    taskId: string,
+    o: { confirmed?: boolean; onlyEmpty?: boolean },
+  ): Promise<boolean> =>
+    withClaim(taskId, ['ready'], 'discard', async () => {
+      const task = taskById(taskId);
+      const setupEnd = taskSetup.endedAt(taskId);
+      const mayGo = async () => !o.onlyEmpty || isEmpty(task, setupEnd);
+      if (o.onlyEmpty && !isQuiet(task)) return false;
+      if (!(await mayGo())) return false;
+      // Checks that cannot run never keep the task from going; work they find does, unless confirmed (#244).
+      const checks = await discardChecks(task).catch(() => null);
+      if (checks && !o.confirmed) {
+        const lost = lostWork(
+          checks.workspaces.map((check) => ({
+            check,
+            folder: true,
+            branch: true,
+          })),
+          checks.workspaces.length > 1,
+        );
+        if (lost) throw new Error(lost);
+      }
+      // A bot that builds here stops first, and does not go on while the folders go.
+      const discarded = await s.builds?.discarding(taskId);
+      let gone = false;
+      try {
+        await stopTaskProcesses(taskId);
+        // As late as can be: a person may have begun in it since.
+        if (!(await mayGo())) return false;
+        // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
+        s.stopRuns?.(taskId, 'The task was discarded');
+        for (const d of task.terminals) forgetTab(d.id);
+        leakWatch.dropTask(taskId);
+        // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
+        // retried in the background (#115). One on another branch was joined by hand and stays.
+        const left: DiscardedCleanup[] = [];
+        const removed = activeWorkspaces(task).filter((w) =>
+          ownBranch(task, w),
+        );
+        for (const w of removed) {
+          const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
+          if (l) left.push({ ...l, taskId });
+        }
+        // A task without a repo has only its folder (#225).
+        if (hasNoRepo(task))
+          await removeNoRepoFolder(task).catch(() =>
+            console.warn('[discard] scratch folder not removed'),
+          );
+        await s.store.update((st) => {
+          st.tasks = st.tasks.filter((t) => t.id !== taskId);
+          st.discardedCleanup.push(...left);
+        });
+        gone = true;
+        taskSetup.forget(taskId);
+        finishResults.delete(taskId);
+        prDrafts.forget(taskId);
+        // The AI usage stays: it was spent. The review notes have nothing left to point at.
+        await reviewStore.remove(taskId).catch(() => undefined);
+        await tasksChanged();
+        tel.event(
+          'task.discarded',
+          { blank: checks?.blank ?? false },
+          {
+            commitsLost: checks?.commitsLost ?? 0,
+            workspaces: removed.length,
+            deferred: left.length,
+            ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
+          },
+        );
+        return true;
+      } finally {
+        discarded?.(gone);
+      }
+    });
+
+  /** `TaskServices.removeEmpty`. */
+  const removeEmpty = async (
+    taskId: string,
+  ): Promise<'removed' | 'stays' | 'later'> => {
+    const task = s.store.state.tasks.find((t) => t.id === taskId);
+    if (!task) return 'removed';
+    const inSetup = task.terminals.some(
+      (d) => d.setupCommands && s.terminals.isRunning(d.id),
+    );
+    if (task.status === 'setting-up' || inSetup || !ops.tryClaim(taskId))
+      return 'later';
+    // The removal takes it itself, before anything else can.
+    ops.release(taskId);
+    if (task.status !== 'setup-failed' && task.status !== 'ready')
+      return 'stays';
+    const removed = await (task.status === 'setup-failed'
+      ? cancelSetup(taskId, true)
+      : discard(taskId, { onlyEmpty: true }));
+    return removed ? 'removed' : 'stays';
+  };
+
   return {
     ...brainHandlers,
     ...dreams.handlers,
@@ -4010,69 +4331,9 @@ export function createHandlers(s: Services): Handlers {
     'tasks:create': (input) => taskSetup.create(input),
     'tasks:setupState': async (taskId) => taskSetup.stateOf(taskId),
     'tasks:retrySetup': (taskId) => taskSetup.retry(taskId),
-    'tasks:cancelSetup': (taskId) =>
-      withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
-        const task = taskById(taskId);
-        await stopTaskProcesses(taskId);
-        if (task.repoId === null) {
-          // A task without a repo has only its folder to remove.
-          await removeNoRepoFolder(task);
-          taskSetup.forget(taskId);
-          await s.store.update((st) => {
-            st.tasks = st.tasks.filter((t) => t.id !== taskId);
-          });
-          await tasksChanged();
-          tel.event('setup.cancelled');
-          return;
-        }
-        const repo = s.repos.get(task.repoId);
-        if (isReopening(task)) {
-          // A failed reopen goes back to Done; the task, its branches and its history stay. Only the worktrees
-          // this reopen made are removed: a kept one stays as it was.
-          const remade = [
-            ...(task.reopen
-              ? [{ repoPath: repo.path, worktreePath: task.worktreePath }]
-              : []),
-            ...task.extraWorkspaces
-              .filter((w) => !w.dropped && w.reopen !== null)
-              .map((w) => ({
-                repoPath: s.repos.get(w.repoId).path,
-                worktreePath: w.worktreePath,
-              })),
-          ];
-          for (const r of remade) {
-            if (await pathExists(r.worktreePath))
-              await s.git.worktreeRemove(r.repoPath, r.worktreePath, true);
-            await s.git.worktreePrune(r.repoPath);
-          }
-          taskSetup.forget(taskId);
-          await endReopen(taskId, {
-            status: 'done',
-            terminals: [],
-            openPeriods: withPeriodClosed(task, new Date().toISOString()),
-          });
-          tel.event('task.reopenCancelled');
-          return;
-        }
-        if (await pathExists(task.worktreePath))
-          await s.git.worktreeRemove(repo.path, task.worktreePath, true);
-        await s.git.worktreePrune(repo.path);
-        // A failed setup made the home worktree only: its task folder goes with it.
-        if (task.taskFolder && s.dataRoot)
-          await removeTaskFolder(s.dataRoot, task.taskFolder);
-        // A branch the task did not make (a dream's kept proposals) is never deleted here.
-        if (
-          !task.existingBranch &&
-          (await s.git.branchExists(repo.path, task.branch))
-        )
-          await s.git.deleteBranch(repo.path, task.branch);
-        taskSetup.forget(taskId);
-        await s.store.update((st) => {
-          st.tasks = st.tasks.filter((t) => t.id !== taskId);
-        });
-        await tasksChanged();
-        tel.event('setup.cancelled');
-      }),
+    'tasks:cancelSetup': async (taskId) => {
+      await cancelSetup(taskId);
+    },
     'tasks:gitSummary': async (taskId, workspaceId) => {
       const w = workspaceById(taskById(taskId), workspaceId);
       // A missing folder keeps failing, so the renderer hides the git state.
@@ -4274,6 +4535,8 @@ export function createHandlers(s: Services): Handlers {
       }
     },
     'tasks:finish': async (taskId, options) => {
+      const bot = s.builds?.whyNotFinish(taskId) ?? null;
+      if (bot !== null) throw new Error(bot);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {
@@ -4398,63 +4661,9 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'tasks:discardChecks': async (taskId) => discardChecks(taskById(taskId)),
-    'tasks:discard': (taskId, confirmDiscardUnsaved) =>
-      withClaim(taskId, ['ready'], 'discard', async () => {
-        const task = taskById(taskId);
-        // Checks that cannot run never keep the task from going; work they find does, unless confirmed (#244).
-        const checks = await discardChecks(task).catch(() => null);
-        if (checks && !confirmDiscardUnsaved) {
-          const lost = lostWork(
-            checks.workspaces.map((check) => ({
-              check,
-              folder: true,
-              branch: true,
-            })),
-            checks.workspaces.length > 1,
-          );
-          if (lost) throw new Error(lost);
-        }
-        await stopTaskProcesses(taskId);
-        // Secrets: `shellie run` processes end, and nothing about the task's tabs (or its plaintext matcher) is kept.
-        s.stopRuns?.(taskId, 'The task was discarded');
-        for (const d of task.terminals) forgetTab(d.id);
-        leakWatch.dropTask(taskId);
-        // Every workspace on the task's branch goes, folder and branch, as at Finish; a held folder is
-        // retried in the background (#115). One on another branch was joined by hand and stays.
-        const left: DiscardedCleanup[] = [];
-        const removed = activeWorkspaces(task).filter((w) =>
-          ownBranch(task, w),
-        );
-        for (const w of removed) {
-          const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
-          if (l) left.push({ ...l, taskId });
-        }
-        // A task without a repo has only its folder (#225).
-        if (hasNoRepo(task))
-          await removeNoRepoFolder(task).catch(() =>
-            console.warn('[discard] scratch folder not removed'),
-          );
-        await s.store.update((st) => {
-          st.tasks = st.tasks.filter((t) => t.id !== taskId);
-          st.discardedCleanup.push(...left);
-        });
-        taskSetup.forget(taskId);
-        finishResults.delete(taskId);
-        prDrafts.forget(taskId);
-        // The AI usage stays: it was spent. The review notes have nothing left to point at.
-        await reviewStore.remove(taskId).catch(() => undefined);
-        await tasksChanged();
-        tel.event(
-          'task.discarded',
-          { blank: checks?.blank ?? false },
-          {
-            commitsLost: checks?.commitsLost ?? 0,
-            workspaces: removed.length,
-            deferred: left.length,
-            ageHours: (Date.now() - Date.parse(task.createdAt)) / 3_600_000,
-          },
-        );
-      }),
+    'tasks:discard': async (taskId, confirmDiscardUnsaved) => {
+      await discard(taskId, { confirmed: confirmDiscardUnsaved });
+    },
     'tasks:environmentInfo': async (taskId) => {
       const task = taskById(taskId);
       const repoIds = [...new Set(activeWorkspaces(task).map((w) => w.repoId))];
@@ -4522,62 +4731,7 @@ export function createHandlers(s: Services): Handlers {
       await editors.openFolder(ws.repoId, ws.worktreePath);
     },
 
-    'terminals:open': async (taskId, def) => {
-      // Claimed first, as before secrets: a task that is not ready (finishing, discarded) refuses at once.
-      claim(taskId, ['ready'], 'open a terminal in');
-      release(taskId);
-      const full: TerminalDef = {
-        id: randomUUID(),
-        ...def,
-        // A shell tab is named after the platform's shell (PowerShell, zsh), like the one setup opens.
-        ...(def.kind === 'shell' ? { label: s.platform.shellLabel } : {}),
-        ...(def.kind === 'claude' ? { sessionId: randomUUID() } : {}),
-      };
-      // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
-      // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
-      let started: Promise<void>;
-      for (let attempt = 0; ; attempt++) {
-        const env = taskById(taskId).environment;
-        const secrets = await prepareTab(taskById(taskId), full);
-        // Not withClaim: a synchronous spawn holds the claim for no tick, so the other open's claim never sees it.
-        claim(taskId, ['ready'], 'open a terminal in');
-        try {
-          if (taskById(taskId).environment === env) {
-            started = startTerminal(taskById(taskId), full, secrets);
-            break;
-          }
-          if (attempt >= 2) throw new Error('Task is busy');
-        } finally {
-          release(taskId);
-        }
-      }
-      await started;
-      await updateTerminals(taskId, (list) => [...list, full]);
-      // A switch, an expiry or Finish in the gap before the tab was listed missed it: it still holds the old
-      // environment's values, so it starts again with the current ones (or stops when the task is no longer ready).
-      if (
-        spawnedWithSecrets.has(full.id) &&
-        spawnedEnv.get(full.id) !== taskById(taskId).environment
-      ) {
-        let claimed = false;
-        try {
-          claim(taskId, ['ready'], 'open a terminal in');
-          claimed = true;
-        } catch {
-          // Busy or no longer ready: the tab must not keep the old values.
-        }
-        try {
-          if (claimed) {
-            await s.terminals.kill(full.id);
-            await spawnTerminal(taskById(taskId), full);
-          } else await stopTab(full.id);
-        } finally {
-          if (claimed) release(taskId);
-        }
-      }
-      tel.event('terminal.opened', { kind: full.kind, initial: false });
-      return full;
-    },
+    'terminals:open': (taskId, def) => openTab(taskId, def),
     'terminals:write': async (id, data) => {
       // Paused after a Production value showed up: nothing reaches the agent until Resume.
       if (leakWatch.isPaused(id)) return;
@@ -4903,6 +5057,9 @@ export function createHandlers(s: Services): Handlers {
     },
     'connections:remove': async (id) => {
       s.connections.get(id);
+      // A build could not tell its item any more how it ended.
+      const build = await s.builds?.whyNotDisconnect(id);
+      if (build) throw new Error(build);
       for (const r of s.repos.list())
         if (r.connectionId === id) await s.repos.setConnection(r.id, null);
       const archived = await brain.store.archiveByConnection(id);

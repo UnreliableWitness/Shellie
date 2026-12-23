@@ -319,6 +319,7 @@ describe('starting the work item', () => {
       ok: false,
       reason:
         'The work item is assigned to somebody else now, so it was left as it is.',
+      taken: true,
     });
     expect(x.items.update).not.toHaveBeenCalled();
     // Mine already, in other letters: only the state is left to set.
@@ -396,7 +397,7 @@ describe('starting the work item', () => {
       ],
     ])('writes nothing to an item that is %s', async (_name, state, reason) => {
       expect(await at(state)).toEqual({
-        outcome: { ok: false, reason },
+        outcome: { ok: false, reason, taken: true },
         changes: [],
       });
     });
@@ -739,7 +740,124 @@ describe('setupDone', () => {
     expect(await createTaskSetup(x.deps).setupDone(x.id, x.never)).toEqual({
       ok: false,
       reason: 'The Setup tab was stopped before its commands ended.',
+      cutOff: true,
     });
+  });
+
+  it('tells a setup that a quit cut off from one that failed', async () => {
+    const x = await make({ setup: ['npm ci'] });
+    const t = await x.setup.create(x.input());
+    await x.setup.setupDone(t.id, AbortSignal.abort());
+    await x.ready(t.id);
+    // What a start makes of a task that was still setting up.
+    await x.ops.mutateTask(t.id, (task) => {
+      task.status = 'setup-failed';
+    });
+    expect(await createTaskSetup(x.deps).setupDone(t.id, x.never)).toEqual({
+      ok: false,
+      reason: 'The setup was cut off before it was done.',
+      cutOff: true,
+    });
+  });
+
+  it('is not ok when commands that waited for a yes were passed over by a retry', async () => {
+    const o = {
+      gate: {
+        state: 'never',
+        next: { setup: ['npm ci'], run: null, apm: null },
+      } as unknown as GatedConfig['gate'],
+    };
+    const x = await make(o);
+    let isFull = true;
+    x.deps.ops = {
+      ...x.ops,
+      patchTask: async (id, patch) => {
+        // Its tabs are open by then, so a retry does not come back to that step.
+        if (isFull && patch.status === 'ready')
+          throw new Error('the disk is full');
+        await x.ops.patchTask(id, patch);
+      },
+    };
+    const setup = createTaskSetup(x.deps);
+    const t = await setup.create(x.input({ openShell: true }));
+    expect(await setup.setupDone(t.id, x.never)).toMatchObject({ ok: false });
+    isFull = false;
+    o.gate = { state: 'accepted' } as unknown as GatedConfig['gate'];
+    x.config.setup = ['npm ci'];
+    await setup.retry(t.id);
+    expect(await setup.setupDone(t.id, x.never)).toEqual({
+      ok: false,
+      reason: "web's commands wait for someone to accept them in Shellie.",
+    });
+  });
+});
+
+describe('the task of a build', () => {
+  it('is found by the build, also after a restart, and is no other task', async () => {
+    const x = await make();
+    const t = await x.setup.create(x.input(), {
+      startItem: 'after',
+      build: 'b1',
+    });
+    await x.setup.setupDone(t.id, x.never);
+    const other = await x.setup.create(
+      x.input({ workItem: null, name: 'Other', branch: 'other' }),
+    );
+    expect(x.task(other.id)).not.toHaveProperty('botBuild');
+    expect(createTaskSetup(x.deps).taskOfBuild('b1')?.id).toBe(t.id);
+    expect(x.setup.taskOfBuild('b2')).toBeNull();
+  });
+
+  const settings = (assignToMe: boolean) => ({
+    connection: {
+      workItemOnStart: {
+        moveToInProgress: true,
+        assignToMe,
+        stateOverrides: {},
+      },
+    },
+  });
+
+  it('starts its item once, also when that was cut off and nobody is assigned', async () => {
+    const x = await make(settings(false));
+    const t = await x.setup.create(x.input(), { startItem: 'after' });
+    await x.setup.setupDone(t.id, x.never);
+    x.items.update.mockImplementationOnce(async () => {
+      x.item.state = 'Doing';
+      // The answer never came.
+      throw new Error('timeout');
+    });
+    expect(await x.setup.startItem(t.id)).toEqual({
+      ok: false,
+      reason: 'timeout',
+    });
+    expect(x.task(t.id).itemStart).toEqual({ state: 'Doing', assigned: null });
+    expect(await createTaskSetup(x.deps).startItem(t.id)).toEqual({ ok: true });
+    expect(x.items.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps whom it assigned, and reads the board afresh', async () => {
+    const x = await make(settings(true));
+    const t = await x.setup.create(x.input(), { startItem: 'after' });
+    await x.setup.setupDone(t.id, x.never);
+    await x.setup.startItem(t.id);
+    expect(x.task(t.id).itemStart).toEqual({ state: 'Doing', assigned: ME });
+    expect(x.items.forStart).toHaveBeenLastCalledWith(expect.anything(), {
+      fresh: true,
+    });
+  });
+
+  it('starts an item of whoever had it when that was agreed', async () => {
+    const x = await make(settings(true));
+    const t = await x.setup.create(x.input(), { startItem: 'after' });
+    await x.setup.setupDone(t.id, x.never);
+    x.item.assignedTo = 'other@example.com';
+    expect(
+      await x.setup.startItem(t.id, { assignee: 'other@example.com' }),
+    ).toEqual({ ok: true });
+    expect(x.items.update.mock.calls.map((c) => c[1])).toEqual([
+      { state: 'Doing' },
+    ]);
   });
 });
 

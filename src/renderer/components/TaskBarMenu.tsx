@@ -10,7 +10,7 @@ import { modKey, PopupMenu } from './ui';
  * the way out of the task, and under its own separator the way out that destroys. An id ending in a dot stands for every command that starts with it.
  */
 const SECTIONS: string[][] = [
-  ['task.changes', 'task.usage', 'task.docs', 'task.brain'],
+  ['task.bot', 'task.changes', 'task.usage', 'task.docs', 'task.brain'],
   [
     'task.workItem',
     'task.editor',

@@ -13,16 +13,29 @@ const useBotView = createProjectViewStore<BotsView>({
   get: 'bot:get',
   // A sync can bring a colleague's proposals and answers: the brain changed, so the view may have.
   changed: ['bot:changed', 'brain:changed'],
-  onFirstConsumer: (patch) =>
-    api().on('bot:progress', (p) =>
-      patch(p.project, (view) => {
-        const now = view.running;
-        if (!now || now.step === p.step) return view;
-        if (p.runId !== null && now.runId !== null && p.runId !== now.runId)
-          return view;
-        return { ...view, running: { ...now, step: p.step } };
-      }),
-    ),
+  onFirstConsumer: (patch) => {
+    const offs = [
+      api().on('bot:progress', (p) =>
+        patch(p.project, (view) => {
+          const now = view.running;
+          if (!now || now.step === p.step) return view;
+          if (p.runId !== null && now.runId !== null && p.runId !== now.runId)
+            return view;
+          return { ...view, running: { ...now, step: p.step } };
+        }),
+      ),
+      // Only while a page follows the build (`build:log`).
+      api().on('build:line', (p) =>
+        patch(p.project, (view) => ({
+          ...view,
+          builds: view.builds.map((b) =>
+            b.id === p.buildId ? { ...b, doing: p.doing } : b,
+          ),
+        })),
+      ),
+    ];
+    return () => offs.forEach((off) => off());
+  },
 });
 
 /**
@@ -39,23 +52,23 @@ const useBotProject = (): string | null =>
   useStore((s) => activeConnection(s)?.id ?? null);
 
 /**
- * Everything the bot screens show for one project: the active one, or `of`. Fetched on mount and again on
- * `bot:changed`; the step of a running run arrives by itself (`bot:progress`). `view` is null while loading, when the first load failed
+ * Everything the bot screens show for one project: the active one, or `of` (null: none, so nothing is asked). Fetched on mount and again on
+ * `bot:changed`; the step of a running run or a followed build arrives by itself (`bot:progress`, `build:line`). `view` is null while loading, when the first load failed
  * (`failed`), and when there is no project; `retry` loads again. `project` is the one the view is of.
  */
-export function useBotsState(of?: string): {
+export function useBotsState(of?: string | null): {
   view: BotsView | null;
   failed: boolean;
   retry: () => void;
   project: string | null;
 } {
   const active = useBotProject();
-  const project = of ?? active;
+  const project = of === undefined ? active : of;
   return { ...useBotView(project), project };
 }
 
 /** The view alone; null while loading, when it could not be loaded, or without a project. */
-export function useBots(of?: string): BotsView | null {
+export function useBots(of?: string | null): BotsView | null {
   return useBotsState(of).view;
 }
 

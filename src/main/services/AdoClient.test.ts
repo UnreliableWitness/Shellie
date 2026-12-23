@@ -1222,6 +1222,16 @@ describe('work item state and pull request calls', () => {
     await client.updateWorkItem(7, {});
     expect(server.requests.length).toBe(count);
   });
+  it('takes the assignee off, only while the item is at a revision', async () => {
+    server.route('PATCH', '/unreliablewitness/_apis/wit/workitems/7', {
+      body: { id: 7 },
+    });
+    await client.updateWorkItem(7, { unassign: 'a@b.c', rev: 4 });
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual([
+      { op: 'test', path: '/rev', value: 4 },
+      { op: 'add', path: '/fields/System.AssignedTo', value: '' },
+    ]);
+  });
   it('reports a write denial and ADO rule errors on update', async () => {
     server.route('PATCH', '/unreliablewitness/_apis/wit/workitems/7', {
       status: 403,

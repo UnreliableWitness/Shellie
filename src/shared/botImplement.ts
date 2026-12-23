@@ -131,7 +131,25 @@ export type ImplementResult = Omit<ClearReport, 'verdict' | 'dropped'> & {
     assignedTo: string | null;
     /** The bot's own marks that were on the item, which a person's try looked past. */
     marks?: string[];
+    /**
+     * For one that came to clear: the item's revision when the check was done, its own tags included. As long as the
+     * item is still at it, it can be built without another check.
+     */
+    rev?: number;
+    /** With `rev`: what a person can change of the item, as a fingerprint. The bot's own tags are not in it. */
+    content?: string;
   };
+  /** For a practice check that came to clear: why no build followed it. */
+  notBuilt?: NotBuilt;
+};
+
+/**
+ * Why a clear item was not built: the person's OK does not cover building, the agent cannot, today's limit of tokens
+ * or the one practice build of the day is used, or another build has its turn. `other` comes with its own words.
+ */
+export type NotBuilt = {
+  why: 'ok' | 'agent' | 'limit' | 'day' | 'turn' | 'other';
+  says: string | null;
 };
 
 /** Why a run or a post failed that wrote its comment and not its tags: its page must not say that nothing was posted. */
@@ -181,6 +199,60 @@ const GAVE_UP =
 /** The comment that leaves an item to a person after the last round. */
 export const renderGaveUp = (): string =>
   `${GAVE_UP}\n\n${IMPLEMENTER_SIGNATURE}`;
+
+/** The first line of the comment of a build that is stuck, by which it is known again. */
+const STUCK = 'I could not finish this, so a person should take a look.';
+
+const RESULT_LIMITS = { got: 300, reason: 600, tried: 600, question: 300 };
+
+/**
+ * The comment of a build that is stuck. What an agent wrote goes in as plain text only. It has no `REPLY_LINE`, so it
+ * is no question that the bot waits for: a reply starts nothing by itself.
+ */
+export function renderStuck(o: {
+  /** How far it got, in Shellie's words. */
+  got: string;
+  reason: string;
+  tried: string | null;
+  question: string | null;
+}): string {
+  const { got, reason, tried, question } = RESULT_LIMITS;
+  return [
+    STUCK,
+    `**How far it got:** ${plain(o.got, got)}`,
+    `**What stopped it:** ${plain(o.reason, reason)}`,
+    ...(o.tried ? [`**What it tried:** ${plain(o.tried, tried)}`] : []),
+    ...(o.question
+      ? [`**What would help to know:** ${plain(o.question, question)}`]
+      : []),
+    `The work so far is in a Shellie task on the computer this comment came from. There is no pull request.${
+      o.question
+        ? ' A reply here starts nothing by itself: Try again, on that computer, reads it.'
+        : ''
+    }`,
+    IMPLEMENTER_SIGNATURE,
+  ].join('\n\n');
+}
+
+/** Whether a comment is one of a build that is stuck. */
+export function isStuckComment(text: string): boolean {
+  const lines = ownLines(text);
+  return lines[0] === STUCK && lines.at(-1) === IMPLEMENTER_SIGNATURE;
+}
+
+/**
+ * What people wrote since the bot last said that it is stuck, each as plain lines, for Try again (`Build.replies`).
+ * None when it never said so. `comments` come oldest first.
+ */
+export function repliesAfterStuck(comments: { text: string }[]): string[] {
+  const at = comments.findLastIndex((c) => isStuckComment(c.text));
+  if (at < 0) return [];
+  return comments
+    .slice(at + 1)
+    .filter((c) => !isAnyBotComment(c.text))
+    .map((c) => ownLines(c.text).join('\n'))
+    .filter((text) => text !== '');
+}
 
 /** Whether the bot said that it gave up and no person wrote since. `comments` come oldest first. */
 export function saidGaveUp(comments: { text: string }[]): boolean {

@@ -1,0 +1,355 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TaskView } from '../../../shared/types';
+import { Shell } from '../../App';
+import { FinishScreen } from '../../screens/FinishScreen';
+import { useStore } from '../../store';
+import { botsView, implementerCard } from '../../test-helpers/botFixtures';
+import {
+  BUILD_TASK,
+  sampleBuild,
+  sampleBuilding,
+  sampleWork,
+  type BuildSample,
+} from '../../test-helpers/buildFixtures';
+import {
+  emptyTime,
+  installFakeApi,
+  noOverrides,
+  type FakeHandlers,
+} from '../../test-helpers/fakeApi';
+import { projectOf } from '../../test-helpers/project';
+import '../../test-helpers/pagesFirst';
+
+vi.mock('../TerminalView', () => ({
+  TerminalView: ({ terminalId }: { terminalId: string }) => (
+    <div data-testid={`term-${terminalId}`} />
+  ),
+}));
+
+/** The task the sample builds work in: its bot opened no tab. */
+const task: TaskView = {
+  id: BUILD_TASK,
+  repoId: 'r1',
+  name: '',
+  workItem: {
+    id: '1423',
+    type: 'Bug',
+    title: 'Discount is lost when the basket is edited',
+    url: null,
+    project: null,
+  },
+  slug: 'a',
+  branch: 'fix/1423-discount-lost',
+  worktreePath: '/w/a',
+  baseRef: 'origin/main',
+  baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
+  openPeriods: [],
+  time: null,
+  status: 'ready',
+  setup: {
+    copy: true,
+    commands: [],
+    startClaude: false,
+    openShell: false,
+    openCopilot: false,
+    summary: null,
+  },
+  terminals: [],
+  createdAt: '2026-12-23T14:12:00.000Z',
+  finishedAt: null,
+  usageSyncedAt: null,
+  usageSyncError: null,
+  usageCommentId: null,
+  summary: null,
+  pullRequest: null,
+  closedTerminals: [],
+  reopen: null,
+  extraWorkspaces: [],
+  detachedPaths: [],
+  homeDropped: false,
+  connectionId: 'c1',
+  mainCheckoutEdits: [],
+  environment: 'development',
+  environmentUntil: null,
+  pendingCleanup: [],
+  worktreeMissing: false,
+  botBuild: 'b1423',
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  useStore.setState({
+    repos: [],
+    tasks: [task],
+    connections: [projectOf('c1')],
+    connectionId: 'c1',
+    notices: [],
+    attention: {},
+    tabByTask: {},
+    shownTabsByTask: {},
+    botWork: {},
+    screen: { kind: 'task' },
+    previous: null,
+    selectedTaskId: BUILD_TASK,
+  });
+});
+
+const handlers = (name: BuildSample): FakeHandlers => ({
+  'repos:config': () => ({
+    worktreeRoot: '/w',
+    ...noOverrides,
+    config: {
+      base: 'main',
+      branch: '',
+      copy: [],
+      setup: [],
+      run: {},
+      found: true,
+    },
+  }),
+  'tasks:gitSummary': () => ({
+    branch: task.branch,
+    ahead: 0,
+    behind: 0,
+    hasUpstream: false,
+    files: [],
+  }),
+  'bot:get': () => {
+    const b = sampleBuild(name);
+    return botsView({
+      bots: [implementerCard()],
+      builds: [b],
+      building: sampleBuilding([b]),
+    });
+  },
+});
+const show = (name: BuildSample, extra: FakeHandlers = {}) => {
+  useStore.setState({ botWork: sampleWork(name) });
+  const api = installFakeApi({ ...handlers(name), ...extra });
+  return { ...api, ...render(<Shell />) };
+};
+
+describe('the Bot view of a task', () => {
+  it('is what a bot’s task opens on, with Take over, Stop and a Finish that waits', async () => {
+    show('building');
+    expect(
+      await screen.findByRole('region', { name: 'The steps' }),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Bot' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Take over' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Open the task' })).toBeNull();
+    const finish = screen.getByRole('button', { name: 'Finish' });
+    expect(finish).toBeDisabled();
+    expect(finish).toHaveAccessibleDescription(
+      /Take the task over first, or wait until it is done/,
+    );
+  });
+
+  it('is not there for a person’s task', async () => {
+    useStore.setState({ tasks: [{ ...task, botBuild: undefined }] });
+    const { calls } = installFakeApi(handlers('building'));
+    render(<Shell />);
+    await screen.findByRole('tab', { name: /Usage/ });
+    await act(async () => {});
+    expect(screen.queryByRole('tab', { name: 'Bot' })).toBeNull();
+    expect(calls.map((c) => c.channel)).not.toContain('build:log');
+  });
+
+  it.each(['takenOver', 'letGo'] as const)(
+    'is gone once the task is the person’s (%s)',
+    async (name) => {
+      const { calls } = show(name);
+      await waitFor(() =>
+        expect(calls.map((c) => c.channel)).toContain('bot:get'),
+      );
+      await act(async () => {});
+      expect(screen.queryByRole('tab', { name: 'Bot' })).toBeNull();
+    },
+  );
+
+  it('stays after the pull requests were opened', async () => {
+    show('opened');
+    await userEvent.click(await screen.findByRole('tab', { name: 'Bot' }));
+    expect(
+      await screen.findByRole('heading', { name: '2 pull requests are open' }),
+    ).toBeVisible();
+  });
+
+  it('stays the tab that shows after its pull requests are opened in it', async () => {
+    const now: { name: BuildSample } = { name: 'ready' };
+    const { emit } = show('ready', {
+      'bot:get': () => {
+        const b = sampleBuild(now.name);
+        return botsView({
+          bots: [implementerCard()],
+          builds: [b],
+          building: sampleBuilding([b]),
+        });
+      },
+      'build:openPulls': () => {
+        now.name = 'opened';
+        return { ok: true, pulls: [] };
+      },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open 2 pull requests' }),
+    );
+    // The task's row lets go of the bot at once, before the build is read again.
+    act(() => useStore.setState({ botWork: {} }));
+    act(() => emit('bot:changed', undefined as never));
+    expect(
+      await screen.findByRole('heading', { name: '2 pull requests are open' }),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Bot' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
+  it('can be read again when that failed', async () => {
+    let isBroken = true;
+    show('building', {
+      'bot:get': () => {
+        if (isBroken) throw new Error('no');
+        const b = sampleBuild('building');
+        return botsView({ bots: [implementerCard()], builds: [b] });
+      },
+    });
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    isBroken = false;
+    await userEvent.click(again);
+    expect(
+      await screen.findByRole('region', { name: 'The steps' }),
+    ).toBeVisible();
+  });
+
+  it('gives the task back also when the project is not in Shellie any more', async () => {
+    const { calls } = show('building', {
+      'bot:get': () => {
+        throw new Error('The project is not in Shellie any more');
+      },
+      'build:letGo': () => ({
+        ok: true,
+        taskStays: true,
+        note: 'Nothing was changed on the work item.',
+      }),
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Take over' }),
+    ).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Let it go' }));
+    expect(screen.getByText('Let go of #1423?')).toBeVisible();
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Let it go' }).at(-1)!,
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'build:letGo')?.args).toEqual([
+        'c1',
+        'b1423',
+      ]),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices.at(-1)?.message).toContain(
+        'Nothing was changed on the work item.',
+      ),
+    );
+  });
+
+  it('is loading while the build is not in the list yet', async () => {
+    const { calls } = show('building', {
+      'bot:get': () => botsView({ bots: [implementerCard()], builds: [] }),
+    });
+    await waitFor(() =>
+      expect(calls.map((c) => c.channel)).toContain('bot:get'),
+    );
+    await act(async () => {});
+    expect(screen.getByText('Loading…')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('says what is left open of a build that is ready, and lets Finish through', async () => {
+    show('ready');
+    expect(
+      await screen.findByRole('region', {
+        name: 'Could not check, or left open',
+      }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'finish',
+      taskId: BUILD_TASK,
+    });
+  });
+
+  it('follows the lines only while it is the tab that shows', async () => {
+    const { calls } = show('building');
+    await screen.findByRole('region', { name: 'The steps' });
+    const logs = () =>
+      calls.filter((c) => c.channel === 'build:log').map((c) => c.args[2]);
+    expect(logs()).toEqual([true]);
+    await userEvent.click(screen.getByRole('tab', { name: /Usage/ }));
+    expect(logs()).toEqual([true, false]);
+  });
+
+  it('locks nothing else in the task', async () => {
+    show('building');
+    await screen.findByRole('region', { name: 'The steps' });
+    for (const name of [/Changes/, /Usage/])
+      expect(screen.getByRole('tab', { name })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /New terminal/ })).toBeEnabled();
+  });
+});
+
+describe('Finish of a bot’s task', () => {
+  const finish = async (name: BuildSample) => {
+    useStore.setState({
+      botWork: sampleWork(name),
+      screen: { kind: 'finish', taskId: BUILD_TASK },
+    });
+    installFakeApi({
+      ...handlers(name),
+      'tasks:finishChecks': () => ({
+        uncommitted: [],
+        unpushed: 0,
+        runningTerminals: 0,
+        workspaces: [],
+      }),
+      'time:task': () => emptyTime(BUILD_TASK),
+    });
+    render(<FinishScreen taskId={BUILD_TASK} />);
+    return screen.findByRole('button', { name: 'Finish and clean up' });
+  };
+  it.each([
+    [
+      'building',
+      'working here. Take the task over first, or wait until it is done.',
+    ],
+    [
+      'stopped',
+      'not done here. Take the task over, or let go of the item, first.',
+    ],
+  ] as const)('says why it waits (%s)', async (name, says) => {
+    const button = await finish(name);
+    expect(await screen.findByText(`The Implementer is ${says}`)).toBeVisible();
+    expect(button).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'See what it does' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'task' });
+    expect(useStore.getState().activeTab(BUILD_TASK)).toBe('bot');
+  });
+  it('does not wait for a build that is ready', async () => {
+    const button = await finish('ready');
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByText(/Take the task over/)).toBeNull();
+  });
+});

@@ -1,6 +1,7 @@
 import { brainAskKey } from '../../shared/askProgress';
 import { askFocusCommand } from './ask';
 import {
+  Bot16Regular,
   Brain16Regular,
   BranchCompare16Regular,
   Dismiss12Regular,
@@ -35,7 +36,10 @@ import { useGitSummary } from '../hooks/useGitSummary';
 import { useRepoConfig } from '../hooks/useRepoConfig';
 import { holdWatch } from '../review/holdWatch';
 import { useChangeCount } from '../review/useReview';
+import { BuildTab } from './bots/BuildTab';
+import { useTaskBuild } from './bots/useBuild';
 import {
+  BOT_TAB,
   BRAIN_TAB,
   CHANGES_TAB,
   DOCS_TAB,
@@ -120,13 +124,14 @@ let editorsLookedAt = Date.now();
 const NO_VIEWS: HtmlView[] = [];
 const NO_TABS: string[] = [];
 /** The view tabs that are always in the row and cannot be closed (#386 for Changes). */
-const PINNED_TABS = new Set([CHANGES_TAB, USAGE_TAB]);
+const PINNED_TABS = new Set([BOT_TAB, CHANGES_TAB, USAGE_TAB]);
 
 /** The view tabs: what each shows as, and the word for "something new" in its name. */
 const VIEW_TABS: Record<
   string,
   { label: string; icon: ReactNode; newWord?: string; shortcut?: Shortcut }
 > = {
+  [BOT_TAB]: { label: 'Bot', icon: <Bot16Regular aria-hidden="true" /> },
   [USAGE_TAB]: {
     label: 'Usage',
     icon: <DataPie16Regular aria-hidden="true" />,
@@ -309,13 +314,29 @@ export const TerminalTabs = memo(function TerminalTabs({
   // The Brain tab is hidden when the task has no brain (or no worktree); then it cannot stay the active one.
   const brainShown =
     !!brain && task.status === 'ready' && !task.worktreeMissing;
+  // The Bot view is there while the task is the bot's; until its build is read, a choice for it stands.
+  const bot = useTaskBuild(task, visible);
+  const isBots = useStore((s) => s.botWork[task.id] !== undefined);
+  const botShown =
+    task.status === 'ready' &&
+    (bot.build !== null ||
+      isBots ||
+      (stored === BOT_TAB && (bot.reading || bot.failed)));
   const active =
     brainTermShown && brainTerm
       ? brainTerm.id
-      : stored === BRAIN_TAB && !brainShown
+      : (stored === BRAIN_TAB && !brainShown) ||
+          (stored === BOT_TAB && !botShown)
         ? (task.terminals[0]?.id ?? USAGE_TAB)
         : stored;
   const setTab = useStore((s) => s.setTab);
+  // A bot's task opens on its Bot view without a choice. Once seen it is the choice: when the bot is done, as after its
+  // pull request was opened there, the person stays where they are.
+  const isBotSeen = visible && active === BOT_TAB;
+  useEffect(() => {
+    if (isBotSeen && useStore.getState().tabByTask[task.id] !== BOT_TAB)
+      setTab(task.id, BOT_TAB);
+  }, [isBotSeen, setTab, task.id]);
   // Only this task's terminals: an agent in another task must not re-render this one.
   const attention = useStore(
     useShallow((s) =>
@@ -441,6 +462,9 @@ export const TerminalTabs = memo(function TerminalTabs({
       ...rest,
     });
     return [
+      ...(botShown
+        ? [show('task.bot', 'Show what the bot does', BOT_TAB)]
+        : []),
       ...(hasGit
         ? [
             show('task.changes', 'Show changes', CHANGES_TAB, {
@@ -551,6 +575,7 @@ export const TerminalTabs = memo(function TerminalTabs({
         id: 'task.finish',
         title: 'Finish task',
         group: 'task',
+        note: bot.waits ? 'waits for the bot' : undefined,
         last: true,
         run: () => go({ kind: 'finish', taskId: id }),
       },
@@ -571,6 +596,8 @@ export const TerminalTabs = memo(function TerminalTabs({
     workspaceKey,
     hasGit,
     changeCount,
+    botShown,
+    bot.waits,
     brainShown,
     brainName,
     canOpen,
@@ -602,10 +629,11 @@ export const TerminalTabs = memo(function TerminalTabs({
   }, [active, task.terminals.length]);
 
   // A view tab is in the row once opened, and while it is the one showing. Changes (for a task with git, #386)
-  // and Usage are always there, first.
+  // and Usage are always there, first; before them Bot, in a task a bot works in.
   const shownTabs = useStore((s) => s.shownTabsByTask[task.id]) ?? NO_TABS;
   const closeTab = useStore((s) => s.closeTab);
   const canShow: Record<string, boolean> = {
+    [BOT_TAB]: botShown,
     [USAGE_TAB]: true,
     [DOCS_TAB]: hasGit,
     [CHANGES_TAB]: hasGit,
@@ -860,6 +888,7 @@ export const TerminalTabs = memo(function TerminalTabs({
         </div>
       ))}
       <div className="termhost">
+        {visible && active === BOT_TAB && <BuildTab task={task} of={bot} />}
         {visible && active === USAGE_TAB && <UsagePanel taskId={task.id} />}
         {visible && active === DOCS_TAB && !task.worktreeMissing && !noRepo && (
           <DocsTab task={task} />

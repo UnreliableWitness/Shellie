@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NO_PRICE,
   botGrant,
+  GRANT_BEFORE_BUILDS,
   defaultBots,
   NEW_BOT,
   type BotPage,
@@ -621,6 +622,15 @@ describe('the Implementer', () => {
     ]);
     expect(implementJobs[0].shadow).toBeUndefined();
     expect(tryImplementJobs).toEqual([]);
+  });
+
+  it('live: hands on that the item was found clear before', async () => {
+    implementFinds = { found: [{ ...find(9), cleared: { run: 'r1' } }] };
+    start();
+    await tick();
+    expect(implementJobs).toMatchObject([
+      { itemId: 9, cleared: { run: 'r1' } },
+    ]);
   });
 
   it('practising: a new item runs as its try, once, and at most five a day', async () => {
@@ -2958,5 +2968,69 @@ describe('two bots on two models', () => {
     now += LOOK_MS;
     await tick();
     expect(jobs.map((j) => j.itemId)).toEqual([-9, 7]);
+  });
+});
+
+describe('whether a build may go on', () => {
+  const page = { ...bot, id: 'implementer', kind: 'implementer' } as BotPage;
+  const mine = (over: Partial<BotsSettings> = {}) =>
+    on({
+      agents: { implementer: MODEL },
+      accepted: { implementer: botGrant(page) },
+      acceptedSince: { implementer: page.since },
+      ...over,
+    });
+  beforeEach(() => {
+    pages = [{ ok: true, bot: page }];
+    settings.c1 = mine();
+  });
+  const ask = async (practising = false) => {
+    const s = await start();
+    return s.buildBlock({
+      project: 'c1',
+      bot: 'implementer',
+      model: MODEL,
+      practising,
+    });
+  };
+  it('a real build stops when its bot is back to practising; one that practises goes on', async () => {
+    pages = [{ ok: true, bot: { ...page, shadow: true } }];
+    expect(await ask()).toEqual({ wait: 'practising', stops: true });
+    expect(await ask(true)).toBeNull();
+  });
+  it('whatever the short runs used, and beside a dream', async () => {
+    flags.room = false;
+    flags.computerRoom = false;
+    flags.dream = true;
+    expect(await ask()).toBeNull();
+  });
+  it.each<[string, boolean, () => void]>([
+    ['paused', true, () => (settings.c1 = mine({ paused: true }))],
+    ['off', true, () => (settings.c1 = mine({ enabled: false }))],
+    ['needs-tick', true, () => (settings.c1 = mine({ accepted: {} }))],
+    [
+      'needs-tick',
+      true,
+      () =>
+        (settings.c1 = mine({
+          accepted: { implementer: GRANT_BEFORE_BUILDS },
+        })),
+    ],
+    ['no-bot', true, () => (settings.c1 = mine({ off: ['implementer'] }))],
+    ['team-paused', true, () => (flags.teamPaused = true)],
+    // The pages could not be read this once.
+    [
+      'no-bot',
+      false,
+      () => {
+        readFails = true;
+        pages = [];
+      },
+    ],
+    ['agents-busy', false, () => (flags.working = true)],
+    ['battery', false, () => (flags.battery = true)],
+  ])('%s; it stops one under way: %s', async (wait, stops, change) => {
+    change();
+    expect(await ask()).toEqual({ wait, stops });
   });
 });

@@ -21,6 +21,7 @@ import { copyTemplate } from '../../test-helpers/gitTemplate';
 import { BrainSync, RAN_AGAIN, type SyncRunner } from './BrainSync';
 import { writeOrigin } from './files';
 import { unsentSecretFile } from './secretScan';
+import { noTidying } from '../../test-helpers/noTidying';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -159,6 +160,7 @@ async function serverAndTwoClones(root: string) {
   await write(seed, 'wiki/x.md', PAGE('two'));
   await commit(seed, 'Brain: capture sources/seed.md');
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
+  await noTidying(server);
   await git.run(seed, ['remote', 'add', 'origin', server]);
   await git.run(seed, ['push', '-q', 'origin', 'main']);
   for (const dir of [path.join(root, 'a'), path.join(root, 'b')]) {

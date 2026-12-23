@@ -1,5 +1,6 @@
 import { darwinKillGroup, darwinKillTree, darwinPlatform } from './darwin';
 import type { Platform } from './Platform';
+export { endMarked } from './leftovers';
 import { which } from './which';
 import { windowsKillTree, windowsPlatform } from './windows';
 

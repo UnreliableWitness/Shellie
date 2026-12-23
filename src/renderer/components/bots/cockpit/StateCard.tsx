@@ -11,6 +11,7 @@ import { useStore } from '../../../store';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
 import { forTheTeam, nowOf, switchedOnTop, type BotLine } from '../botWords';
+import { buildLines, stateSays } from '../buildHere';
 import { useBotActions } from '../useBotActions';
 import { LiveOrPractising } from './LiveOrPractising';
 
@@ -58,8 +59,9 @@ function Practice({ card }: { card: BotCard }) {
         </p>
       </HelpTip>{' '}
       <span className="muted">
-        While it practises it runs at most {SHADOW_PER_DAY} times a day on a
-        computer.
+        While it practises it{' '}
+        {card.bot.kind === 'implementer' ? 'checks' : 'runs'} at most{' '}
+        {SHADOW_PER_DAY} times a day on a computer.
       </span>
     </span>
   );
@@ -70,11 +72,14 @@ export function StateCard({
   project,
   view,
   card,
+  onAllow = null,
   onChooseAgent,
 }: {
   project: string;
   view: BotsView;
   card: BotCard;
+  /** Shows again what building needs an OK for; null where the page asks for it already, or need not. */
+  onAllow?: (() => void) | null;
   /** Leads to the agent and model of this bot. */
   onChooseAgent: () => void;
 }) {
@@ -93,7 +98,7 @@ export function StateCard({
         <span className="bot-dot" aria-hidden="true" />
         <div className="bot-line-words">
           <span>
-            <strong>{words.name}.</strong> {words.says}
+            <strong>{words.name}.</strong> {stateSays(view, card)}
           </span>
           {state !== 'practising' && state !== 'live' && (
             <span>{forTheTeam(card)}</span>
@@ -122,6 +127,33 @@ export function StateCard({
           {card.notFor && (state === 'live' || state === 'practising') && (
             <span className="text-warn">{card.notFor}</span>
           )}
+          {buildLines(view, card).map((l) => (
+            <span
+              key={l.text}
+              className={l.tone === 'warn' ? 'text-warn' : undefined}
+            >
+              {l.text}{' '}
+              {l.runId && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => go({ kind: 'bot-run', runId: l.runId! })}
+                >
+                  Open its page
+                </button>
+              )}
+              {l.allow && onAllow && (
+                <button type="button" className="link" onClick={onAllow}>
+                  Read what is new
+                </button>
+              )}
+              {l.agent && (
+                <button type="button" className="link" onClick={onChooseAgent}>
+                  Choose an agent
+                </button>
+              )}
+            </span>
+          ))}
           {state === 'practising' && <Practice card={card} />}
           <Refused why={error} />
         </div>
@@ -153,6 +185,7 @@ export function StateCard({
           project={project}
           botId={card.bot.id}
           shadow={state === 'practising'}
+          builds={card.bot.kind === 'implementer'}
           actions={actions}
         />
       ) : null}

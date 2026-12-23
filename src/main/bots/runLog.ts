@@ -19,15 +19,25 @@ const NONE: BotRunLog = {
 };
 
 export type RunLogs = {
-  /** A run begins: `head` is what it was started with. */
-  start(project: string, runId: string, head: string): void;
+  /** A run begins: `head` is what it was started with. `goesOn`: what the log holds already is kept. */
+  start(
+    project: string,
+    runId: string,
+    head: string,
+    o?: { goesOn?: boolean },
+  ): void;
   /** One line the agent printed. */
   add(project: string, runId: string, line: string): void;
   /** The run's agent ended: how, and what it left in `out` is kept beside the log. */
   end(
     project: string,
     runId: string,
-    o: { out: string; error?: string },
+    o: {
+      out: string;
+      error?: string;
+      /** Takes secret values out of the report before it is kept. */
+      mask?: (text: string) => string;
+    },
   ): Promise<void>;
   read(project: string, runId: string): Promise<BotRunLog>;
 };
@@ -81,12 +91,12 @@ export function createRunLogs(
   };
 
   return {
-    start(project, runId, head) {
+    start(project, runId, head, o = {}) {
       if (!SAFE.test(project) || !SAFE.test(runId)) return;
       const file = path.join(dirOf(project), `${runId}.log`);
       const writing = fs
         .mkdir(dirOf(project), { recursive: true })
-        .then(() => fs.writeFile(file, ''))
+        .then(() => fs.writeFile(file, '', { flag: o.goesOn ? 'a' : 'w' }))
         .catch(() => undefined);
       open.set(`${project}/${runId}`, { file, pending: '', bytes: 0, writing });
       write(project, runId, `${head}\n--- the agent's output\n`);
@@ -103,10 +113,11 @@ export function createRunLogs(
       open.delete(key);
       await flush(e);
       try {
-        const report = await fs.readFile(
+        const written = await fs.readFile(
           path.join(o.out, 'report.json'),
           'utf8',
         );
+        const report = o.mask ? o.mask(written) : written;
         await fs.writeFile(
           path.join(dirOf(project), `${runId}.report.txt`),
           `${files.join('\n')}\n\n${report.slice(0, OUTPUT_BYTES)}`,

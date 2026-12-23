@@ -3,6 +3,7 @@ import type { Connection, Repo, Task } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { readShelliePages } from '../../brain/project/pages';
 import { readRemote, type RemoteReader } from '../../projects/remotes';
+import { unusualPort } from '../../../shared/remoteIdentity';
 import { organizationOf } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
 import type { Tracker } from '../../trackers/Tracker';
@@ -10,9 +11,24 @@ import { projectRepositories } from '../../workspaces/useRepository';
 import { prepareRun } from '../prepare';
 import type { BotJob, BotResult } from '../run/driver';
 import type { TriageDeps } from '../triage';
+import {
+  buildCleared,
+  builtFrom,
+  clearedHere,
+  putRight,
+  settle,
+  type Builder,
+} from './handOver';
+import type { ItemDeps } from './item';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
-import { lookTriaged, type WorkRepository } from './look';
+import { gitPushUrls, type PushUrls } from './pushPlace';
+import {
+  lookTriaged,
+  type RepositoryPlace,
+  type RepositoryPlaces,
+  type WorkRepository,
+} from './look';
 
 /** How long a repository that was private is taken for private by the look. */
 export const PRIVATE_KEPT_MS = 10 * 60_000;
@@ -35,6 +51,8 @@ export type ImplementWiringDeps = {
   /** The project's folder for bot runs. */
   rootOf: (project: string) => string;
   now: () => number;
+  /** What builds the clear items; left out, none is built and they wait with their tag. */
+  builder?: Builder;
   /** Counts the checks that ran (`docs/telemetry.md`). */
   event?: ImplementEvent;
 };
@@ -61,6 +79,20 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   /** The connections whose sign-in was checked and has no name: the next look would get the same answer. */
   const nameless = new Set<string>();
 
+  const whereIs = async (
+    conn: Connection,
+    folder: string,
+  ): Promise<Omit<RepositoryPlace, 'name'>> => {
+    const remote = await readRemote(d.remotes, folder);
+    return remote.ok
+      ? {
+          place: placeOf(conn, remote.identity),
+          identity: remote.identity,
+          port: unusualPort(remote.address),
+        }
+      : { place: '', identity: null };
+  };
+
   const workOf = async (
     project: string,
     conn: Connection,
@@ -85,15 +117,57 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       targets
         .filter((t) => !described || t.role === 'work')
         .map(async (t) => {
-          const remote = t.path ? await readRemote(d.remotes, t.path) : null;
           return {
             name: t.name,
             here: t.path !== '',
-            place: remote?.ok ? placeOf(conn, remote.identity) : '',
+            place: t.path ? (await whereIs(conn, t.path)).place : '',
             path: t.path,
           };
         }),
     );
+  };
+
+  const buildsOf = (
+    project: string,
+    builder: Builder,
+    store: ImplementDeps['store'],
+  ): Pick<ImplementDeps, 'builder' | 'cleared' | 'setupWaits'> => ({
+    builder,
+    setupWaits: async (r, bot) =>
+      r.path !== '' &&
+      (bot === undefined || builder.mayBuild?.(project, bot) === true) &&
+      (await builder.setupWaits?.(r.path)) === true,
+    cleared: {
+      free: (bot) => builder.free({ project, bot, practising: false }),
+      run: (key) => clearedHere(store, project, key),
+      rests: async (repository) =>
+        (await builder.rests?.(project, repository)) === true,
+    },
+  });
+
+  /** What a build needs to write on its item (`item.ts`). */
+  const itemDepsOf = async (
+    project: string,
+  ): Promise<
+    ItemDeps & ImplementDeps & RepositoryPlaces & { pushUrls: PushUrls }
+  > => {
+    const deps = await depsOf(project, false);
+    const conn = d.connection(project);
+    const t = d.tracker(project);
+    if (!conn || !t) throw new Error('The project’s connection is not there');
+    return {
+      ...deps,
+      tracker: { ...deps.tracker, items: t.items, marks: t.marks },
+      place: conn.project,
+      pushUrls: d.remotes.pushUrls ?? gitPushUrls(d.git),
+      placesOf: (repos) =>
+        Promise.all(
+          repos.map(async (r) => ({
+            name: r.name,
+            ...(await whereIs(conn, r.path)),
+          })),
+        ),
+    };
   };
 
   const depsOf = async (
@@ -136,8 +210,10 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       me,
       github: conn.provider === 'github',
       brain: d.brainOf(project) !== null,
-      hasTask: (repo, itemId) =>
+      hasTask: (repo, itemId, own) =>
         d.tasks().some((task) => {
+          if (own && (task.id === own.taskId || task.botBuild === own.id))
+            return false;
           const item = task.workItem;
           if (!item || Number(item.id) !== itemId) return false;
           if (taskConnectionId(task, d.repos()) !== project) return false;
@@ -149,6 +225,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
           );
         }),
       workRepositories: () => workOf(project, conn),
+      ...(d.builder ? buildsOf(project, d.builder, base.store) : {}),
       prepare: async ({ repositories, ...o }) => {
         const brain = d.brainOf(project);
         if (!brain) throw new Error('The project has no brain');
@@ -188,8 +265,11 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     look: async ({
       project,
       ...o
-    }: { project: string } & Parameters<typeof lookTriaged>[1]) =>
-      lookTriaged(await depsOf(project, true), o),
+    }: { project: string } & Parameters<typeof lookTriaged>[1]) => {
+      const deps = await depsOf(project, true);
+      await settle({ ...deps, place: o.place }, project);
+      return lookTriaged(deps, o);
+    },
     run: async (job: BotJob): Promise<BotResult> => {
       const deps = await depsOf(job.project, false);
       return counted(job, deps, clearItem(deps, job));
@@ -200,5 +280,23 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     },
     post: async (o: { project: string; place: string; runId: string }) =>
       postClearTry(await depsOf(o.project, false), o),
+    /**
+     * Builds the item of a check that came to clear, because a person says so: also one they gave the bot, whatever
+     * its size or tags. A practising bot practises on it.
+     */
+    build: async (job: BotJob, runId: string): Promise<BotResult> =>
+      buildCleared(await depsOf(job.project, false), {
+        job,
+        runId,
+        practising: job.bot.shadow === true,
+      }),
+    itemDeps: itemDepsOf,
+    /** `putRight` for the project; to be called before `releaseOwnClaims`, which then gets `built`. */
+    putRight: async (project: string, silent?: readonly string[]) => {
+      if (!d.builder) return [];
+      const deps = await itemDepsOf(project);
+      return putRight({ ...deps, builder: d.builder }, project, silent);
+    },
+    built: d.builder && builtFrom(d.builder.builds),
   };
 }

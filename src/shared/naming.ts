@@ -286,6 +286,8 @@ export function claudeContext(
     /** How this agent names the brain agent it can hand a question to; absent when it has none. */
     agent?: string;
   },
+  /** What a bot's agent is told about starting: nobody is there to wait for. */
+  start = "Do not start on the task by yourself: wait for the user's instructions.",
 ): string {
   // No double quotes or backticks: the Windows start command quotes this text.
   const file = taskFileText(task.taskFolder ?? null);
@@ -298,12 +300,12 @@ export function claudeContext(
   // A task without a repo has no branch to put a worktree on.
   const use = task.taskFolder ? useInstruction(file) : null;
   if (task.repoId === null)
-    return `This folder is a Shellie task for ${taskTitle(task)}, without a repo. The details are in ${file}. Do not start on the task by yourself: wait for the user's instructions.${use ? ` ${use}` : ''}${brainText}`;
+    return `This folder is a Shellie task for ${taskTitle(task)}, without a repo. The details are in ${file}. ${start}${use ? ` ${use}` : ''}${brainText}`;
   // The dream's own text stays in the file: this only says it is there (quotes from sessions never go in a prompt).
   const dreamText = task.dreamBriefing
     ? ` This task was made from a Shellie dream: its branch already holds proposed changes to the skills and rules of this repo, described under Dream in ${file}. Read that section first, so you know what the user means by the proposals.`
     : '';
-  const base = `This folder is a Shellie task for ${taskTitle(task)}. The details are in ${file}. Do not start on the task by yourself: wait for the user's instructions.${dreamText} ${use ?? otherReposInstruction(task)}${brainText}`;
+  const base = `This folder is a Shellie task for ${taskTitle(task)}. The details are in ${file}. ${start}${dreamText} ${use ?? otherReposInstruction(task)}${brainText}`;
   return runNames && runNames.length > 0
     ? `${base} ${shellieRunInstruction(runNames)}`
     : base;

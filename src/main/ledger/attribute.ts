@@ -148,7 +148,13 @@ export function attributionContext(
           }
         : null,
       homeRepo,
-      sessions: [...new Set([...tabSessionIds(t), ...usageSessions(t.id)])],
+      sessions: [
+        ...new Set([
+          ...tabSessionIds(t),
+          ...(t.botSessions ?? []),
+          ...usageSessions(t.id),
+        ]),
+      ],
       worktrees: taskWorkspaces(t).map((w) => ({
         path: w.worktreePath,
         repo: repoById.get(w.repoId)?.name ?? '',

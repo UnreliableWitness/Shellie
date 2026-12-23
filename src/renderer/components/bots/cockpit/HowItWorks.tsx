@@ -32,7 +32,7 @@ export function stepsOf(
   });
   const tags = `Its tags: ${b.tags.join(', ')}.`;
   // What only the bots Shellie brought itself do is not on the menu.
-  const own =
+  const own: { more: string; writes: Step; reads?: string } | null =
     bot.kind === 'triage'
       ? {
           more: START_MENU[b.starts].when,
@@ -53,9 +53,11 @@ export function stepsOf(
           ? {
               more: 'Once a bug, task or issue is triaged as size S or M, without a high risk, and nobody is working on it. And again when somebody replies to its questions.',
               writes: {
-                what: 'Questions and tags',
-                more: 'Up to five questions in one comment, when something is not clear. The tags say what it found. It builds nothing yet.',
+                what: 'Questions, tags and the change itself',
+                more: 'Up to five questions in one comment, when something is not clear. What is clear it builds in a task on this computer, and you open the pull request.',
               },
+              reads:
+                'To check an item it cannot use the web or run commands. To build one it has a full terminal.',
             }
           : null;
   const writes = b.writes as MenuWrite[];
@@ -77,7 +79,8 @@ export function stepsOf(
     starts: { what: startsWhen(bot, w), more: inWords(says.more, w) },
     reads: {
       what: inWords(andList(names), w),
-      more: 'Nothing else: it cannot use the web or run commands.',
+      more:
+        own?.reads ?? 'Nothing else: it cannot use the web or run commands.',
     },
     writes: {
       what: inWords(says.writes.what, w),
@@ -116,6 +119,80 @@ function StepCard({
         </button>
       )}
     </li>
+  );
+}
+
+const BUILD_STEPS = [
+  {
+    title: 'It checks',
+    says: 'It reads the item, the brain and the code. What is not clear it asks on the item, before anything is built.',
+  },
+  {
+    title: 'It builds',
+    says: 'An agent works in a task of its own on this computer, as you would: it changes the code, runs the tests and commits.',
+  },
+  {
+    title: 'Shellie checks',
+    says: 'Shellie itself looks whether everything is committed on the right branch, and runs the tests. It does not take the agent’s word for it.',
+  },
+  {
+    title: 'A fresh agent reviews',
+    says: 'It did not write the code. It holds the change against every point of what done means. What it wants fixed goes back to the builder.',
+  },
+  {
+    title: 'You open the pull request',
+    says: 'You see what was built, what shows it and what nobody could check. Nothing is pushed before you press the button.',
+  },
+];
+
+/** From a clear item to a pull request, and what a person should know before they let a bot do that. */
+function HowItBuilds() {
+  return (
+    <section aria-label="How it builds" className="bots-section">
+      <h2 className="home-band-title">How it builds</h2>
+      <ol className="bot-steps is-five">
+        {BUILD_STEPS.map((s, i) => (
+          <li key={s.title} className="card bot-step">
+            <strong>
+              {i + 1}. {s.title}
+            </strong>
+            <span className="muted small">{s.says}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="card bot-how-builds">
+        <p>
+          <strong>What it cannot do.</strong> It does not push, open or merge a
+          pull request. It builds one item at a time on a computer, takes
+          nothing a colleague has, and does not work where the code is public.
+        </p>
+        <p>
+          <strong>What makes it stop.</strong> After three rounds of building
+          without good tests and a good review it is stuck, and says where.
+          Between steps it waits for an agent of yours, for mains power and for
+          its limit of the day. A pause stops it at once, and so do you: Stop
+          and Take over are on the page of the build.
+        </p>
+        <p>
+          <strong>While it practises</strong> it builds at most one item a day
+          on a computer and leaves the item as it is. What that costs is not
+          billed until the result is used: you open its pull request, or take it
+          over.
+        </p>
+        <p>
+          <strong>What goes with a task.</strong> When the bot lets go of an
+          item it removes its task only if there is no work in it: no commit, no
+          changed or new file, no open terminal. Files git ignores that were
+          there when the task was set up, such as{' '}
+          <span className="mono">node_modules</span> or a copied{' '}
+          <span className="mono">.env</span>, go with it, and so does what was
+          written later in folders of build results, such as{' '}
+          <span className="mono">dist</span> or{' '}
+          <span className="mono">coverage</span>. When Shellie cannot tell, the
+          task stays.
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -197,6 +274,7 @@ export function HowItWorks({
           ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
           : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}
       </p>
+      {bot.kind === 'implementer' && <HowItBuilds />}
     </section>
   );
 }

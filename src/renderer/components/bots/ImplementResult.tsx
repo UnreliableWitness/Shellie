@@ -1,6 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
-import { COMMENT_ONLY, isAsking, wouldAsk } from '../../../shared/botImplement';
+import {
+  COMMENT_ONLY,
+  isAsking,
+  wouldAsk,
+  type NotBuilt,
+} from '../../../shared/botImplement';
 import { hasTag, IMPLEMENTER_MARKS } from '../../../shared/botTags';
 import type {
   BotRunDetail,
@@ -27,17 +32,49 @@ type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {
   bot?: BotRunView['bot'];
   /** The item says that nobody has to answer it any more; left out while that is not known. */
   answered?: boolean;
+  /** Where the item is, once its tags were read: a build has it, it waits for one, or it is past both. */
+  at?: 'building' | 'waiting' | 'past';
 };
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
 export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
+/** Why no build followed a practice check that came to clear. */
+export function notBuiltWords({ why, says }: NotBuilt): string {
+  switch (why) {
+    case 'ok':
+      return 'It was not built: building on this computer needs your OK first.';
+    case 'agent':
+      return `It was not built. ${says ?? 'The bot has no agent that can build.'}`;
+    case 'limit':
+      return 'It was not built: the bot’s tokens for building were used up for that day.';
+    case 'day':
+      return 'It was not built: while the bot practises it builds one item a day on a computer, and that day had its one.';
+    case 'turn':
+      return 'It was not built: another build had its turn on this computer.';
+    case 'other':
+      return says
+        ? `It was not built. ${says}`
+        : 'It was not built, and Shellie does not know why.';
+  }
+}
+
 /** What the check came to, in a sentence; null for questions that are not on the item. */
-function why({ run, askedBefore, newer, answered }: Shown): string | null {
+function why({ run, askedBefore, newer, answered, at }: Shown): string | null {
   switch (run.implement?.result) {
     case 'clear':
-      return 'It is clear. Building it comes with the next release.';
+      if (at === 'building') return 'It is clear, and it is being built.';
+      // A build that came of this check would have its own page here.
+      if (run.implement.notBuilt)
+        return `It is clear. ${notBuiltWords(run.implement.notBuilt)}`;
+      if (run.shadow)
+        return 'It is clear. This check was not followed by a build: while the bot practises it builds at most one item a day on a computer, right after its check.';
+      if (run.outcome === 'tried')
+        return 'It is clear. Nothing is built from a try.';
+      return at === 'past'
+        ? 'It was clear. The item does not wait for a build any more.'
+        : 'It is clear, so it can be built: one item at a time, on a computer where somebody allowed the bot to build.';
     case 'feature':
       return 'This asks for something new. I only take bugs and small changes to what is already there.';
     case 'gave-up':
@@ -193,7 +230,7 @@ export function ImplementFound({ run }: { run: BotRunDetail }) {
   );
 }
 
-const Rail = ({
+export const Rail = ({
   title,
   tip,
   children,
@@ -241,6 +278,16 @@ const isAnswered = (item: OnItem): boolean =>
   item !== null &&
   item !== 'failed' &&
   (item.closed === true || !hasTag(item.tags, IMPLEMENTER_MARKS.asked));
+
+/** Where a clear item is by its tags: a build on this computer or another has it, or it waits for one. */
+const whereIs = (item: OnItem): Shown['at'] =>
+  item === null || item === 'failed'
+    ? undefined
+    : hasTag(item.tags, IMPLEMENTER_MARKS.working)
+      ? 'building'
+      : hasTag(item.tags, IMPLEMENTER_MARKS.clear) && !item.closed
+        ? 'waiting'
+        : 'past';
 
 function ItemTags({ item }: { item: OnItem }) {
   const tags = item === null || item === 'failed' ? item : item.tags;
@@ -416,6 +463,7 @@ export function ImplementResult({
           askedBefore={view.askedBefore}
           newer={newer}
           answered={isAnswered(onItem)}
+          at={whereIs(onItem)}
           next={view.next}
         >
           {isPostable(run) && !newer && (
@@ -429,6 +477,19 @@ export function ImplementResult({
                 {words.post}
               </button>
               <span className="muted small">{words.after}</span>
+            </div>
+          )}
+          {said?.notBuilt?.why === 'ok' && bot && (
+            <div className="actions actions-start">
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  useStore.getState().go({ kind: 'bot', botId: bot.id })
+                }
+              >
+                Open the bot&rsquo;s page
+              </button>
             </div>
           )}
           <Refused why={refused ?? post.error} />

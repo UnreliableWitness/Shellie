@@ -17,6 +17,7 @@ import { TrackerError } from '../../trackers/TrackerError';
 import { BotStore } from '../BotStore';
 import { prepareRun } from '../prepare';
 import type { BotJob } from '../run/driver';
+import { BuildStore } from './BuildStore';
 import type { TriageDeps } from '../triage';
 import {
   createImplementWiring,
@@ -69,12 +70,14 @@ let folders: { work: string; repos: string[] }[];
 let ids: number;
 /** The item's, as the last write left them. */
 let tags: string[];
+/** Each write moves it. */
+let rev: number;
 /** What happens while the agent reads. */
 let during: () => void;
 
 const item = () => ({
   id: 7,
-  rev: 1,
+  rev,
   project: 'Shop',
   repo: itemRepo,
   type: 'Bug',
@@ -108,6 +111,7 @@ const tracker = {
   marks: {
     updateItemTags: async (_id: number, _rev: number, to: string[]) => {
       tags = to;
+      rev += 1;
       return 'ok';
     },
     taggedItems: async (_p: string, o: { all: string[] }) =>
@@ -151,6 +155,7 @@ const wiring = (over: Partial<ImplementWiringDeps> = {}) =>
           return { sessionId: 's', others: [] };
         },
         usage: () => ({ tokens: 1, eur: 0 }),
+        workItemUrl: () => null,
         wait: async () => undefined,
         random: () => 0,
         now: () => time,
@@ -239,6 +244,7 @@ beforeEach(async () => {
   folders = [];
   ids = 0;
   tags = ['triaged', 'size-s', 'risk-low'];
+  rev = 1;
   during = () => undefined;
 });
 afterEach(() => {
@@ -472,6 +478,104 @@ describe('what a run sends to telemetry', () => {
       },
     });
     expect((await w.tryRun(job())).outcome).toBe('tried');
+  });
+});
+
+describe('what builds', () => {
+  const CLEAR = {
+    verdict: 'clear',
+    criteria: [{ text: 'The total is right', from: { item: true } }],
+    repositories: ['web'],
+    approach: 'Change the sum.',
+    questions: [],
+  };
+  const builder = async () => {
+    const builds = new BuildStore(data, () => time);
+    await builds.load();
+    const begun: string[] = [];
+    return {
+      builds,
+      begun,
+      free: () => true,
+      begin: (b: { id: string }) => begun.push(b.id),
+      taskOf: () => null,
+    };
+  };
+
+  it('is given nothing without a builder', async () => {
+    clone('web', WEB);
+    report = CLEAR;
+    const w = wiring();
+    await w.run(job());
+    expect(tags).toEqual([
+      'triaged',
+      'size-s',
+      'risk-low',
+      'implementer-clear',
+    ]);
+    expect(store.runs('c1')[0].implement?.given).not.toHaveProperty('rev');
+    expect(await w.putRight('c1')).toEqual([]);
+    expect(w.built).toBeUndefined();
+  });
+
+  it('settles at a look what a dropped connection left', async () => {
+    clone('web', WEB);
+    report = CLEAR;
+    const b = await builder();
+    await wiring({ builder: { ...b, free: () => false } }).run(job());
+    const w = wiring({ builder: b });
+    const { marks, items } = tracker;
+    const real = { write: marks.updateItemTags, read: items.forBot };
+    const offline = async () => {
+      throw new Error('offline');
+    };
+    marks.updateItemTags = async (...a) => {
+      await real.write(...a);
+      items.forBot = offline;
+      marks.updateItemTags = offline;
+      throw new Error('offline');
+    };
+    const run = store.runs('c1')[0].id;
+    try {
+      await expect(w.run(job({ cleared: { run } }))).rejects.toThrow('offline');
+    } finally {
+      marks.updateItemTags = real.write;
+      items.forBot = real.read;
+    }
+    expect(b.builds.all('c1')).toMatchObject([{ state: 'failed' }]);
+    expect(tags).toContain('implementer-working');
+    await look(w);
+    expect(b.builds.all('c1')).toEqual([]);
+    expect(tags).toContain('implementer-clear');
+    expect(tags).not.toContain('implementer-working');
+  });
+
+  it('gets the item, and knows the build’s own task from any other', async () => {
+    clone('web', WEB);
+    report = CLEAR;
+    const b = await builder();
+    const w = wiring({ builder: b });
+    await w.run(job());
+    const [build] = b.builds.all('c1');
+    expect(b.begun).toEqual([build.id]);
+    expect(tags).toContain('implementer-working');
+    expect(w.built?.('c1', store.runs('c1')[0])).toMatchObject({
+      implement: { result: 'clear' },
+    });
+    const { hasTask } = await w.itemDeps('c1');
+    tasks = [
+      {
+        id: 't1',
+        status: 'ready',
+        repoId: 'web',
+        workItem: { id: '7', type: 'Bug', title: 'x', url: null },
+        botBuild: build.id,
+      } as unknown as Task,
+    ];
+    expect(hasTask(null, 7)).toBe(true);
+    expect(hasTask(null, 7, build)).toBe(false);
+    expect(hasTask(null, 7, { id: 'b9', taskId: null })).toBe(true);
+    expect(hasTask(null, 7, { id: 'b9', taskId: 't1' })).toBe(false);
   });
 });
 

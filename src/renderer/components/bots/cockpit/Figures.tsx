@@ -9,6 +9,7 @@ import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
 import { computerNearer, limitWords, usageWords } from '../botWords';
 import { useBotActions } from '../useBotActions';
+import { BuildLimit } from './BuildLimit';
 
 function Figure({
   title,
@@ -173,6 +174,7 @@ export function Figures({
   const f = card.figures;
   const limit = today(view);
   const nearer = computerNearer(view);
+  const builds = view.building?.limits[card.bot.id];
   const ofLimit =
     view.usage.limit.kind === 'eur'
       ? `${view.usage.eur === null ? '' : `${eur(view.usage.eur)} of `}${limitWords(view.usage.limit)}`
@@ -283,6 +285,9 @@ export function Figures({
           </span>
         )}
         <OwnLimit project={project} card={card} />
+        {builds && (
+          <BuildLimit project={project} botId={card.bot.id} limit={builds} />
+        )}
       </Figure>
       {card.keeper && (
         <Figure

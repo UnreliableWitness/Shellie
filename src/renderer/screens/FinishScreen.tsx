@@ -33,6 +33,8 @@ import { TimeSpentSection } from '../components/TimeSpentSection';
 import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { PageHeader } from '../components/ui';
+import { finishWaitsWords } from '../components/bots/buildWords';
+import { openBotView, useTaskBuild } from '../components/bots/useBuild';
 import { useEscape } from '../hooks/useEscape';
 import { useStore, useTaskConnectionId } from '../store';
 import {
@@ -48,6 +50,9 @@ const PR_FAILED = 'Pull request not created: ';
 /** What main refused a push for: a stored secret in the branch, or a branch it could not check. */
 const pushAnyway = (kind: 'found' | 'unchecked') =>
   `${kind === 'found' ? LEAK_IN_BRANCH : LEAK_UNCHECKED}. Push anyway?`;
+
+/** For the hook that asks after a bot, while the task is gone. */
+const NO_TASK = { id: '', repoId: null, connectionId: null };
 
 type Choices = Record<string, boolean>;
 
@@ -370,6 +375,9 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
       ? 'unchecked'
       : null;
   const ready = task?.status === 'ready';
+  // The Implementer has the task: main refuses a Finish then, so the page says it first.
+  const bot = useTaskBuild(task ?? NO_TASK);
+  const blocked = busy || bot.waits;
   const usage = useTaskUsage(ready ? taskId : null);
   // The ledger's total: what the report and the cost server count for this task.
   const invoiced = useTaskCost(taskId);
@@ -874,6 +882,24 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           <span className="mono small">{task.branch}</span>
         </TaskHeading>
 
+        {bot.waits && (
+          <Check
+            tone="info"
+            glyph={G.INFO}
+            actions={
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => openBotView(taskId)}
+              >
+                See what it does
+              </button>
+            }
+          >
+            {finishWaitsWords(bot.bot, bot.build)}
+          </Check>
+        )}
+
         <div className="finish-section">
           <h2>Safety checks</h2>
           {!checks && !checksFailed && (
@@ -1060,7 +1086,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                       type="button"
                       className="btn btn-subtle btn-sm"
                       disabled={
-                        busy ||
+                        blocked ||
                         (!multi && !prLoaded) ||
                         (!checks && !checksFailed)
                       }
@@ -1174,7 +1200,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={busy}
+                  disabled={blocked}
                   onClick={() => void finishAny()}
                 >
                   Retry
@@ -1182,7 +1208,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                 <button
                   type="button"
                   className="btn btn-subtle btn-sm"
-                  disabled={busy}
+                  disabled={blocked}
                   onClick={() => void finishAnyWithoutPr()}
                 >
                   Finish without PR
@@ -1235,7 +1261,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
             type="button"
             className={dirty ? 'btn btn-danger' : 'btn btn-primary'}
             disabled={
-              busy ||
+              blocked ||
               (!multi && !prLoaded) ||
               timeBlocks ||
               draftWriting ||

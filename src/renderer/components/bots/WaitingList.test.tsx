@@ -9,6 +9,10 @@ import {
   implementerCard,
   implementSaid,
 } from '../../test-helpers/botFixtures';
+import {
+  buildingView,
+  type BuildSample,
+} from '../../test-helpers/buildFixtures';
 import { WaitingList, waitingItems } from './WaitingList';
 
 const item = (key: string) => ({
@@ -83,5 +87,48 @@ describe('a practising run of the Implementer', () => {
     };
     expect(sub(true)).toBe('The bot is practising, so nothing was posted.');
     expect(sub(false)).toBe('Nothing was posted yet.');
+  });
+});
+
+describe('the builds', () => {
+  const rows = (...names: BuildSample[]) =>
+    waitingItems('p', buildingView(...names), []);
+  it('one that is done, stuck or stopped for the person is a row that opens its page', () => {
+    for (const [name, text] of [
+      ['ready', /^Implementer · built #1423/],
+      ['halfOpened', /^Implementer · not every pull request is open/],
+      ['stuck', /^Implementer · stuck on /],
+      ['waitsOff', /^Implementer · half done with #1423/],
+      ['waitsPractising', /^Implementer · waits for you on #1423/],
+      ['failedAgain', /^Implementer · could not set up a task for #1423/],
+    ] as const) {
+      const [row, ...more] = rows(name);
+      expect(more).toEqual([]);
+      expect(row.text).toMatch(text);
+      expect(row.open).toEqual({ kind: 'bot-run', runId: 'im1' });
+    }
+  });
+  it('asks for the pull request in a line of its own, which a long title cannot push out', () => {
+    expect(rows('ready')[0].sub).toBe('Open the pull request?');
+    expect(rows('practising')[0].sub).toMatch(
+      /^Open the pull request\? The bot is practising/,
+    );
+  });
+  it('gives the reason of a setup that failed, and what ends it', () => {
+    expect(rows('failedAgain')[0].sub).toBe(
+      'npm ci ended with 1. Nothing is built in shop-api until you try this one again, or its setup changes.',
+    );
+  });
+  it('one that goes on by itself, or was handled, is not', () => {
+    for (const name of [
+      'building',
+      'waitsForLimit',
+      'waitsPaused',
+      'failed',
+      'opened',
+      'takenOver',
+      'letGo',
+    ] as const)
+      expect(rows(name)).toEqual([]);
   });
 });

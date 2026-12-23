@@ -43,7 +43,8 @@ function TaskRow({
   const attention = task.status === 'setup-failed' || task.worktreeMissing;
   const status = taskStatusOf(task);
   // The nav's mark when the task has one (what it waits for); its status otherwise.
-  const mark = taskMark(task, signal);
+  const bot = useStore((s) => s.botWork[task.id]);
+  const mark = taskMark(task, signal, bot);
   const state = mark?.label ?? status.label;
   const tone =
     mark?.kind === 'waits' || mark?.kind === 'broken'

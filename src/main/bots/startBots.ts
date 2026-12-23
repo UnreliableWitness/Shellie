@@ -4,16 +4,21 @@ import { isPrKey } from '../../shared/botPr';
 import { botItemKey } from '../../shared/botTracker';
 import {
   blocksOf,
+  buildLimitOf,
   botAgentOf,
+  botModelOf,
   botsOf,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
+  mayBuild,
   withoutBot,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { isEnded } from '../../shared/botBuild';
 import { trackerName } from '../../shared/trackers';
+import { errorMessage } from '../../shared/errors';
 import type { Connection, Repo, Task } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -45,7 +50,16 @@ import {
   type KeeperDeps,
 } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
+import { endMarked } from '../platform';
+import type { TaskServices } from '../tasks/taskServices';
+import type { UsageStore } from '../usage/UsageStore';
+import { buildAgent, CALL_MARK } from './implement/buildAgent';
+import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
+import { CHECK_MARK } from './implement/check';
+import { createLane, type Lane } from './implement/lane';
+import { createLaneTasks } from './implement/laneTasks';
+import { createSteps } from './implement/steps';
 import { createImplementWiring } from './implement/wiring';
 import { listBots, readBotPages } from './pages';
 import { readTeamPause } from './teamPause';
@@ -73,6 +87,28 @@ import { createRunLogs, type RunLogs } from './runLog';
 import { startBotScheduler, type BotScheduler } from './scheduler';
 import { releaseOwnClaims } from './run/itemLock';
 import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
+
+/**
+ * Whether the Implementer builds what it found clear, once the person allowed that. False: main gives `startBots` no
+ * `builds`, so nothing is built, no file is made, and a clear item waits with its tag.
+ */
+export const BUILDS_ON: boolean = true;
+
+/** What building needs beside what the bots have; left out, nothing is built. */
+export type BuildNeeds = {
+  store: BuildStore;
+  /** The very ones the windows use (`Services.onTaskServices`). */
+  services: TaskServices;
+  handlers: Parameters<typeof createLaneTasks>[0];
+  usage: Pick<UsageStore, 'setBillable'>;
+  sessionExists: (id: string) => boolean;
+  /** Each line an agent of a build prints, without secrets. */
+  onLine?: (buildId: string, line: string) => void;
+};
+
+/** Where the agents of builds have their folders: outside the bots' (`StepsDeps.root`). */
+export const buildsDirOf = (userData: string): string =>
+  path.join(userData, 'builds');
 
 /** Where bots run: `<userData>/bots/<connectionId>/{work,out}`. The ledger knows a bot's usage by this folder. */
 export const botsDirOf = (userData: string): string =>
@@ -131,7 +167,10 @@ export type StartBotsDeps = {
     ): Promise<unknown>;
   };
   git: GitClient;
-  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+  platform: Pick<
+    Platform,
+    'opencodeCommand' | 'claudeCommand' | 'shellCommand'
+  >;
   run: typeof runWithInput;
   reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
   trackers: { tracker(connectionId: string): Tracker };
@@ -161,6 +200,8 @@ export type StartBotsDeps = {
   /** Sends a usage event; left out, nothing is counted. */
   event?: ImplementEvent;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
+  /** Left out while nothing is built (`BUILDS_ON`). */
+  builds?: BuildNeeds;
 };
 
 /** A remote's repository name, an Azure Repos or a github.com one; null for any other remote. */
@@ -173,6 +214,14 @@ export const remoteRepoName = (url: string): string | null =>
  */
 export async function startBots(d: StartBotsDeps): Promise<
   BotScheduler & {
+    /** The Implementer's builds; null while nothing is built. */
+    lane: Lane | null;
+    /** Why nothing is built though it is on: the file with the builds could not be read. Null when it could. */
+    buildsUnread: string | null;
+    /** The computer is awake again after `suspend`. */
+    wake: () => void;
+    /** Whether a run or a build has something going that a quit must end. */
+    atWork: () => boolean;
     postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
     /** What the colleague does with a fix that waits here: push it, open it as a pull request, or discard it. */
     fixAct: (
@@ -509,6 +558,24 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  const every =
+    d.every ??
+    ((ms: number, fn: () => Promise<void>) => {
+      const timer = setInterval(() => void fn(), ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    });
+
+  /** The lane and the wiring need each other: the lane is asked only once both are there. */
+  let buildsUnread: string | null = null;
+  const lane = d.builds
+    ? await makeLane(d.builds).catch((e: unknown) => {
+        // The other bots do not need it.
+        buildsUnread = errorMessage(e);
+        console.error('[builds] nothing is built', buildsUnread);
+        return null;
+      })
+    : null;
   const implement = createImplementWiring({
     git: d.git,
     remotes: d.remotes ?? { remoteUrl: gitRemoteUrl(d.git) },
@@ -523,7 +590,73 @@ export async function startBots(d: StartBotsDeps): Promise<
     rootOf: (project) => path.join(botsDirOf(d.userData), project),
     now: Date.now,
     event: d.event,
+    ...(lane ? { builder: lane.builder } : {}),
   });
+
+  async function makeLane(b: BuildNeeds): Promise<Lane> {
+    const read = await b.store.load();
+    if (read.recovered)
+      console.error('[builds] builds.json was unreadable and was moved away');
+    // The page of such a build is that of its run, and a new build of its item goes by it.
+    d.store.keepRuns((project, runId) =>
+      b.store.all(project).some((x) => x.runId === runId && !isEnded(x)),
+    );
+    const room = (o: { project: string; bot: string }) =>
+      tokenRoom(
+        buildLimitOf(settingsOf(o.project), o.bot),
+        b.store.tokensToday(o.bot, o.project),
+      );
+    const root = buildsDirOf(d.userData);
+    const acts = createLaneTasks(b.handlers, b.services);
+    const item = (project: string) => implement.itemDeps(project);
+    return createLane({
+      ...d,
+      ...acts,
+      builds: b.store,
+      services: b.services,
+      usage: b.usage,
+      steps: createSteps({
+        ...d,
+        ...acts,
+        builds: b.store,
+        services: b.services,
+        usage: b.usage,
+        item,
+        agent: buildAgent({
+          launch: b.services.launch,
+          platform: d.platform,
+          run: d.run,
+          endMarked,
+          sessionExists: b.sessionExists,
+          logs,
+        }),
+        jobOf: async (project, bot) => {
+          const brain = d.brainOf(project);
+          const pages = brain && (await readBotPages(d.git, brain.dir));
+          const page = pages?.bots.find((x) => x.id === bot);
+          if (!page) throw new Error('The bot is not in the brain now.');
+          return page.job;
+        },
+        room,
+        root,
+        onLine: (build, line) => b.onLine?.(build.id, line),
+        now: Date.now,
+      }),
+      projects: () => Object.keys(d.settings.get().bots.projects),
+      item,
+      putRight: (project, silent) => implement.putRight(project, silent),
+      connected: (project) => connection(project) !== null,
+      blocked: (build) => scheduler.buildBlock(build),
+      modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
+      mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
+      room,
+      root,
+      endMarked: (mark, of) =>
+        endMarked(of === 'agent' ? CALL_MARK : CHECK_MARK, mark),
+      now: Date.now,
+      every,
+    });
+  }
 
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
@@ -609,19 +742,37 @@ export async function startBots(d: StartBotsDeps): Promise<
     implement: implement.run,
     tryImplement: implement.tryRun,
     implementLook: implement.look,
-    releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
+    releaseOwnClaims: async (o) => {
+      // The builds first: a claim that became a build's hold is not given back.
+      await lane?.putRight(o.project);
+      await releaseOwnClaims(
+        { ...triageDeps(o.project), built: implement.built },
+        o,
+      );
+    },
     now: Date.now,
-    every:
-      d.every ??
-      ((ms, fn) => {
-        const timer = setInterval(() => void fn(), ms);
-        timer.unref();
-        return () => clearInterval(timer);
-      }),
+    every,
     changed: d.changed,
   });
+  // A build an earlier start left goes on without waiting for the first minute.
+  void lane?.tick();
   return {
     ...scheduler,
+    lane,
+    buildsUnread,
+    stop: () => {
+      scheduler.stop();
+      void lane?.quit();
+    },
+    suspend: () => {
+      scheduler.suspend();
+      lane?.sleep();
+    },
+    wake: () => lane?.wake(),
+    quit: async () => {
+      await Promise.all([scheduler.quit(), lane?.quit()]);
+    },
+    atWork: () => scheduler.running() !== null || lane?.busy() === true,
     runLog: (project, runId) => logs.read(project, runId),
     askCall: (project) => (o) =>
       agentCall(
@@ -697,5 +848,21 @@ export async function startBots(d: StartBotsDeps): Promise<
       );
     },
   };
+}
+
+/** Why a repository cannot be removed, moved or switched now, for `Services.repoBusy`; null when it can. */
+export function repoBusyFor(
+  bots: Pick<Bots, 'running' | 'lane'> | null,
+  repo: Pick<Repo, 'id' | 'connectionId'>,
+): string | null {
+  // A bot's run of a project reads every repository of it with git: nothing is deleted or switched under it.
+  if (
+    repo.connectionId !== null &&
+    bots?.running()?.project === repo.connectionId
+  )
+    return 'A bot is running for this project. Try again when it is done.';
+  return bots?.lane?.usesRepo(repo)
+    ? 'The Implementer is building in this repository. Try again when it is done.'
+    : null;
 }
 export type Bots = Awaited<ReturnType<typeof startBots>>;

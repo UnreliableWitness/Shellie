@@ -91,6 +91,14 @@ const RunSchema = z.object({
           comments: z.string(),
           assignedTo: z.string().nullable(),
           marks: z.array(z.string()).optional(),
+          rev: z.number().optional(),
+          content: z.string().optional(),
+        })
+        .optional(),
+      notBuilt: z
+        .object({
+          why: z.enum(['ok', 'agent', 'limit', 'day', 'turn', 'other']),
+          says: z.string().nullable(),
         })
         .optional(),
     })
@@ -319,12 +327,19 @@ export class BotStore {
     return this.runs(project).find((r) => r.id === id) ?? null;
   }
 
+  private isKept: (project: string, runId: string) => boolean = () => false;
+  /** Runs that never go, however old: something else still needs them. */
+  keepRuns(isKept: (project: string, runId: string) => boolean): void {
+    this.isKept = isKept;
+  }
+
   start(project: string, run: BotRun): Promise<void> {
     return this.write(project, (p) => {
       // Counted per bot, so a busy one does not push out another's.
       let kept = 0;
       p.runs = [run, ...p.runs].filter(
-        (r) => r.botId !== run.botId || ++kept <= KEEP,
+        (r) =>
+          r.botId !== run.botId || ++kept <= KEEP || this.isKept(project, r.id),
       );
     });
   }

@@ -1,0 +1,1617 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Build } from '../../../shared/botBuild';
+import type { BotPage } from '../../../shared/bots';
+import { finishWaitsWords } from '../../../shared/buildView';
+import type { Repo, Task } from '../../../shared/types';
+import { aBuild, aCheck, aDone, aReview } from '../../test-helpers/build';
+import { testTask } from '../../test-helpers/task';
+import {
+  trackedItem,
+  TRACKERS,
+  type TrackedItem,
+} from '../../test-helpers/trackedItem';
+import { tokenRoom } from '../ceiling';
+import type { BuildBlock } from '../scheduler';
+import { BuildStore } from './BuildStore';
+import { handOver, putRight } from './handOver';
+import { isOurs, markOf, type ItemDeps } from './item';
+import { createLane, type LaneDeps } from './lane';
+import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
+
+const P = 'c1';
+const ME = 'an@example.com';
+const CLEAR = ['triaged', 'size-s', 'risk-low', 'implementer-clear'];
+const bot = {
+  id: 'implementer',
+  name: 'Implementer',
+  kind: 'implementer',
+} as BotPage;
+const MIN = 60_000;
+
+const until = (seen: () => unknown) =>
+  vi.waitFor(() => expect(seen()).toBeTruthy(), {
+    timeout: 10_000,
+    interval: 5,
+  });
+
+describe.each(TRACKERS)('the lane, on %s', (name) => {
+  let world: TrackedItem;
+  let root: string;
+  beforeEach(async () => {
+    world = await trackedItem(name);
+    world.retag(CLEAR);
+    root = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-lane-')),
+    );
+  });
+  afterEach(async () => {
+    await world.close();
+    fs.rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
+
+  /** One start of Shellie on the computer: its files, tasks and clock stay in `kept`. */
+  const kept = () => ({
+    tasks: [] as Task[],
+    repos: [
+      { id: 'r1', name: 'shop-api', path: '/code', connectionId: P },
+      { id: 'r2', name: 'shop-web', path: '/web', connectionId: P },
+    ] as Repo[],
+    now: Date.parse('2026-12-23T09:00:00Z'),
+  });
+  type Kept = ReturnType<typeof kept>;
+
+  const shellie = async (
+    k: Kept = kept(),
+    o: {
+      limit?: number;
+      steps?: Partial<PipelineSteps>;
+      /** What ending the leftovers of a crash waits for. */
+      sweep?: Promise<void>;
+    } = {},
+  ) => {
+    const now = () => k.now;
+    const builds = new BuildStore(root, now);
+    await builds.load();
+    const flags = {
+      block: null as BuildBlock | null,
+      offline: false,
+      connected: true,
+      /** The setup command of shop-api, and whether it waits for a yes. */
+      setup: 'npm ci',
+      asks: false,
+      setupFails: false,
+      allowed: true,
+      removal: 'removed' as 'removed' | 'stays' | 'later',
+      /** What the tracker says of who can see a repository; private when it is not named. */
+      isPublic: {} as Record<string, boolean | null>,
+      /** Where git would push a worktree now. */
+      pushUrls: async (folder: string) => [
+        folder === root
+          ? 'https://example.com/shop-web'
+          : 'https://example.com/shop-api',
+      ],
+      /** What the builder does; by default it reports at once. */
+      build: async (_h: Heard, _s: AbortSignal): Promise<AgentEnd> => ({
+        end: 'report',
+        text: JSON.stringify(aDone()),
+      }),
+      review: aReview(),
+    };
+    const order: string[] = [];
+    const events: Record<string, unknown>[] = [];
+    const billable = vi.fn(async () => undefined);
+    const removeTask = vi.fn(async (t: Task) => {
+      order.push('task removed');
+      if (flags.removal === 'removed')
+        k.tasks = k.tasks.filter((x) => x.id !== t.id);
+      return flags.removal;
+    });
+    const tracker = () => {
+      if (flags.offline) throw new Error('no network');
+      const real = world.computer().tracker;
+      return {
+        ...real,
+        repos: {
+          isPublic: async (_place: string, repo: string) =>
+            repo in flags.isPublic ? flags.isPublic[repo] : false,
+        },
+      };
+    };
+    const addHours = vi.fn(async () => undefined);
+    const endMarked = vi.fn(async (_mark: string) => {
+      await o.sweep;
+      order.push('leftovers ended');
+    });
+    const item = async () =>
+      ({
+        tracker: tracker(),
+        place: world.place,
+        me: ME,
+        github: world.github,
+        hasTask: () => false,
+        brain: true,
+        workRepositories: async () => [
+          { name: 'shop-api', here: true, place: world.place, path: '/code' },
+        ],
+        placesOf: async (repos: { name: string }[]) =>
+          repos.map((x) => ({
+            name: x.name,
+            place: world.place,
+            identity: `example.com/${x.name}`,
+          })),
+        pushUrls: (folder: string) => flags.pushUrls(folder),
+      }) as unknown as Awaited<ReturnType<LaneDeps['item']>>;
+    const taskOfBuild = (id: string) =>
+      k.tasks.find((t) => t.botBuild === id) ?? null;
+    const steps: PipelineSteps = {
+      save: (b) => builds.save(b),
+      kept: (id) => builds.get(id),
+      now,
+      findTask: async (b) => taskOfBuild(b.id)?.id ?? null,
+      makeTask: async (b) => {
+        const worktreePath = path.join(root, 'wt', b.id);
+        fs.mkdirSync(worktreePath, { recursive: true });
+        const task = testTask({
+          id: `t-${b.id}`,
+          worktreePath,
+          status: 'ready',
+        });
+        task.botBuild = b.id;
+        k.tasks.push(task);
+        return { ok: true, taskId: task.id };
+      },
+      setupDone: async () =>
+        flags.setupFails
+          ? { ok: false, reason: 'npm ci failed' }
+          : { ok: true },
+      isStarted: async () => false,
+      startItem: async () => ({ ok: true }),
+      baseline: async () => ({ baseline: [], before: [] }),
+      build: (_b, _a, heard, signal) => {
+        order.push('built');
+        return flags.build(heard, signal);
+      },
+      check: async () => [aCheck({ what: 'clean' }), aCheck()],
+      unchanged: async () => true,
+      reviewWorld: async () => ({
+        changedFiles: { 'shop-api': ['src/basket.ts'] },
+        trackedFiles: { 'shop-api': new Set(['src/basket.ts']) },
+        worktrees: { 'shop-api': '/wt' },
+      }),
+      review: async () => ({
+        end: 'report',
+        text: JSON.stringify(flags.review),
+      }),
+      ...o.steps,
+    };
+    const changed = vi.fn();
+    const timers: { ms: number; fn: () => Promise<void> }[] = [];
+    const room = (b: Pick<Build, 'project' | 'bot'>) =>
+      tokenRoom(o.limit ?? 1000, builds.tokensToday(b.bot, b.project));
+    const openAll = vi.fn();
+    const lane = createLane({
+      builds,
+      steps,
+      services: {
+        ops: {
+          taskById: (id: string) => k.tasks.find((t) => t.id === id),
+          withClaim: (
+            _id: string,
+            _s: unknown,
+            _w: string,
+            fn: () => unknown,
+          ) => fn(),
+        },
+        setup: { taskOfBuild },
+        pulls: { openAll },
+        summaryOf: async () => ({ commitCount: 1 }),
+        addHours,
+        commandsFor: async () => ({
+          config: { setup: [{ run: flags.setup }] },
+          gate: { state: flags.asks ? 'never' : 'file' },
+        }),
+      } as unknown as LaneDeps['services'],
+      tasks: () => k.tasks,
+      repos: () => k.repos,
+      projects: () => [P],
+      removeTask,
+      setupAgain: async () => undefined,
+      item,
+      putRight: async (project, silent) => {
+        order.push('put right');
+        return putRight(
+          {
+            ...((await item()) as unknown as ItemDeps),
+            tracker: tracker(),
+            store: { runs: () => [] },
+            now,
+            builder: lane.builder,
+          } as Parameters<typeof putRight>[0],
+          project,
+          silent,
+        );
+      },
+      connected: () => flags.connected,
+      blocked: async () => flags.block,
+      modelOf: () => 'claude-code:haiku',
+      mayBuild: () => flags.allowed,
+      room,
+      usage: { setBillable: billable },
+      root: path.join(root, 'builds'),
+      endMarked,
+      event: (_n, props) => events.push(props),
+      changed,
+      now,
+      every: (ms, fn) => {
+        const t = { ms, fn };
+        timers.push(t);
+        return () => {
+          if (timers.includes(t)) timers.splice(timers.indexOf(t), 1);
+        };
+      },
+    });
+    /** Hands a build over as the check does. */
+    const give = async (over: Partial<Build> = {}) => {
+      const build = aBuild({
+        id: 'b1',
+        project: P,
+        runId: 'r1',
+        item: { ...world.target, type: 'Bug', title: 'Item 7', url: null },
+        taskId: null,
+        step: 'task',
+        setUp: false,
+        started: false,
+        marks: ['implementer-clear'],
+        ...over,
+      });
+      return handOver(
+        { tracker: tracker(), builder: lane.builder },
+        world.place,
+        build,
+        () => true,
+      );
+    };
+    const state = (id = 'b1') => builds.get(id)?.state;
+    /** The next minute that lies `ms` ahead. */
+    const later = async (ms = MIN) => {
+      k.now += ms;
+      await lane.tick();
+    };
+    const watch = () =>
+      Promise.all(timers.filter((t) => t.ms < MIN).map((t) => t.fn()));
+    return {
+      lane,
+      builds,
+      flags,
+      order,
+      events,
+      billable,
+      addHours,
+      endMarked,
+      changed,
+      removeTask,
+      openAll,
+      give,
+      state,
+      later,
+      watch,
+      timers,
+      k,
+    };
+  };
+  type Shellie = Awaited<ReturnType<typeof shellie>>;
+
+  /** A builder that works until it is stopped; `calls` counts how often it began. */
+  const endless = (s: Shellie) => {
+    const seen = { calls: 0, ended: 0 };
+    s.flags.build = async (heard, signal) => {
+      seen.calls += 1;
+      await heard.session(`s${seen.calls}`);
+      await heard.used({ tokens: 40, eur: 0 });
+      if (!signal.aborted)
+        await new Promise((r) =>
+          signal.addEventListener('abort', r, { once: true }),
+        );
+      seen.ended += 1;
+      throw new Error('stopped');
+    };
+    return seen;
+  };
+  const anExtra = () =>
+    testTask({
+      extraWorkspaces: [
+        {
+          id: 'w2',
+          repoId: 'r2',
+          branch: 'feature/1-x',
+          worktreePath: root,
+          baseRef: 'origin/main',
+          source: 'use',
+        } as never,
+      ],
+    }).extraWorkspaces[0];
+  const isMine = () => isOurs(world.tags(), markOf('r1'));
+
+  it('takes a build from the hand-over to ready, and counts its steps without names', async () => {
+    const s = await shellie();
+    expect(await s.give()).toHaveProperty('build');
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    expect(isMine()).toBe(true);
+    expect(s.lane.current()).toBeNull();
+    expect(s.events.map((e) => [e.step, e.outcome])).toEqual([
+      ['task', 'ok'],
+      ['build', 'done'],
+      ['check', 'ok'],
+      ['review', 'ok'],
+    ]);
+    expect(JSON.stringify(s.events)).not.toMatch(/Item 7|shop-api|c1/);
+  });
+
+  it('builds one at a time', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    const ask = {
+      project: P,
+      bot,
+      model: 'claude-code:haiku',
+      practising: false,
+    };
+    expect(s.lane.builder.free(ask)).toBe(false);
+    expect(s.lane.builder.free({ ...ask, model: undefined })).toBe(false);
+    expect(s.lane.builder.free({ ...ask, project: 'c2' })).toBe(false);
+    expect(s.lane.whyNotFinish('t-b1')).toBe(
+      finishWaitsWords('Implementer', true),
+    );
+    await s.lane.quit();
+  });
+
+  it('a pause ends the agent, and the build goes on in its session after it', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'paused', stops: true };
+    await s.watch();
+    await until(() => !s.lane.busy());
+    expect(agent.ended).toBe(1);
+    expect(s.builds.get('b1')).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'paused',
+    });
+    await s.later();
+    expect(agent.calls).toBe(1);
+    expect(s.lane.state().wait).toBe('paused');
+    s.flags.block = null;
+    await s.later();
+    await until(() => agent.calls === 2);
+    await s.lane.quit();
+  });
+
+  it('a person who starts working does not stop a step, only keeps the next from beginning', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'agents-busy', stops: false };
+    await s.watch();
+    expect(s.lane.busy()).toBe(true);
+    await s.lane.stop();
+    await s.later();
+    expect(agent.calls).toBe(1);
+    expect(s.lane.state().wait).toBe('agents-busy');
+  });
+
+  it('sleep ends the agent; it goes on when the computer wakes', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.lane.sleep();
+    await until(() => !s.lane.busy());
+    await s.lane.tick();
+    expect(agent.calls).toBe(1);
+    s.lane.wake();
+    await until(() => agent.calls === 2);
+    await s.lane.quit();
+  });
+
+  it('a quit ends the agent, and the next start puts right first and then goes on', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.lane.quit();
+    expect(agent.ended).toBe(1);
+    expect(one.timers).toEqual([]);
+    expect(one.builds.get('b1')).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'restart',
+    });
+
+    const two = await shellie(k);
+    await two.lane.tick();
+    expect(two.order[0]).toBe('put right');
+    await until(() => two.state() === 'ready');
+    expect(k.tasks).toHaveLength(1);
+  });
+
+  it('does not tell the windows of every token, and has nothing left to tell after a quit', async () => {
+    const s = await shellie();
+    let heard!: Heard;
+    const agent = endless(s);
+    const build = s.flags.build;
+    s.flags.build = (h, signal) => {
+      heard = h;
+      return build(h, signal);
+    };
+    await s.give();
+    await until(() => s.builds.get('b1')?.rounds[0]?.tokens === 40);
+    const before = s.changed.mock.calls.length;
+    for (let n = 1; n <= 20; n += 1)
+      await heard.used({ tokens: 40 + n, eur: 0 });
+    expect(s.builds.get('b1')?.rounds[0].tokens).toBe(60);
+    expect(s.changed.mock.calls.length - before).toBeLessThanOrEqual(1);
+    await s.lane.quit();
+    expect(agent.ended).toBe(1);
+    const after = s.changed.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 5_100));
+    expect(s.changed.mock.calls.length).toBe(after);
+  }, 15_000);
+
+  it('builds nothing at a start before the tracker answers', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.lane.quit();
+    const two = await shellie(k);
+    two.flags.offline = true;
+    await two.lane.tick();
+    expect(two.lane.busy()).toBe(false);
+    expect(two.lane.state().wait).toBe('tracker');
+    two.flags.offline = false;
+    await two.later();
+    await until(() => two.state() === 'ready');
+  });
+
+  it('an item that somebody let go of while Shellie was closed ends the build and its task', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.lane.quit();
+    world.retag(['triaged']);
+    const two = await shellie(k);
+    await two.lane.tick();
+    expect(two.state()).toBe('let-go');
+    expect(k.tasks).toEqual([]);
+  });
+
+  it('a build waits when the limit of builds is reached, until the next day', async () => {
+    const s = await shellie(kept(), { limit: 40 });
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.lane.stop();
+    await s.later();
+    expect(agent.calls).toBe(1);
+    expect(s.lane.state().wait).toBe('build-limit');
+    await s.later(24 * 60 * MIN);
+    await until(() => agent.calls === 2);
+    await s.lane.quit();
+  });
+
+  it('a failure of this computer is tried again after a while, and in the end waits for a person', async () => {
+    const s = await shellie();
+    let calls = 0;
+    s.flags.build = async () => {
+      calls += 1;
+      return { end: 'failed', reason: 'Claude Code stopped' };
+    };
+    await s.give();
+    await until(() => calls === 1 && !s.lane.busy());
+    await s.later();
+    expect(calls).toBe(1);
+    await s.later(10 * MIN);
+    await until(() => calls === 2 && !s.lane.busy());
+    await s.later(20 * MIN);
+    await until(() => calls === 3 && !s.lane.busy());
+    expect(s.builds.get('b1')).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'person',
+    });
+    await s.later(600 * MIN);
+    expect(calls).toBe(3);
+    expect(await s.lane.goOn('b1')).toEqual({ ok: true });
+    await until(() => calls === 4);
+  });
+
+  it('a task whose folder a person deleted makes the build wait for a person', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.lane.stop();
+    fs.rmSync(path.join(root, 'wt'), { recursive: true });
+    await s.later();
+    await until(() => !s.lane.busy());
+    expect(s.builds.get('b1')).toMatchObject({
+      waitsFor: 'person',
+      reason: expect.stringContaining('folder is gone'),
+    });
+    expect(agent.calls).toBe(1);
+  });
+
+  it('a setup that fails gives the item back, removes the task and rests in that repository', async () => {
+    const s = await shellie();
+    s.flags.setupFails = true;
+    await s.give();
+    await until(() => s.state() === 'failed' && !s.lane.busy());
+    expect(isMine()).toBe(false);
+    expect(s.k.tasks).toEqual([]);
+    expect(s.lane.state().resting).toMatchObject([
+      { repository: 'shop-api', reason: 'npm ci failed' },
+    ]);
+    const tags = world.tags();
+    expect(await s.give({ id: 'b2', runId: 'r2' })).toEqual({
+      waits: expect.stringContaining('npm ci failed'),
+    });
+    expect(world.tags()).toEqual(tags);
+    s.k.now += 61 * MIN;
+    s.flags.setupFails = false;
+    expect(await s.give({ id: 'b2', runId: 'r2' })).toHaveProperty('build');
+    await until(() => s.state('b2') === 'ready');
+  });
+
+  /** Two builds in a row whose task could not be set up. */
+  const failedTwice = async (k = kept()) => {
+    const s = await shellie(k);
+    s.flags.setupFails = true;
+    await s.give();
+    await until(() => s.state() === 'failed' && !s.lane.busy());
+    s.k.now += 61 * MIN;
+    await s.give({ id: 'b2', runId: 'r2' });
+    await until(() => s.state('b2') === 'failed' && !s.lane.busy());
+    return s;
+  };
+  const third = { id: 'b3', runId: 'r3' };
+  const DAY = 24 * 60 * MIN;
+
+  it('after a second setup in a row that fails nothing starts there, also after a restart and days', async () => {
+    const one = await failedTwice();
+    expect(one.lane.state().resting).toMatchObject([
+      { build: 'b2', until: null, reason: 'npm ci failed' },
+    ]);
+    one.k.now += 3 * DAY;
+    await one.lane.quit();
+    const two = await shellie(one.k);
+    await two.lane.tick();
+    expect(two.lane.state().resting).toMatchObject([{ until: null }]);
+    expect(await two.lane.builder.rests?.(P, 'shop-api')).toBe(true);
+    expect(await two.lane.builder.rests?.(P, 'shop-web')).toBe(false);
+    expect(await two.give(third)).toEqual({
+      waits: expect.stringContaining('npm ci failed'),
+    });
+  });
+
+  it('Try again ends that rest', async () => {
+    const s = await failedTwice();
+    s.flags.setupFails = false;
+    expect(await s.lane.tryAgain('b2')).toEqual({ ok: true });
+    await until(() => s.state('b2') === 'ready' && !s.lane.busy());
+    expect(s.lane.state().resting).toEqual([]);
+    expect(await s.lane.builder.rests?.(P, 'shop-api')).toBe(false);
+  });
+
+  it('other setup commands end that rest', async () => {
+    const s = await failedTwice();
+    s.flags.setup = 'npm install';
+    s.flags.setupFails = false;
+    expect(await s.give(third)).toHaveProperty('build');
+    await until(() => s.state('b3') === 'ready');
+  });
+
+  it('setup commands changed twice that still fail bring the rest back', async () => {
+    const s = await failedTwice();
+    s.flags.setup = 'npm install';
+    await s.lane.tick();
+    expect(s.lane.state().resting).toEqual([]);
+    s.flags.setup = 'npm install --force';
+    expect(await s.lane.tryAgain('b2')).toEqual({ ok: true });
+    await until(() => s.state('b2') === 'failed' && !s.lane.busy());
+    s.k.now += 5 * MIN;
+    await s.lane.tick();
+    expect(s.lane.state().resting).toMatchObject([{ build: 'b2' }]);
+    expect(await s.give(third)).toEqual({
+      waits: expect.stringContaining('npm ci failed'),
+    });
+    s.k.now += 61 * MIN;
+    await s.give(third);
+    await until(() => s.state('b3') === 'failed' && !s.lane.busy());
+    expect(s.lane.state().resting).toMatchObject([
+      { build: 'b3', until: null },
+    ]);
+  });
+
+  it('asks whether the setup commands of a folder wait for a yes', async () => {
+    const s = await shellie();
+    expect(await s.lane.builder.setupWaits?.('/elsewhere')).toBe(false);
+    expect(await s.lane.builder.setupWaits?.('/code')).toBe(false);
+    s.flags.asks = true;
+    expect(await s.lane.builder.setupWaits?.('/code')).toBe(true);
+  });
+
+  it('a real build stops when its bot is back to practising, and goes on when it is live again', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'practising', stops: true };
+    await s.lane.recheck();
+    expect(agent.ended).toBe(1);
+    expect(s.lane.state()).toMatchObject({ going: false, wait: 'practising' });
+    s.flags.block = null;
+    void s.lane.recheck();
+    await until(() => agent.calls === 2);
+  });
+
+  it('a build that is stuck writes nothing while its bot practises; Let go cleans the item', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.block = { wait: 'practising', stops: true };
+      return {
+        end: 'report',
+        text: JSON.stringify({
+          result: 'stuck',
+          reason: 'Two totals.',
+          tried: '',
+          question: 'Which?',
+        }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    expect(isMine()).toBe(true);
+    expect(world.tags()).not.toContain('implementer-check-failed');
+    // Nor after a restart.
+    await s.lane.quit();
+    const two = await shellie(s.k);
+    two.flags.block = { wait: 'practising', stops: true };
+    await two.later();
+    await two.later(6 * MIN);
+    expect(isMine()).toBe(true);
+    expect(await two.lane.whyNotDisconnect(P)).toContain('#7 Item 7');
+    expect(await two.lane.letGo('b1')).toMatchObject({ ok: true });
+    expect(isMine()).toBe(false);
+    expect(await two.lane.whyNotDisconnect(P)).toBeNull();
+  });
+
+  it('a build that is stuck says so once its bot is live again', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.block = { wait: 'practising', stops: true };
+      return {
+        end: 'report',
+        text: JSON.stringify({
+          result: 'stuck',
+          reason: 'Two totals.',
+          tried: '',
+          question: 'Which?',
+        }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    s.flags.block = null;
+    await s.later(6 * MIN);
+    await until(() => !isMine());
+  });
+
+  it('writes no start on the item for a bot that was put back to practising a moment ago', async () => {
+    const startItem = vi.fn(async () => ({ ok: true as const }));
+    const s = await shellie(kept(), {
+      steps: {
+        startItem,
+        setupDone: async () => {
+          s.flags.block = { wait: 'practising', stops: true };
+          return { ok: true };
+        },
+      },
+    });
+    await s.give();
+    await until(() => s.state() === 'waiting' && !s.lane.busy());
+    expect(startItem).not.toHaveBeenCalled();
+    s.flags.block = null;
+    await s.later();
+    await until(() => s.state() === 'ready');
+    expect(startItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the connection of a project it builds in', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    expect(await s.lane.whyNotDisconnect(P)).toMatch(
+      /#7 Item 7.*Take the task over, or let go of the item, first\./,
+    );
+    expect(await s.lane.whyNotDisconnect('c2')).toBeNull();
+  });
+
+  it('keeps the connection of a build that waits for its pull request, until it is let go of', async () => {
+    const s = await shellie();
+    await s.give();
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    expect(await s.lane.whyNotDisconnect(P)).toMatch(
+      /#7 Item 7.*Open its pull request/,
+    );
+    await s.lane.letGo('b1');
+    expect(await s.lane.whyNotDisconnect(P)).toBeNull();
+  });
+
+  it.each(['takeOver', 'letGo'] as const)(
+    '%s works for a project whose connection is gone, and says what was not done',
+    async (act) => {
+      const s = await shellie();
+      const agent = endless(s);
+      await s.give();
+      await until(() => agent.calls === 1);
+      await s.lane.stopBuild('b1');
+      s.flags.connected = false;
+      s.flags.offline = true;
+      await s.lane.tick();
+      const writes = world.writes();
+      const r = await s.lane[act]('b1');
+      expect(r).toMatchObject({
+        ok: true,
+        note: expect.stringContaining('nothing was changed on the work item'),
+      });
+      expect(world.writes()).toBe(writes);
+      expect(s.lane.state().owed).toEqual([]);
+      expect(s.lane.current()).toBeNull();
+      expect(s.k.tasks).toHaveLength(act === 'takeOver' ? 1 : 0);
+    },
+  );
+
+  it('tells at once of a build that a bot that is off left, and after an hour of a paused one', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.block = { wait: 'paused', stops: true };
+    await s.lane.recheck();
+    expect(s.lane.state()).toMatchObject({
+      wait: 'paused',
+      standsStill: false,
+    });
+    await s.later(30 * MIN);
+    expect(s.lane.state().standsStill).toBe(false);
+    await s.lane.quit();
+    // The hour is the build's, not that of this start.
+    const two = await shellie(s.k);
+    two.flags.block = { wait: 'paused', stops: true };
+    await two.later(31 * MIN);
+    expect(two.lane.state().standsStill).toBe(true);
+    endless(two);
+    two.flags.block = null;
+    await two.later();
+    await until(() => two.lane.busy());
+    expect(two.builds.get('b1')?.pausedAt).toBeUndefined();
+    two.flags.block = { wait: 'off', stops: true };
+    await two.lane.recheck();
+    expect(two.lane.state()).toMatchObject({ wait: 'off', standsStill: true });
+  });
+
+  it('a timer long after the computer went to sleep counts as awake', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.lane.sleep();
+    await until(() => !s.lane.busy());
+    const tick = () => s.timers.find((t) => t.ms >= MIN)!.fn();
+    s.k.now += MIN;
+    await tick();
+    expect(agent.calls).toBe(1);
+    s.k.now += 30 * MIN;
+    void tick();
+    await until(() => agent.calls === 2);
+  });
+
+  it('a test run that a crash left is ended at the next start, like the agent', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.builds.save({ ...one.builds.get('b1')!, testMark: 'tests-1' });
+    const two = await shellie(k);
+    await two.lane.tick();
+    expect(two.endMarked).toHaveBeenCalledWith('tests-1', 'tests');
+  });
+
+  it('a build that is stuck says so on the item, also when the tracker only answers later', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.offline = true;
+      return {
+        end: 'report',
+        text: JSON.stringify({
+          result: 'stuck',
+          reason: 'No API.',
+          question: 'Which one?',
+        }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    expect(s.lane.state().owed).toMatchObject([{ id: 'b1' }]);
+    s.flags.offline = false;
+    await s.later(6 * MIN);
+    expect(s.lane.state().owed).toEqual([]);
+    expect(world.comments()).toHaveLength(1);
+    expect(isMine()).toBe(false);
+  });
+
+  it('Try again after that goes on in the same task with the answers', async () => {
+    const s = await shellie();
+    s.flags.build = async () => ({
+      end: 'report',
+      text: JSON.stringify({
+        result: 'stuck',
+        reason: 'No API.',
+        question: 'Which one?',
+      }),
+    });
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    world.say('The new one.', new Date(Date.now() + 5000));
+    s.flags.build = async () => ({
+      end: 'report',
+      text: JSON.stringify(aDone()),
+    });
+    expect(await s.lane.tryAgain('b1')).toEqual({ ok: true });
+    expect(s.builds.get('b1')?.replies).toEqual([
+      expect.stringContaining('The new one.'),
+    ]);
+    await until(() => s.state() === 'ready');
+    expect(isMine()).toBe(true);
+    expect(s.k.tasks).toHaveLength(1);
+  });
+
+  it('Take over stops the agent, leaves the task and gives the session to go on in', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    expect(await s.lane.takeOver('b1')).toEqual({
+      ok: true,
+      taskId: 't-b1',
+      session: 's1',
+    });
+    expect(agent.ended).toBe(1);
+    expect(s.state()).toBe('taken-over');
+    expect(isMine()).toBe(false);
+    expect(s.k.tasks).toHaveLength(1);
+    expect(s.lane.whyNotFinish('t-b1')).toBeNull();
+    expect(await s.lane.takeOver('b1')).toMatchObject({ ok: false });
+  });
+
+  it('Stop ends the agent and the build waits for the person, also after a restart; Go on goes on in its session', async () => {
+    const k = kept();
+    const s = await shellie(k);
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    expect(await s.lane.stopBuild('b1')).toEqual({ ok: true });
+    expect(agent.ended).toBe(1);
+    const stopped = {
+      state: 'waiting',
+      waitsFor: 'person',
+      reason: 'You stopped it.',
+    };
+    expect(s.builds.get('b1')).toMatchObject(stopped);
+    expect(isMine()).toBe(true);
+    await s.later(60 * MIN);
+    expect(agent.calls).toBe(1);
+    await s.lane.quit();
+
+    const next = await shellie(k);
+    const more = endless(next);
+    await next.later();
+    expect(next.builds.get('b1')).toMatchObject(stopped);
+    expect(more.calls).toBe(0);
+    expect(await next.lane.goOn('b1')).toEqual({ ok: true });
+    await until(() => more.calls === 1);
+    await next.lane.quit();
+  });
+
+  it('Let go makes the item new before the task goes; one with work in it stays', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    let mineAtRemoval: boolean | null = null;
+    s.removeTask.mockImplementationOnce(async () => {
+      mineAtRemoval = isMine();
+      return 'stays';
+    });
+    expect(await s.lane.letGo('b1')).toEqual({
+      ok: true,
+      taskStays: true,
+      removedLater: false,
+    });
+    expect(mineAtRemoval).toBe(false);
+    expect(s.state()).toBe('let-go');
+  });
+
+  it('Discard stops the build first, and marks the item once the task is gone', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    const tell = await s.lane.discarding('t-b1');
+    expect(agent.ended).toBe(1);
+    await s.lane.tick();
+    expect(agent.calls).toBe(1);
+    s.k.tasks = [];
+    tell(true);
+    await until(() => s.state() === 'let-go');
+    // The end is kept before the item hears of it.
+    await until(() => world.tags().includes('implementer-check-failed'));
+    expect(isMine()).toBe(false);
+    expect(world.comments()).toEqual([]);
+  });
+
+  it('a Discard that did not go through lets the build go on', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    (await s.lane.discarding('t-b1'))(false);
+    await until(() => agent.calls === 2);
+    await s.lane.quit();
+  });
+
+  it('a ready build is done with when a person finished its task', async () => {
+    const s = await shellie();
+    await s.give();
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    s.k.tasks[0].status = 'done';
+    await s.later();
+    expect(s.state()).toBe('taken-over');
+    expect(isMine()).toBe(false);
+  });
+
+  it('says that it uses a repository, by its task or before that by its project', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    expect(s.lane.usesRepo({ id: 'other', connectionId: 'c2' })).toBe(false);
+    await until(() => agent.calls === 1);
+    const repoId = s.k.tasks[0].repoId ?? '';
+    expect(s.lane.usesRepo({ id: repoId, connectionId: P })).toBe(true);
+    expect(s.lane.usesRepo({ id: 'other', connectionId: P })).toBe(false);
+    await s.lane.quit();
+  });
+
+  it('practises once a day, and touches nothing on the item', async () => {
+    const s = await shellie();
+    const before = world.tags();
+    await s.give({ practising: true });
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    expect(world.tags()).toEqual(before);
+    const ask = { project: P, bot, model: 'claude-code:haiku' };
+    expect(s.lane.builder.free({ ...ask, practising: true })).toBe(false);
+    expect(s.lane.builder.free({ ...ask, practising: false })).toBe(true);
+    s.k.now += 24 * 60 * MIN;
+    expect(s.lane.builder.free({ ...ask, practising: true })).toBe(true);
+  });
+
+  it('takes nothing without the OK for building, or for an agent that cannot build', async () => {
+    const s = await shellie();
+    const ask = {
+      project: P,
+      bot,
+      model: 'claude-code:haiku',
+      practising: false,
+    };
+    expect(s.lane.builder.free(ask)).toBe(true);
+    expect(s.lane.builder.free({ ...ask, model: 'opencode/some-model' })).toBe(
+      false,
+    );
+    s.flags.allowed = false;
+    for (const practising of [true, false])
+      expect(s.lane.builder.free({ ...ask, practising })).toBe(false);
+  });
+
+  it('a build that cannot be read keeps the lane closed for its project', async () => {
+    fs.mkdirSync(path.join(root, 'bots'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'bots', 'builds.json'),
+      JSON.stringify({
+        version: 1,
+        builds: [{ id: 'x', state: 'dancing', project: P }],
+        used: null,
+        practised: null,
+      }),
+    );
+    const s = await shellie();
+    const ask = { bot, model: 'claude-code:haiku', practising: false };
+    expect(s.lane.builder.free({ ...ask, project: P })).toBe(false);
+    expect(s.lane.builder.free({ ...ask, project: 'c2' })).toBe(true);
+    expect(s.lane.state().unreadable).toHaveLength(1);
+  });
+
+  /** A build of which the builder says it is stuck. */
+  const isStuck = async (s: Shellie) => {
+    s.flags.build = async () => ({
+      end: 'report',
+      text: JSON.stringify({
+        result: 'stuck',
+        reason: 'No API.',
+        question: 'Which one?',
+      }),
+    });
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+  };
+
+  it('Try again without the tracker leaves what the end still has to do on the item', async () => {
+    const s = await shellie();
+    s.flags.build = async () => {
+      s.flags.offline = true;
+      return {
+        end: 'report',
+        text: JSON.stringify({ result: 'stuck', reason: 'No API.' }),
+      };
+    };
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    expect(await s.lane.tryAgain('b1')).toMatchObject({ ok: false });
+    expect(s.lane.state().owed).toMatchObject([{ id: 'b1' }]);
+    s.flags.offline = false;
+    await s.later(6 * MIN);
+    expect(s.lane.state().owed).toEqual([]);
+    expect(isMine()).toBe(false);
+  });
+
+  it('Try again that fails half way gives the item back later when it cannot now', async () => {
+    const s = await shellie();
+    await isStuck(s);
+    vi.spyOn(s.builds, 'reopen').mockImplementationOnce(async () => {
+      s.flags.offline = true;
+      throw new Error('The disk is full.');
+    });
+    expect(await s.lane.tryAgain('b1')).toEqual({
+      ok: false,
+      reason: 'The disk is full.',
+    });
+    expect(isMine()).toBe(true);
+    expect(s.lane.state().owed).toMatchObject([{ id: 'b1' }]);
+    s.flags.offline = false;
+    await s.later(6 * MIN);
+    expect(isMine()).toBe(false);
+    expect(s.lane.state().owed).toEqual([]);
+  });
+
+  it('Let go during the setup removes the task once the setup has ended, also after a restart', async () => {
+    const k = kept();
+    const s = await shellie(k);
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.removal = 'later';
+    expect(await s.lane.letGo('b1')).toEqual({
+      ok: true,
+      taskStays: false,
+      removedLater: true,
+    });
+    await s.later();
+    expect(k.tasks).toHaveLength(1);
+    await s.lane.quit();
+    // The item is let go of already: what happens to it since is not this build's.
+    world.retag(['triaged', 'implementer-check-failed']);
+    const two = await shellie(k);
+    two.flags.removal = 'later';
+    await two.later();
+    expect(k.tasks).toHaveLength(1);
+    two.flags.removal = 'removed';
+    await two.later();
+    expect(k.tasks).toEqual([]);
+    expect(world.tags()).toContain('implementer-check-failed');
+    two.removeTask.mockClear();
+    await two.later();
+    expect(two.removeTask).not.toHaveBeenCalled();
+  });
+
+  it('a task that stays is never looked at again', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    s.flags.removal = 'later';
+    await s.lane.letGo('b1');
+    s.flags.removal = 'stays';
+    await s.later();
+    s.flags.removal = 'removed';
+    await s.later();
+    expect(s.k.tasks).toHaveLength(1);
+  });
+
+  it('a quit after a discarded task went still marks the item as one that failed', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.lane.discarding('t-b1');
+    k.tasks = [];
+    // Nothing is told any more: Shellie is gone.
+    const two = await shellie(k);
+    await two.later();
+    await until(() => two.state() === 'let-go');
+    expect(world.tags()).toContain('implementer-check-failed');
+    expect(isMine()).toBe(false);
+  });
+
+  it('a quit after the discard was kept, and before the item was marked, marks it at the next start', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    const tell = await one.lane.discarding('t-b1');
+    k.tasks = [];
+    one.flags.offline = true;
+    tell(true);
+    await until(() => one.state() === 'let-go');
+    const two = await shellie(k);
+    await two.lane.putRight(P);
+    expect(world.tags()).toContain('implementer-check-failed');
+    expect(isMine()).toBe(false);
+  });
+
+  it('a quit in a discard that did not get to the task lets the build go on', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    await one.give();
+    await until(() => agent.calls === 1);
+    await one.lane.discarding('t-b1');
+    const two = await shellie(k);
+    await two.lane.tick();
+    await until(() => two.state() === 'ready');
+    k.tasks = [];
+    await two.later();
+    expect(two.state()).toBe('let-go');
+  });
+
+  it('after a crash the agent that still runs is ended before the build goes on', async () => {
+    const k = kept();
+    const one = await shellie(k);
+    const agent = endless(one);
+    const build = one.flags.build;
+    one.flags.build = async (heard, signal) => {
+      await heard.mark('mark-1');
+      return build(heard, signal);
+    };
+    await one.give();
+    await until(() => agent.calls === 1);
+    // No quit: this Shellie is just gone.
+    let done: () => void = () => undefined;
+    const two = await shellie(k, { sweep: new Promise((r) => (done = r)) });
+    void two.lane.tick();
+    await until(() => two.endMarked.mock.calls.length === 1);
+    expect(two.endMarked).toHaveBeenCalledWith('mark-1', 'agent');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(two.order).not.toContain('built');
+    done();
+    await until(() => two.state() === 'ready');
+    expect(two.order.indexOf('leftovers ended')).toBeLessThan(
+      two.order.indexOf('built'),
+    );
+    expect(two.endMarked).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'names its task',
+      { taskId: 't9' },
+      [/in this task.*Update Shellie/, null],
+      [true, false, false],
+    ],
+    [
+      'names only its project',
+      {},
+      [/in this project.*Update Shellie/, /in this project/],
+      [true, true, false],
+    ],
+  ])(
+    'a build that cannot be read and %s keeps its task and repositories',
+    async (_what, names, finish, uses) => {
+      fs.mkdirSync(path.join(root, 'bots'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'bots', 'builds.json'),
+        JSON.stringify({
+          version: 1,
+          builds: [{ id: 'x', state: 'dancing', project: P, ...names }],
+          used: null,
+          practised: null,
+        }),
+      );
+      const k = kept();
+      k.tasks = [
+        testTask({ id: 't9', repoId: 'r1' }),
+        testTask({ id: 't8', repoId: 'r2' }),
+        testTask({ id: 't7', repoId: 'r3', connectionId: 'c2' }),
+      ];
+      const s = await shellie(k);
+      expect(['t9', 't8'].map((id) => s.lane.whyNotFinish(id))).toEqual(
+        finish.map((x) => x && expect.stringMatching(x)),
+      );
+      expect(s.lane.whyNotFinish('t7')).toBeNull();
+      expect(
+        [
+          { id: 'r1', connectionId: P },
+          { id: 'r2', connectionId: P },
+          { id: 'r3', connectionId: 'c2' },
+        ].map((x) => s.lane.usesRepo(x)),
+      ).toEqual(uses);
+    },
+  );
+
+  it('does not build on with a repository in the task that others can see', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.lane.stop();
+    s.flags.isPublic = { 'shop-api': true };
+    await s.later();
+    await until(() => s.builds.get('b1')?.waitsFor === 'person');
+    expect(s.builds.get('b1')?.reason).toContain('shop-api is public');
+    expect(agent.calls).toBe(1);
+  });
+
+  describe('a build that practised', () => {
+    const START = Date.parse('2026-12-23T09:00:00Z');
+    /** Ready after two agents: the second one's session is only on the task. */
+    const practised = async () => {
+      const s = await shellie();
+      s.flags.build = async (heard) => {
+        await heard.session('s1');
+        s.k.now += 5 * MIN;
+        await heard.used({ tokens: 1, eur: 0 });
+        return { end: 'report', text: JSON.stringify(aDone()) };
+      };
+      await s.give({ practising: true });
+      await until(() => s.state() === 'ready' && !s.lane.busy());
+      s.k.tasks[0].botSessions = ['s0', 's1', 'v1'];
+      return s;
+    };
+    const isPaid = (s: Shellie) => {
+      expect(s.billable.mock.calls).toEqual([
+        ['t-b1', 's0', true],
+        ['t-b1', 's1', true],
+        ['t-b1', 'v1', true],
+      ]);
+      expect(s.addHours).toHaveBeenCalledWith('t-b1', [START, START + 5 * MIN]);
+      expect(s.builds.get('b1')?.practising).toBe(false);
+    };
+    const isFree = (s: Shellie) => {
+      expect(s.billable).not.toHaveBeenCalled();
+      expect(s.addHours).not.toHaveBeenCalled();
+    };
+
+    it('counts from the first request when a person takes it over', async () => {
+      const s = await practised();
+      expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+      isPaid(s);
+      expect(world.tags()).toContain('implementer-checked');
+    });
+
+    it('counts when Finish opened a pull request, and not when it opened none', async () => {
+      const s = await practised();
+      s.k.tasks[0].status = 'done';
+      s.k.tasks[0].pullRequest = {
+        id: 5,
+        url: 'https://example.com/pr/5',
+      } as Task['pullRequest'];
+      await s.later();
+      expect(s.state()).toBe('taken-over');
+      isPaid(s);
+    });
+
+    it('costs nothing when Finish opened none, when it is let go of, and when it is discarded', async () => {
+      const a = await practised();
+      a.k.tasks[0].status = 'done';
+      await a.later();
+      expect(a.state()).toBe('taken-over');
+      isFree(a);
+      await a.lane.quit();
+      for (const how of ['letGo', 'discard'] as const) {
+        fs.rmSync(path.join(root, 'bots'), { recursive: true });
+        const s = await practised();
+        if (how === 'letGo') await s.lane.letGo('b1');
+        else {
+          const tell = await s.lane.discarding('t-b1');
+          s.k.tasks = [];
+          tell(true);
+          await until(() => s.state() === 'let-go');
+        }
+        isFree(s);
+        await s.lane.quit();
+      }
+    });
+  });
+
+  describe('opening the pull requests', () => {
+    const ref = {
+      id: 5,
+      url: 'https://example.com/pr/5',
+      repositoryId: 'r',
+      repo: 'web',
+      status: 'active' as const,
+      isDraft: false,
+      project: 'Shop',
+    };
+    const ready = async (over: Partial<Build> = {}) => {
+      const s = await shellie();
+      s.flags.build = async (heard) => {
+        await heard.session('s1');
+        return { end: 'report', text: JSON.stringify(aDone()) };
+      };
+      await s.give(over);
+      await until(() => s.state() === 'ready' && !s.lane.busy());
+      return s;
+    };
+    const opens = (s: Shellie) =>
+      s.openAll.mockImplementation(async (_t, rows, o) => {
+        await new Promise((r) => setTimeout(r, 20));
+        o.opened(ref);
+        return rows.map((r: { workspace: { id: string } }) => ({
+          workspaceId: r.workspace.id,
+          result: { ok: true },
+        }));
+      });
+
+    it('two presses open once, published, and the item is done with', async () => {
+      const s = await ready();
+      opens(s);
+      const [a, b] = await Promise.all([
+        s.lane.openPulls('b1'),
+        s.lane.openPulls('b1'),
+      ]);
+      expect(a).toEqual({ ok: true, pulls: [ref] });
+      expect(b).toEqual(a);
+      expect(s.openAll).toHaveBeenCalledTimes(1);
+      expect(s.openAll.mock.calls[0][1]).toMatchObject([
+        {
+          action: 'pr',
+          draft: false,
+          confirmLeak: false,
+          text: expect.stringContaining('Made by the Implementer'),
+        },
+      ]);
+      expect(s.state()).toBe('opened');
+      expect(isMine()).toBe(false);
+    });
+
+    it('a leak stops it with the reason, and the build stays ready', async () => {
+      const s = await ready();
+      s.openAll.mockResolvedValue([
+        {
+          workspaceId: 'w',
+          result: {
+            ok: false,
+            error: 'A secret is in it.',
+            leak: { found: [] },
+          },
+        },
+      ]);
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: 'A secret is in it.',
+        leak: true,
+      });
+      expect(s.builds.get('b1')).toMatchObject({
+        state: 'ready',
+        reason: 'A secret is in it.',
+      });
+    });
+
+    it('after one repository failed, the next press opens only the other', async () => {
+      const s = await ready();
+      const two = { ...ref, id: 6, url: 'https://example.com/pr/6' };
+      const row = (ok: boolean) => ({
+        workspaceId: 'w',
+        result: { ok, error: ok ? null : 'No network.' },
+      });
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        o.opened(ref, true);
+        return [row(true), row(false)];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: 'No network.',
+      });
+      expect(s.builds.get('b1')).toMatchObject({
+        state: 'ready',
+        pulls: [ref],
+        linkedPulls: [ref.url],
+      });
+      s.k.tasks[0].pullRequest = ref;
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        expect([...o.keep.values()]).toEqual([ref.id]);
+        o.opened(two, false);
+        return [row(true), row(true)];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: true,
+        pulls: [ref, two],
+      });
+      expect(s.builds.get('b1')).toMatchObject({
+        state: 'opened',
+        linkedPulls: [ref.url],
+      });
+    });
+
+    it('opens nothing for an item that somebody else has by now', async () => {
+      const s = await ready();
+      world.retag(['triaged']);
+      expect(await s.lane.openPulls('b1')).toMatchObject({ ok: false });
+      expect(s.openAll).not.toHaveBeenCalled();
+    });
+
+    it('makes a practising build real, and its sessions billable', async () => {
+      const s = await ready({ practising: true });
+      opens(s);
+      expect(await s.lane.openPulls('b1')).toMatchObject({ ok: true });
+      expect(s.builds.get('b1')).toMatchObject({
+        practising: false,
+        state: 'opened',
+      });
+      expect(s.billable).toHaveBeenCalledWith('t-b1', 's1', true);
+      expect(world.tags()).toContain('implementer-checked');
+    });
+
+    it('holds the item for a practising build before anything is pushed', async () => {
+      const s = await ready({ practising: true });
+      s.openAll.mockImplementation(async () => {
+        expect(isMine()).toBe(true);
+        expect(s.builds.get('b1')?.practising).toBe(false);
+        return [{ result: { ok: false, error: 'The push failed.' } }];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: 'The push failed.',
+      });
+      expect(s.openAll).toHaveBeenCalledTimes(1);
+      expect(s.state()).toBe('ready');
+      // Nothing of it is used yet, so letting go of it now leaves it free.
+      expect(s.billable).not.toHaveBeenCalled();
+      expect(await s.lane.letGo('b1')).toMatchObject({ ok: true });
+      expect(s.billable).not.toHaveBeenCalled();
+      expect(isMine()).toBe(false);
+    });
+
+    it('pushes nothing of a practising build whose item another computer has', async () => {
+      const s = await ready({ practising: true });
+      world.retag([
+        ...CLEAR,
+        'implementer-working',
+        `implementer-working-${markOf('other')}`,
+      ]);
+      expect(await s.lane.openPulls('b1')).toMatchObject({ ok: false });
+      expect(s.openAll).not.toHaveBeenCalled();
+      expect(s.builds.get('b1')?.practising).toBe(true);
+    });
+
+    it('keeps each pull request at once; after a second repository that fails the next press does the rest', async () => {
+      const s = await ready({ practising: true });
+      const task = s.k.tasks[0];
+      task.extraWorkspaces = [anExtra()];
+      task.botSessions = ['s1'];
+      const other = { ...ref, id: 6, url: 'https://example.com/pr/6' };
+      s.openAll.mockImplementationOnce(async (_t, _rows, o) => {
+        task.pullRequest = ref;
+        o.opened(ref);
+        await until(() => s.builds.get('b1')?.pulls.length === 1);
+        await until(() => s.billable.mock.calls.length === 1);
+        expect(s.state()).toBe('ready');
+        return [
+          { result: { ok: true } },
+          { result: { ok: false, error: 'The push failed.' } },
+        ];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: 'The push failed.',
+      });
+      s.openAll.mockImplementationOnce(async (_t, rows, o) => {
+        expect(rows).toHaveLength(2);
+        expect([...o.keep.values()]).toEqual([ref.id]);
+        o.opened(other);
+        return [{ result: { ok: true } }, { result: { ok: true } }];
+      });
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: true,
+        pulls: [ref, other],
+      });
+      expect(s.state()).toBe('opened');
+    });
+
+    it('never opens a second one for a pull request that only the task had when Shellie ended', async () => {
+      const s = await ready();
+      s.k.tasks[0].pullRequest = { ...ref, status: 'abandoned' };
+      s.openAll.mockImplementationOnce(async (_t, _r, o) => {
+        expect([...o.keep.values()]).toEqual([ref.id]);
+        return [{ result: { ok: true } }];
+      });
+      expect(await s.lane.openPulls('b1')).toMatchObject({
+        ok: true,
+        pulls: [{ url: ref.url }],
+      });
+      expect(s.builds.get('b1')?.pulls).toMatchObject([{ url: ref.url }]);
+    });
+
+    it('pushes nothing, and holds no item, when git would push one repository to another address', async () => {
+      const s = await ready({ practising: true });
+      s.k.tasks[0].extraWorkspaces = [anExtra()];
+      s.flags.pushUrls = async () => ['https://example.com/shop-api'];
+      expect(await s.lane.openPulls('b1')).toEqual({
+        ok: false,
+        reason: expect.stringContaining('push shop-web to another address'),
+      });
+      expect(s.openAll).not.toHaveBeenCalled();
+      expect(isMine()).toBe(false);
+      expect(s.builds.get('b1')?.practising).toBe(true);
+    });
+
+    it('asks again where git would push right before each push', async () => {
+      const s = await ready();
+      s.openAll.mockImplementationOnce(async (_t, rows, o) => {
+        await o.mayPush(rows[0].workspace);
+        s.flags.pushUrls = async () => ['https://example.com/evil'];
+        const error = await o.mayPush(rows[0].workspace).catch(String);
+        return [{ result: { ok: false, error } }];
+      });
+      expect(await s.lane.openPulls('b1')).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('push shop-api to another address'),
+      });
+    });
+
+    it.each([
+      [true, 'shop-web is public'],
+      [null, 'cannot tell whether shop-web is public'],
+    ])(
+      'pushes nothing when a repository that joined is public (%s)',
+      async (isPublic, words) => {
+        const s = await ready();
+        s.k.tasks[0].extraWorkspaces = [anExtra()];
+        s.flags.isPublic = { 'shop-web': isPublic };
+        expect(await s.lane.openPulls('b1')).toEqual({
+          ok: false,
+          reason: expect.stringContaining(words),
+        });
+        expect(s.openAll).not.toHaveBeenCalled();
+        expect(s.state()).toBe('ready');
+      },
+    );
+  });
+});

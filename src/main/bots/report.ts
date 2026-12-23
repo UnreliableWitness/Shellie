@@ -127,7 +127,7 @@ export async function readReport(outDir: string): Promise<unknown> {
 }
 
 /** The text of one line an agent printed: OpenCode's text parts, Claude Code's messages and its result. */
-function saidIn(line: string): string[] {
+export function saidIn(line: string): string[] {
   let l: Record<string, unknown> | null;
   try {
     l = obj(JSON.parse(line));

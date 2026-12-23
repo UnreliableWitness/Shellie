@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { BotWork } from '../shared/buildView';
 import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
@@ -51,10 +52,18 @@ export const USAGE_TAB = 'usage';
 export const DOCS_TAB = 'docs';
 export const CHANGES_TAB = 'changes';
 export const BRAIN_TAB = 'brain';
+/** What the Implementer does in the task: only in the row of a task a bot works in. */
+export const BOT_TAB = 'bot';
 /** Tab ids of HTML files opened in a tab start with this. */
 const VIEW_PREFIX = 'view:';
 /** Tabs that are not a terminal: always valid. */
-const FIXED_TABS = new Set([USAGE_TAB, DOCS_TAB, CHANGES_TAB, BRAIN_TAB]);
+const FIXED_TABS = new Set([
+  USAGE_TAB,
+  DOCS_TAB,
+  CHANGES_TAB,
+  BRAIN_TAB,
+  BOT_TAB,
+]);
 
 export type { AskExchange };
 
@@ -439,6 +448,9 @@ export type Store = {
   openTask(taskId: string): void;
   setRepos(repos: Repo[]): void;
   setTasks(tasks: TaskView[]): void;
+  /** What the Implementer does in tasks, by task id (`bot:work`). */
+  botWork: BotWork;
+  setBotWork(work: BotWork): void;
   setConnections(connections: Connection[]): void;
   setConnectionId(id: string | null): void;
   /** Make another project the active one, staying on the page when it follows the project. */
@@ -666,6 +678,8 @@ export const useStore = create<Store>((set, get) => ({
     set((s) => ({
       sprints: { ...s.sprints, [connectionId]: { at: Date.now(), sprint } },
     })),
+  botWork: {},
+  setBotWork: (botWork) => set({ botWork }),
   setTasks: (tasks) => {
     // No auto-select: the app opens on Home and only the user picks a task.
     const selected = get().selectedTaskId;
@@ -1113,6 +1127,8 @@ export const useStore = create<Store>((set, get) => ({
     )
       return want;
     if (task && want && task.terminals.some((t) => t.id === want)) return want;
+    // A bot's task opens on what the bot does.
+    if (get().botWork[taskId]) return BOT_TAB;
     return task?.terminals[0]?.id ?? USAGE_TAB;
   },
   openUsage: (taskId) => {
@@ -1193,6 +1209,10 @@ export const useStore = create<Store>((set, get) => ({
       api().invoke('tasks:list'),
       api().invoke('connections:list'),
       api().invoke('settings:get'),
+      // Kept as it arrives, so no later `bot:work` event is undone; never why the app does not load.
+      api()
+        .invoke('bot:work')
+        .then(get().setBotWork, () => undefined),
     ]);
     get().setRepos(repos);
     get().setTasks(tasks);

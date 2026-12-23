@@ -119,6 +119,7 @@ describe('brainJobReason', () => {
     for (const r of [
       result({ result: 'Claude AI usage limit reached|1765800000' }),
       result({ result: "You've hit your limit · resets 3pm" }),
+      result({ result: "You've hit your 5-hour limit · resets 3pm" }),
       result({ result: 'API Error', api_error_status: 429 }),
     ])
       expect(brainJobReason(claudeExit(r))).toBe('out-of-usage');
@@ -159,6 +160,8 @@ describe('brainJobReason', () => {
   it('a context limit or a credit balance is not a usage limit: waiting does not help', () => {
     for (const text of [
       'Context limit reached · /compact or /clear to continue',
+      "You've hit your context limit",
+      "You've hit your model's context window limit",
       'Credit balance is too low',
       'Prompt is too long',
     ])

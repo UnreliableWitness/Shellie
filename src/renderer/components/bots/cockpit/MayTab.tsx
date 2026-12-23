@@ -14,6 +14,7 @@ import { ConfirmBar } from '../../ui';
 import { Refused } from '../BotBits';
 import { forTheTeam, switchedOnTop, trackerWords } from '../botWords';
 import { useBotActions } from '../useBotActions';
+import { BUILD_MAY, BUILD_NEVER, NotALockedRoom } from './implementerMay';
 import { LiveOrPractising } from './LiveOrPractising';
 
 const READS = {
@@ -74,6 +75,9 @@ type May = {
   never: ReactNode[];
   /** When and where it runs, and in whose name it writes. */
   runs: ReactNode[];
+  /** For a bot that does more than write: other heads for the last two, and what is said under what it never does. */
+  heads?: { writes: string; never: string };
+  note?: ReactNode;
 };
 
 /** What a bot may and may not do, in the words the person agrees to: read from its blocks, whichever bot it is. */
@@ -177,17 +181,27 @@ function mayOf(view: BotsView, card: BotCard): May {
         <>
           Its tags: <Tag>{IMPLEMENTER_TAGS.claim}</Tag> while it reads,{' '}
           <Tag>{IMPLEMENTER_MARKS.asked}</Tag> while it waits for a reply,{' '}
-          <Tag>{IMPLEMENTER_MARKS.clear}</Tag> when it can be built, and{' '}
-          <Tag>{IMPLEMENTER_TAGS.failed}</Tag> when it is left to a person
+          <Tag>{IMPLEMENTER_MARKS.clear}</Tag> when it can be built,{' '}
+          <Tag>{IMPLEMENTER_MARKS.working}</Tag> while it builds,{' '}
+          <Tag>{IMPLEMENTER_TAGS.done}</Tag> when the pull request is open or
+          somebody took over, and <Tag>{IMPLEMENTER_TAGS.failed}</Tag> when it
+          is left to a person
         </>,
-        'Nothing else: it builds nothing yet. That comes with the next release',
+        ...BUILD_MAY,
       ],
-      never: never('Ask again while its questions wait for a reply'),
+      never: [
+        ...BUILD_NEVER,
+        'Asks again while its questions wait for a reply',
+        'Runs commands, uses the web or changes the item’s fields while it checks whether an item is clear',
+      ],
+      heads: { writes: 'It may', never: 'It never' },
+      note: <NotALockedRoom />,
       runs: [
         `When a bug, task or issue in ${view.project}, made after the bot was added, is triaged as size S or M, without a high risk, and nobody is working on it`,
         'Again when somebody replies to its questions, once they are quiet for 5 minutes',
         `On a computer that has all of the project’s repositories to work in, and only when they and ${github ? 'the repository of the issue' : 'the project'} are private`,
-        'In the name of whoever’s computer ran it: the comments and the tags are set in their name',
+        'It builds only on a computer where somebody allowed that, with an agent that can build, and at most one item a day there while it practises',
+        'In the name of whoever’s computer ran it: the comments, the tags and the pull request are in their name',
       ],
     };
   const when =
@@ -251,10 +265,11 @@ export function BotMay({
   cards?: boolean;
 }) {
   const may = mayOf(view, card);
+  const never = may.heads?.never ?? 'It can never';
   const lists: [string, ReactNode[]][] = [
     ['It may read', may.reads],
-    ['It may write', may.writes],
-    ['It can never', may.never],
+    [may.heads?.writes ?? 'It may write', may.writes],
+    [never, may.never],
     ...(more
       ? ([['When, where and in whose name', may.runs]] as [
           string,
@@ -276,6 +291,7 @@ export function BotMay({
               <li key={i}>{x}</li>
             ))}
           </ul>
+          {title === never && may.note}
         </section>
       ))}
     </div>
@@ -311,6 +327,7 @@ function TeamState({
           project={project}
           botId={card.bot.id}
           shadow={shadow}
+          builds={card.bot.kind === 'implementer'}
           actions={actions}
         />
       )}

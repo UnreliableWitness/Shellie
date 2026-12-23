@@ -108,6 +108,9 @@ export type OpenedPull = {
   relink: (also: { repo: string; url: string }[]) => Promise<void>;
 };
 
+/** Asked right before a workspace is pushed; it rejects with why it may not be. Finish has none. */
+export type MayPush = (w: WorkspaceView) => Promise<void>;
+
 /** One workspace `openAll` pushes, and for `pr` opens a pull request of. */
 export type PullAsk = {
   workspace: WorkspaceView;
@@ -242,9 +245,11 @@ export function createTaskPulls(deps: {
     w: WorkspaceView,
     summary: TaskSummary | null,
     confirmLeak: boolean,
+    mayPush?: MayPush,
   ) => {
     if (onOrigin(summary, w.branch)) return summary;
     await assertNoLeak(task, w, confirmLeak);
+    await mayPush?.(w);
     await git.push(w.worktreePath, 'origin', w.branch);
     return markPushed(summary, w.branch);
   };
@@ -264,6 +269,7 @@ export function createTaskPulls(deps: {
       text: string | null;
       confirmLeak: boolean;
       draft?: boolean;
+      mayPush?: MayPush;
     },
   ): Promise<OpenedPull> => {
     const c = await contextOf(task, w);
@@ -273,7 +279,7 @@ export function createTaskPulls(deps: {
       );
     const connection = c.connection;
     const { project, repo: repoName } = c.availability.target;
-    summary = await push(task, w, summary, o.confirmLeak);
+    summary = await push(task, w, summary, o.confirmLeak, o.mayPush);
     const pulls = trackers.tracker(connection.id).pulls;
     const repo = { place: project, name: repoName };
     const existing = await pulls.findOpen(repo, w.branch);
@@ -359,8 +365,9 @@ export function createTaskPulls(deps: {
        * a retry, those the attempt before it made or linked.
        */
       keep?: ReadonlyMap<string, number>;
-      /** Told of each pull request made or linked now, as soon as it is stored. */
-      opened?: (ref: PullRequestRef) => void;
+      /** Told of each pull request made now, or linked as it `existed`, as soon as it is stored. */
+      opened?: (ref: PullRequestRef, existed: boolean) => void;
+      mayPush?: MayPush;
     } = {},
   ): Promise<PullRow[]> => {
     const task = ops.taskById(taskId);
@@ -400,16 +407,31 @@ export function createTaskPulls(deps: {
       try {
         const stored = w.pullRequest;
         if (r.action === 'push') {
-          row.summary = await push(task, w, r.summary, r.confirmLeak);
+          row.summary = await push(
+            task,
+            w,
+            r.summary,
+            r.confirmLeak,
+            o.mayPush,
+          );
         } else if (stored && o.keep?.get(w.id) === stored.id) {
           // Only new commits are pushed.
-          row.summary = await push(task, w, r.summary, r.confirmLeak);
+          row.summary = await push(
+            task,
+            w,
+            r.summary,
+            r.confirmLeak,
+            o.mayPush,
+          );
           has(stored, true, null);
         } else {
-          const pr = await open(task, w, r.summary, r);
+          const pr = await open(task, w, r.summary, {
+            ...r,
+            mayPush: o.mayPush,
+          });
           row.summary = pr.summary;
           await ops.patchWorkspace(taskId, w.id, { pullRequest: pr.ref });
-          o.opened?.(pr.ref);
+          o.opened?.(pr.ref, pr.existed);
           has(pr.ref, pr.existed, pr.existed ? null : pr.relink);
         }
         result.pushed = true;

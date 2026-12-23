@@ -1,3 +1,4 @@
+import type { Build } from '../../shared/botBuild';
 import type { BotHold, BotWait } from '../../shared/botView';
 import {
   blocksOf,
@@ -5,6 +6,7 @@ import {
   NO_PRICE,
   botsOf,
   NEW_BOT,
+  mayBuild,
   unrecordedSince,
   waitingForTick,
   withoutBot,
@@ -170,6 +172,24 @@ export function nextStep(
   if (f.botRunning) return { wait: 'running', held };
   return { run, held };
 }
+
+/**
+ * What stops a build that is under way: a person said so. All else, as an agent at work or the battery, only keeps
+ * one from beginning a step.
+ */
+const STOPS_BUILD: BotWait[] = [
+  'off',
+  'team-paused',
+  'paused',
+  'no-bot',
+  'needs-tick',
+];
+/** Why a build may not go on now, and whether one that is under way stops for it. */
+export type BuildBlock = {
+  /** `practising`: the bot practises now, and the build is a real one. */
+  wait: BotWait | 'practising';
+  stops: boolean;
+};
 
 export type BotStatus = {
   wait: BotWait;
@@ -547,7 +567,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const read = info?.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
-    return { info, bots: read.bots };
+    return { info, bots: read.bots, unread: 'failed' in read && !!read.failed };
   }
 
   /** Drops what is kept for bots that are no longer in the brain; gives their ids. */
@@ -876,6 +896,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         model,
         signal: abort.signal,
         ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
+        ...(next.cleared ? { cleared: next.cleared } : {}),
       });
     } catch (e) {
       // Thrown before the run could end itself (a claim or a mark the server refused): a setup failure on this
@@ -1050,6 +1071,64 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     /** Why this bot starts nothing on this computer, in a word and in a sentence; of the bot being made: `NEW_BOT`. */
     holdOfBot,
+    /**
+     * Whether a build of the bot may go on now, by the conditions of every bot but the limits of the short runs, a
+     * dream and another bot at work: those have nothing to do with a build. Null when it may.
+     */
+    async buildBlock({
+      project,
+      bot: botId,
+      model,
+      practising,
+    }: Pick<
+      Build,
+      'project' | 'bot' | 'model' | 'practising'
+    >): Promise<BuildBlock | null> {
+      const { info, bots, unread } = await pages(project);
+      const s = botsOf(d.settings(), project);
+      const isFor = info && (s.onFor === null || s.onFor === info.onFor);
+      if (!info || !isFor) return { wait: 'off', stops: true };
+      const now = d.now();
+      const bot = bots.find((b) => b.id === botId);
+      if (bot?.shadow === true && !practising)
+        return { wait: 'practising', stops: true };
+      // An OK from before it could build lets it check and ask, not this.
+      if (s.enabled && bot && !s.off.includes(botId) && !mayBuild(s, bot))
+        return { wait: 'needs-tick', stops: true };
+      const step = nextStep({
+        settings: s,
+        setup: d.store.setup(project),
+        teamPaused:
+          info.brainDir !== null && d.teamPaused
+            ? await d.teamPaused(info.brainDir)
+            : false,
+        hasBrain: info.brainDir !== null,
+        bots: bots.filter((b) => b.id === botId),
+        hold: () =>
+          holdOf({
+            ...holdFacts(project, botId),
+            // A build keeps the model it began with.
+            model,
+            known: d.modelKnown(model),
+            setup: d.store.modelSetup(project, model),
+            priced: d.modelPriced(model),
+            own: null,
+          }),
+        hasRoom: true,
+        agentWorking: d.agentWorking(),
+        onBattery: d.onBattery(),
+        dreamRunning: false,
+        botRunning: false,
+        now,
+      });
+      if (!('wait' in step)) return null;
+      // Nobody took the bot away: its page could not be read this once.
+      const isUnread = unread && step.wait === 'no-bot';
+      return {
+        wait: step.wait,
+        stops: STOPS_BUILD.includes(step.wait) && !isUnread,
+      };
+    },
     running(): {
       project: string;
       /** Known before the run has its record (`runId`). */

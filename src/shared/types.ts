@@ -132,7 +132,7 @@ export const StartSettingsSchema = z.object({
 });
 export type StartSettings = z.infer<typeof StartSettingsSchema>;
 
-const PullRequestRefSchema = z.object({
+export const PullRequestRefSchema = z.object({
   id: z.number().int(),
   url: z.string(),
   repositoryId: z.string(),
@@ -257,6 +257,20 @@ export const TaskSchema = z.object({
   dreamBriefing: z.string().optional(),
   /** Markdown: what was agreed about the work before it started, a section of `.shellie/task.md`; absent for none. */
   agreed: z.string().optional(),
+  /** The build of the Implementer this task was made for (`Build.id`); absent on every other task. */
+  botBuild: z.string().optional(),
+  /**
+   * The sessions of that build's builder and reviewers, which have no tab: the ledger counts their use for this task.
+   * Lessons and the finding of sessions do not know them.
+   */
+  botSessions: z.array(z.string()).optional(),
+  /**
+   * What `startItem` set on the work item, stored right before it did: the state, and whom it assigned. A start that
+   * was cut off is known by it as this task's own.
+   */
+  itemStart: z
+    .object({ state: z.string().nullable(), assigned: z.string().nullable() })
+    .optional(),
   /** The task folder (`<data>/workspaces/<project>/tasks/<name>`); set only for tasks made with task folders. */
   taskFolder: z.string().nullable().default(null),
   /** The home was made by `shellie use` (a task without a repository), which stopped before it was done. */

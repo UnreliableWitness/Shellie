@@ -30,6 +30,7 @@ import {
   stopSharing,
   type ShareDeps,
 } from './share';
+import { noTidying } from '../../test-helpers/noTidying';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -117,6 +118,7 @@ beforeEach(async () => {
   remoteUrl = server;
   dir = path.join(root, 'brain');
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
+  await noTidying(server);
   await scaffoldBrain(git, dir, 'Acme');
   await write('wiki/x.md', '# X\n\nA page.\n');
   await commit('Brain: capture sources/a.md');
@@ -296,6 +298,7 @@ describe('shareBrain', () => {
     // A second share goes to a new, empty repo.
     remoteUrl = path.join(root, 'server2.git');
     await git.run(root, ['init', '-q', '--bare', '-b', 'main', remoteUrl]);
+    await noTidying(remoteUrl);
     made = [];
     const r = await shareBrain(deps(), {
       brainId: 'a',
@@ -358,6 +361,7 @@ describe('shareBrain', () => {
     await stopSharing(deps(), 'a');
     remoteUrl = path.join(root, 'server2.git');
     await git.run(root, ['init', '-q', '--bare', '-b', 'main', remoteUrl]);
+    await noTidying(remoteUrl);
     seen.length = 0;
     await shareBrain(deps({ git: signedIn }), {
       brainId: 'a',

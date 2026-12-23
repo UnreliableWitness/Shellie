@@ -74,6 +74,7 @@ import {
   sizeOf,
   tagOps,
   withoutCheck,
+  WORKING_OPS,
   type KindTags,
 } from '../../shared/botTags';
 import {
@@ -115,6 +116,13 @@ import type {
 } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
 import {
+  BUILD_CHANNELS,
+  createBuildHandlers,
+  type BuildHandlerNeeds,
+  type BuildHandlers,
+} from './implement/buildHandlers';
+import type { Build } from '../../shared/botBuild';
+import {
   answerProposal,
   answerQuestion,
   readKeeper,
@@ -147,7 +155,9 @@ import { stepOf } from './progress';
 import type { Bots } from './startBots';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
-export type BotHandlers = Pick<Handlers, BotChannel>;
+/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`. */
+type OwnHandlers = Omit<Pick<Handlers, BotChannel>, keyof BuildHandlers>;
+export type BotHandlers = OwnHandlers & BuildHandlers;
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
@@ -159,7 +169,7 @@ const JOB_MAX = BOT_JOB_MAX;
 /** How many of a bot's runs an ask is told about. */
 const ASK_RUNS = 5;
 
-export type BotHandlerDeps = {
+export type BotHandlerDeps = BuildHandlerNeeds & {
   store: BotStore;
   settings: {
     get(): { bots: BotsAll };
@@ -230,6 +240,10 @@ export type BotApi = {
   handlers: BotHandlers;
   /** A line of the running run's output (the engine's `onLine`). */
   line: (project: string, runId: string, line: string) => void;
+  /** A line of the build that goes on (`BuildNeeds.onLine`). */
+  buildLine: (buildId: string, line: string) => void;
+  /** The builds changed, or the bots started: the windows hear what that means for tasks. */
+  buildsChanged: () => void;
 };
 
 /** `file`: the keeper's record in the brain; null when there is none to read, and then nothing is said of an answer. */
@@ -690,6 +704,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
+  /** A build of the Implementer hears now that its bot was paused, switched off or on, or practises. */
+  const recheck = (): void => void d.bots()?.lane?.recheck();
+
+  const builds = createBuildHandlers({
+    ...d,
+    lane: () => d.bots()?.lane ?? null,
+    unread: () => d.bots()?.buildsUnread ?? null,
+    runLog: async (project, id) =>
+      (await d.bots()?.runLog(project, id)) ?? null,
+    projects: () => Object.keys(d.settings.get().bots.projects),
+    settingsOf,
+    connectionOf,
+    botsOf: async (project) => (await pagesOf(project)).bots,
+    update,
+  });
+
   const runningOf = (project: string): BotsView['running'] => {
     const now = d.bots()?.running() ?? null;
     if (!now || now.project !== project) return null;
@@ -870,6 +900,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       questions: file.questions
         .filter((q) => q.state === 'open')
         .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId, q.repo) })),
+      builds: builds.viewsOf(project),
+      building: builds.buildingOf(project, bots),
       keeperUnreadable: keeper === null,
     };
   };
@@ -1200,6 +1232,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     }
     const tags = await tagsOfBot(project, botId);
     const item = await t.items.forBot(c.project, itemId, repo);
+    if (item && WORKING_OPS.claimMarks(item.tags).length > 0)
+      throw new Error('This item is being built');
+    // Without its tag the build could no longer give the item back (`letGo`).
+    const isStuckHere = (b: Build) =>
+      b.state === 'stuck' && !b.practising && jobKey(b.item) === jobKey(target);
+    if (
+      tags === IMPLEMENTER_TAGS &&
+      item &&
+      hasTag(item.tags, IMPLEMENTER_TAGS.failed) &&
+      d.builds?.all(project).some(isStuckHere)
+    )
+      throw new Error(
+        'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
+      );
     // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
     const fresh =
       item &&
@@ -1219,7 +1265,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     await again();
   };
 
-  const handlers: BotHandlers = {
+  const handlers: OwnHandlers = {
     'bot:get': getView,
 
     'bot:team': async (project): Promise<BotTeam> => {
@@ -1378,6 +1424,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }).finally(async () => {
         // Its page is gone: whatever failed after that, it does not go on here.
         if (removed) await d.bots()?.dropBot(project, botId);
+        if (removed) recheck();
         d.changed();
       });
       return {
@@ -1600,6 +1647,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           },
         };
       });
+      recheck();
       void d
         .bots()
         ?.lookNow(project)
@@ -1614,16 +1662,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const bot = bots.find((b) => b.id === botId);
       if (!bot) throw new Error(BOT_REFUSALS.gone);
       if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
-      return update(project, (s) => ({
+      const next = await update(project, (s) => ({
         ...s,
         accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
         acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
       }));
+      recheck();
+      return next;
     },
 
     'bot:switchOff': async (project) => {
       const c = connectionOf(project);
       const next = await update(project, (s) => ({ ...s, enabled: false }));
+      recheck();
       const now = d.bots()?.running() ?? null;
       if (now?.project === project) await d.bots()?.stopRun();
       // The courtesy list: best effort, the brain may be gone.
@@ -1647,7 +1698,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:pause': async (project, paused) => {
       connectionOf(project);
-      return update(project, (s) => ({ ...s, paused: paused === true }));
+      const next = await update(project, (s) => ({
+        ...s,
+        paused: paused === true,
+      }));
+      recheck();
+      return next;
     },
 
     'bot:teamPause': async (project, pause) => {
@@ -1663,6 +1719,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       // A shared brain sends the commit by itself once its git writes are quiet; colleagues have it at their next pull.
       d.afterBrainCommit(brain.id);
+      recheck();
       // This computer's own run stops now; a try by the person goes on.
       if (pause && runningOf(project)?.kind === 'run')
         await d.bots()?.stopRun();
@@ -1674,6 +1731,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await change(project, botId, ({ shadow: _was, ...live }) =>
         shadow === true ? { ...live, shadow: true } : live,
       );
+      recheck();
       if (shadow !== true) return;
       // Its live run here would still post. A practice run posts nothing, and a try is the person's own.
       const now = runningOf(project);
@@ -1691,6 +1749,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             ? [...new Set([...s.off, botId])]
             : s.off.filter((id) => id !== botId),
       }));
+      recheck();
       // Its run stops too; a try is the person's own and goes on.
       const now = runningOf(project);
       if (off === true && now?.kind === 'run' && now.botId === botId)
@@ -2170,9 +2229,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:run': async (project, runId) => {
       const c = connectionOf(project);
-      const run = d.store.run(project, runId);
+      const kept = d.store.run(project, runId);
+      const run = kept ?? builds.runOf(project, runId);
       if (!run) return null;
       const { bots } = await pagesOf(project);
+      const build = run.implement ? builds.ofRun(project, runId) : null;
       const newer =
         run.outcome === 'failed'
           ? newerOf(project, run.botId, {
@@ -2211,6 +2272,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           steps.get(run.id)?.read ?? [],
           await keeperFileOf(project),
         ),
+        ...(build ? { build } : {}),
         bot: bots.find((b) => b.id === run.botId) ?? null,
         itemUrl: run.pr
           ? run.pr.url
@@ -2330,7 +2392,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
 
   return {
-    handlers,
+    handlers: { ...handlers, ...builds.handlers },
+    buildLine: builds.line,
+    buildsChanged: builds.changed,
     line(project, runId, line) {
       const s = stepOf(line);
       if (!s) return;
@@ -2385,7 +2449,7 @@ const BOT_CHANNELS = [
   'bot:dropTry',
   'bot:feedback',
   'bot:retry',
-] as const satisfies readonly BotChannel[];
+] as const satisfies readonly (keyof OwnHandlers)[];
 
 /** The handlers when bots are not wired (tests that do not care): every call fails. */
 export function noBotHandlers(): BotHandlers {
@@ -2393,6 +2457,6 @@ export function noBotHandlers(): BotHandlers {
     throw new Error('Bots are not available');
   };
   return Object.fromEntries(
-    BOT_CHANNELS.map((c) => [c, no]),
+    [...BOT_CHANNELS, ...BUILD_CHANNELS].map((c) => [c, no]),
   ) as unknown as BotHandlers;
 }

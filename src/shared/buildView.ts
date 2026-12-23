@@ -1,0 +1,1010 @@
+import {
+  answeredFindings,
+  failedChecks,
+  holdsLane,
+  MAX_BUILD_ROUNDS,
+  mustFix,
+  type Build,
+  type BuildRound,
+  type BuildState,
+  type CheckOutcome,
+  type Finding,
+  type TestOutcome,
+} from './botBuild';
+import { IMPLEMENTER_MARKS, IMPLEMENTER_TAGS } from './botTags';
+import { botModelName } from './bots';
+import type { BotWait } from './botView';
+import type { PullRequestRef } from './types';
+
+/**
+ * What the pages show of a build of the Implementer, made from its record (`Build`) and from what its lane does now.
+ * It holds no absolute path, no session and no environment, and of what commands printed only what the record keeps.
+ */
+
+/** What a person can do with a build. The window's calls are refused by the same words (`buildRefusal`). */
+export type BuildAct =
+  | 'openPulls'
+  | 'takeOver'
+  | 'stop'
+  | 'tryAgain'
+  | 'letGo'
+  | 'goOn'
+  /** The task's tab again, after a take over; the call is `build:takeOver`. */
+  | 'openTab';
+
+/** Why the build that holds the lane does not go on (the lane's `LaneWait`). */
+export type BuildWait =
+  | BotWait
+  /** The bot was put back to practising, and the build is a real one. */
+  | 'practising'
+  | 'build-limit'
+  | 'tracker'
+  | 'later'
+  | 'no-connection';
+
+/** What the lane knows of a build that its record does not. */
+export type BuildFacts = {
+  /** A step of it runs now. */
+  going: boolean;
+  /** Why it does not go on; null for a build that does not hold the lane. */
+  wait: BuildWait | null;
+  /** A build holds the lane, this one or another. */
+  laneTaken: boolean;
+  /** Its task, when it is on this computer. */
+  task: {
+    id: string;
+    /** It was finished, so no tab opens in it. */
+    done?: boolean;
+    workspaces: {
+      id: string;
+      repoId: string;
+      name: string;
+      branch: string;
+      /** Its pull request, as last heard. */
+      pull?: Pick<PullRequestRef, 'url' | 'status'> | null;
+    }[];
+  } | null;
+  /** Folders of this computer, and what a page calls them. */
+  folders: Folder[];
+  doing: BuildDoing | null;
+  /** The comment of a build that is stuck, as it is on the item. */
+  comment: string | null;
+  /** Why the item does not show yet how the build ended. */
+  owed: string | null;
+  /** It waits for the bot to be switched on again, or is paused for long (`LaneState.standsStill`). */
+  standsStill?: boolean;
+  /** Its setup failed and nothing is built in its repository until a person does something (`setupFails.ts`). */
+  holdsRepository?: boolean;
+};
+export type Folder = { path: string; as: string };
+
+/** What the agent does now, and what it did right before, the latest first. */
+export type BuildDoing = { says: string; before: string[] };
+
+/**
+ * `waiting`: it goes on by itself. `yours`: it waits for a person. `stopped`: the build ended here without it.
+ */
+export type BuildStepState =
+  | 'todo'
+  | 'busy'
+  | 'waiting'
+  | 'yours'
+  | 'done'
+  | 'failed'
+  | 'stopped';
+
+/** Why a build does not go on now. */
+export type BuildWaits = {
+  why: 'person' | 'limit' | 'paused' | 'connection' | 'computer' | 'restart';
+  says: string;
+  /** Nothing happens until the person does something. */
+  yours: boolean;
+  /** That nothing else is built meanwhile, and what ends that: when it is the person's, or stands still. */
+  holds?: string;
+  /** It goes on by itself, but not before a person switches the bot on, or ends a pause that is long already. */
+  standsStill?: true;
+};
+
+export type BuildTestView = {
+  repo: string;
+  command: string | null;
+  result: TestOutcome['result'];
+  passed: number | null;
+  failed: number | null;
+  /** The failing tests by name, at most `TESTS_SHOWN`; null when they are not known. */
+  failing: string[] | null;
+  /** The end of what the command printed, without secrets; null in a round that is not the last. */
+  output: string | null;
+};
+
+export type BuildCheckView = {
+  repo: string;
+  what: CheckOutcome['what'];
+  /**
+   * `red-before`: the tests are red, as they were before the change. `no-command`, `not-run` and `timed-out` are of
+   * tests only. `skipped`: there was nothing to check, as in a repository the build did not change.
+   */
+  came:
+    | 'ok'
+    | 'failed'
+    | 'red-before'
+    | 'no-command'
+    | 'not-run'
+    | 'timed-out'
+    | 'skipped';
+  /** Another round is needed for it. */
+  mustFix: boolean;
+  /** With tests that were red before: whether they were red in the same way is known. */
+  compared: boolean;
+  says: string;
+  /** For `clean`: the files that are not committed, at most `FILES_SHOWN`, and how many more there are. */
+  files: string[];
+  moreFiles: number;
+  test: BuildTestView | null;
+};
+
+export type BuildFindingView = Finding & {
+  /** Why the builder did not follow it; null when it said nothing of it. */
+  answer: string | null;
+};
+
+export type BuildRoundView = {
+  /** Counted from 1, and after a Try again from 1 anew. */
+  number: number;
+  /** From before the last Try again. */
+  earlier: boolean;
+  startedAt: string;
+  endedAt: string | null;
+  tokens: number;
+  eur: number | null;
+  build: {
+    state: BuildStepState;
+    workedMs: number;
+    /** The builder's own words of what it changed, or of why it is stuck. */
+    says: string | null;
+    /** Why the round ended without a report. */
+    failed: string | null;
+  };
+  check: { state: BuildStepState; found: BuildCheckView[] };
+  review: {
+    state: BuildStepState;
+    workedMs: number;
+    /** It came to a report; false also for one that was begun and not done. */
+    finished: boolean;
+    findings: BuildFindingView[];
+    /** The findings that were left out, as outside the change. */
+    dropped: { mustFix: number; notes: number };
+  };
+};
+
+export type BuildCriterionView = {
+  text: string;
+  from: string;
+  /** What the builder says it did for it and what proves it; null until it reported. */
+  built: { did: string; proof: string } | null;
+  /**
+   * What the reviewer, who did not write it, says of it; null until it was reviewed. `noLines`: it named no line that
+   * shows it, so nothing but these words does.
+   */
+  reviewed: {
+    met: boolean;
+    says: string | null;
+    shows: { repo: string; file: string; line: number | null }[];
+    noLines: boolean;
+  } | null;
+};
+
+type Used = { tokens: number; eur: number | null };
+
+export type BuildView = {
+  id: string;
+  bot: string;
+  /** The run that found the item clear: its page is the build's page too. */
+  runId: string;
+  item: {
+    /** The repository the item's number counts in; null on Azure DevOps. */
+    repo: string | null;
+    itemId: number;
+    type: string;
+    title: string;
+    url: string | null;
+  };
+  /** The model it builds and reviews with (`botModelLabel`). */
+  model: string;
+  /** Nothing leaves this computer until a person opens the pull requests, and the item does not change. */
+  practising: boolean;
+  state: BuildState;
+  /** Why a build that holds the lane does not go on; null while it does. */
+  waits: BuildWaits | null;
+  /** Why it failed or was let go, or for one that is ready why the pull requests were not opened. */
+  reason: string | null;
+  steps: Record<
+    'clear' | 'task' | 'build' | 'review' | 'pullRequest',
+    BuildStepState
+  >;
+  /** The round it is in, of at most so many; 0 before the first. */
+  round: { now: number; of: number };
+  rounds: BuildRoundView[];
+  doing: BuildDoing | null;
+  /** The task's home first. */
+  repositories: {
+    name: string;
+    /** For `tasks:gitSummary`, which tells the files that changed; null when the task has no worktree of it. */
+    workspaceId: string | null;
+    branch: string | null;
+    /** The branch has a commit of its own, so there is a pull request to open; null until that was checked. */
+    changed: boolean | null;
+  }[];
+  approach: string | null;
+  criteria: BuildCriterionView[];
+  /** The tests before anything was changed. */
+  before: BuildTestView[];
+  /** What changed and why, in the builder's words; may have more than one line. */
+  summary: string | null;
+  /** What the builder could not check. */
+  unchecked: string[];
+  /** What nobody fixed: the notes of the last review, and before them what the builder answered instead of fixing. */
+  leftOpen: BuildFindingView[];
+  /** There when it is stuck. `comment`: as colleagues see it on the item, null for a build that practises. */
+  stuck: {
+    reason: string;
+    question: string | null;
+    tried: string | null;
+    comment: string | null;
+  } | null;
+  /** What people answered on the item before the last Try again. */
+  answers: string[];
+  pulls: (Pick<PullRequestRef, 'id' | 'url' | 'repo' | 'status'> & {
+    /** `linked`: it was there already. */
+    how: 'opened' | 'linked';
+  })[];
+  /** The tags the build has on the item; empty for one that practises or let go. */
+  tags: string[];
+  /** The other tags of the item, as the bot last read them; empty for a build from before they were kept. */
+  itemTags: string[];
+  /** Why the item does not show yet how the build ended; it is tried again. */
+  owed: string | null;
+  /** Building and reviewing; the check before it is not in it. */
+  used: Used & {
+    builder: Used;
+    reviewer: Used;
+    /** How long the agents worked, without the call that is going, which began at `since`. */
+    workedMs: number;
+    since: string | null;
+  };
+  /** Its task, when that is still on this computer. */
+  taskId: string | null;
+  /**
+   * What becomes of the task of a build that was let go: it goes by itself a little later, it was finished, or it
+   * stays, as there is work in it or that cannot be told. Null when it is gone, and for any other build.
+   */
+  taskAfter: 'later' | 'finished' | 'stays' | null;
+  /** It failed, and nothing is built in this repository until a person does something; null when that is not so. */
+  holdsRepository: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  canOpenPulls: boolean;
+  canTakeOver: boolean;
+  canStop: boolean;
+  canTryAgain: boolean;
+  canLetGo: boolean;
+  canGoOn: boolean;
+  /** "Open the task's tab": it was taken over, and its task is there. The call is `build:takeOver`. */
+  canOpenTab: boolean;
+  /** How the tab of Take over or of `canOpenTab` goes on; null when neither is possible. */
+  tabNote: string | null;
+  /** Why Try again is not possible now though the build has ended: another build is going, or its task is gone. */
+  tryAgainLater: string | null;
+};
+
+/** What the Implementer's lane on this computer does, for one project; null while nothing is built. */
+export type BuildingView = {
+  /** By bot: the tokens its builds may use a day in this project on this computer, and used today. */
+  limits: Record<string, { perDay: number; used: number }>;
+  /** The build that holds the lane: there is one at a time over all projects. */
+  current: {
+    id: string;
+    /** The project's name, and whether it is the one of this view. */
+    project: string;
+    here: boolean;
+    itemId: number;
+    itemTitle: string;
+    /** A step of it runs now. */
+    going: boolean;
+    waits: BuildWaits | null;
+  } | null;
+  /** The project's repositories in which no build starts for a while, after a task could not be set up there. */
+  resting: {
+    repository: string;
+    says: string;
+    /** Null: until a person does something about the build that failed, whose run this is. */
+    until: string | null;
+    runId: string | null;
+  }[];
+  /** The project has a build only a newer Shellie can read; until that ends it starts no other. */
+  newer: string | null;
+  /** Why nothing is built here though the bot could: the builds on this computer could not be read. */
+  unread?: string;
+};
+
+/** What a bot does in a task, for the task's row and page. */
+export type TaskBotWork = {
+  /** `waiting`: it goes on by itself, or it is done and waits for the person (`yours`). */
+  state: 'busy' | 'waiting' | 'stuck';
+  yours: boolean;
+  /** "Bot is building". */
+  says: string;
+  /** The connection of its project, and the build: a page of it needs both. */
+  project: string;
+  buildId: string;
+};
+/** By task id. */
+export type BotWork = Record<string, TaskBotWork>;
+
+/** What the agent of the last step did, a line each, the latest last (`build:log`). */
+export type BuildLog = {
+  /** At most `LOG_LINES`. */
+  lines: string[];
+  /** Whose lines these are; null when there are none. */
+  of: 'builder' | 'reviewer' | null;
+  /** More lines may come. */
+  going: boolean;
+};
+
+/** How a person's action ended, with the reason in plain words when it did not go. */
+export type BuildActed =
+  | {
+      ok: true;
+      /** What could not be done with it. */
+      note?: string;
+    }
+  | { ok: false; reason: string };
+export type BuildTakenOver =
+  | {
+      ok: true;
+      taskId: string;
+      /** The tab to show; null when it could not be opened, and `tabError` says why. */
+      terminalId: string | null;
+      /** The tab goes on in the bot's session; false: it is a new one. */
+      goesOn: boolean;
+      tabError: string | null;
+      /** What could not be done with it. */
+      note?: string;
+    }
+  | { ok: false; reason: string };
+
+export const TESTS_SHOWN = 20;
+export const FILES_SHOWN = 20;
+export const LOG_LINES = 200;
+/** How long lines come after a window asked for them. */
+export const FOLLOW_MS = 60_000;
+
+export const YOU_STOPPED = 'You stopped it.';
+
+/** Why a person cannot finish the task of a build that goes on; one that waits is not called working. */
+export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
+  isWorking
+    ? `The ${bot} is working here. Take the task over first, or wait until it is done.`
+    : `The ${bot} is not done here. Take the task over, or let go of the item, first.`;
+
+/** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */
+export const BUILD_REFUSALS = {
+  off: 'The Implementer does not build on this computer.',
+  gone: 'This build is no longer there.',
+  limit: 'Use a whole number between 1 million and 200 million tokens.',
+  bot: 'Only the Implementer builds.',
+} as const;
+
+const TASK_GONE =
+  'Its task is gone. Let it go, and the bot can take the item again.';
+/** A finished task is no place to work in any more. */
+const openTask = (f: Pick<BuildFacts, 'task'>) =>
+  f.task && !f.task.done ? f.task : null;
+/** Past making its task a build only goes on in that one: gone or finished, there is nothing to go on in. */
+const lostTask = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task'>,
+): boolean => b.step !== 'task' && !openTask(f);
+
+/** Why the action is not possible with the build as it is now, in plain words; null when it is. */
+export function buildRefusal(
+  act: BuildAct,
+  b: Pick<Build, 'state' | 'waitsFor' | 'step'>,
+  f: Pick<BuildFacts, 'laneTaken' | 'task'>,
+): string | null {
+  if (act === 'openTab') {
+    if (b.state !== 'taken-over') return 'This build was not taken over.';
+    if (!f.task) return 'Its task is gone.';
+    return f.task.done ? 'Its task was finished.' : null;
+  }
+  switch (b.state) {
+    case 'opened':
+      return 'Its pull requests are open already.';
+    case 'taken-over':
+      return 'This build was taken over already.';
+    case 'let-go':
+      return 'The bot has let go of this item already.';
+  }
+  const holds = holdsLane(b);
+  const isYours = b.state === 'waiting' && b.waitsFor === 'person';
+  switch (act) {
+    case 'openPulls':
+      if (b.state !== 'ready')
+        return holds
+          ? 'This build is not done yet.'
+          : 'This build did not come to a pull request.';
+      return openTask(f) ? null : 'Its task is gone.';
+    case 'takeOver':
+      return openTask(f) && b.state !== 'failed'
+        ? null
+        : 'There is no task to take over.';
+    case 'stop':
+      if (!holds) return 'The bot is not working on this build.';
+      return isYours ? 'This build waits for you already.' : null;
+    case 'tryAgain':
+      if (holds) return 'This build is going already.';
+      if (lostTask(b, f)) return TASK_GONE;
+      return f.laneTaken
+        ? 'Another build is going on this computer. Try again when it is done.'
+        : null;
+    case 'letGo':
+      return null;
+    case 'goOn':
+      if (!isYours) return 'This build does not wait for you.';
+      return lostTask(b, f) ? TASK_GONE : null;
+  }
+}
+
+/** The waits that only a person ends, beside those the build itself names. */
+const YOURS: BuildWait[] = ['practising', 'no-connection'];
+
+const WAITS: Record<BuildWait, Omit<BuildWaits, 'yours'>> = {
+  practising: {
+    why: 'person',
+    says: 'The bot is back to practising, and this build is a real one. It goes on when the bot is live again.',
+  },
+  'no-connection': {
+    why: 'person',
+    says: 'The project’s connection is not in Shellie any more.',
+  },
+  'build-limit': {
+    why: 'limit',
+    says: 'Its tokens for today are used up. It goes on tomorrow, or when you raise its limit.',
+  },
+  tracker: {
+    why: 'connection',
+    says: 'Shellie cannot read the work item now. It goes on when the connection is back.',
+  },
+  later: {
+    why: 'computer',
+    says: 'Shellie tries it again by itself in a while.',
+  },
+  off: {
+    why: 'paused',
+    says: 'The bots are off for this project on this computer. It goes on when they are on again.',
+  },
+  'switched-off': {
+    why: 'paused',
+    says: 'Shellie switched the bots off here. It goes on when they are on again.',
+  },
+  'team-paused': {
+    why: 'paused',
+    says: 'The bots are paused for the whole team. It goes on when they are resumed.',
+  },
+  paused: {
+    why: 'paused',
+    says: 'The bots are paused here. It goes on when you resume them.',
+  },
+  'no-brain': {
+    why: 'paused',
+    says: 'The project’s brain cannot be read here now. It goes on when it can.',
+  },
+  'no-bot': {
+    why: 'paused',
+    says: 'The Implementer is not in the project any more, or is off here.',
+  },
+  'needs-tick': {
+    why: 'paused',
+    says: 'The Implementer needs your OK again before it goes on.',
+  },
+  'model-missing': {
+    why: 'paused',
+    says: 'The Implementer has no model to go on with. Choose one on its page.',
+  },
+  held: {
+    why: 'paused',
+    says: 'The Implementer cannot start now; its page says why.',
+  },
+  'computer-limit': {
+    why: 'limit',
+    says: 'The bots’ tokens for today are used up on this computer.',
+  },
+  limit: { why: 'limit', says: 'The bots’ tokens for today are used up.' },
+  'backing-off': {
+    why: 'computer',
+    says: 'The bots rest for a while after something failed.',
+  },
+  'agents-busy': {
+    why: 'computer',
+    says: 'An agent of yours is working. It goes on when that is done.',
+  },
+  battery: {
+    why: 'computer',
+    says: 'This computer runs on its battery. It goes on when it is plugged in.',
+  },
+  'dream-running': {
+    why: 'computer',
+    says: 'A dream is running. It goes on after it.',
+  },
+  running: { why: 'computer', says: 'Another bot is running.' },
+  'nothing-new': { why: 'computer', says: 'It goes on by itself in a moment.' },
+  error: {
+    why: 'computer',
+    says: 'Something went wrong on this computer. Shellie tries again by itself.',
+  },
+};
+
+const sentence = (s: string): string => (/[.!?…]$/.test(s) ? s : `${s}.`);
+
+/** Takes the folders of this computer out of a text: each becomes what a page calls it. */
+export function hiding(folders: Folder[]): (text: string) => string {
+  const rules = folders
+    .filter((f) => f.path.length > 1)
+    .toSorted((a, b) => b.path.length - a.path.length)
+    .map((f) => ({
+      // Either slash, also doubled as JSON writes it.
+      at: new RegExp(
+        `${f.path
+          .split(/[\\/]+/)
+          .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('[\\\\/]+')}(?![\\w-])`,
+        'gi',
+      ),
+      as: f.as,
+    }));
+  return (text) => rules.reduce((t, r) => t.replace(r.at, () => r.as), text);
+}
+
+const holdsWords = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task'>,
+): string =>
+  lostTask(b, f)
+    ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
+    : `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? 'take it over or ' : ''}let it go.`;
+
+/** Why the build does not go on now; null when it does, or has ended. */
+export function buildWaits(
+  b: Pick<Build, 'state' | 'waitsFor' | 'reason' | 'step'>,
+  f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task' | 'standsStill'>,
+): BuildWaits | null {
+  if (!holdsLane(b) || f.going) return null;
+  const reason = b.reason === null ? null : hiding(f.folders)(b.reason);
+  if (b.state === 'waiting' && b.waitsFor === 'person')
+    return {
+      why: 'person',
+      says: sentence(reason ?? 'It needs you before it can go on'),
+      yours: true,
+      holds: lostTask(b, f)
+        ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
+        : `Nothing else is built on this computer until you go on${openTask(f) ? ', take over' : ''} or let it go.`,
+    };
+  if (f.wait !== null && YOURS.includes(f.wait))
+    return {
+      ...WAITS[f.wait],
+      yours: true,
+      holds: holdsWords(b, f),
+    };
+  const by = (w: Omit<BuildWaits, 'yours'>) => ({
+    ...w,
+    yours: false,
+    ...(w.why === 'paused' ? { holds: holdsWords(b, f) } : {}),
+    ...(f.standsStill ? { standsStill: true as const } : {}),
+  });
+  // What keeps the lane now says more than what ended the last step.
+  if (f.wait === null)
+    return by({ why: 'restart', says: 'It goes on by itself in a moment.' });
+  if (f.wait !== 'later') return by(WAITS[f.wait]);
+  // It is tried again after a while: why, is what ended the last step.
+  switch (b.waitsFor) {
+    case 'limit':
+      return by({
+        why: 'limit',
+        says: 'A usage limit was reached. Shellie tries again by itself in a while.',
+      });
+    default:
+      return by({
+        why: 'computer',
+        says: reason
+          ? `${sentence(reason)} Shellie tries again by itself.`
+          : WAITS.later.says,
+      });
+  }
+}
+
+/** How the bot stands in the project of a build, for the page of another project: "The bot is …". */
+const STANDS: Partial<Record<BuildWait, string>> = {
+  off: 'is off',
+  'switched-off': 'was switched off',
+  'team-paused': 'is paused for the whole team',
+  paused: 'is paused',
+  'no-brain': 'cannot read the brain',
+  'no-bot': 'is gone or off',
+  'needs-tick': 'needs your OK again',
+  'model-missing': 'has no model to go on with',
+  held: 'cannot start',
+  practising: 'is back to practising',
+};
+
+/** The same on the page of another project, which shows nothing else of the build: which one, where and why. */
+export function elsewhere(
+  waits: BuildWaits | null,
+  b: Pick<Build, 'item' | 'step'>,
+  project: string,
+  wait: BuildWait | null,
+): BuildWaits | null {
+  if (!waits) return null;
+  const item = `#${b.item.itemId} ${b.item.title}`;
+  const half = b.step === 'task' ? 'begun' : 'half built';
+  const says = (): string => {
+    if (wait === 'no-connection')
+      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Take it over or let it go in its task.`;
+    const stands = wait && STANDS[wait];
+    if (stands)
+      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on, take over or let it go there.`;
+    if (waits.yours)
+      return `The bot waits for you on ${item} in ${project}. ${waits.says}`;
+    return `This computer builds one item at a time, and ${item} in ${project} has its turn. It waits: ${waits.says}`;
+  };
+  return { ...waits, says: says() };
+}
+
+/** The builder's last session, which a tab can go on in. */
+export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
+  b.rounds.findLast((r) => r.session)?.session ?? null;
+
+const tabNote = (b: Build): string =>
+  b.agent === 'claude' && lastSession(b) !== null
+    ? `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)}).`
+    : 'The tab starts a new conversation.';
+
+/** Where the step the build is at stands. */
+function stateNow(b: Build, waits: BuildWaits | null): BuildStepState {
+  switch (b.state) {
+    case 'running':
+    case 'waiting':
+      return waits ? (waits.yours ? 'yours' : 'waiting') : 'busy';
+    case 'ready':
+      return 'yours';
+    case 'opened':
+      return 'done';
+    case 'stuck':
+    case 'failed':
+      return 'failed';
+    default:
+      return 'stopped';
+  }
+}
+
+const cameOf = (c: CheckOutcome): BuildCheckView['came'] => {
+  const result = c.test?.result;
+  if (result === 'no-command' || result === 'not-run' || result === 'timed-out')
+    return result;
+  if (c.state === 'as-before' || (c.redBefore && c.state !== 'ok'))
+    return 'red-before';
+  return c.state;
+};
+
+const lessOf = (all: number | null, part: number | null): number | null =>
+  all === null || part === null ? null : Math.max(0, all - part);
+const sum = (xs: number[]): number => xs.reduce((n, x) => n + x, 0);
+const sumEur = (xs: (number | null)[]): number | null =>
+  xs.some((x) => x === null) ? null : sum(xs as number[]);
+
+/** The tags the build has on its item, as far as Shellie set them. */
+function tagsOf(b: Build): string[] {
+  if (b.practising || b.state === 'let-go' || b.state === 'failed') return [];
+  if (b.state === 'stuck') return [IMPLEMENTER_TAGS.failed];
+  return b.state === 'opened' || b.state === 'taken-over'
+    ? [IMPLEMENTER_TAGS.done]
+    : [IMPLEMENTER_MARKS.working];
+}
+
+/** Tags and marks the Implementer sets itself. */
+const BOTS_OWN = /^implementer-/i;
+
+export function buildView(b: Build, f: BuildFacts): BuildView {
+  const hide = hiding(f.folders);
+  const hidden = (s: string | null) => (s === null ? null : hide(s));
+  const waits = buildWaits(b, f);
+  const now = stateNow(b, waits);
+  const last = b.rounds.at(-1);
+  const answered = answeredFindings(b.rounds);
+  const answers = new Map(answered.map((a) => [a.finding.id, a.reason]));
+
+  const testView = (t: TestOutcome, withOutput: boolean): BuildTestView => ({
+    repo: t.repo,
+    command: hidden(t.command),
+    result: t.result,
+    passed: t.passed,
+    failed: t.failed,
+    failing: t.failing?.slice(0, TESTS_SHOWN).map(hide) ?? null,
+    output: withOutput ? hide(t.output) : null,
+  });
+  const checkView = (c: CheckOutcome, isLast: boolean): BuildCheckView => ({
+    repo: c.repo,
+    what: c.what,
+    came: cameOf(c),
+    mustFix: c.state === 'failed',
+    compared: c.compared,
+    says: hide(c.says),
+    files: c.files.slice(0, FILES_SHOWN).map(hide),
+    moreFiles: c.moreFiles + Math.max(0, c.files.length - FILES_SHOWN),
+    test: c.test && testView(c.test, isLast),
+  });
+  const findingView = (x: Finding): BuildFindingView => ({
+    ...x,
+    says: hide(x.says),
+    answer: hidden(answers.get(x.id) ?? null),
+  });
+  const roundView = (r: BuildRound, i: number): BuildRoundView => {
+    const isLast = r === last;
+    const isOpen = isLast && r.endedAt === null;
+    const earlier = i < b.roundsBefore;
+    const build: BuildStepState = r.report
+      ? r.report.result === 'done'
+        ? 'done'
+        : 'failed'
+      : r.usedUp
+        ? 'failed'
+        : isOpen
+          ? now
+          : 'stopped';
+    const check: BuildStepState =
+      r.checks.length > 0 && !r.recheck
+        ? failedChecks(r).length > 0
+          ? 'failed'
+          : 'done'
+        : isOpen && build === 'done' && b.step === 'build'
+          ? now
+          : 'todo';
+    const review: BuildStepState = r.review
+      ? mustFix(r.review).length > 0
+        ? 'failed'
+        : 'done'
+      : isLast && b.step === 'review'
+        ? now
+        : 'todo';
+    return {
+      number: earlier ? i + 1 : i - b.roundsBefore + 1,
+      earlier,
+      startedAt: r.startedAt,
+      endedAt: r.endedAt,
+      tokens: r.tokens,
+      eur: r.eur,
+      build: {
+        state: build,
+        workedMs: r.workedMs,
+        says: r.report
+          ? hide(
+              r.report.result === 'done' ? r.report.summary : r.report.reason,
+            )
+          : null,
+        failed:
+          r.usedUp === 'time'
+            ? 'The builder was not done in the time it has.'
+            : r.usedUp === 'refused'
+              ? `The builder’s report was not taken: ${hide(r.refused ?? 'it could not be read.')}`
+              : null,
+      },
+      check: { state: check, found: r.checks.map((c) => checkView(c, isLast)) },
+      review: {
+        state: review,
+        workedMs: r.reviewMs,
+        finished: r.review !== null,
+        findings: r.review?.findings.map(findingView) ?? [],
+        dropped: r.review?.dropped ?? { mustFix: 0, notes: 0 },
+      },
+    };
+  };
+
+  const report = last?.report?.result === 'done' ? last.report : null;
+  const said = last?.report?.result === 'stuck' ? last.report : null;
+  const review = last?.review ?? null;
+  // After a review that found something the record is back at building; one that ended there ended on that review.
+  const isOnReview =
+    !holdsLane(b) &&
+    b.step === 'build' &&
+    b.rounds.length > b.roundsBefore &&
+    review !== null &&
+    mustFix(review).length > 0;
+  const at = isOnReview
+    ? 2
+    : ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
+  const step = (n: number): BuildStepState =>
+    n < at ? 'done' : n > at ? 'todo' : isOnReview ? 'failed' : now;
+  const committed = last?.checks.filter((c) => c.what === 'committed') ?? [];
+  const nameOf = (w: { repoId: string; name: string }) =>
+    b.baseline.find((t) => t.repoId === w.repoId)?.repo ?? w.name;
+  const can = (act: BuildAct) => buildRefusal(act, b, f) === null;
+  const isDone = !holdsLane(b) && buildRefusal('letGo', b, f) === null;
+
+  return {
+    id: b.id,
+    bot: b.bot,
+    runId: b.runId,
+    item: {
+      repo: b.item.repo,
+      itemId: b.item.itemId,
+      type: b.item.type,
+      title: b.item.title,
+      url: b.item.url,
+    },
+    model: b.model,
+    practising: b.practising,
+    state: b.state,
+    waits,
+    reason: holdsLane(b) ? null : hidden(b.reason),
+    steps: {
+      clear: 'done',
+      task: step(0),
+      build: step(1),
+      review: step(2),
+      pullRequest: step(3),
+    },
+    round: { now: b.rounds.length - b.roundsBefore, of: MAX_BUILD_ROUNDS },
+    rounds: b.rounds.map(roundView),
+    // Between two calls Shellie itself works: what the agent did last is over.
+    doing: f.going && last?.callAt ? f.doing : null,
+    repositories: b.repositories.map((name) => {
+      const w = f.task?.workspaces.find((x) => nameOf(x) === name);
+      const check = committed.find((c) => c.repo === name);
+      return {
+        name,
+        workspaceId: w?.id ?? null,
+        branch: w?.branch ?? null,
+        changed: check ? check.state === 'ok' : null,
+      };
+    }),
+    approach: hidden(b.approach),
+    criteria: b.criteria.map((c, i) => {
+      const built = report?.criteria.find((x) => x.criterion === i + 1);
+      const seen = review?.criteria.find((x) => x.criterion === i + 1);
+      return {
+        text: hide(c.text),
+        from: hide(c.from),
+        built: built
+          ? { did: hide(built.did), proof: hide(built.proof) }
+          : null,
+        reviewed: seen
+          ? {
+              met: seen.met,
+              says: hidden(seen.says),
+              shows: seen.shows,
+              noLines: seen.noLines,
+            }
+          : null,
+      };
+    }),
+    before: b.baseline.map((t) => testView(t, true)),
+    summary: report ? hide(report.summary) : null,
+    unchecked: report?.unchecked.map(hide) ?? [],
+    leftOpen: review
+      ? [
+          ...answered.flatMap(({ finding: x }) =>
+            x.kind === 'must-fix' ? [x] : [],
+          ),
+          ...review.findings.filter((x) => x.kind === 'note'),
+        ].map(findingView)
+      : [],
+    stuck:
+      b.state === 'stuck'
+        ? {
+            reason: hide(b.stuck?.reason ?? 'It could not go on.'),
+            question: hidden(b.stuck?.question ?? null),
+            tried: hidden(said?.tried ?? null),
+            comment: b.practising ? null : hidden(f.comment),
+          }
+        : null,
+    answers: b.replies.map(hide),
+    pulls: b.pulls.map((p) => ({
+      id: p.id,
+      url: p.url,
+      repo: p.repo,
+      status:
+        f.task?.workspaces.find((w) => w.pull?.url === p.url)?.pull?.status ??
+        p.status,
+      how: b.linkedPulls.includes(p.url) ? 'linked' : 'opened',
+    })),
+    tags: tagsOf(b),
+    itemTags: (b.itemTags ?? []).filter((t) => !BOTS_OWN.test(t.trim())),
+    owed: hidden(f.owed),
+    used: {
+      tokens: sum(b.rounds.map((r) => r.tokens)),
+      eur: sumEur(b.rounds.map((r) => r.eur)),
+      builder: {
+        tokens: sum(b.rounds.map((r) => r.tokens - r.reviewTokens)),
+        eur: sumEur(b.rounds.map((r) => lessOf(r.eur, r.reviewEur))),
+      },
+      reviewer: {
+        tokens: sum(b.rounds.map((r) => r.reviewTokens)),
+        eur: sumEur(b.rounds.map((r) => r.reviewEur)),
+      },
+      workedMs: sum(b.rounds.map((r) => r.workedMs + r.reviewMs)),
+      since: f.going ? (last?.callAt ?? null) : null,
+    },
+    taskId: f.task?.id ?? null,
+    taskAfter:
+      b.state !== 'let-go' || !f.task
+        ? null
+        : f.task.done
+          ? 'finished'
+          : b.taskLeaves || f.owed !== null
+            ? 'later'
+            : 'stays',
+    holdsRepository: f.holdsRepository ? (b.repositories[0] ?? null) : null,
+    startedAt: b.startedAt,
+    endedAt: b.endedAt,
+    canOpenPulls: can('openPulls'),
+    canTakeOver: can('takeOver'),
+    canStop: can('stop'),
+    canTryAgain: can('tryAgain'),
+    canLetGo: can('letGo'),
+    canGoOn: can('goOn'),
+    canOpenTab: can('openTab'),
+    tabNote: can('takeOver') || can('openTab') ? tabNote(b) : null,
+    tryAgainLater: isDone ? buildRefusal('tryAgain', b, f) : null,
+  };
+}
+
+const WAITING_WORDS: Record<BuildWaits['why'], string> = {
+  person: 'Bot needs you',
+  limit: 'Bot waits for its limit',
+  paused: 'Bot is paused',
+  connection: 'Bot waits for the connection',
+  computer: 'Bot waits, goes on by itself',
+  restart: 'Bot goes on in a moment',
+};
+
+/** What the task's row says of the build in it; null when the bot has nothing to do with the task any more. */
+export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
+  const of = { project: b.project, buildId: b.id };
+  if (b.state === 'ready')
+    return {
+      ...of,
+      state: 'waiting',
+      yours: true,
+      says: 'Bot is done, your turn',
+    };
+  if (b.state === 'stuck')
+    return { ...of, state: 'stuck', yours: true, says: 'Bot is stuck' };
+  if (!holdsLane(b)) return null;
+  const waits = buildWaits(b, f);
+  if (waits)
+    return {
+      ...of,
+      state: 'waiting',
+      yours: waits.yours,
+      says: WAITING_WORDS[waits.why],
+    };
+  return {
+    ...of,
+    state: 'busy',
+    yours: false,
+    says:
+      b.step === 'task'
+        ? 'Bot is setting up'
+        : b.step === 'review'
+          ? 'Bot is reviewing'
+          : 'Bot is building',
+  };
+}
+
+/** What the agent does after one more line of it; the same object when that says nothing new. */
+export function stepped(doing: BuildDoing | null, says: string): BuildDoing {
+  if (doing?.says === says) return doing;
+  return {
+    says,
+    before: doing ? [doing.says, ...doing.before].slice(0, 3) : [],
+  };
+}

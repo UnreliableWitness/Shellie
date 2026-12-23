@@ -253,6 +253,22 @@ function viaParser(org: string, project: string, repo: string): string | null {
     : null;
 }
 
+const USUAL_PORTS: Record<string, string> = {
+  https: '443',
+  http: '80',
+  ssh: '22',
+  git: '9418',
+};
+/**
+ * The port an address names when it is another than its scheme's own, which an identity leaves out; null when it names
+ * none. GitHub takes ssh on 443 too, at a host of its own.
+ */
+export function unusualPort(url: string): string | null {
+  const r = parseRemote(url);
+  if (!r?.port || r.port === USUAL_PORTS[r.scheme ?? 'ssh']) return null;
+  return r.host === 'ssh.github.com' && r.port === '443' ? null : r.port;
+}
+
 /**
  * One identity for the https, ssh and scp forms of the same repository: lower-cased host and path, no `.git`, no
  * user, port, query or fragment. Azure DevOps (`_git`, the short `_git/<repo>` form, `visualstudio.com` and ssh

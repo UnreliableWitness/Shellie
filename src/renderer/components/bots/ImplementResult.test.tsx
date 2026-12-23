@@ -1,3 +1,4 @@
+import type { NotBuilt } from '../../../shared/botImplement';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -166,11 +167,41 @@ describe('a run of the Implementer', () => {
   it('that is clear says so, without a comment', async () => {
     await open(
       implementRun({ ...nothing, result: 'clear', repositories: ['shop-api'] }),
+      { 'bot:teamRun': () => onItem([...TRIAGED, 'implementer-clear']) },
     );
-    says('Clear', 'It is clear. Building it comes with the next release.');
+    await waitFor(() =>
+      says(
+        'Clear',
+        'It is clear, so it can be built: one item at a time, on a computer where somebody allowed the bot to build.',
+      ),
+    );
     expect(screen.queryByText('What it would have posted')).toBeNull();
     expect(screen.getByText('What done means')).toBeVisible();
     expect(screen.getByText('shop-api')).toBeVisible();
+  });
+
+  it('that was clear does not say that it waits for a build when it no longer does', async () => {
+    await open(implementRun({ ...nothing, result: 'clear' }), {
+      'bot:teamRun': () => onItem([...TRIAGED, 'implementer-checked']),
+    });
+    await waitFor(() =>
+      says(
+        'Clear',
+        'It was clear. The item does not wait for a build any more.',
+      ),
+    );
+  });
+
+  it('that is clear and in the hands of a build says that', async () => {
+    await open(implementRun({ ...nothing, result: 'clear' }), {
+      'bot:teamRun': () =>
+        onItem([
+          ...TRIAGED,
+          'implementer-working',
+          'implementer-working-00c1a1',
+        ]),
+    });
+    await waitFor(() => says('Clear', 'It is clear, and it is being built.'));
   });
 
   it.each<
@@ -410,6 +441,30 @@ describe('questions that were not posted', () => {
     expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
   });
 
+  it.each<[NotBuilt, string]>([
+    [{ why: 'ok', says: null }, 'needs your OK first'],
+    [
+      { why: 'agent', says: 'OpenCode cannot build yet.' },
+      'It was not built. OpenCode cannot build yet.',
+    ],
+    [{ why: 'limit', says: null }, 'tokens for building were used up'],
+    [{ why: 'day', says: null }, 'that day had its one'],
+    [{ why: 'turn', says: null }, 'another build had its turn'],
+    [{ why: 'other', says: 'The item changed.' }, 'The item changed.'],
+  ])('says why a clear practice check was not built: %j', async (no, words) => {
+    await open(
+      implementRun({ ...nothing, result: 'clear', notBuilt: no }, practised),
+      {},
+      { bot: practisingBot },
+    );
+    expect(
+      screen.getByRole('region', { name: 'What came of it' }),
+    ).toHaveTextContent(words);
+    const page = screen.queryByRole('button', { name: 'Open the bot’s page' });
+    if (no.why === 'ok') expect(page).toBeVisible();
+    else expect(page).toBeNull();
+  });
+
   it('nothing to post when it was clear; the comment that gives up is no question', async () => {
     const clear = await open(
       implementRun({ ...nothing, result: 'clear' }, practised),
@@ -418,7 +473,7 @@ describe('questions that were not posted', () => {
     );
     says(
       'Clear',
-      'It is clear. Building it comes with the next release. The bot is practising, so nothing was posted.',
+      'It is clear. This check was not followed by a build: while the bot practises it builds at most one item a day on a computer, right after its check. The bot is practising, so nothing was posted.',
     );
     expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
     clear.unmount();

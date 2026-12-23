@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TaskSignal } from '../shared/pulse';
 import type { TaskView } from '../shared/types';
 import type { AttentionSnapshot } from '../shared/attention';
+import type { TaskBotWork } from '../shared/buildView';
 import { rowEdge, rowTitle, taskMark } from './taskMark';
 
 const task = (over: Partial<TaskView> = {}): TaskView =>
@@ -158,5 +159,53 @@ describe('rowEdge', () => {
     expect(
       rowEdge(agentTask({ status: 'done' }), null, agents({}, ['c1'])),
     ).toBeNull();
+  });
+
+  describe('the bot of a task', () => {
+    const bot = (over: Partial<TaskBotWork> = {}): TaskBotWork => ({
+      state: 'busy',
+      yours: false,
+      says: 'Bot is building',
+      project: 'c1',
+      buildId: 'b1',
+      ...over,
+    });
+    const stuck = bot({ state: 'stuck', yours: true, says: 'Bot is stuck' });
+    const ready = bot({
+      state: 'waiting',
+      yours: true,
+      says: 'Bot is done, your turn',
+    });
+    const edge = (
+      b: TaskBotWork,
+      signals: TaskSignal | null = null,
+      a = agents(),
+    ) => rowEdge(agentTask(), signals, { ...a, bot: b });
+
+    it('is on the line of its row: busy, done and stuck', () => {
+      expect(edge(bot())).toEqual({ kind: 'busy', label: 'Bot is building' });
+      expect(edge(ready)?.kind).toBe('waits');
+      expect(edge(stuck)).toEqual({ kind: 'broken', label: 'Bot is stuck' });
+      expect(edge(bot({ state: 'waiting', says: 'Bot waits' }))).toBeNull();
+    });
+    it('comes after what the person’s own tabs and pull requests ask', () => {
+      expect(edge(stuck, null, agents({ c1: blocked }))?.label).toMatch(
+        /^Needs permission/,
+      );
+      expect(edge(stuck, null, agents({ c1: done }))?.kind).toBe('done');
+      expect(edge(stuck, waits)?.label).toBe('CI failing: build');
+      expect(edge(stuck, null, agents({}, ['c1']))?.label).toBe('Bot is stuck');
+      expect(edge(bot(), null, agents({}, ['c1']))?.label).toBe(
+        'Claude Code is working',
+      );
+    });
+    it('is a mark that waits only when it needs the person', () => {
+      expect(taskMark(task(), null, stuck)?.kind).toBe('waits');
+      expect(taskMark(task(), null, bot())).toEqual({
+        kind: 'bot',
+        label: 'Bot is building',
+      });
+      expect(taskMark(task(), waits, ready)?.label).toBe('CI failing: build');
+    });
   });
 });

@@ -41,6 +41,10 @@
   filter: grayscale(1);
   opacity: 0.6;
 }
+.bot-face-icon {
+  flex: none;
+  object-fit: contain;
+}
 
 .bot-tags {
   display: inline-flex;
@@ -1532,6 +1536,18 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px 24px;
 }
+:is(.bot-allow-how, .bot-may) p.small {
+  margin: 8px 0 0;
+}
+.bot-allow-how .bot-runs-with {
+  margin: 0;
+}
+.bot-build-limit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
 .bot-may {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -1634,6 +1650,19 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-own-limit-row > .field {
   width: 110px;
 }
+.bot-steps.is-five {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+.bot-how-builds {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+.bot-how-builds p {
+  margin: 0;
+  max-width: 110ch;
+}
 .bot-runs-head {
   display: flex;
   flex-wrap: wrap;
@@ -1701,4 +1730,227 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 
 .bot-team-week .bot-run-line {
   gap: 8px;
+}
+
+/* A build of the Implementer: its page, and the Bot view of its task. */
+.build-body {
+  gap: 16px;
+}
+.build-body :is(h2, h1):focus-visible {
+  outline-offset: 4px;
+}
+.build-body .confirm-bar {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.build-cols {
+  gap: 16px 24px;
+}
+.build-cols > .bot-main {
+  flex: 999 1 460px;
+  gap: 18px;
+}
+.build-cols > .bot-side {
+  flex: 1 1 250px;
+}
+.build-body .bot-part + .bot-part {
+  margin-top: 0;
+}
+.build-body .bot-rail-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.build-body :is(ul, ol) {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.build-body .bot-comment p:not(:last-child) {
+  margin-bottom: 10px;
+}
+.build-to-item {
+  margin-top: 6px;
+}
+.build-pulls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.build-pulls > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.build-body .build-steps {
+  padding: 4px 16px;
+}
+.build-step {
+  padding: 12px 0;
+}
+.build-step + .build-step {
+  border-top: 1px solid var(--line);
+}
+.build-step-row {
+  display: grid;
+  grid-template-columns: 10px 128px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+.build-step-row > .btn {
+  height: 28px;
+}
+.build-step-says {
+  overflow-wrap: anywhere;
+}
+.build-minutes {
+  white-space: nowrap;
+}
+.build-minutes > .helptip {
+  vertical-align: 1px;
+}
+.build-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.build-dot.is-todo {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.build-dot.is-busy {
+  background: var(--link);
+}
+.build-dot.is-yours {
+  background: var(--warn);
+}
+.build-dot.is-done {
+  background: var(--green);
+}
+.build-dot.is-failed {
+  background: var(--red);
+}
+.build-doing,
+.build-more {
+  margin: 10px 0 2px 22px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.build-doing {
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--bg-page);
+}
+.build-more {
+  gap: 16px;
+}
+.build-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.build-part > h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.build-says {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.build-found {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.build-list,
+.build-findings,
+.build-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.build-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+.build-list > li > span:first-child {
+  flex: 3 1 260px;
+  min-width: 0;
+}
+.build-list > li > span:last-child {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.build-findings > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.build-body .build-names {
+  padding-left: 18px;
+  list-style: disc;
+}
+.build-body .build-open {
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.build-body .build-criteria {
+  padding: 6px 16px;
+}
+.build-criteria > li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) minmax(140px, 260px);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.build-criteria > li + li {
+  border-top: 1px solid var(--line);
+}
+.build-criteria .bot-dot {
+  width: 10px;
+  height: 10px;
+  transform: none;
+}
+.build-criteria > .is-on > .bot-dot {
+  background: var(--green);
+}
+.build-criteria > .is-warn > .bot-dot {
+  background: var(--warn);
+}
+.build-criteria > .is-bad > .bot-dot {
+  background: var(--red);
+}
+.build-criteria > li > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* The task's Bot view: its own title row, as the task bar above holds only the tabs. */
+.build-tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.build-tab-head > h1 {
+  flex: 1 1 320px;
+  min-width: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.build-tab-head > .actions {
+  margin: 0;
 }

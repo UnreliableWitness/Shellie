@@ -240,6 +240,20 @@ describe('attention', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the face of a bot that has the task, saying what it does', () => {
+    const bot = {
+      state: 'busy',
+      yours: false,
+      says: 'Bot is building',
+      project: 'c1',
+      buildId: 'b1',
+    } as const;
+    useStore.setState({ botWork: { [tasks[0].id]: bot } });
+    render(<TaskNav />);
+    expect(screen.getByRole('img', { name: 'Bot is building' })).toBeVisible();
+    act(() => useStore.setState({ botWork: {} }));
+    expect(screen.queryByRole('img', { name: 'Bot is building' })).toBeNull();
+  });
   it('draws a blue line, not a dot, for an agent that finished its turn', () => {
     withAgent('done');
     expect(document.querySelector('.navglow-done')).not.toBeNull();

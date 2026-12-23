@@ -111,10 +111,15 @@ import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
+import { BuildStore } from './main/bots/implement/BuildStore';
+import type { TaskServices } from './main/tasks/taskServices';
+import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
 import {
+  BUILDS_ON,
   botRunsFor,
   botsDirOf,
+  repoBusyFor,
   startBots,
   type Bots,
 } from './main/bots/startBots';
@@ -952,6 +957,9 @@ async function boot(): Promise<void> {
     const dreamStore = new DreamStore(userData);
     /** What bots did on this computer; loaded when they start, read by the ledger to put a bot's cost on its work item. */
     const botStore = new BotStore(userData);
+    /** What the Implementer builds; null while the app builds nothing (`BUILDS_ON`). */
+    const buildStore = BUILDS_ON ? new BuildStore(userData) : null;
+    let taskServices: TaskServices | null = null;
     /** Secrets at rest (tokens, the cost server key) go through Electron's safeStorage. */
     const secretCrypto = safeCrypto(safeStorage);
     const connections = new ConnectionStore(
@@ -1777,7 +1785,7 @@ async function boot(): Promise<void> {
         .catch(() => undefined);
     }, 5_000);
     const claudeSettings = (
-      o: { deny?: string[]; additionalDirectories?: string[] } = {},
+      o: Omit<Parameters<typeof claudeSettingsFile>[1], 'theme'> = {},
     ): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
@@ -1925,6 +1933,20 @@ async function boot(): Promise<void> {
     const botUsage = botUse.usage;
     const botApi = createBotHandlers({
       store: botStore,
+      ...(buildStore ? { builds: buildStore } : {}),
+      tasks: () => store.state.tasks,
+      repos: () => repos.list(),
+      folders: () => [
+        { path: userData, as: 'Shellie’s folder' },
+        { path: app.getPath('home'), as: '~' },
+      ],
+      sessionExists: claudeSessionExists,
+      openClaude: async (taskId, session) => {
+        if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
+        return taskServices.openClaude(taskId, session);
+      },
+      work: (work) => broadcast('bot:work', work),
+      buildLine: (line) => broadcast('build:line', line),
       runs: brainRuns,
       settings,
       bots: () => bots,
@@ -2217,17 +2239,22 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
-    /** A bot's run of a repository's project reads every repository of it with git: nothing is deleted or switched under it. */
-    const repoBusy = (repo: { connectionId: string | null }): string | null =>
-      repo.connectionId !== null &&
-      bots?.running()?.project === repo.connectionId
-        ? 'A bot is running for this project. Try again when it is done.'
-        : null;
+    const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
     const handlers = createHandlers({
       githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
+      onTaskServices: (services) => {
+        taskServices = services;
+      },
+      builds: {
+        whyNotFinish: (taskId) => bots?.lane?.whyNotFinish(taskId) ?? null,
+        whyNotDisconnect: async (project) =>
+          (await bots?.lane?.whyNotDisconnect(project)) ?? null,
+        discarding: async (taskId) =>
+          (await bots?.lane?.discarding(taskId)) ?? (() => undefined),
+      },
       dataRoot: userData,
       projectFolder: (connectionId) =>
         fetchQueue?.projectFolder(connectionId) ?? Promise.resolve(null),
@@ -2719,6 +2746,7 @@ async function boot(): Promise<void> {
     powerMonitor.on('suspend', () => dreams?.suspend());
     // A sleeping computer gives its item back, so another colleague's computer can take it.
     powerMonitor.on('suspend', () => bots?.suspend());
+    powerMonitor.on('resume', () => bots?.wake());
     powerMonitor.on('unlock-screen', () => tracker.resume());
     powerMonitor.on('resume', () => tracker.resume());
     stopTime = () => {
@@ -2929,11 +2957,27 @@ async function boot(): Promise<void> {
             (id) => tabActivity.view(id)?.state ?? null,
           ),
         dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
-        changed: () => broadcast('bot:changed', {}),
+        changed: () => {
+          broadcast('bot:changed', {});
+          botApi.buildsChanged();
+        },
         event: (name, props) => telemetry.event(name, props),
+        ...(buildStore && taskServices
+          ? {
+              builds: {
+                store: buildStore,
+                services: taskServices,
+                handlers,
+                usage,
+                sessionExists: claudeSessionExists,
+                onLine: (buildId, line) => botApi.buildLine(buildId, line),
+              },
+            }
+          : {}),
       }).then(
         (b) => {
           bots = b;
+          botApi.buildsChanged();
         },
         (err) => console.error('[bots] the scheduler did not start', err),
       );
@@ -3269,7 +3313,7 @@ app.on('before-quit', (e) => {
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
   // A running bot is stopped and gives its item back; one that is not running just stops looking.
-  botsQuit ??= bots?.running() ? bots.quit() : null;
+  botsQuit ??= bots?.atWork() ? bots.quit() : null;
   bots?.stop();
   // Running fetches stop and stay on the list: the next launch starts them over. Every path that cancels the quit
   // returns above; one added below this line would leave the queue stopped for the session.

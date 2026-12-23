@@ -71,6 +71,16 @@ describe('PtyHostClient.run', () => {
     expect(hosts[0].posted[1]).not.toHaveProperty('lines');
   });
 
+  it('hands on how a run is to be read and ended', () => {
+    const { client, hosts } = fakeHosts();
+    const o = { lineMax: 9, bothOutputs: true, ownGroup: true };
+    void client.run(
+      { command: 'claude', args: [] },
+      { cwd: '/b', input: '', timeoutMs: 1000, ...o },
+    );
+    expect(hosts[0].posted[0]).toMatchObject(o);
+  });
+
   it('gives back an ExitError and the error code as runWithInput does', async () => {
     const { client, hosts } = fakeHosts();
     const cmd = { command: 'opencode', args: [] };

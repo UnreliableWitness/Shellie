@@ -62,6 +62,8 @@ import { clampNavWidth, NAV_WIDTH } from '../uiPrefs';
 import { DreamNavStatus } from './dreams/DreamNavStatus';
 import { waitingCount } from './dreams/dreamWords';
 import { useDreamsState } from './dreams/useDreams';
+import { BOT_KINDS } from '../../shared/bots';
+import { BotFace } from './bots/BotAvatar';
 import { navMark } from './bots/botWords';
 import { useBots } from './bots/useBots';
 import { usePlaceCommands } from './PlaceCommands';
@@ -78,8 +80,14 @@ const avatarColor = (name: string) =>
 const useIsCurrent = (taskId: string) =>
   useStore((s) => taskOnScreen(s) === taskId);
 
+/** The task's icon: the face of the bot while one has the task, else its work item's type. */
 function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
   const connectionId = useTaskConnectionId(task);
+  const bot = useStore((s) => s.botWork[task.id]);
+  if (bot)
+    return (
+      <BotFace creature={BOT_KINDS.implementer.creature} label={bot.says} />
+    );
   return task.workItem ? (
     <WorkItemTypeIcon
       type={task.workItem.type}
@@ -95,7 +103,8 @@ function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
 function useEdge(task: TaskView, signal: TaskSignal | null): RowEdge | null {
   const attention = useStore((s) => s.attention);
   const working = useStore((s) => s.working);
-  return rowEdge(task, signal, { attention, working });
+  const bot = useStore((s) => s.botWork[task.id]);
+  return rowEdge(task, signal, { attention, working, bot });
 }
 
 /** How long one busy sweep takes (shell.css `.navglow-busy`). */
@@ -200,14 +209,20 @@ function Row({
   const askDiscard = useStore((s) => s.askDiscard);
   // Finish and Discard sit inside the current task's row, so no row ever grows or moves. They take the mark's place there; the tooltip still tells what the mark would.
   const hasFinish = useShowsFinish(task);
-  const mark = taskMark(task, signal);
+  const mark = taskMark(
+    task,
+    signal,
+    useStore((s) => s.botWork[task.id]),
+  );
   const edge = useEdge(task, signal);
   const done = task.status === 'done';
-  const prUrl = signal?.prWorkspaceId
-    ? (pulse?.tasks[task.id] ?? []).find(
-        (p) => p.workspaceId === signal.prWorkspaceId,
-      )?.pr?.url
-    : undefined;
+  // Only what waits in a pull request leads to it: a bot that waits for the person has a page of its own.
+  const prUrl =
+    signal?.state === 'waits' && signal.prWorkspaceId
+      ? (pulse?.tasks[task.id] ?? []).find(
+          (p) => p.workspaceId === signal.prWorkspaceId,
+        )?.pr?.url
+      : undefined;
   const title = done
     ? ''
     : rowTitle({ mark: edge ?? mark, story: signal?.story ?? '', repos, cost });
@@ -279,7 +294,11 @@ function RailRow({
   const go = useStore((s) => s.go);
   const askDiscard = useStore((s) => s.askDiscard);
   const onItsFinish = useStore((s) => s.screen.kind === 'finish') && current;
-  const mark = taskMark(task, signal);
+  const mark = taskMark(
+    task,
+    signal,
+    useStore((s) => s.botWork[task.id]),
+  );
   const edge = useEdge(task, signal);
   const told = edge ?? mark;
   const name = railName(task);

@@ -29,6 +29,7 @@ import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
+import { aBuild } from '../test-helpers/build';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { realGitFor } from '../test-helpers/useFakeGit';
@@ -2725,6 +2726,122 @@ describe('the Brain keeper on the screens', () => {
     expect(store.itemFailures(P, 23)).toBeNull();
     expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
     expect(scheduler.s.looked).toEqual([P]);
+  });
+
+  it('shows its builds only when they are on, and a build on the page of its run', async () => {
+    await h()['bot:add'](P, 'implementer');
+    await store.start(
+      P,
+      run({
+        id: 'im1',
+        botId: 'implementer',
+        kind: 'implementer',
+        implement: {
+          result: 'clear',
+          criteria: [],
+          repositories: [],
+          approach: null,
+          questions: [],
+          round: 1,
+          asked: false,
+        },
+      }),
+    );
+    expect(await h()['bot:get'](P)).toMatchObject({
+      builds: [],
+      building: null,
+    });
+    expect(await h()['bot:run'](P, 'im1')).not.toHaveProperty('build');
+    expect(await h()['build:stop'](P, 'b1')).toMatchObject({ ok: false });
+
+    const build = aBuild({ project: P, runId: 'im1', state: 'stuck' });
+    const lane = {
+      all: () => [build],
+      state: () => ({
+        current: null,
+        going: false,
+        wait: null,
+        unreadable: [],
+        owed: [],
+        resting: [],
+      }),
+    };
+    const on = h({
+      builds: { all: () => [build], tokensToday: () => 7 },
+      bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
+    });
+    expect(await on['bot:get'](P)).toMatchObject({
+      builds: [{ id: 'b1', state: 'stuck' }],
+      building: { limits: { implementer: { perDay: 20_000_000, used: 7 } } },
+    });
+    expect((await on['bot:run'](P, 'im1'))?.build?.id).toBe('b1');
+  });
+
+  it('shows a build whose run is not kept any more, and tells the lane of a pause at once', async () => {
+    const build = aBuild({ project: P, runId: 'gone', state: 'ready' });
+    const recheck = vi.fn(async () => undefined);
+    const lane = {
+      recheck,
+      all: () => [build],
+      state: () => ({
+        current: null,
+        going: false,
+        wait: null,
+        standsStill: false,
+        unreadable: [],
+        owed: [],
+        resting: [],
+      }),
+    };
+    const on = h({
+      builds: { all: () => [build], tokensToday: () => 0 },
+      bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
+    });
+    expect(await on['bot:run'](P, 'gone')).toMatchObject({
+      run: { id: 'gone', implement: { result: 'clear' } },
+      build: { id: 'b1' },
+    });
+    await on['bot:pause'](P, true);
+    await on['bot:pause'](P, false);
+    expect(recheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('Try again leaves an item that a build on this computer is stuck on', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    const tags = 'triaged; implementer-check-failed';
+    ado.retag(23, tags);
+    const stuck = aBuild({
+      project: P,
+      state: 'stuck',
+      item: { ...aBuild().item, itemId: 23 },
+    });
+    let builds = [stuck];
+    const retry = () =>
+      h({ builds: { all: () => builds, tokensToday: () => 0 } })['bot:retry'](
+        P,
+        23,
+        'implementer',
+      );
+    await expect(retry()).rejects.toThrow(
+      'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
+    );
+    expect(ado.tags(23)).toEqual(tags.split('; '));
+    // It ended since, or it is about another item.
+    builds = [{ ...stuck, state: 'let-go' }];
+    await retry();
+    expect(ado.tags(23)).toEqual(['triaged']);
+  });
+
+  it('Try again leaves an item that a build has', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    const tags = 'triaged; implementer-working; implementer-working-00c1a1';
+    ado.retag(23, tags);
+    await expect(h()['bot:retry'](P, 23, 'implementer')).rejects.toThrow(
+      'This item is being built',
+    );
+    expect(ado.tags(23)).toEqual(tags.split('; '));
   });
 
   it.each([

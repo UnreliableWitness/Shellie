@@ -72,6 +72,14 @@ import type {
 import type { BotText } from './botAsk';
 import type { BotsSettings } from './bots';
 import type {
+  BotWork,
+  BuildActed,
+  BuildDoing,
+  BuildLog,
+  BuildTakenOver,
+  BuildView,
+} from './buildView';
+import type {
   BotPick,
   BotRunLog,
   BotRunRow,
@@ -1937,6 +1945,71 @@ export type Channels = {
     args: [connectionId: string, runId: string, right: boolean, note: string];
     result: void;
   };
+  /**
+   * The tokens a day the bot's builds may use in this project on this computer, between `BUILD_LIMIT_MIN` and
+   * `BUILD_LIMIT_MAX`; null: the default. The other limits do not count builds.
+   */
+  'bot:buildLimitOf': {
+    args: [connectionId: string, botId: string, perDay: number | null];
+    result: void;
+  };
+  /** What the Implementer does in the tasks of this computer, over all projects; later changes come as `bot:work`. */
+  'bot:work': { args: []; result: BotWork };
+  /**
+   * What a person does with a build. Each is refused in plain words when the build is not in a state for it, by the
+   * rule its `can…` in the view comes from. None throws for that.
+   *
+   * Opens the pull requests, or links those that are there. Pressed again after one failed, it opens the others.
+   * `leak`: a push was refused for a stored secret in it, or because that could not be checked.
+   */
+  'build:openPulls': {
+    args: [connectionId: string, buildId: string];
+    result:
+      | { ok: true; pulls: BuildView['pulls'] }
+      | { ok: false; reason: string; leak?: true };
+  };
+  /** Ends the agent, and opens a Claude Code tab in the task that goes on in its session, as the person's own. */
+  'build:takeOver': {
+    args: [connectionId: string, buildId: string];
+    result: BuildTakenOver;
+  };
+  /** Ends the agent; the build waits until `build:goOn`. The bot itself is not paused. */
+  'build:stop': {
+    args: [connectionId: string, buildId: string];
+    result: BuildActed;
+  };
+  'build:goOn': {
+    args: [connectionId: string, buildId: string];
+    result: BuildActed;
+  };
+  /** Three new rounds in the same task, with what was answered on the item. */
+  'build:tryAgain': {
+    args: [connectionId: string, buildId: string];
+    result: BuildActed;
+  };
+  /**
+   * The item is new again for everybody. `taskStays`: there is work in the task, or that cannot be told, so it was kept.
+   * `removedLater`: it goes by itself a little later, if there is no work in it then.
+   */
+  'build:letGo': {
+    args: [connectionId: string, buildId: string];
+    result:
+      | {
+          ok: true;
+          taskStays: boolean;
+          removedLater?: boolean;
+          note?: string;
+        }
+      | { ok: false; reason: string };
+  };
+  /**
+   * What the agent of the last step did, in words. With `follow` its next lines come as `build:line` for
+   * `FOLLOW_MS`: a page that shows them asks again before that is over.
+   */
+  'build:log': {
+    args: [connectionId: string, buildId: string, follow?: boolean];
+    result: BuildLog;
+  };
   /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
   'bot:retry': {
     /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
@@ -2168,6 +2241,10 @@ export type Events = {
   'bot:progress': { project: string; runId: string | null; step: string };
   /** A bot's run started or ended, or what bots wait for changed. */
   'bot:changed': Record<string, never>;
+  /** What the Implementer does in tasks changed: all of it (`bot:work`). */
+  'bot:work': BotWork;
+  /** What the agent of a build does now, while a window follows it (`build:log`). */
+  'build:line': { project: string; buildId: string; doing: BuildDoing };
   /**
    * What the agent of a running ask is doing: its steps so far and, where the agent says, the answer as far as it
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`, at most four a second per run; or

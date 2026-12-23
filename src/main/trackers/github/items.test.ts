@@ -510,6 +510,29 @@ describe('githubItems.update', () => {
     );
   });
 
+  it('takes one person off, and leaves whoever else is on it', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockResolvedValue({});
+    await items.update(key, { unassign: 'an', rev: 4 });
+    expect(client.rest.mock.calls).toEqual([
+      ['DELETE', '/repos/Acme/app/issues/1/assignees', { assignees: ['an'] }],
+    ]);
+  });
+
+  it('a fresh read for a start does not use the board as it was', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(boardPage([issueNode(1)]));
+    client.rest.mockResolvedValue({ number: 1, state: 'open', assignees: [] });
+    await items.forStart(key);
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(1, {}, 'In Progress')]),
+    );
+    expect((await items.forStart(key)).state).toBe('Todo');
+    expect((await items.forStart(key, { fresh: true })).state).toBe(
+      'In Progress',
+    );
+  });
+
   it('adds the issue to the board before moving it', async () => {
     const { client, items } = setup();
     const calls: string[] = [];

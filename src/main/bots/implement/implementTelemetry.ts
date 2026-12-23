@@ -3,6 +3,8 @@
  * text of a check ever goes in it.
  */
 
+import { isDeepStrictEqual } from 'node:util';
+import { failedChecks, mustFix, type Build } from '../../../shared/botBuild';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { BotRun } from '../BotStore';
 
@@ -24,5 +26,84 @@ export function checkProps(run: BotRun): TelemetryProps {
       ? { ms: Date.parse(run.endedAt) - Date.parse(run.startedAt) }
       : {}),
     ...(run.tokens === null ? {} : { tokens: run.tokens }),
+  };
+}
+
+/** What one save of a build finished; null when it finished no step. */
+function finished(
+  was: Build | null,
+  now: Build,
+): { step: string; outcome: string } | null {
+  if (!was || was.step === 'task') {
+    if (now.step === 'build') return { step: 'task', outcome: 'ok' };
+    return now.state === 'failed' || now.state === 'let-go'
+      ? { step: 'task', outcome: now.state }
+      : null;
+  }
+  const at = now.rounds.length - 1;
+  const [a, b] = [was.rounds.at(at), now.rounds.at(at)];
+  if (!a || !b) return null;
+  if (!a.report && b.report) return { step: 'build', outcome: b.report.result };
+  if (!a.usedUp && b.usedUp) return { step: 'build', outcome: b.usedUp };
+  if (
+    !b.review &&
+    b.checks.length > 0 &&
+    !isDeepStrictEqual(a.checks, b.checks)
+  )
+    return {
+      step: 'check',
+      outcome: failedChecks(b).length > 0 ? 'failed' : 'ok',
+    };
+  if (!a.review && b.review)
+    return {
+      step: 'review',
+      outcome: mustFix(b.review).length > 0 ? 'findings' : 'ok',
+    };
+  return null;
+}
+
+const tokensOf = (b: Build): number =>
+  b.rounds.reduce((n, r) => n + r.tokens, 0);
+
+/**
+ * `bot.implement` for each step of a build that ends, told from its saves. `ms` and `tokens` are since the step before
+ * it, or since Shellie went on with the build (`begin`): what a restart cut in two is not added up.
+ */
+export function stepCounter(d: { event?: ImplementEvent; now: () => number }): {
+  begin: (build: Build) => void;
+  saved: (was: Build | null, now: Build) => void;
+  opened: (build: Build, ok: boolean) => void;
+} {
+  let since = 0;
+  let before = 0;
+  const send = (b: Build, props: TelemetryProps) => {
+    try {
+      d.event?.('bot.implement', {
+        mode: b.practising ? 'practice' : 'live',
+        round: b.rounds.length,
+        ...props,
+      });
+    } catch {
+      /* counting never stops a build */
+    }
+  };
+  const begin = (b: Build) => {
+    since = d.now();
+    before = tokensOf(b);
+  };
+  return {
+    begin,
+    saved: (was, now) => {
+      const step = finished(was, now);
+      if (!step) return;
+      send(now, {
+        ...step,
+        ms: Math.max(0, d.now() - since),
+        tokens: Math.max(0, tokensOf(now) - before),
+      });
+      begin(now);
+    },
+    opened: (b, ok) =>
+      send(b, { step: 'pull-request', outcome: ok ? 'ok' : 'failed' }),
   };
 }

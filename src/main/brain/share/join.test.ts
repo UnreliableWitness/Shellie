@@ -40,6 +40,7 @@ import {
   type JoinDeps,
 } from './join';
 import { WaitingClones } from './joinWaiting';
+import { noTidying } from '../../test-helpers/noTidying';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -201,6 +202,7 @@ beforeEach(async () => {
   userData = path.join(root, 'userData');
   await fs.mkdir(userData);
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
+  await noTidying(server);
   await keeperShares(path.join(root, 'keeper'));
   brains = new BrainStore(path.join(root, 'brains.json'));
   await brains.load();
@@ -637,6 +639,7 @@ describe("a brain in a repo of the keeper's own", () => {
   it('says so when the repo holds no brain, or git cannot open it', async () => {
     const empty = path.join(root, 'empty.git');
     await git.run(root, ['init', '-q', '--bare', '-b', 'main', empty]);
+    await noTidying(empty);
     await expect(previewJoin(own(), empty)).rejects.toThrow(
       /holds no shared brain/,
     );

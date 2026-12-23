@@ -91,6 +91,8 @@ export type BotJob = {
    * written to Azure DevOps or the brain), kept as a try a person can read and post.
    */
   shadow?: boolean;
+  /** `BotFound.cleared`: the Implementer found the item clear before. */
+  cleared?: { run: string | null };
 };
 
 export type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
@@ -185,9 +187,15 @@ export type BotPath<T, F extends Folder, M extends Made> = {
   record: (made: M) => Partial<BotRun>;
   /**
    * Puts the result where it goes, and calls `wrote` as soon as something is written that a retry must not write
-   * twice. Left out when the result waits for a person on this computer (a fix): the run is then done at once.
+   * twice. `run`: the run that posts; left out when a person posts a try. Left out when the result waits for a person
+   * on this computer (a fix): the run is then done at once.
    */
-  post?: (target: T, made: M, wrote: () => void) => Promise<Posted>;
+  post?: (
+    target: T,
+    made: M,
+    wrote: () => void,
+    run?: { id: string; job: BotJob },
+  ) => Promise<Posted>;
   /** Posting what a try kept. */
   tried?: {
     /** The result back from the try's run; null when it kept nothing to post. */
@@ -439,9 +447,14 @@ export async function runBot<T, F extends Folder, M extends Made>(
       let posted: Posted = {};
       if (path.post) {
         if (job.signal.aborted) throw new BotCallFailed('stopped');
-        posted = await path.post(target, w.made, () => {
-          wrote = true;
-        });
+        posted = await path.post(
+          target,
+          w.made,
+          () => {
+            wrote = true;
+          },
+          { id: run.id, job },
+        );
       }
       wrote = true;
       patch = {

@@ -97,20 +97,32 @@ export function claudeBotFlags(
   ];
 }
 
-type Line = {
+export type ClaudeLine = {
   type?: unknown;
-  message?: { id?: unknown; model?: unknown; usage?: Record<string, unknown> };
+  message?: {
+    id?: unknown;
+    model?: unknown;
+    usage?: Record<string, unknown>;
+    content?: unknown;
+  };
+  /** The tool call of the main conversation that a sub-agent's line belongs to. */
+  parent_tool_use_id?: unknown;
   subtype?: unknown;
   session_id?: unknown;
   is_error?: unknown;
   result?: unknown;
+  errors?: unknown;
+  api_error_status?: unknown;
+  usage?: unknown;
+  /** What runs in the background, on `background_tasks_changed`. */
+  tasks?: unknown;
   modelUsage?: Record<string, Record<string, unknown>>;
 };
 
 const num = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) ? v : 0;
 
-const tokensFrom = (u: Record<string, unknown>): BudgetTokens => {
+export const tokensFrom = (u: Record<string, unknown>): BudgetTokens => {
   const h1 = num(
     u.cacheCreationEphemeral1hInputTokens ??
       (u.cache_creation as Record<string, unknown> | undefined)
@@ -128,11 +140,12 @@ const tokensFrom = (u: Record<string, unknown>): BudgetTokens => {
   };
 };
 
-const lineOf = (raw: string): Line | null => {
+/** A line of `stream-json`; null for anything else a login shell or the agent prints. */
+export const claudeLineOf = (raw: string): ClaudeLine | null => {
   const text = raw.trim();
   if (!text.startsWith('{')) return null;
   try {
-    return JSON.parse(text) as Line;
+    return JSON.parse(text) as ClaudeLine;
   } catch {
     return null;
   }
@@ -142,10 +155,10 @@ const lineOf = (raw: string): Line | null => {
  * What the messages a run printed used, by model. A message is printed once per piece of its content, each time
  * with its use so far: the last one counts.
  */
-function messageMeter() {
+export function messageMeter() {
   const messages = new Map<string, { model: string; t: BudgetTokens }>();
   return {
-    add(e: Line): void {
+    add(e: ClaudeLine): void {
       if (
         e.type === 'assistant' &&
         typeof e.message?.id === 'string' &&
@@ -184,7 +197,7 @@ export function claudeRunOf(stdout: string): {
   const meter = messageMeter();
   let failed: string | null = `${NAME} stopped`;
   for (const raw of stdout.split('\n')) {
-    const e = lineOf(raw);
+    const e = claudeLineOf(raw);
     if (!e) continue;
     if (typeof e.session_id === 'string' && e.session_id)
       sessionId = e.session_id;
@@ -289,7 +302,7 @@ export async function claudeBotCall(
       ...o,
       onLine: (line) => {
         if (line.includes('"assistant"')) {
-          const e = lineOf(line);
+          const e = claudeLineOf(line);
           if (e) {
             meter.add(e);
             d.onUsing?.(usedOf(meter.byModel()));

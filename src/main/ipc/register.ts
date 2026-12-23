@@ -1,6 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { Handlers } from '../../shared/ipc';
 import { trustedSender } from '../windowGuards';
+import { inWindow } from './callingWindow';
 
 /**
  * Registers every handler under its channel name. Errors propagate to the renderer as rejected promises.
@@ -16,7 +17,7 @@ export function registerIpc(
     ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args) => {
       if (!trustedSender(event, isApp))
         throw new Error('IPC from an untrusted page was rejected');
-      return fn(...args);
+      return inWindow(event.sender?.id ?? null, () => fn(...args));
     });
   }
 }

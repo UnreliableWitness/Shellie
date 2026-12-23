@@ -24,7 +24,7 @@ const where = (rel: string | null): 'brain' | 'code' | 'items' | null =>
           ? 'items'
           : null;
 
-type Line = {
+export type AgentLine = {
   type?: unknown;
   /** OpenCode: one tool call a line. */
   part?: { tool?: unknown; state?: { input?: Record<string, unknown> } };
@@ -33,8 +33,8 @@ type Line = {
 };
 
 /** The tool call of a line, whichever agent printed it: the tool's name in lower case and what it was given. */
-function toolUseOf(
-  e: Line,
+export function toolUseOf(
+  e: AgentLine,
 ): { tool: string; input: Record<string, unknown> } | null {
   if (e.type === 'tool_use' && typeof e.part?.tool === 'string')
     return { tool: e.part.tool, input: e.part.state?.input ?? {} };
@@ -52,7 +52,7 @@ function toolUseOf(
 }
 
 export function stepOf(line: string): BotStep | null {
-  let e: Line;
+  let e: AgentLine;
   try {
     e = JSON.parse(line) as typeof e;
   } catch {

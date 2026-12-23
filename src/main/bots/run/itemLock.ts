@@ -8,7 +8,7 @@ import {
 } from '../../../shared/botTags';
 import type { BotItem } from '../../../shared/botTracker';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
-import type { BotStore } from '../BotStore';
+import type { BotRun, BotStore } from '../BotStore';
 import type { Held, Lock } from './lock';
 
 /**
@@ -45,16 +45,19 @@ const sameTags = (a: string[], b: string[]) =>
 /**
  * Writes `change(tags)` behind the item's revision as it is now; read again and once more when someone changed the
  * item in between. A write that threw may still have landed (a timeout), so the item is read before giving up.
+ *
+ * Tags that `change` leaves as they are count as written. Where that is not so, as for an item that is somebody
+ * else's by now, `change` throws: nothing is written, and the caller gets what it threw.
  */
 export async function writeTags(
   d: Claims,
   o: At,
-  change: (tags: string[]) => string[],
+  change: (tags: string[], item: BotItem) => string[],
 ): Promise<'ok' | 'gone'> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
     if (!item) return 'gone';
-    const next = change(item.tags);
+    const next = change(item.tags, item);
     if (sameTags(next, item.tags)) return 'ok';
     let result: 'ok' | 'moved' | 'gone';
     try {
@@ -68,7 +71,7 @@ export async function writeTags(
       const after = await d.tracker.items
         .forBot(o.place, o.itemId, o.repo)
         .catch(() => null);
-      if (after && sameTags(change(after.tags), after.tags)) return 'ok';
+      if (after && sameTags(change(after.tags, after), after.tags)) return 'ok';
       throw e;
     }
     if (result !== 'moved') return result;
@@ -215,13 +218,30 @@ const opsOf = (run: { kind?: string; botId: string }): TagOps =>
 /**
  * After a quit or a crash: the claims of runs still marked running come off, and the runs are closed. Only a work
  * item's claim is known again from its run (`claimRev`); a pull request's lasts half an hour, a build's mark stays.
+ *
+ * `built`: the run ended in a build of the Implementer, and this is what it came to. Such a run is done, not stopped,
+ * and nothing comes off its item: that is the build's now (`putRight` in `implement/handOver.ts`, which runs first).
  */
 export async function releaseOwnClaims(
-  d: Claims & { store: BotStore; now: () => number },
+  d: Claims & {
+    store: BotStore;
+    now: () => number;
+    built?: (project: string, run: BotRun) => Partial<BotRun> | null;
+  },
   o: { project: string; place: string },
 ): Promise<void> {
   for (const { project, run } of d.store.unfinished()) {
     if (project !== o.project) continue;
+    const built = d.built?.(project, run);
+    if (built) {
+      await d.store.finish(project, run.id, {
+        outcome: 'posted',
+        posted: true,
+        endedAt: iso(d.now()),
+        ...built,
+      });
+      continue;
+    }
     // A run from before claims carried their revision is left to be taken over.
     if (run.claimRev !== undefined)
       await release(

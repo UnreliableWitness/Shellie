@@ -3,13 +3,19 @@ import {
   botModelOf,
   defaultModelOf,
   moveAgent,
+  buildLimitOf,
+  keptBots,
   withoutBot,
   BOT_CREATURES,
   BOT_KINDS,
   readyBot,
   BotReportSchema,
   BotsAllSchema,
+  allowedHere,
   botGrant,
+  GRANT_BEFORE_BUILDS,
+  mayBuild,
+  whyNoBuild,
   botsOf,
   botsPlace,
   defaultBots,
@@ -18,6 +24,7 @@ import {
   waitingForTick,
   botSeen,
   type BotPage,
+  type BotsSettings,
   blockChanges,
   blocksOf,
   botDoes,
@@ -181,6 +188,7 @@ describe('bot settings', () => {
       onFor: null,
       agents: {},
       limits: {},
+      buildLimits: {},
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -713,7 +721,9 @@ describe('agent and limit per bot', () => {
     const parsed = BotsAllSchema.parse(before);
     expect(parsed).toEqual({
       ...before,
-      projects: { c1: { ...before.projects.c1, agents: {}, limits: {} } },
+      projects: {
+        c1: { ...before.projects.c1, agents: {}, limits: {}, buildLimits: {} },
+      },
     });
     expect(botModelOf(parsed.projects.c1, 'triage')).toBe('claude-code:haiku');
   });
@@ -734,6 +744,7 @@ describe('agent and limit per bot', () => {
       ...base(),
       agents: { a: 'm', b: 'n' },
       limits: { a: 1, b: 2 },
+      buildLimits: { a: 3, b: 4 },
       off: ['a', 'b'],
       accepted: { a: 'g', b: 'h' },
       acceptedSince: { a: 's', b: 't' },
@@ -741,9 +752,16 @@ describe('agent and limit per bot', () => {
     const r = withoutBot(s, 'a');
     expect(r.agents).toEqual({ b: 'n' });
     expect(r.limits).toEqual({ b: 2 });
+    expect(r.buildLimits).toEqual({ b: 4 });
     expect(r.off).toEqual(['b']);
     expect(r.accepted).toEqual({ b: 'h' });
     expect(r.acceptedSince).toEqual({ b: 't' });
+  });
+  it('a build limit is kept per bot, and has a default', () => {
+    const s = { ...base(), buildLimits: { a: 3 } };
+    expect(buildLimitOf(s, 'a')).toBe(3);
+    expect(buildLimitOf(s, 'b')).toBe(20_000_000);
+    expect(keptBots(s)).toEqual(['a']);
   });
   it('moveAgent moves from NEW_BOT and is a no-op without one', () => {
     const s = { ...base(), agents: { [NEW_BOT]: 'm', b: 'n' } };
@@ -768,11 +786,13 @@ describe('the Implementer', () => {
     expect(blocksOf({ kind: 'implementer' })).toEqual({
       starts: 'triaged-work-item',
       reads: ['brain', 'repos', 'work-items'],
-      writes: ['comment', 'tags'],
+      writes: ['comment', 'tags', 'pull-request'],
       tags: [],
       creature: 'jelly',
     });
-    expect(botGrant('implementer')).toBe('implementer:comment,tags');
+    expect(botGrant('implementer')).toBe(
+      'implementer:comment,tags,pull-request',
+    );
     expect(BOT_STARTS).toContain('triaged-work-item');
   });
 
@@ -784,7 +804,7 @@ describe('the Implementer', () => {
     expect(readyBot('implementer')).toMatchObject({
       name: 'Implementer',
       kind: 'implementer',
-      does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not. It builds nothing yet.',
+      does: 'Takes each small, low-risk bug or task that was triaged, asks on the item when it is not clear, and builds what is clear. You open the pull request.',
     });
   });
 
@@ -794,6 +814,61 @@ describe('the Implementer', () => {
         ok: true,
         bot: b,
       });
+  });
+
+  describe('with an OK from before it could build', () => {
+    const settings = (over: Partial<BotsSettings> = {}): BotsSettings => ({
+      ...defaultBots(),
+      enabled: true,
+      agents: { implementer: 'claude-code:sonnet' },
+      accepted: { implementer: GRANT_BEFORE_BUILDS },
+      acceptedSince: { implementer: page.since },
+      ...over,
+    });
+    it('checks and asks as before, and builds nothing', () => {
+      for (const b of [page, { ...page, shadow: true }]) {
+        const s = settings();
+        expect(allowedHere(s, b, 'acme/Shop')).toBe(true);
+        expect(waitingForTick(s, [b])).toEqual([]);
+        expect(mayBuild(s, b)).toBe(false);
+      }
+    });
+    it('builds once the person said yes again', () => {
+      const s = settings({ accepted: { implementer: botGrant(page) } });
+      expect(allowedHere(s, page, 'acme/Shop')).toBe(true);
+      expect(mayBuild(s, page)).toBe(true);
+    });
+    it('asks for everything when it was never allowed, or reaches further back', () => {
+      const back = { ...page, since: '2026-11-01T09:00:00.000Z' };
+      for (const [s, b] of [
+        [settings({ accepted: {} }), page],
+        [settings(), back],
+        [settings({ accepted: { implementer: botGrant(page) } }), back],
+      ] as const) {
+        expect(waitingForTick(s, [b])).toEqual([b]);
+        expect(mayBuild(s, b)).toBe(false);
+      }
+    });
+    it('covers no other bot', () => {
+      const triage = { ...page, id: 'triage', kind: 'triage' } as BotPage;
+      const s = settings({ accepted: { triage: GRANT_BEFORE_BUILDS } });
+      expect(waitingForTick(s, [triage])).toEqual([triage]);
+      expect(mayBuild(s, triage)).toBe(false);
+    });
+  });
+
+  it('reads the same to an older Shellie: its page names its kind and nothing it may do', () => {
+    const text = renderBotPage(page);
+    expect(text).toMatch(/^kind: implementer$/m);
+    expect(text).not.toMatch(/^(reads|writes|starts|tags):/m);
+    expect(text).not.toContain('pull-request');
+  });
+
+  it('only Claude Code can build for now', () => {
+    expect(whyNoBuild('claude-code:haiku')).toBeNull();
+    expect(whyNoBuild('opencode/some-model')).toBe(
+      'OpenCode cannot build yet.',
+    );
   });
 
   it('keeps its id and its tags from a custom bot', () => {
