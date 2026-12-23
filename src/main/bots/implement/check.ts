@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp, type Dirent } from 'node:fs';
 import path from 'node:path';
 import {
@@ -17,6 +17,7 @@ import {
   type WorkspaceView,
 } from '../../../shared/workspaces';
 import { isInside, samePath } from '../../paths';
+import { endMarked, namedCommand, watchGroups } from '../../platform/leftovers';
 import type { Platform } from '../../platform/Platform';
 import { testCommandFor } from '../../secrets/inject';
 import {
@@ -60,6 +61,11 @@ export const TEST_TIMEOUT_MS = 30 * 60_000;
 const GIT_TIMEOUT_MS = 120_000;
 /** Kept of the output while it runs: well over what is shown, so a secret at the cut is whole when it is masked. */
 const RAW_TAIL = 100_000;
+
+/** What the test command starts inherits it, so what is left of that can be found (`endMarked`). */
+const CHECK_MARK = 'SHELLIE_CHECK_RUN';
+/** The last look at what runs is this long before the time limit. */
+const LAST_LOOK_MS = 2_000;
 
 const NESTED_GIT = 'nested-git';
 
@@ -160,18 +166,40 @@ export async function testOutcome(
       output: shown(),
     });
   };
+  // Of this run alone: the person may run the same command in the same worktree.
+  const mark = randomUUID();
+  const started = watchGroups(mark);
+  const ending = new AbortController();
+  // While it is there: what it started is not known as its own afterwards.
+  const stop = () => void started.look().then(() => ending.abort());
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) ending.abort();
+  const timeoutMs = d.testTimeoutMs ?? TEST_TIMEOUT_MS;
+  const lastLook = setTimeout(
+    () => void started.look(),
+    timeoutMs - LAST_LOOK_MS,
+  );
   try {
-    await d.run(d.platform.shellCommand(command), {
-      cwd: o.worktree,
-      input: '',
-      timeoutMs: d.testTimeoutMs ?? TEST_TIMEOUT_MS,
-      // Nobody is watching: tools that would wait for changes or write new snapshots do not when they see this.
-      env: { CI: 'true', ...env },
-      signal,
-      onLine,
-      bothOutputs: true,
-      ownGroup: true,
-    });
+    const running = d.run(
+      namedCommand(d.platform.shellCommand(command), mark),
+      {
+        cwd: o.worktree,
+        input: '',
+        timeoutMs,
+        // Nobody is watching: tools that would wait for changes or write new snapshots do not when they see this.
+        env: { CI: 'true', ...env, [CHECK_MARK]: mark },
+        signal: ending.signal,
+        onLine: (line) => {
+          started.soon();
+          onLine(line);
+        },
+        bothOutputs: true,
+        ownGroup: true,
+      },
+    );
+    started.soon();
+    await running;
+    signal.throwIfAborted();
     return ended(0);
   } catch (e) {
     signal.throwIfAborted();
@@ -179,6 +207,11 @@ export async function testOutcome(
     // The counts of a run that was cut off are not its outcome.
     if (timedOut(e)) return outcome('timed-out', { command, output: shown() });
     return outcome('not-run', { command, output: d.mask(errorMessage(e)) });
+  } finally {
+    clearTimeout(lastLook);
+    signal.removeEventListener('abort', stop);
+    await started.end();
+    await endMarked(CHECK_MARK, mark);
   }
 }
 

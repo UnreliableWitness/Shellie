@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   readFileSync,
@@ -26,7 +27,7 @@ import {
   git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
-import { sleepCmd, testPlatform } from '../../test-helpers/shell';
+import { isWindows, sleepCmd, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
 import {
   baselineOf,
@@ -604,6 +605,88 @@ describe('the tests of a repository', () => {
       output: 'bad file',
       person: false,
     });
+  });
+});
+
+describe.skipIf(isWindows)('what the tests leave running', () => {
+  const SHELL = existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
+  const LOOP = 'while true; do echo x; sleep 1; done';
+  const pidsIn = (name: string) => {
+    const file = path.join(path.dirname(worktree), name);
+    if (!existsSync(file)) return [];
+    return readFileSync(file, 'utf8').trim().split('\n').map(Number);
+  };
+  const alive = (pid: number) =>
+    spawnSync('kill', ['-0', String(pid)]).status === 0;
+  const mine: number[] = [];
+  /** Tests that start a server of node and a loop of a shell, each in a group of its own, and take `ms`. */
+  const leaving = (ms: number) => {
+    gated.run = { test: 'node ../tests.cjs' };
+    writeFileSync(
+      path.join(path.dirname(worktree), 'tests.cjs'),
+      `const cp=require('node:child_process');const fs=require('node:fs');const path=require('node:path');
+for(const [file,args] of [[process.execPath,['-e','setTimeout(()=>{},60000)']],[${JSON.stringify(SHELL)},['-c',${JSON.stringify(LOOP)}]]]){
+const c=cp.spawn(file,args,{detached:true,stdio:'ignore'});c.unref();
+fs.appendFileSync(path.join(__dirname,'left'),c.pid+'\\n');}
+console.log('started');process.exitCode=3;setTimeout(()=>{},${ms});`,
+    );
+  };
+  const ended = async () => {
+    expect(pidsIn('left')).toHaveLength(2);
+    await vi.waitFor(() => expect(pidsIn('left').filter(alive)).toEqual([]));
+  };
+  afterEach(() => {
+    for (const pid of [...pidsIn('left'), ...mine.splice(0)])
+      if (alive(pid)) spawnSync('kill', ['-9', '--', `-${pid}`]);
+  });
+  const testIt = (over: Partial<CheckDeps> = {}, s = signal) =>
+    testOutcome({ ...deps, ...over }, { repo: deps.repo('r1')!, worktree }, s);
+
+  it('ends with them, and nothing that ran before', async () => {
+    // A server and a loop of a person, in the same worktree and the same words.
+    for (const [file, args] of [
+      [process.execPath, ['-e', 'setTimeout(()=>{},60000)']],
+      [SHELL, ['-c', LOOP]],
+    ] as const) {
+      const c = spawn(file, args, {
+        cwd: worktree,
+        detached: true,
+        stdio: 'ignore',
+      });
+      mine.push(c.pid!);
+    }
+    leaving(1500);
+    expect(await testIt()).toMatchObject({ result: 'failed', exitCode: 3 });
+    await ended();
+    expect(mine.map(alive)).toEqual([true, true]);
+  });
+
+  it('ends when they are out of time', async () => {
+    leaving(30_000);
+    expect(await testIt({ testTimeoutMs: 2500 })).toMatchObject({
+      result: 'timed-out',
+    });
+    await ended();
+  });
+
+  it('ends when they are stopped, before anything was looked at', async () => {
+    leaving(30_000);
+    const c = new AbortController();
+    const testing = testIt(
+      {
+        run: (cmd, o) =>
+          runWithInput(cmd, {
+            ...o,
+            onLine: (l) => {
+              if (l.includes('started')) c.abort();
+              o.onLine?.(l);
+            },
+          }),
+      },
+      c.signal,
+    );
+    await expect(testing).rejects.toThrow();
+    await ended();
   });
 });
 

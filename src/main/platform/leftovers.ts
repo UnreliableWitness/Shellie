@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import type { Command } from './Platform';
 
 /** Every process with its environment as text; empty when it cannot be read, and then nothing is ended. */
 const listed = (os: NodeJS.Platform): Promise<string> =>
@@ -50,6 +51,24 @@ export async function endMarked(
       // Gone by itself.
     }
 }
+
+/**
+ * The command under a small shell that has `name` in its own command and stays until the end, for `watchGroups`: a
+ * command such as `npm test` says nothing of whose it is, and its shell gives way to it. Its exit code is the command's.
+ */
+export const namedCommand = (
+  cmd: Command,
+  name: string,
+  os: NodeJS.Platform = process.platform,
+): Command =>
+  os === 'win32'
+    ? cmd
+    : {
+        ...cmd,
+        command: '/bin/sh',
+        // `name` is the shell's `$0`; without a command after it the shell would give way too.
+        args: ['-c', '"$@"; exit $?', name, cmd.command, ...cmd.args],
+      };
 
 /** Between two looks. */
 const LOOK_GAP_MS = 3_000;

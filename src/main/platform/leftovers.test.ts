@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { endMarked, watchGroups } from './leftovers';
+import { endMarked, namedCommand, watchGroups } from './leftovers';
 
 describe('endMarked', () => {
   const list = async () =>
@@ -30,6 +31,38 @@ describe('endMarked', () => {
 
   it('leaves Windows to the tree kill', async () => {
     expect(await ended('win32')).toEqual([]);
+  });
+});
+
+describe('namedCommand', () => {
+  const cmd = {
+    command: '/bin/sh',
+    args: ['-c', 'exit "$X"'],
+    env: { X: '3' },
+  };
+
+  it.skipIf(process.platform === 'win32')(
+    'runs the command as it is, under a shell that carries the name to the end',
+    () => {
+      const named = namedCommand(cmd, 'n-1');
+      expect(named.env).toEqual({ X: '3' });
+      expect(named.args).toContain('n-1');
+      const { status } = spawnSync(named.command, named.args, {
+        env: { ...process.env, ...named.env },
+      });
+      expect(status).toBe(3);
+      const odd = namedCommand(
+        { command: '/bin/echo', args: ['a  b', '$HOME', "'"] },
+        'n-1',
+      );
+      expect(spawnSync(odd.command, odd.args).stdout.toString()).toBe(
+        "a  b $HOME '\n",
+      );
+    },
+  );
+
+  it('is the command itself on Windows', () => {
+    expect(namedCommand(cmd, 'n-1', 'win32')).toBe(cmd);
   });
 });
 
