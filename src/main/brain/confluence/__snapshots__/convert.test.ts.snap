@@ -1,0 +1,82 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`storageToMarkdown > converts the real page editor 1`] = `
+"> **Panel:** custom panel
+
+> **Tip:** success panel
+
+> **Info:** info panel
+
+- we decided
+
+\`\`\`sql
+select 1
+\`\`\`
+
+**Exp**
+
+inside
+
+[Architecture](Architecture.md) [abs](Architecture.md) redDONE\`code\`
+
+[https://example.com/](https://example.com/)"
+`;
+
+exports[`storageToMarkdown > converts the real page every-macro 1`] = `
+"## Code
+
+**pay.ts**
+
+\`\`\`typescript
+const a = 1 < 2 && "x";
+
+// ]] keeps
+export default a;
+\`\`\`
+
+## Panels
+
+> **Info:** This is info.
+
+> **Note:** This is note.
+
+> **Tip:** This is tip.
+
+> **Warning:** This is warning.
+
+> **Custom:** A panel with a [link](https://example.com/?a=1&b=2).
+
+**More**
+
+Hidden text.
+
+## Status and people
+
+IN PROGRESS by a person on 2026-12-23. é — 🙂
+
+## Tasks
+
+- [ ] Write tests
+- [x] Draw plan
+
+## Table
+
+| Name | Port |
+| --- | --- |
+| API | 8080 \\| tcp |
+| Merged |  |
+
+## Layout
+
+Left column.
+
+Right column.
+
+## Not copied
+
+[Confluence macro "jira" is not copied: open the page](https://acme.atlassian.net/wiki/spaces/HB/pages/10)
+
+An excerpt with text.
+
+[Confluence macro "excerpt" is not copied: open the page](https://acme.atlassian.net/wiki/spaces/HB/pages/10)"
+`;
