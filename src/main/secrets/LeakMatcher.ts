@@ -244,15 +244,17 @@ export class LeakMatcher {
    * Masks a chunk of a terminal stream: `carry` is what the previous call held back. Values are looked for in the
    * readable text (see `readable`), so one wrapped by the agent's renderer is still found; the raw span it covers,
    * escape sequences and line breaks inside it included, becomes `[NAME]`. The end of the chunk that could still
-   * become a value with the next chunk is held back as the new carry; `final` (no next chunk) holds nothing.
+   * become a value with the next chunk is held back as the new carry; `final` (no next chunk) holds nothing. `ends`:
+   * where each `[NAME]` ends in the text.
    */
   mask(
     text: string,
     carry = '',
     final = false,
-  ): { text: string; carry: string; hits: LeakHit[] } {
+  ): { text: string; carry: string; hits: LeakHit[]; ends: number[] } {
     const s = carry + text;
-    if (this.empty || s === '') return { text: s, carry: '', hits: [] };
+    if (this.empty || s === '')
+      return { text: s, carry: '', hits: [], ends: [] };
     const r = readable(s);
     const raw = (k: number) => (r.at ? r.at[k]! : k);
     const { matches: found, node } = this.scan(r.text);
@@ -280,13 +282,15 @@ export class LeakMatcher {
     let out = '';
     let pos = 0;
     const hits: LeakHit[] = [];
+    const ends: number[] = [];
     for (const m of matches) {
       if (m.end > cut) break;
       out += `${s.slice(pos, m.start)}[${m.hit.name}]`;
       pos = m.end;
       hits.push({ ...m.hit });
+      ends.push(out.length);
     }
     out += s.slice(pos, cut);
-    return { text: out, carry: s.slice(cut), hits };
+    return { text: out, carry: s.slice(cut), hits, ends };
   }
 }

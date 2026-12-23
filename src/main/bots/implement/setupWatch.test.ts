@@ -10,7 +10,7 @@ import { createSteps, type StepsDeps } from './steps';
 const mask: MaskPart = (data, _carry, _final) => ({
   text: data.replaceAll('hunter22', '[KEY]'),
   carry: '',
-  found: data.split('hunter22').length - 1,
+  ends: [],
 });
 const b = aBuild({ step: 'task', setUp: false });
 

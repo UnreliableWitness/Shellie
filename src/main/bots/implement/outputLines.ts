@@ -36,16 +36,14 @@ export function outputLines(rows = SCREEN_ROWS) {
       gone += over;
     }
   };
-  /** `isAlone`: nothing stays behind it on its line. */
-  const put = (text: string, isAlone: boolean) => {
+  const put = (text: string) => {
     const was = lines[row];
     if (col < LINE_KEPT) {
       const before = was.length < col ? was.padEnd(col) : was.slice(0, col);
-      lines[row] =
-        `${before}${text}${isAlone ? '' : was.slice(col + text.length)}`.slice(
-          0,
-          LINE_KEPT,
-        );
+      lines[row] = `${before}${text}${was.slice(col + text.length)}`.slice(
+        0,
+        LINE_KEPT,
+      );
     }
     col += text.length;
   };
@@ -99,7 +97,7 @@ export function outputLines(rows = SCREEN_ROWS) {
     }
   };
 
-  const write = (chunk: string, isAlone = false): void => {
+  const write = (chunk: string): void => {
     const s = rest + chunk;
     rest = '';
     let i = 0;
@@ -125,13 +123,13 @@ export function outputLines(rows = SCREEN_ROWS) {
         col = Math.max(0, col - 1);
         i += 1;
       } else if (c === '\t') {
-        put(' '.repeat(8 - (col % 8)), isAlone);
+        put(' '.repeat(8 - (col % 8)));
         i += 1;
       } else if (c < ' ' || c === '\x7f') i += 1;
       else {
         let end = i + 1;
         while (end < s.length && s[end] >= ' ' && s[end] !== '\x7f') end += 1;
-        put(s.slice(i, end), isAlone);
+        put(s.slice(i, end));
         i = end;
       }
     }
@@ -146,6 +144,10 @@ export function outputLines(rows = SCREEN_ROWS) {
 
   return {
     write,
+    /** Takes away what stands behind the cursor on its line. */
+    clearRest: (): void => {
+      lines[row] = lines[row].slice(0, col);
+    },
     lines: shown,
     /** The lines as they would be with `chunk` written too. */
     linesWith: (chunk: string): string[] => {

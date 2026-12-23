@@ -42,8 +42,8 @@ const matcher = LeakMatcher.from([
   { name: 'API_KEY', env: 'development', value: SECRET },
 ]);
 const mask: MaskPart = (data, carry, final) => {
-  const { hits, ...r } = matcher.mask(data, carry, final);
-  return { ...r, found: hits.length };
+  const { hits: _, ...r } = matcher.mask(data, carry, final);
+  return r;
 };
 const make = () =>
   createBuildLive({
@@ -220,6 +220,14 @@ describe('what a command prints', () => {
     const text = out!.lines.join('\n');
     expect(text).toContain('key=');
     expect(text).not.toMatch(/horse|battery|correct/);
+  });
+
+  it('keeps the other lines of a chunk with a secret in it as they are', async () => {
+    const out = await printing(
+      'Building project\nold old old old old',
+      `\x1b[1;1H|\x1b[2;1H${SECRET}\r\nready`,
+    );
+    expect(out!.lines).toEqual(['|uilding project', '[API_KEY]', 'ready']);
   });
 
   it('knows the last line, for why a setup was ended', async () => {

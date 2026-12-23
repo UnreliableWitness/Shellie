@@ -28,14 +28,14 @@ import type { LiveLogs } from './liveLog';
 import { outputLines, type OutputLines } from './outputLines';
 
 /**
- * Takes the secrets out of a text that comes in parts (`LeakWatch.mask`): `carry` may be the start of one, `found` is
- * how many there were.
+ * Takes the secrets out of a text that comes in parts (`LeakWatch.mask`): `carry` may be the start of one, `ends` is
+ * where the name of each one that was taken out ends.
  */
 export type MaskPart = (
   data: string,
   carry: string,
   final: boolean,
-) => { text: string; carry: string; found: number };
+) => { text: string; carry: string; ends: number[] };
 
 type Of = Pick<Build, 'id' | 'project' | 'taskId'>;
 type Tone = BuildLogLine['tone'];
@@ -214,8 +214,14 @@ export function createBuildLive(d: {
     const r = out.mask(out.pending, out.carry, final);
     out.pending = '';
     out.carry = r.carry;
-    // The name is shorter or longer than the value: what stood behind it can be the end of one.
-    out.screen.write(r.text, r.found > 0);
+    let from = 0;
+    for (const end of r.ends) {
+      out.screen.write(r.text.slice(from, end));
+      // The name is shorter or longer than the value: what stood behind it can be the end of one.
+      out.screen.clearRest();
+      from = end;
+    }
+    out.screen.write(r.text.slice(from));
   };
   const shown = (s: State): BuildOutput | null => {
     const { out } = s;
@@ -229,7 +235,7 @@ export function createBuildLive(d: {
       out.carry === ''
         ? drawn
         : clean(out.screen.linesWith(out.carry).join('\n'));
-    const { text } = whole.found > drawn.found ? whole : drawn;
+    const { text } = whole.ends.length > drawn.ends.length ? whole : drawn;
     const hide = s.folders?.hide ?? ((t: string) => t);
     return {
       command: out.command,
