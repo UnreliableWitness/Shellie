@@ -1,6 +1,8 @@
-import { ChevronDown12Regular } from '@fluentui/react-icons';
+import { Bot16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
+import { startName, type StartableBot } from '../../shared/botStart';
+import type { BotTarget } from '../../shared/botTracker';
 import type { DefaultTerminals } from '../../shared/terminals';
 import { api } from '../api';
 import { PopupMenu } from './ui';
@@ -8,7 +10,7 @@ import { PopupMenu } from './ui';
 /**
  * A Start button with a chevron next to it: a menu of the installed agents, the ones ticked in Settings marked as the
  * default; picking one starts the task with that agent (#313). Clicks stay inside, so a sprint row does not open
- * its work item.
+ * its work item. Under them the bots that can be started on the item (`bots`); one that cannot now says why.
  */
 export function StartAgentMenu({
   label,
@@ -17,6 +19,9 @@ export function StartAgentMenu({
   verb = 'Start',
   markDefaults = true,
   onPick,
+  onStart,
+  bots,
+  onAway,
   children,
 }: {
   /** The work item's label, for the button's name. */
@@ -27,15 +32,48 @@ export function StartAgentMenu({
   verb?: string;
   /** Marks the agents ticked in Settings as "(default)": what the main button starts. Off where it does not. */
   markDefaults?: boolean;
-  onPick: (agent: AgentId) => void;
-  /** The Start button. */
-  children: ReactNode;
+  /** Left out where the agent is chosen later (New task). */
+  onPick?: (agent: AgentId) => void;
+  /** "Start a task" in the menu, where there is no Start button and no agent to pick. */
+  onStart?: () => void;
+  bots?: {
+    connectionId: string;
+    item: BotTarget;
+    /** Their names, as they were when the page opened. */
+    known: StartableBot[];
+    onPick: (bot: StartableBot) => void;
+  };
+  /** Puts away what the row says of a bot. */
+  onAway?: () => void;
+  /** The Start button; left out in a row that says what a bot does. */
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [found, setFound] = useState<AgentId[] | null>(null);
   const [defaults, setDefaults] = useState<DefaultTerminals | null>(null);
+  /** The bots with why one cannot now; null until that was asked. */
+  const [asked, setAsked] = useState<StartableBot[] | null>(null);
   const close = useCallback(() => setOpen(false), []);
+  const { connectionId, item } = bots ?? {};
+  const { itemId, repo } = item ?? {};
+  const hasBots = (bots?.known.length ?? 0) > 0;
+
+  useEffect(() => {
+    if (!open || !hasBots || !connectionId || itemId === undefined) return;
+    let live = true;
+    setAsked(null);
+    void api()
+      .invoke('bot:startable', connectionId, { itemId, repo: repo ?? null })
+      // Not answered: the start itself still says why when it cannot.
+      .then(
+        (all) => live && setAsked(all),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [open, hasBots, connectionId, itemId, repo]);
 
   useEffect(() => {
     if (!open) return;
@@ -59,7 +97,8 @@ export function StartAgentMenu({
   }, [open]);
 
   // Nothing detected is no reason to hide the choice: every agent then shows.
-  const agents = found?.length ? found : AGENT_IDS;
+  const agents = !onPick ? [] : found?.length ? found : AGENT_IDS;
+  const what = hasBots ? (onPick ? 'agent or bot' : 'bot') : 'agent';
   return (
     <span className="split-btn" onClick={(e) => e.stopPropagation()}>
       {children}
@@ -67,8 +106,12 @@ export function StartAgentMenu({
         ref={setAnchor}
         type="button"
         className={className}
-        aria-label={`Choose the agent for ${label}`}
-        title={`${verb} with another agent`}
+        aria-label={`Choose the ${what} for ${label}`}
+        title={
+          onPick
+            ? `${verb} with another agent${hasBots ? ', or start a bot' : ''}`
+            : 'Start a bot'
+        }
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -92,7 +135,7 @@ export function StartAgentMenu({
               aria-label={AGENT_LABELS[id]}
               onClick={() => {
                 setOpen(false);
-                onPick(id);
+                onPick?.(id);
               }}
             >
               <span className="menu-title">
@@ -102,6 +145,65 @@ export function StartAgentMenu({
               </span>
             </button>
           ))}
+        {onStart && (
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              setOpen(false);
+              onStart();
+            }}
+          >
+            <span className="menu-title">Start a task</span>
+          </button>
+        )}
+        {hasBots && (onPick ? found !== null : true) && (
+          <>
+            {(onPick || onStart) && (
+              <div role="separator" className="menu-sep" />
+            )}
+            {(asked ?? bots?.known ?? []).map((bot) => (
+              <button
+                key={bot.botId}
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                aria-label={startName(bot)}
+                // aria-disabled, not disabled: with the keys one still gets there and hears why.
+                aria-disabled={bot.why !== null || undefined}
+                aria-description={bot.why ?? undefined}
+                onClick={() => {
+                  if (bot.why !== null) return;
+                  setOpen(false);
+                  bots?.onPick(bot);
+                }}
+              >
+                <span className="menu-title menu-bot">
+                  <Bot16Regular aria-hidden="true" />
+                  {startName(bot)}
+                </span>
+                {bot.why && <span className="menu-desc">{bot.why}</span>}
+              </button>
+            ))}
+          </>
+        )}
+        {onAway && (
+          <>
+            <div role="separator" className="menu-sep" />
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                onAway();
+              }}
+            >
+              <span className="menu-title">Clear this message</span>
+            </button>
+          </>
+        )}
       </PopupMenu>
     </span>
   );

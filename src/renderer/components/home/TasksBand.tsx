@@ -18,7 +18,7 @@ import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
 import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
-import { StartAgentMenu } from '../StartAgentMenu';
+import { ItemStart, useStartableBots } from '../bots/ItemBots';
 import { WorkItemTypeIcon } from '../ui';
 import { Band } from './Band';
 
@@ -97,6 +97,9 @@ function UpNextRow({
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const label = `${item.type} ${item.id} ${item.title}`;
+  const bots = useStartableBots(connectionId);
+  const github =
+    connections.find((c) => c.id === connectionId)?.provider === 'github';
   // Several repos share the project: New task asks which one.
   const { starting, start: startTask } = useStartTask(
     repoId,
@@ -127,18 +130,21 @@ function UpNextRow({
         <WorkItemTypeIcon type={item.type} connectionId={connectionId} />{' '}
         {item.id} {item.title}
       </span>
-      {repoId && linked.length === 1 ? (
-        <StartAgentMenu
-          label={label}
-          className="btn"
-          disabled={starting}
-          onPick={(agent) => start(agent)}
-        >
-          {startButton}
-        </StartAgentMenu>
-      ) : (
-        startButton
-      )}
+      <ItemStart
+        connectionId={connectionId}
+        item={{ itemId: Number(item.id), repo: github ? item.project : null }}
+        title={item.title}
+        label={label}
+        className="btn"
+        bots={bots}
+        disabled={starting}
+        onPick={
+          repoId && linked.length === 1 ? (agent) => start(agent) : undefined
+        }
+        onStart={repoId ? () => start() : undefined}
+      >
+        {startButton}
+      </ItemStart>
     </div>
   );
 }

@@ -574,13 +574,16 @@ button.navmark:hover {
   color: var(--muted);
   font-size: 12px;
 }
-.menu-item:disabled {
+.menu-item:disabled,
+.menu-item[aria-disabled='true'] {
   cursor: default;
 }
-.menu-item:disabled:hover {
+.menu-item:disabled:hover,
+.menu-item[aria-disabled='true']:hover {
   background: none;
 }
-.menu-item:disabled .menu-title {
+.menu-item:disabled .menu-title,
+.menu-item[aria-disabled='true'] .menu-title {
   color: var(--muted);
 }
 .menu-note {

@@ -1954,3 +1954,78 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .build-tab-head > .actions {
   margin: 0;
 }
+
+/* What a bot does with a work item, in the row of that item (Sprint, Up next). */
+.item-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+.item-bot-says {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+button.item-bot-says {
+  cursor: pointer;
+}
+button.item-bot-says:hover .item-bot-text {
+  color: var(--link);
+  text-decoration: underline;
+}
+.item-bot-says > svg {
+  flex: none;
+  color: var(--muted);
+}
+.item-bot-says.is-busy > svg {
+  color: var(--accent);
+}
+.item-bot-says.is-yours > svg {
+  color: var(--warn);
+}
+.item-bot-says.is-failed > svg {
+  color: var(--red);
+}
+.item-bot-says.is-done > svg {
+  color: var(--green);
+}
+.item-bot-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.item-bot-says.is-waits .item-bot-text {
+  color: var(--muted);
+}
+.ibtn.item-bot-off {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.btn.item-bot-more {
+  flex: none;
+  height: 24px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: none;
+}
+.btn.item-bot-more:hover,
+.btn.item-bot-more[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+.menu-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

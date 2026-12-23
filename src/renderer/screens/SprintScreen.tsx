@@ -5,6 +5,7 @@ import {
   ArrowClockwise16Regular,
   ArrowCollapseAll16Regular,
   ArrowExpandAll16Regular,
+  Bot16Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Search16Regular,
@@ -19,7 +20,8 @@ import type {
   WorkItemSummary,
 } from '../../shared/types';
 import { api, tryInvoke } from '../api';
-import { StartAgentMenu } from '../components/StartAgentMenu';
+import { ItemStart, useStartableBots } from '../components/bots/ItemBots';
+import type { StartableBot } from '../../shared/botStart';
 import {
   CheckMenu,
   PageHeader,
@@ -36,7 +38,7 @@ import { formatDuration, type LocalItemTime } from '../../shared/time';
 import { eur, sprintDates } from '../format';
 import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
 import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
-import { activeConnection, useStore } from '../store';
+import { activeConnection, BOT_TAB, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
 import {
   NO_SPRINT_FILTER,
@@ -225,7 +227,34 @@ function TaskCell({
   cost: number;
 }) {
   const openTask = useStore((s) => s.openTask);
+  const setTab = useStore((s) => s.setTab);
+  const bot = useStore((s) => s.botWork[task.id]);
   const s = taskStatusOf(task);
+  // What the bot does there says more than that the task is active.
+  if (bot && task.status !== 'done') {
+    const says = bot.says.replace(/^Bot\b/, 'Implementer');
+    const state =
+      bot.state === 'stuck' ? 'failed' : bot.yours ? 'yours' : 'busy';
+    return (
+      <button
+        type="button"
+        className={`item-bot-says is-${state}`}
+        aria-label={`Open the task for ${label}: ${says}`}
+        title={cost > 0 ? `${says}, ${eur(cost)}` : says}
+        onClick={(e) => {
+          e.stopPropagation();
+          setTab(task.id, BOT_TAB);
+          openTask(task.id);
+        }}
+      >
+        <Bot16Regular aria-hidden="true" />
+        <span className="item-bot-text">
+          <span className="item-bot-name">Implementer </span>
+          {says.replace(/^Implementer /, '')}
+        </span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -272,7 +301,10 @@ function Row({
   columns,
   notAdded,
   reading,
+  bots,
 }: {
+  /** The bots that can be started on an item of this project. */
+  bots: StartableBot[];
   row: SprintRow;
   /** A GitHub issue whose repository is not known yet: Start waits. */
   reading: boolean;
@@ -405,18 +437,23 @@ function Row({
           >
             Add its repository
           </button>
-        ) : repoId && !chooseRepo ? (
-          <StartAgentMenu
+        ) : (
+          <ItemStart
+            connectionId={connectionId}
+            item={{ itemId: Number(w.id), repo: github ? w.project : null }}
+            title={w.title}
             label={label}
             className="btn btn-primary sprint-start"
+            bots={bots}
             disabled={starting}
-            onPick={(agent) => void start(agent)}
+            // No repo, or New task picks the repo and its agents: no agents in the menu.
+            onPick={
+              repoId && !chooseRepo ? (agent) => void start(agent) : undefined
+            }
+            onStart={repoId ? () => void start() : undefined}
           >
             {startButton}
-          </StartAgentMenu>
-        ) : (
-          // No repo, or New task picks the repo and its agents: no agent menu.
-          startButton
+          </ItemStart>
         )}
       </span>
     </div>
@@ -476,6 +513,13 @@ function SprintGrid({
     key: rowKey(provider, r),
     task: taskFor(r.item, connectionId, provider, tasks, repos),
   }));
+  const bots = useStartableBots(connectionId);
+  const botWork = useStore((s) => s.botWork);
+  const onItems = useStore((s) => s.onItems);
+  // Words of a bot need more room than a Start button.
+  const saysMore =
+    onItems.some((i) => i.project === connectionId) ||
+    shown.some(({ task }) => task && botWork[task.id]);
   // One ledger read for every shown task, not one per row.
   const costs = useTaskCosts(
     shown.flatMap(({ task }) => (task ? [task.id] : [])),
@@ -488,6 +532,7 @@ function SprintGrid({
         'grid sprint-grid',
         !columns.remaining && 'no-remaining',
         !columns.time && 'no-time',
+        saysMore && 'has-bots',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -521,6 +566,7 @@ function SprintGrid({
             columns={columns}
             notAdded={github && !reading && issueRepo(r.item.project) === null}
             reading={reading}
+            bots={bots}
             connectionId={connectionId}
             task={task}
             cost={task ? (costs[task.id] ?? 0) : 0}

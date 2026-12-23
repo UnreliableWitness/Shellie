@@ -578,6 +578,72 @@ describe('Sprint page', () => {
     expect(calls.some((c) => c.channel === 'shell:openExternal')).toBe(false);
   });
 
+  it('a row offers the bots, also with several repositories, and shows what one does in a task', async () => {
+    const bot = {
+      botId: 'implementer',
+      name: 'Implementer',
+      kind: 'implementer' as const,
+      practising: false,
+      why: null,
+    };
+    const { calls } = fake({
+      'bot:startable': () => [bot],
+      'bot:start': () => ({ ok: true }),
+      'bot:work': () => ({
+        t1: {
+          project: 'c1',
+          buildId: 'b1',
+          state: 'busy',
+          yours: false,
+          says: 'Bot is building',
+        },
+      }),
+    });
+    useStore.setState({
+      repos: [repo, { ...repo, id: 'r2', name: 'api' }],
+      tasks: [task({})],
+    });
+    render(<Shell />);
+    act(() =>
+      useStore.getState().setBotWork({
+        t1: {
+          project: 'c1',
+          buildId: 'b1',
+          state: 'busy',
+          yours: false,
+          says: 'Bot is building',
+        },
+      }),
+    );
+    const table = await grid();
+    expect(table).toHaveClass('has-bots');
+    await userEvent.click(
+      await within(table).findByRole('button', {
+        name: 'Choose the bot for Task 5 Store the address',
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Implementer' }),
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'bot:start')?.args).toEqual([
+        'c1',
+        'implementer',
+        { itemId: 5, repo: null, title: 'Store the address' },
+      ]),
+    );
+    await userEvent.click(
+      within(table).getByRole('button', {
+        name: 'Open the task for Issue 2 Estimated delivery date: Implementer is building',
+      }),
+    );
+    expect(useStore.getState()).toMatchObject({
+      selectedTaskId: 't1',
+      tabByTask: { t1: 'bot' },
+    });
+    expect(calls.some((c) => c.channel === 'shell:openExternal')).toBe(false);
+  });
+
   it('Start never picks a discovered repo', async () => {
     const { calls } = fake({
       'repos:config': () => ({

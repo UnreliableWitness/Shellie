@@ -607,9 +607,11 @@
   border-top: 1px solid var(--line);
 }
 .grid.sprint-grid {
+  --sprint-task-col: 150px;
   flex: 1;
   /* Title takes what the fixed columns leave; they are as wide as their widest content, no wider. */
-  --grid-cols: 24px minmax(0, 1fr) 120px 150px 120px 130px 150px;
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 120px 130px
+    var(--sprint-task-col);
 }
 .sprint-grid .grid-head,
 .sprint-grid .grid-row {
@@ -618,7 +620,7 @@
 /* A narrow list keeps the title readable: Remaining work goes first, then Assigned to (both are in Azure DevOps). */
 @container sprint (max-width: 1060px) {
   .grid.sprint-grid {
-    --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+    --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px var(--sprint-task-col);
   }
   .sprint-grid .sprint-num {
     display: none;
@@ -626,7 +628,7 @@
 }
 @container sprint (max-width: 930px) {
   .grid.sprint-grid {
-    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px var(--sprint-task-col);
   }
   .sprint-grid .sprint-assigned {
     display: none;
@@ -634,20 +636,32 @@
 }
 /* A sprint without estimates (GitHub): no Remaining work. */
 .grid.sprint-grid.no-remaining {
-  --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px var(--sprint-task-col);
 }
 @container sprint (max-width: 930px) {
   .grid.sprint-grid.no-remaining {
-    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px var(--sprint-task-col);
   }
 }
 /* A GitHub project's open issues: no Remaining work and no Spent / est. */
 .grid.sprint-grid.no-remaining.no-time {
-  --grid-cols: 24px minmax(0, 1fr) 120px 150px 150px;
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px var(--sprint-task-col);
 }
 @container sprint (max-width: 930px) {
   .grid.sprint-grid.no-remaining.no-time {
-    --grid-cols: 24px minmax(0, 1fr) 120px 150px;
+    --grid-cols: 24px minmax(0, 1fr) 120px var(--sprint-task-col);
+  }
+}
+/* What a bot does is a sentence. A narrow list leaves its name out: the sign beside it says that it is one. */
+.grid.sprint-grid.has-bots {
+  --sprint-task-col: 268px;
+}
+@container sprint (max-width: 1060px) {
+  .grid.sprint-grid.has-bots {
+    --sprint-task-col: 180px;
+  }
+  .sprint-grid .item-bot-name {
+    display: none;
   }
 }
 .sprint-row {
