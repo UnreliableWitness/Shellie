@@ -72,7 +72,7 @@ describe('whether a repository rests after its setup failed', () => {
       until: null,
     });
     // One that is set up and goes on is the newest.
-    const now = { ...letGo, state: 'running' as const, endedAt: undefined };
+    const now = { ...letGo, state: 'running' as const, endedAt: null };
     expect(rest([now, failed(1), failed(2)], 100)).toBeNull();
   });
   it('not with other settings, nor for another repository', () => {
