@@ -148,6 +148,27 @@ interface BuildRound { session: string | null; startedAt; endedAt; tokens; eur; 
 
 # Part C: the screens (after the owner has seen the mockups)
 
-### Task 12: Run page, Bot view, switch-on, Waiting for you, task row
+Approved by the owner on 2026-12-23: `design/mockups/implementer-2/` (canvas https://claude.ai/artifact/QTc9Fy8N9DvRygL9W6AXwM). Words and layout as drawn there. The look follows the screens the app has; the mockups' sample numbers are not defaults, except the 20 000 000.
 
-Mockups in `design/mockups/implementer-2/`. The steps are written once the owner has approved them; words that say building comes later (`ImplementResult.tsx:40`, `MayTab.tsx`, `HowItWorks.tsx`) go in the same task. The write `pull-request` is added here, which asks everyone for the OK again, and the lane is turned on.
+### Task 12: What a window gets, and what it can ask
+
+**Files:** `src/shared/ipc.ts`, `src/shared/botView.ts`, `src/main/bots/botHandlers.ts`, `src/renderer/test/fakeApi` and the bot fixtures.
+
+**Produces:** `BuildView` (what the pages show of a `Build`, without paths or session ids), `BotsView.builds: BuildView[]`, the event `botWork: Record<taskId, { state: 'busy' | 'waiting' | 'stuck' }>`, and calls `build:openPulls`, `build:takeOver`, `build:stop`, `build:tryAgain`, `build:letGo`, `build:log`, `bot:buildLimitOf`.
+
+- [ ] Tests: each call refuses a build that is not in a state for it, in plain words; two presses of `build:openPulls` open each pull request once, also after one repository failed; `takeOver` ends the agent before the terminal opens and continues its session; a build's page is there after a restart.
+
+### Task 13: The run page and the task's Bot view
+
+**Files:** `src/renderer/components/bots/BuildSteps.tsx`, `BuildResult.tsx`, `src/renderer/screens/BotRunScreen.tsx`, the task page.
+
+One `BuildSteps` serves both. Boards 1 to 4. What it used, what is left today and the minutes each have a `HelpTip`.
+
+- [ ] Tests: every `BuildState` has its words and its buttons and no others; no test command, tests red before, a point nothing shows, and an open note are each said; the Bot view is there only for a bot's task; Finish says why it waits.
+
+### Task 14: Task row, Waiting for you, switching it on, and the lane goes on
+
+**Files:** `src/renderer/taskMark.ts`, the task list row, `WaitingList.tsx`, `cockpit/AllowCard.tsx`, `MayTab.tsx`, `HowItWorks.tsx`, `ImplementResult.tsx`, `src/shared/bots.ts` (write `pull-request`), `startBots.ts`, `docs/telemetry.md`, `docs/changes/2026-12-23-bots-implementer-builds.md`.
+
+- [ ] Tests: the row shows the bot's face and busy, waiting or stuck, and a person's own tabs still win when they need them; a done and a stuck build are each one row in Waiting for you; the OK is asked again and lists board 5's points; OpenCode cannot be chosen for building and says why; an older Shellie reads the bot's page as it does today; no words are left that say building comes later.
+- [ ] Look at every state in a browser with sample data, light and dark, at 1280 and at a narrow width. Then the whole suite, a real run on both test projects, the change note, pull request, merge when green.
