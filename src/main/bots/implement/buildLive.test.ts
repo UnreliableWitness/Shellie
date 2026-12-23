@@ -373,12 +373,23 @@ describe('what a save of the build says', () => {
         tidy: aTidy({
           at: 'over',
           came: 'tests',
-          aside: [{ repo: 'shop-api', commit: '0123456789abcdef', files: 1 }],
+          aside: [
+            {
+              repo: 'shop-api',
+              repoId: 'r1',
+              ref: 'refs/shellie/aside/b1/r1',
+              commit: '0123456789abcdef',
+              files: ['a.ts'],
+              gone: [],
+              more: 0,
+              loose: 1,
+            },
+          ],
         }),
       },
       [
         'Tidying up broke the tests: back to the version before',
-        'What was put back is still in git: shop-api 0123456789, with 1 file that was not committed',
+        'What was there in shop-api is kept in git: refs/shellie/aside/b1/r1, with 1 file that was not committed',
       ],
     ],
     [
@@ -396,7 +407,11 @@ describe('what a save of the build says', () => {
       { step: 'review', rounds: [round], tidy: aTidy({ at: 'back' }) },
       {
         rounds: [{ ...round, recheck: true }],
-        tidy: aTidy({ at: 'over', came: 'limit', stayed: true }),
+        tidy: aTidy({
+          at: 'over',
+          came: 'limit',
+          stayed: 'somebody may have worked here meanwhile',
+        }),
       },
       [
         'Tidying up stopped at a limit: somebody may have worked here meanwhile, so nothing was put back and Shellie checks again',

@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   failedChecks,
   holdsLane,
-  MAX_BUILD_ROUNDS,
   mustFix,
   openTidy,
+  roundsOf,
   tidyWords,
   type Build,
 } from '../../../shared/botBuild';
@@ -506,7 +506,7 @@ export function marksOf(was: Build, now: Build): Mark[] {
   if (!holdsLane(was) && now.state === 'running')
     say('A person said to try again');
   if (now.rounds.length > was.rounds.length)
-    say(`Round ${round} of at most ${MAX_BUILD_ROUNDS} begins`);
+    say(`Round ${round} of at most ${roundsOf(now)} begins`);
   const [a, b] = [was.rounds.at(now.rounds.length - 1), now.rounds.at(-1)];
   if (a && b) {
     if (!a.report && b.report?.result === 'done')
@@ -521,8 +521,8 @@ export function marksOf(was: Build, now: Build): Mark[] {
       say(tidyWords(tidied), isGood ? 'good' : 'warn');
       for (const x of tidied.aside)
         say(
-          `What was put back is still in git: ${x.repo} ${x.commit.slice(0, 10)}${x.files > 0 ? `, with ${plural(x.files, 'file')} that ${x.files === 1 ? 'was' : 'were'} not committed` : ''}`,
-          x.files > 0 ? 'warn' : undefined,
+          `What was there in ${x.repo} is kept in git: ${x.ref}${x.loose > 0 ? `, with ${plural(x.loose, 'file')} that ${x.loose === 1 ? 'was' : 'were'} not committed` : ''}`,
+          x.loose > 0 ? 'warn' : undefined,
         );
     }
     // The check of what was tidied is told by what that came to.

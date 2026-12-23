@@ -198,7 +198,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         run: () => Promise.reject(new Error('Off.')),
         left: async () => null,
         files: async () => 0,
-        back: async () => null,
+        aside: async () => [],
+        back: async () => false,
       },
       ...o.steps,
     };

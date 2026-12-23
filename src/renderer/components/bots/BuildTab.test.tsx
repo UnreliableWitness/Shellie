@@ -153,6 +153,28 @@ describe('the Bot view of a task', () => {
     );
   });
 
+  it('warns not to work in the folder while the bot tidies up', async () => {
+    show('tidying');
+    expect(
+      await screen.findByText(/Do not change anything in this folder now/),
+    ).toBeVisible();
+    expect(screen.queryByText(/finds and works around/)).toBeNull();
+  });
+
+  it('says what was put aside and how to get it back', async () => {
+    show('tidiedBack');
+    const kept = await screen.findByRole('region', {
+      name: 'Kept from the tidying up',
+    });
+    expect(kept).toHaveTextContent('basket/my notes.txt');
+    expect(kept).toHaveTextContent('basket/old-money.ts (was deleted)');
+    expect(kept).toHaveTextContent('2 of these files were not committed');
+    expect(kept).toHaveTextContent(
+      'git checkout refs/shellie/aside/b1423/r-api -- basket/discount.ts',
+    );
+    expect(screen.getByText(/finds and works around/)).toBeVisible();
+  });
+
   it('is not there for a person’s task', async () => {
     useStore.setState({ tasks: [{ ...task, botBuild: undefined }] });
     const { calls } = installFakeApi(handlers('building'));

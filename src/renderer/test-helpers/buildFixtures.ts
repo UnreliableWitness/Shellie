@@ -284,7 +284,8 @@ const TIDYING: NonNullable<Build['tidy']> = {
   workedMs: 0,
   left: null,
   shared: false,
-  stayed: false,
+  stayed: null,
+  free: false,
   files: 0,
   aside: [],
 };
@@ -333,6 +334,38 @@ const SAMPLES = {
           callAt: AT('14:40'),
           workedMs: 22 * MIN,
           checkMs: 2 * MIN,
+          report: REPORT,
+          checks: GREEN,
+        },
+      ],
+    }),
+  /** It did not end well: back to the version before, with what was there kept. */
+  tidiedBack: () =>
+    sample({
+      step: 'review',
+      tidy: {
+        ...TIDYING,
+        at: 'over',
+        came: 'time',
+        aside: [
+          {
+            repo: 'shop-api',
+            repoId: 'r-api',
+            ref: 'refs/shellie/aside/b1423/r-api',
+            commit: '3f1c2ab',
+            files: ['basket/discount.ts', 'basket/my notes.txt'],
+            gone: ['basket/old-money.ts'],
+            more: 0,
+            loose: 2,
+          },
+        ],
+      },
+      rounds: [
+        {
+          ...OPEN_ROUND,
+          workedMs: 22 * MIN,
+          checkMs: 2 * MIN,
+          callAt: AT('14:40'),
           report: REPORT,
           checks: GREEN,
         },

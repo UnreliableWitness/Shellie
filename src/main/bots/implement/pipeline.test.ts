@@ -54,6 +54,16 @@ const RED = aCheck({ state: 'failed', says: 'The tests fail.' });
 const left = (files: string[]) =>
   aCheck({ what: 'clean', state: 'failed', says: 'Not committed.', files });
 
+const ASIDE = {
+  repo: 'shop-api',
+  repoId: 'r1',
+  ref: 'refs/shellie/aside/b1/r1',
+  commit: 'abc1234',
+  files: ['src/basket.ts'],
+  gone: [],
+  more: 0,
+  loose: 0,
+};
 const LEFT = [
   { repoId: 'r1', head: 'c2', branch: 'fix/7', tip: 'c2', files: [] },
 ];
@@ -152,9 +162,10 @@ function world(plan: {
       },
       left: async () => LEFT,
       files: async () => 3,
+      aside: async () => [ASIDE],
       back: async () => {
         w.log.push('back');
-        return [{ repo: 'shop-api', commit: 'abc1234', files: 0 }];
+        return true;
       },
       ...plan.tidySteps,
     },
@@ -1463,10 +1474,12 @@ describe('a run that is cut off at any moment', () => {
         // It is looked at after a stop too, so it is always true.
         left: () => at(() => [{ ...LEFT[0], head }]),
         files: (_, signal) => stoppable(signal, 99, () => 1),
+        aside: (_, signal) => stoppable(signal, [], () => [ASIDE]),
         back: (b, signal) =>
-          stoppable(signal, null, () => {
+          stoppable(signal, false, () => {
+            expect(b.tidy?.aside).toEqual([ASIDE]);
             head = lastOf(b).checks[0].test?.commit ?? '';
-            return [];
+            return true;
           }),
       },
       reviewWorld: (_, signal) =>
@@ -1794,18 +1807,19 @@ it('is only ever ready with a clean check and a clean review of the commit that 
           },
           files: async () => 1,
           // As the real one: only from exactly what was left.
+          aside: async () => [ASIDE],
           back: async (b) => {
             await moment();
             const was = b.tidy?.left?.[0];
             if (was?.head !== String(head) || was.files.length > 0 !== dirty)
-              return null;
+              return false;
             expect(theirs, `${name}: a person's commit`).toBe(0);
             head = Number(
               b.rounds.at(-1)?.checks.find((c) => c.test)?.test?.commit,
             );
             dirty = false;
             seen.add('put back');
-            return [];
+            return true;
           },
         },
         check: async () => {
@@ -1962,9 +1976,9 @@ describe('tidying up before the review', () => {
         return tidy.run(...a);
       },
       back: async (...a) => {
-        const aside = await tidy.back(...a);
-        if (aside) head = last = good;
-        return aside;
+        const isBack = await tidy.back(...a);
+        if (isBack) head = last = good;
+        return isBack;
       },
     };
     return w;
@@ -2027,8 +2041,9 @@ describe('tidying up before the review', () => {
       tidy: {
         at: 'over',
         came,
-        stayed: false,
-        aside: [{ commit: 'abc1234' }],
+        stayed: null,
+        free: false,
+        aside: [ASIDE],
       },
     });
     expect(b.rounds[0].checks).toEqual([aCheck()]);
@@ -2161,7 +2176,7 @@ describe('tidying up before the review', () => {
               throw new Error('stopped');
             }
             w.log.push('back');
-            return [];
+            return true;
           },
         },
       });
@@ -2178,20 +2193,49 @@ describe('tidying up before the review', () => {
   it('puts nothing back once a person was there, and checks what is there', async () => {
     const w = tidying({
       check: [[aCheck()], [RED], [aCheck()]],
-      tidySteps: { back: async () => null },
+      tidySteps: { back: async () => false },
     });
     const b = await w.go();
     expect(order(w)).toBe('build check tidy check check review');
     expect(b).toMatchObject({
       state: 'ready',
-      tidy: { came: 'tests', stayed: true },
+      tidy: { came: 'tests', stayed: expect.any(String), free: false },
     });
+  });
+
+  it('gives a round more when only the tidying up is to blame', async () => {
+    const why = { why: 'a submodule changed too', whole: true };
+    const w = tidying({
+      check: [[aCheck()], [RED], [RED], [RED], [RED], [aCheck()]],
+      tidySteps: { aside: async () => why },
+    });
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { stayed: why.why, free: true },
+    });
+    expect(b.rounds).toHaveLength(4);
+    expect(w.log).not.toContain('back');
+  });
+
+  it('does not begin when the setting went off while it waited', async () => {
+    let on = true;
+    const w = tidying({
+      tidy: [{ end: 'no-room' }, TIDIED],
+      tidySteps: { wanted: () => on },
+    });
+    await w.go();
+    on = false;
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(b.tidy).toBeUndefined();
+    expect(w.log.filter((x) => x === 'tidy')).toHaveLength(1);
   });
 
   it('asks the person for files that turned up, as after any good check', async () => {
     const w = tidying({
       check: [[aCheck()], [RED], [left(['notes.txt'])]],
-      tidySteps: { back: async () => null },
+      tidySteps: { back: async () => false },
     });
     expect(await w.go()).toMatchObject({
       state: 'waiting',
@@ -2233,7 +2277,8 @@ describe('tidying up before the review', () => {
           workedMs: 0,
           left: was,
           shared: false,
-          stayed: false,
+          stayed: null,
+          free: false,
           files: 0,
           aside: [],
         },
@@ -2243,7 +2288,10 @@ describe('tidying up before the review', () => {
     const w = tidying(start, true, 'moved');
     const b = await w.go();
     expect(w.log).not.toContain('back');
-    expect(b).toMatchObject({ state: 'ready', tidy: { stayed: true } });
+    expect(b).toMatchObject({
+      state: 'ready',
+      tidy: { stayed: expect.any(String) },
+    });
   });
 
   it('starts a new session when the builder’s is gone', async () => {
@@ -2289,7 +2337,8 @@ describe('tidying up before the review', () => {
           workedMs: 0,
           left: LEFT,
           shared: false,
-          stayed: false,
+          stayed: null,
+          free: false,
           files: 0,
           aside: [],
         },

@@ -384,7 +384,7 @@ Read the whole diff, and the code around it. Look for:
 - ${NO_WEAKER_TESTS}
 - ${COMMIT_ALL} Make new commits: do not amend or rebase the ones that are there.
 - ${STOP_YOURS}
-- You have ${o.minutes} minutes. What is not committed and working by then is taken back, all of it: small steps first.
+- You have ${o.minutes} minutes. If you are not done by then, everything you did here is taken back.
 
 ## Rules
 

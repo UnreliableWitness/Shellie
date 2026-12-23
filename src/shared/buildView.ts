@@ -2,9 +2,9 @@ import {
   answeredFindings,
   failedChecks,
   holdsLane,
-  MAX_BUILD_ROUNDS,
   mustFix,
   openTidy,
+  roundsOf,
   tidyWords,
   type Build,
   type BuildRound,
@@ -230,6 +230,11 @@ export type BuildView = {
   /** The round it is in, of at most so many; 0 before the first. */
   round: { now: number; of: number };
   rounds: BuildRoundView[];
+  /** What the tidying up had done and git keeps, for a person to get back; empty when nothing was put aside. */
+  aside: Omit<
+    NonNullable<Build['tidy']>['aside'][number],
+    'repoId' | 'commit'
+  >[];
   /** How far the tidying up is that goes on, or waits; null while there is none. It is a part of building. */
   tidying: 'working' | 'check' | 'back' | null;
   /** The task's home first. */
@@ -868,8 +873,18 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       review: step(2),
       pullRequest: step(3),
     },
-    round: { now: b.rounds.length - b.roundsBefore, of: MAX_BUILD_ROUNDS },
+    round: { now: b.rounds.length - b.roundsBefore, of: roundsOf(b) },
     rounds: b.rounds.map(roundView),
+    aside: (b.tidy?.aside ?? [])
+      .filter((a) => a.files.length + a.gone.length > 0)
+      .map(({ repo, ref, files, gone, more, loose }) => ({
+        repo,
+        ref,
+        files,
+        gone,
+        more,
+        loose,
+      })),
     tidying: tidying && tidying !== 'over' ? tidying : null,
     repositories: b.repositories.map((name) => {
       const w = f.task?.workspaces.find((x) => nameOf(x) === name);

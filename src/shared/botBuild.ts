@@ -294,13 +294,26 @@ const TidySchema = z.object({
   left: z.array(TidyLeftSchema).nullable(),
   /** A person may have worked in the task in between: nothing is put back. */
   shared: z.boolean(),
-  /** It was not put back, as a person may have worked there. */
-  stayed: z.boolean(),
+  /** Why it was not put back, in words; null while that is not so. */
+  stayed: z.string().nullable(),
+  /** Nothing but the tidying up came in between then: the round that puts it right is not one of the three. */
+  free: z.boolean(),
   /** The files it changed, for `tidied`. */
   files: count,
-  /** Where git still has what was put back: the last commit, and how many files are in a stash. */
+  /** All that going back takes away, per repository, as a ref in git. There before anything is put back. */
   aside: z.array(
-    z.object({ repo: z.string(), commit: z.string(), files: count }),
+    z.object({
+      repo: z.string(),
+      repoId: z.string(),
+      ref: z.string(),
+      commit: z.string(),
+      /** The files it has that differ from what was checked, and those that were not there any more. */
+      files: z.array(z.string()),
+      gone: z.array(z.string()),
+      more: count,
+      /** How many of all of these were not committed. */
+      loose: count,
+    }),
   ),
 });
 /** The one time the agent goes over its own change, after the first good check and before its review. */
@@ -448,10 +461,14 @@ export const openTidy = (
     ? b.tidy
     : null;
 
+/** How many rounds this try may have. */
+export const roundsOf = (b: Pick<Build, 'tidy' | 'roundsBefore'>): number =>
+  MAX_BUILD_ROUNDS + (b.tidy?.free && b.tidy.round > b.roundsBefore ? 1 : 0);
+
 /** What the tidying up came to, for the log and the page. */
 export function tidyWords(t: Pick<Tidy, 'came' | 'files' | 'stayed'>): string {
   const back = t.stayed
-    ? 'somebody may have worked here meanwhile, so nothing was put back and Shellie checks again'
+    ? `${t.stayed}, so nothing was put back and Shellie checks again`
     : 'back to the version before';
   switch (t.came) {
     case 'tidied':

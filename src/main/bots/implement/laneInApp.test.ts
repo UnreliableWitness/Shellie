@@ -302,7 +302,7 @@ describe('the lane in the app', () => {
       const wt = a.taskOf(b)!.worktreePath!;
       // The stand-in keeps no sessions, so it is a new one: with what that needs to know.
       expect(kinds(a)).toEqual(['clear', 'build', 'tidy', 'review']);
-      expect(b.tidy).toMatchObject({ at: 'over', came, stayed: false });
+      expect(b.tidy).toMatchObject({ at: 'over', came, stayed: null });
       expect(git(wt, 'log', '--format=%s', '-1').trim()).toBe(last);
       expect(git(wt, 'status', '--porcelain')).toBe('');
       expect(b.rounds).toHaveLength(1);

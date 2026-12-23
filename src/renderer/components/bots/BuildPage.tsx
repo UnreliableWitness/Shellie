@@ -5,6 +5,7 @@ import type { BuildingView, BuildView } from '../../../shared/buildView';
 import { HelpTip, PageHeader } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { ItemId } from './BotBits';
+import { BuildAside } from './BuildAside';
 import {
   BuildOutcome,
   BuildResult,
@@ -169,6 +170,7 @@ export function BuildPage({
             .join(' · ')}
         </p>
         <BuildOutcome b={b} acts={acts} heading={heading} />
+        <BuildAside b={b} />
         <div className="bot-cols build-cols">
           <div className="bot-main">
             <BuildSteps

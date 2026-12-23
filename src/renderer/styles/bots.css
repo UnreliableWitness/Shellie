@@ -2026,6 +2026,26 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   padding: 14px 16px;
   overflow-wrap: anywhere;
 }
+.build-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.build-aside li,
+.build-aside code {
+  overflow-wrap: anywhere;
+}
+.build-aside dl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.build-aside dd {
+  margin: 0;
+  user-select: text;
+}
 .build-body .build-criteria {
   padding: 6px 16px;
 }

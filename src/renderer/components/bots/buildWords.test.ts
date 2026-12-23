@@ -40,6 +40,7 @@ describe('where a build stands', () => {
     testingBefore: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     checking: ['Building', null, [], ['task', 'takeOver', 'stop']],
     tidying: ['Building', null, [], ['task', 'takeOver', 'stop']],
+    tidiedBack: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
     reviewing: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
     secondTry: ['Building', null, [], ['task', 'takeOver', 'stop']],
     ready: [

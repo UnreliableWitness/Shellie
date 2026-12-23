@@ -57,7 +57,7 @@ import {
   type PipelineSteps,
 } from './pipeline';
 import { followSetup, setupOverdue } from './setupWatch';
-import { putBack, tidiedFiles, tidyLeft } from './tidyBack';
+import { putBack, setAside, tidiedFiles, tidyLeft } from './tidyBack';
 
 export type StepsDeps = {
   builds: Pick<BuildStore, 'save' | 'get'>;
@@ -656,15 +656,25 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         });
         return builderCall(b, 'tidy', ask, { prompt, out }, heard, signal);
       },
-      left: async (b) => {
+      left: async (b, signal) => {
+        const late = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const hurry = () => {
+          timer = setTimeout(() => late.abort(), LAST_LOOK_MS);
+        };
+        if (signal.aborted) hurry();
+        else signal.addEventListener('abort', hurry, { once: true });
         try {
-          const soon = AbortSignal.timeout(LAST_LOOK_MS);
-          return await tidyLeft(await checkDeps(b), b, soon);
+          return await tidyLeft(await checkDeps(b), b, late.signal);
         } catch {
           return null;
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', hurry);
         }
       },
       files: async (b, signal) => tidiedFiles(await checkDeps(b), b, signal),
+      aside: async (b, signal) => setAside(await checkDeps(b), b, signal),
       back: async (b, signal) => putBack(await checkDeps(b), b, signal),
     },
 
