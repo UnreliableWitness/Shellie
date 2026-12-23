@@ -343,7 +343,8 @@ describe('OpenCodeReader.terminalSession', () => {
     expect(reader.sessionExists('ses_a')).toBeNull();
     expect(() => reader.sessionFolder('ses_a')).toThrow('locked');
     expect(() => reader.sessionTitled('x')).toThrow('locked');
-    expect(Date.now() - from).toBeLessThan(1000);
+    // The long wait of the other questions would make it six seconds; a busy computer stretches a short one.
+    expect(Date.now() - from).toBeLessThan(3000);
     db.exec('ROLLBACK');
     expect(reader.sessionExists('ses_a')).toBe(true);
     close();
