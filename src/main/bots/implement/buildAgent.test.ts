@@ -34,6 +34,8 @@ type Act =
   | { write: string; text: string }
   /** Starts a process in a group of its own, as Claude Code does for each command, and writes its number. */
   | { leave: string }
+  /** The same with a plain loop of a shell, whose environment macOS hides. */
+  | { loop: string }
   | { stderr: string }
   | { exit: number };
 
@@ -55,6 +57,7 @@ afterEach(() =>
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }),
 );
 
+const SHELL = fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
 const SCRIPT = `const fs=require('node:fs');const path=require('node:path');const cp=require('node:child_process');
 let input='';process.stdin.on('data',(d)=>(input+=d));process.stdin.on('end',async()=>{
 fs.writeFileSync(path.join(__dirname,'call.json'),JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),input,env:process.env}));
@@ -64,6 +67,7 @@ if('raw' in a)process.stdout.write(a.raw+'\\n');
 if('stderr' in a)process.stderr.write(a.stderr+'\\n');
 if('write' in a)fs.writeFileSync(a.write,a.text);
 if('leave' in a){const c=cp.spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{detached:true,stdio:'ignore'});c.unref();fs.writeFileSync(a.leave,String(c.pid));}
+if('loop' in a){const c=cp.spawn(${JSON.stringify(SHELL)},['-c','while true; do echo x; sleep 1; done'],{detached:true,stdio:'ignore'});c.unref();fs.appendFileSync(a.loop,c.pid+'\\n');}
 if('wait' in a)await new Promise((r)=>setTimeout(r,a.wait));
 if('exit' in a)process.exitCode=a.exit;
 }});`;
@@ -821,6 +825,70 @@ describe('how it ended', () => {
       y.call({ signal: c.signal, onLine: () => c.abort() }),
     ).rejects.toThrow('stopped');
     await vi.waitFor(() => expect(isAlive()).toBe(false));
+  });
+});
+
+describe.skipIf(isWindows)('a shell loop it left running', () => {
+  const pids = () => {
+    const file = path.join(root, 'loops');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').map(Number);
+  };
+  const alive = (pid: number) =>
+    spawnSync('kill', ['-0', String(pid)]).status === 0;
+  afterEach(() => {
+    for (const pid of pids())
+      if (alive(pid)) spawnSync('kill', ['-9', '--', `-${pid}`]);
+  });
+  // Only by its group: on Linux the mark would find it.
+  const over = { endMarked: async () => undefined };
+  const loop = (): Act => ({ loop: path.join(root, 'loops') });
+  const ended = async () => {
+    expect(pids()).toHaveLength(1);
+    await vi.waitFor(() => expect(pids().filter(alive)).toEqual([]));
+  };
+
+  it('ends with a call that is done', async () => {
+    const x = make(
+      [
+        { say: init },
+        { say: says('m1', [uses('t1')]) },
+        loop(),
+        { wait: 1500 },
+        { say: answers('t1') },
+        written(),
+        { say: result() },
+      ],
+      over,
+    );
+    expect(await x.call()).toEqual({ end: 'report', text: REPORT });
+    await ended();
+  });
+
+  it('ends with a call that is stopped before anything was looked at', async () => {
+    const c = new AbortController();
+    const x = make(
+      [{ say: init }, loop(), { raw: 'now' }, { wait: 30_000 }],
+      over,
+    );
+    await expect(
+      x.call({
+        signal: c.signal,
+        onLine: (l) => {
+          if (l === 'now') c.abort();
+        },
+      }),
+    ).rejects.toThrow('stopped');
+    await ended();
+  });
+
+  it('ends with a call that is out of time', async () => {
+    const x = make(
+      [{ say: says('m1', [uses('t1')]) }, loop(), { wait: 30_000 }],
+      over,
+    );
+    expect(await x.call({ timeLeftMs: 2500 })).toEqual({ end: 'timeout' });
+    await ended();
   });
 });
 
