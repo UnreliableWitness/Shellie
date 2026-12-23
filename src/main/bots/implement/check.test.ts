@@ -459,6 +459,36 @@ describe('the tests of a repository', () => {
       script(1, said);
       expect(await outcome()).toMatchObject({ result: 'not-run', exitCode: 1 });
     }
+    const node = (module: string, more: string) =>
+      `node:internal/modules/cjs/loader:1228\n  throw err;\n\nError: Cannot find module '${module}'${more}\n    at x\n`.concat(
+        '    at y\n'.repeat(12),
+        "  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v22\n",
+        'npm error Lifecycle script failed\n'.repeat(8),
+      );
+    for (const said of [
+      node('/w/node_modules/jest/bin/jest.js', ''),
+      node('C:\\w\\node_modules\\jest\\bin\\jest.js', ''),
+      node(
+        '/w/node_modules/a/b.js',
+        '\nRequire stack:\n- /w/node_modules/jest/x.js',
+      ),
+      'npm error could not determine executable to run',
+      'npm error code E404\nnpm error 404 Not Found - GET https://registry.example.test/x',
+      'npx: vitest: not found',
+    ]) {
+      script(1, said);
+      expect((await outcome()).result, said).toBe('not-run');
+    }
+    for (const said of [
+      node('./basket', '\nRequire stack:\n- /w/basket.test.js'),
+      node('/w/src/basket.js', ''),
+      node('/w/node_modules/a/b.js', '\nRequire stack:\n- /w/basket.test.js'),
+      node('/w/node_modules/a/b.js', ' imported from /w/basket.test.mjs'),
+      'Error: page not found',
+    ]) {
+      script(1, said);
+      expect((await outcome()).result, said).toBe('failed');
+    }
     script(1, 'a.cs(1,1): error CS0246: No module named x');
     expect((await outcome()).result).toBe('failed');
     // They ran: what is missing is something after them.
@@ -638,6 +668,50 @@ describe('what the tests themselves write', () => {
     expect(of(checks, 'tests').wrote).toEqual([]);
     const again = await checkIt(baseline, before, [aRound({ checks })]);
     expect(of(again, 'clean').files).toContain('forgotten.ts');
+  });
+
+  it('is not what came with a commit while they ran', async () => {
+    script(0);
+    commitFile(worktree, 'b.ts', 'x');
+    const { baseline, before } = await start();
+    commitFile(worktree, 'basket.ts', 'x');
+    run.mockImplementationOnce(async (...a) => {
+      commitFile(worktree, 'c.ts', 'x');
+      writeFileSync(path.join(worktree, 'b.ts'), 'edited');
+      writeFileSync(path.join(worktree, 'late.ts'), 'x');
+      return runWithInput(...a);
+    });
+    const checks = await checkIt(baseline, before);
+    expect(of(checks, 'clean').files.toSorted()).toEqual(['b.ts', 'late.ts']);
+    expect(of(checks, 'tests').wrote).toEqual([]);
+    const again = await checkIt(baseline, before, [aRound({ checks })]);
+    expect(of(again, 'clean').files.toSorted()).toEqual(['b.ts', 'late.ts']);
+  });
+
+  it('is told from a later commit in a submodule', async () => {
+    const lib = makeRepo('lib');
+    const add = ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q'];
+    git(worktree, ...add, lib, 'lib');
+    git(worktree, 'commit', '-q', '-m', 'lib');
+    const inner = path.join(worktree, 'lib');
+    const commit = (m: string) =>
+      git(
+        inner,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.test',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        m,
+      );
+    commit('before');
+    const { baseline, before } = await start();
+    expect(of(await checkIt(baseline, before), 'clean').files).toEqual([]);
+    commit('by the builder');
+    expect(of(await checkIt(baseline, before), 'clean').files).toEqual(['lib']);
   });
 
   it('can be a repository', async () => {

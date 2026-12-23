@@ -13,6 +13,9 @@ const read = (text: string) => {
   return counts;
 };
 
+/** So that a line can be one of jest's tests. */
+const jestStart = 'FAIL a.test.js\n';
+
 describe('what a test command printed', () => {
   it('reads vitest, with colours', () => {
     expect(
@@ -147,6 +150,38 @@ ERROR tests/test_b.py - ImportError: no module
       "src/b.ts: TS2322: Type 'y'.",
     ]);
     expect(whole('all is well').breaks).toEqual([]);
+  });
+
+  it.each<[string, string, string, string]>([
+    ['a compiler', ' ', '', 'error CS1002: x'],
+    ['a compiler, no code', ' ', '', 'error CS1002 x'],
+    ['a compiler, spaces inside', ' ', 'a', 'error CS1002 x'],
+    ['a compiler, colons', ':', '', ' error CS1002: x'],
+    ['a compiler, places', '(1', 'a', ': error CS1002: x'],
+    ['a compiler, projects', '[proj', 'a: error CS1002: x', ''],
+    ['a compiler, codes', 'error CS1', '', ' error CS1002'],
+    ['TypeScript', ':1:1', 'a', ' - error TS1: x'],
+    ['vitest', ' (1st retry', ' FAIL  a', ''],
+    ['vitest, digits', '1', ' FAIL  a (', ''],
+    ['jest file', ' (1', 'FAIL a', ''],
+    ['jest test', ' ', '  ● ', ''],
+    ['pytest', '.py - ', 'FAILED a', ''],
+    ['vstest', ' [1', 'Failed a', ''],
+    ['xunit', ' [FAIL', '[xUnit.net 1]  a', ''],
+    ['platform', ' (1', 'failed a', ''],
+    ['vitest counts', '(1', '  Tests  ', ''],
+    ['jest counts', '1', 'Tests: ', ''],
+    ['jest counts, read', '1', 'Tests: ', ' 1 total'],
+    ['pytest counts', ' in 1', '1 failed', ''],
+    ['dotnet counts', '1', 'Failed!  - Failed: ', ''],
+    ['vitest errors', ' ', '', 'Errors  1'],
+    ['a crash', 'test run was ', '', ''],
+  ])('reads a long line at once: %s', (_, again, start, end) => {
+    const n = Math.floor((3950 - start.length - end.length) / again.length);
+    const line = start + again.repeat(n) + end;
+    const from = performance.now();
+    whole(jestStart + line);
+    expect(performance.now() - from).toBeLessThan(50);
   });
 
   it('counts the errors of vitest as failures', () => {

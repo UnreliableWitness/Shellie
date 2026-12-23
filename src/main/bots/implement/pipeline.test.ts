@@ -1021,24 +1021,146 @@ describe('the time of a round', () => {
   const leftOf = (w: ReturnType<typeof world>) =>
     w.asks.map((a) => a.timeLeftMs / MIN);
 
-  it('is what is left of it for a report asked again and after a stop', async () => {
+  const failure: AgentEnd = {
+    end: 'failed',
+    reason: 'The connection was lost.',
+  };
+
+  it('is what is left of it for a report asked again', async () => {
+    const w = timed([30, 5], [NO_REPORT, done()]);
+    const b = await w.go();
+    expect(leftOf(w)).toEqual([90, 60]);
+    expect(b.rounds[0].workedMs).toBe(35 * MIN);
+  });
+
+  it('counts a limit and a stop', async () => {
+    const c = new AbortController();
     const w = timed(
-      [30, 20, 10, 5],
-      [NO_REPORT, { end: 'failed', reason: 'x' }, done()],
+      [30, 20, 5],
+      [{ end: 'limit', unused: false }, failure, done()],
     );
-    const waits = await w.go();
-    expect(waits.rounds[0].workedMs).toBe(50 * MIN);
+    await w.go();
+    const { build } = w.steps;
+    w.steps.build = async (...a) => {
+      const end = await build(...a);
+      c.abort('paused');
+      return end;
+    };
+    await w.go(c.signal);
+    w.steps.build = build;
     await w.go();
     expect(leftOf(w)).toEqual([90, 60, 40]);
   });
 
-  it('uses the round up when nothing is left, without a call', async () => {
-    const w = timed([95, 5], [{ end: 'failed', reason: 'x' }, done()]);
+  it.each([50, 95, 480])(
+    'takes nothing for calls that failed after %i minutes: a person is asked',
+    async (minutes) => {
+      const w = timed(Array(3).fill(minutes), [failure]);
+      await w.go();
+      await w.go();
+      const b = await w.go();
+      expect(b).toMatchObject({
+        state: 'waiting',
+        waitsFor: 'person',
+        reason: 'The connection was lost.',
+        failures: { count: 3 },
+        rounds: [{ workedMs: 0, usedUp: null, endedAt: null }],
+      });
+      expect(leftOf(w)).toEqual([90, 90, 90]);
+    },
+  );
+
+  it('keeps the failures when a report between them is not taken', async () => {
+    const w = timed([], [failure, failure, NO_REPORT, failure]);
+    await w.go();
+    await w.go();
+    expect(await w.go()).toMatchObject({
+      waitsFor: 'person',
+      failures: { count: 3 },
+    });
+  });
+
+  it('is over when all calls together took it', async () => {
+    const w = timed([60, 30, 5], [NO_REPORT, NO_REPORT, done()]);
+    w.steps.build = ((build) => async (b, ask, heard, signal) => {
+      const end = await build(b, ask, heard, signal);
+      return w.asks.length === 2 ? { end: 'limit', unused: false } : end;
+    })(w.steps.build);
     await w.go();
     const b = await w.go();
-    expect(b.rounds).toMatchObject([{ usedUp: 'time' }, { usedUp: null }]);
-    expect(leftOf(w)).toEqual([90, 90]);
+    expect(b.rounds).toMatchObject([
+      { usedUp: 'time', workedMs: 90 * MIN },
+      { usedUp: null },
+    ]);
+    expect(leftOf(w)).toEqual([90, 30, 90]);
   });
+
+  /** One call that speaks after ten minutes, and in which the computer then sleeps for eight hours. */
+  const slept = async (before: boolean) => {
+    let now = 0;
+    const c = new AbortController();
+    const w = world({ build: [failure, done()] });
+    const { build } = w.steps;
+    w.steps.now = () => now;
+    w.steps.build = async (b, ask, heard, signal) => {
+      if (w.asks.length > 0) return build(b, ask, heard, signal);
+      now += 10 * MIN;
+      const end = await build(b, ask, heard, signal);
+      now += 5 * MIN;
+      if (before) c.abort('restart');
+      now += 480 * MIN;
+      if (!before) c.abort('restart');
+      return end;
+    };
+    expect((await w.go(c.signal)).waitsFor).toBe('restart');
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(b.rounds).toHaveLength(1);
+    return leftOf(w);
+  };
+
+  it('does not run while the computer sleeps', async () => {
+    // Stopped as it went to sleep: until then. Only as it woke: until it last said something.
+    expect(await slept(true)).toEqual([90, 75]);
+    expect(await slept(false)).toEqual([90, 80]);
+  });
+
+  it('is not used up by a sleep nobody noticed', async () => {
+    const w = timed([480, 5], [NO_REPORT, done()]);
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(b.rounds).toHaveLength(1);
+  });
+});
+
+it('starts no agent for a build that a person ended or that was stopped', async () => {
+  for (const at of ['unchanged', 'reviewWorld'] as const)
+    for (const how of ['end', 'stop']) {
+      const c = new AbortController();
+      const w = world({});
+      const step = w.steps[at] as (...a: unknown[]) => unknown;
+      Object.assign(w.steps, {
+        [at]: async (...a: unknown[]) => {
+          if (how === 'end') w.end('taken-over');
+          else c.abort('paused');
+          return step(...a);
+        },
+      });
+      const b = await w.go(c.signal);
+      expect(b.state).toBe(how === 'end' ? 'taken-over' : 'waiting');
+      expect(w.log).not.toContain('review');
+    }
+  // Nor a new session in place of one that is gone.
+  const w = world({
+    build: [
+      () => {
+        w.end('taken-over');
+        return { end: 'session-gone' };
+      },
+    ],
+  });
+  expect((await w.go()).state).toBe('taken-over');
+  expect(w.asks).toHaveLength(1);
 });
 
 it('loses no must-fix when a round without a check came between', async () => {
@@ -1398,4 +1520,181 @@ it('begins a round anew after one that a stuck build left open', async () => {
   const w = world({ start });
   expect((await w.go()).rounds).toHaveLength(2);
   expect(w.asks[0]).toMatchObject({ resume: 's1', refused: 'Not JSON.' });
+});
+
+/**
+ * Whole builds over the real store, in which anything can happen at any moment: a commit or a file of a person, a stop,
+ * an end, a failing agent, a clock that jumps. Always the same ones, as the seed is fixed.
+ */
+it('is only ever ready with a clean check and a clean review of the commit that is there', async () => {
+  let seed = 1;
+  const chance = (): number => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-random-'));
+  const seen = new Set<string>();
+  try {
+    for (let i = 0; i < 150; i++) {
+      const store = new BuildStore(path.join(dir, String(i)));
+      await store.load();
+      const name = `run ${i}`;
+      const endsAt = chance() < 0.4 ? Math.floor(chance() * 60) : -1;
+      let [head, dirty, redAt, clock, moments] = [1, false, -1, 0, 0];
+      let [task, item, ended]: [string | null, boolean, boolean] = [
+        null,
+        false,
+        false,
+      ];
+      let [goodAt, reviewedAt] = [-1, -1];
+      let stop = new AbortController();
+
+      const moment = async () => {
+        moments += 1;
+        clock += chance() * 1e6;
+        if (chance() < 0.02) clock += 8 * 3600_000;
+        if (chance() < 0.04) head += 1;
+        if (chance() < 0.03) dirty = true;
+        else if (chance() < 0.3) dirty = false;
+        if (chance() < 0.03) stop.abort(chance() < 0.5 ? 'paused' : 'restart');
+        const b = store.get('b1');
+        if (!ended && moments === endsAt && b && holdsLane(b)) {
+          await store.save({ ...b, state: 'let-go' });
+          ended = true;
+        }
+      };
+      /** What must not begin after the build ended. */
+      const begins = (what: string) =>
+        expect(ended, `${name}: ${what}`).toBe(false);
+      const badEnd = (): AgentEnd | null => {
+        const x = chance();
+        if (x < 0.06) return { end: 'failed', reason: 'Lost.' };
+        if (x < 0.09) return { end: 'timeout' };
+        if (x < 0.12) return { end: 'limit', unused: chance() < 0.5 };
+        if (x < 0.14) return { end: 'no-room' };
+        if (x < 0.18) return { end: 'session-gone' };
+        return x < 0.22 ? NO_REPORT : null;
+      };
+      const speaks = async (heard: Heard, id: string) => {
+        await moment();
+        await heard.session(id);
+        await moment();
+        await heard.used({ tokens: 5, eur: 0 });
+      };
+      const steps: PipelineSteps = {
+        save: (b) => store.save(b),
+        kept: (id) => store.get(id),
+        now: () => clock,
+        findTask: async () => {
+          await moment();
+          return task;
+        },
+        makeTask: async () => {
+          begins('a task');
+          expect(task, name).toBeNull();
+          task = 't1';
+          await moment();
+          return { ok: true, taskId: 't1' };
+        },
+        setupDone: async () => {
+          await moment();
+          return { ok: true };
+        },
+        isStarted: async () => {
+          await moment();
+          return item;
+        },
+        startItem: async () => {
+          begins('the item');
+          item = true;
+          await moment();
+          return { ok: true };
+        },
+        baseline: async (b) => {
+          await moment();
+          return {
+            baseline: b.baseline.length > 0 ? b.baseline : [aTest()],
+            before: [],
+          };
+        },
+        build: async (_b, _ask, heard) => {
+          begins('a builder');
+          await speaks(heard, `b${moments}`);
+          head += 1;
+          if (chance() < 0.2) redAt = head;
+          await moment();
+          return badEnd() ?? done();
+        },
+        check: async () => {
+          const [commit, left_, red] = [head, dirty, head === redAt];
+          await moment();
+          if (!red && !left_) goodAt = commit;
+          return [
+            left_ ? left(['x.txt']) : aCheck({ what: 'clean' }),
+            aCheck({
+              state: red ? 'failed' : 'ok',
+              test: aTest({ commit: String(commit) }),
+            }),
+          ];
+        },
+        // The look is at one moment, and nothing happens between it and its answer.
+        unchanged: async (b) =>
+          !dirty &&
+          b.rounds.at(-1)?.checks.find((c) => c.test)?.test?.commit ===
+            String(head),
+        reviewWorld: async () => {
+          await moment();
+          return {
+            changedFiles: { 'shop-api': ['src/basket.ts'] },
+            trackedFiles: { 'shop-api': new Set<string>() },
+            worktrees: {},
+          };
+        },
+        review: async (_b, _w, heard) => {
+          begins('a reviewer');
+          const commit = head;
+          await speaks(heard, `r${moments}`);
+          await moment();
+          const bad = badEnd();
+          if (bad) return bad;
+          const fix = chance() < 0.25;
+          reviewedAt = fix ? -1 : commit;
+          return reviewed(fix ? [FIX] : []);
+        },
+      };
+
+      let b = await store.save(aBuild(NEW));
+      for (let calls = 0; holdsLane(b); calls++) {
+        expect(calls, name).toBeLessThan(200);
+        stop = new AbortController();
+        b = await advance(
+          b.waitsFor === 'person' ? goOn(b) : b,
+          steps,
+          stop.signal,
+        );
+        seen.add(b.waitsFor ?? b.state);
+      }
+      expect(store.get('b1')?.state, name).toBe(b.state);
+      expect(b.taskId, name).toBe(task);
+      if (b.state === 'ready')
+        expect([goodAt, reviewedAt, dirty], name).toEqual([head, head, false]);
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+  // The runs are worth something only when all of it happened.
+  expect([...seen].sort()).toEqual(
+    expect.arrayContaining([
+      'computer',
+      'let-go',
+      'limit',
+      'paused',
+      'person',
+      'ready',
+      'restart',
+      'stuck',
+    ]),
+  );
 });

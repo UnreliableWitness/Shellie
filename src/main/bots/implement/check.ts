@@ -137,7 +137,7 @@ export async function testOutcome(
       passed === null &&
       failed === null &&
       breaks.length === 0 &&
-      missing(e, tail.slice(-LAST_LINES).join('\n'))
+      missing(e, tail.join('\n'))
     )
       return outcome('not-run', {
         command,
@@ -190,14 +190,46 @@ const breaksOf = (all: string[]): string[] => {
     : all;
 };
 
-/** Where a shell or an interpreter says that something is missing: at the end, before a few words of npm. */
+/** Where a shell says that something is missing: at the end, before a few words of npm. */
 const LAST_LINES = 20;
+/** Node says it above the lines of its stack. */
+const NODE_LINES = 60;
 
 /** Whether the command ended since a program is not there: the shell says so with its exit code, or in words. */
 const missing = (e: unknown, output: string): boolean =>
   (e instanceof ExitError && [126, 127, 9009].includes(e.exitCode ?? 0)) ||
   programMissing(e) ||
-  /command not found|is not recognized|No module named/.test(output);
+  /command not found|is not recognized|No module named/.test(
+    lastLines(output, LAST_LINES),
+  ) ||
+  // npx, or npm for it: the program is in no package here, and there is none to fetch.
+  /could not determine executable to run|npx canceled due to missing packages|^npm (?:ERR!|error) code E404|^(?:npx|sh|bash|\/bin\/\w+): .*: not found$/m.test(
+    lastLines(output, LAST_LINES),
+  ) ||
+  runnerGone(lastLines(output, NODE_LINES));
+
+const lastLines = (text: string, n: number): string =>
+  text.trimEnd().split('\n').slice(-n).join('\n');
+
+const inPackages = (file: string): boolean =>
+  /[\\/]node_modules[\\/]/.test(file);
+
+/**
+ * Whether node could not find a file of an installed package, and no file of the project asked for it: the test tool
+ * itself is not (wholly) installed. A test that imports what is not there is the change's fault.
+ */
+function runnerGone(output: string): boolean {
+  const m = /Cannot find module '([^'\n]*)'(?: imported from (.*))?/.exec(
+    output,
+  );
+  if (!m || !inPackages(m[1]) || (m[2] && !inPackages(m[2]))) return false;
+  const [, stack = ''] = output.slice(m.index).split('Require stack:\n');
+  for (const line of stack.split('\n')) {
+    if (!line.startsWith('- ')) break;
+    if (!inPackages(line)) return false;
+  }
+  return true;
+}
 
 /** A name that fits. Two that are the same up to the cut stay two. */
 const shortName = (name: string): string =>
@@ -253,13 +285,13 @@ export async function baselineOf(
     const dirty: DirtyFile[] = [];
     for (const dir of ['', ...submodules]) {
       marked.push(...(await markedFiles(git, root, dir)));
-      dirty.push(...(await dirtyFiles(git, root, dir)));
+      dirty.push(...(await dirtyFiles(git, root, dir, submodules)));
     }
     before.push({
       repoId: repo.id,
       nested,
       marked,
-      wrote: await ownFiles(root, dirty),
+      wrote: ownFiles(dirty),
     });
   }
   return { baseline, before };
@@ -352,7 +384,7 @@ const notRunHere = (repo: Repo): CheckOutcome =>
 /**
  * The tests of one repository, after `first` look. They hold for one commit, so it is looked at again after them; when
  * that moved, as by a person who works there, they are run once more. Files that differ then are no fault: tests write
- * files. So whether all is committed is said by the first look, before any run.
+ * files. So whether all is committed is said by the look before the run that counts.
  */
 async function checkPlace(
   d: CheckDeps,
@@ -365,37 +397,30 @@ async function checkPlace(
   const root = place.worktreePath;
   const known = knownOf(build, repo);
   const baseline = build.baseline.find((t) => t.repoId === repo.id) ?? null;
-  const asFirst = (l: Look): Look => ({
-    ...l,
-    checks: l.checks.map(
-      (c) =>
-        (c.what === 'clean' && first.checks.find((f) => f.what === 'clean')) ||
-        c,
-    ),
-  });
   let now = first;
   for (let again = false; ; again = true) {
-    if (now.commits === null)
-      return { look: asFirst(now), tests: notRunHere(repo) };
+    if (now.commits === null) return { look: now, tests: notRunHere(repo) };
     const ran = await testOutcome(d, { repo, worktree: root }, signal);
     const test = { ...ran, commit: now.head };
-    const after = await look(d, at, known, signal, first.nested);
+    const after = await look(d, at, known, signal, now.nested);
     const moved = after.head !== now.head || after.branch !== now.branch;
-    if (moved && !again) {
-      now = after;
-      continue;
-    }
-    const tests = moved
-      ? check(
+    if (moved) {
+      // Somebody worked here meanwhile, so what lies there now is not taken for the tests' own.
+      now = await look(d, at, known, signal);
+      if (!again) continue;
+      return {
+        look: now,
+        tests: check(
           repo.name,
           'tests',
           'failed',
           'The commit changed while the tests ran, twice. So nobody can say what the tests hold for.',
           { test },
-        )
-      : judgeTests(test, baseline);
-    const wrote = await writtenSince(root, first, after);
-    return { look: asFirst(after), tests: { ...tests, wrote } };
+        ),
+      };
+    }
+    const wrote = writtenSince(now, after);
+    return { look: now, tests: { ...judgeTests(test, baseline), wrote } };
   }
 }
 
@@ -404,17 +429,13 @@ async function checkPlace(
  * there then is not told apart. A file that was uncommitted before and nobody's yet stays that way, also when the
  * tests wrote over it: it may be one the builder forgot.
  */
-async function writtenSince(
-  root: string,
-  before: Look,
-  after: Look,
-): Promise<OwnFile[]> {
+function writtenSince(before: Look, after: Look): OwnFile[] {
   const others = new Set(before.dirty.filter((f) => !f.own).map((f) => f.file));
   const files = after.dirty.filter((f) => !others.has(f.file));
   const nested = after.nested
     .filter((n) => !before.nested.includes(n))
-    .map((n) => ({ file: `${n}/`, tracked: false }));
-  return ownFiles(root, [...files, ...nested]);
+    .map((n) => ({ file: `${n}/`, staged: false, content: null }));
+  return ownFiles([...files, ...nested]);
 }
 
 const check = (
@@ -656,8 +677,8 @@ async function cleanCheck(
   /** Changed, and hidden from git since before the build: not the builder's doing. */
   const hidden: string[] = [];
   for (const dir of ['', ...submodules]) {
-    for (const f of await dirtyFiles(git, root, dir)) {
-      const own = await isOwn(root, known, f);
+    for (const f of await dirtyFiles(git, root, dir, submodules)) {
+      const own = isOwn(known, f);
       dirty.push({ ...f, own });
       if (!own) files.add(f.file);
     }
@@ -707,13 +728,17 @@ function foldersOf(files: string[]): string[] {
   }
 }
 
-/** `tracked`: git has it, and it is changed but not staged. Tests do not stage, so a staged one is never theirs. */
-type DirtyFile = { file: string; tracked: boolean | 'staged' };
+/**
+ * `staged`: tests do not stage, so such a file is never theirs. `content` is null for a file git does not track, else
+ * `contentOf` it.
+ */
+type DirtyFile = { file: string; staged: boolean; content: string | null };
 
 async function dirtyFiles(
   git: Git,
   root: string,
   dir: string,
+  submodules: string[],
 ): Promise<DirtyFile[]> {
   const status = await git(path.join(root, dir), [
     'status',
@@ -730,9 +755,12 @@ async function dirtyFiles(
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (e === '') continue;
+    const file = path.posix.join(dir, e.slice(3));
+    const tracked = !e.startsWith('??');
     files.push({
-      file: path.posix.join(dir, e.slice(3)),
-      tracked: e.startsWith('??') ? false : e.startsWith(' ') || 'staged',
+      file,
+      staged: tracked && !e.startsWith(' '),
+      content: tracked ? await contentOf(git, root, file, submodules) : null,
     });
     // A renamed file has its old path as an entry of its own.
     if (/[RC]/.test(e.slice(0, 2))) i += 1;
@@ -750,23 +778,30 @@ const withoutNumbers = (text: string): string =>
 /** A larger file is not read: that it changed is all that is known of it. */
 const READ_AT_MOST = 20 * 1024 * 1024;
 
-async function contentOf(file: string): Promise<string> {
-  const stat = await fsp.lstat(file).catch(() => null);
+async function contentOf(
+  git: Git,
+  root: string,
+  file: string,
+  submodules: string[],
+): Promise<string> {
+  const at = path.join(root, file);
+  // Of a submodule: the commit it is at. What is not committed in it is listed by itself.
+  if (submodules.includes(file))
+    return `commit ${(await orNull(git(at, ['rev-parse', '--verify', '--quiet', 'HEAD'])))?.trim() ?? 'none'}`;
+  const stat = await fsp.lstat(at).catch(() => null);
   if (!stat) return 'gone';
   if (!stat.isFile()) return 'no file';
   if (stat.size > READ_AT_MOST) return 'large';
-  const text = withoutNumbers(await fsp.readFile(file, 'latin1'));
+  const text = withoutNumbers(await fsp.readFile(at, 'latin1'));
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 
-async function ownFiles(root: string, files: DirtyFile[]): Promise<OwnFile[]> {
+function ownFiles(files: DirtyFile[]): OwnFile[] {
   const own = new Map<string, OwnFile>();
-  for (const { file, tracked } of files) {
-    if (tracked === 'staged') continue;
-    const f = tracked
-      ? { file, content: await contentOf(path.join(root, file)) }
-      : { file: withoutNumbers(file), content: null };
-    own.set(f.file, f);
+  for (const { file, staged, content } of files) {
+    if (staged) continue;
+    const name = content === null ? withoutNumbers(file) : file;
+    own.set(name, { file: name, content });
   }
   return [...own.values()].slice(0, BUILD_LIMITS.uncommitted);
 }
@@ -778,23 +813,12 @@ async function ownFiles(root: string, files: DirtyFile[]): Promise<OwnFile[]> {
  * numbers in it, nor any to a file git does not track or one too large to read. And when the tests write other words
  * into a tracked file, as the names of new tests, it counts as the builder's to commit or put back.
  */
-async function isOwn(
-  root: string,
-  known: Known,
-  { file, tracked }: DirtyFile,
-): Promise<boolean> {
-  if (tracked === 'staged') return false;
-  if (!tracked)
-    return (
-      isKnownNested(known, file.replace(/\/$/, '')) ||
-      known.wrote.some(
-        (w) => w.content === null && w.file === withoutNumbers(file),
-      )
-    );
-  const same = known.wrote.filter((w) => w.file === file && w.content !== null);
-  if (same.length === 0) return false;
-  const content = await contentOf(path.join(root, file));
-  return same.some((w) => w.content === content);
+function isOwn(known: Known, { file, staged, content }: DirtyFile): boolean {
+  if (staged) return false;
+  if (content === null && isKnownNested(known, file.replace(/\/$/, '')))
+    return true;
+  const name = content === null ? withoutNumbers(file) : file;
+  return known.wrote.some((w) => w.file === name && w.content === content);
 }
 
 const isKnownNested = (known: Known, folder: string): boolean =>

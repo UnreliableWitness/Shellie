@@ -230,7 +230,9 @@ const BuildRoundSchema = z.object({
   refused: z.string().nullable().default(null),
   /** The round ended without a report: two were not taken, or its time was over. */
   usedUp: z.enum(['refused', 'time']).nullable().default(null),
-  /** How long the builder worked on it, in all its calls: the time of a round is for all of them. */
+  /**
+   * How long the builder worked on it: the time of a round is for all its calls. One that failed does not count.
+   */
   workedMs: z.number().nonnegative().default(0),
   /** How often in a row a call that went on in `session` failed. */
   failedResumes: count.default(0),

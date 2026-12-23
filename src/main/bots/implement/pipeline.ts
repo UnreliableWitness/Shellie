@@ -30,7 +30,10 @@ export type AgentEnd =
   | { end: 'limit'; unused: boolean }
   /** A limit left no room to begin. */
   | { end: 'no-room' }
-  /** Its time was over: `BuildAsk.timeLeftMs`, or that of a review. Ten quiet minutes are `failed`. */
+  /**
+   * Its time was over: `BuildAsk.timeLeftMs`, or that of a review, without the time the computer slept. Ten quiet
+   * minutes are `failed`.
+   */
   | { end: 'timeout' }
   | { end: 'failed'; reason: string };
 
@@ -257,7 +260,7 @@ function failed(run: Run, reason: string): Partial<Build> {
   };
 }
 
-/** Right before what cannot be taken back: nobody stopped the build or ended it. */
+/** Right before what cannot be taken back, and before every agent call: nobody stopped the build or ended it. */
 function stillGoing(run: Run): void {
   run.signal.throwIfAborted();
   const kept = run.steps.kept(run.build.id);
@@ -458,7 +461,7 @@ async function buildRound(run: Run): Promise<void> {
 }
 
 const timeOver = (run: Run): Promise<void> =>
-  saveRound(run, { endedAt: nowOf(run), usedUp: 'time' }, MOVED);
+  saveRound(run, { endedAt: nowOf(run), usedUp: 'time' }, { fullLimits: 0 });
 
 /** The endings that are the same for a builder and a reviewer. */
 function otherEnd(
@@ -475,7 +478,7 @@ function otherEnd(
   }
 }
 
-function callBuilder(
+async function callBuilder(
   run: Run,
   resume: string | null,
   cutOff: boolean,
@@ -502,19 +505,56 @@ function callBuilder(
       resume === null || rounds.length === roundsBefore + 1 ? replies : [],
     timeLeftMs: Math.max(0, BUILD_ROUND_MS - round.workedMs),
   };
-  const since = run.steps.now();
-  return callAgent(
+  const clock = clockOf(run, ask.timeLeftMs);
+  const end = await callAgent(
     run,
-    {
-      session: (session) =>
-        resume === null ? { session, failedResumes: 0 } : { session },
-      // Never less for a clock that was put back.
-      always: () => ({
-        workedMs: round.workedMs + Math.max(0, run.steps.now() - since),
-      }),
-    },
-    (heard, signal) => run.steps.build(run.build, ask, heard, signal),
+    (session) =>
+      resume === null ? { session, failedResumes: 0 } : { session },
+    (heard, signal) =>
+      run.steps.build(run.build, ask, clock.listen(heard), signal),
   );
+  const worked = clock.worked(end);
+  if (worked > 0) await saveRound(run, { workedMs: round.workedMs + worked });
+  return end;
+}
+
+/** Measures what one call of the builder takes off the time of its round, which is at most `leftMs`. */
+function clockOf(run: Run, leftMs: number) {
+  const { now } = run.steps;
+  const since = now();
+  let heardAt = since;
+  let stoppedAt: number | null = null;
+  const onStop = () => {
+    stoppedAt = now();
+  };
+  run.signal.addEventListener('abort', onStop, { once: true });
+  const noted =
+    <T>(say: (x: T) => Promise<void>) =>
+    (x: T): Promise<void> => {
+      heardAt = now();
+      return say(x);
+    };
+  return {
+    listen: (heard: Heard): Heard => ({
+      session: noted(heard.session),
+      used: noted(heard.used),
+    }),
+    /**
+     * Nothing for a call that failed or never began: that is not the item's doing. A call that seems to have taken
+     * more than it was given did not: the computer slept meanwhile. Then it counts until it last said something, or
+     * not at all when that is too long as well.
+     */
+    worked: (end: AgentEnd): number => {
+      run.signal.removeEventListener('abort', onStop);
+      if (end.end === 'timeout') return leftMs;
+      const counts = end.end === 'report' || end.end === 'limit';
+      if (!counts && stoppedAt === null) return 0;
+      const took = (stoppedAt ?? now()) - since;
+      const known = took <= leftMs ? took : heardAt - since;
+      // A clock can be put back too.
+      return known > 0 && known <= leftMs ? known : 0;
+    },
+  };
 }
 
 async function takeBuildReport(run: Run, text: string): Promise<void> {
@@ -532,7 +572,8 @@ async function takeBuildReport(run: Run, text: string): Promise<void> {
         refused: report.failed,
         failedResumes: 0,
       },
-      MOVED,
+      // It has not moved on: failures around such a report are still in a row.
+      { fullLimits: 0 },
     );
   }
   const taken = { report, refused: null, failedResumes: 0 };
@@ -608,7 +649,7 @@ async function review(run: Run): Promise<void> {
   run.signal.throwIfAborted();
   const end = await callAgent(
     run,
-    { session: (id) => ({ reviewSession: id }), always: () => ({}) },
+    (id) => ({ reviewSession: id }),
     (heard, signal) => run.steps.review(run.build, world, heard, signal),
   );
   if (end.end !== 'report') run.signal.throwIfAborted();
@@ -665,13 +706,11 @@ async function finish(run: Run, found: ReviewReport): Promise<void> {
  */
 async function callAgent(
   run: Run,
-  /** What to save of the round for a session, and with everything that is saved. */
-  its: {
-    session: (id: string) => Partial<BuildRound>;
-    always: () => Partial<BuildRound>;
-  },
+  /** Where the round keeps the session. */
+  sessionIn: (id: string) => Partial<BuildRound>,
   begin: (heard: Heard, signal: AbortSignal) => Promise<AgentEnd>,
 ): Promise<AgentEnd> {
+  stillGoing(run);
   const { tokens, eur } = lastRound(run);
   const stop = new AbortController();
   let saving = Promise.resolve();
@@ -679,11 +718,10 @@ async function callAgent(
   let lost: { error: unknown } | null = null;
   const keep = (round: Partial<BuildRound>): Promise<void> => {
     if (ended) return Promise.resolve();
-    const all = { ...its.always(), ...round };
     saving = saving.then(async () => {
       if (lost) return;
       try {
-        await saveRound(run, all);
+        await saveRound(run, round);
       } catch (error) {
         lost = { error };
         stop.abort();
@@ -692,7 +730,7 @@ async function callAgent(
     return saving;
   };
   const heard: Heard = {
-    session: (id) => keep(its.session(id)),
+    session: (id) => keep(sessionIn(id)),
     used: (u) =>
       keep({
         tokens: tokens + u.tokens,
@@ -706,13 +744,6 @@ async function callAgent(
     end: 'failed',
     reason: errorMessage(e),
   }));
-  // The time it took since it last said something.
-  const was: Partial<BuildRound> = lastRound(run);
-  if (
-    its.always().workedMs !== undefined &&
-    its.always().workedMs !== was.workedMs
-  )
-    void keep({});
   ended = true;
   await saving;
   // Read through a function: the compiler does not see that `keep` sets it.

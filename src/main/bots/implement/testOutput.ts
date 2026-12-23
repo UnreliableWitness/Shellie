@@ -5,6 +5,7 @@ import { ANSI } from '../../../shared/terminalFailure';
 /**
  * Reads what a test command prints, line by line, for the common tools: vitest, jest, dotnet and pytest. What it does
  * not know for sure it leaves unknown: a wrong list of failing tests would make a new failure look like an old one.
+ * Every pattern here must take a line in one go, whatever is in it: a test can print anything, at any length.
  */
 
 /** A line as a person sees it: colour codes gone. */
@@ -15,7 +16,7 @@ export const plainLine = (line: string): string => line.replace(ANSI, '');
  * tries a test failed on, at the end, is not part of its name.
  */
 const VITEST =
-  /^ ?FAIL {2,}(\S.*?)(?: \((?:initial run|\d+\w* retry)[^)]*\))?$/;
+  /^ ?FAIL {2,}(\S.*?)(?: \((?:initial run|\d+[a-z]{2} retry)[^()]*\))?$/;
 /** `FAIL src/a.test.js (5.1 s)`, one space, then `  ● basket › adds` for each test in it. */
 const JEST_FILE = /^FAIL (\S.*?)(?: \([\d.]+ m?s\))?$/;
 const JEST_TEST = /^ {2}● (.+)$/;
@@ -23,22 +24,45 @@ const NAMES = {
   // The short summary; what follows ` - ` is the message.
   pytest: /^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$/,
   // dotnet: VSTest, xUnit's own line, and Microsoft.Testing.Platform.
-  vstest: /^\s*Failed (\S.*?) \[(?:< )?\d[^\]]*\]$/,
+  vstest: /^\s*Failed (\S.*?) \[(?:< )?\d[^[\]]*\]$/,
   xunit: /^\[xUnit\.net [\d:.]+\]\s+(\S.*) \[FAIL\]$/,
-  platform: /^failed (\S.*?) \(\d[^)]*\)$/,
+  platform: /^failed (\S.*?) \(\d[^()]*\)$/,
 };
 /** Jest names every failure again below this line, when there are many files. */
 const JEST_AGAIN = /^Summary of all failing tests$/;
 
 /** `     Errors  1 error`: vitest's errors outside any test. */
 const VITEST_ERRORS = /^\s*Errors {2}(\d+) errors?$/;
-/** `src/A.cs(3,5): error CS1002: ; expected [/src/A.csproj]`, also of TypeScript; or without a file or a place. */
-const COMPILER =
-  /^\s*(?:(.*?)(?:\((\d[\d,]*)\))?\s*:\s*)?(?:fatal )?error ([A-Z]{2,7}\d{2,5}):\s*(.*?)(?:\s*\[[^\]]*proj\b[^\]]*\])?$/;
-/** `src/a.ts:1:7 - error TS2322: …`, TypeScript's way for people. */
-const TYPESCRIPT = /^(.+?):(\d+:\d+) - error (TS\d+):\s*(.*)$/;
-/** No compiler says it in a line this long. */
-const LONG = 4000;
+/** The part of a compiler's line that is always there, between the place and the words. */
+const COMPILER = /(?:^|[\s:])(?:fatal )?error ([A-Z]{2,7}\d{2,5}):/;
+/** Before it, `src/A.cs(3,5):`, or `src/a.ts:1:7 -`, TypeScript's way for people. */
+const PLACE = /(?:\((\d[\d,]*)\) *:|:(\d+:\d+) -)$/;
+
+/**
+ * `src/A.cs(3,5): error CS1002: ; expected [/src/A.csproj]`, also of TypeScript; or without a file or a place. Taken
+ * apart in steps: one pattern for all of it needs seconds for a long line.
+ */
+function compilerLine(text: string): { what: string; at: string } | null {
+  const line = text.trim();
+  const m = COMPILER.exec(line);
+  if (!m) return null;
+  // With the colon that may be the first sign of the pattern itself.
+  const from = m.index + (line[m.index] === ':' ? 1 : 0);
+  const head = line.slice(0, from).trimEnd();
+  const place = PLACE.exec(head);
+  // Something else that speaks of an error, as a sentence.
+  if (head !== '' && !place && !head.endsWith(':')) return null;
+  const file = (place ? head.slice(0, place.index) : head.slice(0, -1)).trim();
+  let words = line.slice(m.index + m[0].length).trim();
+  const project = words.lastIndexOf('[');
+  if (words.endsWith(']') && /proj\b/.test(words.slice(project)))
+    words = words.slice(0, project).trimEnd();
+  return {
+    what: [file, m[1], words].filter(Boolean).join(': '),
+    at: place?.[1] ?? place?.[2] ?? '',
+  };
+}
+
 /** The tests did not all get to run. */
 const CRASHED = [
   /(?:The active )?test run was aborted.*|^Test Run Aborted.*|test host process crashed.*/i,
@@ -48,7 +72,7 @@ const CRASHED = [
 /** The part of a tool's last lines that holds "2 failed, 5 passed". */
 const SUMMARIES = [
   /^\s*Tests {2}(.*\(\d+\))$/,
-  /^Tests: +(.*\d+ total)$/,
+  /^Tests: +(.*\d total)$/,
   /^(?:=+ )?(\d+ (?:failed|passed|errors?|skipped|deselected|xfailed|xpassed|warnings?)\b.* in [\d.]+s\b)/,
 ];
 const DOTNET_SUMMARY =
@@ -104,15 +128,8 @@ export function testReader(): {
 
   return {
     line(text) {
-      const compiler =
-        // Asked first: the two are slow on a long line of another kind.
-        text.length < LONG && /error [A-Z]{2,7}\d/.test(text)
-          ? (TYPESCRIPT.exec(text) ?? COMPILER.exec(text))
-          : null;
-      if (compiler) {
-        const [, file, at, code, words] = compiler;
-        return breaks([file, code, words].filter(Boolean).join(': '), at);
-      }
+      const compiler = compilerLine(text);
+      if (compiler) return breaks(compiler.what, compiler.at);
       for (const re of CRASHED) {
         const m = re.exec(text);
         if (m) return breaks(m[0].trim());
@@ -154,8 +171,9 @@ export function testReader(): {
         const m = re.exec(text);
         if (m)
           return add(
-            numberOf(m[1], /(\d+) passed/),
-            numberOf(m[1], /(\d+) failed/) + numberOf(m[1], /(\d+) errors?\b/),
+            numberOf(m[1], /(?<!\d)(\d+) passed/),
+            numberOf(m[1], /(?<!\d)(\d+) failed/) +
+              numberOf(m[1], /(?<!\d)(\d+) errors?\b/),
           );
       }
     },
