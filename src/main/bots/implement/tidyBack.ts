@@ -250,7 +250,7 @@ async function asideOf(
     ];
     if (differInCapitals(names))
       return cannot(
-        `names in ${repo.name} changed only in their capitals, which Shellie does not put back`,
+        `${repo.name} has names that differ only in their capitals, which Shellie does not put back`,
       );
     for (const f of names)
       if ((await thereAt(root, f))?.isDirectory())

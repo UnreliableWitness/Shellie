@@ -27,6 +27,7 @@ The Implementer has a new tick on its page, "Tidy up the change before the revie
 - No real agent has changed something while tidying yet, and OpenCode was only tried with its stand-in.
 - A file or commit a person makes while the agent is tidying cannot always be told from the agent's. When the agent names the file in its report, the build waits for the person. Otherwise it can go back with the agent's work; it is in the ref then.
 - The refs are never cleaned up, so they keep their files in the clone. A file with a secret that lay uncommitted in the folder can be in one, on this computer only.
+- Where Shellie does not put the folder back (names that differ only in capitals, a sparse checkout, a submodule, a file that became a folder), a tidying up that was cut off can reach the review, once everything is committed and the whole check passes.
 - After a crash during the call nobody can tell whether a person worked there. Nothing is put back, and a check that fails then takes one of the three rounds.
 - A file that git ignored only because of the tidying up is still there after going back. The next look finds it and the build waits for the person.
 - A file that is saved in the very moment git writes the checked version can be lost: Shellie looks right before, and git itself once more at the files it knows.
