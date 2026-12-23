@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { holdsLane } from '../../../shared/botBuild';
 import { renderQuestions } from '../../../shared/botImplement';
 import type { BotOnItem } from '../../../shared/botStart';
 import { ConnectionSchema } from '../../../shared/types';
@@ -743,14 +744,34 @@ describe('the lane in the app', () => {
       // Before the start, which keeps the clock it finds.
       vi.useFakeTimers({ toFake: ['Date'], now: began });
       const s = await a.start();
+      const went = () =>
+        JSON.stringify(
+          s.builds
+            .all('c1')
+            .map((b) => [
+              b.state,
+              b.reason,
+              b.setUp,
+              b.endedAt && (Date.parse(b.endedAt) - began) / 60_000,
+            ]),
+        );
       for (let min = 0; min <= 180; min += 6) {
         vi.setSystemTime(began + min * 60_000);
         await s.bots.lookNow('c1');
-        await waitUntil(() => !s.lane.busy());
+        // Also one that is handed over and did not begin: the clock stands still until it ended.
+        await waitUntil(
+          () => !s.lane.busy() && !s.builds.all('c1').some(holdsLane),
+          60_000,
+        ).catch(() => {
+          throw new Error(`After ${min} min: ${went()}`);
+        });
       }
       expect(kinds(a)).toEqual(['clear']);
       // Once, and once more after the hour's rest; from then on it waits for a person or other settings.
-      expect(s.builds.all('c1').map((b) => [b.state, b.marks])).toEqual([
+      expect(
+        s.builds.all('c1').map((b) => [b.state, b.marks]),
+        went(),
+      ).toEqual([
         ['failed', ['implementer-clear']],
         ['failed', ['implementer-clear']],
       ]);
@@ -763,6 +784,6 @@ describe('the lane in the app', () => {
       );
       expect(kinds(a)).toEqual(['clear', 'build', 'review']);
       await s.bots.quit();
-    }, 120_000);
+    }, 240_000);
   });
 });
