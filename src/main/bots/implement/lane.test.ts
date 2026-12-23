@@ -175,6 +175,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       }),
       ...o.steps,
     };
+    const changed = vi.fn();
     const timers: { ms: number; fn: () => Promise<void> }[] = [];
     const room = (b: Pick<Build, 'project' | 'bot'>) =>
       tokenRoom(o.limit ?? 1000, builds.tokensToday(b.bot, b.project));
@@ -223,7 +224,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       root: path.join(root, 'builds'),
       endMarked,
       event: (_n, props) => events.push(props),
-      changed: () => undefined,
+      changed,
       now,
       every: (ms, fn) => {
         const t = { ms, fn };
@@ -271,6 +272,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       billable,
       addHours,
       endMarked,
+      changed,
       removeTask,
       openAll,
       give,
@@ -417,6 +419,29 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await until(() => two.state() === 'ready');
     expect(k.tasks).toHaveLength(1);
   });
+
+  it('does not tell the windows of every token, and has nothing left to tell after a quit', async () => {
+    const s = await shellie();
+    let heard!: Heard;
+    const agent = endless(s);
+    const build = s.flags.build;
+    s.flags.build = (h, signal) => {
+      heard = h;
+      return build(h, signal);
+    };
+    await s.give();
+    await until(() => s.builds.get('b1')?.rounds[0]?.tokens === 40);
+    const before = s.changed.mock.calls.length;
+    for (let n = 1; n <= 20; n += 1)
+      await heard.used({ tokens: 40 + n, eur: 0 });
+    expect(s.builds.get('b1')?.rounds[0].tokens).toBe(60);
+    expect(s.changed.mock.calls.length - before).toBeLessThanOrEqual(1);
+    await s.lane.quit();
+    expect(agent.ended).toBe(1);
+    const after = s.changed.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 5_100));
+    expect(s.changed.mock.calls.length).toBe(after);
+  }, 15_000);
 
   it('builds nothing at a start before the tracker answers', async () => {
     const k = kept();

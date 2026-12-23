@@ -23,6 +23,7 @@ import { createLaneEnds, type End } from './laneEnds';
 import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
+import { tellChanges } from './tellChanges';
 import { countUsed } from './used';
 
 /**
@@ -134,6 +135,7 @@ export type LaneCore = {
 
 export function createLane(d: LaneDeps) {
   const { builds } = d;
+  const windows = tellChanges(d.changed);
   let closed = false;
   let asleep = false;
   let wait: LaneWait | null = null;
@@ -191,6 +193,7 @@ export function createLane(d: LaneDeps) {
 
   const ends = createLaneEnds({
     ...d,
+    changed: windows.now,
     taskOf,
     // The tracker answers again: whatever else went wrong meanwhile is put right before the next step.
     recovered: (project) => {
@@ -320,7 +323,7 @@ export function createLane(d: LaneDeps) {
       const was = builds.get(b.id);
       const kept = await d.steps.save(b);
       counter.saved(was, kept);
-      d.changed();
+      windows.saved(was, kept);
       return kept;
     },
   };
@@ -357,10 +360,10 @@ export function createLane(d: LaneDeps) {
         })
         .finally(() => {
           going = null;
-          d.changed();
+          windows.now();
         }),
     };
-    d.changed();
+    windows.now();
   };
 
   const stop = async (why: StopFor, id?: string): Promise<void> => {
@@ -434,7 +437,7 @@ export function createLane(d: LaneDeps) {
   const setWait = (now: LaneWait | null) => {
     if (wait === now) return;
     wait = now;
-    d.changed();
+    windows.now();
   };
 
   let looking: Promise<void> | null = null;
@@ -472,7 +475,7 @@ export function createLane(d: LaneDeps) {
       return await run;
     } finally {
       if (acting.get(id) === run) acting.delete(id);
-      d.changed();
+      windows.now();
       void tick();
     }
   };
@@ -543,7 +546,7 @@ export function createLane(d: LaneDeps) {
     begin: (b) => {
       handing.delete(b.id);
       mine.add(b.id);
-      d.changed();
+      windows.now();
       void tick();
     },
     taskOf: (id) => d.services.setup.taskOfBuild(id),
@@ -575,6 +578,7 @@ export function createLane(d: LaneDeps) {
       closed = true;
       stopTimer();
       await stop('restart');
+      windows.end();
     },
     sleep: (): void => {
       asleep = true;
