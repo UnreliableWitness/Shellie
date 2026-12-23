@@ -18,6 +18,10 @@ type StartPlan = {
 
 const ARROW = String.fromCharCode(0x2192);
 
+/** Whether two names, as a work item gives its assignee, are one user. */
+export const isSameUser = (a: string | null, b: string | null): boolean =>
+  a !== null && a.trim().toLowerCase() === b?.trim().toLowerCase();
+
 /** The category of the state an item is in. A GitHub issue not on the board reads `Open`: it has not started. */
 export function stateCategoryOf(
   state: string,

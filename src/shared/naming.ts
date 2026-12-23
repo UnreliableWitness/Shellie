@@ -109,6 +109,30 @@ export function withItemState(
   };
 }
 
+/**
+ * task.md with its work item's State line set to `state`, everything else kept; as it was when it has no such line.
+ * `agreed`: the task's own, passed over, since it may have headings of its own.
+ */
+export function withStateLine(
+  taskMd: string,
+  state: string,
+  agreed?: string,
+): string {
+  const own = agreed ? taskMd.indexOf(agreed) : -1;
+  const at = taskMd.indexOf(
+    '\n## Work item\n\n',
+    own < 0 ? 0 : own + agreed!.length,
+  );
+  if (at < 0) return taskMd;
+  const from = at + '\n## Work item\n\n'.length;
+  const blank = taskMd.indexOf('\n\n', from);
+  const to = blank < 0 ? taskMd.length : blank;
+  const head = taskMd
+    .slice(from, to)
+    .replace(/^- State: .*$/m, () => `- State: ${state}`);
+  return taskMd.slice(0, from) + head + taskMd.slice(to);
+}
+
 /** The last line of task.md's head: what follows it (the work item, the brain's Context, notes) is kept on a rewrite. */
 export const TASK_MD_NOTE =
   'This file is written by Shellie and excluded from git. Put notes for the task here.';
@@ -159,9 +183,12 @@ export function renderTaskMd(
           '',
         ];
   // A task made from a dream: what the dream proposed, for the agent that is asked to change it.
-  const base = task.dreamBriefing
+  const withDream = task.dreamBriefing
     ? `${lines.join('\n')}\n${task.dreamBriefing}`
     : lines.join('\n');
+  const base = task.agreed
+    ? `${withDream}\n## What was agreed\n\n${task.agreed}\n`
+    : withDream;
   return details
     ? `${base}\n${workItemSection(details, task.workItem?.url ?? null)}`
     : base;

@@ -121,8 +121,17 @@ export function createTaskOps(deps: {
       })),
     );
 
-  const tasksChanged = async () =>
+  const listeners = new Set<() => void>();
+  /** Calls `listener` after every change of a stored task (also when one is removed) until the returned stop. */
+  const onChanged = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+
+  const tasksChanged = async () => {
+    for (const listener of listeners) listener();
     broadcast('tasks:changed', await listTasks());
+  };
 
   /** Changes one stored task (if it is still there) in a single store write, then tells the windows. */
   const mutateTask = async (id: string, change: (t: Task) => void) => {
@@ -153,6 +162,7 @@ export function createTaskOps(deps: {
     endUsing,
     refuseWhileUsing,
     listTasks,
+    onChanged,
     tasksChanged,
     mutateTask,
     patchTask,

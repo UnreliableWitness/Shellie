@@ -106,6 +106,8 @@ const TaskSetupSchema = z.object({
    * they did not run, and a setup run by hand takes what is accepted by then, not `commands`.
    */
   waitedRepos: z.array(z.string()).optional(),
+  /** The setup leaves the work item alone, also on a retry: who made the task starts it later (`startItem`). */
+  itemLater: z.literal(true).optional(),
 });
 
 /** What a finished task did, captured from git just before its worktree is removed. */
@@ -253,6 +255,8 @@ export const TaskSchema = z.object({
    * section of `.shellie/task.md`. Absent on every other task.
    */
   dreamBriefing: z.string().optional(),
+  /** Markdown: what was agreed about the work before it started, a section of `.shellie/task.md`; absent for none. */
+  agreed: z.string().optional(),
   /** The task folder (`<data>/workspaces/<project>/tasks/<name>`); set only for tasks made with task folders. */
   taskFolder: z.string().nullable().default(null),
   /** The home was made by `shellie use` (a task without a repository), which stopped before it was done. */

@@ -11,16 +11,9 @@ import {
 import { connectionInUse } from '../projects/connectionInUse';
 import {
   isInsideWorkspaces,
-  taskFolderName,
-  taskFolderPath,
   taskRepositoryFolderName,
 } from '../projects/projectFolder';
 import { taskFileOf } from '../docs/worktreeFiles';
-import {
-  type BriefRepository,
-  briefRepositories,
-  newRepoCommits,
-} from '../projects/briefRepositories';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -69,7 +62,6 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
-import type { ItemDetails } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
@@ -78,14 +70,7 @@ import type {
   WhatsNew,
   GithubAuth,
 } from '../../shared/ipc';
-import {
-  NO_REPO_TASK_MD_NOTE,
-  renderBranch,
-  renderTaskMd,
-  TASK_MD_NOTE,
-  taskSlug,
-  withItemState,
-} from '../../shared/naming';
+import { renderBranch } from '../../shared/naming';
 import {
   claudeHasSessionsIn,
   claudeProjectsDir,
@@ -97,7 +82,6 @@ import {
   matchRepository,
   notInProject,
   projectRepositories,
-  rewriteBriefHead,
   UseFailed,
   UseRefused,
   useBaseRef,
@@ -108,7 +92,6 @@ import {
 import type {
   Connection,
   ConnectionInput,
-  CreateTaskInput,
   DiscardChecks,
   DiscardedCleanup,
   DiscardWorkspaceCheck,
@@ -117,28 +100,16 @@ import type {
   PendingCleanup,
   Repo,
   RepoOverrides,
-  SetupEvent,
-  SetupState,
-  SetupStepDef,
   Task,
   TaskSummary,
-  SetupSummary,
   TerminalDef,
   Workspace,
-  WorkItemRef,
   WorkItemTypeMeta,
   WorkspaceAction,
   WorkspaceCheck,
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
-import { appliedStartSettings, startOf } from '../../shared/startSettings';
-import type { StartSettings } from '../../shared/types';
 import type { ProjectRepository } from '../../shared/proposedRepository';
-import {
-  buildSetupSummary,
-  setupAgents,
-  setupTabLabels,
-} from '../../shared/setupSummary';
 import type { PageState } from '../../shared/ipc';
 import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
 import {
@@ -151,9 +122,6 @@ import {
   agentRefusalOf,
   commandsFor as gatedCommands,
   refusesAgents,
-  runnableOf,
-  setupOf,
-  setupWaitLineOf,
   setupWaitOf,
   setupWaits,
 } from '../services/commandsFor';
@@ -204,12 +172,7 @@ import {
 } from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
-import {
-  AGENT_IDS,
-  type AgentId,
-  type AgentsDetected,
-  apmTargetsOfList,
-} from '../../shared/agents';
+import { AGENT_IDS, type AgentsDetected } from '../../shared/agents';
 import { tabsWithAgent } from '../../shared/terminals';
 import {
   detectAgents,
@@ -269,7 +232,6 @@ import { createGithubReposOf } from '../trackers/github/reposOf';
 import { githubRepos } from '../trackers/github/repos';
 import { connectProbe } from '../github/connectProbe';
 import type { ConnectSignIn } from '../github/connectSignIn';
-import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import {
   TokenUnavailableError,
@@ -281,14 +243,11 @@ import type { RepoRegistry } from '../services/RepoRegistry';
 import { inspectRepo } from '../services/repoInspect';
 import {
   planSteps,
-  resumeSteps,
-  type ExtraRestore,
   type SetupPlan,
   type SetupRunner,
 } from '../services/SetupRunner';
 import type { TaskStore } from '../services/TaskStore';
 import type { TerminalManager } from '../services/TerminalManager';
-import { planStartUpdate } from '../services/workItemStart';
 import type { CopilotFileTailer } from '../usage/CopilotFileTailer';
 import { usageCsv } from '../usage/csv';
 import type { SettingsStore } from '../usage/SettingsStore';
@@ -333,10 +292,8 @@ import {
 import { createRasterizer } from '../brain/convert/raster';
 import { mirrorAuthFor } from '../brain/wikiAccess';
 import {
-  appendBrainContext,
   appendLog,
   connectionProject,
-  contextBrain,
   taskBrainOf,
   connectionIsGithub,
   withoutContext,
@@ -373,11 +330,7 @@ import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { TabActivity } from '../attention/TabActivity';
 import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
-import {
-  type Brain,
-  type BrainJobKind,
-  type RefreshResult,
-} from '../../shared/brain';
+import { type Brain, type BrainJobKind } from '../../shared/brain';
 import { limiter, withTimeout } from '../async';
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
 import {
@@ -395,6 +348,7 @@ import {
   terminalWorkspace,
 } from '../tasks/agentLaunch';
 import { itemKeyOf } from '../tasks/itemKeyOf';
+import { agentTerminal, withoutSetupTab } from '../tasks/setupPlan';
 import { createTaskOps, setWorkspace } from '../tasks/taskOps';
 import {
   createTaskPulls,
@@ -403,6 +357,7 @@ import {
   prFailedProps,
   prHeading,
 } from '../tasks/taskPulls';
+import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 import {
   deletesFolder,
@@ -746,9 +701,6 @@ export async function recoverInterruptedTasks(
   });
   return changed;
 }
-
-/** Keys (repo:branch, repo:worktree) of tasks being created right now, across handler bundles. */
-const creating = new Set<string>();
 
 /** What Settings › Cost server says when `hello` fails. */
 const COST_SERVER_ERRORS: Record<CostServerError['kind'], string> = {
@@ -1292,7 +1244,6 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  const setupStates = new Map<string, SetupState>();
   const ops = createTaskOps({
     store: s.store,
     broadcast: (e, p) => s.broadcast(e, p),
@@ -1447,37 +1398,20 @@ export function createHandlers(s: Services): Handlers {
         }
       : undefined,
   });
-  /**
-   * The brain a new task's summary names: by the work item's project when it is known, else the connection's
-   * (no network).
-   */
   const projectOf = (id: string) => connectionProject(s.connections, id);
   const isGithub = (id: string) => connectionIsGithub(s.connections, id);
-  const summaryBrain = (
+  /** The brain of a project of a connection (the connection's own when none is named); no network. */
+  const brainFor = (
     connectionId: string | null,
-    workItem: WorkItemRef | null,
-  ): string | null =>
-    contextBrain(
-      taskBrainOf(
-        brain.store,
-        connectionId,
-        workItem?.project,
-        projectOf,
-        isGithub,
-      ),
-    )?.name ?? null;
+    project: string | null | undefined,
+  ): Brain | null =>
+    taskBrainOf(brain.store, connectionId, project, projectOf, isGithub);
   /**
    * The brain of a task's work item project (else its connection's: for refs from before the project was stored,
    * and for a task without a work item, #225 #359), from what is stored; no network.
    */
   const taskBrain = (task: Task): Brain | null =>
-    taskBrainOf(
-      brain.store,
-      taskConnectionId(task, s.repos.list()),
-      task.workItem?.project,
-      projectOf,
-      isGithub,
-    );
+    brainFor(taskConnectionId(task, s.repos.list()), task.workItem?.project);
 
   /** Finished tasks' worktree folders a process still held at Finish, retried until they are gone (#115). */
   const cleanup = new WorktreeCleanup({
@@ -1644,13 +1578,6 @@ export function createHandlers(s: Services): Handlers {
       ? { connectionId, project }
       : null;
   };
-
-  /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
-  const startSettingsFor = (task: Task, repo: Repo) =>
-    appliedStartSettings(
-      repo,
-      s.connections.find(taskConnectionId(task, [repo])),
-    );
   /** Books the time chosen at Finish on a done task. Never throws. */
   const bookTime = async (taskId: string, bookedSeconds: number) => {
     try {
@@ -1909,6 +1836,7 @@ export function createHandlers(s: Services): Handlers {
     await s.terminals.kill(id);
     forgetTab(id);
     s.broadcast('terminal:exit', { id, exitCode: -1 });
+    taskSetup.tabStopped(id);
   };
 
   /**
@@ -2167,41 +2095,6 @@ export function createHandlers(s: Services): Handlers {
         await stopTab(def.id);
   };
 
-  /** A new tab of an agent; Claude's gets a session id of its own, so Restart resumes it. */
-  const agentTerminal = (agent: AgentId): TerminalDef =>
-    agent === 'claude'
-      ? {
-          id: randomUUID(),
-          kind: 'claude',
-          label: 'Claude Code',
-          sessionId: randomUUID(),
-        }
-      : agent === 'copilot'
-        ? { id: randomUUID(), kind: 'copilot', label: 'Copilot CLI' }
-        : { id: randomUUID(), kind: 'opencode', label: 'OpenCode' };
-
-  const initialTerminals = (task: Task): TerminalDef[] => {
-    const defs: TerminalDef[] = [];
-    if (task.setup.startClaude) defs.push(agentTerminal('claude'));
-    if (task.setup.openCopilot) defs.push(agentTerminal('copilot'));
-    if (task.setup.openOpencode) defs.push(agentTerminal('opencode'));
-    if (task.setup.openShell)
-      defs.push({
-        id: randomUUID(),
-        kind: 'shell',
-        label: s.platform.shellLabel,
-      });
-    return defs;
-  };
-
-  /** The Setup tab, last in the row, running the task's setup commands. */
-  const setupTerminal = (commands: string[]): TerminalDef => ({
-    id: randomUUID(),
-    kind: 'run',
-    label: 'Setup',
-    setupCommands: commands,
-  });
-
   /**
    * The commands a Setup tab runs now when they are others than it was opened with: only for a repository whose
    * commands from the project waited for a yes when the task set it up. Null: run it as it is.
@@ -2222,59 +2115,6 @@ export function createHandlers(s: Services): Handlers {
       : config.setup;
   };
 
-  /** A task's tabs without its Setup tab: setup commands never run again by themselves. */
-  const withoutSetupTab = (defs: TerminalDef[]) =>
-    defs.filter((d) => !d.setupCommands);
-
-  /** apm targets: the harness of each tab, in order, once. */
-  const apmTargetsFor = (defs: TerminalDef[]): string[] => [
-    ...new Set(defs.flatMap((d) => (isAgentKind(d.kind) ? [d.kind] : []))),
-  ];
-
-  /**
-   * The tab targets narrowed to those the repo's apm.yml declares (#135): APM writes the packages' agent files
-   * unchanged, so a target the package was not written for can leave files its harness refuses to start with.
-   */
-  const apmTargetsInApmYml = async (repoPath: string, targets: string[]) => {
-    const declared = await readApmYmlTargets(repoPath);
-    if (!declared) return targets;
-    const kept = targets.filter((t) => declared.includes(t));
-    const dropped = targets.filter((t) => !declared.includes(t));
-    if (dropped.length > 0)
-      console.info(
-        kept.length > 0
-          ? `[apm] skipping ${dropped.join(', ')}: apm.yml targets [${declared.join(', ')}]`
-          : `[apm] apm.yml targets [${declared.join(', ')}] match no open tab`,
-      );
-    return kept;
-  };
-
-  /**
-   * The tabs a reopened task gets back: those it had at Finish, or for tasks finished before that was kept, the
-   * ones setup opens. A Claude tab without a session id continues the folder's latest session when there is one.
-   * A Reopen that named an agent (`reopenAgent`) gets that agent in place of the agent tabs the task had.
-   */
-  const restoredTerminals = (task: Task): TerminalDef[] => {
-    const had =
-      task.closedTerminals.length > 0
-        ? withoutSetupTab(task.closedTerminals)
-        : initialTerminals(task).map((d): TerminalDef => {
-            const { sessionId: _, ...rest } = d as TerminalDef;
-            return rest;
-          });
-    const agent = task.reopenAgent;
-    const defs = agent
-      ? tabsWithAgent(had, agent, () => agentTerminal(agent))
-      : had;
-    return defs.map((d) =>
-      d.kind === 'claude' &&
-      !d.sessionId &&
-      !hasSessionsIn(activeHome(task).worktreePath)
-        ? { ...d, sessionId: randomUUID() }
-        : d,
-    );
-  };
-
   /** Starts a reopened task's tabs: Claude resumes, the rest start as before; running ones are left alone. */
   const startRestored = async (task: Task, defs: TerminalDef[]) => {
     for (const def of defs) {
@@ -2284,64 +2124,6 @@ export function createHandlers(s: Services): Handlers {
       tel.event('terminal.opened', { kind: def.kind, initial: true });
     }
   };
-
-  const applySetupEvent = (state: SetupState, e: SetupEvent) => {
-    if (e.type === 'log') state.log.push(e.line);
-    else if (e.type === 'step') {
-      const step = state.steps[e.index];
-      if (step) {
-        step.status = e.status;
-        step.detail = e.detail ?? step.detail;
-        step.ms = e.ms ?? step.ms;
-        if (e.status === 'failed' && e.auth) step.auth = e.auth;
-        else delete step.auth;
-      }
-    } else {
-      state.finished = true;
-      state.ok = e.ok;
-      state.failedStep = e.failedStep ?? null;
-    }
-  };
-
-  /** The other repos a reopen makes again, each with its own .shellie.yml copies and setup commands. */
-  const extraRestores = async (
-    task: Task,
-    waits: string[],
-    waitedRepos: string[],
-  ): Promise<ExtraRestore[]> => {
-    const out: ExtraRestore[] = [];
-    for (const w of task.extraWorkspaces) {
-      if (w.dropped || w.reopen === null) continue;
-      const repo = s.repos.get(w.repoId);
-      const { config, gate } = await commandsFor(repo);
-      if (setupWaits(repo, gate)) {
-        waits.push(setupWaitOf(repo.name));
-        waitedRepos.push(repo.id);
-      }
-      out.push({
-        workspaceId: w.id,
-        repoId: repo.id,
-        repoName: repo.name,
-        repoPath: repo.path,
-        worktreePath: w.worktreePath,
-        branch: w.branch,
-        from: w.reopen.from,
-        copy: task.setup.copy ? config.copy : [],
-        copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
-        localFiles: localFilesOf(repo),
-        commands: config.setup,
-      });
-    }
-    return out;
-  };
-
-  /** Clears every workspace's reopen mark, in the same store write as `patch`. */
-  const endReopen = (taskId: string, patch: Partial<Task>) =>
-    mutateTask(taskId, (t) => {
-      Object.assign(t, patch, { reopen: null });
-      delete t.reopenAgent;
-      for (const w of t.extraWorkspaces) w.reopen = null;
-    });
 
   /**
    * Where a reopened workspace's branch comes from: the local branch (null), else `origin/<branch>`, else the last
@@ -2377,70 +2159,6 @@ export function createHandlers(s: Services): Handlers {
     throw new Error(
       `${what} cannot be restored: it was deleted, is not on origin, and its base is gone too`,
     );
-  };
-
-  /** The work item for task.md; undefined when there is none or Azure DevOps does not answer in time, so setup goes on. */
-  const WORK_ITEM_DETAILS_TIMEOUT_MS = 8_000;
-  /** The whole read behind the setup step's label (item and states); past it the step keeps its old wording. */
-  const START_LABEL_TIMEOUT_MS = 3_000;
-  /** How long the update step trusts the label's read; an older one is read again. */
-  const START_READ_MAX_AGE_MS = 60_000;
-  const workItemDetails = async (
-    task: Task,
-    repo: Repo,
-  ): Promise<ItemDetails | undefined> => {
-    const connectionId = taskConnectionId(task, [repo]);
-    if (!task.workItem || !connectionId) return undefined;
-    try {
-      const connection = s.connections.get(connectionId);
-      return await withTimeout(
-        s.trackers
-          .tracker(connection.id)
-          .items.details(itemKeyOf(task, connection))
-          .then((d) =>
-            d.headline.length + d.texts.length + d.other.length > 0
-              ? d
-              : undefined,
-          ),
-        WORK_ITEM_DETAILS_TIMEOUT_MS,
-        () => undefined,
-      );
-    } catch {
-      return undefined;
-    }
-  };
-
-  /**
-   * The brain whose context task.md gets: of the work item's project (as Azure DevOps says, else as stored, else
-   * the connection's). A project learned from Azure DevOps is stored on the task's work item. A task without a work
-   * item gets its connection's project's (#359).
-   */
-  const setupBrain = async (
-    task: Task,
-    repo: Repo,
-    details: ItemDetails | undefined,
-  ): Promise<SetupPlan['brain']> => {
-    const connectionId = taskConnectionId(task, [repo]);
-    if (!connectionId) return undefined;
-    const learned = task.workItem ? details?.place : undefined;
-    if (
-      typeof learned === 'string' &&
-      learned &&
-      task.workItem?.project !== learned
-    )
-      await mutateTask(task.id, (t) => {
-        if (t.workItem) t.workItem.project = learned;
-      });
-    const b = contextBrain(
-      taskBrainOf(
-        brain.store,
-        connectionId,
-        (typeof learned === 'string' && learned) || task.workItem?.project,
-        projectOf,
-        isGithub,
-      ),
-    );
-    return b ? { id: b.id, name: b.name, path: b.path } : undefined;
   };
 
   const opencodeSessionTurns = (task: Task) =>
@@ -2584,513 +2302,49 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  /** The brain's index appended to task.md, after refreshing its wiki mirror (a failed or slow refresh only warns). */
-  const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
-  const brainContext = async (
-    b: NonNullable<SetupPlan['brain']>,
-    taskFilePath: string,
-  ): Promise<{ detail: string; warn: boolean }> => {
-    let detail: string | null = null;
-    let warn = false;
-    if (brain.store.get(b.id)?.wiki) {
-      const r = await withTimeout<RefreshResult>(
-        brainHandlers['brain:refresh'](b.id, true).catch((e: unknown) => ({
-          ok: false,
-          message: errorMessage(e),
-        })),
-        BRAIN_REFRESH_TIMEOUT_MS,
-        () => ({ ok: false, message: 'timed out' }),
-      );
-      if (!r.ok) {
-        detail = `brain not refreshed: ${r.message}`;
-        warn = true;
-      }
-    }
-    const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    detail = await appendBrainContext(b, taskFilePath, indexMd, detail);
-    return { detail, warn };
-  };
-
-  /** A task without a repo (#225): its scratch folder, task.md with the project's brain, and its tabs. */
-  const noRepoPlan = (
-    task: Task,
-    repositories?: BriefRepository[],
-  ): SetupPlan => {
-    const defs = initialTerminals(task);
-    const b = taskBrain(task);
-    return {
-      taskId: task.id,
-      repoPath: '',
-      worktreePath: task.worktreePath,
-      branch: '',
-      baseRef: '',
-      copy: [],
-      commands: [],
-      taskMd: renderTaskMd(task, {}, undefined, repositories),
-      taskFilePath: taskFile(task),
-      startTerminalsLabel:
-        defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
-      updateWorkItem: false,
-      noRepo: true,
-      ...(b?.options.contextInTaskMd
-        ? { brain: { id: b.id, name: b.name, path: b.path } }
-        : {}),
-    };
-  };
-
-  type StartRead = {
-    detail: string;
-    current: Parameters<typeof planStartUpdate>[0];
-    states: Parameters<typeof planStartUpdate>[1];
-    at: number;
-  };
-
-  /**
-   * The work item and its states as Start reads them, with what the work item step will do by the rule Start uses;
-   * undefined when the item or its states are not known. The update step reuses the read (#565).
-   */
-  const startRead = async (
-    task: Task,
-    repo: Repo,
-    startSettings: StartSettings,
-  ): Promise<StartRead | undefined> => {
-    const connectionId = taskConnectionId(task, [repo]);
-    if (!task.workItem || !connectionId) return undefined;
-    if (!startSettings.moveToInProgress && !startSettings.assignToMe)
-      return undefined;
-    try {
-      const connection = s.connections.get(connectionId);
-      const client = s.trackers.tracker(connection.id);
-      const user = connection.userUniqueName;
-      if (startSettings.assignToMe && !user) return undefined;
-      // One budget for the whole read: a slow tracker never holds Start up for a label.
-      return await withTimeout(
-        (async () => {
-          const current = await client.items.forStart(
-            itemKeyOf(task, connection),
-          );
-          const states = await client.items.typeStates(
-            connection.project,
-            current.type,
-          );
-          const { detail } = planStartUpdate(
-            current,
-            states,
-            startSettings,
-            user,
-            connection.provider,
-          );
-          return { detail, current, states, at: Date.now() };
-        })(),
-        START_LABEL_TIMEOUT_MS,
-        () => undefined,
-      );
-    } catch {
-      return undefined;
-    }
-  };
-
-  /** The home's setup commands from the project waited for a yes when the task was set up. */
-  const homeWaited = (task: Task): boolean =>
-    task.repoId !== null &&
-    (task.setup.waitedRepos ?? []).includes(task.repoId);
-
-  /** Remembers that these repositories' setup waited for a yes in the task: a setup by hand then runs what is accepted. */
-  const setupWaited = async (taskId: string, repoIds: string[]) => {
-    const known = taskById(taskId).setup.waitedRepos ?? [];
-    if (repoIds.every((id) => known.includes(id))) return;
-    await mutateTask(taskId, (t) => {
-      t.setup.waitedRepos = [
-        ...new Set([...(t.setup.waitedRepos ?? []), ...repoIds]),
-      ];
-    });
-  };
-
-  /**
-   * The setup plan, with the work item read behind its label for the update step to reuse. `first`: the task's first
-   * setup, not a retry.
-   */
-  const buildPlan = async (
-    task: Task,
-    first: boolean,
-  ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
-    // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
-    // Read beside the work item and the config: a slow remote must not hold Start up twice.
-    const listing = briefListOf(task.id).catch(() => undefined);
-    if (task.repoId === null) return { plan: noRepoPlan(task, await listing) };
-    const repo = s.repos.get(task.repoId);
-    const reopening = isReopening(task);
-    const startSettings = startSettingsFor(task, repo);
-    // Side by side, so Start waits for the slowest read and not for all of them.
-    const [{ config, gate }, details, read, repositories] = await Promise.all([
-      commandsFor(repo),
-      workItemDetails(task, repo),
-      reopening ? undefined : startRead(task, repo, startSettings),
-      listing,
-    ]);
-    const brainOfTask = await setupBrain(task, repo, details);
-    const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
-    const hasApm =
-      config.apm !== false &&
-      (await pathExists(path.join(repo.path, 'apm.yml')));
-    const repoPaths = Object.fromEntries(
-      taskWorkspaces(task).flatMap((w) => {
-        try {
-          return [[w.repoId, s.repos.get(w.repoId).path]];
-        } catch {
-          return [];
-        }
-      }),
-    );
-    const updateDetail = read?.detail;
-    // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
-    const homeRuns = !(reopening && task.reopen === null);
-    const waitedRepos: string[] = [];
-    if (homeRuns && setupWaits(repo, gate)) waitedRepos.push(repo.id);
-    const commands = setupOf(config, task.setup.commands, homeWaited(task));
-    // Only the home repository installs agent packages, so only its line names them.
-    const homeLine = homeRuns ? setupWaitLineOf(repo, gate) : null;
-    const waits = homeLine ? [homeLine] : [];
-    // Once per task, when it first starts. Counts per state only: no repository, command or name.
-    if (first && !reopening)
-      tel.event('commands.gate', undefined, {
-        file: gate.state === 'file' ? 1 : 0,
-        accepted: gate.state === 'accepted' ? 1 : 0,
-        waiting: gate.state === 'waiting' ? 1 : 0,
-        never: gate.state === 'never' ? 1 : 0,
-      });
-    const restores = reopening
-      ? await extraRestores(task, waits, waitedRepos)
-      : undefined;
-    await setupWaited(task.id, waitedRepos);
-    const taskMdOf = (d: ItemDetails | undefined = details) =>
-      renderTaskMd(task, repoPaths, d, repositories);
-    const plan: SetupPlan = {
-      taskId: task.id,
-      repoId: repo.id,
-      repoPath: repo.path,
-      worktreePath: task.worktreePath,
-      branch: task.branch,
-      baseRef: task.baseRef,
-      copy: task.setup.copy ? config.copy : [],
-      copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
-      localFiles: localFilesOf(repo),
-      commands,
-      cloneNodeModules:
-        Boolean(s.platform.cloneDir) &&
-        commands.some((c) => c.trim() === 'npm ci'),
-      apmTargets: hasApm
-        ? config.apm
-          ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
-          : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
-        : [],
-      taskMd: taskMdOf(),
-      taskFilePath: taskFile(task),
-      taskMdMovedTo: (state) =>
-        taskMdOf(details && withItemState(details, state)),
-      startTerminalsLabel:
-        defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
-      ...(updateDetail ? { updateDetail } : {}),
-      // A reopened task leaves its work item alone.
-      updateWorkItem:
-        !reopening &&
-        Boolean(
-          task.workItem &&
-          taskConnectionId(task, [repo]) &&
-          (startSettings.moveToInProgress || startSettings.assignToMe),
-        ),
-      ...(task.reopen
-        ? { restore: { from: task.reopen.from } }
-        : task.existingBranch
-          ? { restore: { from: null } }
-          : {}),
-      ...(reopening
-        ? {
-            // Only workspaces Reopen marked are made again; the home's mark is absent when dropped or kept.
-            skipHome: task.reopen === null,
-            extraRestores: restores,
-          }
-        : {}),
-      ...(waits.length > 0 ? { commandsWait: waits } : {}),
-      ...(brainOfTask ? { brain: brainOfTask } : {}),
-    };
-    return read ? { plan, read } : { plan };
-  };
-
-  /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
-  const runSetup = async (
-    taskId: string,
-    finished?: SetupStepDef[],
-  ): Promise<void> => {
-    let state: SetupState | undefined;
-    let finishedEvent: SetupEvent | null = null;
-    const t0 = Date.now();
-    let steps: ReturnType<typeof planSteps> = [];
-    const report = (ok: boolean, failedStep: number | null) =>
-      tel.event(
-        'setup.finished',
-        {
-          ok,
-          retry: finished !== undefined,
-          failedStep:
-            failedStep === null
-              ? 'none'
-              : (steps[failedStep]?.kind ?? 'unknown'),
-        },
-        { durationMs: Date.now() - t0, steps: steps.length },
-      );
-    try {
-      const task = taskById(taskId);
-      const built = await buildPlan(task, finished === undefined);
-      const { plan } = built;
-      // A retry reads the item again: its state may have changed since.
-      let preread = finished === undefined ? built.read : undefined;
-      steps = planSteps(plan);
-      const resume = finished ? resumeSteps(steps, finished) : null;
-      const current: SetupState = {
-        // Done before stays done, also behind a step that fails again: the next retry does not run it twice.
-        steps: steps.map((def, i) => ({
-          def,
-          status: resume?.done.has(i) ? 'done' : 'todo',
-        })),
-        log: [],
-        finished: false,
-        ok: null,
-        failedStep: null,
-      };
-      state = current;
-      setupStates.set(taskId, current);
-      const result = await s.runner.run(plan, {
-        ...resume,
-        onEvent: (e) => {
-          applySetupEvent(current, e);
-          if (e.type === 'step' && e.ms !== undefined)
-            tel.metric(
-              `setup.step.${steps[e.index]?.kind ?? 'unknown'}`,
-              e.ms,
-              {
-                status: e.status,
-              },
-            );
-          if (e.type === 'step' && e.copied) {
-            tel.metric('setup.copy.files', e.copied.files);
-            tel.metric('setup.copy.bytes', e.copied.bytes);
-          }
-          // Hold back 'finished' until the task status is persisted, so listeners never see a stale status.
-          if (e.type === 'finished') finishedEvent = e;
-          else s.broadcast('setup', e);
-        },
-        onBaseSha: async (baseSha) => {
-          await patchTask(taskId, { baseSha });
-        },
-        startTerminals: async (commands) => {
-          // The environment as it is now, not as it was when setup began: Production may have ended meanwhile.
-          if (productionOver(taskById(taskId)))
-            await endProduction(taskById(taskId));
-          const live = taskById(taskId);
-          const cur: Task = {
-            ...task,
-            environment: live.environment,
-            environmentUntil: live.environmentUntil,
-            // With the project setup learned, for the brain's --add-dir.
-            workItem: live.workItem,
-          };
-          const setupTab = commands.length > 0 ? [setupTerminal(commands)] : [];
-          if (isReopening(cur)) {
-            const restored = restoredTerminals(cur);
-            await startRestored(cur, restored);
-            for (const def of setupTab) {
-              await spawnTerminal({ ...cur, terminals: restored }, def);
-              tel.event('terminal.opened', { kind: def.kind, initial: true });
-            }
-            await updateTerminals(taskId, () => [...restored, ...setupTab]);
-            return;
-          }
-          const defs = [...initialTerminals(cur), ...setupTab];
-          for (const def of defs) {
-            await spawnTerminal({ ...cur, terminals: defs }, def);
-            tel.event('terminal.opened', { kind: def.kind, initial: true });
-          }
-          await updateTerminals(taskId, (list) => [...list, ...defs]);
-        },
-        updateWorkItem: async () => {
-          // Never planned for a task without a repo: the repo's settings say how to update the work item.
-          if (task.repoId === null) return { detail: 'Skipped', warn: false };
-          try {
-            const repo = s.repos.get(task.repoId);
-            const connection = s.connections.get(
-              taskConnectionId(task, [repo])!,
-            );
-            const startSettings = startSettingsFor(task, repo);
-            const client = s.trackers.tracker(connection.id);
-            const key = itemKeyOf(task, connection);
-            // The label's read when it is fresh, used once; otherwise read again.
-            const fresh =
-              preread && Date.now() - preread.at < START_READ_MAX_AGE_MS
-                ? preread
-                : undefined;
-            preread = undefined;
-            const current =
-              fresh?.current ?? (await client.items.forStart(key));
-            const states =
-              fresh?.states ??
-              (await client.items.typeStates(connection.project, current.type));
-            // Connections saved before the unique name was stored have none; look it up once.
-            let user = connection.userUniqueName;
-            if (!user && startSettings.assignToMe)
-              user = await verifyConnection(connection.id)
-                .then((c) => c.userUniqueName)
-                .catch(() => null);
-            const plan = planStartUpdate(
-              current,
-              states,
-              startSettings,
-              user,
-              connection.provider,
-            );
-            if (plan.state || plan.assignTo)
-              await client.items.update(key, {
-                ...(plan.state ? { state: plan.state } : {}),
-                ...(plan.assignTo ? { assignedTo: plan.assignTo } : {}),
-              });
-            tel.event('workitem.startUpdated', {
-              moved: Boolean(plan.state),
-              assigned: Boolean(plan.assignTo),
-            });
-            return {
-              detail: plan.detail,
-              warn: false,
-              ...(plan.state ? { state: plan.state } : {}),
-            };
-          } catch (e) {
-            tel.event('workitem.startUpdated', { failed: true });
-            throw e;
-          }
-        },
-        ...(plan.brain
-          ? {
-              brainContext: () => brainContext(plan.brain!, plan.taskFilePath),
-            }
-          : {}),
-      });
-      if (result.ok && isReopening(task))
-        await endReopen(taskId, {
-          status: 'ready',
-          finishedAt: null,
-          closedTerminals: [],
-        });
-      else
-        await patchTask(taskId, {
-          status: result.ok ? 'ready' : 'setup-failed',
-        });
-      report(result.ok, result.ok ? null : current.failedStep);
-    } catch (e) {
-      const message = errorMessage(e);
-      report(false, null);
-      tel.exception(e, { source: 'setup' });
-      s.broadcast('notice', {
-        level: 'error',
-        message: `Setup failed: ${message}`,
-        go: { kind: 'setup', taskId },
-      });
-      if (state) {
-        state.finished = true;
-        state.ok = false;
-      }
-      finishedEvent = { taskId, type: 'finished', ok: false };
-      try {
-        await patchTask(taskId, { status: 'setup-failed' });
-      } catch {
-        // the store itself is failing; nothing more we can persist
-      }
-    } finally {
-      release(taskId);
-    }
-    if (finishedEvent) s.broadcast('setup', finishedEvent);
-  };
-
-  const startSetupInBackground = (
-    taskId: string,
-    finished?: SetupStepDef[],
-  ) => {
-    void runSetup(taskId, finished);
-  };
-
-  /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
-  const projectReads = (task: Task | null) => ({
-    repos: s.repos.list(),
-    pagesDir: task ? (taskBrain(task)?.path ?? null) : null,
-    remotes: {
-      remoteUrl:
-        s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
-          ? s.brain.remoteUrl
-          : (p: string) => s.git.remoteUrl(p, 'origin'),
-    },
+  const taskSetup = createTaskSetup({
+    ops,
+    store: s.store,
+    repos: s.repos,
+    connections: s.connections,
+    tracker: (id) => s.trackers.tracker(id),
+    git: s.git,
+    remoteUrl:
+      s.brain?.remoteUrl ?? ((p: string) => s.git.remoteUrl(p, 'origin')),
+    platform: s.platform,
+    runner: s.runner,
+    terminals: s.terminals,
+    telemetry: tel,
+    broadcast: (event, payload) => s.broadcast(event, payload),
+    commandsFor,
+    brainFor,
+    brainOf: taskBrain,
+    hasWiki: (id) => Boolean(brain.store.get(id)?.wiki),
+    refreshBrain: (id) => brainHandlers['brain:refresh'](id, true),
+    hasSessionsIn,
+    verifyConnection,
+    spawnTerminal,
+    startRestored,
+    productionOver,
+    endProduction,
+    productionUntil,
+    repoDefaultOf,
+    recordBaseline,
+    typesKnown: (id) => typesKnown.get(id) ?? null,
+    editor: () => s.settings.get().editor,
+    dreams: dreams.taskLink,
+    projectFolder: async (id) => (await s.projectFolder?.(id)) ?? null,
+    projectFolderPath: async (id) => (await s.projectFolderPath?.(id)) ?? null,
+    userData: brain.userData,
   });
-
-  /**
-   * The project's repositories for a task folder's brief, with the commit each was first given; the commits seen for
-   * the first time are stored in `repoCommits`. Undefined for a task made before task folders and a task with no
-   * project. A failure to read them never stops a brief: it is written without the list.
-   */
-  const briefListOf = async (
-    taskId: string,
-  ): Promise<BriefRepository[] | undefined> => {
-    const task = taskById(taskId);
-    if (!task.taskFolder) return undefined;
-    const connectionId = taskConnectionId(task, s.repos.list());
-    if (!connectionId) return undefined;
-    try {
-      const listed = await briefRepositories(connectionId, task, {
-        ...projectReads(task),
-        head: async (dir) =>
-          (await s.git.run(dir, ['rev-parse', 'HEAD'])).trim(),
-      });
-      // Read again: a use may have stored a commit meanwhile, and the first one stays.
-      await mutateTask(taskId, (t) => {
-        const next = newRepoCommits(t, listed);
-        if (next) t.repoCommits = next;
-      });
-      const kept = taskById(taskId).repoCommits;
-      return listed.map((r) => ({ ...r, commit: kept[r.repoId] ?? r.commit }));
-    } catch (e) {
-      console.warn('[brief] repositories not listed', errorMessage(e));
-      return undefined;
-    }
-  };
-
-  /**
-   * Rewrites a task-folder task's task.md with today's head (its workspaces, the project's repositories, the
-   * instructions), keeping what follows Shellie's note: the work item, the brain's Context, the dream and the person's
-   * notes. Run after each `shellie use` and on Reopen. A task made before task folders, and a file whose note line was
-   * edited away, are left as they are.
-   */
-  const writeBrief = async (taskId: string): Promise<void> => {
-    if (!taskById(taskId).taskFolder) return;
-    const repositories = await briefListOf(taskId);
-    const task = taskById(taskId);
-    const file = taskFile(task);
-    const repoPaths = Object.fromEntries(
-      taskWorkspaces(task).flatMap((w) => {
-        const r = s.repos.find(w.repoId);
-        return r ? [[w.repoId, r.path]] : [];
-      }),
-    );
-    const head = renderTaskMd(
-      { ...task, dreamBriefing: undefined },
-      repoPaths,
-      undefined,
-      repositories,
-    );
-    const old = await fs.readFile(file, 'utf8').catch(() => null);
-    const next =
-      old === null
-        ? renderTaskMd(task, repoPaths, undefined, repositories)
-        : rewriteBriefHead(old, head, [TASK_MD_NOTE, NO_REPO_TASK_MD_NOTE]);
-    if (next === null || next === old) return;
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, next, 'utf8');
-  };
+  const {
+    restoredTerminals,
+    homeWaited,
+    setupWaited,
+    projectReads,
+    writeBrief,
+    endReopen,
+  } = taskSetup;
 
   /** The project's repositories for `shellie use` in `task`: its connection's folders and its brain's pages. */
   const useTargetsOf = async (task: Task): Promise<ProjectRepositories> => {
@@ -3483,246 +2737,6 @@ export function createHandlers(s: Services): Handlers {
       out,
       signal,
     );
-
-  /**
-   * The project a new task belongs to: the work item's connection (the one the task is made for), else its
-   * repository's; null for neither, or one that is gone.
-   */
-  const taskConnectionFor = (
-    input: Pick<CreateTaskInput, 'connectionId'>,
-    repo: Repo | null,
-  ): string | null =>
-    [input.connectionId, repo?.connectionId].find(
-      (id): id is string => !!id && !!s.connections.find(id),
-    ) ?? null;
-
-  /** The `creating` mark of a task folder being made. */
-  const TASK_FOLDER_KEY = 'task-folder:';
-
-  /**
-   * A new task folder for a task of `connectionId`: `<root>/workspaces/<project>/tasks/<name>`, `<name>` from `slug`
-   * and not one of the names already in `tasks/`, of stored tasks (done ones too: Reopen writes into theirs) or of
-   * tasks being made. The name is reserved in
-   * `creating` (`key`) before this returns, so a create running beside it picks another; the caller drops `key` when
-   * it fails, or hands it to `registerTask`. Null when the task has no project (no connection, or main gave no
-   * project folder): it keeps the layout from before task folders.
-   */
-  const newTaskFolder = async (
-    connectionId: string | null,
-    slug: string,
-  ): Promise<{ folder: string; key: string } | null> => {
-    const folder = await freeTaskFolder(connectionId, slug, s.projectFolder);
-    if (!folder) return null;
-    // No await since `freeTaskFolder` read what is taken: the reservation is seen by every create that reads it after.
-    const key = `${TASK_FOLDER_KEY}${folder}`;
-    creating.add(key);
-    return { folder, key };
-  };
-
-  /**
-   * The task folder a new task of `connectionId` would get now, reserving nothing; null for no project. `projectOf`
-   * gives the project folder (made on disk for a create, only named for a preview).
-   */
-  const freeTaskFolder = async (
-    connectionId: string | null,
-    slug: string,
-    projectOf: Services['projectFolder'],
-  ): Promise<string | null> => {
-    if (!connectionId || !projectOf) return null;
-    const project = await projectOf(connectionId);
-    if (!project) return null;
-    const tasksDir = path.join(project, 'tasks');
-    const onDisk = await fs.readdir(tasksDir).catch(() => [] as string[]);
-    const inTasks = (folder: string) =>
-      samePath(path.dirname(folder), tasksDir) ? [path.basename(folder)] : [];
-    const taken = new Set([
-      ...onDisk,
-      ...s.store.state.tasks.flatMap((t) =>
-        t.taskFolder ? inTasks(t.taskFolder) : [],
-      ),
-      ...[...creating].flatMap((k) =>
-        k.startsWith(TASK_FOLDER_KEY)
-          ? inTasks(k.slice(TASK_FOLDER_KEY.length))
-          : [],
-      ),
-    ]);
-    return taskFolderPath(
-      path.dirname(path.dirname(project)),
-      path.basename(project),
-      taskFolderName(slug, taken),
-    );
-  };
-
-  /**
-   * A task without a repo (#225), to work with a project's brain: the bare task folder of its project, or for a task
-   * of no project a scratch folder under userData, with task.md and the tabs. No branch, worktree, .shellie.yml,
-   * copies, setup commands or secrets; always on Development.
-   */
-  const createWithoutRepo = async (input: CreateTaskInput): Promise<Task> => {
-    assertTaskNamed(input);
-    const connectionId = input.connectionId ?? null;
-    if (connectionId && !s.connections.find(connectionId))
-      throw new Error(`Unknown connection ${connectionId}`);
-    const baseSlug = taskSlug(input.workItem, input.name);
-    const reserved = await newTaskFolder(
-      taskConnectionFor(input, null),
-      baseSlug,
-    );
-    if (reserved) {
-      const { folder: taskFolder, key } = reserved;
-      if (await pathExists(taskFolder)) {
-        creating.delete(key);
-        throw new Error(`Folder ${taskFolder} already exists`);
-      }
-      return registerTask(
-        newTask(input, {
-          repoId: null,
-          slug: baseSlug,
-          branch: '',
-          worktreePath: taskFolder,
-          baseRef: '',
-          copy: false,
-          commands: [],
-          summary: null,
-          connectionId,
-          environment: 'development',
-          environmentUntil: null,
-          taskFolder,
-        }),
-        [key],
-      );
-    }
-    // A kept folder of an earlier task with the same name gets a short suffix instead of blocking the new one.
-    let slug = baseSlug;
-    let worktreePath = path.join(brain.userData, 'scratch', slug);
-    while (
-      (await pathExists(worktreePath)) ||
-      creating.has(`scratch:${worktreePath}`)
-    ) {
-      slug = `${baseSlug}-${randomUUID().slice(0, 6)}`;
-      worktreePath = path.join(brain.userData, 'scratch', slug);
-    }
-    const key = `scratch:${worktreePath}`;
-    if (creating.has(key))
-      throw new Error(`Task ${slug} is already being created`);
-    creating.add(key);
-    return registerTask(
-      newTask(input, {
-        repoId: null,
-        slug,
-        branch: '',
-        worktreePath,
-        baseRef: '',
-        copy: false,
-        commands: [],
-        summary: null,
-        connectionId,
-        environment: 'development',
-        environmentUntil: null,
-      }),
-      [key],
-    );
-  };
-
-  const assertTaskNamed = (input: CreateTaskInput) => {
-    if (!input.workItem && input.name.trim().length === 0)
-      throw new Error('Give the task a name or a work item');
-    if (input.workItem && input.workItem.title.trim().length === 0)
-      throw new Error('Give the work item a title');
-  };
-
-  /** A task as it starts, from what every new task shares and `own`: its repo, branch, folder, setup and environment. */
-  const newTask = (
-    input: CreateTaskInput,
-    {
-      copy,
-      commands,
-      summary,
-      ...own
-    }: Pick<
-      Task,
-      | 'repoId'
-      | 'slug'
-      | 'branch'
-      | 'worktreePath'
-      | 'baseRef'
-      | 'connectionId'
-      | 'environment'
-      | 'environmentUntil'
-    > &
-      Partial<Pick<Task, 'taskFolder'>> &
-      Pick<Task['setup'], 'copy' | 'commands' | 'summary'>,
-  ): Task => {
-    const createdAt = new Date().toISOString();
-    return {
-      id: randomUUID(),
-      name: input.name.trim(),
-      workItem: input.workItem,
-      baseSha: null,
-      taskFolder: null,
-      repoCommits: {},
-      status: 'setting-up',
-      setup: {
-        copy,
-        commands,
-        startClaude: input.startClaude,
-        openShell: input.openShell,
-        openCopilot: input.openCopilot ?? false,
-        openOpencode: input.openOpencode ?? false,
-        summary,
-      },
-      terminals: [],
-      createdAt,
-      finishedAt: null,
-      usageSyncedAt: null,
-      usageSyncError: null,
-      usageCommentId: null,
-      summary: null,
-      pullRequest: null,
-      closedTerminals: [],
-      reopen: null,
-      extraWorkspaces: [],
-      detachedPaths: [],
-      homeDropped: false,
-      mainCheckoutEdits: [],
-      pendingCleanup: [],
-      openPeriods: [{ start: createdAt, end: null }],
-      time: null,
-      ...own,
-    };
-  };
-
-  /**
-   * Stores a new task and starts its setup in the background, which holds the task's claim until it ends. `keys`:
-   * the task's marks in `creating`, dropped once the store has (or refused) it.
-   */
-  const registerTask = async (task: Task, keys: string[]): Promise<Task> => {
-    // A new id: nothing else can hold its claim.
-    ops.tryClaim(task.id);
-    try {
-      await s.store.update((st) => {
-        st.tasks.push(task);
-      });
-    } catch (e) {
-      release(task.id);
-      throw e;
-    } finally {
-      for (const k of keys) creating.delete(k);
-    }
-    startSetupInBackground(task.id);
-    void recordBaseline(task);
-    tel.event('task.created', {
-      workItem: task.workItem !== null && task.workItem !== undefined,
-      copy: task.setup.copy,
-      startClaude: task.setup.startClaude,
-      openShell: task.setup.openShell,
-      openCopilot: task.setup.openCopilot ?? false,
-      openOpencode: task.setup.openOpencode ?? false,
-      commands: task.setup.commands.length,
-    });
-    await tasksChanged();
-    return task;
-  };
 
   const workspaces =
     s.workspaces ??
@@ -4987,174 +4001,12 @@ export function createHandlers(s: Services): Handlers {
       };
     },
 
-    'tasks:folderPreview': async (repoId, connectionId, slug) => {
-      const repo = repoId ? s.repos.get(repoId) : null;
-      const folder = await freeTaskFolder(
-        taskConnectionFor({ connectionId }, repo),
-        slug,
-        s.projectFolderPath,
-      );
-      if (folder)
-        return repo
-          ? path.join(folder, taskRepositoryFolderName(repo.name, new Set()))
-          : folder;
-      return repo
-        ? path.join(worktreeRoot(repo.path), slug)
-        : path.join(brain.userData, 'scratch', slug);
-    },
+    'tasks:folderPreview': (repoId, connectionId, slug) =>
+      taskSetup.folderPreview(repoId, connectionId, slug),
     'tasks:list': listTasks,
-    'tasks:create': async (input) => {
-      if (input.repoId === null) return createWithoutRepo(input);
-      const repo = s.repos.get(input.repoId);
-      if (repo.removing)
-        throw new Error(
-          `${repo.name} is being removed. Remove it again to finish.`,
-        );
-      if (
-        input.environment !== undefined &&
-        !EnvironmentSchema.safeParse(input.environment).success
-      )
-        throw new Error(`Unknown environment "${String(input.environment)}"`);
-      if (
-        input.environment &&
-        isGuarded(input.environment) &&
-        input.environmentConfirmed !== true
-      )
-        throw new Error(
-          `Starting a task on ${ENVIRONMENT_LABEL[input.environment]} needs your confirm`,
-        );
-      const environment = input.environment ?? repoDefaultOf(repo.id);
-      const branch = input.branch.trim();
-      if (!(await s.git.validBranchName(repo.path, branch)))
-        throw new Error(`"${branch}" is not a valid branch name`);
-      // A dream's branch exists by design, but only the one `dream:openAsTask` just returned for that dream.
-      const fromDream =
-        input.fromDream !== undefined &&
-        dreams.taskLink.opened(input.fromDream, repo.id, branch);
-      if (!fromDream && (await s.git.branchExists(repo.path, branch)))
-        throw new Error(`Branch ${branch} already exists in ${repo.name}`);
-      assertTaskNamed(input);
-      const slug = taskSlug(input.workItem, input.name);
-      const connectionId = taskConnectionFor(input, repo);
-      // A task of a project is made in its task folder, the home worktree inside it; else beside the repository.
-      const reserved = await newTaskFolder(connectionId, slug);
-      const taskFolder = reserved?.folder ?? null;
-      const worktreePath = taskFolder
-        ? path.join(taskFolder, taskRepositoryFolderName(repo.name, new Set()))
-        : path.join(worktreeRoot(repo.path), slug);
-      const keys = [`${repo.id}:${branch}`, `${repo.id}:${worktreePath}`];
-      try {
-        if (await pathExists(worktreePath))
-          throw new Error(`Folder ${worktreePath} already exists`);
-        if (
-          keys.some((k) => creating.has(k)) ||
-          s.store.state.tasks.some(
-            (t) =>
-              t.repoId === repo.id &&
-              t.status !== 'done' &&
-              (t.branch === branch || t.worktreePath === worktreePath),
-          )
-        )
-          throw new Error(`Branch ${branch} is already being created`);
-      } catch (e) {
-        if (reserved) creating.delete(reserved.key);
-        throw e;
-      }
-      if (reserved) keys.push(reserved.key);
-      for (const k of keys) creating.add(k);
-      let summary: SetupSummary | null = null;
-      let unread: string | null = null;
-      // None when the config cannot be read: nothing says they may run here.
-      let commands: string[] = [];
-      try {
-        const { config } = await commandsFor(repo, { lenient: true });
-        if (config.pageUnread) unread = config.fileError;
-        commands = runnableOf(config, input.commands);
-        summary = buildSetupSummary({
-          repoId: repo.id,
-          branch,
-          base: input.baseRef,
-          config,
-          copy: input.copy,
-          commands,
-          tabs: setupTabLabels(input, s.platform.shellLabel),
-          agents: setupAgents(input),
-          workItem: input.workItem,
-          current: input.workItemNow ?? null,
-          ...startOf(repo, s.connections.find(repo.connectionId)),
-          types: repo.connectionId
-            ? (typesKnown.get(repo.connectionId) ?? null)
-            : null,
-          editor: s.settings.get().editor,
-          brain: summaryBrain(repo.connectionId, input.workItem),
-        });
-      } catch {
-        // The summary is for display; a config that cannot be read now shows up in setup itself.
-      }
-      if (unread !== null) {
-        for (const k of keys) creating.delete(k);
-        throw new Error(unread);
-      }
-      const task = newTask(input, {
-        repoId: repo.id,
-        slug,
-        branch,
-        worktreePath,
-        baseRef: input.baseRef,
-        copy: input.copy,
-        commands,
-        summary,
-        connectionId: taskFolder ? connectionId : repo.connectionId,
-        environment,
-        environmentUntil:
-          environment === 'production' ? productionUntil() : null,
-        taskFolder,
-      });
-      if (!fromDream) return registerTask(task, keys);
-      // The agents of a dream's task are told what the dream proposed (the Dream section of `.shellie/task.md`).
-      const briefing = dreams.taskLink.briefing(input.fromDream!, repo.id);
-      const created = await registerTask(
-        {
-          ...task,
-          existingBranch: true,
-          ...(briefing ? { dreamBriefing: briefing } : {}),
-        },
-        keys,
-      );
-      await dreams.taskLink
-        .taskCreated(
-          input.fromDream!,
-          repo.id,
-          created.workItem
-            ? `${created.workItem.id} ${created.workItem.title}`
-            : created.name,
-        )
-        .catch((e: unknown) =>
-          console.error('[dreams] the journal could not name the task', e),
-        );
-      return created;
-    },
-    'tasks:setupState': async (taskId) => setupStates.get(taskId) ?? null,
-    'tasks:retrySetup': async (taskId) => {
-      claim(taskId, ['setup-failed'], 'retry the setup of');
-      const before = setupStates.get(taskId);
-      // Every step that is done, also after the one that failed: a retry before this one may have left it out.
-      const finished = (before?.steps ?? [])
-        .filter(
-          (x, i) =>
-            x.status === 'done' ||
-            (x.status === 'warn' && i < (before?.failedStep ?? 0)),
-        )
-        .map((x) => x.def);
-      try {
-        await patchTask(taskId, { status: 'setting-up' });
-      } catch (e) {
-        release(taskId);
-        throw e;
-      }
-      startSetupInBackground(taskId, finished);
-      tel.event('setup.retried');
-    },
+    'tasks:create': (input) => taskSetup.create(input),
+    'tasks:setupState': async (taskId) => taskSetup.stateOf(taskId),
+    'tasks:retrySetup': (taskId) => taskSetup.retry(taskId),
     'tasks:cancelSetup': (taskId) =>
       withClaim(taskId, ['setup-failed'], 'cancel the setup of', async () => {
         const task = taskById(taskId);
@@ -5162,7 +4014,7 @@ export function createHandlers(s: Services): Handlers {
         if (task.repoId === null) {
           // A task without a repo has only its folder to remove.
           await removeNoRepoFolder(task);
-          setupStates.delete(taskId);
+          taskSetup.forget(taskId);
           await s.store.update((st) => {
             st.tasks = st.tasks.filter((t) => t.id !== taskId);
           });
@@ -5190,7 +4042,7 @@ export function createHandlers(s: Services): Handlers {
               await s.git.worktreeRemove(r.repoPath, r.worktreePath, true);
             await s.git.worktreePrune(r.repoPath);
           }
-          setupStates.delete(taskId);
+          taskSetup.forget(taskId);
           await endReopen(taskId, {
             status: 'done',
             terminals: [],
@@ -5211,7 +4063,7 @@ export function createHandlers(s: Services): Handlers {
           (await s.git.branchExists(repo.path, task.branch))
         )
           await s.git.deleteBranch(repo.path, task.branch);
-        setupStates.delete(taskId);
+        taskSetup.forget(taskId);
         await s.store.update((st) => {
           st.tasks = st.tasks.filter((t) => t.id !== taskId);
         });
@@ -5410,7 +4262,7 @@ export function createHandlers(s: Services): Handlers {
             w.reopen = restores.get(w.id) ?? null;
         });
         setup = true;
-        startSetupInBackground(taskId);
+        taskSetup.start(taskId);
         tel.event('task.reopened', { from: via ?? 'branch' });
         return { setup: true };
       } finally {
@@ -5583,7 +4435,7 @@ export function createHandlers(s: Services): Handlers {
           st.tasks = st.tasks.filter((t) => t.id !== taskId);
           st.discardedCleanup.push(...left);
         });
-        setupStates.delete(taskId);
+        taskSetup.forget(taskId);
         finishResults.delete(taskId);
         prDrafts.forget(taskId);
         // The AI usage stays: it was spent. The review notes have nothing left to point at.

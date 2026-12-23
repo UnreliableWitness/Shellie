@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AgentId } from '../shared/agents';
-import { renderBranch } from '../shared/naming';
 import { isGuarded } from '../shared/secrets';
+import { defaultTaskInput } from '../shared/taskInput';
 import { setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
@@ -73,27 +73,26 @@ export async function startTaskFor(
   }
   return tryInvoke(
     () =>
-      api().invoke('tasks:create', {
-        repoId,
-        baseRef: `origin/${config.base}`,
-        name: '',
-        workItem,
-        branch: renderBranch(config.branch, { workItem, name: '' }),
-        copy: true,
-        commands: config.setup,
-        ...setupTabsFrom(
-          agent
-            ? {
-                claude: agent === 'claude',
-                copilot: agent === 'copilot',
-                opencode: agent === 'opencode',
-                shell: settings.defaultTerminals.shell,
-              }
-            : settings.defaultTerminals,
-        ),
-        // Start never puts a task on UAT or Production: those take New task and a confirm.
-        environment: isGuarded(repoDefault) ? 'development' : repoDefault,
-      }),
+      api().invoke(
+        'tasks:create',
+        defaultTaskInput({
+          repoId,
+          config,
+          workItem,
+          tabs: setupTabsFrom(
+            agent
+              ? {
+                  claude: agent === 'claude',
+                  copilot: agent === 'copilot',
+                  opencode: agent === 'opencode',
+                  shell: settings.defaultTerminals.shell,
+                }
+              : settings.defaultTerminals,
+          ),
+          // Start never puts a task on UAT or Production: those take New task and a confirm.
+          environment: isGuarded(repoDefault) ? 'development' : repoDefault,
+        }),
+      ),
     notify,
   );
 }
