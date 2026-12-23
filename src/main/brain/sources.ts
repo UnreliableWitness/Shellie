@@ -20,6 +20,7 @@ import {
   type Converted,
   type ConvertedMail,
 } from './convert';
+import type { MailMessage } from './convert/mail';
 import { fileCache, mapAtOnce } from './fileCache';
 import { MAIL_ATTACHMENTS_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
@@ -38,17 +39,21 @@ import {
 } from './sourceFile';
 
 /** `note` is what the person adding the source says about it (context, weight, what is outdated); blank is dropped. */
+export type AddFileInput = {
+  file: string;
+  note?: string;
+  /** An attachment's source names the source of the mail it came with. */
+  attachedTo?: string;
+  /** A mail's attachments and what is done with each, written with the mail. */
+  mailAttachments?: MailAttachmentNote[];
+  /** False: the original file (.eml/.msg) is not written now (a mail's, written once its attachments are in). */
+  keepOriginal?: boolean;
+  /** A mail already read with `readMail`, and the file's bytes: neither is read again. */
+  mail?: MailMessage;
+  buf?: Buffer;
+};
 type AddSourceInput =
-  | {
-      file: string;
-      note?: string;
-      /** An attachment's source names the source of the mail it came with. */
-      attachedTo?: string;
-      /** A mail's attachments and what is done with each, written with the mail. */
-      mailAttachments?: MailAttachmentNote[];
-      /** False: the original file (.eml/.msg) is not written now (a mail's, written once its attachments are in). */
-      keepOriginal?: boolean;
-    }
+  | AddFileInput
   | { text: string; title: string; url?: string; note?: string };
 export type { AddSourceResult };
 
@@ -117,7 +122,7 @@ export async function addSource(
     const ext = path.extname(base);
     let converted;
     try {
-      converted = await convertFile(input.file, convert);
+      converted = await convertFile(input.file, convert, input.mail);
     } catch (e) {
       return {
         ok: false,
@@ -144,7 +149,7 @@ export async function addSource(
           : 'No text layer and no images; needs OCR',
       };
     }
-    const buf = await fs.readFile(input.file);
+    const buf = input.buf ?? (await fs.readFile(input.file));
     hash = sha256(buf);
     title = converted.title ?? path.basename(base, ext);
     sourceUrl = base;

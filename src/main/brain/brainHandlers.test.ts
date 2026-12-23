@@ -46,6 +46,7 @@ import { brainHealth } from './health';
 import { isBrainFolder, scaffoldBrain } from './scaffold';
 import { TEMPLATES_VERSION } from './templates';
 import { parseSourceFrontmatter } from './sourceFile';
+import { readMail } from './convert/mail';
 import {
   readMembers,
   readOrigin,
@@ -92,6 +93,11 @@ vi.mock('./scaffold', async (original) => {
   const real = await original<typeof import('./scaffold')>();
   const { copiedScaffold } = await import('../test-helpers/brainTemplate');
   return { ...real, scaffoldBrain: copiedScaffold(real.scaffoldBrain) };
+});
+// Counted, to see that a dropped mail is parsed once.
+vi.mock('./convert/mail', async (original) => {
+  const real = await original<typeof import('./convert/mail')>();
+  return { ...real, readMail: vi.fn(real.readMail) };
 });
 
 const NEW = {
@@ -1979,6 +1985,17 @@ describe('brain handlers', () => {
       );
       expect(enqueued.map((e) => e[2])).toEqual([mail, a, b]);
       expect(await tempFolders()).toEqual(before);
+    });
+
+    it('reads and parses the dropped mail once', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      vi.mocked(readMail).mockClear();
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true]);
+      expect(readMail).toHaveBeenCalledTimes(1);
     });
 
     it('adds only the mail when none is ticked and says why in its front matter', async () => {
