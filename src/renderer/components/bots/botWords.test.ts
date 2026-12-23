@@ -34,7 +34,13 @@ import {
   inWords,
   nowOf,
 } from './botWords';
-import { NO_PRICE, readyBot } from '../../../shared/bots';
+import {
+  botGrant,
+  GRANT_BEFORE_BUILDS,
+  NO_PRICE,
+  readyBot,
+} from '../../../shared/bots';
+import { buildingView } from '../../test-helpers/buildFixtures';
 import type { BotCard } from '../../../shared/botView';
 import { itemName } from '../../../shared/botPr';
 import { prKey } from '../../../shared/botPr';
@@ -799,5 +805,42 @@ describe('nowOf: what one bot does right now, on its own page', () => {
     expect(
       nowLine(botsView({ bots: [practice(5), keeperCard()] }), null).text,
     ).toBe('Nothing new for the bots.');
+  });
+});
+
+describe('what a build asks of the person', () => {
+  const view = (grant: string) => {
+    const v = buildingView('stuck');
+    const { bot } = v.bots[0];
+    return botsView({
+      ...v,
+      settings: {
+        ...v.settings,
+        accepted: { implementer: grant },
+        acceptedSince: { implementer: bot.since },
+      },
+    });
+  };
+  it('has the mark of the nav while one waits for them', () => {
+    expect(navMark(view(botGrant('implementer')))).toEqual({
+      kind: 'wait',
+      text: '',
+      note: '1 build of the Implementer waits for you',
+    });
+  });
+  it('is the OK for building, said on the page of the bots and not in the nav, as the bot runs without it', () => {
+    const v = { ...view(GRANT_BEFORE_BUILDS), builds: [] };
+    expect(waitingForYou(v)).toEqual([
+      expect.objectContaining({
+        text: 'Implementer can build now, and needs your OK again for that.',
+        action: {
+          kind: 'open-bot',
+          label: 'Read what is new',
+          botId: 'implementer',
+        },
+      }),
+    ]);
+    expect(navMark(v)).toBeNull();
+    expect(waitingForYou({ ...v, building: null })).toEqual([]);
   });
 });

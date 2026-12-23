@@ -12,6 +12,7 @@ import {
   runsHere,
   trackerWords,
 } from '../components/bots/botWords';
+import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
 import { Figures } from '../components/bots/cockpit/Figures';
 import { HowItWorks } from '../components/bots/cockpit/HowItWorks';
@@ -201,6 +202,10 @@ function Cockpit({
   const bot = card.bot;
   const state = botState(view, card);
   const asksOk = state === 'needs-ok';
+  /** The person looked at what is new and said not now: the page asks again the next time it is opened. */
+  const [later, setLater] = useState(false);
+  const canAllow = asksToBuild(view, card);
+  const asksBuild = canAllow && !later;
   const asking = view.asking?.botId === bot.id ? view.asking : null;
   const drafted = (card.draft?.text ?? null) !== null;
   // The job tab shows the edit only while there is no draft.
@@ -301,15 +306,27 @@ function Cockpit({
             card={card}
           />
         ) : (
-          <StateCard
-            project={project}
-            view={view}
-            card={card}
-            onChooseAgent={() => {
-              setTab('overview');
-              setToAgent(true);
-            }}
-          />
+          <>
+            {asksBuild && (
+              <AllowCard
+                key={botSeen(bot)}
+                project={project}
+                view={view}
+                card={card}
+                onLater={() => setLater(true)}
+              />
+            )}
+            <StateCard
+              project={project}
+              view={view}
+              card={card}
+              onAllow={canAllow && later ? () => setLater(false) : null}
+              onChooseAgent={() => {
+                setTab('overview');
+                setToAgent(true);
+              }}
+            />
+          </>
         )}
         <Pivots
           label="Parts of this bot"
@@ -334,7 +351,7 @@ function Cockpit({
                 project={project}
                 view={view}
                 card={card}
-                asksOk={asksOk}
+                asksOk={asksOk || asksBuild}
                 agentRef={agent}
                 onEditOpen={
                   editOpen
@@ -409,7 +426,7 @@ function UnderWay({
   );
 }
 
-/** What this bot made that waits for a person: its fixes, the Brain keeper's proposals and questions, or the Implementer's questions. */
+/** What this bot made that waits for a person: its fixes, the Brain keeper's proposals and questions, or the Implementer's questions and builds. */
 function NeedsYou({
   project,
   view,
@@ -428,6 +445,7 @@ function NeedsYou({
       proposals: keeper ? view.proposals : [],
       questions: keeper ? view.questions : [],
       asks: view.asks.filter((r) => r.botId === card.bot.id),
+      builds: view.builds.filter((b) => b.bot === card.bot.id),
       keeperUnreadable: keeper && view.keeperUnreadable,
     },
     [],

@@ -137,8 +137,8 @@ export function buildHead(b: BuildView): BuildHead {
       const names = b.pulls.map((p) => p.repo).join(', ');
       if (b.taskId === null)
         return say('warn', 'Built, but its task is gone', [
-          'The task was removed from this computer, so this build cannot go further.',
           b.reason,
+          b.canLetGo && 'Let it go, and the bot can take the item again.',
         ]);
       return say(
         'warn',
@@ -237,7 +237,7 @@ export function buildButtons(b: BuildView): {
         : of([], ['task', 'takeOver', 'stop']);
     case 'ready':
       return b.taskId === null
-        ? of(['tryAgain'], ['letGo'])
+        ? of([], ['letGo'])
         : of(['openPulls', 'changes'], ['task', 'takeOver']);
     case 'stuck':
       return of(['takeOver', 'tryAgain'], ['task', 'letGo']);

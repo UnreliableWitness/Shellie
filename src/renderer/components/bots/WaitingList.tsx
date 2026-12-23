@@ -1,10 +1,15 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
-import { removedBotName, type BotCreature } from '../../../shared/bots';
+import {
+  BOT_KINDS,
+  removedBotName,
+  type BotCreature,
+} from '../../../shared/bots';
 import { itemName } from '../../../shared/botPr';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
 import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
+import { buildsForYou, buildWaitsWords } from './buildHere';
 import {
   implementSaid,
   inSentence,
@@ -28,7 +33,7 @@ type Waiting = {
   open?: Screen;
 };
 
-/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's. */
+/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's questions and builds. */
 export function waitingItems(
   project: string,
   view: BotsView,
@@ -94,6 +99,18 @@ export function waitingItems(
         : 'Nothing was posted yet.',
       open: { kind: 'bot-run', runId: r.id },
     });
+  for (const b of buildsForYou(view)) {
+    const card = view.bots.find((x) => x.bot.id === b.bot);
+    const { text, sub } = buildWaitsWords(b);
+    out.push({
+      key: `build:${b.id}`,
+      creature: card?.creature ?? BOT_KINDS.implementer.creature,
+      tone: 'warn',
+      text: `${card?.bot.name ?? BOT_KINDS.implementer.name} · ${text}`,
+      sub,
+      open: { kind: 'bot-run', runId: b.runId },
+    });
+  }
   if (view.keeperUnreadable)
     out.push({
       key: 'keeper-unreadable',

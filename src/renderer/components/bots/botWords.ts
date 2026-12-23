@@ -24,6 +24,7 @@ import type {
 } from '../../../shared/botView';
 import type { KeeperReply } from '../../../shared/botKeeper';
 import { eur, hhmm, plural, shortDate } from '../../format';
+import { asksToBuild, buildsForYou } from './buildHere';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -357,7 +358,11 @@ export function navMark(
       note: `working on ${item(v.running.itemId, v.running.itemTitle, v.running.repo)}`,
     };
   // A computer whose person runs no bots is not marked for the bots that could run there.
-  if (v.settings.enabled && (v.off !== null || waitingForYou(v).length > 0))
+  // Nor for an OK to build: the bot runs without it.
+  if (
+    v.settings.enabled &&
+    (v.off !== null || waitingForYou(v).some((l) => l.tone !== 'calm'))
+  )
     return { kind: 'wait', text: '', note: 'something waits for you' };
   if (v.fixes.some((f) => f.state === 'waiting'))
     return {
@@ -370,6 +375,13 @@ export function navMark(
       kind: 'wait',
       text: '',
       note: `questions on ${plural(v.asks.length, 'item')} wait for you to post them`,
+    };
+  const built = buildsForYou(v).length;
+  if (built > 0)
+    return {
+      kind: 'wait',
+      text: '',
+      note: `${plural(built, 'build')} of the Implementer ${built === 1 ? 'waits' : 'wait'} for you`,
     };
   // A proposal waits for any colleague, also one whose computer runs no bots.
   const asks = v.proposals.length + v.questions.length;
@@ -797,6 +809,18 @@ export function nowLine(
 export function waitingForYou(v: BotsView): BotLine[] {
   const out: BotLine[] = needOk(v).map((b) => okLine(v, b));
   if (!offHere(v)) out.push(...needsAgentLines(v));
+  for (const b of v.bots)
+    if (asksToBuild(v, b))
+      out.push({
+        tone: 'calm',
+        text: `${b.bot.name} can build now, and needs your OK again for that.`,
+        sub: 'Until then it goes on checking and asking, and builds nothing.',
+        action: {
+          kind: 'open-bot',
+          label: 'Read what is new',
+          botId: b.bot.id,
+        },
+      });
   for (const b of v.broken)
     out.push({
       tone: 'warn',

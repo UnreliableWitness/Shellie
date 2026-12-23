@@ -11,11 +11,14 @@ export function LiveOrPractising({
   project,
   botId,
   shadow,
+  builds = false,
   actions,
 }: {
   project: string;
   botId: string;
   shadow: boolean;
+  /** The bot builds: live, that starts items too. */
+  builds?: boolean;
   /** Of the part this is in, which shows a refusal. */
   actions: Pick<ReturnType<typeof useBotActions>, 'run' | 'busy'>;
 }) {
@@ -60,7 +63,10 @@ export function LiveOrPractising({
     >
       <span>
         Go live for the whole team? It then posts what it finds, on every
-        computer that allowed it. Nobody has to allow it again.
+        computer that allowed it.{' '}
+        {builds &&
+          'It also starts the items it builds and assigns them to whoever’s computer builds them. A person still opens each pull request. '}
+        Nobody has to allow it again.
       </span>
       <button
         type="button"

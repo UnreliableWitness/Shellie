@@ -273,7 +273,7 @@ export type BuildView = {
   canOpenTab: boolean;
   /** How the tab of Take over or of `canOpenTab` goes on; null when neither is possible. */
   tabNote: string | null;
-  /** Why Try again is not possible now though the build has ended: another build is going. */
+  /** Why Try again is not possible now though the build has ended: another build is going, or its task is gone. */
   tryAgainLater: string | null;
 };
 
@@ -347,16 +347,24 @@ export const YOU_STOPPED = 'You stopped it.';
 
 /** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */
 export const BUILD_REFUSALS = {
-  off: 'The Implementer does not build on this computer yet.',
+  off: 'The Implementer does not build on this computer.',
   gone: 'This build is no longer there.',
   limit: 'Use a whole number between 1 million and 200 million tokens.',
   bot: 'Only the Implementer builds.',
 } as const;
 
+const TASK_GONE =
+  'Its task is gone. Let it go, and the bot can take the item again.';
+/** Past making its task a build only goes on in that one: without it there is nothing to go on in. */
+const lostTask = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task'>,
+): boolean => b.step !== 'task' && !f.task;
+
 /** Why the action is not possible with the build as it is now, in plain words; null when it is. */
 export function buildRefusal(
   act: BuildAct,
-  b: Pick<Build, 'state' | 'waitsFor'>,
+  b: Pick<Build, 'state' | 'waitsFor' | 'step'>,
   f: Pick<BuildFacts, 'laneTaken' | 'task'>,
 ): string | null {
   if (act === 'openTab') {
@@ -390,13 +398,15 @@ export function buildRefusal(
       return isYours ? 'This build waits for you already.' : null;
     case 'tryAgain':
       if (holds) return 'This build is going already.';
+      if (lostTask(b, f)) return TASK_GONE;
       return f.laneTaken
         ? 'Another build is going on this computer. Try again when it is done.'
         : null;
     case 'letGo':
       return null;
     case 'goOn':
-      return isYours ? null : 'This build does not wait for you.';
+      if (!isYours) return 'This build does not wait for you.';
+      return lostTask(b, f) ? TASK_GONE : null;
   }
 }
 
@@ -501,7 +511,7 @@ export function hiding(folders: Folder[]): (text: string) => string {
 
 /** Why the build does not go on now; null when it does, or has ended. */
 export function buildWaits(
-  b: Pick<Build, 'state' | 'waitsFor' | 'reason'>,
+  b: Pick<Build, 'state' | 'waitsFor' | 'reason' | 'step'>,
   f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task'>,
 ): BuildWaits | null {
   if (!holdsLane(b) || f.going) return null;
@@ -511,7 +521,9 @@ export function buildWaits(
       why: 'person',
       says: sentence(reason ?? 'It needs you before it can go on'),
       yours: true,
-      holds: `Nothing else is built on this computer until you go on${f.task ? ', take over' : ''} or let it go.`,
+      holds: lostTask(b, f)
+        ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
+        : `Nothing else is built on this computer until you go on${f.task ? ', take over' : ''} or let it go.`,
     };
   const by = (w: Omit<BuildWaits, 'yours'>) => ({ ...w, yours: false });
   // What keeps the lane now says more than what ended the last step.

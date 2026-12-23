@@ -4,7 +4,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { buildKey } from '../../shared/botFix';
 import { botFigures } from '../../shared/botFigures';
 import { itemName, prKey } from '../../shared/botPr';
-import { botSeen, defaultBots, readyBot } from '../../shared/bots';
+import {
+  botGrant,
+  botSeen,
+  defaultBots,
+  GRANT_BEFORE_BUILDS,
+  readyBot,
+} from '../../shared/bots';
+import { BUILD_REFUSALS } from '../../shared/buildView';
 import type { BotAskRow } from '../../shared/botAsk';
 import { BOT_REFUSALS } from '../../shared/botView';
 import type { BotCard, BotRunRow, BotsView } from '../../shared/botView';
@@ -26,9 +33,11 @@ import {
   implementerCard,
   implementSaid,
 } from '../test-helpers/botFixtures';
+import { sampleBuild, sampleBuilding } from '../test-helpers/buildFixtures';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { shareWords } from '../components/bots/cockpit/Figures';
+import { BUILD_MAY } from '../components/bots/cockpit/implementerMay';
 import { BotScreen } from './BotScreen';
 
 const P = PROJECT_ID;
@@ -640,7 +649,7 @@ describe('how it works', () => {
         implementerCard(),
         '1. It starts whenA work item was triaged',
         '2. It readsThe brain, the code and work items',
-        '4. It writesQuestions and tags',
+        '4. It writesQuestions, tags and the change itself',
       ],
       [
         reviewerCard(),
@@ -1196,21 +1205,24 @@ describe('what it may do', () => {
     says(WHERE, /closed work item .* has a merged pull request/);
   });
 
-  it('the Implementer: what it takes, its tags by name, and that it builds nothing yet', async () => {
+  it('the Implementer: what it takes, its tags by name, and what building adds', async () => {
     const first = await may(implementerCard());
     says(
-      'It may write',
+      'It may',
       /^One comment on the work item with up to five questions/,
       'implementer-checking',
       'implementer-asked',
       'implementer-clear',
+      'implementer-working',
       'implementer-check-failed',
-      'Nothing else: it builds nothing yet. That comes with the next release',
+      /^Run any command on this computer.*It has a full terminal there/,
+      /make a pull request in your name, when you press the button/,
     );
     says(
-      'It can never',
-      'Change code, fields, state or who it is assigned to',
-      'Run commands or use the web',
+      'It never',
+      'Merges, or pushes to the main branch',
+      /^Pushes or opens a pull request by itself/,
+      /It is not a locked room/,
     );
     says(
       WHERE,
@@ -1221,7 +1233,7 @@ describe('what it may do', () => {
     noOwnWords();
     first.unmount();
     await may(implementerCard(), { provider: 'github' });
-    says('It may write', /^One comment on the issue/);
+    says('It may', /^One comment on the issue/);
     says(WHERE, /the repository of the issue are private/);
   });
 
@@ -1937,7 +1949,7 @@ describe('the Implementer', () => {
     implement: implementSaid({ asked: false }),
   });
 
-  it('says that it builds nothing yet, why it does not look, and what waits', async () => {
+  it('says what it does, why it does not look, and what waits', async () => {
     show(
       botsView({
         bots: [
@@ -1952,7 +1964,9 @@ describe('the Implementer', () => {
     );
     render(<BotScreen botId="implementer" />);
     expect(
-      await screen.findByText(/^Takes each small.*It builds nothing yet\.$/),
+      await screen.findByText(
+        /^Takes each small.*You open the pull request\.$/,
+      ),
     ).toBeVisible();
     expect(
       (await stands()).getByText(/The project is public, so anyone could/),
@@ -1969,5 +1983,161 @@ describe('the Implementer', () => {
     render(<BotScreen botId="triage" />);
     await region('How it works');
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
+  describe('where it can build', () => {
+    const settings = (grant: string, model: string) => ({
+      ...botsView().settings,
+      enabled: true,
+      model,
+      testedModel: model,
+      accepted: { implementer: grant },
+      acceptedSince: { implementer: bot.since },
+    });
+    const at = (
+      over: Partial<BotsView> = {},
+      model = 'claude-code:sonnet',
+      grant = botGrant(bot),
+    ) =>
+      show(
+        botsView({
+          bots: [
+            implementerCard({
+              bot,
+            }),
+          ],
+          settings: settings(grant, model),
+          building: sampleBuilding(),
+          ...over,
+        }),
+        {
+          'bot:accept': () => ({ ok: true }) as never,
+          'bot:buildLimitOf': () => ({ ok: true }) as never,
+        },
+      );
+    const asks = () =>
+      screen.findByRole('heading', {
+        name: 'Allow Implementer on this computer?',
+      });
+
+    it('asks for the OK again, says what is new, and goes on beside it', async () => {
+      const api = at({}, undefined, GRANT_BEFORE_BUILDS);
+      render(<BotScreen botId="implementer" />);
+      expect(await asks()).toBeVisible();
+      const may = await region('New: what it may do');
+      expect(may.getAllByRole('listitem').map((x) => x.textContent)).toEqual(
+        BUILD_MAY,
+      );
+      expect((await region('It never')).getAllByRole('listitem')).toHaveLength(
+        4,
+      );
+      expect(
+        (await stands()).getByText(
+          /It builds nothing here until you allow that/,
+        ),
+      ).toBeVisible();
+      const yes = screen.getByRole('button', {
+        name: 'Allow on this computer',
+      });
+      expect(yes).toBeDisabled();
+      await userEvent.click(
+        screen.getByRole('checkbox', { name: /I have read/ }),
+      );
+      await userEvent.click(yes);
+      expect(callsOf(api.calls, 'bot:accept')).toEqual([
+        ['implementer', botSeen(bot)],
+      ]);
+    });
+
+    it('"Not now" changes nothing, and the way back is there', async () => {
+      const api = at({}, undefined, GRANT_BEFORE_BUILDS);
+      render(<BotScreen botId="implementer" />);
+      await asks();
+      await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+      expect(
+        screen.queryByRole('checkbox', { name: /I have read/ }),
+      ).toBeNull();
+      expect(callsOf(api.calls, 'bot:botOff')).toEqual([]);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Read what is new' }),
+      );
+      expect(await asks()).toBeVisible();
+    });
+
+    it('does not ask where this Shellie builds nothing', async () => {
+      at({ building: null }, undefined, GRANT_BEFORE_BUILDS);
+      render(<BotScreen botId="implementer" />);
+      await region('How it works');
+      expect(
+        screen.queryByRole('checkbox', { name: /I have read/ }),
+      ).toBeNull();
+    });
+
+    it('does not ask after the OK, and says what it does while it practises', async () => {
+      at();
+      render(<BotScreen botId="implementer" />);
+      expect(
+        (await stands()).getByText(
+          /builds one of the clear ones a day at most/,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole('checkbox', { name: /I have read/ }),
+      ).toBeNull();
+    });
+
+    it('with OpenCode says that it cannot build, and what to do', async () => {
+      at({}, 'opencode/some-model');
+      render(<BotScreen botId="implementer" />);
+      const s = await stands();
+      expect(
+        s.getByText(/^OpenCode cannot build yet\..*Choose Claude Code/),
+      ).toBeVisible();
+      expect(s.getByRole('button', { name: 'Choose an agent' })).toBeVisible();
+      expect(s.queryByText(/builds one of the clear ones/)).toBeNull();
+    });
+
+    it('saves a build limit from 1 to 200 million tokens, and refuses another', async () => {
+      const api = at();
+      render(<BotScreen botId="implementer" />);
+      const field = await screen.findByLabelText('Limit for its builds');
+      expect(field).toHaveValue('20 000 000');
+      const type = async (v: string) => {
+        await userEvent.clear(field);
+        await userEvent.type(field, `${v}{Enter}`);
+      };
+      await type('999999');
+      await type('200000001');
+      expect(callsOf(api.calls, 'bot:buildLimitOf')).toEqual([]);
+      expect(screen.getByRole('alert')).toHaveTextContent(BUILD_REFUSALS.limit);
+      await type('30,000,000');
+      expect(callsOf(api.calls, 'bot:buildLimitOf')).toEqual([
+        ['implementer', 30_000_000],
+      ]);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('explains how it builds, in five steps', async () => {
+      at();
+      render(<BotScreen botId="implementer" />);
+      const how = await region('How it builds');
+      expect(how.getAllByRole('listitem')).toHaveLength(5);
+      expect(
+        how.getByText(/not billed until the result is used/),
+      ).toBeVisible();
+    });
+
+    it('a build that waits for the person is a row that opens its page', async () => {
+      const b = sampleBuild('stuck');
+      at({ builds: [b] });
+      render(<BotScreen botId="implementer" />);
+      const needs = await region('Needs you');
+      expect(needs.getByText(/^Implementer · stuck on/)).toBeVisible();
+      await userEvent.click(needs.getByRole('button'));
+      expect(useStore.getState().screen).toMatchObject({
+        kind: 'bot-run',
+        runId: b.runId,
+      });
+    });
   });
 });

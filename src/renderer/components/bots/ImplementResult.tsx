@@ -27,8 +27,8 @@ type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {
   bot?: BotRunView['bot'];
   /** The item says that nobody has to answer it any more; left out while that is not known. */
   answered?: boolean;
-  /** A build has the item now. */
-  building?: boolean;
+  /** Where the item is, once its tags were read: a build has it, it waits for one, or it is past both. */
+  at?: 'building' | 'waiting' | 'past';
 };
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
@@ -36,18 +36,18 @@ export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
 /** What the check came to, in a sentence; null for questions that are not on the item. */
-function why({
-  run,
-  askedBefore,
-  newer,
-  answered,
-  building,
-}: Shown): string | null {
+function why({ run, askedBefore, newer, answered, at }: Shown): string | null {
   switch (run.implement?.result) {
     case 'clear':
-      return building
-        ? 'It is clear, and it is being built.'
-        : 'It is clear. Building it comes with the next release.';
+      if (at === 'building') return 'It is clear, and it is being built.';
+      // A build that came of this check would have its own page here.
+      if (run.shadow)
+        return 'It is clear. This check was not followed by a build: while the bot practises it builds at most one item a day on a computer, right after its check.';
+      if (run.outcome === 'tried')
+        return 'It is clear. Nothing is built from a try.';
+      return at === 'past'
+        ? 'It was clear. The item does not wait for a build any more.'
+        : 'It is clear, so it can be built: one item at a time, on a computer where somebody allowed the bot to build.';
     case 'feature':
       return 'This asks for something new. I only take bugs and small changes to what is already there.';
     case 'gave-up':
@@ -252,11 +252,15 @@ const isAnswered = (item: OnItem): boolean =>
   item !== 'failed' &&
   (item.closed === true || !hasTag(item.tags, IMPLEMENTER_MARKS.asked));
 
-/** Whether a build has the item: it carries the tag of one, on this computer or another. */
-const isBuilding = (item: OnItem): boolean =>
-  item !== null &&
-  item !== 'failed' &&
-  hasTag(item.tags, IMPLEMENTER_MARKS.working);
+/** Where a clear item is by its tags: a build on this computer or another has it, or it waits for one. */
+const whereIs = (item: OnItem): Shown['at'] =>
+  item === null || item === 'failed'
+    ? undefined
+    : hasTag(item.tags, IMPLEMENTER_MARKS.working)
+      ? 'building'
+      : hasTag(item.tags, IMPLEMENTER_MARKS.clear) && !item.closed
+        ? 'waiting'
+        : 'past';
 
 function ItemTags({ item }: { item: OnItem }) {
   const tags = item === null || item === 'failed' ? item : item.tags;
@@ -432,7 +436,7 @@ export function ImplementResult({
           askedBefore={view.askedBefore}
           newer={newer}
           answered={isAnswered(onItem)}
-          building={isBuilding(onItem)}
+          at={whereIs(onItem)}
           next={view.next}
         >
           {isPostable(run) && !newer && (

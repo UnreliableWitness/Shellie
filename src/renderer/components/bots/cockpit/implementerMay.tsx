@@ -1,0 +1,23 @@
+/** What building adds to what the Implementer may do: what the person says yes to, in the card and on the page alike. */
+export const BUILD_MAY = [
+  'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
+  'Run any command on this computer, without asking, in the folder of its task. It has a full terminal there: it runs the tests, and whatever else it needs',
+  'Start the item and assign it to you, when nobody has it',
+  'Comment on the item when it is stuck',
+  'Push its branch and make a pull request in your name, when you press the button',
+];
+
+export const BUILD_NEVER = [
+  'Merges, or pushes to the main branch',
+  'Pushes or opens a pull request by itself: you press the button, and Shellie does it',
+  'Builds more than one item at a time',
+  'Works on something a colleague has',
+];
+
+/** How far that can be trusted, as an agent with a terminal is not held by a list. */
+export const NotALockedRoom = () => (
+  <p className="muted small">
+    This is what it is told and what Shellie checks. It is not a locked room: a
+    command can reach the rest of this computer, as yours can.
+  </p>
+);

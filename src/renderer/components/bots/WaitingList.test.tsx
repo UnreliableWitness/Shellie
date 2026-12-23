@@ -9,6 +9,10 @@ import {
   implementerCard,
   implementSaid,
 } from '../../test-helpers/botFixtures';
+import {
+  buildingView,
+  type BuildSample,
+} from '../../test-helpers/buildFixtures';
 import { WaitingList, waitingItems } from './WaitingList';
 
 const item = (key: string) => ({
@@ -83,5 +87,32 @@ describe('a practising run of the Implementer', () => {
     };
     expect(sub(true)).toBe('The bot is practising, so nothing was posted.');
     expect(sub(false)).toBe('Nothing was posted yet.');
+  });
+});
+
+describe('the builds', () => {
+  const rows = (...names: BuildSample[]) =>
+    waitingItems('p', buildingView(...names), []);
+  it('one that is done, stuck or stopped for the person is a row that opens its page', () => {
+    for (const [name, text] of [
+      ['ready', /^Implementer · built .*Open the pull request\?$/],
+      ['halfOpened', /^Implementer · not every pull request is open/],
+      ['stuck', /^Implementer · stuck on /],
+    ] as const) {
+      const [row, ...more] = rows(name);
+      expect(more).toEqual([]);
+      expect(row.text).toMatch(text);
+      expect(row.open).toEqual({ kind: 'bot-run', runId: 'im1' });
+    }
+  });
+  it('one that goes on by itself, or was handled, is not', () => {
+    for (const name of [
+      'building',
+      'waitsForLimit',
+      'opened',
+      'takenOver',
+      'letGo',
+    ] as const)
+      expect(rows(name)).toEqual([]);
   });
 });

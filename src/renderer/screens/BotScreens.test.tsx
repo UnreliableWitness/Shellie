@@ -219,11 +219,13 @@ describe('the Bots band on the project page', () => {
     expect(went()).toEqual({ kind: 'bots' });
   });
 
-  it('the Implementer says what it does and does not do yet', async () => {
+  it('the Implementer says what it does', async () => {
     open(botsView({ bots: [implementerCard()] }));
     band();
     expect(
-      await screen.findByText(/^Takes each small.*It builds nothing yet\.$/),
+      await screen.findByText(
+        /^Takes each small.*You open the pull request\.$/,
+      ),
     ).toBeVisible();
   });
 

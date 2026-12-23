@@ -182,8 +182,8 @@ export function BuildOutcome({
           {note && <p className="muted small">{note}</p>}
           {b.tryAgainLater &&
             b.tryAgainLater !== refused &&
-            // A build that is ready is only tried again when its task is gone.
-            (b.state !== 'ready' || b.taskId === null) && (
+            // One that is ready is not tried again; its own words say what else there is.
+            b.state !== 'ready' && (
               <p className="muted small">{b.tryAgainLater}</p>
             )}
           {b.owed && <p className="muted small">{b.owed}</p>}
