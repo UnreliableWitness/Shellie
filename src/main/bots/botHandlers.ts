@@ -115,7 +115,12 @@ import type {
   ReposPart,
 } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
-import type { BuildStore } from './implement/BuildStore';
+import {
+  BUILD_CHANNELS,
+  createBuildHandlers,
+  type BuildHandlerNeeds,
+  type BuildHandlers,
+} from './implement/buildHandlers';
 import type { Build } from '../../shared/botBuild';
 import {
   answerProposal,
@@ -150,7 +155,9 @@ import { stepOf } from './progress';
 import type { Bots } from './startBots';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
-export type BotHandlers = Pick<Handlers, BotChannel>;
+/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`. */
+type OwnHandlers = Omit<Pick<Handlers, BotChannel>, keyof BuildHandlers>;
+export type BotHandlers = OwnHandlers & BuildHandlers;
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
@@ -162,7 +169,7 @@ const JOB_MAX = BOT_JOB_MAX;
 /** How many of a bot's runs an ask is told about. */
 const ASK_RUNS = 5;
 
-export type BotHandlerDeps = {
+export type BotHandlerDeps = BuildHandlerNeeds & {
   store: BotStore;
   settings: {
     get(): { bots: BotsAll };
@@ -173,8 +180,6 @@ export type BotHandlerDeps = {
   };
   /** The scheduler; null until it has started. */
   bots: () => Bots | null;
-  /** The Implementer's builds on this computer; left out while nothing builds. */
-  builds?: Pick<BuildStore, 'all'>;
   /** The drafts of bots and what was asked about them, on this computer. */
   drafts: DraftStore;
   /** Where bots run (`<userData>/bots`): an ask runs in `<botsDir>/<project>/ask`. */
@@ -235,6 +240,10 @@ export type BotApi = {
   handlers: BotHandlers;
   /** A line of the running run's output (the engine's `onLine`). */
   line: (project: string, runId: string, line: string) => void;
+  /** A line of the build that goes on (`BuildNeeds.onLine`). */
+  buildLine: (buildId: string, line: string) => void;
+  /** The builds changed, or the bots started: the windows hear what that means for tasks. */
+  buildsChanged: () => void;
 };
 
 /** `file`: the keeper's record in the brain; null when there is none to read, and then nothing is said of an answer. */
@@ -695,6 +704,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
+  const builds = createBuildHandlers({
+    ...d,
+    lane: () => d.bots()?.lane ?? null,
+    runLog: async (project, id) =>
+      (await d.bots()?.runLog(project, id)) ?? null,
+    projects: () => Object.keys(d.settings.get().bots.projects),
+    settingsOf,
+    connectionOf,
+    botsOf: async (project) => (await pagesOf(project)).bots,
+    update,
+  });
+
   const runningOf = (project: string): BotsView['running'] => {
     const now = d.bots()?.running() ?? null;
     if (!now || now.project !== project) return null;
@@ -875,6 +896,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       questions: file.questions
         .filter((q) => q.state === 'open')
         .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId, q.repo) })),
+      builds: builds.viewsOf(project),
+      building: builds.buildingOf(project, bots),
       keeperUnreadable: keeper === null,
     };
   };
@@ -1238,7 +1261,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     await again();
   };
 
-  const handlers: BotHandlers = {
+  const handlers: OwnHandlers = {
     'bot:get': getView,
 
     'bot:team': async (project): Promise<BotTeam> => {
@@ -2192,6 +2215,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const run = d.store.run(project, runId);
       if (!run) return null;
       const { bots } = await pagesOf(project);
+      const build = run.implement ? builds.ofRun(project, runId) : null;
       const newer =
         run.outcome === 'failed'
           ? newerOf(project, run.botId, {
@@ -2230,6 +2254,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           steps.get(run.id)?.read ?? [],
           await keeperFileOf(project),
         ),
+        ...(build ? { build } : {}),
         bot: bots.find((b) => b.id === run.botId) ?? null,
         itemUrl: run.pr
           ? run.pr.url
@@ -2349,7 +2374,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
 
   return {
-    handlers,
+    handlers: { ...handlers, ...builds.handlers },
+    buildLine: builds.line,
+    buildsChanged: builds.changed,
     line(project, runId, line) {
       const s = stepOf(line);
       if (!s) return;
@@ -2404,7 +2431,7 @@ const BOT_CHANNELS = [
   'bot:dropTry',
   'bot:feedback',
   'bot:retry',
-] as const satisfies readonly BotChannel[];
+] as const satisfies readonly (keyof OwnHandlers)[];
 
 /** The handlers when bots are not wired (tests that do not care): every call fails. */
 export function noBotHandlers(): BotHandlers {
@@ -2412,6 +2439,6 @@ export function noBotHandlers(): BotHandlers {
     throw new Error('Bots are not available');
   };
   return Object.fromEntries(
-    BOT_CHANNELS.map((c) => [c, no]),
+    [...BOT_CHANNELS, ...BUILD_CHANNELS].map((c) => [c, no]),
   ) as unknown as BotHandlers;
 }

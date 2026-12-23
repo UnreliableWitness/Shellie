@@ -9,6 +9,7 @@ import type { KeeperProposal, KeeperQuestion, KeeperReply } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
 import type { BotRisk, BotSize } from './botTags';
+import type { BuildingView, BuildView } from './buildView';
 
 /** Why no bot starts now on this computer (the scheduler's reasons, in the order they are checked). */
 export type BotWait =
@@ -279,6 +280,12 @@ export type BotsView = {
   fixes: BotFixCard[];
   /** The Implementer's practising runs with questions this colleague can post, newest first, one per item. */
   asks: BotRunRow[];
+  /**
+   * The Implementer's builds on this computer, newest first: all that are not over, and of the others the latest. An
+   * older one comes with its run (`BotRunView.build`). Empty while nothing is built.
+   */
+  builds: BuildView[];
+  building: BuildingView | null;
   /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
   keeperUnreadable: boolean;
 };
@@ -366,6 +373,8 @@ export type BotRunView = {
   /** There when an earlier run of the Implementer, on this computer, asked something on the item. */
   askedBefore?: true;
   run: BotRunDetail;
+  /** There on an Implementer's run whose item is, or was, built on this computer. */
+  build?: BuildView;
   bot: BotPage | null;
   itemUrl: string | null;
 };

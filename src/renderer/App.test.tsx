@@ -122,6 +122,7 @@ describe('App', () => {
         'activity:working',
         'attention:get',
         'attention:view',
+        'bot:work',
         'brain:list',
         'brain:pendingJoin',
         'brainAsk:load',

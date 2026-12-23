@@ -2728,6 +2728,55 @@ describe('the Brain keeper on the screens', () => {
     expect(scheduler.s.looked).toEqual([P]);
   });
 
+  it('shows its builds only when they are on, and a build on the page of its run', async () => {
+    await h()['bot:add'](P, 'implementer');
+    await store.start(
+      P,
+      run({
+        id: 'im1',
+        botId: 'implementer',
+        kind: 'implementer',
+        implement: {
+          result: 'clear',
+          criteria: [],
+          repositories: [],
+          approach: null,
+          questions: [],
+          round: 1,
+          asked: false,
+        },
+      }),
+    );
+    expect(await h()['bot:get'](P)).toMatchObject({
+      builds: [],
+      building: null,
+    });
+    expect(await h()['bot:run'](P, 'im1')).not.toHaveProperty('build');
+    expect(await h()['build:stop'](P, 'b1')).toMatchObject({ ok: false });
+
+    const build = aBuild({ project: P, runId: 'im1', state: 'stuck' });
+    const lane = {
+      all: () => [build],
+      state: () => ({
+        current: null,
+        going: false,
+        wait: null,
+        unreadable: [],
+        owed: [],
+        resting: [],
+      }),
+    };
+    const on = h({
+      builds: { all: () => [build], tokensToday: () => 7 },
+      bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
+    });
+    expect(await on['bot:get'](P)).toMatchObject({
+      builds: [{ id: 'b1', state: 'stuck' }],
+      building: { limits: { implementer: { perDay: 20_000_000, used: 7 } } },
+    });
+    expect((await on['bot:run'](P, 'im1'))?.build?.id).toBe('b1');
+  });
+
   it('Try again leaves an item that a build on this computer is stuck on', async () => {
     await h()['bot:add'](P, 'implementer');
     ado.add(23);
@@ -2740,7 +2789,11 @@ describe('the Brain keeper on the screens', () => {
     });
     let builds = [stuck];
     const retry = () =>
-      h({ builds: { all: () => builds } })['bot:retry'](P, 23, 'implementer');
+      h({ builds: { all: () => builds, tokensToday: () => 0 } })['bot:retry'](
+        P,
+        23,
+        'implementer',
+      );
     await expect(retry()).rejects.toThrow(
       'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
     );

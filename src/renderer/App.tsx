@@ -241,6 +241,7 @@ function noticeAction(go: NoticeGo | undefined): Notice['action'] {
 export function App() {
   const load = useStore((s) => s.load);
   const setTasks = useStore((s) => s.setTasks);
+  const setBotWork = useStore((s) => s.setBotWork);
   const setRepos = useStore((s) => s.setRepos);
   const setConnections = useStore((s) => s.setConnections);
   const notify = useStore((s) => s.notify);
@@ -255,6 +256,7 @@ export function App() {
     void load().catch((e: Error) => notify('error', e.message));
     const offs = [
       api().on('tasks:changed', setTasks),
+      api().on('bot:work', setBotWork),
       api().on('repos:changed', (repos) => {
         invalidateRepoConfig();
         setRepos(repos);
@@ -282,7 +284,7 @@ export function App() {
     window.addEventListener('focus', onFocus);
     offs.push(() => window.removeEventListener('focus', onFocus));
     return () => offs.forEach((off) => off());
-  }, [load, setTasks, setRepos, setConnections, notify]);
+  }, [load, setTasks, setBotWork, setRepos, setConnections, notify]);
 
   // A shellie://join link: live from main, or the one that arrived before this window listened (a cold start).
   useEffect(() => {

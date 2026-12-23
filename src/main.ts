@@ -113,6 +113,7 @@ import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
 import type { TaskServices } from './main/tasks/taskServices';
+import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
 import {
   BUILDS_ON,
@@ -1932,6 +1933,19 @@ async function boot(): Promise<void> {
     const botApi = createBotHandlers({
       store: botStore,
       ...(buildStore ? { builds: buildStore } : {}),
+      tasks: () => store.state.tasks,
+      repos: () => repos.list(),
+      folders: () => [
+        { path: userData, as: 'Shellie’s folder' },
+        { path: app.getPath('home'), as: '~' },
+      ],
+      sessionExists: claudeSessionExists,
+      openClaude: async (taskId, session) => {
+        if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
+        return taskServices.openClaude(taskId, session);
+      },
+      work: (work) => broadcast('bot:work', work),
+      buildLine: (line) => broadcast('build:line', line),
       runs: brainRuns,
       settings,
       bots: () => bots,
@@ -2950,7 +2964,10 @@ async function boot(): Promise<void> {
             (id) => tabActivity.view(id)?.state ?? null,
           ),
         dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
-        changed: () => broadcast('bot:changed', {}),
+        changed: () => {
+          broadcast('bot:changed', {});
+          botApi.buildsChanged();
+        },
         event: (name, props) => telemetry.event(name, props),
         ...(buildStore && taskServices
           ? {
@@ -2960,12 +2977,14 @@ async function boot(): Promise<void> {
                 handlers,
                 usage,
                 sessionExists: claudeSessionExists,
+                onLine: (buildId, line) => botApi.buildLine(buildId, line),
               },
             }
           : {}),
       }).then(
         (b) => {
           bots = b;
+          botApi.buildsChanged();
         },
         (err) => console.error('[bots] the scheduler did not start', err),
       );
