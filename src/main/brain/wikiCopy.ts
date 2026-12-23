@@ -6,9 +6,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { RefreshResult } from '../../shared/brain';
 import { plural } from '../../shared/text';
+import { mapLimit } from '../async';
 import type { GitClient } from '../services/GitClient';
 import { PICTURE_FORMATS, imageExt } from './convert/types';
 import { withBrainGit } from './gitMutex';
+import { absPath } from './paths';
 import {
   DROPPED_FILE,
   MIRROR_SOURCE,
@@ -19,8 +21,13 @@ import {
 import { findSecrets } from './secrets';
 import { parseSourceFrontmatter, renderSource, sha256 } from './sourceFile';
 
-const WIKI_DIR = 'sources/wiki';
-export const ATTACHMENTS = '.attachments';
+const ATTACHMENTS = '.attachments';
+
+/**
+ * How many pages a refresh reads at once: quicker than one by one, and one of Node's four file threads stays free for
+ * the rest of the app.
+ */
+export const PAGE_READS = 3;
 
 /** One page as a reader gives it. */
 export type WikiPage = {
@@ -40,16 +47,13 @@ export type WikiRead = {
   wanted: Set<string>;
   /** File names of linked attachments the agent cannot view. */
   unviewable: Set<string>;
-  /** A wanted picture's bytes; null when the wiki does not have it. */
+  /** A wanted picture's bytes; null when the wiki does not have it. Never asked for a name that leaves the folder. */
   picture: (name: string) => Promise<Buffer | null>;
   warnings: string[];
 };
 
-/** The parts of a path written with '/'. */
-export const segments = (posix: string) => posix.split('/').filter(Boolean);
-
-/** Whether a file is below a folder once both are resolved. */
-export const isInside = (dir: string, file: string): boolean =>
+/** Whether a file is below a folder (not the folder itself) once both are resolved. */
+const isBelow = (dir: string, file: string): boolean =>
   path.resolve(file).startsWith(path.resolve(dir) + path.sep);
 
 /** Makes a decoded page name safe as one file or folder name on every platform. */
@@ -65,7 +69,7 @@ function safeSegment(name: string): string {
 export async function walk(dir: string, rel = ''): Promise<string[]> {
   let entries;
   try {
-    entries = await fs.readdir(path.join(dir, ...segments(rel)), {
+    entries = await fs.readdir(absPath(dir, rel), {
       withFileTypes: true,
     });
   } catch {
@@ -83,7 +87,7 @@ export async function walk(dir: string, rel = ''): Promise<string[]> {
 }
 
 /** A file's format as a warning names it. */
-export const formatOf = (name: string) => imageExt(name) || 'unknown';
+const formatOf = (name: string) => imageExt(name) || 'unknown';
 
 /**
  * Writes the unviewable picture attachments (not a PDF or other document) as the mirror's drops in brain/pictures-dropped.json, keeping the acceptance of
@@ -143,12 +147,12 @@ async function writePictures(
   { wanted, picture }: Pick<WikiRead, 'wanted' | 'picture'>,
   warnings: string[],
 ): Promise<number> {
-  const target = path.join(brainDir, ...segments(WIKI_DIR), ATTACHMENTS);
+  const target = absPath(brainDir, `${MIRROR_SOURCE}/${ATTACHMENTS}`);
   let changes = 0;
   let missing = 0;
   for (const name of wanted) {
     const dest = path.join(target, name);
-    const data = isInside(target, dest) ? await picture(name) : null;
+    const data = isBelow(target, dest) ? await picture(name) : null;
     if (!data) {
       missing++;
       continue;
@@ -159,12 +163,7 @@ async function writePictures(
     await fs.writeFile(dest, data);
     changes++;
   }
-  let present: string[] = [];
-  try {
-    present = await fs.readdir(target);
-  } catch {
-    present = [];
-  }
+  const present = await fs.readdir(target).catch((): string[] => []);
   for (const name of present) {
     if (wanted.has(name)) continue;
     await fs.rm(path.join(target, name), { recursive: true, force: true });
@@ -185,26 +184,36 @@ export async function writeWikiCopy(
   read: WikiRead,
   now: () => Date,
 ): Promise<Extract<RefreshResult, { ok: true }>> {
-  const wikiRoot = path.join(brainDir, ...segments(WIKI_DIR));
-  const existing = new Map<string, string>(); // relative posix path -> sha256
-  for (const rel of await walk(wikiRoot)) {
-    const text = await fs.readFile(
-      path.join(wikiRoot, ...segments(rel)),
-      'utf8',
-    );
-    existing.set(rel, parseSourceFrontmatter(text)?.sha256 ?? '');
-  }
+  const wikiRoot = absPath(brainDir, MIRROR_SOURCE);
+  // relative posix path -> sha256
+  const existing = new Map(
+    await mapLimit(
+      await walk(wikiRoot),
+      PAGE_READS,
+      async (rel): Promise<[string, string]> => {
+        const text = await fs.readFile(absPath(wikiRoot, rel), 'utf8');
+        return [rel, parseSourceFrontmatter(text)?.sha256 ?? ''];
+      },
+    ),
+  );
 
   let added = 0;
   let changed = 0;
   let skippedPages = 0;
-  const warnings = [...read.warnings];
+  const warnings: string[] = [];
+  if (read.unviewable.size > 0) {
+    const formats = new Set([...read.unviewable].map(formatOf));
+    warnings.push(
+      `Attachments in formats the agent cannot view are left as links (${[...formats].sort().join(', ')})`,
+    );
+  }
+  warnings.push(...read.warnings);
   const kept = new Set<string>();
   for (const page of read.pages) {
     const safe = page.path.map(safeSegment);
     const rel = safe.join('/');
     const target = path.join(wikiRoot, ...safe);
-    if (!isInside(wikiRoot, target)) {
+    if (!isBelow(wikiRoot, target)) {
       warnings.push(`Skipped ${page.label}: unsafe page name`);
       skippedPages++;
       continue;
@@ -240,7 +249,7 @@ export async function writeWikiCopy(
   let removed = 0;
   for (const rel of existing.keys()) {
     if (kept.has(rel)) continue;
-    await fs.rm(path.join(wikiRoot, ...segments(rel)), { force: true });
+    await fs.rm(absPath(wikiRoot, rel), { force: true });
     removed++;
   }
   const attachments = await writePictures(brainDir, read, warnings);
@@ -250,7 +259,7 @@ export async function writeWikiCopy(
   await withBrainGit(brainDir, async () => {
     const drops = await recordDrops(brainDir, [...read.unviewable]);
     if (added + changed + removed + attachments === 0 && !drops) return;
-    const paths = drops ? [WIKI_DIR, DROPPED_FILE] : [WIKI_DIR];
+    const paths = drops ? [MIRROR_SOURCE, DROPPED_FILE] : [MIRROR_SOURCE];
     await git.run(brainDir, ['add', '-A', '--', ...paths]);
     const staged = await git.run(brainDir, [
       'diff',
