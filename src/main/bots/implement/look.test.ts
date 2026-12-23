@@ -9,6 +9,7 @@ import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
 import { carriesTags, hasTag } from '../../../shared/botTags';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import {
+  contentOf,
   lookBlocked,
   lookTriaged,
   readTarget,
@@ -886,4 +887,18 @@ describe('why the bot does not look', () => {
     await expect(look(d)).rejects.toBe(error);
     expect(tracker.marks.taggedItems).not.toHaveBeenCalled();
   });
+});
+
+it('sees a change of a field the team made itself, not of one that moves with every write', () => {
+  const content = (name: string, value: string) =>
+    contentOf({
+      title: 'A',
+      headline: [],
+      texts: [],
+      other: [{ name, value }],
+    });
+  expect(content('Custom.BlockedReason', 'a')).not.toBe(
+    content('Custom.BlockedReason', 'b'),
+  );
+  expect(content('System.Reason', 'a')).toBe(content('System.Reason', 'b'));
 });

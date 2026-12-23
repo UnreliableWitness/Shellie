@@ -624,6 +624,28 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await until(() => s.state('b3') === 'ready');
   });
 
+  it('setup commands changed twice that still fail bring the rest back', async () => {
+    const s = await failedTwice();
+    s.flags.setup = 'npm install';
+    await s.lane.tick();
+    expect(s.lane.state().resting).toEqual([]);
+    s.flags.setup = 'npm install --force';
+    expect(await s.lane.tryAgain('b2')).toEqual({ ok: true });
+    await until(() => s.state('b2') === 'failed' && !s.lane.busy());
+    s.k.now += 5 * MIN;
+    await s.lane.tick();
+    expect(s.lane.state().resting).toMatchObject([{ build: 'b2' }]);
+    expect(await s.give(third)).toEqual({
+      waits: expect.stringContaining('npm ci failed'),
+    });
+    s.k.now += 61 * MIN;
+    await s.give(third);
+    await until(() => s.state('b3') === 'failed' && !s.lane.busy());
+    expect(s.lane.state().resting).toMatchObject([
+      { build: 'b3', until: null },
+    ]);
+  });
+
   it('asks whether the setup commands of a folder wait for a yes', async () => {
     const s = await shellie();
     expect(await s.lane.builder.setupWaits?.('/elsewhere')).toBe(false);

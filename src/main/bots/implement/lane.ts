@@ -235,7 +235,9 @@ export function createLane(d: LaneDeps) {
     project: string,
     repository: string,
   ): Promise<SetupRest | null> => {
-    if (restOf(project, repository) === null) return null;
+    // By the builds alone: settings that were read before may be older than those the last build failed with.
+    if (setupRest(builds.all(project), repository, null, d.now()) === null)
+      return null;
     setupMarks.set(
       restKey(project, repository),
       await setupMark(project, repository),
@@ -533,7 +535,9 @@ export function createLane(d: LaneDeps) {
   const isOff = () => closed || asleep !== null;
   const look = async (): Promise<void> => {
     // Before the page says it: a person may have changed what failed.
-    for (const r of resting()) await restNow(r.project, r.repository);
+    for (const project of d.projects())
+      for (const repository of homesThatFailed(builds.all(project)))
+        await restNow(project, repository);
     await ends.pay((id) => acting.has(id));
     await tidy();
     if (isOff() || going) return;

@@ -214,7 +214,7 @@ export const heardOf = (
 
 /** Fields that move with the item's state, its place on a board or any write, and so with what the bot does itself. */
 const MOVES =
-  /(?:Changed(?:Date|By)|StateChangeDate|Activated(?:Date|By)|Reason|BoardColumn\w*|BoardLane|Rank|Priority\w*Order|BacklogPriority)$/;
+  /^(?!Custom\.).*(?:Changed(?:Date|By)|StateChangeDate|Activated(?:Date|By)|Reason|BoardColumn\w*|BoardLane|Rank|Priority\w*Order|BacklogPriority)$/;
 
 /**
  * What a person can change of an item, as one short text: its title, its texts, its fields and the tags that are not
