@@ -292,7 +292,7 @@ describe('OpenCodeReader.terminalSession', () => {
           created,
         );
     };
-    return { file, put, close: () => db.close() };
+    return { file, put, db, close: () => db.close() };
   };
 
   it('finds the earliest top-level session in the folder since a time, never a job', () => {
@@ -332,6 +332,26 @@ describe('OpenCodeReader.terminalSession', () => {
         new Set(),
       ),
     ).toBeNull();
+  });
+
+  it('waits only a moment for a session when the database is locked or broken', () => {
+    const { file, db, put, close } = makeDb();
+    put('ses_a', '/b', 10);
+    const reader = new OpenCodeReader(file);
+    db.exec('BEGIN EXCLUSIVE');
+    const from = Date.now();
+    expect(reader.sessionExists('ses_a')).toBeNull();
+    expect(() => reader.sessionFolder('ses_a')).toThrow('locked');
+    expect(() => reader.sessionTitled('x')).toThrow('locked');
+    expect(Date.now() - from).toBeLessThan(1000);
+    db.exec('ROLLBACK');
+    expect(reader.sessionExists('ses_a')).toBe(true);
+    close();
+    writeFileSync(
+      file,
+      'no database at all, whatever its name says '.repeat(99),
+    );
+    expect(reader.sessionExists('ses_a')).toBeNull();
   });
 
   it('finds a session by its exact title, and the folder of one', () => {

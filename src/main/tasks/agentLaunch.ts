@@ -180,6 +180,8 @@ export function createAgentLaunch(deps: {
   hasSecrets: (task: Task, def: LaunchDef) => boolean;
   runs?: Pick<RunHub, 'names'>;
   sessionExists: (sessionId: string) => boolean;
+  /** Whether OpenCode has the session; null when that is not known. */
+  opencodeSessionExists?: (sessionId: string) => boolean | null;
   /** Writes Claude Code's settings file; null when there is none. */
   claudeSettings: (o: {
     deny?: string[];
@@ -199,6 +201,7 @@ export function createAgentLaunch(deps: {
   now: () => number;
 }) {
   const { platform, repos, git, runs, brainOf, copyOf, discover } = deps;
+  const { opencodeSessionExists = () => null } = deps;
   const { hasSecrets, sessionExists, claudeSettings, brainAgentPlugin } = deps;
   const { terminalEnv, colorScheme, receiverPort, usageDir, now } = deps;
 
@@ -453,7 +456,10 @@ export function createAgentLaunch(deps: {
     if (def.kind === 'copilot') return platform.copilotCommand();
     if (def.kind === 'opencode')
       return platform.opencodeCommand(own?.opencode, [
-        ...(def.sessionId ? ['--session', def.sessionId] : []),
+        // One that is gone is not asked for: the tab starts a new one.
+        ...(def.sessionId && opencodeSessionExists(def.sessionId) !== false
+          ? ['--session', def.sessionId]
+          : []),
         ...(o.opencodeModel ? ['-m', o.opencodeModel] : []),
       ]);
     return platform.interactiveShell();

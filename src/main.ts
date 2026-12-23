@@ -2466,6 +2466,7 @@ async function boot(): Promise<void> {
           return null;
         }
       },
+      opencodeSessionExists: (id) => openCodeSessions.sessionExists(id),
       opencodeSessionTexts: (dirs, since) =>
         openCodeSessions.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>

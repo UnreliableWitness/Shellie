@@ -168,7 +168,7 @@ export function buildAgent(d: BuildAgentDeps) {
         reason: `Only ${BOT_AGENT_LABELS.claude} can build and review`,
       };
     const resume = o.kind === 'build' ? o.resume : null;
-    if (resume !== null && !cli.sessionExists(resume, o))
+    if (resume !== null && !(await cli.sessionExists(resume, o)))
       return { end: 'session-gone' };
     const timeoutMs = o.kind === 'build' ? o.timeLeftMs : times.review;
     if (timeoutMs <= 0) return { end: 'timeout' };

@@ -265,12 +265,32 @@ describe('the lane in the app', () => {
     await waitUntil(() => kinds(a).includes('build'));
     await one.bots.quit();
     const [b] = one.builds.all('c1');
+    await one.builds.save({ ...b, model: 'lab/m1', agent: 'opencode' });
     a.titled((title) =>
       title === `Shellie bot build ${b.rounds[0].mark}` ? 'lost-1' : null,
     );
     const two = await a.start();
+    await waitUntil(
+      () => a.taskOf(b)!.botSessions?.includes('lost-1') === true,
+    );
+    await two.bots.quit();
+  }, 60_000);
+
+  it('never asks OpenCode about a build with Claude Code: its database can be broken', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+    let asked = 0;
+    a.titled(() => {
+      asked++;
+      throw new Error('database disk image is malformed');
+    });
+    const two = await a.start();
     await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
-    expect(a.taskOf(b)!.botSessions).toContain('lost-1');
+    expect(asked).toBe(0);
     await two.bots.quit();
   }, 60_000);
 

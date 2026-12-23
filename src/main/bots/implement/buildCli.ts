@@ -87,7 +87,7 @@ export type BuildCli = {
   /** Null: the agent makes the id itself, and `Listener.session` says it. */
   newSession: () => string | null;
   /** Whether the call can go on in it. */
-  sessionExists: (id: string, o: BuildAgentCall) => boolean;
+  sessionExists: (id: string, o: BuildAgentCall) => boolean | Promise<boolean>;
   /** `session` null: a new one. `mark` is the call's own (`Heard.mark`). */
   start: (
     o: BuildAgentCall,

@@ -124,6 +124,15 @@ describe('what OpenCode says as it goes', () => {
     expect(alive).toEqual([false, false]);
   });
 
+  it('does not take a helper for a tool that runs: what the helper does is told by itself', () => {
+    const task = tool('c1', 'running');
+    task.part.tool = 'task';
+    const { l } = listen(task);
+    expect(l.toolRuns()).toBe(false);
+    l.take(JSON.stringify(tool('c2', 'running')));
+    expect(l.toolRuns()).toBe(true);
+  });
+
   it('tells an error from a limit', () => {
     const error = (data: unknown) =>
       listen({ type: 'error', error: { name: 'APIError', data } }).l.result;
@@ -181,6 +190,8 @@ function make(
     exit?: number;
   },
   over: Partial<BuildAgentDeps> = {},
+  sessionFolder = (id: string): string | null =>
+    id === 'old' ? wt : id === 'far' ? root : null,
 ) {
   fs.writeFileSync(path.join(root, 'opencode.cjs'), SCRIPT);
   fs.writeFileSync(path.join(root, 'acts.json'), JSON.stringify(acts));
@@ -222,7 +233,7 @@ function make(
       git: {
         run: async (cwd, args) => execFileSync('git', args, { cwd }),
       },
-      sessionFolder: (id) => (id === 'old' ? wt : id === 'far' ? root : null),
+      sessionFolder,
     },
     ...over,
   });
@@ -366,6 +377,48 @@ describe('how OpenCode is started', () => {
       });
     await x.call({ resume: 'old' } as Partial<BuildAgentCall>);
     expect(x.started().args.slice(-2)).toEqual(['--session', 'old']);
+  });
+
+  it('takes a session OpenCode cannot be asked for as gone, after some tries', async () => {
+    let asked = 0;
+    const x = make({ lines: good }, {}, () => {
+      asked++;
+      throw new Error('database is locked');
+    });
+    const resume = { resume: 'old' } as Partial<BuildAgentCall>;
+    expect(await x.call(resume)).toEqual({ end: 'session-gone' });
+    expect(asked).toBeGreaterThan(1);
+    const y = make({ lines: good }, {}, () => {
+      if (asked++ % 2 === 0) throw new Error('database is locked');
+      return wt;
+    });
+    expect(await y.call(resume)).toMatchObject({ end: 'report' });
+  });
+
+  it('is ended when only a helper is there and its provider never answers', async () => {
+    const x = make(
+      {
+        lines: [good[0]],
+        events: [
+          {
+            type: 'shellie',
+            says: 'start',
+            call: 'c1',
+            tool: 'task',
+            input: {},
+          },
+          ...Array.from({ length: 3 }, (_, i) =>
+            retry({ attempt: i, message: 'Provider is overloaded' }),
+          ),
+        ],
+        stays: true,
+      },
+      { times: { quiet: 1500 } },
+    );
+    expect(await x.call()).toEqual({
+      end: 'failed',
+      reason: 'OpenCode went quiet: the model may be unreachable',
+    });
   });
 
   it('gives the reviewer a folder outside the task and nothing of the task’s environment', async () => {

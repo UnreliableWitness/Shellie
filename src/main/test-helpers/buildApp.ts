@@ -153,7 +153,7 @@ export async function buildApp(o: {
           }
         : {}),
       configBase: async () => 'origin/main',
-      models: { known: () => null, get: async () => null },
+      models: { known: () => ['lab/m1'], get: async () => ['lab/m1'] },
       onBattery: () => false,
       agentWorking: () => false,
       dreamRunning: () => false,

@@ -339,6 +339,29 @@ describe('createAgentLaunch', () => {
     expect((await args(CLAUDE)).slice(0, 2)).toEqual(['--session-id', 'ses-1']);
   });
 
+  it('goes on in an OpenCode conversation, and starts a new one when it is gone', async () => {
+    const def = { ...OPENCODE, sessionId: 'ses-1' };
+    const args = async (exists: () => boolean | null) => {
+      const x = make({
+        opencodeSessionExists: exists,
+        platform: {
+          opencodeCommand: (_: string | undefined, a: string[] = []) => ({
+            command: 'opencode',
+            args: a,
+          }),
+        } as unknown as Deps['platform'],
+      });
+      return x.launch.build(x.task, def, await x.launch.prepare(x.task, def), {
+        resume: true,
+      }).args;
+    };
+    const goesOn = ['--session', 'ses-1'];
+    expect(await args(() => true)).toEqual(goesOn);
+    expect(await args(() => false)).toEqual([]);
+    // Not known: OpenCode says it itself.
+    expect(await args(() => null)).toEqual(goesOn);
+  });
+
   it('gives OpenCode its files, brain and context through main, and says when the project config is left out', async () => {
     const brainDir = mkdtempSync(path.join(os.tmpdir(), 'shellie-brain-'));
     dirs.push(brainDir);

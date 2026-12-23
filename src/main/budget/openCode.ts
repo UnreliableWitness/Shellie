@@ -131,6 +131,9 @@ const json = (raw: string): Record<string, unknown> => {
 /** How many answers a reader's memo keeps before it starts again. */
 const MEMO_MAX = 200;
 
+/** How long a look for one session waits for a busy database: the whole app waits with it. */
+const BRIEF_MS = 100;
+
 /** Reads OpenCode's SQLite database read-only; OpenCode may be writing (WAL), so a busy database waits briefly. */
 export class OpenCodeReader {
   /**
@@ -287,23 +290,33 @@ export class OpenCodeReader {
     }
   }
 
-  /** Whether OpenCode has a session with this id; null (unknown) when there is no database. */
+  /** Whether OpenCode has a session with this id; null (unknown) when there is no database or it cannot be read. */
   sessionExists(id: string): boolean | null {
     if (!existsSync(this.file)) return null;
-    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
     try {
-      return (
-        db.prepare('SELECT 1 FROM session WHERE id = ?').get(id) !== undefined
-      );
-    } finally {
-      db.close();
+      const db = new DatabaseSync(this.file, {
+        readOnly: true,
+        timeout: BRIEF_MS,
+      });
+      try {
+        return (
+          db.prepare('SELECT 1 FROM session WHERE id = ?').get(id) !== undefined
+        );
+      } finally {
+        db.close();
+      }
+    } catch {
+      return null;
     }
   }
 
   /** The folder a session belongs to, in which alone OpenCode goes on with it; null when there is no such session. */
   sessionFolder(id: string): string | null {
     if (!existsSync(this.file)) return null;
-    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    const db = new DatabaseSync(this.file, {
+      readOnly: true,
+      timeout: BRIEF_MS,
+    });
     try {
       const row = db
         .prepare('SELECT directory FROM session WHERE id = ?')
@@ -317,7 +330,10 @@ export class OpenCodeReader {
   /** The newest session with exactly this title; null when there is none. */
   sessionTitled(title: string): string | null {
     if (!existsSync(this.file)) return null;
-    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    const db = new DatabaseSync(this.file, {
+      readOnly: true,
+      timeout: BRIEF_MS,
+    });
     try {
       const row = db
         .prepare(

@@ -32,6 +32,7 @@ import {
   type GuardLine,
   type GuardOptions,
 } from './opencodeGuard';
+import { askOpencode } from './opencodeHere';
 import { pluginBlock } from './opencodePlugins';
 import { providerSettings } from './opencodeProviders';
 
@@ -242,7 +243,12 @@ export function opencodeListener(
           if (status === 'completed' || status === 'error') {
             open.delete(part.callID);
             done.add(part.callID);
-          } else if (!done.has(part.callID)) open.add(part.callID);
+          } else if (
+            // What a helper does is told by itself; while its provider does not answer, that is nothing.
+            part.tool !== 'task' &&
+            !done.has(part.callID)
+          )
+            open.add(part.callID);
           return;
         }
         case 'step_finish':
@@ -549,8 +555,8 @@ export function opencodeCli(d: {
     name: BOT_AGENT_LABELS.opencode,
     program: 'opencode',
     newSession: () => null,
-    sessionExists: (id, o) => {
-      const folder = d.sessionFolder(id);
+    sessionExists: async (id, o) => {
+      const folder = await askOpencode(() => d.sessionFolder(id));
       return (
         folder !== null &&
         sameFolder(folder, terminalWorkspace(o.task, DEF).worktreePath)

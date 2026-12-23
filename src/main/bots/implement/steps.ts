@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isUnbilled, type Build } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
+import { isOpencodeModel } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
 import type { ItemDetails } from '../../../shared/tracker';
@@ -30,6 +31,7 @@ import {
   type RepositoryPlaces,
   type WorkRepository,
 } from './look';
+import { askOpencode } from './opencodeHere';
 import { isInGit, pluginBlock } from './opencodePlugins';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
@@ -216,7 +218,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     await leaks.prepare(b.taskId ?? '');
     // Shellie can stop before it is told the session of the last call.
     const { mark } = b.rounds.at(-1) ?? {};
-    const lost = mark ? d.sessionOfMark(mark) : null;
+    const lost =
+      mark && isOpencodeModel(b.model)
+        ? await askOpencode(() => d.sessionOfMark(mark))
+        : null;
     if (lost !== null) await keepSession(b, lost);
     let used: { tokens: number; eur: number | null } = { tokens: 0, eur: 0 };
     try {

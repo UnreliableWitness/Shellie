@@ -633,6 +633,8 @@ export type Services = {
   rememberSensitive?: (values: string[]) => void;
   /** Whether Claude Code saved a session with this id (default: looks in ~/.claude/projects). */
   claudeSessionExists?: (sessionId: string) => boolean;
+  /** Whether OpenCode has a session with this id (main); null, or absent, when that is not known. */
+  opencodeSessionExists?: (sessionId: string) => boolean | null;
   /** What was said in the top-level OpenCode sessions in `dirs` since `since` (epoch ms), oldest first (main); none when absent. */
   opencodeSessionTexts?: (dirs: readonly string[], since: number) => Turn[][];
   /** The OpenCode session in `dirs` updated last, created since `since` (main); none when absent. */
@@ -1698,6 +1700,7 @@ export function createHandlers(s: Services): Handlers {
     hasSecrets: (task, def) => tabRepoSecrets(task, def).length > 0,
     runs: s.runs,
     sessionExists,
+    opencodeSessionExists: (id) => s.opencodeSessionExists?.(id) ?? null,
     claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
     brainAgentPlugin: (b) => s.brainAgentPlugin?.(b) ?? null,
     terminalEnv: (def, ctx) => s.terminalEnv?.(def, ctx),
