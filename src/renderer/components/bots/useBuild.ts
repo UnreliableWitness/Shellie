@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  FOLLOW_MS,
-  LOG_LINES,
-  type BuildAct,
-  type BuildLog,
-  type BuildView,
-} from '../../../shared/buildView';
+import { type BuildAct, type BuildView } from '../../../shared/buildView';
 import type { BotCreature } from '../../../shared/bots';
 import type { Task } from '../../../shared/types';
 import { api } from '../../api';
 import { BOT_TAB, useStore, useTaskConnectionId } from '../../store';
-import { finishWaits, isGoing, isHandedOver } from './buildWords';
+import { finishWaits, isHandedOver } from './buildWords';
 import { botError } from './useBotActions';
 import { useBotsState } from './useBots';
 
@@ -60,81 +54,15 @@ export function useTaskBuild(
   };
 }
 
-/** Keeps the lines of a build coming (`build:line`) while the page that shows them is there. */
-export function useFollow(project: string, b: BuildView): void {
-  const { id } = b;
-  const isWorking = isGoing(b) && b.waits === null;
-  useEffect(() => {
-    if (!isWorking) return;
-    const follow = (on: boolean) =>
-      void api()
-        .invoke('build:log', project, id, on)
-        .catch(() => undefined);
-    follow(true);
-    const again = setInterval(() => follow(true), FOLLOW_MS / 2);
-    return () => {
-      clearInterval(again);
-      follow(false);
-    };
-  }, [project, id, isWorking]);
-}
-
-/**
- * What the agent of the last step did, a line each; new lines are added while the build is followed. `log.of`
- * can be the agent before `of`, until that one has a line.
- */
-export function useBuildLog(
-  project: string,
-  buildId: string,
-  of: 'builder' | 'reviewer',
-  /** Read again when this changes, as when another agent goes on. */
-  stamp: string,
-): { log: BuildLog | null; error: string | null } {
-  const [log, setLog] = useState<BuildLog | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    let isOther = false;
-    const load = () =>
-      void api()
-        .invoke('build:log', project, buildId)
-        .then(
-          (l) => {
-            if (!live) return;
-            isOther = l.of !== null && l.of !== of;
-            setLog(l);
-            setError(null);
-          },
-          (e: unknown) => live && setError(botError(e)),
-        );
-    load();
-    const off = api().on('build:line', (p) => {
-      if (p.buildId !== buildId) return;
-      // The lines there are of the agent before this one: a line of its own begins a new log.
-      if (isOther) return load();
-      setLog((l) =>
-        l === null || l.lines.at(-1) === p.doing.says
-          ? l
-          : { ...l, lines: [...l.lines, p.doing.says].slice(-LOG_LINES) },
-      );
-    });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [project, buildId, of, stamp]);
-  return { log, error };
-}
-
 /** The time now, told again every so often while `ticks`. */
-export function useNow(ticks: boolean): number {
+export function useNow(ticks: boolean, everyMs = 15_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!ticks) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
     return () => clearInterval(timer);
-  }, [ticks]);
+  }, [ticks, everyMs]);
   return now;
 }
 

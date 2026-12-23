@@ -171,7 +171,13 @@ function Shown({
         </p>
       )}
       {!isWorking && <BuildOutcome b={b} acts={acts} />}
-      <BuildSteps project={project} b={b} clear={<ClearDetails b={b} />} />
+      <BuildSteps
+        project={project}
+        b={b}
+        clear={<ClearDetails b={b} />}
+        isOpening={acts.busy === 'openPulls'}
+        hasUse
+      />
       {/* Until something was built the points are behind the first step. */}
       {(!waits || b.criteria.some((c) => c.built)) && <BuildResult b={b} />}
     </div>

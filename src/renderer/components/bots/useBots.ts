@@ -24,15 +24,6 @@ const useBotView = createProjectViewStore<BotsView>({
           return { ...view, running: { ...now, step: p.step } };
         }),
       ),
-      // Only while a page follows the build (`build:log`).
-      api().on('build:line', (p) =>
-        patch(p.project, (view) => ({
-          ...view,
-          builds: view.builds.map((b) =>
-            b.id === p.buildId ? { ...b, doing: p.doing } : b,
-          ),
-        })),
-      ),
     ];
     return () => offs.forEach((off) => off());
   },
@@ -53,7 +44,7 @@ const useBotProject = (): string | null =>
 
 /**
  * Everything the bot screens show for one project: the active one, or `of` (null: none, so nothing is asked). Fetched on mount and again on
- * `bot:changed`; the step of a running run or a followed build arrives by itself (`bot:progress`, `build:line`). `view` is null while loading, when the first load failed
+ * `bot:changed`; the step of a running run arrives by itself (`bot:progress`). `view` is null while loading, when the first load failed
  * (`failed`), and when there is no project; `retry` loads again. `project` is the one the view is of.
  */
 export function useBotsState(of?: string | null): {
