@@ -35,8 +35,10 @@ export const BUILD_LIMITS = {
   /** Failing tests kept by name, and the characters of each. With more, none are: part of them compares wrongly. */
   failing: 500,
   failingName: 400,
-  /** Files named that are not committed. */
+  /** Files, tests and repositories named in one sentence. */
   files: 20,
+  /** Files kept that are not committed. */
+  uncommitted: 1000,
 } as const;
 
 const count = z.number().int().nonnegative();
@@ -44,10 +46,15 @@ const count = z.number().int().nonnegative();
 const TestOutcomeSchema = z.object({
   /** The repository's name, as in `Build.repositories`. */
   repo: z.string(),
+  /** The repository's id: a name can change, and two can have the same. */
+  repoId: z.string().nullable().default(null),
+  /** The commit the worktree was at. */
+  commit: z.string().nullable().default(null),
   /** Null when the repository has no known test command. */
   command: z.string().nullable(),
   /**
-   * `not-run`: it was not allowed here or could not start, which says nothing of the code; `output` says why.
+   * `not-run`: it was not allowed here, or no test ran since a program is missing (`exitCode` is there then);
+   * `output` says why.
    * `timed-out`: it was ended at the time limit.
    */
   result: z.enum(['passed', 'failed', 'timed-out', 'no-command', 'not-run']),
@@ -56,7 +63,7 @@ const TestOutcomeSchema = z.object({
   /** How many tests passed and failed; null when the output does not tell. */
   passed: count.nullable(),
   failed: count.nullable(),
-  /** The tests that failed, by name; null when the output does not tell them all. */
+  /** The tests that failed, by name, each as often as it failed; null when the output does not tell them all. */
   failing: z.array(z.string()).nullable().default(null),
   /** The end of what the command printed. */
   output: z.string(),
@@ -67,8 +74,9 @@ export type TestOutcome = z.infer<typeof TestOutcomeSchema>;
 const CheckOutcomeSchema = z.object({
   repo: z.string(),
   /**
-   * `committed`: the branch has commits of its own. `clean`: nothing is uncommitted. `branch`: the worktree is on the
-   * task's branch. `nested-git`: no repository inside the repository. `tests`: the test command.
+   * `committed`: the branch has a change of its own. `clean`: nothing is uncommitted. `branch`: the worktree is on the
+   * task's branch. `nested-git`: the worktree is the repository's own, without another repository in it. `tests`: the
+   * test command.
    */
   what: z.enum(['committed', 'clean', 'branch', 'nested-git', 'tests']),
   /**
@@ -85,6 +93,13 @@ const CheckOutcomeSchema = z.object({
   redBefore: z.boolean().default(false),
   /** With `redBefore`: the failing tests of both runs were known and compared. False: nobody can tell if it is the same. */
   compared: z.boolean().default(false),
+  /**
+   * For `clean`: every file that is not committed, by its path inside the repository as git has it, also in new
+   * folders and submodules. Whose they are is for `uncommitted` to say.
+   */
+  files: z.array(z.string()).default([]),
+  /** How many more there are than `files` holds. */
+  moreFiles: count.default(0),
   /** What was found, in plain words. */
   says: z.string(),
   /** There for `tests`. */
@@ -234,6 +249,18 @@ export const BuildSchema = z.object({
   approach: z.string().nullable(),
   /** The tests on the untouched worktree. */
   baseline: z.array(TestOutcomeSchema),
+  /** What was in the worktrees before the builder began, so that it is not taken for the builder's. */
+  before: z
+    .array(
+      z.object({
+        repoId: z.string(),
+        /** The repositories inside the repository, as paths. */
+        nested: z.array(z.string()),
+        /** The files git was told to look past (`skip-worktree`, `assume-unchanged`). */
+        marked: z.array(z.string()),
+      }),
+    )
+    .default([]),
   /** Oldest first. Try again adds to them, so there can be more than `MAX_BUILD_ROUNDS`. */
   rounds: z.array(BuildRoundSchema),
   stuck: z
@@ -263,9 +290,44 @@ export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
 export const mustFix = (r: Pick<ReviewReport, 'findings'>): Finding[] =>
   r.findings.filter((f) => f.kind === 'must-fix');
 
-/** What of Shellie's own check asks for another round. */
+/**
+ * What of Shellie's own check asks for another round. A failed `clean` is one also when the files are a person's:
+ * ask `uncommitted` first.
+ */
 export const failedChecks = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
   r.checks.filter((c) => c.state === 'failed');
+
+/** A path to compare by: macOS and git may write one letter in two ways, and a folder with or without a slash. */
+const fileKey = (file: string): string =>
+  file.normalize('NFC').replace(/\/+$/, '');
+
+/**
+ * Whose files a round left uncommitted: none, the builder's (one or more), or only files the builder found and left
+ * alone, which are a person's. A folder the builder named stands for all in it.
+ */
+export function uncommitted(
+  r: Pick<BuildRound, 'checks' | 'report'>,
+): 'none' | 'builder' | 'left-alone' {
+  const left = r.report?.leftAlone ?? [];
+  const checks = r.checks.filter(
+    (c) => c.what === 'clean' && c.state === 'failed',
+  );
+  if (checks.length === 0) return 'none';
+  const persons = checks.every((c) => {
+    const theirs = left
+      .filter((l) => l.repo === c.repo)
+      .map((l) => fileKey(l.file));
+    return (
+      c.moreFiles === 0 &&
+      c.files.length > 0 &&
+      c.files.every((f) => {
+        const file = fileKey(f);
+        return theirs.some((t) => file === t || file.startsWith(`${t}/`));
+      })
+    );
+  });
+  return persons ? 'left-alone' : 'builder';
+}
 
 /** The checks this computer could not do. While there is one, the build waits for the computer. */
 export const uncheckedHere = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>

@@ -29,6 +29,7 @@ export const aBuild = (over: Partial<Build> = {}): Build => ({
   repositories: ['shop-api'],
   approach: 'Keep the code on the basket.',
   baseline: [],
+  before: [],
   rounds: [],
   stuck: null,
   pulls: [],
@@ -89,6 +90,8 @@ export const aReview = (findings: Finding[] = []): ReviewReport => ({
 /** Tests that pass. */
 export const aTest = (over: Partial<TestOutcome> = {}): TestOutcome => ({
   repo: 'shop-api',
+  repoId: 'r1',
+  commit: null,
   command: 'npm test',
   result: 'passed',
   exitCode: 0,
@@ -107,6 +110,8 @@ export const aCheck = (over: Partial<CheckOutcome> = {}): CheckOutcome => ({
   computer: false,
   redBefore: false,
   compared: false,
+  files: [],
+  moreFiles: 0,
   says: 'Fine.',
   test: null,
   ...over,

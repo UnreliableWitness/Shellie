@@ -88,6 +88,42 @@ ERROR tests/test_b.py - ImportError: no module
     });
   });
 
+  it('counts how often a test is red, not how often a tool says so', () => {
+    const jest = `FAIL src/a.test.js
+  ● basket › adds
+`;
+    const end = 'Tests:       1 failed, 1 total\n';
+    const names = (n: number) => Array(n).fill('src/a.test.js › basket › adds');
+    expect(read(jest + end).failing).toEqual(names(1));
+    expect(read(jest + end + jest + end).failing).toEqual(names(2));
+    const repeated = `${jest}Summary of all failing tests\n${jest}\n${end}`;
+    expect(read(repeated).failing).toEqual(names(1));
+    expect(read(repeated + repeated).failing).toEqual(names(2));
+  });
+
+  it.each([
+    ['vitest errors', '     Errors  1 error'],
+    ['C#', '/src/A.cs(3,5): error CS1002: ; expected [/src/A.csproj]'],
+    ['TypeScript', "src/a.ts:1:7 - error TS2322: Type 'string' is not"],
+    ['.NET SDK', '/sdk/x.targets(1,1): error NETSDK1045: The current SDK'],
+    ['an aborted host', 'The active test run was aborted. Reason: crashed'],
+    ['a crashed host', 'Test host process crashed : Stack overflow.'],
+    [
+      'no memory',
+      'FATAL ERROR: Reached heap limit - JavaScript heap out of memory',
+    ],
+  ])('knows no names beside %s', (_, line) => {
+    const one = ' FAIL  a.test.ts > one\n      Tests  1 failed | 1 passed (2)';
+    expect(read(one).failing).toHaveLength(1);
+    expect(read(`${one}\n${line}`).failing).toBeNull();
+  });
+
+  it('counts the errors of vitest as failures', () => {
+    expect(
+      read('      Tests  2 passed (2)\n     Errors  2 errors').failed,
+    ).toBe(2);
+  });
+
   it('knows no names when it does not know them all', () => {
     const unknown = { passed: null, failed: null, failing: null };
     expect(read('something broke')).toEqual(unknown);

@@ -325,8 +325,8 @@ export function runWithInput(
     /** `onLine` is given the lines of standard error too, as they arrive between the others. */
     bothOutputs?: boolean;
     /**
-     * For a command that starts others (a test run): what it started is ended with it, on a stop, at the time limit
-     * and when it ends by itself and leaves something behind that keeps its output open.
+     * For a command that starts others (a test run): what it started is ended with it, on a stop and at the time
+     * limit; on macOS also when it ends by itself. What it leaves behind on Windows then is not waited for.
      */
     ownGroup?: boolean;
   },
@@ -411,17 +411,22 @@ export function runWithInput(
       done = true;
       reject(e);
     });
+    // The group outlives the command that began it. Windows has no groups: with the command gone its number may be
+    // another program's by now, so there nothing is ended.
+    const endGroup = () => {
+      if (o.ownGroup && ownGroupSpawn)
+        killGroup(
+          child.pid,
+          () => undefined,
+          () => undefined,
+        );
+    };
     if (o.ownGroup)
       child.on('exit', () => {
         leftBehind = setTimeout(() => {
-          kill(
-            child.pid,
-            () => undefined,
-            () => {
-              child.stdout.destroy();
-              child.stderr.destroy();
-            },
-          );
+          endGroup();
+          child.stdout.destroy();
+          child.stderr.destroy();
         }, KILL_WAIT_MS);
       });
     child.on('close', (code) => {
@@ -431,6 +436,7 @@ export function runWithInput(
       o.signal?.removeEventListener('abort', onAbort);
       if (done) return;
       done = true;
+      endGroup();
       take(outText.end());
       outLines.end();
       takeErr(errText.end());

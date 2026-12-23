@@ -476,6 +476,31 @@ describe('runWithInput in a group of its own', () => {
     await expect.poll(() => alive(stopped.pid)).toBe(false);
   }, 20_000);
 
+  it.skipIf(process.platform === 'win32')(
+    'ends what is left of the group when the command ended by itself',
+    async () => {
+      const lines: string[] = [];
+      await runWithInput(
+        {
+          command: process.execPath,
+          args: [
+            '-e',
+            `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+            console.log(c.pid); c.unref();`,
+          ],
+        },
+        {
+          cwd: process.cwd(),
+          input: '',
+          timeoutMs: 30_000,
+          ownGroup: true,
+          onLine: (l) => lines.push(l),
+        },
+      );
+      await expect.poll(() => alive(Number(lines[0]))).toBe(false);
+    },
+  );
+
   it('does not wait for what a command that ended left behind', async () => {
     const { end, pid } = await run('c.unref();', { timeoutMs: 30_000 });
     expect(end).toBe('ended');

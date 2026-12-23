@@ -19,13 +19,24 @@ const VITEST =
 /** `FAIL src/a.test.js (5.1 s)`, one space, then `  ● basket › adds` for each test in it. */
 const JEST_FILE = /^FAIL (\S.*?)(?: \([\d.]+ m?s\))?$/;
 const JEST_TEST = /^ {2}● (.+)$/;
-const NAMES = [
-  // pytest's short summary; what follows ` - ` is the message.
-  /^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$/,
+const NAMES = {
+  // The short summary; what follows ` - ` is the message.
+  pytest: /^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$/,
   // dotnet: VSTest, xUnit's own line, and Microsoft.Testing.Platform.
-  /^\s*Failed (\S.*?) \[(?:< )?\d[^\]]*\]$/,
-  /^\[xUnit\.net [\d:.]+\]\s+(\S.*) \[FAIL\]$/,
-  /^failed (\S.*?) \(\d[^)]*\)$/,
+  vstest: /^\s*Failed (\S.*?) \[(?:< )?\d[^\]]*\]$/,
+  xunit: /^\[xUnit\.net [\d:.]+\]\s+(\S.*) \[FAIL\]$/,
+  platform: /^failed (\S.*?) \(\d[^)]*\)$/,
+};
+/** Jest names every failure again below this line, when there are many files. */
+const JEST_AGAIN = /^Summary of all failing tests$/;
+
+/** `     Errors  1 error`: vitest's errors outside any test. */
+const VITEST_ERRORS = /^\s*Errors {2}(\d+) errors?$/;
+/** Something went wrong that is no test: the code did not compile, or the tests did not all get to run. */
+const NOT_ALL = [
+  /\berror [A-Z]{2,7}\d{2,5}:/,
+  /test run was aborted|^Test Run Aborted|test host process crashed/i,
+  /JavaScript heap out of memory/,
 ];
 
 /** The part of a tool's last lines that holds "2 failed, 5 passed". */
@@ -47,17 +58,27 @@ export function testReader(): {
   line(text: string): void;
   end(): TestCounts;
 } {
-  const names = new Set<string>();
-  /** How often a failing test was named; a tool may name one more than once. */
-  let named = 0;
+  /** How often each way of saying it named a failing test. */
+  const named = new Map<string, Map<string, number>>();
+  let notAll = false;
+  let again = false;
   let counts: { passed: number; failed: number } | null = null;
   let jestFile: string | null = null;
   /** Jest's failing files, and whether a test in them was named. */
   const jestFiles = new Map<string, boolean>();
 
-  const name = (text: string) => {
-    names.add(text.trim());
-    named += 1;
+  const name = (way: string, text: string) => {
+    const names = named.get(way) ?? new Map<string, number>();
+    names.set(text.trim(), (names.get(text.trim()) ?? 0) + 1);
+    named.set(way, names);
+  };
+  /** Each test as often as it failed. Two ways that name one test (xUnit does) are one failure, not two. */
+  const failing = (): string[] => {
+    const most = new Map<string, number>();
+    for (const names of named.values())
+      for (const [n, times] of names)
+        most.set(n, Math.max(most.get(n) ?? 0, times));
+    return [...most].flatMap(([n, times]) => Array<string>(times).fill(n));
   };
   // Added up: a repository with several packages prints one summary for each.
   const add = (passed: number, failed: number) => {
@@ -69,10 +90,20 @@ export function testReader(): {
 
   return {
     line(text) {
+      if (NOT_ALL.some((re) => re.test(text))) notAll = true;
+      const errors = VITEST_ERRORS.exec(text);
+      if (errors) {
+        notAll = true;
+        return add(0, Number(errors[1]));
+      }
+      if (JEST_AGAIN.test(text)) again = true;
+      // Its last lines: what comes after them is another run, as of the next package.
+      else if (/^(?:Test Suites|Tests): /.test(text)) again = false;
       const vitest = VITEST.exec(text);
-      if (vitest) return name(vitest[1]);
+      if (vitest) return name('vitest', vitest[1]);
       const file = JEST_FILE.exec(text);
       if (file) {
+        if (again) return;
         jestFile = file[1];
         if (!jestFiles.has(jestFile)) jestFiles.set(jestFile, false);
         return;
@@ -81,15 +112,15 @@ export function testReader(): {
         jestFile = null;
         return;
       }
-      const test = jestFile === null ? null : JEST_TEST.exec(text);
+      const test = jestFile === null || again ? null : JEST_TEST.exec(text);
       if (test && jestFile !== null) {
         if (test[1].trim() === 'Console') return;
         jestFiles.set(jestFile, true);
-        return name(`${jestFile} › ${test[1]}`);
+        return name('jest', `${jestFile} › ${test[1]}`);
       }
-      for (const re of NAMES) {
+      for (const [way, re] of Object.entries(NAMES)) {
         const m = re.exec(text);
-        if (m) return name(m[1]);
+        if (m) return name(way, m[1]);
       }
       const dotnet = DOTNET_SUMMARY.exec(text);
       if (dotnet) return add(Number(dotnet[2]), Number(dotnet[1]));
@@ -103,16 +134,18 @@ export function testReader(): {
       }
     },
     end() {
+      const names = failing();
       const all =
-        names.size > 0 &&
-        names.size <= BUILD_LIMITS.failing &&
-        named >= (counts?.failed ?? 0) &&
+        !notAll &&
+        names.length > 0 &&
+        names.length <= BUILD_LIMITS.failing &&
+        names.length >= (counts?.failed ?? 0) &&
         // A file that failed without a word on which test: the list would be the same with another test red.
         [...jestFiles.values()].every(Boolean);
       return {
         passed: counts?.passed ?? null,
         failed: counts?.failed ?? null,
-        failing: all ? [...names].sort() : null,
+        failing: all ? names.sort() : null,
       };
     },
   };

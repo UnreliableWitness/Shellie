@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
   existsSync,
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUILD_LIMITS,
   failedChecks,
+  type Build,
   type CheckOutcome,
   type TestOutcome,
 } from '../../../shared/botBuild';
@@ -26,7 +28,13 @@ import {
 } from '../../test-helpers/gitRepo';
 import { sleepCmd, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
-import { checkRound, judgeTests, testOutcome, type CheckDeps } from './check';
+import {
+  baselineOf,
+  checkRound,
+  judgeTests,
+  testOutcome,
+  type CheckDeps,
+} from './check';
 
 const BRANCH = 'fix/7-basket';
 const signal = new AbortController().signal;
@@ -77,8 +85,8 @@ beforeEach(() => {
 });
 afterEach(cleanupTempRepos);
 
-const checkIt = (baseline: TestOutcome[] = []) =>
-  checkRound(deps, { taskId: 't1', baseline }, signal);
+const checkIt = (baseline: TestOutcome[] = [], before: Build['before'] = []) =>
+  checkRound(deps, { taskId: 't1', baseline, before }, signal);
 const of = (checks: CheckOutcome[], what: CheckOutcome['what'], at = 0) =>
   checks.filter((c) => c.what === what)[at];
 /** The tests of the repository: a script that prints `out` on standard error and ends with `code`. */
@@ -124,6 +132,99 @@ describe('the check after a round', () => {
     expect(of(await checkIt(), 'committed').state).toBe('failed');
   });
 
+  it.each<[string, () => void]>([
+    [
+      'an empty commit',
+      () => {
+        git(worktree, 'commit', '-q', '--allow-empty', '-m', 'done');
+      },
+    ],
+    [
+      'a merge of the base branch',
+      () => {
+        commitFile(clone, 'other.ts', 'x');
+        git(worktree, 'merge', '-q', '--no-ff', '-m', 'merge', 'main');
+      },
+    ],
+    [
+      'a commit and its revert',
+      () => {
+        commitFile(worktree, 'basket.ts', 'x');
+        git(worktree, 'revert', '--no-edit', 'HEAD');
+      },
+    ],
+  ])('does not take %s for a change', async (_, act) => {
+    act();
+    expect(of(await checkIt(), 'committed').state).toBe('failed');
+  });
+
+  it('counts a change beside a merge of the base branch', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    commitFile(clone, 'other.ts', 'x');
+    git(worktree, 'merge', '-q', '--no-edit', 'main');
+    expect(of(await checkIt(), 'committed').state).toBe('ok');
+  });
+
+  it('names a file that git was told to look past, unless it was so before', async () => {
+    const settings = path.join(worktree, 'README.md');
+    git(worktree, 'update-index', '--skip-worktree', 'README.md');
+    writeFileSync(settings, 'by a person');
+    const { baseline, before } = await baselineOf(
+      deps,
+      { taskId: 't1' },
+      signal,
+    );
+    commitFile(worktree, 'basket.ts', 'x');
+    commitFile(worktree, 'same.ts', 'x');
+    git(worktree, 'update-index', '--assume-unchanged', 'same.ts');
+    const known = of(await checkIt(baseline, before), 'clean');
+    expect(known).toMatchObject({ state: 'ok', files: [] });
+    expect(known.says).toContain('README.md');
+    git(worktree, 'update-index', '--assume-unchanged', 'basket.ts');
+    writeFileSync(path.join(worktree, 'basket.ts'), 'hidden');
+    expect(of(await checkIt(baseline, before), 'clean')).toMatchObject({
+      state: 'failed',
+      files: ['basket.ts'],
+    });
+    rmSync(path.join(worktree, 'basket.ts'));
+    expect(of(await checkIt(baseline, before), 'clean').files).toEqual([
+      'basket.ts',
+    ]);
+  });
+
+  it('does not let the settings of the worktree start a program', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    const mark = path.join(path.dirname(worktree), 'ran');
+    git(worktree, 'config', 'core.fsmonitor', `touch '${mark}'; false`);
+    await checkIt();
+    expect(existsSync(mark)).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ['gone', () => undefined],
+    ['a repository of its own', () => git(worktree, 'init', '-q')],
+    [
+      'that of another repository',
+      () => {
+        const other = makeRepo('other');
+        const tree = addWorktree(other);
+        writeFileSync(
+          path.join(worktree, '.git'),
+          readFileSync(path.join(tree, '.git')),
+        );
+      },
+    ],
+  ])('fails without asking git when the git folder is %s', async (_, act) => {
+    rmSync(path.join(worktree, '.git'));
+    act();
+    const checks = await checkIt();
+    expect(states(checks)).toEqual({
+      'nested-git': 'failed',
+      tests: 'skipped',
+    });
+    expect(gitRun).not.toHaveBeenCalled();
+  });
+
   it('names what is not committed, and leaves it as it is', async () => {
     commitFile(worktree, 'basket.ts', 'x');
     writeFileSync(path.join(worktree, 'basket.ts'), 'by a person');
@@ -134,6 +235,12 @@ describe('the check after a round', () => {
     for (const f of ['basket.ts', 'LEES MIJ.md', 'é.ts'])
       expect(clean.says).toContain(f);
     expect(clean.says).not.toContain('README.md');
+    expect(clean.says).toContain('a person');
+    expect(clean.files.toSorted()).toEqual([
+      'LEES MIJ.md',
+      'basket.ts',
+      'é.ts',
+    ]);
     expect(readFileSync(path.join(worktree, 'basket.ts'), 'utf8')).toBe(
       'by a person',
     );
@@ -149,6 +256,11 @@ describe('the check after a round', () => {
     const { says } = of(await checkIt(), 'clean');
     expect(says).toContain('and 3 more');
     expect(says.match(/\.ts/g)).toHaveLength(BUILD_LIMITS.files);
+    mkdirSync(path.join(worktree, 'new'));
+    writeFileSync(path.join(worktree, 'new', 'x'), '');
+    const { files } = of(await checkIt(), 'clean');
+    expect(files).toHaveLength(n + 1);
+    expect(files).toContain('new/x');
   });
 
   it('sees another branch, or none, and runs no tests on it', async () => {
@@ -172,7 +284,7 @@ describe('the check after a round', () => {
     task = { ...task, worktreePath: path.join(worktree, 'gone') };
     await expect(checkIt()).rejects.toThrow('ENOENT');
     await expect(
-      checkRound(deps, { taskId: null, baseline: [] }, signal),
+      checkRound(deps, { taskId: null, baseline: [], before: [] }, signal),
     ).rejects.toThrow('gone');
   });
 
@@ -248,6 +360,52 @@ describe('a repository inside the repository', () => {
     expect(of(checks, 'clean').says).not.toContain('node_modules');
   });
 
+  it('is no fault when it was there before the build', async () => {
+    const old = path.join(worktree, 'vendor', 'old');
+    mkdirSync(old, { recursive: true });
+    git(old, 'init', '-q');
+    const { baseline, before } = await baselineOf(
+      deps,
+      { taskId: 't1' },
+      signal,
+    );
+    expect(before).toEqual([
+      { repoId: 'r1', nested: ['vendor/old'], marked: [] },
+    ]);
+    let checks = await checkIt(baseline, before);
+    expect(checks[0].state).toBe('ok');
+    expect(of(checks, 'clean').files).toEqual([]);
+    const made = path.join(worktree, 'vendor', 'new');
+    mkdirSync(made);
+    git(made, 'init', '-q');
+    checks = await checkIt(baseline, before);
+    const [nested] = checks;
+    expect(nested.state).toBe('failed');
+    expect(nested.says).toContain('vendor/new');
+    expect(nested.says).not.toContain('vendor/old');
+  });
+
+  it.each(['node_modules/dep', 'dep'])(
+    'fails when a link to it was committed in %s',
+    async (at) => {
+      const head = git(clone, 'rev-parse', 'HEAD').trim();
+      git(
+        worktree,
+        'update-index',
+        '--add',
+        '--cacheinfo',
+        `160000,${head},${at}`,
+      );
+      git(worktree, 'commit', '-q', '-m', 'dep');
+      mkdirSync(path.join(worktree, at), { recursive: true });
+      const bad = (await checkIt()).filter(
+        (c) => c.what === 'nested-git' && c.state === 'failed',
+      );
+      expect(bad).toHaveLength(1);
+      expect(bad[0].says).toContain(at);
+    },
+  );
+
   it('may be a real submodule, which is looked at too', async () => {
     const lib = makeRepo('lib');
     const add = ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q'];
@@ -257,7 +415,7 @@ describe('a repository inside the repository', () => {
     expect(failedChecks({ checks })).toEqual([]);
     writeFileSync(path.join(worktree, 'libs', 'lib', 'README.md'), 'edited');
     checks = await checkIt();
-    expect(of(checks, 'clean').says).toBe('Not committed: libs/lib/README.md');
+    expect(of(checks, 'clean').files).toEqual(['libs/lib/README.md']);
   });
 });
 
@@ -280,6 +438,65 @@ describe('the tests of a repository', () => {
     expect(t.output).toHaveLength(BUILD_LIMITS.output);
     expect(t.output.endsWith('[PASSWORD]')).toBe(true);
     expect(t.output).not.toContain('\u001b');
+  });
+
+  it('never ran when a program is missing', async () => {
+    for (const code of [126, 127]) {
+      script(code, 'sh: vitest: command not found');
+      expect(await outcome()).toMatchObject({
+        result: 'not-run',
+        exitCode: code,
+      });
+    }
+    script(1, "'vitest' is not recognized as an internal or external command,");
+    expect((await outcome()).result).toBe('not-run');
+    // They ran: what is missing is something after them.
+    script(127, 'Tests:       1 failed, 1 total\n');
+    expect((await outcome()).result).toBe('failed');
+  });
+
+  it('fail when some did, whatever the exit code says', async () => {
+    script(0, 'Tests:       1 failed, 2 passed, 3 total\n');
+    expect(await outcome()).toMatchObject({ result: 'failed', exitCode: 0 });
+  });
+
+  it('keep long names apart', async () => {
+    const long = 'x'.repeat(BUILD_LIMITS.failingName);
+    script(1, ` FAIL  ${long}1\n FAIL  ${long}2\n`);
+    const { failing } = await outcome();
+    expect(new Set(failing).size).toBe(2);
+    for (const n of failing ?? [])
+      expect(n.length).toBeLessThanOrEqual(BUILD_LIMITS.failingName);
+  });
+
+  it('are run again once when something changed meanwhile', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    script(0);
+    run.mockImplementationOnce(async (...a) => {
+      commitFile(worktree, 'person.ts', 'x');
+      return runWithInput(...a);
+    });
+    const checks = await checkIt();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(of(checks, 'tests')).toMatchObject({
+      state: 'ok',
+      test: { commit: git(worktree, 'rev-parse', 'HEAD').trim() },
+    });
+    expect(of(checks, 'committed').says).toBe('2 commits.');
+  });
+
+  it('say nothing when it keeps changing', async () => {
+    commitFile(worktree, 'basket.ts', 'x');
+    script(0);
+    let n = 0;
+    run.mockImplementation(async (...a) => {
+      writeFileSync(path.join(worktree, `run${++n}.log`), '');
+      return runWithInput(...a);
+    });
+    const checks = await checkIt();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(of(checks, 'tests').state).toBe('failed');
+    expect(of(checks, 'tests').says).toContain('while the tests ran');
   });
 
   it('are ended at the time limit, which is not a failure', async () => {
@@ -350,8 +567,26 @@ describe('the tests of a repository', () => {
 
 describe('tests held against the ones before', () => {
   const red = (failing: string[] | null, over: Partial<TestOutcome> = {}) =>
-    aTest({ result: 'failed', exitCode: 1, failing, ...over });
-  const late = red(null, { result: 'timed-out', exitCode: null });
+    aTest({
+      result: 'failed',
+      exitCode: 1,
+      passed: 9,
+      failed: failing?.length ?? 1,
+      failing,
+      ...over,
+    });
+  const missing = red(null, {
+    result: 'not-run',
+    exitCode: 127,
+    passed: null,
+    failed: null,
+  });
+  const late = red(null, {
+    result: 'timed-out',
+    exitCode: null,
+    passed: null,
+    failed: null,
+  });
   const none = aTest({ result: 'no-command', command: null, failing: null });
 
   it.each<[string, TestOutcome, TestOutcome | null, Partial<CheckOutcome>]>([
@@ -406,6 +641,51 @@ describe('tests held against the ones before', () => {
       aTest(),
       { state: 'failed', redBefore: false },
     ],
+    [
+      'more red without names',
+      red(null, { failed: 9, passed: 1 }),
+      red(null),
+      { state: 'failed', redBefore: true },
+    ],
+    [
+      'less green',
+      red(['a'], { passed: 5 }),
+      red(['a'], { passed: 55 }),
+      { state: 'failed' },
+    ],
+    [
+      'more green',
+      red(['a'], { passed: 56 }),
+      red(['a'], { passed: 55 }),
+      { state: 'as-before' },
+    ],
+    [
+      'another exit code',
+      red(['a'], { exitCode: 134 }),
+      red(['a']),
+      { state: 'failed' },
+    ],
+    [
+      'no counts any more',
+      red(['a'], { passed: null, failed: null }),
+      red(['a']),
+      { state: 'failed' },
+    ],
+    [
+      'twice now',
+      red(['a', 'a'], { failed: 2 }),
+      red(['a', 'b']),
+      { state: 'failed', compared: true },
+    ],
+    ['never started', missing, missing, { state: 'skipped', computer: true }],
+    ['starts no more', missing, aTest(), { state: 'failed', computer: false }],
+    [
+      'started no more, red before',
+      missing,
+      red(['a']),
+      { state: 'failed', computer: false },
+    ],
+    ['a new command that does not start', missing, none, { state: 'failed' }],
     ['the command is gone', none, aTest(), { state: 'failed' }],
     ['never a command', none, none, { state: 'skipped', computer: false }],
   ])('%s', (_, now, before, want) => {
@@ -414,18 +694,67 @@ describe('tests held against the ones before', () => {
 
   it('names the new ones only', () => {
     const { says } = judgeTests(red(['old', 'new']), red(['old']));
-    expect(says).toMatch(/did not: new$/);
+    expect(says).toMatch(/not as often: new$/);
   });
+
+  it.each<[string, string, number, string, number]>([
+    [
+      'a compile error',
+      '  Failed Shop.A [1 ms]\nFailed!  - Failed:     1, Passed:    55, Skipped: 0\n',
+      1,
+      '  Failed Shop.A [1 ms]\nFailed!  - Failed:     1, Passed:     5, Skipped: 0\n/A.cs(1,1): error CS1002: ; expected\n',
+      1,
+    ],
+    [
+      'a run out of memory',
+      ' FAIL  a.test.ts > one\n      Tests  1 failed | 9 passed (10)\n',
+      1,
+      ' FAIL  a.test.ts > one\nFATAL ERROR: JavaScript heap out of memory\n',
+      134,
+    ],
+    [
+      'an error outside the tests',
+      ' FAIL  a.test.ts > one\n      Tests  1 failed | 9 passed (10)\n',
+      1,
+      ' FAIL  a.test.ts > one\n      Tests  1 failed | 9 passed (10)\n     Errors  1 error\n',
+      1,
+    ],
+    [
+      'the same name in a second package',
+      'FAIL a.test.js\n  ● b › adds\nTests:       1 failed, 1 passed, 2 total\n',
+      1,
+      'FAIL a.test.js\n  ● b › adds\nTests:       1 failed, 1 passed, 2 total\n'.repeat(
+        2,
+      ),
+      1,
+    ],
+  ])(
+    'does not take %s for the failure before',
+    async (_, was, wasCode, is, isCode) => {
+      commitFile(worktree, 'basket.ts', 'x');
+      script(wasCode, was);
+      const { baseline } = await baselineOf(deps, { taskId: 't1' }, signal);
+      expect(of(await checkIt(baseline), 'tests').state).toBe('as-before');
+      script(isCode, is);
+      expect(of(await checkIt(baseline), 'tests').state).toBe('failed');
+    },
+  );
 
   it('uses the run on the untouched worktree', async () => {
     commitFile(worktree, 'basket.ts', 'x');
     script(1, ' FAIL  a.test.ts > one\n');
-    const before = await testOutcome(
-      deps,
-      { repo: deps.repo('r1') as Repo, worktree },
-      signal,
-    );
+    const { baseline } = await baselineOf(deps, { taskId: 't1' }, signal);
+    const [before] = baseline;
+    expect(before).toMatchObject({
+      repoId: 'r1',
+      commit: git(worktree, 'rev-parse', 'HEAD').trim(),
+    });
     expect(of(await checkIt([before]), 'tests').state).toBe('as-before');
+    // By its id: a repository can be renamed, and two can have one name.
+    const renamed = { ...before, repo: 'old-name' };
+    expect(of(await checkIt([renamed]), 'tests').state).toBe('as-before');
+    const other = { ...before, repoId: 'r9' };
+    expect(of(await checkIt([other]), 'tests').state).toBe('failed');
     script(1, ' FAIL  a.test.ts > one\n FAIL  a.test.ts > two\n');
     expect(of(await checkIt([before]), 'tests').state).toBe('failed');
   });

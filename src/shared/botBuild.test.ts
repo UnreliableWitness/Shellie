@@ -15,6 +15,7 @@ import {
   isOpenBuild,
   mustFix,
   uncheckedHere,
+  uncommitted,
   type BuildState,
   type CheckOutcome,
 } from './botBuild';
@@ -47,6 +48,45 @@ describe('a build', () => {
     expect(failedChecks({ checks })).toEqual([check('failed')]);
   });
 
+  it('tells whose files are not committed', () => {
+    const of = (files: string[], left: string[] | null, moreFiles = 0) =>
+      uncommitted({
+        checks: [
+          aCheck({ what: 'clean', state: 'failed', files, moreFiles }),
+          aCheck({ repo: 'shop-web', what: 'clean' }),
+        ],
+        report:
+          left &&
+          aDone({
+            leftAlone: left.map((file) => ({ repo: 'shop-api', file })),
+          }),
+      });
+    expect(
+      uncommitted({ checks: [aCheck({ what: 'clean' })], report: null }),
+    ).toBe('none');
+    expect(of(['a.ts'], null)).toBe('builder');
+    expect(of(['a.ts', 'b.ts'], ['a.ts'])).toBe('builder');
+    expect(of(['a.ts', 'n/b.ts', 'n/c/'], ['a.ts', 'n/'])).toBe('left-alone');
+    expect(of(['note.ts'], ['not'])).toBe('builder');
+    expect(of(['caf\u00e9.ts'], ['cafe\u0301.ts'])).toBe('left-alone');
+    // More than are kept: nobody can tell whose the others are.
+    expect(of(['a.ts'], ['a.ts'], 1)).toBe('builder');
+    // The same name in another repository is another file.
+    expect(
+      uncommitted({
+        checks: [
+          aCheck({
+            repo: 'shop-web',
+            what: 'clean',
+            state: 'failed',
+            files: ['a.ts'],
+          }),
+        ],
+        report: aDone({ leftAlone: [{ repo: 'shop-api', file: 'a.ts' }] }),
+      }),
+    ).toBe('builder');
+  });
+
   it('waits for the computer for what could not be checked here', () => {
     const waits = aCheck({ state: 'skipped', computer: true });
     const checks = [aCheck({ state: 'skipped' }), waits];
@@ -69,11 +109,21 @@ describe('a build', () => {
       baseline: [test],
       rounds: [{ ...aRound(), checks: [{ ...check, says: '', test }] }],
     });
-    expect(read.baseline[0]).toMatchObject({ exitCode: null, failing: null });
+    expect(read.baseline[0]).toMatchObject({
+      repoId: null,
+      commit: null,
+      exitCode: null,
+      failing: null,
+    });
+    expect(
+      BuildSchema.parse({ ...aBuild(), before: undefined }).before,
+    ).toEqual([]);
     expect(read.rounds[0].checks[0]).toMatchObject({
       computer: false,
       redBefore: false,
       compared: false,
+      files: [],
+      moreFiles: 0,
     });
   });
 
