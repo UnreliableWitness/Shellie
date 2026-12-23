@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { needsRelease } from './needs-release.mjs';
 
 describe('needsRelease', () => {
@@ -59,5 +63,50 @@ describe('needsRelease', () => {
   it('releases when it cannot tell', () => {
     expect(needsRelease([])).toBe(false);
     expect(needsRelease(['some/new/folder/thing.ts'])).toBe(true);
+  });
+});
+
+describe('needs-release on a real repository', () => {
+  let repo = '';
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const commit = (file: string) => {
+    mkdirSync(join(repo, 'src'), { recursive: true });
+    writeFileSync(join(repo, file), file);
+    git('add', '.');
+    git('commit', '-qm', file);
+    return git('rev-parse', 'HEAD');
+  };
+  const ask = (at: string) => {
+    git('checkout', '-q', at);
+    return execFileSync(
+      process.execPath,
+      [resolve('tools/release/needs-release.mjs')],
+      { cwd: repo, encoding: 'utf8' },
+    ).trim();
+  };
+  beforeAll(() => {
+    repo = mkdtempSync(join(tmpdir(), 'needs-release-'));
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    git('config', 'commit.gpgsign', 'false');
+  });
+  afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+  it('asks for one after app changes only, and never for a commit already released', () => {
+    const first = commit('src/a.ts');
+    expect(ask(first)).toBe('true');
+    git('tag', 'v1.0.0', first);
+    expect(ask(first)).toBe('false');
+    const second = commit('src/b.ts');
+    expect(ask(second)).toBe('true');
+    const third = commit('src/c.ts');
+    git('tag', 'v1.1.0', third);
+    // an older run whose turn comes after a newer commit was released
+    expect(ask(second)).toBe('false');
+    expect(ask(third)).toBe('false');
+    expect(ask(commit('README.md'))).toBe('false');
+    expect(ask(commit('src/d.ts'))).toBe('true');
   });
 });
