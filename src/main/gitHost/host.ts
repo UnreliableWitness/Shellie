@@ -35,6 +35,7 @@ export function createGitHost(
     });
     // The process is started before `run` returns, so this is how long the start blocked.
     const ms = now() - t0;
+    post({ t: 'started', n, ms });
     if (ms >= SLOW_START_MS) post({ t: 'slowStart', n, ms });
     ended
       .finally(() => running.delete(n))

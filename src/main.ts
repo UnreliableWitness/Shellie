@@ -516,6 +516,7 @@ const gitHost = new GitHostClient({
   start: utilityGitHost(path.join(__dirname, 'gitHost.cjs')),
   onSlowStart: (args, ms) =>
     telemetry.event('git.slowStart', { op: gitOperation(args) }, { ms }),
+  stats: perf,
 });
 setGitRun(gitHost.run);
 /**

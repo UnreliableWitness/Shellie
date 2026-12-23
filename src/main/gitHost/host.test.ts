@@ -36,6 +36,26 @@ describe('createGitHost', () => {
     expect(posted.filter((m) => m.t === 'done')).toHaveLength(2);
   });
 
+  it('posts how long each start took, before the command is done', async () => {
+    const posted: FromGitHost[] = [];
+    let clock = 0;
+    const run: GitRun = () => {
+      clock += 70;
+      return Promise.resolve('out');
+    };
+    const handle = createGitHost(
+      (m) => posted.push(m),
+      run,
+      () => clock,
+    );
+    handle({ t: 'run', n: 1, job });
+    await settle();
+    expect(posted.filter((m) => m.t !== 'ready')).toEqual([
+      { t: 'started', n: 1, ms: 70 },
+      { t: 'done', n: 1, stdout: 'out' },
+    ]);
+  });
+
   it('ignores a cancel for a command that is done', () => {
     const handle = createGitHost(() => undefined);
     expect(() => handle({ t: 'cancel', n: 9 })).not.toThrow();
