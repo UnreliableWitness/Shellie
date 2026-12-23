@@ -291,6 +291,8 @@ export const BuildSchema = z.object({
   reason: z.string().nullable().default(null),
   /** Who had the item when it was checked; with anybody else on it since, it is no longer the bot's. */
   assignedTo: z.string().nullable().default(null),
+  /** When the item last changed before the build took it, by the tracker's clock: what came later is of this build. */
+  itemAt: z.string().optional(),
   /** The marks of the check that were on the item when the build took it: they go back on when it gives it back. */
   marks: z.array(z.string()).default([]),
   /** The task's setup ended well. */

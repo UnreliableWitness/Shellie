@@ -10,6 +10,7 @@ import { linesOf } from '../../../shared/botCustom';
 import {
   hasTag,
   IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
   IMPLEMENTER_TAGS,
   withBuildEnd,
   withoutCheck,
@@ -23,10 +24,11 @@ import {
   type BotTarget,
 } from '../../../shared/botTracker';
 import { errorMessage } from '../../../shared/errors';
+import type { Task } from '../../../shared/types';
 import { isSameUser, stateCategoryOf } from '../../../shared/workItemStart';
 import type { ItemsPart, MarksPart } from '../../trackers/Tracker';
 import { TrackerError } from '../../trackers/TrackerError';
-import { writeTags, type Claims } from '../run/itemLock';
+import { STALE_CLAIM_MS, writeTags, type Claims } from '../run/itemLock';
 
 /**
  * What a build does to its item on the tracker. The build holds the item by `implementer-working` with a mark of its
@@ -63,13 +65,19 @@ export type ItemDeps = {
   github: boolean;
   /** A Shellie task on this computer has the item; the task of `own` does not count. */
   hasTask: (repo: string | null, itemId: number, own?: OwnBuild) => boolean;
+  now?: () => number;
 };
 
 /** A build as its own task is known by: by the build's id also before the build knows its task. */
 export type OwnBuild = Pick<Build, 'id' | 'taskId'>;
 
-/** How a write ended. `lost`: the item is not this build's any more, and trying again changes nothing. */
-export type Put = { ok: true } | { ok: false; reason: string; lost?: true };
+/**
+ * How a write ended. `lost`: the item is not this build's any more, and trying again changes nothing. `left`: then
+ * this build's mark may still be on it, beside the winner's.
+ */
+export type Put =
+  | { ok: true }
+  | { ok: false; reason: string; lost?: true; left?: true };
 
 /** The mark of the build that comes from this run. The run is kept apart from the build, so it outlives a lost one. */
 export const markOf = (runId: string): string =>
@@ -99,6 +107,14 @@ const isWorking = (tags: string[], token?: string): boolean =>
   token === undefined
     ? hasTag(tags, IMPLEMENTER_MARKS.working)
     : WORKING_OPS.claimIs(tags, token);
+
+/**
+ * Whether the tags leave the item to the build with this mark as it ends. So does a hold without any mark: a build
+ * always writes one, so somebody took it off by hand.
+ */
+export const isOurs = (tags: string[], token: string): boolean =>
+  isWorking(tags, token) ||
+  (isWorking(tags) && WORKING_OPS.claimMarks(tags).length === 0);
 
 /** Says plainly what went wrong instead of throwing it. */
 const plainly = (e: unknown): Put =>
@@ -141,25 +157,33 @@ export async function take(
   if (now === undefined) return { ok: true };
   if (now === null) return lost(GONE);
   if (isMine(now.tags)) return { ok: true };
-  await dropMark(d, at, token);
-  return lost('Another computer builds it.');
+  const isOff = await dropMark(d, at, token);
+  return {
+    ok: false,
+    reason: 'Another computer builds it.',
+    lost: true,
+    ...(isOff ? {} : { left: true }),
+  };
 }
 
 /**
  * Takes this build's mark off beside a winner's, or with the hold when it is the only one; `back` as in `giveBack`.
- * Never throws.
+ * Never throws: false when the tracker did not answer, so the mark may still be there.
  */
 export async function dropMark(
   d: Claims,
   at: At,
   token: string,
   back: readonly string[] = [],
-): Promise<void> {
-  await writeTags(d, at, (tags) =>
+): Promise<boolean> {
+  return writeTags(d, at, (tags) =>
     isWorking(tags, token) && WORKING_OPS.claimMarks(tags).length === 1
       ? withoutWorking(tags, back)
       : WORKING_OPS.withoutMark(tags, token),
-  ).catch(() => undefined);
+  ).then(
+    () => true,
+    () => false,
+  );
 }
 
 /** The tags of the item in whatever order and case the tracker gives them. */
@@ -190,13 +214,30 @@ async function put(
   }
 }
 
-/** Throws when another build or a check of the bot is on the item. */
+/** Throws when another build has the item, or a check of the bot when this build does not hold it. */
 function notAnothers(tags: string[], token: string): void {
-  if (
-    (isWorking(tags) && !isWorking(tags, token)) ||
-    hasTag(tags, IMPLEMENTER_TAGS.claim)
-  )
+  if (isOurs(tags, token)) return;
+  if (isWorking(tags) || hasTag(tags, IMPLEMENTER_TAGS.claim))
     throw new NotOurs(NOT_OURS);
+}
+
+/**
+ * `withBuildEnd`, and without the claim of a check that was left beside the hold, when it is old enough to be taken
+ * over (`itemLock`): no look comes back to an item that is done. A newer one may be of a computer at work.
+ */
+function ended(
+  d: Pick<ItemDeps, 'now'>,
+  tags: string[],
+  item: BotItem,
+  end: 'done' | 'failed',
+): string[] {
+  const old = (d.now ?? Date.now)() - STALE_CLAIM_MS;
+  return withBuildEnd(
+    Date.parse(item.changedDate) <= old
+      ? IMPLEMENTER_OPS.withoutClaim(tags)
+      : tags,
+    end,
+  );
 }
 
 /** The task could not be set up, before any code: the item is as it was before the build took it. */
@@ -205,7 +246,7 @@ export async function giveBack(d: ItemDeps, b: Build): Promise<Put> {
   const token = markOf(b.runId);
   // Without the hold it was given back before, or is somebody else's: either way there is nothing to take off.
   return put(d, atOf(d, b.item), (tags) =>
-    isWorking(tags, token) ? withoutWorking(tags, b.marks) : tags,
+    isOurs(tags, token) ? withoutWorking(tags, b.marks) : tags,
   );
 }
 
@@ -220,9 +261,17 @@ export const takenOver = (d: ItemDeps, b: Build): Promise<Put> =>
 async function finished(d: ItemDeps, b: Build): Promise<Put> {
   if (b.practising) return { ok: true };
   const token = markOf(b.runId);
-  return put(d, atOf(d, b.item), (tags) => {
+  return put(d, atOf(d, b.item), (tags, item) => {
+    const has = (tag: string) => hasTag(tags, tag);
+    // Done already, whatever else is on it by now.
+    if (
+      has(IMPLEMENTER_TAGS.done) &&
+      !has(IMPLEMENTER_TAGS.failed) &&
+      !isWorking(tags)
+    )
+      return tags;
     notAnothers(tags, token);
-    return withBuildEnd(tags, 'done');
+    return ended(d, tags, item, 'done');
   });
 }
 
@@ -258,7 +307,7 @@ export async function stuck(d: ItemDeps, b: Build): Promise<Put> {
   try {
     const item = await read(d, at);
     if (!item) return lost(GONE);
-    if (!isWorking(item.tags, token))
+    if (!isOurs(item.tags, token))
       // Done before, when only the end of it was not kept.
       return hasTag(item.tags, IMPLEMENTER_TAGS.failed) && !isWorking(item.tags)
         ? { ok: true }
@@ -269,20 +318,21 @@ export async function stuck(d: ItemDeps, b: Build): Promise<Put> {
       strict: true,
     });
     const lines = (t: string) => linesOf(t).join('\n');
-    // An earlier build of the item may have said the same.
+    // An earlier build of the item may have said the same. Both times are the tracker's, unless it is an old build.
+    const since = Date.parse(b.itemAt ?? b.startedAt);
     said = comments.some(
       (c) =>
         isStuckComment(c.text) &&
         lines(c.text) === lines(text) &&
-        !(Date.parse(c.createdDate) < Date.parse(b.startedAt)),
+        !(Date.parse(c.createdDate) <= since),
     );
     if (!said) await d.tracker.items.addComment(keyOf(at), text);
     said = true;
   } catch (e) {
     return plainly(e);
   }
-  const done = await put(d, at, (tags) => {
-    if (isWorking(tags, token)) return withBuildEnd(tags, 'failed');
+  const done = await put(d, at, (tags, item) => {
+    if (isOurs(tags, token)) return ended(d, tags, item, 'failed');
     if (hasTag(tags, IMPLEMENTER_TAGS.failed) && !isWorking(tags)) return tags;
     throw new NotOurs(NOT_OURS);
   });
@@ -327,35 +377,45 @@ export async function takeAgain(d: ItemDeps, b: Build): Promise<Put> {
   }
 }
 
+/** What the start of a task set on its item (`Task.itemStart`). */
+export type ItemStart = NonNullable<Task['itemStart']>;
+
 /**
  * The item is new again for every computer: back to its type's first to-do state and free of the person the bot gave
- * it to. An item that somebody else has by now, or that was closed or moved on, keeps its state and its assignee, and
- * only the tags come off, last: until then no computer takes it.
- *
- * `token`: the mark of a build here. Null when a person lets go of an item another computer holds.
+ * it to. An item that somebody else has by now, that has a task of a person here, or that was closed or moved on,
+ * keeps what it has, and only the tags come off, last: until then no computer takes it.
  */
 export async function letGoOf(
   d: ItemDeps,
   target: BotTarget,
   o: {
+    /** The mark of a build here. Null when a person lets go of an item another computer holds. */
     token: string | null;
-    /** Whether the bot started the item. */
-    started: boolean;
-    /** Whom the bot assigned; for another computer's item, who had it on the page where a person pressed. */
-    assigned: string | null;
+    /**
+     * What the bot set on the item, null when nothing: the state goes back only from that one, and only that person
+     * comes off. For another computer's item, the state and the assignee on the page where a person pressed.
+     */
+    start: ItemStart | null;
+    /** Who had the item before the bot: they keep it. */
+    had?: string | null;
+    own?: OwnBuild;
   },
 ): Promise<Put> {
   const at = atOf(d, target);
   // Also from a stuck build. Without a tag of the build it was let go before, or another computer has it since.
   const isOn = (tags: string[]) =>
-    (o.token !== null && isWorking(tags, o.token)) ||
-    (o.token === null && isWorking(tags)) ||
+    (o.token === null ? isWorking(tags) : isOurs(tags, o.token)) ||
     (hasTag(tags, IMPLEMENTER_TAGS.failed) && !isWorking(tags));
   try {
     const item = await read(d, at);
     if (!item) return lost(GONE);
     if (!isOn(item.tags)) return { ok: true };
-    if (o.started && item.closedDate === null) await restore(d, at, item, o);
+    if (
+      o.start &&
+      item.closedDate === null &&
+      !d.hasTask(target.repo, target.itemId, o.own)
+    )
+      await restore(d, at, item, o.start, o.had ?? null);
   } catch (e) {
     return plainly(e);
   }
@@ -368,17 +428,26 @@ async function restore(
   d: ItemDeps,
   at: At,
   item: BotItem,
-  o: { assigned: string | null },
+  start: ItemStart,
+  had: string | null,
 ): Promise<void> {
   const now = await d.tracker.items.forStart(keyOf(at), { fresh: true });
-  const ours = isSameUser(now.assignedTo, o.assigned);
-  if (now.closed || (now.assignedTo !== null && !ours && !isMe(d, now))) return;
+  const { assignedTo } = now;
+  const ours = isSameUser(assignedTo, start.assigned);
+  if (
+    now.closed ||
+    (assignedTo !== null &&
+      !ours &&
+      !isMe(d, now) &&
+      !isSameUser(assignedTo, had))
+  )
+    return;
   const states = await d.tracker.items.typeStates(at.place, now.type);
   const todo = states.find((s) => s.category === 'todo')?.name;
-  const isDoing = stateCategoryOf(now.state, states, d.github) === 'doing';
+  const isAsSet = now.state.toLowerCase() === start.state?.toLowerCase();
   const change = {
-    ...(isDoing && todo ? { state: todo } : {}),
-    ...(ours && now.assignedTo ? { unassign: now.assignedTo } : {}),
+    ...(isAsSet && todo && todo !== now.state ? { state: todo } : {}),
+    ...(ours && assignedTo ? { unassign: assignedTo } : {}),
   };
   if (Object.keys(change).length > 0)
     await d.tracker.items.update(keyOf(at), { ...change, rev: item.rev });
@@ -389,17 +458,21 @@ const isMe = (
   o: { assignedTo: string | null },
 ): boolean => isSameUser(o.assignedTo, d.me);
 
-/** `letGoOf` for a build of this computer. `assigned`: whom its start assigned (`Task.itemStart`). */
+/**
+ * `letGoOf` for a build of this computer. `start`: the `itemStart` of its task, so call it before the task is removed.
+ * That tells what to take back also when the build does not know that its start landed (`Build.started`).
+ */
 export async function letGo(
   d: ItemDeps,
   b: Build,
-  assigned: string | null,
+  start: ItemStart | null,
 ): Promise<Put> {
   if (b.practising) return { ok: true };
   return letGoOf(d, b.item, {
     token: markOf(b.runId),
-    started: b.started,
-    assigned,
+    start,
+    had: b.assignedTo,
+    own: b,
   });
 }
 

@@ -115,6 +115,8 @@ import type {
   ReposPart,
 } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
+import type { BuildStore } from './implement/BuildStore';
+import type { Build } from '../../shared/botBuild';
 import {
   answerProposal,
   answerQuestion,
@@ -171,6 +173,8 @@ export type BotHandlerDeps = {
   };
   /** The scheduler; null until it has started. */
   bots: () => Bots | null;
+  /** The Implementer's builds on this computer; left out while nothing builds. */
+  builds?: Pick<BuildStore, 'all'>;
   /** The drafts of bots and what was asked about them, on this computer. */
   drafts: DraftStore;
   /** Where bots run (`<userData>/bots`): an ask runs in `<botsDir>/<project>/ask`. */
@@ -1203,6 +1207,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const item = await t.items.forBot(c.project, itemId, repo);
     if (item && WORKING_OPS.claimMarks(item.tags).length > 0)
       throw new Error('This item is being built');
+    // Without its tag the build could no longer give the item back (`letGo`).
+    const isStuckHere = (b: Build) =>
+      b.state === 'stuck' && !b.practising && jobKey(b.item) === jobKey(target);
+    if (
+      tags === IMPLEMENTER_TAGS &&
+      item &&
+      hasTag(item.tags, IMPLEMENTER_TAGS.failed) &&
+      d.builds?.all(project).some(isStuckHere)
+    )
+      throw new Error(
+        'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
+      );
     // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
     const fresh =
       item &&
