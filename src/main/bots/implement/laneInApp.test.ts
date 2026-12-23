@@ -12,6 +12,7 @@ import { buildApp, waitUntil } from '../../test-helpers/buildApp';
 import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
 import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
 import { TrackerRegistry } from '../../trackers/TrackerRegistry';
+import { repoBusyFor } from '../startBots';
 import { markOf } from './item';
 
 /** The lane with the app's own handlers, task services, steps, git and bots; only the agents' process is a stand-in. */
@@ -275,5 +276,97 @@ describe('the lane in the app', () => {
     expect(ado.items.get(7)!.fields['System.State']).toBe('To Do');
     expect(s.builds.practisedToday()).toBe(true);
     await s.bots.quit();
+  }, 60_000);
+
+  const building = async () => {
+    const a = await app();
+    a.held.on = true;
+    const s = await a.start();
+    await s.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    const [b] = s.builds.all('c1');
+    return { a, s, id: b.id, task: a.taskOf(b)! };
+  };
+
+  it('Let go takes the empty task away through the app’s own Discard, and the item is new again', async () => {
+    const { a, s, id, task } = await building();
+    expect(await s.lane.letGo(id)).toEqual({
+      ok: true,
+      taskStays: false,
+      removedLater: false,
+    });
+    expect(a.store.state.tasks).toEqual([]);
+    expect(fs.existsSync(task.worktreePath)).toBe(false);
+    expect(
+      git(
+        task.worktreePath.replace(/\.worktrees.*$/, ''),
+        'branch',
+        '--list',
+        task.branch,
+      ),
+    ).toBe('');
+    expect(ado.tags(7).join()).not.toContain('implementer');
+    await s.bots.quit();
+  }, 60_000);
+
+  it('Let go leaves a task with a person’s file or with commits, also while git fails', async () => {
+    const { a, s, id, task } = await building();
+    fs.writeFileSync(path.join(task.worktreePath, 'mine.txt'), 'x');
+    git(task.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'Mine');
+    const git0 = a.services.git;
+    // What Discard asks counts nothing then, and it goes on: that must never be enough here.
+    vi.spyOn(git0, 'branchCommits').mockRejectedValue(new Error('git failed'));
+    vi.spyOn(git0, 'summary').mockRejectedValue(new Error('git failed'));
+    vi.spyOn(git0, 'untouched').mockRejectedValue(new Error('git failed'));
+    expect(await s.lane.letGo(id)).toEqual({
+      ok: true,
+      taskStays: true,
+      removedLater: false,
+    });
+    await s.tick();
+    expect(a.taskOf({ taskId: task.id })).toBeDefined();
+    expect(fs.existsSync(path.join(task.worktreePath, 'mine.txt'))).toBe(true);
+    await s.bots.quit();
+  }, 60_000);
+
+  it('a repository is not to be removed while a bot reads it or a build works in it', async () => {
+    const { a, s, id } = await building();
+    const repo = { id: a.repoId, connectionId: 'c1' };
+    expect(repoBusyFor(s.bots, repo)).toContain('The Implementer is building');
+    expect(repoBusyFor(s.bots, { id: 'x', connectionId: 'c2' })).toBeNull();
+    expect(
+      repoBusyFor(
+        { lane: null, running: () => ({ project: 'c1' }) as never },
+        repo,
+      ),
+    ).toContain('A bot is running');
+    expect(repoBusyFor(null, repo)).toBeNull();
+    await s.lane.takeOver(id);
+    expect(repoBusyFor(s.bots, repo)).toBeNull();
+    await s.bots.quit();
+  }, 60_000);
+
+  it('the other bots go on when the file with the builds cannot be read', async () => {
+    const a = await app();
+    // Not a file: reading it fails, as it does without the right to.
+    fs.mkdirSync(path.join(a.data, 'bots', 'builds.json'), { recursive: true });
+    const s = await a.start({ unread: true });
+    expect(s.bots.lane).toBeNull();
+    expect(s.bots.buildsUnread).toMatch(/EISDIR/);
+    await s.tick();
+    await waitUntil(() => s.store.runs('c1').length === 1);
+    expect(kinds(a)).toEqual(['clear']);
+    await s.bots.quit();
+  }, 60_000);
+
+  it('stops before the next agent when a repository of the task became public', async () => {
+    const { a, s, id } = await building();
+    await s.bots.quit();
+    server.route('GET', '/_apis/projects/', { body: { visibility: 'public' } });
+    const two = await a.start();
+    await waitUntil(() => two.builds.get(id)?.waitsFor === 'person');
+    expect(two.builds.get(id)?.reason).toContain('web is public');
+    expect(kinds(a)).toEqual(['clear', 'build']);
+    await two.bots.quit();
   }, 60_000);
 });

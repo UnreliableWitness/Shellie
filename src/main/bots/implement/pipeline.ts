@@ -2,6 +2,7 @@ import {
   BUILD_LIMITS,
   failedChecks,
   holdsLane,
+  isUnbilled,
   MAX_BUILD_ROUNDS,
   mustFix,
   uncheckedHere,
@@ -40,6 +41,8 @@ export type AgentEnd =
 /** What an agent call says while it goes. Each is saved at once, one after the other; after its end nothing is. */
 export type Heard = {
   session: (id: string) => Promise<void>;
+  /** What its processes have in their environment (`BuildRound.mark`); before the first of them is there. */
+  mark: (mark: string) => Promise<void>;
   /** The running total of this call, not of the round. The last one comes before the call ends. */
   used: (total: { tokens: number; eur: number | null }) => Promise<void>;
 };
@@ -537,6 +540,7 @@ function clockOf(run: Run, leftMs: number) {
   return {
     listen: (heard: Heard): Heard => ({
       session: noted(heard.session),
+      mark: noted(heard.mark),
       used: noted(heard.used),
     }),
     /**
@@ -700,6 +704,28 @@ async function finish(run: Run, found: ReviewReport): Promise<void> {
 
 // An agent call
 
+/** An agent that said nothing for so long did not work: the computer slept, or the agent hung. */
+const QUIET_MS = 10 * 60_000;
+
+/** The round's stretches of work with those of a call that begins now, as they are each time it is asked. */
+function stretchesOf(run: Run): () => Pick<BuildRound, 'stretches'> {
+  const before = lastRound(run).stretches ?? [];
+  const mine: [number, number][] = [];
+  let from = run.steps.now();
+  let last = from;
+  return () => {
+    const now = run.steps.now();
+    // A clock can be put back too.
+    if (now - last >= QUIET_MS || now < last) from = now;
+    else if (now > from) {
+      if (mine.at(-1)?.[0] === from) mine.pop();
+      mine.push([from, now]);
+    }
+    last = now;
+    return { stretches: [...before, ...mine] };
+  };
+}
+
 /**
  * Runs an agent and saves its session and what it used as it tells them. When that cannot be saved, as after a person
  * ended the build, the agent is stopped and this throws. An agent that throws has failed.
@@ -729,10 +755,14 @@ async function callAgent(
     });
     return saving;
   };
+  // The hours of a build that costs something come from the agent itself.
+  const worked = isUnbilled(run.build) ? stretchesOf(run) : () => ({});
   const heard: Heard = {
-    session: (id) => keep(sessionIn(id)),
+    session: (id) => keep({ ...sessionIn(id), ...worked() }),
+    mark: (mark) => keep({ mark }),
     used: (u) =>
       keep({
+        ...worked(),
         tokens: tokens + u.tokens,
         eur: eur === null || u.eur === null ? null : eur + u.eur,
       }),
@@ -744,6 +774,7 @@ async function callAgent(
     end: 'failed',
     reason: errorMessage(e),
   }));
+  if (isUnbilled(run.build)) await keep(worked());
   ended = true;
   await saving;
   // Read through a function: the compiler does not see that `keep` sets it.

@@ -1698,3 +1698,52 @@ it('is only ever ready with a clean check and a clean review of the commit that 
     ]),
   );
 });
+
+describe('the hours of a build that costs nothing', () => {
+  const T = Date.parse('2026-12-23T10:00:00Z');
+  const MIN = 60_000;
+  /** The builder works 5 minutes, the computer sleeps 3 hours, it works 2 more; the reviewer works 4. */
+  const ran = async (over: Partial<Build>) => {
+    let now = T;
+    const w = world({
+      start: aBuild(over),
+      over: {
+        now: () => now,
+        build: async (_b, _a, heard) => {
+          await heard.session('s1');
+          await heard.mark('m1');
+          now += 5 * MIN;
+          await heard.used({ tokens: 1, eur: 0 });
+          now += 180 * MIN;
+          await heard.used({ tokens: 2, eur: 0 });
+          now += 2 * MIN;
+          return done();
+        },
+        review: async (_b, _w, heard) => {
+          await heard.session('v1');
+          await heard.mark('m2');
+          now += 4 * MIN;
+          return reviewed();
+        },
+      },
+    });
+    return (await w.go()).rounds[0];
+  };
+
+  it.each([{ practising: true }, { unbilled: true }])(
+    'are kept on its rounds, without the time the computer slept: %o',
+    async (over) => {
+      const round = await ran(over);
+      expect(round.stretches).toEqual([
+        [T, T + 5 * MIN],
+        [T + 185 * MIN, T + 187 * MIN],
+        [T + 187 * MIN, T + 191 * MIN],
+      ]);
+      expect(round.mark).toBe('m2');
+    },
+  );
+
+  it('are not kept of one that costs something: its agents tell them', async () => {
+    expect((await ran({})).stretches).toBeUndefined();
+  });
+});

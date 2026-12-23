@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Build } from '../../../shared/botBuild';
+import { isUnbilled, type Build } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
@@ -24,7 +24,12 @@ import type { BuildStore } from './BuildStore';
 import { baselineOf, checkRound, isAsChecked, type CheckDeps } from './check';
 import type { ImplementDeps } from './clear';
 import { isHeld, type ItemDeps } from './item';
-import { lookBlocked, type WorkRepository } from './look';
+import {
+  lookBlocked,
+  taskBlocked,
+  type RepositoryPlaces,
+  type WorkRepository,
+} from './look';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
 export type StepsDeps = {
@@ -36,7 +41,9 @@ export type StepsDeps = {
   tasks: () => Task[];
   repos: () => Repo[];
   /** The Implementer's wiring for the project (`itemDeps`). */
-  item: (project: string) => Promise<ItemDeps & ImplementDeps>;
+  item: (
+    project: string,
+  ) => Promise<ItemDeps & ImplementDeps & RepositoryPlaces>;
   git: GitClient;
   platform: Pick<Platform, 'shellCommand'>;
   run: typeof runWithInput;
@@ -176,8 +183,8 @@ export function createSteps(d: StepsDeps): PipelineSteps {
   const keepSession = async (b: Build, id: string): Promise<void> => {
     const { taskId } = b;
     if (taskId === null) return;
-    // A build that practises costs a customer nothing until a person opens its pull request.
-    if (b.practising) await d.usage.setBillable(taskId, id, false);
+    // A build that practised costs a customer nothing until a person uses what it made.
+    if (isUnbilled(b)) await d.usage.setBillable(taskId, id, false);
     if (!taskOf(b).botSessions?.includes(id))
       await ops.mutateTask(taskId, (t) => {
         t.botSessions = [...new Set([...(t.botSessions ?? []), id])];
@@ -196,6 +203,13 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       >,
     ) => BuildAgentCall,
   ): Promise<AgentEnd> => {
+    // Also what joined the task since: whoever can write there could tell the agent what to do.
+    const blocked = await taskBlocked(
+      await d.item(b.project),
+      d.repos(),
+      taskOf(b),
+    );
+    if (blocked) throw new Error(blocked);
     await leaks.prepare(b.taskId ?? '');
     let used: { tokens: number; eur: number | null } = { tokens: 0, eur: 0 };
     try {
@@ -208,13 +222,14 @@ export function createSteps(d: StepsDeps): PipelineSteps {
             call({
               task: taskOf(b),
               model: b.model,
-              practising: b.practising,
+              practising: isUnbilled(b),
               mask: maskOf(b),
               heard: {
                 session: async (id) => {
                   await keepSession(b, id);
                   await heard.session(id);
                 },
+                mark: heard.mark,
                 used: (total) => {
                   used = total;
                   return heard.used(total);

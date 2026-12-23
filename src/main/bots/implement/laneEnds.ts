@@ -13,10 +13,14 @@ import {
   type ItemStart,
   type Put,
 } from './item';
+import type { BuildStore } from './BuildStore';
+import type { TaskRemoval } from './laneTasks';
 import { buildDir } from './steps';
 
 const WRITES = {
   giveBack,
+  /** The item only: the build is as it was before it took the item, and keeps its task. */
+  release: giveBack,
   stuck,
   opened,
   takenOver,
@@ -44,8 +48,8 @@ const OWED_RETRY_MS = 5 * 60_000;
 export function createLaneEnds(d: {
   item: (project: string) => Promise<ItemDeps>;
   taskOf: (build: Build) => Task | null;
-  /** False when there is work in it: then it stays. */
-  removeTask: (task: Task) => Promise<boolean>;
+  builds: Pick<BuildStore, 'get' | 'save'>;
+  removeTask: (task: Task) => Promise<TaskRemoval>;
   root: string;
   /** An end that failed before is done now. */
   recovered: (project: string) => void;
@@ -53,6 +57,27 @@ export function createLaneEnds(d: {
   now: () => number;
 }) {
   const owed = new Map<string, Owed>();
+
+  /**
+   * Takes the bot's own task away when there is nothing in it; else it stays, an ordinary task of the person. What
+   * cannot be done now is kept on the build (`taskLeaves`), so that it is also done after a restart.
+   */
+  const leave = async (b: Build): Promise<void> => {
+    const keep = async (taskLeaves: true | undefined) => {
+      const now = d.builds.get(b.id);
+      if (now && now.taskLeaves !== taskLeaves)
+        await d.builds.save({ ...now, taskLeaves });
+    };
+    try {
+      const task = d.taskOf(b);
+      if (task) await keep(true);
+      if (!task || (await d.removeTask(task)) !== 'later')
+        await keep(undefined);
+    } catch (e) {
+      console.warn('[builds] a task was not removed', errorMessage(e));
+      await keep(undefined).catch(() => undefined);
+    }
+  };
 
   const settle = async (o: Omit<Owed, 'at' | 'reason'>): Promise<boolean> => {
     const { build: b, end, start } = o;
@@ -67,15 +92,8 @@ export function createLaneEnds(d: {
     }
     if (owed.delete(b.id)) d.recovered(b.project);
     // Not before: what the start set on the item is known by the task.
-    const task = end === 'letGo' || end === 'giveBack' ? d.taskOf(b) : null;
-    if (task)
-      // The bot's own task goes when there is no work in it; else it stays, an ordinary task of the person.
-      await d
-        .removeTask(task)
-        .catch((e: unknown) =>
-          console.warn('[builds] a task was not removed', errorMessage(e)),
-        );
-    if (end !== 'stuck')
+    if (end === 'letGo' || end === 'giveBack') await leave(b);
+    if (end !== 'stuck' && end !== 'release')
       await fs
         .rm(buildDir(d.root, b.id), { recursive: true, force: true })
         .catch(() => undefined);
@@ -88,8 +106,16 @@ export function createLaneEnds(d: {
 
   return {
     /** True when it is done, or no use any more; false when it is tried again later. */
-    end: (build: Build, end: End): Promise<boolean> =>
-      settle({ build, end, start: d.taskOf(build)?.itemStart ?? null }),
+    end: async (build: Build, end: End): Promise<boolean> => {
+      await paying;
+      return settle({ build, end, start: d.taskOf(build)?.itemStart ?? null });
+    },
+    /** Looks again whether the task of a build that is over can go (`taskLeaves`). */
+    leave,
+    /** Waits for a retry that is under way. */
+    quiet: async (): Promise<void> => {
+      await paying;
+    },
     /** Tries again what is still to be done, but for the builds `skip` names. */
     pay: async (skip: (id: string) => boolean): Promise<void> => {
       for (const o of Array.from(owed.values()))

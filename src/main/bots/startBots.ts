@@ -16,6 +16,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { trackerName } from '../../shared/trackers';
+import { errorMessage } from '../../shared/errors';
 import type { Connection, Repo, Task } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -50,7 +51,7 @@ import { noteRun, readKeeper } from './keeper/store';
 import { endMarked } from '../platform';
 import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
-import { buildAgent } from './implement/buildAgent';
+import { buildAgent, CALL_MARK } from './implement/buildAgent';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
 import { createLane, type Lane } from './implement/lane';
@@ -212,6 +213,8 @@ export async function startBots(d: StartBotsDeps): Promise<
   BotScheduler & {
     /** The Implementer's builds; null while nothing is built. */
     lane: Lane | null;
+    /** Why nothing is built though it is on: the file with the builds could not be read. Null when it could. */
+    buildsUnread: string | null;
     /** The computer is awake again after `suspend`. */
     wake: () => void;
     /** Whether a run or a build has something going that a quit must end. */
@@ -561,7 +564,15 @@ export async function startBots(d: StartBotsDeps): Promise<
     });
 
   /** The lane and the wiring need each other: the lane is asked only once both are there. */
-  const lane = d.builds ? await makeLane(d.builds) : null;
+  let buildsUnread: string | null = null;
+  const lane = d.builds
+    ? await makeLane(d.builds).catch((e: unknown) => {
+        // The other bots do not need it.
+        buildsUnread = errorMessage(e);
+        console.error('[builds] nothing is built', buildsUnread);
+        return null;
+      })
+    : null;
   const implement = createImplementWiring({
     git: d.git,
     remotes: d.remotes ?? { remoteUrl: gitRemoteUrl(d.git) },
@@ -589,7 +600,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         b.store.tokensToday(o.bot, o.project),
       );
     const root = buildsDirOf(d.userData);
-    const acts = createLaneTasks(b.handlers, b.services.setup);
+    const acts = createLaneTasks(b.handlers, b.services);
     const item = (project: string) => implement.itemDeps(project);
     return createLane({
       ...d,
@@ -632,6 +643,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
       room,
       root,
+      endMarked: (mark) => endMarked(CALL_MARK, mark),
       now: Date.now,
       every,
     });
@@ -738,6 +750,7 @@ export async function startBots(d: StartBotsDeps): Promise<
   return {
     ...scheduler,
     lane,
+    buildsUnread,
     stop: () => {
       scheduler.stop();
       void lane?.quit();
@@ -826,5 +839,21 @@ export async function startBots(d: StartBotsDeps): Promise<
       );
     },
   };
+}
+
+/** Why a repository cannot be removed, moved or switched now, for `Services.repoBusy`; null when it can. */
+export function repoBusyFor(
+  bots: Pick<Bots, 'running' | 'lane'> | null,
+  repo: Pick<Repo, 'id' | 'connectionId'>,
+): string | null {
+  // A bot's run of a project reads every repository of it with git: nothing is deleted or switched under it.
+  if (
+    repo.connectionId !== null &&
+    bots?.running()?.project === repo.connectionId
+  )
+    return 'A bot is running for this project. Try again when it is done.';
+  return bots?.lane?.usesRepo(repo)
+    ? 'The Implementer is building in this repository. Try again when it is done.'
+    : null;
 }
 export type Bots = Awaited<ReturnType<typeof startBots>>;

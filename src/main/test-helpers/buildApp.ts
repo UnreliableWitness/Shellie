@@ -11,6 +11,7 @@ import type { Build } from '../../shared/botBuild';
 import type { Connection, Task } from '../../shared/types';
 import { BotStore } from '../bots/BotStore';
 import { BuildStore } from '../bots/implement/BuildStore';
+import type { Lane } from '../bots/implement/lane';
 import { startBots, type Bots } from '../bots/startBots';
 import { harness } from '../ipc/handlersHarness';
 import { createPlatform } from '../platform';
@@ -115,7 +116,7 @@ export async function buildApp(o: {
   const events: [string, Record<string, unknown>][] = [];
 
   /** One start of Shellie on this computer: its files and tasks are those of the one before. */
-  const start = async () => {
+  const start = async (x: { unread?: boolean } = {}) => {
     const store = new BotStore(data);
     const builds = new BuildStore(data);
     const timers = new Set<() => Promise<void>>();
@@ -163,10 +164,11 @@ export async function buildApp(o: {
       },
     });
     const { lane } = bots;
-    if (!lane) throw new Error('Nothing is built');
+    if (!lane && !x.unread) throw new Error('Nothing is built');
     return {
       bots,
-      lane,
+      // Null only when the caller made the builds unreadable (`bots.lane`).
+      lane: lane as Lane,
       store,
       builds,
       /** Everything that runs every so often, once. */

@@ -234,6 +234,7 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           mask: (t) => t,
           heard: {
             session: async (id) => void sessions.push(id),
+            mark: async () => undefined,
             used: async (u) => {
               used = u;
             },

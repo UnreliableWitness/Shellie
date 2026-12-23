@@ -1,9 +1,14 @@
 import { existsSync } from 'node:fs';
-import { holdsLane, isEnded, type Build } from '../../../shared/botBuild';
+import {
+  holdsLane,
+  isOpenBuild,
+  isUnbilled,
+  type Build,
+} from '../../../shared/botBuild';
 import { claudeModelOf } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
 import type { Repo, Task } from '../../../shared/types';
-import { activeWorkspaces } from '../../../shared/workspaces';
+import { activeWorkspaces, taskConnectionId } from '../../../shared/workspaces';
 import type { TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import type { Room } from '../ceiling';
@@ -15,7 +20,10 @@ import { stepCounter, type ImplementEvent } from './implementTelemetry';
 import type { ItemDeps } from './item';
 import { createLaneActs } from './laneActs';
 import { createLaneEnds, type End } from './laneEnds';
+import type { TaskRemoval } from './laneTasks';
+import { taskBlocked, type RepositoryPlaces } from './look';
 import { advance, type PipelineSteps, type StopFor } from './pipeline';
+import { countUsed } from './used';
 
 /**
  * When the Implementer builds on this computer: one build at a time over all projects, beside the bots' short runs
@@ -31,16 +39,21 @@ import { advance, type PipelineSteps, type StopFor } from './pipeline';
 export type LaneDeps = {
   builds: BuildStore;
   steps: PipelineSteps;
-  services: Pick<TaskServices, 'ops' | 'setup' | 'pulls' | 'summaryOf'>;
+  services: Pick<
+    TaskServices,
+    'ops' | 'setup' | 'pulls' | 'summaryOf' | 'addHours'
+  >;
   tasks: () => Task[];
   repos: () => Repo[];
   /** The projects this computer has bots for. */
   projects: () => string[];
   /** `createLaneTasks`. */
-  removeTask: (task: Task) => Promise<boolean>;
+  removeTask: (task: Task) => Promise<TaskRemoval>;
   setupAgain: (task: Task) => Promise<void>;
   /** The wiring's `itemDeps` and `putRight`. */
-  item: (project: string) => Promise<ItemDeps & ImplementDeps>;
+  item: (
+    project: string,
+  ) => Promise<ItemDeps & ImplementDeps & RepositoryPlaces>;
   putRight: (project: string) => Promise<Build[]>;
   /** `BotScheduler.buildBlock`. */
   blocked: (
@@ -53,6 +66,8 @@ export type LaneDeps = {
   usage: Pick<UsageStore, 'setBillable'>;
   /** `StepsDeps.root`. */
   root: string;
+  /** Ends every process that has this mark of an agent call (`BuildRound.mark`). */
+  endMarked: (mark: string) => Promise<void>;
   event?: ImplementEvent;
   changed: () => void;
   now: () => number;
@@ -103,7 +118,12 @@ export type LaneCore = {
   alone: <T>(id: string, fn: () => Promise<T>) => Promise<T>;
   /** Does on the item what the end asks, now or when the tracker answers. True when it is done, or no use any more. */
   end: (build: Build, end: End) => Promise<boolean>;
+  /** What an earlier end still had to do on the item is not done any more: the build has it again. */
   forget: (id: string) => Promise<void>;
+  /** Waits for an end that is tried again right now. */
+  quiet: () => Promise<void>;
+  /** What an end has to do on the item is still to be done. */
+  owes: (id: string) => boolean;
   taskOf: (build: Build) => Task | null;
   /** Another build holds the lane, or one is about to. */
   taken: () => boolean;
@@ -136,6 +156,18 @@ export function createLane(d: LaneDeps) {
   /** The builds a person's action is at, with the end of the last one. */
   const acting = new Map<string, Promise<unknown>>();
   const counter = stepCounter(d);
+  /**
+   * An agent that a crash of Shellie left running, ended before anything else works in its task: two in one worktree
+   * would write over each other. By the mark of its own call, for other agents run on this computer too.
+   */
+  const lastMark = builds.current()?.rounds.at(-1)?.mark;
+  const swept: Promise<void> = lastMark
+    ? d
+        .endMarked(lastMark)
+        .catch((e: unknown) =>
+          console.warn('[builds] an agent was not ended', errorMessage(e)),
+        )
+    : Promise.resolve();
 
   const restKey = (project: string, repository: string) =>
     `${project}\n${repository.toLowerCase()}`;
@@ -167,19 +199,50 @@ export function createLane(d: LaneDeps) {
   });
   const { end } = ends;
 
-  /** A person finished the task of a build that was ready or stuck, or it went without the lane being asked. */
+  /**
+   * What happened to the tasks of builds without the lane being asked, or with a quit in between: a person finished
+   * or discarded one, or it can go only now.
+   */
   const tidy = async (): Promise<void> => {
-    for (const b of d.projects().flatMap((p) => builds.open(p))) {
-      if (holdsLane(b) || acting.has(b.id) || ends.owes(b.id)) continue;
+    const all = d.projects().flatMap((p) => builds.all(p).map((b) => b.id));
+    for (const id of all) {
+      // Afresh: a person can have done something with it while another one was looked at.
+      const b = builds.get(id);
+      if (!b) continue;
+      if (acting.has(b.id) || going?.id === b.id || ends.owes(b.id)) continue;
+      if (b.taskLeaves) await ends.leave(b);
+      if (!isOpenBuild(b) || (holdsLane(b) && !b.discarded)) continue;
       const task = taskOf(b);
-      if (task && task.status !== 'done') continue;
+      if (task && task.status !== 'done') {
+        // The discard did not get to the task.
+        if (b.discarded) await builds.save({ ...b, discarded: undefined });
+        continue;
+      }
+      const over = {
+        waitsFor: null,
+        endedAt: new Date(d.now()).toISOString(),
+      };
+      if (!task) {
+        const kept = await builds.save({
+          ...b,
+          ...over,
+          state: 'let-go',
+          reason: 'Its task is gone.',
+          discarded: true,
+        });
+        await end(kept, 'discarded');
+        continue;
+      }
+      const isUsed =
+        isUnbilled(b) && activeWorkspaces(task).some((w) => w.pullRequest);
       const kept = await builds.save({
         ...b,
-        state: task ? 'taken-over' : 'let-go',
-        reason: task ? 'Its task was finished.' : 'Its task is gone.',
-        endedAt: new Date(d.now()).toISOString(),
+        ...over,
+        ...(isUsed ? await countUsed(d, b, task) : {}),
+        state: 'taken-over',
+        reason: 'Its task was finished.',
       });
-      await end(kept, task ? 'takenOver' : 'discarded');
+      await end(kept, 'takenOver');
     }
   };
 
@@ -205,7 +268,7 @@ export function createLane(d: LaneDeps) {
         return;
       }
       case 'let-go':
-        await end(b, 'letGo');
+        await end(b, b.discarded ? 'discarded' : 'letGo');
         return;
       case 'stuck':
         await end(b, 'stuck');
@@ -237,6 +300,20 @@ export function createLane(d: LaneDeps) {
       : builds.save({ ...b, state: 'waiting', waitsFor: 'person', reason });
   };
 
+  /** So does one with a repository in its task that others can see: only a person can take that out. */
+  const inPrivate = async (b: Build): Promise<Build> => {
+    const task = taskOf(b);
+    if (!holdsLane(b) || !task) return b;
+    const reason = await d
+      .item(b.project)
+      .then((item) => taskBlocked(item, d.repos(), task))
+      // Each agent call asks again, and is a failure of this computer then.
+      .catch(() => null);
+    return reason === null
+      ? b
+      : builds.save({ ...b, state: 'waiting', waitsFor: 'person', reason });
+  };
+
   const steps: PipelineSteps = {
     ...d.steps,
     save: async (b) => {
@@ -259,7 +336,8 @@ export function createLane(d: LaneDeps) {
       });
       let b: Build;
       try {
-        b = await withFolders(build);
+        await swept;
+        b = await inPrivate(await withFolders(build));
         if (b.waitsFor !== 'person' || b.state !== 'waiting') {
           counter.begin(b);
           b = await withFolders(await advance(b, steps, abort.signal));
@@ -386,6 +464,7 @@ export function createLane(d: LaneDeps) {
     const before = acting.get(id);
     const run = (async () => {
       await before?.catch(() => undefined);
+      await swept;
       return fn();
     })();
     acting.set(id, run);
@@ -404,6 +483,8 @@ export function createLane(d: LaneDeps) {
     alone,
     end,
     forget: ends.forget,
+    quiet: ends.quiet,
+    owes: ends.owes,
     taskOf,
     taken: () =>
       builds.current() !== null || handing.size > 0 || going !== null,
@@ -520,16 +601,34 @@ export function createLane(d: LaneDeps) {
     /** Whether the build that holds the lane is in this task: a person cannot finish it then. */
     working: (taskId: string): boolean => {
       const b = buildIn(taskId);
-      return b !== null && holdsLane(b);
+      if (b !== null && holdsLane(b)) return true;
+      const task = d.tasks().find((t) => t.id === taskId);
+      return builds
+        .unreadable()
+        .some((u) =>
+          u.taskId === null
+            ? u.project !== null &&
+              task !== undefined &&
+              taskConnectionId(task, d.repos()) === u.project
+            : u.taskId === taskId,
+        );
     },
     /** Whether the build works in this repository: it is not removed or moved meanwhile. */
     usesRepo: (repo: Pick<Repo, 'id' | 'connectionId'>): boolean => {
+      const isIn = (task: Task | null | undefined, project: string | null) =>
+        task
+          ? activeWorkspaces(task).some((w) => w.repoId === repo.id)
+          : project !== null && repo.connectionId === project;
       const b = builds.current();
-      if (!b) return false;
-      const task = taskOf(b);
-      return task
-        ? activeWorkspaces(task).some((w) => w.repoId === repo.id)
-        : repo.connectionId === b.project;
+      return (
+        (b !== null && isIn(taskOf(b), b.project)) ||
+        builds.unreadable().some((u) =>
+          isIn(
+            d.tasks().find((t) => t.id === u.taskId),
+            u.project,
+          ),
+        )
+      );
     },
     /** `TaskBuilds.discarding`. */
     discarding: async (taskId: string): Promise<(gone: boolean) => void> => {
@@ -539,18 +638,34 @@ export function createLane(d: LaneDeps) {
       const told = new Promise<boolean>((resolve) => (tell = resolve));
       const stopped = new Promise<void>((resolve, reject) => {
         void alone(b.id, async () => {
-          await stop('restart', b.id).then(resolve, reject);
-          const now = (await told) ? builds.get(b.id) : null;
-          if (!now || isEnded(now) || now.state === 'failed') return;
-          // The item first: a crash in between leaves a build whose task is gone, which waits for a person.
-          await end(now, 'discarded');
-          await builds.save({
-            ...now,
-            state: 'let-go',
-            waitsFor: null,
-            reason: 'Its task was discarded.',
-            endedAt: new Date(d.now()).toISOString(),
+          await stop('restart', b.id).catch((e: unknown) => {
+            reject(e);
+            throw e;
           });
+          const change = async (over: Partial<Build>) => {
+            const now = builds.get(b.id);
+            return now && isOpenBuild(now)
+              ? builds.save({ ...now, ...over })
+              : null;
+          };
+          // Before the task goes, so that also after a quit in between the item is marked. A full disk does not keep
+          // a person from discarding.
+          await change({ discarded: true }).catch((e: unknown) =>
+            console.warn('[builds] a discard was not kept', errorMessage(e)),
+          );
+          resolve();
+          const kept = await change(
+            (await told)
+              ? {
+                  state: 'let-go',
+                  waitsFor: null,
+                  reason: 'Its task was discarded.',
+                  discarded: true,
+                  endedAt: new Date(d.now()).toISOString(),
+                }
+              : { discarded: undefined },
+          );
+          if (kept?.state === 'let-go') await end(kept, 'discarded');
         }).catch((e: unknown) =>
           console.error('[builds] a discard was not kept', errorMessage(e)),
         );

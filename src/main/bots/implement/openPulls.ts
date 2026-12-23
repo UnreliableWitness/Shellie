@@ -1,12 +1,12 @@
-import type { Build } from '../../../shared/botBuild';
+import { isUnbilled, type Build } from '../../../shared/botBuild';
 import type { PullRequestRef } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import type { PullAsk } from '../../tasks/taskPulls';
-import { isHeld } from './item';
+import { isHeld, takeAgain } from './item';
 import type { LaneCore } from './lane';
-import { lookBlocked } from './look';
+import { lookBlocked, taskBlocked } from './look';
 import { pullBody } from './pullBody';
-import { sessionsOf } from './steps';
+import { countUsed } from './used';
 
 export type OpenedPulls =
   | { ok: true; pulls: PullRequestRef[] }
@@ -17,7 +17,8 @@ const no = (reason: string) => ({ ok: false as const, reason });
 
 /**
  * Pushes the branches of a build that is ready and opens a pull request for each repository it changed, published and
- * linked to each other. A person pressed; a practising build becomes a real one by it.
+ * linked to each other. A person pressed; a practising build becomes a real one by it: it takes its item before
+ * anything is pushed, and costs something as soon as a pull request is there.
  *
  * Everything is asked anew first: who can see the repositories, and whether the item is still free. Each pull request
  * is kept as soon as it is there, so a second press after a failure goes on where the first stopped. A push that would
@@ -33,8 +34,9 @@ export async function openPulls(
   const place = { place: item.place, repo: b.item.repo };
   const blocked = await lookBlocked(item, place);
   if (blocked) return no(blocked);
-  const held = await isHeld(item, b);
-  if (!held.held) return no(held.reason);
+  // One that practised has no item yet: it is taken below.
+  const held = b.practising ? null : await isHeld(item, b);
+  if (held?.held === false) return no(held.reason);
   const task = core.taskOf(b);
   if (!task) return no('Its task is gone.');
 
@@ -78,27 +80,60 @@ export async function openPulls(
             : [],
         ),
       );
+      const seen = await taskBlocked(item, d.repos(), now);
+      if (seen) return no(seen);
+      let kept = b;
+      if (b.practising) {
+        const real = { ...b, practising: false, unbilled: true };
+        // An earlier press may still be giving the item back.
+        await core.quiet();
+        const took = await takeAgain(item, real);
+        if (!took.ok) {
+          // Not known whether the tracker wrote it: then it comes off again.
+          if (!took.lost) await core.end(real, 'release');
+          return no(took.reason);
+        }
+        try {
+          kept = await d.builds.save(real);
+        } catch (e) {
+          await core.end(real, 'release');
+          throw e;
+        }
+        await core.forget(b.id);
+      }
+
       const made = [...b.pulls];
-      const done = await pulls.openAll(task.id, rows, {
-        keep,
-        opened: (ref) => {
-          if (!made.some((p) => p.url === ref.url)) made.push(ref);
-        },
-      });
+      let saving: Promise<void> = Promise.resolve();
+      const save = async (change: Partial<Build>) => {
+        kept = await d.builds.save({ ...kept, ...change });
+      };
+      const used = async () => {
+        if (made.length > 0 && isUnbilled(kept))
+          await save(await countUsed(d, kept, ops.taskById(task.id)));
+      };
+      const done = await pulls
+        .openAll(task.id, rows, {
+          keep,
+          opened: (ref) => {
+            if (!made.some((p) => p.url === ref.url)) made.push(ref);
+            const all = [...made];
+            saving = saving
+              .then(() => save({ pulls: all }))
+              .then(used)
+              // It is saved once more below.
+              .catch(() => undefined);
+          },
+        })
+        .finally(() => saving);
+      await used();
       const bad = done.find((r) => !r.result.ok);
       if (bad) {
         const reason = bad.result.error ?? 'A pull request was not opened.';
-        const kept = await d.builds.save({ ...b, pulls: made, reason });
+        await save({ pulls: made, reason });
         core.opened(kept, false);
         return { ...no(reason), ...(bad.result.leak ? { leak: true } : {}) };
       }
-
-      if (b.practising)
-        for (const session of sessionsOf(b))
-          await d.usage.setBillable(task.id, session, true);
-      const kept = await d.builds.save({
-        ...b,
-        practising: false,
+      await save({
         pulls: made,
         state: 'opened',
         reason: null,

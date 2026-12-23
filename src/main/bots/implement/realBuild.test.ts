@@ -310,7 +310,7 @@ describe.skipIf(!MODEL)(
             fs.existsSync(wt) &&
             (git(wt, 'status', '--porcelain') !== '' ||
               git(wt, 'log', '--format=%h', 'origin/main..HEAD') !== '');
-          expect(out.letGo).toEqual({ ok: true, taskStays });
+          expect(out.letGo).toMatchObject({ ok: true, taskStays });
           const free = await read(shout);
           out.secondLetGo = free;
           // An issue comes on the board with its start, and goes back to the first column of it.

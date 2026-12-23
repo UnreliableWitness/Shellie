@@ -16,6 +16,7 @@ import { writeTags, type Claims } from '../run/itemLock';
 import type { BuildStore } from './BuildStore';
 import type { ImplementDeps } from './clear';
 import {
+  discarded,
   dropMark,
   giveBack,
   isOurs,
@@ -356,7 +357,9 @@ export async function putRight(
       case 'taken-over':
         return takenOver(d, b);
       case 'let-go':
-        return letGo(d, b, taskOf(b.id)?.itemStart ?? null);
+        return b.discarded
+          ? discarded(d, b)
+          : letGo(d, b, taskOf(b.id)?.itemStart ?? null);
       default:
         return null;
     }
