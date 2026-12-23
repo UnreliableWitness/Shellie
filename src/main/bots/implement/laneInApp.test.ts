@@ -78,7 +78,10 @@ describe('the lane in the app', () => {
     /** What the builder waits for before it writes; a stop ends the wait. */
     const held = { on: false };
     const run: typeof runWithInput = async (command, x) => {
-      const report = /(\/\S*?\/out\/[\w-]+\.(?:json|md))/.exec(x.input)?.[1];
+      const report =
+        /((?:[A-Za-z]:)?[\\/]\S*?[\\/]out[\\/][\w-]+\.(?:json|md))/.exec(
+          x.input,
+        )?.[1];
       if (!report) return runWithInput(command, x);
       const kind: Kind = report.includes(`${path.sep}review${path.sep}`)
         ? 'review'

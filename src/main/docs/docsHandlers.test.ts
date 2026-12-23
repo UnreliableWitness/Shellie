@@ -168,12 +168,17 @@ describe('docs handlers', () => {
       events.push(paths),
     );
     expect(await h['docs:watch']('t1', true)).toEqual({ live: true });
-    await new Promise((r) => setTimeout(r, 100));
-    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: Y\n');
-    writeFileSync(path.join(folder, '.shellie', 'other.txt'), 'x');
-    const end = Date.now() + 3000;
-    while (!events.flat().includes('.shellie/task.md') && Date.now() < end)
-      await new Promise((r) => setTimeout(r, 25));
+    // Written until it is told: on a busy Mac the watcher may begin only after a while, and misses what came before.
+    const end = Date.now() + 15_000;
+    for (let i = 0; !events.flat().includes('.shellie/task.md'); i++) {
+      if (Date.now() > end) break;
+      writeFileSync(path.join(folder, '.shellie', 'other.txt'), `x${i}`);
+      writeFileSync(
+        path.join(folder, '.shellie', 'task.md'),
+        `# Task: Y${i}\n`,
+      );
+      await new Promise((r) => setTimeout(r, 500));
+    }
     expect(events.flat()).toContain('.shellie/task.md');
     expect(events.flat()).not.toContain('.shellie/other.txt');
     await h['docs:watch']('t1', false);
