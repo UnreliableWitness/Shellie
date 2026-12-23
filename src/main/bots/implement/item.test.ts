@@ -109,6 +109,37 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
       expect(world.writes()).toBe(0);
     });
 
+    it('takes its mark off when its write landed beside a winner’s and the answer was lost', async () => {
+      const winner = [
+        ...READY,
+        'implementer-working',
+        'implementer-working-000000',
+      ];
+      for (const isDown of [false, true]) {
+        world.retag(READY);
+        const { d } = on();
+        const { marks } = d.tracker;
+        let isFirst = true;
+        const updateItemTags: typeof marks.updateItemTags = async (...a) => {
+          if (isFirst) {
+            isFirst = false;
+            world.retag([...winner, `implementer-working-${markOf('r1')}`]);
+            throw new Error('offline');
+          }
+          if (isDown) throw new Error('offline');
+          return marks.updateItemTags(...a);
+        };
+        d.tracker = { ...d.tracker, marks: { ...marks, updateItemTags } };
+        expect(await take(d, at(), markOf('r1'), () => true)).toEqual({
+          ok: false,
+          reason: 'Another computer builds it.',
+          lost: true,
+          ...(isDown ? { left: true } : {}),
+        });
+        if (!isDown) expectTags(winner);
+      }
+    });
+
     it('of two computers at the same moment, one keeps it', async () => {
       for (let round = 0; round < 10; round += 1) {
         world.retag([...READY, 'implementer-clear']);
@@ -345,6 +376,51 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
       build = { ...build, rounds: [aRound()] };
       expect(await end(on({ now: old }).d, build)).toEqual(OK);
       expectTags([...READY, tag]);
+    });
+
+    it('stuck takes an old one off after its own comment, never one made meanwhile', async () => {
+      stuckBuild();
+      world.retag([...HELD, ...CLAIM]);
+      const { d } = on();
+      const read = d.tracker.items.forBot;
+      let reads = 0;
+      let meanwhile = () => undefined as void;
+      // Only the first read finds the item unchanged for long: the comment is a change.
+      const forBot: typeof read = async (...a) => {
+        reads += 1;
+        if (reads === 2) meanwhile();
+        const item = await read(...a);
+        return item && reads === 1
+          ? {
+              ...item,
+              changedDate: new Date(
+                Date.now() - STALE_CLAIM_MS - 60_000,
+              ).toISOString(),
+            }
+          : item;
+      };
+      d.tracker = { ...d.tracker, items: { ...d.tracker.items, forBot } };
+      expect(await stuck(d, build)).toEqual(OK);
+      expect(world.comments()).toHaveLength(1);
+      expectTags([...READY, 'implementer-check-failed']);
+
+      const NEW = ['implementer-checking', 'implementer-checking-00aa11'];
+      world.retag([...HELD, ...CLAIM]);
+      build = { ...build, rounds: [aRound()] };
+      reads = 0;
+      meanwhile = () => world.retag([...HELD, ...NEW]);
+      expect(await stuck(d, build)).toEqual(OK);
+      expectTags([...READY, ...NEW, 'implementer-check-failed']);
+    });
+
+    it('takeAgain waits for a new one, and takes an old one off', async () => {
+      stuckBuild();
+      const tags = [...READY, ...CLAIM, 'implementer-check-failed'];
+      world.retag(tags);
+      expect(await takeAgain(on().d, build)).toMatchObject({ ok: false });
+      expectTags(tags);
+      expect(await takeAgain(on({ now: old }).d, build)).toEqual(OK);
+      expectTags(HELD);
     });
 
     it('opened leaves an item it does not hold', async () => {

@@ -58,8 +58,11 @@ export const BUILD_TIMES = {
   quiet: 10 * MINUTE,
   /** How long it may take to end after its last word. */
   after: MINUTE,
-  /** The same while a command of it still runs in the background: it goes on when that ends, a server never does. */
-  background: 10 * MINUTE,
+  /**
+   * The same while a command of it still runs in the background: it goes on when that ends, a server never does. Below
+   * the ten minutes after which Claude Code itself stops waiting.
+   */
+  background: 8 * MINUTE,
 };
 
 /** A line can hold a whole file, and is only understood whole. */
@@ -137,20 +140,40 @@ export function pushNowhere(...envs: Env[]): Record<string, string> {
   };
 }
 
+/** The main checkout of a worktree; null when `folder` is no worktree of one. */
+async function mainCheckout(folder: string): Promise<string | null> {
+  try {
+    const file = await fs.readFile(path.join(folder, '.git'), 'utf8');
+    const named = /^gitdir:\s*(.+?)\s*$/m.exec(file)?.[1];
+    if (!named) return null;
+    const gitDir = path.resolve(folder, named);
+    const common = path.resolve(
+      gitDir,
+      (await fs.readFile(path.join(gitDir, 'commondir'), 'utf8')).trim(),
+    );
+    return path.basename(common) === '.git' ? path.dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `env` of the settings files Claude Code reads for a tab in `folder`: it lays them over its environment. */
 async function settingsEnvs(
   folder: string,
   processEnv: NodeJS.ProcessEnv,
 ): Promise<Env[]> {
+  const main = await mainCheckout(folder);
   const files = [
     path.join(claudeConfigDir(processEnv), 'settings.json'),
     path.join(folder, '.claude', 'settings.json'),
     path.join(folder, '.claude', 'settings.local.json'),
+    ...(main ? [path.join(main, '.claude', 'settings.local.json')] : []),
   ];
   return Promise.all(
     files.map(async (file) => {
       try {
-        return obj(obj(JSON.parse(await fs.readFile(file, 'utf8')))?.env) ?? {};
+        const text = (await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, '');
+        return obj(obj(JSON.parse(text))?.env) ?? {};
       } catch {
         // Not there, or not one Claude Code can read either.
         return {};
@@ -263,6 +286,8 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
   /** The tool calls without an answer yet. */
   const open = new Set<unknown>();
   let background = 0;
+  /** What it waited for in the background has ended after its result: it goes on, unless it was made to stop. */
+  let turnDue = false;
   let message: unknown = null;
   /** What the last message of the agent itself says, and the result after it. */
   let lastSaid: string[] = [];
@@ -287,11 +312,18 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
       sum[k] += own[k];
   };
 
+  const newTurn = (): void => {
+    heard.result = null;
+    turnDue = false;
+    lastSaid = [];
+    resultSaid = [];
+  };
+
   const heard = {
     session: null as string | null,
     /**
-     * How the agent says it ended: null while it did not, `failed` null when it ended well. While a command runs in the
-     * background it can go on after it and end again.
+     * How the agent says its last turn ended: null while it did not, `failed` null when it ended well. While a command
+     * runs in the background it can go on after it and end again.
      */
     result: null as { failed: string | null; limit: boolean } | null,
     /** The report when it said it, at the very end, instead of writing the file. */
@@ -300,12 +332,22 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
       lastReport(lastSaid.join('\n'), kind),
     toolRuns: () => open.size > 0,
     inBackground: () => background > 0,
+    /** Its last word was that it waits for a command in the background. */
+    leftRunning: () =>
+      turnDue || (heard.result?.failed === null && background > 0),
     used: () => usedOf(mostOf(meter.byModel(), told)),
     take(e: ClaudeLine, line: string): void {
       if (typeof e.session_id === 'string' && e.session_id)
         heard.session = e.session_id;
-      if (e.type === 'system' && e.subtype === 'background_tasks_changed')
-        background = Array.isArray(e.tasks) ? e.tasks.length : 0;
+      if (e.type === 'system' && e.subtype === 'init') newTurn();
+      if (e.type === 'system' && e.subtype === 'background_tasks_changed') {
+        const now = Array.isArray(e.tasks) ? e.tasks.length : 0;
+        if (background > 0 && now === 0 && heard.result?.failed === null) {
+          newTurn();
+          turnDue = true;
+        }
+        background = now;
+      }
       const main = typeof e.parent_tool_use_id !== 'string';
       const content = rows(e.message?.content);
       if (e.type === 'assistant') {
@@ -316,9 +358,7 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
           message = e.message?.id;
           if (real) model = String(e.message?.model);
           open.clear();
-          heard.result = null;
-          lastSaid = [];
-          resultSaid = [];
+          newTurn();
         }
         for (const c of content) if (c.type === 'tool_use') open.add(c.id);
         if (main) lastSaid.push(...saidIn(line));
@@ -328,6 +368,7 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
           if (c.type === 'tool_result') open.delete(c.tool_use_id);
       if (e.type !== 'result') return;
       open.clear();
+      turnDue = false;
       resultSaid = saidIn(line);
       count(e);
       if (e.is_error !== true && e.subtype === 'success') {
@@ -643,8 +684,6 @@ export function buildAgent(d: BuildAgentDeps) {
     o.signal.addEventListener('abort', stop, { once: true });
     if (o.signal.aborted) stop();
     let quiet = false;
-    /** It was cut off when it had only stopped to wait for a command in the background. */
-    let waited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waitForMore = () => {
       clearTimeout(timer);
@@ -686,8 +725,6 @@ export function buildAgent(d: BuildAgentDeps) {
       await abortable(running, ending.signal);
     } catch (e) {
       failure = e;
-      const cutOff = ending.signal.aborted || isTimeUp(e);
-      waited = cutOff && agent.result !== null && agent.inBackground();
       // The process needs a moment to end before its folder is used again.
       if (ending.signal.aborted) await settledWithin(running, RUN_GRACE_MS);
     } finally {
@@ -697,7 +734,9 @@ export function buildAgent(d: BuildAgentDeps) {
     }
 
     const { result } = agent;
-    if (result?.failed === null && !waited)
+    // Cut off by Shellie, or by Claude Code, which does not wait for ever either.
+    const leftRunning = agent.leftRunning();
+    if (result?.failed === null && !leftRunning)
       return { end: 'report', text: await reportOf(o, agent.said()) };
     if (o.signal.aborted) return stopped(o.signal);
     const why = result ? result.failed : failure ? errorMessage(failure) : '';
@@ -708,11 +747,12 @@ export function buildAgent(d: BuildAgentDeps) {
         end: 'failed',
         reason: `${NAME} went quiet: the model may be unreachable`,
       };
-    if (isTimeUp(failure) && (!result || waited)) return { end: 'timeout' };
-    if (waited)
+    if (isTimeUp(failure) && (!result || leftRunning))
+      return { end: 'timeout' };
+    if (leftRunning)
       return {
         end: 'failed',
-        reason: `${NAME} was cut off: it waited for a command in the background that did not end`,
+        reason: `${NAME} was cut off: it waited for a command it had left running in the background`,
       };
     if (programMissing(failure))
       return { end: 'failed', reason: `${NAME} (claude) was not found` };

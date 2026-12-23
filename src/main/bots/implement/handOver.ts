@@ -36,8 +36,8 @@ import { isAsChecked, lookBlocked, readTarget } from './look';
  *   take    the item, in one write that also takes this computer's claim off
  *   begin   the lane is told; it must not begin with a build it only sees in the store
  *
- * A build whose item could not be taken is removed again, once its mark is off the item: until then it is kept as
- * failed, which nothing builds (`settle`). What a crash leaves between the two is put right at the next start
+ * A build whose item is another's is removed again, once its mark is off the item. Until then, and whenever the
+ * tracker did not answer the write, it is kept as failed, which nothing builds (`settle`). What a crash leaves between the two is put right at the next start
  * (`putRight`).
  */
 export type Builder = {
@@ -182,9 +182,10 @@ export async function handOver(
         return { lost: took.reason };
       }
     } catch (e) {
-      // It may have landed all the same.
-      const isOff = await dropMark(d, at, token, build.marks);
-      await (isOff ? builds.remove(build.id) : unsettle(builds, kept));
+      // It may have landed all the same, or still land: the item is free as soon as can be, and a later look asks
+      // once more.
+      await dropMark(d, at, token, build.marks);
+      await unsettle(builds, kept);
       throw e;
     }
   }
@@ -375,8 +376,11 @@ export async function putRight(
   const isOf = (b: Build, tags: string[]) =>
     holds(b, tags) || (isLate(b) && isOurs(tags, markOf(b.runId)));
   const done = new Set<string>();
+  // The caller lets go of these: an older build of the same item has no say in it.
+  const left = new Set(gone.map((b) => jobKey(b.item)));
   for (const item of tagged) {
     const key = jobKey({ repo: item.repo, itemId: item.id });
+    if (left.has(key)) continue;
     const b = newest.find((x) => jobKey(x.item) === key && isOf(x, item.tags));
     if (b) {
       done.add(b.id);
@@ -404,6 +408,7 @@ export async function putRight(
   for (const b of newest) {
     if (
       done.has(b.id) ||
+      left.has(jobKey(b.item)) ||
       holdsLane(b) ||
       (isOpenBuild(b) && b.state !== 'stuck')
     )
