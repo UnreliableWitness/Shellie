@@ -53,6 +53,7 @@ import { endMarked } from '../platform';
 import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
+import { buildTitle } from './implement/opencodeCli';
 import type { BuildStore } from './implement/BuildStore';
 import type { ImplementEvent } from './implement/implementTelemetry';
 import { createLane, type Lane } from './implement/lane';
@@ -170,7 +171,10 @@ export type StartBotsDeps = {
     'opencodeCommand' | 'claudeCommand' | 'shellCommand'
   >;
   run: typeof runWithInput;
-  reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
+  reader: Pick<
+    OpenCodeReader,
+    'dreamTokens' | 'sessionModels' | 'sessionFolder' | 'sessionTitled'
+  >;
   trackers: { tracker(connectionId: string): Tracker };
   connections: () => Connection[];
   repos: () => Repo[];
@@ -622,8 +626,15 @@ export async function startBots(d: StartBotsDeps): Promise<
           run: d.run,
           endMarked,
           sessionExists: b.sessionExists,
+          opencode: {
+            launch: b.services.launch,
+            platform: d.platform,
+            git: d.git,
+            sessionFolder: (id) => d.reader.sessionFolder(id),
+          },
           logs,
         }),
+        sessionOfMark: (mark) => d.reader.sessionTitled(buildTitle(mark)),
         jobOf: async (project, bot) => {
           const brain = d.brainOf(project);
           const pages = brain && (await readBotPages(d.git, brain.dir));

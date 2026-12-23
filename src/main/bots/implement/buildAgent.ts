@@ -6,6 +6,7 @@ import { errorMessage } from '../../../shared/errors';
 import { clip, oneLine } from '../../../shared/text';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
+import { isOpencodeModel } from '../../../shared/brain';
 import { abortable, RUN_GRACE_MS, settledWithin } from '../../dreams/dreamRun';
 import { isInside } from '../../paths';
 import type { Platform } from '../../platform/Platform';
@@ -22,6 +23,7 @@ import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import type { RunLogs } from '../runLog';
 import type { BuildAgentCall, BuildCli, Started } from './buildCli';
 import { claudeCli, NO_ACTIVE_TIME } from './claudeCli';
+import { opencodeCli } from './opencodeCli';
 import { REVIEW_MS, type AgentEnd } from './pipeline';
 
 export { pushNowhere, type BuildAgentCall } from './buildCli';
@@ -52,6 +54,8 @@ export const BUILD_TIMES = {
 const LINE_MAX = 16 * 1024 * 1024;
 const LOG_LINE_MAX = 50_000;
 const REASON_MAX = 300;
+/** Between two looks at what an agent says beside its output. */
+const FOLLOW_MS = 300;
 
 /** Each process the agent starts inherits it, so what is left of them can be found (`endMarked`). */
 export const CALL_MARK = 'SHELLIE_BUILD_CALL';
@@ -105,6 +109,8 @@ export type BuildAgentDeps = {
   endMarked: typeof endMarked;
   /** Whether Claude Code still has the session, as tabs ask it. */
   sessionExists: (id: string) => boolean;
+  /** Left out, OpenCode cannot build or review. */
+  opencode?: Omit<Parameters<typeof opencodeCli>[0], 'env'>;
   logs: Pick<RunLogs, 'start' | 'add' | 'end'>;
   /** Tests only. */
   newId?: () => string;
@@ -125,7 +131,11 @@ export function buildAgent(d: BuildAgentDeps) {
     newId,
     env: d.env ?? process.env,
   });
-  const cliOf: CliOf = (model) => (claudeModelOf(model) ? claude : null);
+  const opencode = d.opencode
+    ? opencodeCli({ ...d.opencode, env: d.env ?? process.env })
+    : null;
+  const cliOf: CliOf = (model) =>
+    claudeModelOf(model) ? claude : isOpencodeModel(model) ? opencode : null;
 
   /** Empties the call's folder. A wrong path here would delete someone's work. */
   async function emptyOut(o: BuildAgentCall): Promise<void> {
@@ -149,7 +159,8 @@ export function buildAgent(d: BuildAgentDeps) {
     throw new BotCallFailed('stopped');
   }
 
-  async function run(o: BuildAgentCall): Promise<AgentEnd> {
+  async function run(asked: BuildAgentCall): Promise<AgentEnd> {
+    let o = asked;
     const cli = cliOf(o.model);
     if (!cli)
       return {
@@ -157,23 +168,49 @@ export function buildAgent(d: BuildAgentDeps) {
         reason: `Only ${BOT_AGENT_LABELS.claude} can build and review`,
       };
     const resume = o.kind === 'build' ? o.resume : null;
-    if (resume !== null && !cli.sessionExists(resume))
+    if (resume !== null && !cli.sessionExists(resume, o))
       return { end: 'session-gone' };
     const timeoutMs = o.kind === 'build' ? o.timeLeftMs : times.review;
     if (timeoutMs <= 0) return { end: 'timeout' };
     const session = resume ?? cli.newSession();
+    // What a crash of Shellie leaves running is found by this alone.
+    const mark = newId();
     let start: Started;
     try {
       await emptyOut(o);
-      start = await cli.start(o, session);
+      start = await cli.start(o, session, mark);
     } catch (e) {
       return { end: 'failed', reason: o.mask(errorMessage(e)) };
     }
+    const { secrets = [] } = start;
+    if (secrets.length > 0)
+      o = {
+        ...o,
+        mask: (text) =>
+          asked.mask(secrets.reduce((t, s) => t.replaceAll(s, '[key]'), text)),
+      };
+    try {
+      return await begun(cli, o, start, { session, resume, mark, timeoutMs });
+    } finally {
+      await cli.clean?.(o);
+    }
+  }
+
+  async function begun(
+    cli: BuildCli,
+    o: BuildAgentCall,
+    start: Started,
+    c: {
+      session: string | null;
+      resume: string | null;
+      mark: string;
+      timeoutMs: number;
+    },
+  ): Promise<AgentEnd> {
+    const { session, resume, mark, timeoutMs } = c;
     // Before the process is there: whatever happens to Shellie then, the session is known.
-    if (resume === null) await o.heard.session(session);
+    if (resume === null && session !== null) await o.heard.session(session);
     if (o.signal.aborted) return stopped(o.signal);
-    // Before it too: what a crash of Shellie leaves running is found by this alone.
-    const mark = newId();
     await o.heard.mark(mark);
     if (o.signal.aborted) return stopped(o.signal);
     const env = {
@@ -185,7 +222,7 @@ export function buildAgent(d: BuildAgentDeps) {
       project,
       id,
       o.mask(
-        `model: ${o.model}\nsession: ${session}${resume === null ? '' : ' (goes on)'}\nprompt:\n${o.prompt}`,
+        `model: ${o.model}\nsession: ${session ?? 'a new one'}${resume === null ? '' : ' (goes on)'}\nprompt:\n${o.prompt}`,
       ),
       { goesOn: true },
     );
@@ -220,11 +257,11 @@ export function buildAgent(d: BuildAgentDeps) {
     cli: BuildCli,
     o: BuildAgentCall,
     start: Started,
-    session: string,
+    session: string | null,
     resumed: boolean,
     timeoutMs: number,
   ): Promise<AgentEnd> {
-    const agent = cli.listen(o.kind, resumed);
+    const agent = cli.listen(o, resumed, start);
     /** What was told, one after the other; the last is awaited before the call ends. */
     let telling: Promise<void> = Promise.resolve();
     const tell = (say: () => Promise<void>) => {
@@ -266,6 +303,21 @@ export function buildAgent(d: BuildAgentDeps) {
         }, times.quiet);
     };
     waitForMore();
+    const take = (line: string) => {
+      const before = agent.result;
+      const goesOn = agent.take(line) !== false;
+      if (agent.over?.()) stop();
+      else if (goesOn) waitForMore();
+      if (agent.result && agent.result !== before) void started.look();
+      else if (agent.toolRuns() || agent.inBackground()) started.soon();
+      tellNews();
+      const kept = cli.tidy?.(line) ?? line;
+      const masked = clip(maskLine(kept, o.mask), LOG_LINE_MAX);
+      d.logs.add(o.log.project, o.log.id, masked);
+      o.onLine?.(masked);
+    };
+    const follow = () => start.follow?.().forEach(take);
+    const following = start.follow && setInterval(follow, FOLLOW_MS);
     let failure: unknown = null;
     const running = d.run(
       { command: start.command, args: start.args },
@@ -277,17 +329,7 @@ export function buildAgent(d: BuildAgentDeps) {
         signal: ending.signal,
         ownGroup: true,
         lineMax: LINE_MAX,
-        onLine: (line) => {
-          const before = agent.result;
-          agent.take(line);
-          waitForMore();
-          if (agent.result && agent.result !== before) void started.look();
-          else if (agent.toolRuns() || agent.inBackground()) started.soon();
-          tellNews();
-          const masked = clip(maskLine(line, o.mask), LOG_LINE_MAX);
-          d.logs.add(o.log.project, o.log.id, masked);
-          o.onLine?.(masked);
-        },
+        onLine: take,
       },
     );
     try {
@@ -297,6 +339,8 @@ export function buildAgent(d: BuildAgentDeps) {
       // The process needs a moment to end before its folder is used again.
       if (ending.signal.aborted) await settledWithin(running, RUN_GRACE_MS);
     } finally {
+      clearInterval(following);
+      follow();
       clearTimeout(timer);
       o.signal.removeEventListener('abort', stop);
       await started.end();
@@ -306,8 +350,10 @@ export function buildAgent(d: BuildAgentDeps) {
     const { result } = agent;
     // Cut off by Shellie, or by Claude Code, which does not wait for ever either.
     const leftRunning = agent.leftRunning();
-    if (result?.failed === null && !leftRunning)
-      return { end: 'report', text: await reportOf(o, agent.said()) };
+    if (result?.failed === null && !leftRunning) {
+      const text = await reportOf(o, agent.said());
+      if (text || !agent.silent?.()) return { end: 'report', text };
+    }
     if (o.signal.aborted) return stopped(o.signal);
     const why = result ? result.failed : failure ? errorMessage(failure) : '';
     if (result?.limit || (!result && OUT_OF_USAGE.test(why ?? '')))

@@ -61,6 +61,8 @@ const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
     reader: {
       dreamTokens: () => ({ tokens: 0, byModel: {} }),
       sessionModels: () => [],
+      sessionFolder: () => null,
+      sessionTitled: () => null,
     },
     trackers: {
       tracker: () => {

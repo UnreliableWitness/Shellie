@@ -49,6 +49,8 @@ export type StepsDeps = {
   run: typeof runWithInput;
   agent: Pick<ReturnType<typeof buildAgent>, 'run'>;
   usage: Pick<UsageStore, 'setBillable'>;
+  /** The session OpenCode began for the call with this mark; null when there is none. */
+  sessionOfMark: (mark: string) => string | null;
   brainOf: (project: string) => { dir: string } | null;
   /** The bot's job, in the team's words, as its page has it now. */
   jobOf: (project: string, bot: string) => Promise<string>;
@@ -211,6 +213,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     );
     if (blocked) throw new Error(blocked);
     await leaks.prepare(b.taskId ?? '');
+    // Shellie can stop before it is told the session of the last call.
+    const { mark } = b.rounds.at(-1) ?? {};
+    const lost = mark ? d.sessionOfMark(mark) : null;
+    if (lost !== null) await keepSession(b, lost);
     let used: { tokens: number; eur: number | null } = { tokens: 0, eur: 0 };
     try {
       return await withCeiling({

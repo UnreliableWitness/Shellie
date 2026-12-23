@@ -27,17 +27,27 @@ const where = (rel: string | null): 'brain' | 'code' | 'items' | null =>
 export type AgentLine = {
   type?: unknown;
   /** OpenCode: one tool call a line. */
-  part?: { tool?: unknown; state?: { input?: Record<string, unknown> } };
+  part?: {
+    tool?: unknown;
+    state?: { status?: unknown; input?: Record<string, unknown> };
+  };
   /** Claude Code: a message whose content holds the tool calls. */
   message?: { content?: unknown };
 };
 
 /** The tool call of a line, whichever agent printed it: the tool's name in lower case and what it was given. */
-export function toolUseOf(
-  e: AgentLine,
-): { tool: string; input: Record<string, unknown> } | null {
+export function toolUseOf(e: AgentLine): {
+  tool: string;
+  input: Record<string, unknown>;
+  /** The line came when the tool was done, as OpenCode's own lines do. */
+  done?: boolean;
+} | null {
   if (e.type === 'tool_use' && typeof e.part?.tool === 'string')
-    return { tool: e.part.tool, input: e.part.state?.input ?? {} };
+    return {
+      tool: e.part.tool,
+      input: e.part.state?.input ?? {},
+      done: ['completed', 'error'].includes(String(e.part.state?.status)),
+    };
   if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) return null;
   const calls = (
     e.message.content as { type?: unknown; name?: unknown; input?: unknown }[]

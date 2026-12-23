@@ -323,6 +323,22 @@ describe('OpenCodeReader.terminalSession', () => {
     ).toBeNull();
   });
 
+  it('finds a session by its exact title, and the folder of one', () => {
+    const { file, put, close } = makeDb();
+    put('ses_a', '/b', 10, { title: 'Shellie bot build 1' });
+    put('ses_b', '/c', 20, { title: 'Shellie bot build 1' });
+    put('ses_c', '/d', 30, { title: 'Shellie bot build 10' });
+    const reader = new OpenCodeReader(file);
+    expect(reader.sessionTitled('Shellie bot build 1')).toBe('ses_b');
+    expect(reader.sessionTitled('Shellie bot build %')).toBeNull();
+    expect(reader.sessionFolder('ses_a')).toBe('/b');
+    expect(reader.sessionFolder('ses_gone')).toBeNull();
+    close();
+    const none = new OpenCodeReader('/nope/opencode.db');
+    expect(none.sessionTitled('x')).toBeNull();
+    expect(none.sessionFolder('x')).toBeNull();
+  });
+
   it('says whether a session exists; unknown (null) without a database', () => {
     const { file, put, close } = makeDb();
     put('ses_a', '/b', 10);

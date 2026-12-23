@@ -1,0 +1,579 @@
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { BOT_AGENT_LABELS, BOT_JOB_TITLE } from '../../../shared/bots';
+import { isOpencodeModel } from '../../../shared/brain';
+import type { BudgetTokens } from '../../../shared/budget';
+import { OUT_OF_USAGE } from '../../brain/jobReason';
+import { openCodeDbPath } from '../../budget/openCode';
+import { isInside, sameFolder, toRel } from '../../paths';
+import type { Platform } from '../../platform/Platform';
+import {
+  terminalWorkspace,
+  type AgentLaunch,
+  type LaunchDef,
+  type Unwatched,
+} from '../../tasks/agentLaunch';
+import { usedOf } from '../claudeBot';
+import { obj } from '../report';
+import {
+  lastReport,
+  pushNowhere,
+  PUSHES,
+  START,
+  type BuildAgentCall,
+  type BuildCli,
+  type ByModel,
+  type Listener,
+  type Started,
+} from './buildCli';
+import {
+  GUARD_SOURCE,
+  type GuardLine,
+  type GuardOptions,
+} from './opencodeGuard';
+import { providerSettings } from './opencodeProviders';
+
+/**
+ * The builder and the reviewer as OpenCode. It loads a configuration that Shellie wrote for this one call and nothing of
+ * the person or the repository but the sign-ins and the settings of the providers. OpenCode's rules cannot say all that
+ * Claude Code's can, so a plugin of Shellie's own holds the agents to the rest (`opencodeGuard.ts`).
+ */
+
+const BUILDER = 'shellie-builder';
+const HELPER = 'shellie-helper';
+const REVIEWER = 'shellie-reviewer';
+
+/** The name of a call's session, by which it is found when Shellie stopped before it knew the id. */
+export const buildTitle = (mark: string): string =>
+  `${BOT_JOB_TITLE} build ${mark}`;
+
+type Rules = Record<
+  string,
+  'allow' | 'deny' | Record<string, 'allow' | 'deny'>
+>;
+type Folders = Pick<Unwatched, 'worktrees' | 'brain' | 'secrets'> & {
+  /** Where it stands. */
+  cwd: string;
+  out: string;
+};
+
+const each = (keys: string[], v: 'allow' | 'deny') =>
+  Object.fromEntries(keys.map((k) => [k, v]));
+const LOOKS = each(['glob', 'grep', 'list', 'doom_loop'], 'allow') as Rules;
+const FOLDER = /[\\/]\*\*$/;
+/** OpenCode asks its rules with the path from the folder it stands in, and for some tools with the whole one. */
+const bothWays = (cwd: string, files: string[]) =>
+  files.flatMap((f) => [toRel(cwd, f), f.replaceAll('\\', '/')]);
+const allIn = (folders: string[]) =>
+  folders.flatMap((f) => [`${f}/*`, `${f}/**`]);
+
+export function builderRules(o: Folders): Rules {
+  const secrets = each(bothWays(o.cwd, o.secrets), 'deny');
+  const others = o.worktrees.filter((w) => !sameFolder(w, o.cwd));
+  return {
+    '*': 'deny',
+    ...LOOKS,
+    ...(each(['todowrite', 'webfetch', 'websearch'], 'allow') as Rules),
+    read: { '*': 'allow', ...secrets },
+    // The last rule that fits counts.
+    edit: {
+      '*': 'allow',
+      ...each(['../**', '/**', '?:/**'], 'deny'),
+      ...each(
+        [...others, o.out].map((f) => `${toRel(o.cwd, f)}/**`),
+        'allow',
+      ),
+      ...each(['.git', '.git/**'], 'deny'),
+      ...each(
+        others.map((f) => `${toRel(o.cwd, f)}/.git`),
+        'deny',
+      ),
+      ...secrets,
+    },
+    bash: {
+      '*': 'allow',
+      ...each(
+        PUSHES.flatMap((p) => [p, `${p} *`]),
+        'deny',
+      ),
+    },
+    // A command may stand elsewhere (`cd ..`), as for Claude Code; the tools for files are held by `edit`.
+    external_directory: 'allow',
+    task: { '*': 'deny', [HELPER]: 'allow' },
+  };
+}
+
+export function reviewerRules(o: Folders): Rules {
+  return {
+    '*': 'deny',
+    ...LOOKS,
+    read: { '*': 'allow', ...each(bothWays(o.cwd, o.secrets), 'deny') },
+    edit: { '*': 'deny', [`${toRel(o.cwd, o.out)}/**`]: 'allow' },
+    external_directory: {
+      '*': 'deny',
+      ...each(
+        allIn([...o.worktrees, ...(o.brain ? [o.brain] : []), o.out]),
+        'allow',
+      ),
+    },
+  };
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const num = (v: unknown): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : 0;
+
+/** The tokens of one request as OpenCode writes them. It takes the reasoning out of the output, and prices it as such. */
+function tokensOfStep(v: unknown): BudgetTokens {
+  const t = obj(v) ?? {};
+  const cache = obj(t.cache) ?? {};
+  return {
+    inputTokens: num(t.input),
+    outputTokens: num(t.output) + num(t.reasoning),
+    cacheReadTokens: num(cache.read),
+    cacheWrite5mTokens: num(cache.write),
+    cacheWrite1hTokens: 0,
+  };
+}
+
+const read = (line: string): Record<string, unknown> | null => {
+  try {
+    return obj(JSON.parse(line));
+  } catch {
+    return null;
+  }
+};
+
+/** What is over until someone pays or a day passes. */
+const USED_UP =
+  /usage limit|quota|credit|insufficient (balance|funds)|payment required|out of (extra )?usage|(?<!context )limit reached/i;
+/** What is over in a moment, mostly. OpenCode tries for ever: after this many tries it is not. */
+const TOO_FAST = /rate.?limit|too many requests|\b429\b/i;
+const TRIES = 5;
+/** A next try later than this is not waited for. */
+const WAIT_MS = 5 * 60_000;
+
+const isLimit = (r: Extract<GuardLine, { says: 'retry' }>): boolean =>
+  r.why !== null ||
+  USED_UP.test(r.message) ||
+  r.next - Date.now() > WAIT_MS ||
+  (r.attempt >= TRIES && TOO_FAST.test(r.message));
+
+export function opencodeListener(
+  kind: BuildAgentCall['kind'],
+  model: string,
+  /** Whether Shellie's guard is there. */
+  guarded: () => boolean,
+): Listener {
+  const open = new Set<unknown>();
+  /** The line that says a tool is done can come before the guard's own that it began. */
+  const done = new Set<unknown>();
+  const requests = new Map<string, { model: string; tokens: BudgetTokens }>();
+  const helpers = new Set<string>();
+  let said: string[] = [];
+  let checked = false;
+  let over = false;
+
+  const end = (failed: string, limit = false) => {
+    heard.result = { failed, limit };
+    over = true;
+  };
+  const count = (message: string, of: string, tokens: unknown) => {
+    if (message)
+      requests.set(message, { model: of, tokens: tokensOfStep(tokens) });
+  };
+  function guard(e: GuardLine): void | false {
+    switch (e.says) {
+      case 'session':
+        if (e.parent === null) heard.session ??= e.id;
+        else helpers.add(e.id);
+        return;
+      case 'end':
+        open.delete(e.call);
+        done.add(e.call);
+        return;
+      case 'used':
+        return count(e.message, e.model, e.tokens);
+      case 'retry':
+        if (isLimit(e)) end(e.message || 'it is out of usage', true);
+        // No sign of life: OpenCode tries for ever.
+        return false;
+    }
+  }
+
+  const heard: { -readonly [K in keyof Listener]: Listener[K] } = {
+    session: null,
+    result: null,
+    said: () => lastReport(said.join('\n'), kind),
+    silent: () => said.join('').trim() === '',
+    toolRuns: () => open.size > 0,
+    // OpenCode does not wait for what a command left running.
+    inBackground: () => false,
+    leftRunning: () => false,
+    over: () => over,
+    helpers: () => [...helpers],
+    used: () => {
+      const byModel: ByModel = {};
+      for (const r of requests.values()) {
+        const sum = byModel[r.model];
+        byModel[r.model] = sum
+          ? (Object.fromEntries(
+              Object.entries(sum).map(([k, n]) => [
+                k,
+                n + r.tokens[k as keyof BudgetTokens],
+              ]),
+            ) as BudgetTokens)
+          : r.tokens;
+      }
+      return usedOf(byModel);
+    },
+    take(line) {
+      const e = read(line);
+      if (!e || over) return;
+      if (e.type === 'shellie') return guard(e as unknown as GuardLine);
+      if (!checked && e.type !== 'error') {
+        checked = true;
+        if (!guarded())
+          return end('it ran without Shellie’s guard, so it was ended');
+      }
+      if (typeof e.sessionID === 'string' && e.sessionID)
+        heard.session ??= e.sessionID;
+      const part = obj(e.part) ?? {};
+      switch (e.type) {
+        case 'step_start':
+          heard.result = null;
+          said = [];
+          return;
+        case 'text':
+          said.push(text(part.text));
+          return;
+        case 'tool_use': {
+          const status = obj(part.state)?.status;
+          if (status === 'completed' || status === 'error') {
+            open.delete(part.callID);
+            done.add(part.callID);
+          } else if (!done.has(part.callID)) open.add(part.callID);
+          return;
+        }
+        case 'step_finish':
+          count(text(part.messageID), model, part.tokens);
+          // `tool-calls` as the last one: it was refused a question, and nothing was handed in.
+          if (part.reason === 'stop') {
+            open.clear();
+            heard.result = { failed: null, limit: false };
+          }
+          return;
+        case 'error': {
+          const error = obj(e.error) ?? {};
+          const data = obj(error.data) ?? {};
+          const why = text(data.message) || text(error.name) || 'an error';
+          heard.result = {
+            failed: why,
+            limit:
+              data.statusCode === 429 ||
+              USED_UP.test(why) ||
+              OUT_OF_USAGE.test(why),
+          };
+        }
+      }
+    },
+  };
+  return heard;
+}
+
+/** An error line holds the answer of the provider with its headers: only what went wrong is kept. */
+function tidy(line: string): string {
+  const e = read(line);
+  if (e?.type !== 'error') return line;
+  const error = obj(e.error) ?? {};
+  const data = obj(error.data) ?? {};
+  return JSON.stringify({
+    type: 'error',
+    sessionID: e.sessionID,
+    error: {
+      name: error.name,
+      data: { message: data.message, statusCode: data.statusCode },
+    },
+  });
+}
+
+/** What the guard wrote since the last look, as lines. A tool that starts looks as OpenCode's own line for one. */
+function follower(file: string): () => string[] {
+  let at = 0;
+  let rest = Buffer.alloc(0);
+  return () => {
+    let fd: number;
+    try {
+      fd = openSync(file, 'r');
+    } catch {
+      return [];
+    }
+    try {
+      const more = Buffer.alloc(Math.max(0, fstatSync(fd).size - at));
+      const n = readSync(fd, more, 0, more.length, at);
+      at += n;
+      const all = Buffer.concat([rest, more.subarray(0, n)]);
+      const cut = all.lastIndexOf(10) + 1;
+      rest = all.subarray(cut);
+      return all
+        .subarray(0, cut)
+        .toString('utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const e = read(line) as GuardLine | null;
+          return e?.says === 'start'
+            ? JSON.stringify({
+                type: 'tool_use',
+                part: {
+                  callID: e.call,
+                  tool: e.tool,
+                  state: { status: 'running', input: e.input },
+                },
+              })
+            : line;
+        });
+    } finally {
+      closeSync(fd);
+    }
+  };
+}
+
+/** Without these OpenCode first gets its plugin package from npm, and waits for that when there is a plugin. */
+const DEPENDENCIES = { '@opencode-ai/plugin': '*' };
+const SEED: Record<string, unknown> = {
+  'package.json': { dependencies: DEPENDENCIES },
+  'package-lock.json': {
+    lockfileVersion: 3,
+    packages: { '': { dependencies: DEPENDENCIES } },
+  },
+  'node_modules/.keep': '',
+};
+
+/** What a repository tells its agents, which OpenCode does not read now that it reads nothing of the repository. */
+async function instructionsOf(worktrees: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const w of worktrees)
+    for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+      const file = path.join(w, name);
+      const real = await fs.realpath(file).catch(() => null);
+      if (!real || !isInside(await fs.realpath(w), real)) continue;
+      found.push(file);
+      break;
+    }
+  return found;
+}
+
+export function opencodeCli(d: {
+  launch: Pick<AgentLaunch, 'prepare' | 'unwatched'>;
+  platform: Pick<Platform, 'opencodeCommand'>;
+  git: { run: (cwd: string, args: string[]) => Promise<unknown> };
+  /** The folder a session belongs to; null when OpenCode does not have it. */
+  sessionFolder: (id: string) => string | null;
+  env: NodeJS.ProcessEnv;
+}): BuildCli {
+  const DEF: LaunchDef = { kind: 'opencode', label: 'Implementer' };
+
+  /** Beside `out`: a call that Shellie could not clean up after is cleaned up by the next. */
+  const homeOf = (o: BuildAgentCall) =>
+    path.join(path.dirname(o.out), 'opencode-config');
+
+  async function start(
+    o: BuildAgentCall,
+    session: string | null,
+    mark: string,
+  ): Promise<Started> {
+    const { model } = o;
+    const home = homeOf(o);
+    const builds = o.kind === 'build';
+    const put = async (name: string, content: unknown) => {
+      const file = path.join(home, name);
+      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await fs.writeFile(
+        file,
+        typeof content === 'string' ? content : JSON.stringify(content),
+        { mode: 0o600 },
+      );
+      return file;
+    };
+    const prepared = await d.launch.prepare(o.task, DEF);
+    const given = d.launch.unwatched(o.task, prepared, START);
+    // OpenCode knows a session by the real folder, and waits for ever in another.
+    const cwd = await fs.realpath(builds ? given.cwd : o.work);
+    const out = await fs.realpath(o.out);
+    const worktrees = await Promise.all(
+      given.worktrees.map((w) => fs.realpath(w)),
+    );
+    // A folder of its own to OpenCode: else it looks for a repository in the folders above.
+    if (!builds) await d.git.run(o.work, ['init', '-q', '--template=']);
+
+    const secrets = [
+      ...given.secrets,
+      `${home}/**`,
+      path.join(path.dirname(openCodeDbPath(d.env)), 'auth.json'),
+      // What the builder noted down is not for who judges its work.
+      ...(builds ? [] : worktrees.map((w) => `${w}/.shellie/**`)),
+    ];
+    const folders: Folders = {
+      cwd,
+      out,
+      worktrees,
+      brain: given.brain,
+      secrets,
+    };
+    const provider = await providerSettings(d.env);
+    const noPush = pushNowhere(d.env);
+    const rules: Record<string, Rules> = builds
+      ? {
+          [BUILDER]: builderRules(folders),
+          [HELPER]: { ...builderRules(folders), task: 'deny' },
+        }
+      : { [REVIEWER]: reviewerRules(folders) };
+    const guard: GuardOptions = {
+      ready: path.join(home, 'ready'),
+      events: path.join(home, 'events'),
+      agents: rules,
+      secrets: secrets.map((s) => ({
+        path: s.replace(FOLDER, ''),
+        dir: FOLDER.test(s),
+      })),
+      copies: given.copies.under.flatMap((under) =>
+        given.copies.entries.map((c) => ({ under, path: c.path, dir: c.dir })),
+      ),
+      read: builds
+        ? null
+        : [cwd, out, ...worktrees, ...(given.brain ? [given.brain] : [])],
+      write: builds ? [...worktrees, out] : [out],
+      keep: worktrees.map((w) => path.join(w, '.git')),
+      commandEnv: {
+        ...noPush,
+        // The commands are the person's own and look for their settings where those are.
+        XDG_CONFIG_HOME:
+          d.env.XDG_CONFIG_HOME || path.join(provider.home, '.config'),
+      },
+    };
+    await put('guard.json', guard);
+    const plugin = await put('guard.js', GUARD_SOURCE);
+    for (const [name, content] of Object.entries(SEED))
+      await put(path.join('opencode', name), content);
+    await fs.mkdir(path.join(home, 'home'), { mode: 0o700 });
+    const instructions = builds
+      ? [
+          await put('context.md', given.context),
+          ...(await instructionsOf(given.worktrees)),
+        ]
+      : [];
+    const deny = { '*': 'deny' };
+    await put(path.join('opencode', 'opencode.json'), {
+      ...provider.settings,
+      model,
+      small_model: model,
+      default_agent: builds ? BUILDER : REVIEWER,
+      share: 'disabled',
+      autoupdate: false,
+      lsp: false,
+      formatter: false,
+      snapshot: false,
+      experimental: { continue_loop_on_deny: true },
+      plugin: [plugin],
+      instructions,
+      // Nothing is allowed here: the guard puts the rules in.
+      permission: deny,
+      agent: {
+        ...(builds
+          ? {
+              [BUILDER]: { mode: 'primary', model, permission: deny },
+              [HELPER]: {
+                mode: 'subagent',
+                model,
+                description: 'Does a part of the work and reports back',
+                permission: deny,
+              },
+            }
+          : { [REVIEWER]: { mode: 'primary', model, permission: deny } }),
+        title: { disable: true },
+      },
+    });
+
+    const cmd = d.platform.opencodeCommand(undefined, [
+      'run',
+      '--format',
+      'json',
+      '-m',
+      model,
+      ...(session === null
+        ? ['--title', buildTitle(mark)]
+        : ['--session', session]),
+    ]);
+    return {
+      command: cmd.command,
+      args: cmd.args,
+      cwd,
+      named: session ?? buildTitle(mark),
+      secrets: provider.keys,
+      follow: follower(guard.events),
+      ready: () => existsSync(guard.ready),
+      env: {
+        ...(builds ? given.env : {}),
+        ...cmd.env,
+        ...(builds
+          ? {
+              SHELLIE_TASK_ID: o.task.id,
+              MIAC_TASK_ID: o.task.id,
+              SHELLIE_TERMINAL_ID: '',
+            }
+          : {}),
+        ...noPush,
+        PWD: cwd,
+        XDG_CONFIG_HOME: home,
+        OPENCODE_TEST_HOME: path.join(home, 'home'),
+        OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+        OPENCODE_DISABLE_CLAUDE_CODE: '1',
+        OPENCODE_DISABLE_AUTOUPDATE: '1',
+        // Never empty: that is an error to OpenCode. `1` for the first would leave the guard out.
+        OPENCODE_PURE: '0',
+        OPENCODE_AUTO_SHARE: '0',
+        OPENCODE_PERMISSION: '',
+        OPENCODE_CONFIG: '',
+        OPENCODE_CONFIG_CONTENT: '',
+        // Empty, it would be read as the folder it stands in.
+        ...(d.env.OPENCODE_CONFIG_DIR
+          ? { OPENCODE_CONFIG_DIR: path.join(home, 'opencode') }
+          : {}),
+      },
+    };
+  }
+
+  const clean = (o: BuildAgentCall) =>
+    fs.rm(homeOf(o), { recursive: true, force: true, maxRetries: 5 });
+
+  return {
+    name: BOT_AGENT_LABELS.opencode,
+    program: 'opencode',
+    newSession: () => null,
+    sessionExists: (id, o) => {
+      const folder = d.sessionFolder(id);
+      return (
+        folder !== null &&
+        sameFolder(folder, terminalWorkspace(o.task, DEF).worktreePath)
+      );
+    },
+    start: async (o, session, mark) => {
+      if (!isOpencodeModel(o.model))
+        throw new Error(`Not a model of ${BOT_AGENT_LABELS.opencode}`);
+      await clean(o);
+      try {
+        return await start(o, session, mark);
+      } catch (e) {
+        await clean(o);
+        throw e;
+      }
+    },
+    clean,
+    listen: (o, _resumed, started) =>
+      opencodeListener(o.kind, o.model, started.ready ?? (() => false)),
+    tidy,
+    saysGone: (why) => /session not found/i.test(why),
+  };
+}

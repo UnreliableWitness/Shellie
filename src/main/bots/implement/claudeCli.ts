@@ -375,13 +375,14 @@ export function claudeCli(d: {
     newSession: d.newId,
     sessionExists: d.sessionExists,
     start: async (o, session) => {
+      if (session === null) throw new Error('A session needs its id');
       const model = claudeModelOf(o.model);
       if (!model) throw new Error(`Not a model of ${BOT_AGENT_LABELS.claude}`);
       return o.kind === 'build'
         ? builder(o, model, session)
         : reviewer(o, model, session);
     },
-    listen: listener,
+    listen: (o, resumed) => listener(o.kind, resumed),
     saysGone: (why) => /no conversation found/i.test(why),
   };
 }

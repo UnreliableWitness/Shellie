@@ -64,6 +64,27 @@ describe('what the builder is doing, in words', () => {
     expect(runs(command)).toBe(words);
   });
 
+  it('tells of an OpenCode tool when it starts, not again when it is done', () => {
+    const tool = (name: string, status: string, input: unknown) =>
+      buildStepOf(
+        JSON.stringify({
+          type: 'tool_use',
+          part: {
+            tool: name,
+            state: { status, input, title: 'mysql -phunter2' },
+          },
+        }),
+        ['/w/shop'],
+      );
+    const file = { filePath: '/w/shop/a.ts' };
+    expect(tool('read', 'running', file)).toBe('Reading a.ts');
+    expect(tool('apply_patch', 'running', file)).toBe('Editing a.ts');
+    expect(tool('bash', 'running', { command: 'mysql -phunter2' })).toBe(
+      'Running mysql',
+    );
+    expect(tool('read', 'completed', file)).toBeNull();
+  });
+
   it('is never longer than a page has room for', () => {
     const long = `/w/shop/${'deep/'.repeat(60)}a.ts`;
     expect(step('Edit', { file_path: long })!.length).toBeLessThanOrEqual(

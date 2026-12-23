@@ -277,6 +277,43 @@ describe('createAgentLaunch', () => {
     expect(env).toEqual(telemetryEnv('t1', 4319, '/usage'));
   });
 
+  it('gives an OpenCode of a bot plain paths, and nothing of the configuration of a tab', async () => {
+    const x = make({
+      terminalEnv: () => ({ FROM_MAIN: '1', OPENCODE_CONFIG_CONTENT: '{}' }),
+    });
+    const given = x.launch.unwatched(
+      x.task,
+      await x.launch.prepare(x.task, OPENCODE),
+      'BEGIN AT ONCE',
+    );
+    expect(given).toMatchObject({
+      cwd: x.web,
+      worktrees: [x.web, x.api],
+      brain: null,
+      secrets: [path.join(x.web, '.env'), path.join(x.api, '.env')],
+      copies: { under: [], entries: [] },
+    });
+    expect(given.context).toContain('BEGIN AT ONCE');
+    expect(given.env).toEqual({
+      ...telemetryEnv('t1', 4319, '/usage'),
+      FROM_MAIN: '1',
+    });
+  });
+
+  it('starts no OpenCode of a bot when the secret files are not known', async () => {
+    const x = make({
+      discover: async () => {
+        throw new Error('no');
+      },
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const prepared = await x.launch.prepare(x.task, OPENCODE);
+    expect(() => x.launch.unwatched(x.task, prepared, '')).toThrow(
+      'OpenCode was not started',
+    );
+    vi.restoreAllMocks();
+  });
+
   it('puts extra environment over everything else', async () => {
     const x = make({ colorScheme: () => 'dark' });
     const prepared = await x.launch.prepare(x.task, CLAUDE);

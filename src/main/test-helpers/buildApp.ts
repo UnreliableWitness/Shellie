@@ -44,6 +44,8 @@ export async function buildApp(o: {
   /** Where the agents send what they use. */
   receiverPort?: number;
   onLine?: (buildId: string, line: string) => void;
+  /** The session OpenCode has under a title. */
+  sessionTitled?: (title: string) => string | null;
 }) {
   const { conn } = o;
   let services: TaskServices | null = null;
@@ -133,6 +135,8 @@ export async function buildApp(o: {
       reader: {
         dreamTokens: () => ({ tokens: 0, byModel: {} }),
         sessionModels: () => [],
+        sessionFolder: () => null,
+        sessionTitled: o.sessionTitled ?? (() => null),
       },
       trackers,
       connections: () => [conn],

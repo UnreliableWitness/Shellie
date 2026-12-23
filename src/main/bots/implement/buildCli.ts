@@ -44,6 +44,12 @@ export type Started = {
   env: Record<string, string>;
   /** A text in its command that nothing else under Shellie has (`watchGroups`). */
   named: string;
+  /** Values that may be in nothing that is logged or told. */
+  secrets?: string[];
+  /** What the agent said since the last look beside its output, as lines. */
+  follow?: () => string[];
+  /** Whether what holds the agent to its rules is there. */
+  ready?: () => boolean;
 };
 
 /** How the agent says its last turn ended: `failed` null when it ended well. */
@@ -54,13 +60,20 @@ export type Listener = {
   readonly session: string | null;
   /** Null while its last turn did not end. */
   readonly result: Ended | null;
-  take: (line: string) => void;
+  /** False: the line is no sign that the agent goes on. */
+  take: (line: string) => void | false;
   /** The report when it said it, at the very end, instead of writing the file. */
   said: () => string | null;
   toolRuns: () => boolean;
   inBackground: () => boolean;
   /** Its last word was that it waits for a command in the background. */
   leftRunning: () => boolean;
+  /** Its last turn ended without a word. */
+  silent?: () => boolean;
+  /** It is to be ended at once: `result` says why. */
+  over?: () => boolean;
+  /** The sessions of the helpers it started. */
+  helpers?: () => string[];
   used: () => { tokens: number; eur: number | null };
 };
 
@@ -68,10 +81,21 @@ export type BuildCli = {
   name: string;
   /** The program as a person types it. */
   program: string;
-  newSession: () => string;
-  sessionExists: (id: string) => boolean;
-  start: (o: BuildAgentCall, session: string) => Promise<Started>;
-  listen: (kind: BuildAgentCall['kind'], resumed: boolean) => Listener;
+  /** Null: the agent makes the id itself, and `Listener.session` says it. */
+  newSession: () => string | null;
+  /** Whether the call can go on in it. */
+  sessionExists: (id: string, o: BuildAgentCall) => boolean;
+  /** `session` null: a new one. `mark` is the call's own (`Heard.mark`). */
+  start: (
+    o: BuildAgentCall,
+    session: string | null,
+    mark: string,
+  ) => Promise<Started>;
+  /** Takes away what `start` made for the call. */
+  clean?: (o: BuildAgentCall) => Promise<void>;
+  listen: (o: BuildAgentCall, resumed: boolean, started: Started) => Listener;
+  /** The line as it may be kept. */
+  tidy?: (line: string) => string;
   /** Whether what it says at its end is that it does not have the session it had to go on in. */
   saysGone: (why: string) => boolean;
 };

@@ -74,6 +74,7 @@ describe('the lane in the app', () => {
         env: Record<string, string | undefined>;
       }[],
     };
+    let titled = (_title: string): string | null => null;
     /** What the builder waits for before it writes; a stop ends the wait. */
     const held = { on: false };
     const run: typeof runWithInput = async (command, x) => {
@@ -181,8 +182,17 @@ describe('the lane in the app', () => {
       model: MODEL,
       run,
       shadow: o.shadow,
+      sessionTitled: (title) => titled(title),
     });
-    return { ...a, conn, seen, held };
+    return {
+      ...a,
+      conn,
+      seen,
+      held,
+      titled: (find: typeof titled) => {
+        titled = find;
+      },
+    };
   };
   const kinds = (a: Awaited<ReturnType<typeof app>>) =>
     a.seen.calls.map((c) => c.kind);
@@ -244,6 +254,23 @@ describe('the lane in the app', () => {
     await waitUntil(() => two.builds.all('c1')[0].state === 'let-go');
     expect(ado.tags(7)).toContain('implementer-check-failed');
     expect(ado.tags(7).join()).not.toContain('implementer-working');
+    await two.bots.quit();
+  }, 60_000);
+
+  it('keeps a session on the task that Shellie was not told of before it stopped', async () => {
+    const a = await app();
+    a.held.on = true;
+    const one = await a.start();
+    await one.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    await one.bots.quit();
+    const [b] = one.builds.all('c1');
+    a.titled((title) =>
+      title === `Shellie bot build ${b.rounds[0].mark}` ? 'lost-1' : null,
+    );
+    const two = await a.start();
+    await waitUntil(() => kinds(a).filter((k) => k === 'build').length === 2);
+    expect(a.taskOf(b)!.botSessions).toContain('lost-1');
     await two.bots.quit();
   }, 60_000);
 

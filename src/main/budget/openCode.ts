@@ -285,6 +285,36 @@ export class OpenCodeReader {
     }
   }
 
+  /** The folder a session belongs to, in which alone OpenCode goes on with it; null when there is no such session. */
+  sessionFolder(id: string): string | null {
+    if (!existsSync(this.file)) return null;
+    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    try {
+      const row = db
+        .prepare('SELECT directory FROM session WHERE id = ?')
+        .get(id) as { directory: string } | undefined;
+      return row?.directory ?? null;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** The newest session with exactly this title; null when there is none. */
+  sessionTitled(title: string): string | null {
+    if (!existsSync(this.file)) return null;
+    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    try {
+      const row = db
+        .prepare(
+          'SELECT id FROM session WHERE title = ? ORDER BY time_created DESC, id DESC LIMIT 1',
+        )
+        .get(title) as { id: string } | undefined;
+      return row?.id ?? null;
+    } finally {
+      db.close();
+    }
+  }
+
   /**
    * What was said in each top-level session OpenCode made in one of `dirs` (a folder and its real path) at or after
    * `since` (epoch ms), oldest first, brain jobs left out: text parts by the message's role, not the ones OpenCode
