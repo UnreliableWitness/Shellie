@@ -1,0 +1,168 @@
+import type { BudgetTokens } from '../../../shared/budget';
+import type { Task } from '../../../shared/types';
+import { obj } from '../report';
+import type { Heard } from './pipeline';
+
+/** What the builder and the reviewer of the Implementer need of an agent program, and what each of them shares. */
+
+export type BuildAgentCall = {
+  task: Task;
+  /** The bot's model (`claude-code:sonnet`). */
+  model: string;
+  prompt: string;
+  /**
+   * The folder the prompt names for the report, for this call only: it is emptied first. Outside every worktree, and
+   * for a reviewer outside the bots' folder too, or the ledger counts it as the bot's and not as the task's.
+   */
+  out: string;
+  /** Its hours do not count (`isUnbilled`). */
+  practising: boolean;
+  log: { project: string; id: string };
+  /** Takes secret values out of a text (`LeakWatch.mask`). */
+  mask: (text: string) => string;
+  heard: Heard;
+  /** Aborted with a `BotLimitReached` as its reason, the call ended at a limit. */
+  signal: AbortSignal;
+  /** Each line the agent prints, masked (`buildStepOf`). */
+  onLine?: (line: string) => void;
+} & (
+  | {
+      kind: 'build';
+      resume: string | null;
+      /** `BuildAsk.timeLeftMs`: the call's time limit. */
+      timeLeftMs: number;
+    }
+  /** `work`: where the reviewer stands, a sibling of `out` that holds the item and the diffs. Always a new session. */
+  | { kind: 'review'; work: string }
+);
+
+/** An agent that is to be started. */
+export type Started = {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** A text in its command that nothing else under Shellie has (`watchGroups`). */
+  named: string;
+};
+
+/** How the agent says its last turn ended: `failed` null when it ended well. */
+export type Ended = { failed: string | null; limit: boolean };
+
+/** What an agent's output says as it comes. */
+export type Listener = {
+  readonly session: string | null;
+  /** Null while its last turn did not end. */
+  readonly result: Ended | null;
+  take: (line: string) => void;
+  /** The report when it said it, at the very end, instead of writing the file. */
+  said: () => string | null;
+  toolRuns: () => boolean;
+  inBackground: () => boolean;
+  /** Its last word was that it waits for a command in the background. */
+  leftRunning: () => boolean;
+  used: () => { tokens: number; eur: number | null };
+};
+
+export type BuildCli = {
+  name: string;
+  /** The program as a person types it. */
+  program: string;
+  newSession: () => string;
+  sessionExists: (id: string) => boolean;
+  start: (o: BuildAgentCall, session: string) => Promise<Started>;
+  listen: (kind: BuildAgentCall['kind'], resumed: boolean) => Listener;
+  /** Whether what it says at its end is that it does not have the session it had to go on in. */
+  saysGone: (why: string) => boolean;
+};
+
+/** The commands that send something to a remote. */
+export const PUSHES = [
+  'git push',
+  'git.exe push',
+  'git send-pack',
+  'git subtree push',
+  'git lfs push',
+  'gh pr create',
+  'gh pr merge',
+  'az repos pr create',
+];
+
+export const START =
+  'You work on it by yourself: nobody watches or answers. The first message says what to do.';
+
+export type Env = Record<string, unknown>;
+
+/**
+ * Gives `origin` a push address that does not work, after what any of `envs` already tells git. The empty one first
+ * clears a push address of the clone's own.
+ */
+export function pushNowhere(...envs: Env[]): Record<string, string> {
+  const at = Math.max(
+    0,
+    ...envs
+      .map((e) => Number(e.GIT_CONFIG_COUNT ?? 0))
+      .filter(Number.isSafeInteger),
+  );
+  return {
+    GIT_CONFIG_COUNT: String(at + 2),
+    [`GIT_CONFIG_KEY_${at}`]: 'remote.origin.pushurl',
+    [`GIT_CONFIG_VALUE_${at}`]: '',
+    [`GIT_CONFIG_KEY_${at + 1}`]: 'remote.origin.pushurl',
+    [`GIT_CONFIG_VALUE_${at + 1}`]: 'shellie-does-the-pushing://no',
+  };
+}
+
+export const rows = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? v.map(obj).filter((x) => x !== null) : [];
+
+/** The fenced blocks of a text, whatever language they name. */
+function fencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let open: { fence: string; lines: string[] } | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!open) {
+      if (fence) open = { fence: fence[1], lines: [] };
+    } else if (fence?.[1].startsWith(open.fence) && fence[2].trim() === '') {
+      blocks.push(open.lines.join('\n'));
+      open = null;
+    } else open.lines.push(line);
+  }
+  return blocks;
+}
+
+/** The last JSON in a text that looks like the report of this kind of call: fenced, else the whole of the text. */
+export function lastReport(
+  text: string,
+  kind: 'build' | 'review',
+): string | null {
+  const whole = text.slice(
+    Math.max(text.indexOf('{'), 0),
+    text.lastIndexOf('}') + 1,
+  );
+  return (
+    [whole, ...fencedBlocks(text)].findLast((c) => {
+      try {
+        const r = obj(JSON.parse(c));
+        return r !== null && (kind === 'build' ? 'result' : 'criteria') in r;
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
+export type ByModel = Record<string, BudgetTokens>;
+
+/** Two counts of the same use, each of which can miss a part: the most of either. */
+export function mostOf(a: ByModel, b: ByModel): ByModel {
+  const all = { ...a };
+  for (const [model, t] of Object.entries(b)) {
+    const most = { ...(all[model] ?? t) };
+    for (const k of Object.keys(t) as (keyof BudgetTokens)[])
+      most[k] = Math.max(most[k], t[k]);
+    all[model] = most;
+  }
+  return all;
+}
