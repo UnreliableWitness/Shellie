@@ -272,6 +272,25 @@ describe('changedKeys and sensitiveValues', () => {
     expect(v).toContain('Acme');
     expect(v).toContain('/b');
   });
+  it('collects the Confluence site and what a brain follows there', () => {
+    const v = sensitiveValues({
+      repos: [],
+      tasks: [],
+      connections: [],
+      brains: [
+        {
+          name: 'A',
+          path: '/a',
+          confluence: {
+            siteUrl: 'https://acme.atlassian.net',
+            spaceName: 'Handbook',
+            rootTitle: 'Architecture',
+          },
+        },
+      ],
+    });
+    expect(v).toEqual(['A', '/a', 'acme', 'Handbook', 'Architecture']);
+  });
   it('collects the Teams folder a brain is shared in', () => {
     const v = sensitiveValues({
       repos: [],

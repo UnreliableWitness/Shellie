@@ -66,7 +66,7 @@ describe('readConfluence', () => {
       fake.fetch,
       async () => {},
     );
-    const read = (choice = WHOLE, acceptLost = false) =>
+    const read = (choice = WHOLE, acceptLost = 0) =>
       readConfluence({ client, choice, copyDir, pictureCache, acceptLost });
     return { ...fake, client, read };
   }
@@ -378,7 +378,7 @@ describe('readConfluence', () => {
       const e = await read().catch((x: unknown) => x);
       expect(e).toBeInstanceOf(PagesLostError);
       expect((e as PagesLostError).lost).toBe(lost);
-      expect((await read(WHOLE, true)).pages).toHaveLength(all - lost);
+      expect((await read(WHOLE, lost)).pages).toHaveLength(all - lost);
     });
 
     it('does not count the pages of another wiki', async () => {
@@ -394,7 +394,7 @@ describe('readConfluence', () => {
 
     it('never takes an empty list as "all gone"', async () => {
       await copied([10]);
-      await expect(make({}).read(WHOLE, true)).rejects.toThrow(/no pages/);
+      await expect(make({}).read(WHOLE, 99)).rejects.toThrow(/no pages/);
       await fs.rm(copyDir, { recursive: true });
       expect((await make({}).read()).pages).toEqual([]);
     });
@@ -415,7 +415,7 @@ describe('readConfluence', () => {
                 })),
               })
             : undefined;
-        await expect(read(WHOLE, true)).rejects.toThrow(/part of the space/);
+        await expect(read(WHOLE, 99)).rejects.toThrow(/part of the space/);
       },
     );
 

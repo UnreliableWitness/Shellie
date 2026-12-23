@@ -254,7 +254,7 @@ describe('BrainAdd right column', () => {
     expect(card).not.toHaveTextContent('at task start');
     expect(card).toHaveTextContent('Sync after a refresh');
     expect(
-      screen.getByRole('button', { name: /Refresh wiki/ }),
+      screen.getByRole('button', { name: 'Refresh wiki' }),
     ).toBeInTheDocument();
   });
 

@@ -446,6 +446,7 @@ export type Services = {
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
     azure?: BrainHandlerDeps['azure'];
+    confluence?: BrainHandlerDeps['confluence'];
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
@@ -1382,6 +1383,7 @@ export function createHandlers(s: Services): Handlers {
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
     azure: brain.azure,
+    confluence: brain.confluence,
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,

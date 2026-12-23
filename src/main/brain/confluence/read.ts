@@ -57,8 +57,8 @@ export async function readConfluence(opts: {
   copyDir: string;
   /** Where downloaded pictures are kept, outside git. */
   pictureCache: string;
-  /** The person said the lost pages may go. */
-  acceptLost?: boolean;
+  /** The person said this many lost pages may go; more is a new question. */
+  acceptLost?: number;
 }): Promise<WikiRead> {
   const { client, choice } = opts;
   const pages = await listPages(client, choice);
@@ -72,7 +72,7 @@ export async function readConfluence(opts: {
 
   const items = await withParents(client, pages);
   const { kept, leftOut } = await choosePages(client, choice, items);
-  await checkMissing(client, choice, before, items, opts.acceptLost ?? false);
+  await checkMissing(client, choice, before, items, opts.acceptLost ?? 0);
 
   const paths = pagePaths(kept, items, choice);
   return convertPages({ ...opts, pages, kept, leftOut, paths });
@@ -199,7 +199,7 @@ async function checkMissing(
   { spaceId }: ConfluenceWiki,
   before: string[],
   items: Map<string, Item>,
-  accept: boolean,
+  accept: number,
 ): Promise<void> {
   const missing = before.filter((id) => !items.has(id));
   const states = await mapLimit(missing, REQUESTS, (id) =>
@@ -210,7 +210,7 @@ async function checkMissing(
       'Confluence listed only part of the space; the copied pages are left as they are',
     );
   const lost = states.filter((s) => s === null).length;
-  if (!accept && lost > LOST_PAGES && lost > before.length * LOST_PART)
+  if (lost > accept && lost > LOST_PAGES && lost > before.length * LOST_PART)
     throw new PagesLostError(lost);
 }
 

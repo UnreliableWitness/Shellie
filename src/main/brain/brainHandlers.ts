@@ -1,3 +1,10 @@
+import type { BrainRun } from '../../shared/brainRuns';
+import { followsWiki } from '../../shared/brainWiki';
+import {
+  refreshConfluence,
+  type ConfluenceRefresh,
+} from './confluence/refresh';
+import type { SiteStore } from './confluence/SiteStore';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
@@ -417,6 +424,12 @@ export type BrainHandlerDeps = {
   /** The brain's Claude terminal (main); absent in tests that do not open one. */
   terminals?: Pick<ReturnType<typeof createBrainTerminals>, 'open' | 'kill'>;
   mirrorAuth: (connectionId: string, gitUrl: string) => MirrorAuth;
+  /** This computer's sign-ins to Confluence; absent: none can be followed (tests). `fetchImpl`, `wait`: tests. */
+  confluence?: {
+    sites: SiteStore;
+    fetchImpl?: typeof fetch;
+    wait?: (ms: number) => Promise<void>;
+  };
   tracker: (connectionId: string) => {
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
   };
@@ -854,6 +867,29 @@ const formatOf = (file: string) => {
   return FORMATS.has(ext) ? ext : 'other';
 };
 
+/** How a wiki refresh ended, for the run log; a failure's counts say what only a person can put right. Null: it threw. */
+function wikiRun(
+  done: ConfluenceRefresh | null,
+): Pick<BrainRun, 'outcome' | 'counts'> {
+  const r = done?.result;
+  if (!r?.ok) {
+    const p = done?.problem;
+    return {
+      outcome: 'failed',
+      counts: !p ? {} : 'signIn' in p ? { signIn: 1 } : { lost: p.lost },
+    };
+  }
+  return {
+    outcome: r.added + r.changed + r.removed > 0 ? 'changed' : 'nothing',
+    counts: {
+      added: r.added,
+      changed: r.changed,
+      removed: r.removed,
+      pictures: r.attachments,
+      ...(r.leftOut === undefined ? {} : { leftOut: r.leftOut }),
+    },
+  };
+}
 export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
@@ -1283,6 +1319,10 @@ export function createBrainHandlers(
       jobs,
       keeper,
       newerShellie,
+      confluenceEmail:
+        d.confluence?.sites
+          .list()
+          .find((x) => x.siteUrl === b.confluence?.siteUrl)?.email ?? null,
     };
   };
   const sourceAdded = (
@@ -1341,60 +1381,75 @@ export function createBrainHandlers(
     await fn(b.path, await myInstall());
     changed(id);
   };
+  /** The brain when this computer may refresh its Confluence copy, else why not: only the keeper's does. */
+  const mayRefresh = async (id: string): Promise<Brain | string> => {
+    const b = d.brains.get(id);
+    if (!b) return 'This brain is no longer in Shellie';
+    if (b.archived) return ARCHIVED;
+    const me = await myInstall();
+    if (isAutomatic(b, me)) return b;
+    const keeper = await keeperOf(b.path, me);
+    return `This brain is refreshed on ${keeper?.name ?? 'its keeper'}'s Shellie`;
+  };
+  /** Refreshes the Azure DevOps wiki's copy, holding the brain's lock throughout. */
+  const refreshAzure = async (b: Brain): Promise<ConfluenceRefresh> => {
+    // The mirror commits in the brain folder: never while a job runs there (the runner retries its lock).
+    try {
+      if (!(await acquireLock(b.path)))
+        return { ran: false, result: { ok: false, message: BUSY } };
+    } catch (e) {
+      return { ran: true, result: { ok: false, message: errorMessage(e) } };
+    }
+    try {
+      return { ran: true, result: await mirror(b) };
+    } finally {
+      await releaseLock(b.path).catch(() => undefined);
+    }
+  };
   // One refresh per brain at a time (the button and the scheduler share it).
   const refreshing = new Map<string, Promise<RefreshResult>>();
   /** `byHand`: the Refresh button, not the scheduler or a task being set up. */
   const refresh = async (
     id: string,
     byHand = false,
+    acceptLost?: number,
   ): Promise<RefreshResult> => {
     const b = brainOf(id);
     // An archived brain's mirror stays as it is; the scheduler skips it, a click gets the answer.
     if (b.archived) return { ok: false, message: ARCHIVED };
     const startedAt = now().toISOString();
-    // A brain with no wiki chosen has no wiki runs: the page shows it as not set up.
-    const logRun = (r: RefreshResult | null) =>
-      b.wiki &&
-      recordRun(d.runs, {
-        brainId: id,
-        channel: 'wiki',
-        outcome: !r?.ok
-          ? 'failed'
-          : r.added + r.changed + r.removed > 0
-            ? 'changed'
-            : 'nothing',
-        startedAt,
-        byHand,
-        counts: r?.ok
-          ? {
-              added: r.added,
-              changed: r.changed,
-              removed: r.removed,
-              pictures: r.attachments,
-            }
-          : {},
-      });
-    // The mirror commits in the brain folder: never while a job runs there (the runner retries its lock).
-    let locked: boolean;
-    try {
-      locked = await acquireLock(b.path);
-    } catch (e) {
-      logRun(null);
-      return { ok: false, message: errorMessage(e) };
-    }
-    if (!locked) return { ok: false, message: BUSY };
     const started = Date.now();
-    let r: RefreshResult;
+    let done: ConfluenceRefresh | null = null;
     try {
-      r = await mirror(b);
-    } catch (e) {
-      logRun(null);
-      throw e;
+      done = b.confluence
+        ? await refreshConfluence(
+            {
+              git: d.git,
+              signIn: async (siteUrl) =>
+                (await d.confluence?.sites.get(siteUrl)) ?? null,
+              now,
+              still: () => mayRefresh(id),
+              fetchImpl: d.confluence?.fetchImpl,
+              wait: d.confluence?.wait,
+            },
+            acceptLost,
+          )
+        : await refreshAzure(b);
     } finally {
-      await releaseLock(b.path).catch(() => undefined);
+      // A brain with no wiki chosen has no wiki runs: the page shows it as not set up. Null: it threw.
+      if (followsWiki(b) && done?.ran !== false)
+        recordRun(d.runs, {
+          brainId: id,
+          channel: 'wiki',
+          ...wikiRun(done),
+          startedAt,
+          byHand,
+        });
     }
-    logRun(r);
+    const r = done.result;
+    if (!done.ran) return r;
     d.event('brain.refresh', {
+      wiki: b.confluence ? 'confluence' : 'azure',
       outcome: r.ok ? 'ok' : 'failed',
       pages: pagesBucket(r.ok ? r.pages : 0),
       ms: Date.now() - started,
@@ -1656,10 +1711,10 @@ export function createBrainHandlers(
       changed(id);
       return r;
     },
-    'brain:refresh': (id, background) => {
+    'brain:refresh': (id, background, acceptLost) => {
       const pending = refreshing.get(id);
       if (pending) return pending;
-      const p = refresh(id, background !== true).finally(() =>
+      const p = refresh(id, background !== true, acceptLost).finally(() =>
         refreshing.delete(id),
       );
       refreshing.set(id, p);

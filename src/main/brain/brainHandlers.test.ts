@@ -1,3 +1,6 @@
+import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { SITE, fakeConfluence, json } from './confluence/fakeConfluence';
+import { SiteStore } from './confluence/SiteStore';
 import { repositoryPageName } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
 import { ASK_LEFT_BY_QUIT } from '../../shared/brainAsk';
@@ -5378,6 +5381,7 @@ describe('brain handlers', () => {
         'https://dev.azure.com/org/Acme/_wiki/wikis/w1?pagePath=%2FHome',
       );
       expect(events.find((e) => e[0] === 'brain.refresh')?.[1]).toMatchObject({
+        wiki: 'azure',
         outcome: 'ok',
         pages: '1-10',
       });
@@ -5490,6 +5494,145 @@ describe('brain handlers', () => {
       expect(brains.get(v.id)?.lastRefreshAt).toBeNull();
       expect(events.find((e) => e[0] === 'brain.refresh')?.[1]).toMatchObject({
         outcome: 'failed',
+      });
+    });
+
+    describe('from Confluence', () => {
+      const space = {
+        kind: 'confluence' as const,
+        siteUrl: SITE,
+        spaceId: '1',
+        spaceKey: 'HB',
+        spaceName: 'Handbook',
+        rootPageId: null,
+        rootTitle: null,
+      };
+      let sites: SiteStore;
+      let recorded: RunInput[];
+      let fake: ReturnType<typeof fakeConfluence>;
+      beforeEach(async () => {
+        sites = new SiteStore(path.join(userData, 'sites.json'), fakeCrypto());
+        await sites.set({
+          siteUrl: SITE,
+          email: 'ann@acme.example',
+          token: 'secret-token',
+          apiBase: SITE,
+        });
+        recorded = [];
+        fake = fakeConfluence({
+          pages: [
+            { id: '10', title: 'Payroll', body: '<p>Hi</p>' },
+            { id: '11', title: 'Closed', parentId: '10' },
+          ],
+          restrictions: { '11': 'VIEW_RESTRICTED' },
+        });
+        h = createBrainHandlers({
+          ...deps,
+          confluence: { sites, fetchImpl: fake.fetch, wait: async () => {} },
+          runs: { record: (run) => recorded.push(run) },
+        });
+      });
+      const following = async () => {
+        const v = await h['brain:create'](NEW);
+        await brains.patch(v.id, { confluence: space });
+        return v;
+      };
+      const share = async (id: string, dir: string, keeper: string) => {
+        await writeOrigin(dir, {
+          format: 1,
+          organizationUrl: 'https://dev.azure.com/org',
+          project: 'Default',
+          name: 'Acme',
+          keeper: { installId: keeper, name: 'Dries' },
+          sharedAt: '2026-11-13T09:00:00.000Z',
+        });
+        await brains.patch(id, {
+          sharing: {
+            home: 'company',
+            remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+            repositoryId: 'r',
+            homeOrganizationUrl: 'https://dev.azure.com/org',
+            homeProject: 'Default',
+            joinedAt: '2026-11-13T09:00:00.000Z',
+            lastPullAt: null,
+            lastPushAt: null,
+            status: 'ok',
+            heldFile: null,
+          },
+        });
+      };
+
+      it('is logged and followed up as the other wiki is, and tells nobody what was read', async () => {
+        const v = await following();
+        await h['brain:update'](v.id, { options: { syncAfterRefresh: true } });
+        expect(await h['brain:refresh'](v.id)).toMatchObject({
+          ok: true,
+          added: 1,
+          leftOut: 1,
+        });
+        expect(brains.get(v.id)?.lastRefreshAt).not.toBeNull();
+        expect(enqueued).toEqual([[v.id, 'sync', null, { cause: 'refresh' }]]);
+        expect(recorded).toEqual([
+          expect.objectContaining({
+            channel: 'wiki',
+            outcome: 'changed',
+            byHand: true,
+            counts: {
+              added: 1,
+              changed: 0,
+              removed: 0,
+              pictures: 0,
+              leftOut: 1,
+            },
+          }),
+        ]);
+        const sent = events.find((e) => e[0] === 'brain.refresh')?.[1];
+        expect(sent).toEqual({
+          wiki: 'confluence',
+          outcome: 'ok',
+          pages: '1-10',
+          ms: expect.any(Number),
+        });
+        expect((await h['brain:get'](v.id)).confluenceEmail).toBe(
+          'ann@acme.example',
+        );
+      });
+
+      it('leaves in the run log what only a person can put right', async () => {
+        const v = await following();
+        fake.site.before = () => json({}, 401);
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        await sites.remove(SITE);
+        expect(await h['brain:refresh'](v.id)).toMatchObject({ ok: false });
+        expect(recorded.map((r) => [r.outcome, r.counts])).toEqual([
+          ['failed', { signIn: 1 }],
+          ['failed', { signIn: 1 }],
+        ]);
+        expect(brains.get(v.id)?.lastRefreshAt).toBeNull();
+      });
+
+      it('refreshes once when the button and the scheduler ask together', async () => {
+        const v = await following();
+        const [a, b] = await Promise.all([
+          h['brain:refresh'](v.id),
+          h['brain:refresh'](v.id, true),
+        ]);
+        expect(a).toBe(b);
+        expect(
+          fake.requests.filter((r) => r.url.includes('/spaces/1/pages')),
+        ).toHaveLength(1);
+      });
+
+      it("is the keeper's alone on a shared brain", async () => {
+        const v = await following();
+        await share(v.id, v.path, 'someone-else');
+        expect(await h['brain:refresh'](v.id)).toEqual({
+          ok: false,
+          message: "This brain is refreshed on Dries's Shellie",
+        });
+        expect(fake.requests).toEqual([]);
+        expect(recorded).toEqual([]);
+        expect(events.some((e) => e[0] === 'brain.refresh')).toBe(false);
       });
     });
 

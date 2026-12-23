@@ -747,6 +747,8 @@ export type BrainView = Brain & {
   keeper: BrainKeeper | null;
   /** A brain whose skills are newer than this Shellie knows (a colleague's update, or an older Shellie installed again): its jobs wait. */
   newerShellie: boolean;
+  /** Who is signed in on this computer to the Confluence site it follows; null: nobody, or it follows none. */
+  confluenceEmail: string | null;
 };
 
 /** Who keeps a shared brain (`me`: this install) and the members who could take it over (the keeper left out). */

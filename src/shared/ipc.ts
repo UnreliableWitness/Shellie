@@ -1199,9 +1199,12 @@ export type Channels = {
     result: { path: string };
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
-  /** `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart). */
+  /**
+   * `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart).
+   * `acceptLost`: the person agreed that this many pages Confluence no longer shows are removed.
+   */
   'brain:refresh': {
-    args: [brainId: string, background?: boolean];
+    args: [brainId: string, background?: boolean, acceptLost?: number];
     result: RefreshResult;
   };
   /**

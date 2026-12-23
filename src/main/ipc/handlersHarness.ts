@@ -346,6 +346,7 @@ export async function brainServices() {
     name?: string;
     index?: string;
     wiki?: BrainWiki;
+    confluence?: Brain['confluence'];
     options?: Partial<Brain['options']>;
   }): Promise<Brain> => {
     const name = b.name ?? 'Acme';
@@ -360,6 +361,7 @@ export async function brainServices() {
       project: b.project,
       path: dir,
       wiki: b.wiki ?? null,
+      confluence: b.confluence ?? null,
       options: b.options ?? {},
       createdAt: '2026-11-03T09:00:00.000Z',
     });
