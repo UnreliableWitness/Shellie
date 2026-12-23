@@ -149,7 +149,7 @@ describe('the Bot view of a task', () => {
     const finish = screen.getByRole('button', { name: 'Finish' });
     expect(finish).toBeDisabled();
     expect(finish).toHaveAccessibleDescription(
-      /Finish waits until it is done or you take over/,
+      /Take the task over, or let go of the item, first/,
     );
   });
 
@@ -232,6 +232,38 @@ describe('the Bot view of a task', () => {
     ).toBeVisible();
   });
 
+  it('gives the task back also when the project is not in Shellie any more', async () => {
+    const { calls } = show('building', {
+      'bot:get': () => {
+        throw new Error('The project is not in Shellie any more');
+      },
+      'build:letGo': () => ({
+        ok: true,
+        taskStays: true,
+        note: 'Nothing was changed on the work item.',
+      }),
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Take over' }),
+    ).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Let it go' }));
+    expect(screen.getByText('Let go of #1423?')).toBeVisible();
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Let it go' }).at(-1)!,
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'build:letGo')?.args).toEqual([
+        'c1',
+        'b1423',
+      ]),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices.at(-1)?.message).toContain(
+        'Nothing was changed on the work item.',
+      ),
+    );
+  });
+
   it('is loading while the build is not in the list yet', async () => {
     const { calls } = show('building', {
       'bot:get': () => botsView({ bots: [implementerCard()], builds: [] }),
@@ -303,7 +335,7 @@ describe('Finish of a bot’s task', () => {
     const button = await finish(name);
     expect(
       await screen.findByText(
-        `The Implementer is ${does} here. Finish waits until it is done or you take over.`,
+        `The Implementer is ${does} here. Take the task over, or let go of the item, first.`,
       ),
     ).toBeVisible();
     expect(button).toBeDisabled();
@@ -316,6 +348,6 @@ describe('Finish of a bot’s task', () => {
   it('does not wait for a build that is ready', async () => {
     const button = await finish('ready');
     await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.queryByText(/Finish waits/)).toBeNull();
+    expect(screen.queryByText(/Take the task over/)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import type { NotBuilt } from '../../../shared/botImplement';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -438,6 +439,30 @@ describe('questions that were not posted', () => {
       'This was a try with a draft of the bot, so it cannot be posted.',
     );
     expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
+  });
+
+  it.each<[NotBuilt, string]>([
+    [{ why: 'ok', says: null }, 'needs your OK first'],
+    [
+      { why: 'agent', says: 'OpenCode cannot build yet.' },
+      'It was not built. OpenCode cannot build yet.',
+    ],
+    [{ why: 'limit', says: null }, 'tokens for building were used up'],
+    [{ why: 'day', says: null }, 'that day had its one'],
+    [{ why: 'turn', says: null }, 'another build had its turn'],
+    [{ why: 'other', says: 'The item changed.' }, 'The item changed.'],
+  ])('says why a clear practice check was not built: %j', async (no, words) => {
+    await open(
+      implementRun({ ...nothing, result: 'clear', notBuilt: no }, practised),
+      {},
+      { bot: practisingBot },
+    );
+    expect(
+      screen.getByRole('region', { name: 'What came of it' }),
+    ).toHaveTextContent(words);
+    const page = screen.queryByRole('button', { name: 'Open the bot’s page' });
+    if (no.why === 'ok') expect(page).toBeVisible();
+    else expect(page).toBeNull();
   });
 
   it('nothing to post when it was clear; the comment that gives up is no question', async () => {

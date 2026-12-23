@@ -185,8 +185,11 @@ function HowItBuilds() {
           changed or new file, no open terminal. Files git ignores that were
           there when the task was set up, such as{' '}
           <span className="mono">node_modules</span> or a copied{' '}
-          <span className="mono">.env</span>, go with it. When Shellie cannot
-          tell, the task stays.
+          <span className="mono">.env</span>, go with it, and so does what was
+          written later in folders of build results, such as{' '}
+          <span className="mono">dist</span> or{' '}
+          <span className="mono">coverage</span>. When Shellie cannot tell, the
+          task stays.
         </p>
       </div>
     </section>

@@ -9,6 +9,7 @@ import type { BotCard, BotsView } from '../../../shared/botView';
 import type { BuildView } from '../../../shared/buildView';
 import { hhmm } from '../../format';
 import type { BotLine } from './botWords';
+import { holdsRepositoryWords } from './buildWords';
 
 /**
  * What the Implementer's page and the lists say of building on this computer: whether it may, with what, what it is at,
@@ -64,25 +65,33 @@ export type BuildLine = {
 /** What the bot builds here now, or why it builds nothing, a line each. Empty when there is nothing to say. */
 export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
   const { building } = v;
-  if (!building || card.bot.kind !== 'implementer' || !isOn(v, card)) return [];
+  if (!building || card.bot.kind !== 'implementer') return [];
+  const on = isOn(v, card);
   if (building.unread !== undefined)
-    return [{ tone: 'warn', text: building.unread }];
+    return on ? [{ tone: 'warn', text: building.unread }] : [];
   const out: BuildLine[] = [];
   const now = building.current;
   if (now) {
     const what = `#${now.itemId} ${now.itemTitle}`;
     const runId = v.builds.find((b) => b.id === now.id)?.runId;
     out.push({
-      tone: now.waits?.yours ? 'warn' : now.going ? 'work' : 'calm',
+      tone:
+        now.waits?.yours || now.waits?.standsStill
+          ? 'warn'
+          : now.going
+            ? 'work'
+            : 'calm',
       text: !now.here
-        ? (now.waits?.yours && now.waits.says) ||
-          `This computer builds one item at a time, and ${what} in ${now.project} has its turn.`
+        ? (now.waits?.says ??
+          `This computer builds one item at a time, and ${what} in ${now.project} has its turn.`)
         : now.waits
           ? `The build of ${what} waits. ${now.waits.says}`
           : `Building ${what}.`,
       ...(now.here && runId ? { runId } : {}),
     });
   }
+  // A bot that is off builds nothing, but the build it left half done is there to go on with or to end.
+  if (!on) return now?.here ? out : [];
   if (building.newer) out.push({ tone: 'warn', text: building.newer });
   if (asksToBuild(v, card))
     return [
@@ -104,15 +113,24 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
   for (const r of building.resting)
     out.push({
       tone: 'warn',
-      text: `${r.says.replace(/([^.!?])$/, '$1.')} Nothing is built there until ${hhmm(r.until)}.`,
+      text: `${r.says.replace(/([^.!?])$/, '$1.')} Nothing is built there until ${r.until === null ? 'you try that build again, or its setup changes' : hhmm(r.until)}.`,
+      ...(r.until === null && r.runId ? { runId: r.runId } : {}),
     });
   return out;
 }
 
-/** The builds that go nowhere until the person does something: done, stuck, or stopped for them. */
+/**
+ * The builds that go nowhere until the person does something: done, stuck, or stopped for them; one that waits for a
+ * bot that is off, gone or long paused; and one whose setup failed so often that its repository waits too.
+ */
 export const buildsForYou = (v: BotsView): BuildView[] =>
   v.builds.filter(
-    (b) => b.state === 'ready' || b.state === 'stuck' || b.waits?.yours,
+    (b) =>
+      b.state === 'ready' ||
+      b.state === 'stuck' ||
+      b.waits?.yours ||
+      b.waits?.standsStill ||
+      b.holdsRepository !== null,
   );
 
 /** Such a build in a row: what it is, and what it waits for. */
@@ -123,6 +141,18 @@ export function buildWaitsWords(b: BuildView): { text: string; sub?: string } {
       text: `stuck on ${on}`,
       sub: b.stuck?.question ?? b.stuck?.reason,
     };
+  if (b.holdsRepository !== null)
+    return {
+      text: `could not set up a task for ${on}`,
+      sub: [b.reason, holdsRepositoryWords(b.holdsRepository)]
+        .filter(Boolean)
+        .join(' '),
+    };
+  if (b.waits?.standsStill && !b.waits.yours)
+    return {
+      text: `half done with ${on}`,
+      sub: [b.waits.says, b.waits.holds].filter(Boolean).join(' '),
+    };
   if (b.state !== 'ready')
     return { text: `waits for you on ${on}`, sub: b.waits?.says };
   if (b.pulls.length > 0)
@@ -131,9 +161,8 @@ export function buildWaitsWords(b: BuildView): { text: string; sub?: string } {
       sub: b.reason ?? undefined,
     };
   return {
-    text: `built ${on}. Open the pull request?`,
-    sub: b.practising
-      ? 'The bot is practising: nothing leaves this computer until you open it.'
-      : undefined,
+    text: `built ${on}`,
+    // Here it is read whole, however long the title is.
+    sub: `Open the pull request?${b.practising ? ' The bot is practising: nothing leaves this computer until you open it or take it over.' : ''}`,
   };
 }
