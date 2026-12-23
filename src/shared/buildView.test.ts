@@ -424,6 +424,23 @@ describe('the steps', () => {
     ]);
   });
 
+  it('has what was set aside, also when only staged work was', () => {
+    const aside = {
+      repo: 'shop-api',
+      ref: 'refs/shellie/aside/b1/r1',
+      files: [],
+      gone: [],
+      more: 0,
+      loose: 0,
+    };
+    const tidy = aTidy({
+      at: 'over',
+      came: 'time',
+      aside: [{ ...aside, repoId: 'r1', commit: 'c9' }],
+    });
+    expect(view({ rounds: [aRound()], tidy }).aside).toEqual([aside]);
+  });
+
   it('has the tidying up as a part of building, with its time', () => {
     const rounds = [
       aRound({ report: aDone(), checks: [aCheck()], workedMs: 1000 }),

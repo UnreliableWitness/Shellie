@@ -1,12 +1,15 @@
 import type { BuildView } from '../../../shared/buildView';
 
-/** For bash, zsh and PowerShell alike. */
-const quoted = (text: string): string =>
-  /^[\w./:-]+$/.test(text)
-    ? text
-    : text.includes("'")
-      ? `"${text}"`
-      : `'${text}'`;
+/**
+ * As one word in bash, zsh and PowerShell, which also takes curly quotes for quotes; null for a name that cannot be
+ * told safely to all three.
+ */
+function quoted(text: string): string | null {
+  if (/^[\w./:-]+$/.test(text)) return text;
+  if (/\p{Cc}/u.test(text)) return null;
+  if (!/['‘’‚‛]/.test(text)) return `'${text}'`;
+  return /[$`"“”„\\!]/.test(text) ? null : `"${text}"`;
+}
 
 /** What the tidying up had done and Shellie took out of the folder, and how a person gets it back. */
 export function BuildAside({ b }: { b: BuildView }) {
@@ -21,7 +24,7 @@ export function BuildAside({ b }: { b: BuildView }) {
         back.
       </p>
       {b.aside.map((a) => {
-        const [file] = a.files;
+        const file = a.files.find((f) => quoted(f) !== null);
         const commands = [
           ...(file
             ? [
@@ -37,6 +40,9 @@ export function BuildAside({ b }: { b: BuildView }) {
         return (
           <div key={a.ref} className="build-part">
             <h4>{a.repo}</h4>
+            {a.files.length + a.gone.length === 0 && (
+              <p>No file is different. What was staged or committed is kept.</p>
+            )}
             <ul className="build-names">
               {a.files.map((f) => (
                 <li key={f}>{f}</li>

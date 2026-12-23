@@ -175,6 +175,50 @@ describe('the Bot view of a task', () => {
     expect(screen.getByText(/finds and works around/)).toBeVisible();
   });
 
+  it('gives no command that a file name could change', async () => {
+    const b = sampleBuild('tidiedBack');
+    const [a] = b.aside;
+    const one = (repo: string, files: string[]) => ({
+      ...a,
+      ref: `refs/shellie/aside/b/${repo}`,
+      repo,
+      files,
+      gone: [],
+      loose: 0,
+    });
+    const aside = [
+      one('bad', ["it's $(id).ts", "it's `id`.ts", 'it’s $(id).ts']),
+      one('mixed', ["it's $(id).ts", "it's.ts"]),
+      one('spaced', ['$(id) x.ts']),
+      one('staged', []),
+    ];
+    show('tidiedBack', {
+      'bot:get': () =>
+        botsView({
+          bots: [implementerCard()],
+          builds: [{ ...b, aside }],
+          building: sampleBuilding([b]),
+        }),
+    });
+    const kept = await screen.findByRole('region', {
+      name: 'Kept from the tidying up',
+    });
+    const commands = [...kept.querySelectorAll('code')].map(
+      (c) => c.textContent,
+    );
+    expect(commands).toEqual([
+      'git branch kept-1423 refs/shellie/aside/b/bad',
+      'git show "refs/shellie/aside/b/mixed:it\'s.ts"',
+      'git checkout refs/shellie/aside/b/mixed -- "it\'s.ts"',
+      'git branch kept-1423 refs/shellie/aside/b/mixed',
+      "git show 'refs/shellie/aside/b/spaced:$(id) x.ts'",
+      "git checkout refs/shellie/aside/b/spaced -- '$(id) x.ts'",
+      'git branch kept-1423 refs/shellie/aside/b/spaced',
+      'git branch kept-1423 refs/shellie/aside/b/staged',
+    ]);
+    expect(kept).toHaveTextContent('No file is different');
+  });
+
   it('is not there for a person’s task', async () => {
     useStore.setState({ tasks: [{ ...task, botBuild: undefined }] });
     const { calls } = installFakeApi(handlers('building'));

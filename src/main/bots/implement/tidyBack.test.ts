@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Build, Tidy } from '../../../shared/botBuild';
@@ -332,6 +338,71 @@ it('goes on from files that were only partly put back', async () => {
   expect([head(), status()]).toEqual([kept, '']);
 });
 
+it('goes back over a file where a folder was, and not over a folder where a file was', async () => {
+  mkdirSync(at('lib'));
+  commitFile(worktree, 'lib/a.ts', 'one\n');
+  kept = head();
+  build.rounds = [
+    aRound({
+      report: aDone(),
+      checks: await checkRound(deps, { ...build, rounds: [] }, signal),
+    }),
+  ];
+  rmSync(at('lib'), { recursive: true });
+  write('lib', 'a file\n');
+  await ended();
+  expect(await back()).toBe(true);
+  expect([head(), status(), read('lib/a.ts')]).toEqual([kept, '', 'one\n']);
+  expect(inAside('lib')).toBe('a file\n');
+
+  rmSync(at('total.ts'));
+  mkdirSync(at('total.ts'));
+  write('total.ts/x.ts', 'half\n');
+  await ended();
+  expect(await setAside(deps, build, signal)).toMatchObject({
+    why: expect.stringContaining('folder'),
+    whole: true,
+  });
+  expect(read('total.ts/x.ts')).toBe('half\n');
+});
+
+it('does not write over an ignored file that came at the last moment', async () => {
+  write('.gitignore', 'total.ts\n');
+  git(worktree, 'rm', '-q', 'total.ts');
+  git(worktree, 'add', '.gitignore');
+  git(worktree, 'commit', '-qm', 'Out of git');
+  await ended();
+  build.tidy!.aside = (await setAside(deps, build, signal)) as Tidy['aside'];
+  let trees = 0;
+  const undo = gitWith((args) => {
+    // The second is right before the write; what comes after it is only reading.
+    if (args.includes('write-tree')) trees += 1;
+    else if (trees === 2 && !existsSync(at('total.ts')))
+      write('total.ts', 'mine\n');
+  });
+  expect(await back()).toBe(false);
+  undo();
+  expect(read('total.ts')).toBe('mine\n');
+});
+
+it('runs no hook of the project', async () => {
+  const hooks = path.join(clone, '.git', 'hooks');
+  mkdirSync(hooks, { recursive: true });
+  commitFile(worktree, 'total.ts', 'two\n');
+  write('basket.ts', 'half\n');
+  await ended();
+  for (const h of ['reference-transaction', 'post-index-change'])
+    writeFileSync(
+      path.join(hooks, h),
+      '#!/bin/sh\necho "$0" >> "$(git rev-parse --git-common-dir)/ran"\n',
+      { mode: 0o755 },
+    );
+  const aside = await setAside(deps, build, signal);
+  build.tidy!.aside = aside as Tidy['aside'];
+  expect(await back()).toBe(true);
+  expect(existsSync(path.join(clone, '.git', 'ran'))).toBe(false);
+});
+
 it('leaves what a person did after that alone', async () => {
   commitFile(worktree, 'total.ts', 'two\n');
   await ended();
@@ -469,6 +540,61 @@ describe('through the pipeline', () => {
     expect(git(worktree, 'log', '--format=%s', '-1')).not.toContain('Shellie');
   });
 
+  const renamed = async (from: string, to: string) => {
+    // Through another name: a disk that does not tell capitals apart has one file for both.
+    git(worktree, 'mv', from, 'between');
+    git(worktree, 'mv', 'between', to);
+    git(worktree, 'commit', '-qm', 'Capitals');
+    await ended();
+    return { head: head(), status: '' };
+  };
+  it('does not go back over a file that got other capitals', async () => {
+    const was = await renamed('total.ts', 'Total.ts');
+    expect(await goOn()).toEqual(was);
+    expect(build.tidy).toMatchObject({
+      stayed: expect.stringContaining('capitals'),
+      free: true,
+      aside: [],
+    });
+    expect(read('Total.ts')).toBe('one\n');
+  });
+
+  it('nor over a folder that did', async () => {
+    mkdirSync(at('lib'));
+    commitFile(worktree, 'lib/a.ts', 'one\n');
+    build.rounds = [
+      aRound({
+        report: aDone(),
+        checks: await checkRound(deps, { ...build, rounds: [] }, signal),
+      }),
+    ];
+    const was = await renamed('lib', 'Lib');
+    expect(await goOn()).toEqual(was);
+    expect(build.tidy?.stayed).toContain('capitals');
+    expect(read('Lib/a.ts')).toBe('one\n');
+  });
+
+  it('does not go back in a sparse checkout', async () => {
+    commitFile(worktree, 'total.ts', 'two\n');
+    git(worktree, 'sparse-checkout', 'set', '--no-cone', '/*', '!README.md');
+    await ended();
+    const was = { head: head(), status: '' };
+    expect(await goOn()).toEqual(was);
+    expect(build.tidy?.stayed).toContain('sparse');
+  });
+
+  it('does not call a file the person’s that git ignored since the tidying up', async () => {
+    write('.gitignore', 'half.log\n');
+    git(worktree, 'add', '.gitignore');
+    git(worktree, 'commit', '-qm', 'Ignore');
+    write('half.log', 'x\n');
+    await ended();
+    expect(await goOn()).toBeNull();
+    expect(build).toMatchObject({ waitsFor: 'person', tidy: { stayed: null } });
+    expect(build.reason).toContain('half.log');
+    expect(build.reason).not.toContain('did not make them');
+  });
+
   it('goes back over a file taken out of git and staged', async () => {
     git(worktree, 'rm', '-q', 'total.ts');
     await ended();
@@ -487,7 +613,7 @@ describe('through the pipeline', () => {
     expect(build).toMatchObject({
       state: 'waiting',
       waitsFor: 'person',
-      reason: expect.stringContaining('stopped while it tidied up'),
+      reason: expect.stringContaining('The bot tidied up here'),
       tidy: { stayed: expect.stringContaining('cannot'), free: true },
     });
     expect(build.reason).not.toContain('did not make them');

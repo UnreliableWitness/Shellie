@@ -54,13 +54,16 @@ export async function tidyLeft(
     const { head, branch } = now;
     if (head === null || branch === null) return null;
     const root = place.worktreePath;
-    const tip = await d.git
-      .run(root, ['rev-parse', '--verify', `refs/heads/${place.branch}`])
-      .catch((e: unknown) => {
+    const tip = await ownGit(
+      d,
+      root,
+    )(['rev-parse', '--verify', `refs/heads/${place.branch}`]).catch(
+      (e: unknown) => {
         // The branch has another name now: the check says so.
         if (e instanceof GitError) return null;
         throw e;
-      });
+      },
+    );
     if (tip === null) return null;
     left.push({
       repoId: repo.id,
@@ -119,19 +122,29 @@ async function withIndex<T>(
   }
 }
 
+/** Shellie's own housekeeping: no hook of the project runs for it. */
+const ownGit =
+  (d: CheckDeps, root: string) =>
+  (args: string[], opts?: Parameters<CheckDeps['git']['run']>[2]) =>
+    d.git.run(
+      root,
+      [
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'core.splitIndex=false',
+        ...args,
+      ],
+      opts,
+    );
+const lines = (files: string[]) => files.map((f) => `${f}\0`).join('');
+
 function gitWith(d: CheckDeps, root: string, index: string) {
-  const flags = [
-    // Shellie's own housekeeping: no hook of the project runs for it.
-    '-c',
-    'core.hooksPath=/dev/null',
-    '-c',
-    'core.fsmonitor=false',
-    '-c',
-    'core.splitIndex=false',
-  ];
-  const git = (args: string[]) => d.git.run(root, [...flags, ...args]);
+  const git = ownGit(d, root);
   const beside = (args: string[], input?: string) =>
-    d.git.run(root, [...flags, ...args], {
+    git(args, {
       env: { GIT_INDEX_FILE: index },
       ...(input === undefined ? {} : { input }),
     });
@@ -142,46 +155,31 @@ function gitWith(d: CheckDeps, root: string, index: string) {
   /** The index beside becomes `from`, with these files as they are on disk now, also when git ignores them. */
   const fromDisk = async (from: string, files: string[]): Promise<string> => {
     await beside(['read-tree', from]);
-    const { names, twins } = await twinsApart(root, files);
-    const update = async (how: string[], paths: string[]) => {
-      if (paths.length > 0)
-        await beside(
-          ['update-index', ...how, '-z', '--stdin'],
-          paths.map((f) => `${f}\0`).join(''),
-        );
-    };
-    await update(['--force-remove'], twins);
-    await update(['--add', '--remove', '--replace'], names);
+    if (files.length > 0)
+      await beside(
+        ['update-index', '--add', '--remove', '--replace', '-z', '--stdin'],
+        lines(files),
+      );
     return (await beside(['write-tree'])).trim();
   };
   return { git, beside, between, fromDisk };
 }
 
-/** Names that are one file on a disk that does not tell capitals apart: the one the disk has, and its `twins`. */
-async function twinsApart(
-  root: string,
-  files: string[],
-): Promise<{ names: string[]; twins: string[] }> {
-  const by = new Map<string, string[]>();
-  for (const f of new Set(files)) {
-    const key = f.toLowerCase();
-    by.set(key, [...(by.get(key) ?? []), f]);
-  }
-  const names: string[] = [];
-  const twins: string[] = [];
-  for (const same of by.values()) {
-    if (same.length === 1) {
-      names.push(same[0]);
-      continue;
+/** Whether two of these are one path on a disk that does not tell capitals apart, the folders they are in too. */
+function differInCapitals(files: string[]): boolean {
+  const seen = new Map<string, string>();
+  for (const file of files)
+    for (let at = file; at !== '.'; at = path.posix.dirname(at)) {
+      const key = at.normalize('NFC').toLowerCase();
+      if ((seen.get(key) ?? at) !== at) return true;
+      seen.set(key, at);
     }
-    const dir = path.join(root, path.dirname(same[0]));
-    const there = new Set(await fs.readdir(dir).catch(() => []));
-    const real = same.filter((f) => there.has(path.basename(f)));
-    names.push(...(real.length > 0 ? real : same));
-    if (real.length > 0) twins.push(...same.filter((f) => !real.includes(f)));
-  }
-  return { names, twins };
+  return false;
 }
+
+/** What is there under this name, a link itself and not what it leads to; null when nothing is. */
+const thereAt = (root: string, file: string) =>
+  fs.lstat(path.join(root, file)).catch(() => null);
 
 const refOf = (build: Tidied, repoId: string): string =>
   `refs/shellie/aside/${[build.id, repoId].map((x) => x.replace(/[^\w-]/g, '_')).join('/')}`;
@@ -222,6 +220,17 @@ async function asideOf(
       return cannot(
         `a submodule of ${repo.name} changed too, which Shellie does not put back`,
       );
+    const sparse = await git([
+      'config',
+      '--type=bool',
+      '--default=false',
+      '--get',
+      'core.sparseCheckout',
+    ]);
+    if (sparse.trim() === 'true')
+      return cannot(
+        `${repo.name} is a sparse checkout, which Shellie does not put back`,
+      );
     for (const name of ['rebase-merge', 'rebase-apply']) {
       const at = (await git(['rev-parse', '--git-path', name])).trim();
       if (await pathExists(path.resolve(root, at)))
@@ -232,17 +241,28 @@ async function asideOf(
     const changed = zeros(
       await git(['diff', '--name-only', '--no-renames', '-z', from]),
     ).filter((f) => !own.has(f));
-    const tree = await fromDisk(from, [
-      ...was.files.map((f) => f.file),
-      ...changed,
-      ...moved.map((c) => c.file),
-    ]);
+    const names = [
+      ...new Set([
+        ...was.files.map((f) => f.file),
+        ...changed,
+        ...moved.map((c) => c.file),
+      ]),
+    ];
+    if (differInCapitals(names))
+      return cannot(
+        `names in ${repo.name} changed only in their capitals, which Shellie does not put back`,
+      );
+    for (const f of names)
+      if ((await thereAt(root, f))?.isDirectory())
+        return cannot(
+          `a file of ${repo.name} became a folder, which Shellie does not put back`,
+        );
+    const tree = await fromDisk(from, names);
     const treeOf = async (c: string) =>
       (await git(['rev-parse', `${c}^{tree}`])).trim();
     const commitOf = async (t: string, parents: string[], says: string) =>
       (
-        await d.git.run(
-          root,
+        await git(
           [
             'commit-tree',
             t,
@@ -319,7 +339,7 @@ export async function setAside(
     }
   }
   for (const { aside, root } of all)
-    await d.git.run(root, ['update-ref', aside.ref, aside.commit]);
+    await ownGit(d, root)(['update-ref', aside.ref, aside.commit]);
   return all.map((x) => x.aside);
 }
 
@@ -357,7 +377,8 @@ export async function putBack(
         x.place.worktreePath,
         async ({ git, beside, between, fromDisk }) => {
           const { commit } = aside;
-          const files = (await between(commit, to)).map((c) => c.file);
+          const changes = await between(commit, to);
+          const files = changes.map((c) => c.file);
           const disk = await fromDisk(commit, files);
           const other = new Set((await between(to, disk)).map((c) => c.file));
           // A file that is gone is in the commit.
@@ -378,17 +399,24 @@ export async function putBack(
               },
             );
           }
+          // Git writes over a file that it does not know and that is ignored, so once more, right before it does.
+          for (const c of await between(disk, to))
+            if (
+              c.status === 'A' &&
+              (await thereAt(x.place.worktreePath, c.file))
+            )
+              return false;
           try {
             await beside(move);
             await git(['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
             // The files are there already: only the branch and the index follow.
             await git(['reset', '--quiet', '--mixed', to]);
             // With other line ends on disk than before, git takes a file for changed by its size alone.
-            await d.git.run(
-              x.place.worktreePath,
-              ['update-index', '--add', '--remove', '-z', '--stdin'],
-              { input: files.map((f) => `${f}\0`).join('') },
-            );
+            const kept = changes.filter((c) => c.status !== 'D');
+            if (kept.length > 0)
+              await git(['update-index', '-z', '--stdin'], {
+                input: lines(kept.map((c) => c.file)),
+              });
           } catch (e) {
             if (!(e instanceof GitError)) throw e;
             throw new Error(
@@ -415,14 +443,10 @@ export async function tidiedFiles(
   for (const { place, repo } of await looksOf(d, build, signal)) {
     const from = checked.get(repo.id);
     if (!from) continue;
-    const diff = await d.git.run(place.worktreePath, [
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '-z',
-      from,
-      'HEAD',
-    ]);
+    const diff = await ownGit(
+      d,
+      place.worktreePath,
+    )(['diff', '--name-only', '--no-renames', '-z', from, 'HEAD']);
     files += zeros(diff).length;
   }
   return files;

@@ -692,8 +692,8 @@ function inTheWay(r: BuildRound, tidy?: Tidy): string | null {
     const files = failedChecks(r)
       .filter((c) => c.what === 'clean')
       .flatMap((c) => c.files.map((f) => `${c.repo}/${f}`));
-    if (tidy?.stayed && whose === 'builder')
-      return `These files are not committed: ${listed(files)}. The bot was stopped while it tidied up, so they can be its own or somebody else's. Commit what is good and take the rest out of the task's folder.`;
+    if (tidy && (tidy.stayed || tidy.aside.length > 0))
+      return `These files are not committed: ${listed(files)}. The bot tidied up here, so they can be its own or somebody else's. Commit what is good and take the rest out of the task's folder.`;
     return `These files are not committed, and the bot did not make them: ${listed(files)}. Commit them or take them out of the task's folder.`;
   }
   const moved = failedChecks(r).filter(

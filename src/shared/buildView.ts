@@ -875,16 +875,16 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     },
     round: { now: b.rounds.length - b.roundsBefore, of: roundsOf(b) },
     rounds: b.rounds.map(roundView),
-    aside: (b.tidy?.aside ?? [])
-      .filter((a) => a.files.length + a.gone.length > 0)
-      .map(({ repo, ref, files, gone, more, loose }) => ({
+    aside: (b.tidy?.aside ?? []).map(
+      ({ repo, ref, files, gone, more, loose }) => ({
         repo,
         ref,
         files,
         gone,
         more,
         loose,
-      })),
+      }),
+    ),
     tidying: tidying && tidying !== 'over' ? tidying : null,
     repositories: b.repositories.map((name) => {
       const w = f.task?.workspaces.find((x) => nameOf(x) === name);
