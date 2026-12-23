@@ -34,6 +34,7 @@ let deps: CheckDeps;
 let build: Build;
 let kept: string;
 
+const onWindows = process.platform === 'win32';
 const at = (file: string) => path.join(worktree, file);
 const write = (file: string, text: string) => writeFileSync(at(file), text);
 const read = (file: string) => readFileSync(at(file), 'utf8');
@@ -170,7 +171,8 @@ it('goes back to exactly the commit that was checked, and says where the rest is
 });
 
 it('keeps in git what was not committed, also what was staged and changed since', async () => {
-  const odd = `a "b" é ü 'c'.ts`;
+  // Windows has no double quotes in a name.
+  const odd = onWindows ? `a b é ü 'c'.ts` : `a "b" é ü 'c'.ts`;
   write('basket.ts', 'staged\n');
   git(worktree, 'add', 'basket.ts');
   write('basket.ts', 'half\n');
@@ -293,15 +295,30 @@ it('comes to the same when it was cut off before or after any of its commands', 
     await ended();
   };
   let commands = 0;
+  /** The ones that change the folder, a branch or a ref. */
+  const changing: number[] = [];
   await start();
-  const undo = gitWith(() => {
+  const undo = gitWith((args) => {
     commands += 1;
+    if (
+      ['update-ref', 'symbolic-ref', 'reset'].some((c) => args.includes(c)) ||
+      (args.includes('read-tree') && args.includes('-u'))
+    )
+      changing.push(commands);
   });
   expect(await back()).toBe(true);
   undo();
   expect(commands).toBeGreaterThan(20);
+  expect(changing.length).toBeGreaterThan(3);
   // After one is before the next, so only the last one has an after.
-  for (let cut = 1; cut <= commands + 1; cut++) {
+  const all = Array.from({ length: commands + 1 }, (_, i) => i + 1);
+  // Git is slow to start on Windows: there only those that change something, before and after.
+  const cuts = onWindows
+    ? all.filter(
+        (n) => changing.includes(n) || changing.includes(n - 1) || n > commands,
+      )
+    : all;
+  for (const cut of cuts) {
     const name = `command ${cut}`;
     await start();
     let n = 0;
@@ -319,7 +336,7 @@ it('comes to the same when it was cut off before or after any of its commands', 
     expect(git(worktree, 'branch', '--show-current').trim(), name).toBe(BRANCH);
     expect(inAside('new.ts'), name).toBe('half\n');
   }
-}, 120_000);
+}, 300_000);
 
 it('goes on from files that were only partly put back', async () => {
   commitFile(worktree, 'total.ts', 'two\n');
