@@ -28,6 +28,8 @@ const MAX_WAIT_MS = 60_000;
 const MAX_TRIES = 4;
 const MAX_REDIRECTS = 5;
 const PASSING = new Set([429, 502, 503, 504]);
+/** How Confluence answers someone who may not see a thing. */
+const HIDDEN = new Set([401, 403, 404]);
 
 /**
  * What a page can hang under and the address of each kind. `other` is what Atlassian gives no restriction check for
@@ -104,10 +106,35 @@ export class ConfluenceClient {
     this.authorization = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
   }
 
-  /** Throws unless the sign-in is accepted. */
-  async check(): Promise<void> {
-    // Somebody is waiting for the answer: no second tries.
-    await this.json('/wiki/api/v2/spaces?limit=1', z.object({}), 1);
+  /**
+   * Throws unless the sign-in is accepted. A wrong or expired token is not refused: Confluence answers as to an
+   * anonymous visitor, with 404 or, on a site open to all, with only what everyone may see.
+   */
+  async check(tries = MAX_TRIES): Promise<void> {
+    const orNull = async <T>(asked: Promise<T>): Promise<T | null> => {
+      try {
+        return await asked;
+      } catch (e) {
+        if (e instanceof ConfluenceError && HIDDEN.has(e.status ?? 0))
+          return null;
+        throw e;
+      }
+    };
+    const me = await orNull(
+      this.json(
+        '/wiki/rest/api/user/current',
+        z.object({ type: z.string() }),
+        tries,
+      ),
+    );
+    if (me && me.type !== 'anonymous') return;
+    // A token with scopes may read spaces and not be told whose it is.
+    const reads =
+      !me &&
+      (await orNull(
+        this.json('/wiki/api/v2/spaces?limit=1', z.object({}), tries),
+      ));
+    if (!reads) throw this.refused();
   }
 
   spaces(): Promise<Space[]> {
@@ -119,6 +146,14 @@ export class ConfluenceClient {
     return this.list(
       `/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&body-format=storage&limit=250`,
       PageSchema,
+    );
+  }
+
+  /** Every current page of a space, without its text: what a person chooses from. */
+  pageTitles(spaceId: string): Promise<Container[]> {
+    return this.list(
+      `/wiki/api/v2/spaces/${encodeURIComponent(spaceId)}/pages?status=current&limit=250`,
+      ContainerSchema,
     );
   }
 
@@ -311,16 +346,14 @@ export async function connectSite(
 ): Promise<ConfluenceSignIn> {
   const attempt = async (apiBase: string): Promise<ConfluenceSignIn> => {
     const signIn = { ...input, apiBase };
-    await new ConfluenceClient(signIn, fetchImpl).check();
+    // Somebody is waiting for the answer: no second tries.
+    await new ConfluenceClient(signIn, fetchImpl).check(1);
     return signIn;
   };
   try {
     return await attempt(input.siteUrl);
   } catch (e) {
-    const refused =
-      e instanceof ConfluenceError &&
-      (e.kind === 'unauthorized' || e.status === 403);
-    if (!refused) throw e;
+    if (!(e instanceof ConfluenceError && e.kind === 'unauthorized')) throw e;
     const cloudId = await cloudIdOf(input.siteUrl, fetchImpl);
     if (!cloudId) throw e;
     return attempt(`https://api.atlassian.com/ex/confluence/${cloudId}`);

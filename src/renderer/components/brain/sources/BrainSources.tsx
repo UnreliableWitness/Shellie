@@ -93,7 +93,12 @@ export function BrainSources({
   conflicts: number;
   active: boolean;
   initial?: SourceId;
-  onAction: (action: SourceAction, row: SourceId) => Promise<void> | void;
+  /** `lost`: with `accept-lost`, how many pages may go. */
+  onAction: (
+    action: SourceAction,
+    row: SourceId,
+    lost?: number,
+  ) => Promise<void> | void;
   onRefreshAll: () => Promise<void> | void;
   /** Whether the panel shows the trouble of a brain in a Teams folder now. */
   onTeamsShown?: (shown: boolean) => void;
@@ -164,8 +169,10 @@ export function BrainSources({
     return () => tellShown.current?.(false);
   }, [teamsShown]);
 
-  const act = (action: SourceAction, row: SourceId) =>
-    run(`${row}:${action}`, () => onAction(action, row));
+  const act = (action: SourceAction, row: SourceId, lost?: number) =>
+    run(`${row}:${action}`, () =>
+      lost === undefined ? onAction(action, row) : onAction(action, row, lost),
+    );
   const since = inputs?.runs.ok && model ? inputs.runs.value.since : null;
   const young =
     since !== null && model !== null && recordedDays(since, model.now) < 14;
@@ -280,7 +287,7 @@ export function BrainSources({
               row={selected}
               brain={brain}
               pending={(action) => pending(`${selected.id}:${action}`)}
-              onAction={(action) => act(action, selected.id)}
+              onAction={(action, lost) => act(action, selected.id, lost)}
             />
           </div>
 

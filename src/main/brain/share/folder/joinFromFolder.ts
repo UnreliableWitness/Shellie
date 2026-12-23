@@ -1,4 +1,5 @@
 /** Joining a brain from its Teams folder: as `joinBrain`, with the folder's change files instead of a clone. */
+import { readConfluenceFile, sharedWiki } from '../confluenceFile';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BrainSchema, type Brain } from '../../../../shared/brain';
@@ -109,7 +110,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
         connectionId: connection.id,
         project: marker.project,
         path: dir,
-        wiki: shared?.wiki ?? null,
+        ...sharedWiki(shared, await readConfluenceFile(dir)),
         templatesVersion: shared?.templatesVersion ?? 0,
         lastRefreshAt: shared?.lastRefreshAt ?? null,
         lastDigestAt: shared?.lastDigestAt ?? null,

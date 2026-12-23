@@ -52,6 +52,7 @@ import {
   withPrivateIndex,
 } from './gitUtil';
 import { forgetFolder } from './folder/exchange';
+import { CONFLUENCE_FILE, writeConfluenceFile } from './confluenceFile';
 import { setCommitIdentity } from './keeper';
 import {
   findSignIn,
@@ -481,7 +482,7 @@ export async function freshShareCommit(
     name: await localConfig(git, dir, 'user.name'),
   };
   const kept = await Promise.all(
-    [...SHARE_FILES, READS_RECORD].map(async (rel) => ({
+    [...SHARE_FILES, READS_RECORD, CONFLUENCE_FILE].map(async (rel) => ({
       rel,
       text: await fs.readFile(absPath(dir, rel), 'utf8').catch(() => null),
     })),
@@ -499,11 +500,17 @@ export async function freshShareCommit(
       joinedAt: o.now.toISOString(),
     });
     await writeShared(dir, sharedFactsOf(b), o.now);
+    // Also over one an earlier share left: its choice may be another.
+    const confluence = await writeConfluenceFile(dir, b.confluence, o.now);
     // The old history's commits are not in the shared one; null makes /sync start from its first commit, the share.
     await writeState(dir, (s) => ({ ...s, lastSyncCommit: null }));
     // Likewise a long read's commit: null makes /write update compare with the share commit (the file's last).
     const reads = await movedReads(dir);
-    const toAdd = reads ? [...SHARE_FILES, READS_RECORD] : SHARE_FILES;
+    const toAdd = [
+      ...SHARE_FILES,
+      ...(reads ? [READS_RECORD] : []),
+      ...(confluence ? [CONFLUENCE_FILE] : []),
+    ];
     // HEAD's tree plus the share files, built in an index of its own: the person's staged work stays out.
     const tree = await withPrivateIndex(
       git,

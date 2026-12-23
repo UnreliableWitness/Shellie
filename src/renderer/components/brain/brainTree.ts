@@ -66,7 +66,7 @@ const toItem = (s: BrainSourceRow): TreeItem => ({
   label: sourceLabel(s.path),
 });
 
-/** The Read tree's Sources group: a subgroup per source type, then the DevOps wiki mirror; null without sources. */
+/** The Read tree's Sources group: a subgroup per source type, then the copied wiki; null without sources. */
 export function sourceGroup(sources: BrainSourceRow[]): TreeGroup | null {
   const own = sources.filter((s) => !s.path.startsWith(WIKI_MIRROR));
   const mirror = sources.filter((s) => s.path.startsWith(WIKI_MIRROR));
@@ -79,7 +79,7 @@ export function sourceGroup(sources: BrainSourceRow[]): TreeGroup | null {
   if (mirror.length)
     subgroups.push({
       key: 'wiki-mirror',
-      label: 'DevOps wiki',
+      label: 'Copied wiki',
       items: mirror.map(toItem),
     });
   if (!subgroups.length) return null;

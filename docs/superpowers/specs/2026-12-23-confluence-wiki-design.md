@@ -55,21 +55,21 @@ A **reader** returns the pages (path segments, title, source address, Markdown),
 
 ### 2. The choice
 
-`BrainWiki` becomes a union: today's shape, read as Azure DevOps when it has no `kind`, and
+A brain gets a field of its own beside `wiki`, `confluence`, null by default; at most one of the two is set. (Changed while planning step 3: this section first made `wiki` a union. An older Shellie that finds a shape it does not know there cannot read `brains.json` at all, sets it aside and starts with no brains; a field it does not know it ignores.)
 
 ```ts
 { kind: 'confluence', siteUrl, spaceId, spaceKey, spaceName,
   rootPageId: string | null, rootTitle: string | null }   // null: the whole space
 ```
 
-Code that shows a wiki's name and start page goes through one shared helper instead of reading `wikiName` and `rootPath`.
+Code that asks whether a brain follows a wiki, or shows its name and start page, goes through shared helpers instead of reading `wiki`. Starting a task keeps reading `wiki`, so it never refreshes Confluence.
 
 ### 3. Sign-in
 
 - One sign-in per site per computer: address, email, API token. Kept in the app's data folder and encrypted like the connections' tokens (`TokenCrypto`). It never enters the brain, a log or telemetry.
 - Only `https://<site>.atlassian.net` is accepted, so a typed token goes nowhere else.
 - Atlassian has two kinds of token. One without scopes works on the site's own address. One with scopes works only through `https://api.atlassian.com/ex/confluence/<cloudId>`. Connecting tries the site first, then the gateway, and remembers which worked. Scopes needed: `read:space:confluence`, `read:page:confluence`, `read:attachment:confluence`, `read:folder:confluence`, `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
-- Tokens expire, after a year by default. A 401 makes the Sources row say that the sign-in no longer works, with a button to enter a new token. The copied pages stay.
+- Tokens expire, after a year by default. A wrong or expired token is not answered with 401: Confluence treats the caller as an anonymous visitor (404, or on a site open to all only what everyone may see). So every connect, list and refresh first asks who is signed in (`/wiki/rest/api/user/current`). A refused sign-in makes the Sources row say that the sign-in no longer works, with a button to enter a new token. The copied pages stay.
 
 ### 4. Reading
 
@@ -147,7 +147,7 @@ Handbook › Architecture
 
 ### 9. Around it
 
-- `templates.ts` says that `sources/wiki/` holds "the chosen Azure DevOps wiki pages"; it becomes "the chosen wiki's pages (Azure DevOps or Confluence)".
+- `templates.ts` says that `sources/wiki/` holds "the chosen Azure DevOps wiki pages"; it becomes "the chosen wiki's pages (Azure DevOps or Confluence)", with the next change to the skills: a new skills version for one phrase would hold every job of colleagues on an older Shellie.
 - Telemetry gains the wiki's kind as a fixed word, never a site, space or title; `docs/telemetry.md` is updated.
 
 ## Order

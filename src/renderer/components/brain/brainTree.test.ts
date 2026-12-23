@@ -86,7 +86,7 @@ describe('sourceGroup', () => {
     expect(g?.subgroups?.map((s) => [s.key, s.label])).toEqual([
       ['sow', 'sow'],
       ['note', 'note'],
-      ['wiki-mirror', 'DevOps wiki'],
+      ['wiki-mirror', 'Copied wiki'],
     ]);
     expect(g?.subgroups?.[1].items).toEqual([
       { path: 'sources/2026-11-01-note-a.md', label: 'note-a' },

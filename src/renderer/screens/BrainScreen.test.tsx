@@ -1394,7 +1394,7 @@ describe('BrainScreen of a brain in a Teams folder', () => {
     // another source's panel does not show it, nor does another view
     await userEvent.click(
       screen
-        .getByText('Azure DevOps wiki', { selector: '.brain-sources-name' })
+        .getByText('Wiki', { selector: '.brain-sources-name' })
         .closest('button')!,
     );
     expect(again()).toHaveLength(1);
@@ -1516,7 +1516,7 @@ describe('BrainScreen Sources', () => {
   });
   const openSources = async () => {
     await userEvent.click(await screen.findByRole('tab', { name: 'Sources' }));
-    return screen.findByText('Azure DevOps wiki', {
+    return screen.findByText(/^(Wiki|Azure DevOps wiki|Confluence)$/, {
       selector: '.brain-sources-name',
     });
   };
@@ -1589,6 +1589,77 @@ describe('BrainScreen Sources', () => {
         },
       }),
     );
+  });
+
+  it('Remove N pages on a Confluence wiki refreshes, and lets that many go', async () => {
+    const confluence = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    const at = new Date().toISOString();
+    const a = setup(
+      brainView({ confluence, confluenceEmail: 'ann@acme.example' }),
+      {
+        'brain:refresh': refreshed,
+        'brain:runs': () => ({
+          since: at,
+          runs: [
+            {
+              id: 'r1',
+              brainId: 'b1',
+              channel: 'wiki',
+              outcome: 'failed',
+              startedAt: null,
+              at,
+              sessionId: null,
+              byHand: false,
+              agent: false,
+              counts: { lost: 38 },
+              tokens: 0,
+              costEur: 0,
+            },
+          ],
+        }),
+      },
+    );
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(row('Confluence'));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove 38 pages' }),
+    );
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:refresh',
+        args: ['b1', false, 38],
+      }),
+    );
+  });
+
+  it('Refresh all leaves Confluence to the keeper’s computer', async () => {
+    const a = setup(
+      brainView({
+        confluence: {
+          kind: 'confluence',
+          siteUrl: 'https://acme.atlassian.net',
+          spaceId: '1',
+          spaceKey: 'HB',
+          spaceName: 'Handbook',
+          rootPageId: null,
+          rootTitle: null,
+        },
+        keeper: { installId: 'k', name: 'Anna', me: false, members: [] },
+      }),
+    );
+    render(<BrainScreen brainId="b1" />);
+    await openSources();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }));
+    expect(a.calls.some((c) => c.channel === 'brain:refresh')).toBe(false);
   });
 
   it('Capture N files queues one capture per uncaptured source', async () => {

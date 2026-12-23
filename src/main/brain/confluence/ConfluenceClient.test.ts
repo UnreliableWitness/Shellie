@@ -264,7 +264,7 @@ describe('connectSite', () => {
       apiBase: SITE,
     });
     expect(requests.map((r) => r.url)).toEqual([
-      `${SITE}/wiki/api/v2/spaces?limit=1`,
+      `${SITE}/wiki/rest/api/user/current`,
     ]);
   });
 
@@ -282,9 +282,30 @@ describe('connectSite', () => {
         apiBase: GATEWAY,
       });
       // looking up the cloud id needs no sign-in
-      expect(requests[1].headers.get('authorization')).toBeNull();
+      const lookup = requests.find((r) => r.url.includes('/_edge/'));
+      expect(lookup?.headers.get('authorization')).toBeNull();
     },
   );
+
+  it.each([false, true])(
+    'refuses a token nobody has, though the site answers as to an anonymous visitor (open to all: %s)',
+    async (open) => {
+      const { fetch } = fakeConfluence({ token: 'another', open });
+      expect(await kindOf(connectSite(input, fetch))).toBe('unauthorized');
+    },
+  );
+
+  it('takes a token that may read spaces but not who it belongs to', async () => {
+    const { fetch } = fakeConfluence({
+      before: (url) =>
+        url.origin === SITE && url.pathname.startsWith('/wiki/')
+          ? json({}, 404)
+          : url.pathname.endsWith('/user/current')
+            ? json({}, 401)
+            : undefined,
+    });
+    expect(await connectSite(input, fetch)).toMatchObject({ apiBase: GATEWAY });
+  });
 
   it('says so when both refuse', async () => {
     const { fetch } = fakeConfluence({
@@ -302,7 +323,7 @@ describe('connectSite', () => {
           : json({ cloudId: '../../evil' }),
     });
     await expect(connectSite(input, fetch)).rejects.toThrow(ConfluenceError);
-    expect(requests).toHaveLength(2);
+    expect(requests.every((r) => r.url.startsWith(`${SITE}/`))).toBe(true);
   });
 
   it('does not try the gateway when the site cannot be reached', async () => {

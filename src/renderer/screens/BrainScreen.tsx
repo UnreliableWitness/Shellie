@@ -1,3 +1,4 @@
+import { refreshesWiki } from '../components/brain/sharing';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TerminalDef } from '../../shared/types';
 import {
@@ -397,7 +398,7 @@ export function BrainScreen({
     trackBrain('sources-refresh-all');
     const steps: Promise<unknown>[] = [];
     // An archived brain is not refreshed: neither its wiki nor Azure.
-    if (brain.wiki && !brain.archived)
+    if (refreshesWiki(brain) && !brain.archived)
       steps.push(refreshWiki(brain.id, notify));
     if (brain.sharing)
       steps.push(
@@ -406,7 +407,11 @@ export function BrainScreen({
     if (azureReady(brain) && !brain.archived) steps.push(readAzure());
     await Promise.allSettled(steps);
   };
-  const sourceAction = async (action: SourceAction, row: SourceId) => {
+  const sourceAction = async (
+    action: SourceAction,
+    row: SourceId,
+    lost?: number,
+  ) => {
     if (action === 'none') return;
     // counted by its own button
     if (action === 'scrub') return openScrub();
@@ -414,6 +419,8 @@ export function BrainScreen({
     switch (action) {
       case 'refresh-wiki':
         return refreshWiki(brain.id, notify);
+      case 'accept-lost':
+        return refreshWiki(brain.id, notify, lost);
       case 'capture': {
         // The button counts the brain's health; the list may have moved on since (captured meanwhile).
         const queued = await captureWaiting(

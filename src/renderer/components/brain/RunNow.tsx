@@ -1,3 +1,4 @@
+import { refreshesWiki } from './sharing';
 import type { BrainView } from '../../../shared/brain';
 import type { TerminalDef } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
@@ -8,7 +9,7 @@ import { AgentSetupLine } from './JobFailure';
 
 const HELP = {
   refresh:
-    "Copies the latest pages of the linked Azure DevOps wiki into the brain's sources. No tokens. Runs by itself once a day while Shellie is open.",
+    "Copies the latest pages of the linked wiki into the brain's sources. No tokens. Runs by itself once a day while Shellie is open.",
   lint: 'Checks the wiki for broken links, contradictions, stale and orphan pages; findings show under Health. Uses tokens. Runs by itself after every successful capture.',
   sync: 'Compares what changed in the sources and the wiki since the last sync and updates the pages that cite it. Use it after editing pages by hand or after a large wiki refresh. Uses tokens and takes a few minutes.',
   digest:
@@ -64,7 +65,7 @@ export function RunNow({
         <span className="tag tag-muted">manual</span>
       </div>
       <div className="brain-run">
-        {brain.wiki && (
+        {refreshesWiki(brain) && (
           <Command
             label="Refresh wiki"
             help={HELP.refresh}

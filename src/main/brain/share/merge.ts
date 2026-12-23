@@ -53,6 +53,7 @@ import { absPath } from '../paths';
 import { REDACTED, redactValues } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
+import { CONFLUENCE_FILE, mergeConfluenceFile } from './confluenceFile';
 import { isAncestor, isRecord, parseJsonOrNull, type GitRun } from './gitUtil';
 import {
   mergeBook,
@@ -255,6 +256,8 @@ const JSON_RULES: Record<string, JsonRule> = {
   },
   'brain/shared.json': ({ ours, theirs }) =>
     mergeShared(SharedFactsSchema.parse(ours), SharedFactsSchema.parse(theirs)),
+  // The later of two choices of a Confluence wiki.
+  [CONFLUENCE_FILE]: ({ ours, theirs }) => mergeConfluenceFile(ours, theirs),
   'brain/bots.json': ({ ours, theirs }) => mergeRunnersJson(ours, theirs),
   // A pause for the whole team wins over a resume made at the same time.
   [TEAM_PAUSE_FILE]: ({ ours, theirs }) => mergeTeamPauseJson(ours, theirs),

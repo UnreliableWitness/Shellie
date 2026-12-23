@@ -1,3 +1,4 @@
+import { siteName } from '../../shared/brainWiki';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -263,6 +264,12 @@ export function sensitiveValues(src: {
     path: string;
     /** A Teams folder's path names the team and the company. */
     sharing?: { folder?: { path: string } } | null;
+    /** A Confluence site and what is followed there name the company and its work. */
+    confluence?: {
+      siteUrl: string;
+      spaceName: string;
+      rootTitle: string | null;
+    } | null;
   }[];
   username?: string;
   /** Values learned at run time, such as the project and repo of an Azure Repos remote. */
@@ -273,6 +280,12 @@ export function sensitiveValues(src: {
   for (const b of src.brains ?? []) {
     out.push(b.name, b.path);
     if (b.sharing?.folder) out.push(b.sharing.folder.path);
+    if (b.confluence)
+      out.push(
+        siteName(b.confluence.siteUrl),
+        b.confluence.spaceName,
+        b.confluence.rootTitle ?? '',
+      );
   }
   const github = new Set(
     src.connections.flatMap((c) =>

@@ -2,6 +2,7 @@
  * Join (the shared-brains spec, "Join"): a colleague opens a `shellie://join?…` link, or the card of a brain in their
  * customer project, and Shellie clones the shared brain and records it on their own connection.
  */
+import { readConfluenceFile, sharedWiki } from './confluenceFile';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -1124,7 +1125,7 @@ async function joinAs(
         connectionId: connection.id,
         project,
         path: dir,
-        wiki: shared?.wiki ?? null,
+        ...sharedWiki(shared, await readConfluenceFile(dir)),
         templatesVersion: shared?.templatesVersion ?? 0,
         lastRefreshAt: shared?.lastRefreshAt ?? null,
         lastDigestAt: shared?.lastDigestAt ?? null,

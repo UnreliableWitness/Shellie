@@ -446,6 +446,7 @@ export type Services = {
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
     azure?: BrainHandlerDeps['azure'];
+    confluence?: BrainHandlerDeps['confluence'];
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
@@ -1250,7 +1251,10 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          u.hostname === 'github.com')
+          u.hostname === 'github.com' ||
+          // A page of a Confluence wiki, and where its API tokens are made.
+          u.hostname.endsWith('.atlassian.net') ||
+          u.hostname === 'id.atlassian.com')
       );
     } catch {
       return false;
@@ -1382,6 +1386,7 @@ export function createHandlers(s: Services): Handlers {
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
     azure: brain.azure,
+    confluence: brain.confluence,
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,

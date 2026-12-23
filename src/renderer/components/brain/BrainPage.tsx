@@ -330,7 +330,7 @@ export function BrainPage({
           <h2>{title}</h2>
           <span className="brain-tags">{gapTag}</span>
           <p className="brain-page-lead">
-            The pictures of the DevOps wiki's pages
+            The pictures of the copied wiki's pages
           </p>
         </header>
       )}

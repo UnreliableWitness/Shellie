@@ -1,3 +1,4 @@
+import { followsWiki } from '../../shared/brainWiki';
 import {
   bookReady,
   picturesReady,
@@ -146,7 +147,7 @@ export function startBrainScheduler(d: {
       const last = b.lastRefreshAt ? Date.parse(b.lastRefreshAt) : 0;
       const failed = failedAt.get(b.id);
       if (
-        b.wiki &&
+        followsWiki(b) &&
         !refreshing.has(b.id) &&
         at.getTime() - last > DAY_MS &&
         (failed === undefined || at.getTime() - failed >= RETRY_MS)

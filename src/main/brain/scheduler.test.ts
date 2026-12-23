@@ -54,6 +54,18 @@ describe('startBrainScheduler', () => {
         lastRefreshAt: new Date(2026, 10, 2, 8, 0).toISOString(),
       }),
       brain({ id: 'never', wiki }),
+      brain({
+        id: 'confluence',
+        confluence: {
+          kind: 'confluence',
+          siteUrl: 'https://acme.atlassian.net',
+          spaceId: '1',
+          spaceKey: 'HB',
+          spaceName: 'Handbook',
+          rootPageId: null,
+          rootTitle: null,
+        },
+      }),
       brain({ id: 'nowiki' }),
       brain({
         id: 'digest',
@@ -84,6 +96,7 @@ describe('startBrainScheduler', () => {
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(refresh.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'confluence',
       'never',
       'stale',
     ]);

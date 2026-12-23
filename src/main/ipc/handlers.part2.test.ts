@@ -1883,6 +1883,31 @@ describe('handlers: the brain at setup', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it('starting a task does not refresh a Confluence wiki', async () => {
+    const { b, c, create, hx } = await brainSetup();
+    // Nobody is signed in here: a refresh would fail, and say so.
+    await b.add({
+      connectionId: c.id,
+      project: 'Acme Project',
+      index: '# Index\n',
+      confluence: {
+        kind: 'confluence',
+        siteUrl: 'https://acme.atlassian.net',
+        spaceId: '1',
+        spaceKey: 'HB',
+        spaceName: 'Handbook',
+        rootPageId: null,
+        rootTitle: null,
+      },
+    });
+    const { t, state, md } = await create();
+    const step = state?.steps.find((s) => s.def.kind === 'brain');
+    expect(step?.status).toBe('done');
+    expect(step?.detail ?? '').not.toContain('not refreshed');
+    expect(md).toContain('## Context: Acme');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it('a wiki that cannot be refreshed is a warning; the context is still added', async () => {
     // real git: the wiki mirror is a clone made with git
     realGit();

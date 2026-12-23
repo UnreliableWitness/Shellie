@@ -1,3 +1,4 @@
+import { siteName } from './shared/brainWiki';
 import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -51,6 +52,7 @@ import {
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
+import { SiteStore } from './main/brain/confluence/SiteStore';
 import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
@@ -988,6 +990,10 @@ async function boot(): Promise<void> {
       path.join(userData, 'github-sign-in.json'),
       secretCrypto,
     );
+    const confluenceSites = new SiteStore(
+      path.join(userData, 'confluence-sites.json'),
+      secretCrypto,
+    );
     const [loaded, connectionsLoaded, secretsLoaded] = await Promise.all([
       store.load(),
       connections.load(),
@@ -996,6 +1002,7 @@ async function boot(): Promise<void> {
       brainHome.load(),
       repoTokens.load(),
       githubStore.load(),
+      confluenceSites.load(),
     ]);
     // Once per install: installs that already have repositories skip the first-run page and keep their tabs.
     const migrated = migrateOnboarding(
@@ -1131,7 +1138,12 @@ async function boot(): Promise<void> {
         tasks: store.state.tasks,
         connections: connections.list(),
         username,
-        extra: learned,
+        extra: [
+          ...learned,
+          ...confluenceSites
+            .list()
+            .flatMap((c) => [siteName(c.siteUrl), c.email]),
+        ],
       });
     lap('tasksMs');
     const usageDir = path.join(userData, 'usage');
@@ -2405,6 +2417,7 @@ async function boot(): Promise<void> {
         sync: brainSyncing.sync,
         workDir: brainWorkDir,
         markers: brainMarkers,
+        confluence: { sites: confluenceSites },
         takePendingJoin: () => {
           const link = pendingJoin;
           pendingJoin = null;

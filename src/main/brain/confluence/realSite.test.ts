@@ -7,7 +7,8 @@ import { GitClient } from '../../services/GitClient';
 import { scaffoldCopy } from '../../test-helpers/brainTemplate';
 import { walk, writeWikiCopy } from '../wikiCopy';
 import { ConfluenceClient, connectSite } from './ConfluenceClient';
-import { readConfluence, type ConfluenceChoice } from './read';
+import type { ConfluenceWiki } from '../../../shared/brain';
+import { readConfluence } from './read';
 import { normalizeSiteUrl } from './SiteStore';
 
 /**
@@ -41,7 +42,7 @@ describe.skipIf(!SITE || !EMAIL || !TOKEN)('a real Confluence site', () => {
     const client = new ConfluenceClient(signIn);
     const space = (await client.spaces()).find((s) => s.key === 'SHELLIETEST');
     if (!space) throw new Error('Run tools/confluence/seed-test-space.mjs');
-    const choice: ConfluenceChoice = {
+    const choice: ConfluenceWiki = {
       kind: 'confluence',
       siteUrl: signIn.siteUrl,
       spaceId: space.id,

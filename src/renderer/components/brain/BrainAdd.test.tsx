@@ -226,6 +226,62 @@ describe('BrainAdd right column', () => {
     expect(card).not.toHaveTextContent('at task start');
   });
 
+  it('with Confluence: a daily refresh, never at the start of a task', async () => {
+    installFakeApi({});
+    render(
+      <BrainAdd
+        brain={{
+          ...withOptions({ contextInTaskMd: true }, null),
+          confluence: {
+            kind: 'confluence',
+            siteUrl: 'https://acme.atlassian.net',
+            spaceId: '1',
+            spaceKey: 'HB',
+            spaceName: 'Handbook',
+            rootPageId: null,
+            rootTitle: null,
+          },
+        }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    const card = await screen.findByRole('region', {
+      name: 'What runs by itself',
+    });
+    expect(card).toHaveTextContent(
+      'Refresh Confluenceautowhen older than a day, while Shellie is open',
+    );
+    expect(card).not.toHaveTextContent('at task start');
+    expect(card).toHaveTextContent('Sync after a refresh');
+    expect(
+      screen.getByRole('button', { name: 'Refresh wiki' }),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves the refresh of Confluence to the keeper’s computer', async () => {
+    installFakeApi({});
+    render(
+      <BrainAdd
+        brain={{
+          ...withOptions({}, null),
+          keeper: { installId: 'k', name: 'Anna', me: false, members: [] },
+          confluence: {
+            kind: 'confluence',
+            siteUrl: 'https://acme.atlassian.net',
+            spaceId: '1',
+            spaceKey: 'HB',
+            spaceName: 'Handbook',
+            rootPageId: null,
+            rootTitle: null,
+          },
+        }}
+        onOpenPage={() => undefined}
+      />,
+    );
+    await screen.findByRole('region', { name: 'What runs by itself' });
+    expect(screen.queryByRole('button', { name: 'Refresh wiki' })).toBeNull();
+  });
+
   it('without a wiki: no refresh row, no sync switch, no Refresh wiki button', async () => {
     installFakeApi({});
     render(

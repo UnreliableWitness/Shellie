@@ -23,11 +23,13 @@ import {
   isAutomatic,
   keeperOf,
   patchFacts,
+  saveWikiChoice,
   newerShellieWords,
   shellieOutdated,
   takeOver,
   UNREACHABLE,
 } from './keeper';
+import { CONFLUENCE_FILE, readConfluenceFile } from './confluenceFile';
 import { noTidying } from '../../test-helpers/noTidying';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -251,6 +253,93 @@ describe('the keeper', () => {
     await sync().pull('b');
     expect(record('b').wiki).toEqual(wiki);
     expect(record('b').lastRefreshAt).toBe(at);
+  });
+
+  describe('a Confluence choice', () => {
+    const d = () => ({ brains, git });
+    const space = {
+      kind: 'confluence' as const,
+      siteUrl: 'https://acme.atlassian.net',
+      spaceId: '1',
+      spaceKey: 'HB',
+      spaceName: 'Handbook',
+      rootPageId: null,
+      rootTitle: null,
+    };
+    const wiki = {
+      wikiId: 'w',
+      wikiName: 'w',
+      type: 'projectWiki' as const,
+      repositoryId: 'r',
+      gitUrl: 'https://dev.azure.com/o/p/_git/p.wiki',
+      version: 'wikiMaster',
+      mappedPath: '/',
+      rootPath: '/',
+    };
+    const at = (day: number) => new Date(Date.UTC(2026, 10, day, 8));
+
+    it('goes into a file of its own, and to the colleagues', async () => {
+      await patchFacts(
+        d(),
+        'a',
+        { wiki, lastRefreshAt: at(9).toISOString() },
+        at(9),
+      );
+      const before = (await git.run(a, ['rev-parse', 'HEAD'])).trim();
+      const saved = await saveWikiChoice(d(), 'a', space, at(10));
+      expect(saved).toMatchObject({
+        wiki: null,
+        confluence: space,
+        lastRefreshAt: null,
+      });
+      expect(record('a').confluence).toEqual(space);
+      expect(await readConfluenceFile(a)).toEqual({
+        format: 1,
+        confluence: space,
+        at: at(10).toISOString(),
+      });
+      const shared = await readShared(a);
+      expect(shared?.wiki).toBeNull();
+      expect(shared?.updatedAt.wiki).toBe(at(10).toISOString());
+      // One commit holds both, and nothing is left over.
+      const files = await git.run(a, ['diff', '--name-only', before, 'HEAD']);
+      expect(files.trim().split('\n')).toEqual([
+        CONFLUENCE_FILE,
+        'brain/shared.json',
+      ]);
+      const count = await git.run(a, [
+        'rev-list',
+        '--count',
+        `${before}..HEAD`,
+      ]);
+      expect(count.trim()).toBe('1');
+      expect((await git.run(a, ['status', '--porcelain'])).trim()).toBe('');
+
+      await sync().push('a');
+      await sync().pull('b');
+      expect(record('b')).toMatchObject({ wiki: null, confluence: space });
+    });
+
+    it('gives way to an Azure DevOps wiki chosen later, also by an older Shellie', async () => {
+      await saveWikiChoice(d(), 'a', space, at(10));
+      await saveWikiChoice(d(), 'a', wiki, at(11));
+      expect(record('a')).toMatchObject({ wiki, confluence: null });
+      expect((await readConfluenceFile(a))?.confluence).toBeNull();
+
+      await saveWikiChoice(d(), 'a', space, at(12));
+      // The older one knows shared.json only.
+      await patchFacts(d(), 'a', { wiki }, at(13));
+      await sync().push('a');
+      await sync().pull('b');
+      expect(record('b')).toMatchObject({ wiki, confluence: null });
+    });
+
+    it('stays in the record alone for a brain that is not shared', async () => {
+      await brains.patch('a', { sharing: null });
+      await saveWikiChoice(d(), 'a', space, at(10));
+      expect(record('a').confluence).toEqual(space);
+      expect(await readConfluenceFile(a)).toBeNull();
+    });
   });
 
   it("stops a member's jobs when a colleague's Shellie knows newer skills; its pulls still work", async () => {

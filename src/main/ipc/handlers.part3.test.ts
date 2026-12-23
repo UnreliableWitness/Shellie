@@ -1169,6 +1169,22 @@ describe('handlers: work item robustness', () => {
 });
 
 describe('handlers: shell', () => {
+  it('opens Confluence pages and where its tokens are made', async () => {
+    const { h, opened } = await harness();
+    const urls = [
+      'https://acme.atlassian.net/wiki/spaces/HB/pages/10',
+      'https://id.atlassian.com/manage-profile/security/api-tokens',
+    ];
+    for (const url of urls) await h['shell:openExternal'](url);
+    expect(opened).toEqual(urls);
+    for (const bad of [
+      'https://atlassian.net.evil.example/x',
+      'https://evilatlassian.net/x',
+      'https://api.atlassian.com/x',
+    ])
+      await expect(h['shell:openExternal'](bad)).rejects.toThrow(/not allowed/);
+  });
+
   it('opens only Azure DevOps urls', async () => {
     const { h, opened } = await harness();
     await h['shell:openExternal'](

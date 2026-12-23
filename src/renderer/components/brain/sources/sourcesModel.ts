@@ -1,4 +1,5 @@
 import { azureReady, type BrainView } from '../../../../shared/brain';
+import { siteHost, wikiLabel } from '../../../../shared/brainWiki';
 import type { AzureStatus } from '../../../../shared/brainAzure';
 import {
   type BrainRunChannel,
@@ -34,6 +35,8 @@ export type SourceTone = 'ok' | 'run' | 'warn' | 'bad' | 'off';
 /** `none` has no button: the screen shows the step itself (the Azure section). */
 export type SourceAction =
   | 'refresh-wiki'
+  | 'connect-confluence'
+  | 'accept-lost'
   | 'capture'
   | 'add-files'
   | 'open-dreams'
@@ -72,7 +75,15 @@ export type SourceRow = {
   /** "Runs on Anna's Shellie" */
   elsewhere: string | null;
   story: string;
-  needs: { text: string; button: string; action: SourceAction } | null;
+  needs: {
+    text: string;
+    button: string;
+    action: SourceAction;
+    /** With `accept-lost`: how many pages the person agrees to lose. */
+    lost?: number;
+    /** A second way out. */
+    also?: { button: string; action: SourceAction };
+  } | null;
   /** What helps a brain in a Teams folder: the screen shows its button (`FolderHelp`). */
   teams?: TeamsAction | null;
   lines: SourceLine[];
@@ -169,13 +180,63 @@ function runsElsewhere(row: SourceRow, brain: BrainView): SourceRow {
     : row;
 }
 
+/** What a Confluence wiki asks of the person whose computer reads it; null: nothing. */
+function confluenceNeeds(
+  brain: BrainView,
+  /** The last refresh, when it failed. */
+  failed: BrainRunView | null,
+): Pick<SourceRow, 'tone' | 'state' | 'needs'> | null {
+  if (!brain.confluence || brain.archived) return null;
+  const host = siteHost(brain.confluence.siteUrl);
+  if (!brain.confluenceEmail)
+    return {
+      tone: 'warn',
+      state: 'Not connected',
+      needs: {
+        text: `Connect ${host} to keep this wiki up to date.`,
+        button: 'Connect',
+        action: 'connect-confluence',
+      },
+    };
+  // A sign-in given since may see everything again: only a refresh can tell.
+  const since = brain.confluenceSignedInAt;
+  const counts =
+    failed && (!since || Date.parse(failed.at) >= Date.parse(since))
+      ? failed.counts
+      : {};
+  if (counts.signIn)
+    return {
+      tone: 'bad',
+      state: 'Sign-in refused',
+      needs: {
+        text: `The sign-in to ${host} no longer works. The copied pages stay as they are.`,
+        button: 'Enter a new token',
+        action: 'connect-confluence',
+      },
+    };
+  if (counts.lost)
+    return {
+      tone: 'warn',
+      state: 'Waits for you',
+      needs: {
+        text: `${plural(counts.lost, 'page')} can no longer be seen with this sign-in. Remove them from the brain, or check the sign-in?`,
+        button: `Remove ${plural(counts.lost, 'page')}`,
+        action: 'accept-lost',
+        lost: counts.lost,
+        also: { button: 'Check the sign-in', action: 'connect-confluence' },
+      },
+    };
+  return null;
+}
+
 function wikiRow(input: SourcesInput, log: Log): SourceRow {
   const { brain, now } = input;
+  const followed = wikiLabel(brain);
   const row = blank(
     {
       id: 'wiki',
       group: 'written',
-      name: 'Azure DevOps wiki',
+      name: followed?.source ?? 'Wiki',
       story:
         'Shellie keeps a copy of the chosen wiki pages and their pictures, and refreshes it once a day.',
     },
@@ -183,7 +244,7 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
     log,
     'wiki',
   );
-  if (!brain.wiki)
+  if (!followed)
     return runsElsewhere(
       {
         ...row,
@@ -194,7 +255,11 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       brain,
     );
   const health = brain.health;
-  const start = [brain.wiki.wikiName, ...brain.wiki.rootPath.split('/')]
+  // An Azure DevOps start page is a path; a Confluence one is a title, which can hold a slash of its own.
+  const start = [
+    followed.name,
+    ...(brain.wiki ? (followed.start ?? '').split('/') : [followed.start]),
+  ]
     .filter(Boolean)
     .join(' / ');
   const changed = (counts: Record<string, number>) =>
@@ -218,6 +283,31 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
       value: String(health.mirrorPages),
       help: "Wiki pages in the brain's copy of the wiki, counted in its folder now.",
     });
+  if (brain.confluence && keeperElsewhere(brain))
+    // Only the keeper's computer refreshes it: this one's record has nothing to say, and it offers no refresh.
+    return runsElsewhere(
+      {
+        ...row,
+        sub: joined(start, health ? plural(health.mirrorPages, 'page') : null),
+        ...(brain.lastRefreshAt
+          ? { last: when(brain.lastRefreshAt, now) }
+          : { state: 'Not refreshed yet' }),
+        lines,
+      },
+      brain,
+    );
+  if (brain.confluence) {
+    const leftOut = lastRun(
+      refreshes.filter((r) => r.counts.leftOut !== undefined),
+      'wiki',
+    )?.counts.leftOut;
+    if (leftOut !== undefined)
+      lines.push({
+        label: 'Left out',
+        value: plural(leftOut, 'page'),
+        help: 'Pages that only some people may view in Confluence, and everything under them. Shellie does not copy those into any brain. Counted at the last refresh.',
+      });
+  }
   if (log) {
     const week = weekOf(log, 'wiki').filter((r) => !r.agent);
     lines.push(
@@ -234,34 +324,36 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
     );
   }
   const failed = last?.outcome === 'failed';
+  const asks = confluenceNeeds(brain, failed ? last : null);
   return runsElsewhere(
     {
       ...row,
       sub: joined(start, health ? plural(health.mirrorPages, 'page') : null),
       strip: log ? dayStrip(refreshes, 'wiki', now) : null,
-      ...(failed
-        ? {
-            tone: 'bad' as const,
-            state: 'Last refresh failed',
-            needs: {
-              text: 'The last refresh failed.',
-              button: 'Refresh now',
-              action: 'refresh-wiki' as const,
-            },
-          }
-        : readFailed
+      ...(asks ??
+        (failed
           ? {
-              tone: 'warn' as const,
-              state: 'Reading the changes failed',
+              tone: 'bad' as const,
+              state: 'Last refresh failed',
               needs: {
-                text: 'The wiki was refreshed, but reading the changes into the brain failed.',
-                button: '',
-                action: 'none' as const,
+                text: 'The last refresh failed.',
+                button: 'Refresh now',
+                action: 'refresh-wiki' as const,
               },
             }
-          : brain.lastRefreshAt
-            ? {}
-            : { state: 'Not refreshed yet' }),
+          : readFailed
+            ? {
+                tone: 'warn' as const,
+                state: 'Reading the changes failed',
+                needs: {
+                  text: 'The wiki was refreshed, but reading the changes into the brain failed.',
+                  button: '',
+                  action: 'none' as const,
+                },
+              }
+            : brain.lastRefreshAt
+              ? {}
+              : { state: 'Not refreshed yet' })),
       last: joined(
         brain.lastRefreshAt ? when(brain.lastRefreshAt, now) : null,
         last && !failed
@@ -271,7 +363,10 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
           : null,
       ),
       lines,
-      action: { button: 'Refresh now', action: 'refresh-wiki' },
+      action:
+        brain.confluence && !brain.confluenceEmail
+          ? null
+          : { button: 'Refresh now', action: 'refresh-wiki' },
     },
     brain,
   );

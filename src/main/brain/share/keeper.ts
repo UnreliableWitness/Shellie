@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
-import type { Brain } from '../../../shared/brain';
+import type { Brain, WikiChoice } from '../../../shared/brain';
+import { wikiFields } from '../../../shared/brainWiki';
 import {
   isKeeper,
   NEWER_SHELLIE,
@@ -22,6 +23,12 @@ import { KEEPER_MESSAGE, SHARED_FACTS_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { TEMPLATES_VERSION } from '../templates';
+import {
+  CONFLUENCE_FILE,
+  sharedWiki,
+  writeConfluenceFile,
+  type ConfluenceFile,
+} from './confluenceFile';
 import {
   parseOrigin,
   readMembers,
@@ -47,6 +54,8 @@ const NOT_UP_TO_DATE =
   "This brain doesn't have the server's latest changes yet; try again.";
 
 type FactsPatch = Partial<Omit<SharedFacts, 'format' | 'updatedAt'>>;
+/** What a sync changes in the record: the shared facts and the Confluence choice. */
+type RecordPatch = FactsPatch & Partial<Pick<Brain, 'confluence'>>;
 
 /** Which machine made a commit: the author email a shared brain's clone is set up with at share and join. */
 export const installEmail = (installId: string) =>
@@ -98,34 +107,43 @@ export const shellieOutdated = (b: Pick<Brain, 'templatesVersion'>): boolean =>
 export const newerShellieWords = (b: Pick<Brain, 'sharing'>): string =>
   b.sharing ? NEWER_SHELLIE : NEWER_SHELLIE_HERE;
 
-/** On a shared brain: writes the facts to `brain/shared.json` and commits them (pushed like any brain commit). */
+/**
+ * On a shared brain: writes the facts to `brain/shared.json` and commits them (pushed like any brain commit), with the
+ * Confluence choice when it is one of them.
+ */
 async function saveSharedFacts(
   git: GitClient,
   b: Brain,
-  patch: FactsPatch,
+  { confluence, ...patch }: RecordPatch,
   now: Date,
 ): Promise<void> {
   if (!b.sharing) return;
   const dir = b.path;
   await withBrainGit(dir, async () => {
+    const files = ['brain/shared.json'];
     await writeShared(dir, patch, now);
-    await git.run(dir, ['add', '--', 'brain/shared.json']);
+    if (
+      confluence !== undefined &&
+      (await writeConfluenceFile(dir, confluence, now))
+    )
+      files.push(CONFLUENCE_FILE);
+    await git.run(dir, ['add', '--', ...files]);
     const unchanged = await succeeds(git, dir, [
       'diff',
       '--cached',
       '--quiet',
       '--',
-      'brain/shared.json',
+      ...files,
     ]);
     if (unchanged) return;
-    // Only shared.json: nothing else staged in the brain lands in this commit.
+    // Only these files: nothing else staged in the brain lands in this commit.
     await git.run(dir, [
       'commit',
       '-q',
       '-m',
       SHARED_FACTS_MESSAGE,
       '--',
-      'brain/shared.json',
+      ...files,
     ]);
   });
 }
@@ -148,15 +166,35 @@ export async function patchFacts(
   return d.brains.patch(id, patch);
 }
 
-/** The record fields `shared.json` holds that differ from the brain's; null when they are the same. */
+/**
+ * Saves which wiki the brain follows (null: none), on a shared brain for everyone. The next refresh is the new wiki's
+ * first. Unlike `patchFacts` this throws when the shared files could not be written: the next sync would take the
+ * choice back without a word.
+ */
+export async function saveWikiChoice(
+  d: { brains: BrainStore; git: GitClient },
+  id: string,
+  choice: WikiChoice | null,
+  now: Date,
+): Promise<Brain> {
+  const b = d.brains.get(id);
+  if (!b) throw new Error(`Unknown brain ${id}`);
+  const patch = { ...wikiFields(choice), lastRefreshAt: null };
+  await saveSharedFacts(d.git, b, patch, now);
+  return d.brains.patch(id, patch);
+}
+
+/** The record fields the shared files hold that differ from the brain's; null when they are the same. */
 export function factsFromShared(
   b: Brain,
   shared: SharedFacts,
-): FactsPatch | null {
-  const out: FactsPatch = {};
-  for (const key of SHARED_FIELDS)
-    if (JSON.stringify(b[key]) !== JSON.stringify(shared[key]))
-      Object.assign(out, { [key]: shared[key] });
+  confluence: ConfluenceFile | null,
+): RecordPatch | null {
+  const there = { ...shared, ...sharedWiki(shared, confluence) };
+  const out: RecordPatch = {};
+  for (const key of [...SHARED_FIELDS, 'confluence'] as const)
+    if (JSON.stringify(b[key]) !== JSON.stringify(there[key]))
+      Object.assign(out, { [key]: there[key] });
   return Object.keys(out).length ? out : null;
 }
 

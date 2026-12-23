@@ -18,7 +18,7 @@ import type {
   BrainSourceRow,
   Brain,
   BrainView,
-  BrainWiki,
+  WikiChoice,
   RefreshResult,
   SettleDecision,
   SourcePictures,
@@ -966,6 +966,26 @@ export type Channels = {
   /** Checks the token and the project, then stores both (the token encrypted). */
   'brainHome:save': { args: [input: BrainHomeInput]; result: BrainHome };
   'brainHome:remove': { args: []; result: void };
+  /** The Confluence sites this computer is signed in to; a token never comes back. */
+  'confluence:sites': {
+    args: [];
+    result: { siteUrl: string; email: string }[];
+  };
+  /** Tries the sign-in and keeps it when it works, in place of the one there. */
+  'confluence:connect': {
+    args: [input: { siteUrl: string; email: string; token: string }];
+    result: { siteUrl: string; email: string };
+  };
+  'confluence:signOut': { args: [siteUrl: string]; result: void };
+  'confluence:spaces': {
+    args: [siteUrl: string];
+    result: { id: string; key: string; name: string }[];
+  };
+  /** A space's pages in the order of its tree, titles only. */
+  'confluence:pages': {
+    args: [siteUrl: string, spaceId: string];
+    result: { id: string; title: string; depth: number }[];
+  };
   'brain:list': { args: []; result: BrainView[] };
   'brain:get': { args: [brainId: string]; result: BrainView };
   /** The brain of the task's connection and work item project, null when there is none. */
@@ -986,7 +1006,7 @@ export type Channels = {
         connectionId: string;
         project: string;
         path: string | null;
-        wiki: BrainWiki | null;
+        wiki: WikiChoice | null;
         agent: BrainAgent;
         opencodeModel?: string | null;
       },
@@ -998,7 +1018,8 @@ export type Channels = {
       brainId: string,
       patch: {
         name?: string;
-        wiki?: BrainWiki | null;
+        /** Confluence is the keeper's to choose on a shared brain. */
+        wiki?: WikiChoice | null;
         options?: Partial<BrainOptions>;
         /** Archive (true) or restore (false): see `Brain.archived`. */
         archived?: boolean;
@@ -1199,9 +1220,12 @@ export type Channels = {
     result: { path: string };
   };
   /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
-  /** `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart). */
+  /**
+   * `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart).
+   * `acceptLost`: the person agreed that this many pages Confluence no longer shows are removed.
+   */
   'brain:refresh': {
-    args: [brainId: string, background?: boolean];
+    args: [brainId: string, background?: boolean, acceptLost?: number];
     result: RefreshResult;
   };
   /**

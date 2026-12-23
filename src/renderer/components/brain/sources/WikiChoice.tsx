@@ -1,15 +1,16 @@
 import { useState } from 'react';
-import type { BrainView, BrainWiki } from '../../../../shared/brain';
+import type { BrainView, WikiChoice as Choice } from '../../../../shared/brain';
 import { errorMessage } from '../../../../shared/errors';
+import { isConfluence } from '../../../../shared/brainWiki';
 import { azureOnly } from '../../../../shared/trackers';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { refreshWiki, trackBrain } from '../brainActions';
 import { keeperElsewhere } from '../sharing';
-import { WikiRootPicker } from '../WikiRootPicker';
+import { WikiKindPicker } from '../confluence/WikiKindPicker';
 
 /**
- * A brain that follows no wiki yet: choose one of the project's. The computer that does the brain's work reads it: this
+ * A brain that follows no wiki yet: choose one of the project's, or a part of Confluence. The computer that does the brain's work reads it: this
  * one at once, a colleague's by itself once the choice reaches it, so what follows a first read happens there too.
  */
 export function WikiChoice({ brain }: { brain: BrainView }) {
@@ -18,7 +19,7 @@ export function WikiChoice({ brain }: { brain: BrainView }) {
   );
   const notify = useStore((s) => s.notify);
   const keeper = keeperElsewhere(brain);
-  const [wiki, setWiki] = useState<BrainWiki | null>(null);
+  const [wiki, setWiki] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!connection)
@@ -28,12 +29,12 @@ export function WikiChoice({ brain }: { brain: BrainView }) {
         wikis cannot be listed.
       </p>
     );
-  if (!azureOnly(connection))
-    return (
-      <p>A wiki can be read into a brain for Azure DevOps projects only.</p>
-    );
   const follow = async () => {
-    trackBrain('sources-action', { step: 'choose-wiki', source: 'wiki' });
+    trackBrain('sources-action', {
+      step: 'choose-wiki',
+      source: 'wiki',
+      wiki: wiki && isConfluence(wiki) ? 'confluence' : 'azure',
+    });
     setBusy(true);
     setError(null);
     try {
@@ -57,35 +58,43 @@ export function WikiChoice({ brain }: { brain: BrainView }) {
     );
     await refreshWiki(brain.id, notify);
   };
+  // A GitHub project follows Confluence alone, and that is another computer's to choose.
+  const nothing = keeper !== null && !azureOnly(connection);
   return (
     <div className="brain-wiki-choice">
-      <WikiRootPicker
-        connectionId={brain.connectionId}
+      <WikiKindPicker
+        connection={connection}
         project={brain.project}
         value={wiki}
         onChange={setWiki}
         disabled={busy}
+        shared={brain.sharing !== null}
+        keeper={keeper}
       />
-      <p className="small muted">
-        Shellie copies the wiki once a day, which uses no AI. Writing what
-        changed into the brain does: press Sync under Add, or switch on “Sync
-        after a refresh” there.
-      </p>
-      {error && (
-        <div className="conn-status-bad" role="alert">
-          {error}
-        </div>
+      {nothing ? null : (
+        <>
+          <p className="small muted">
+            Shellie copies the wiki once a day, which uses no AI. Writing what
+            changed into the brain does: press Sync under Add, or switch on
+            “Sync after a refresh” there.
+          </p>
+          {error && (
+            <div className="conn-status-bad" role="alert">
+              {error}
+            </div>
+          )}
+          <div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!wiki || busy}
+              onClick={() => void follow()}
+            >
+              Follow this wiki
+            </button>
+          </div>
+        </>
       )}
-      <div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={!wiki || busy}
-          onClick={() => void follow()}
-        >
-          Follow this wiki
-        </button>
-      </div>
     </div>
   );
 }
