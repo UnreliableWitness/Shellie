@@ -130,7 +130,7 @@ export const StartSettingsSchema = z.object({
 });
 export type StartSettings = z.infer<typeof StartSettingsSchema>;
 
-const PullRequestRefSchema = z.object({
+export const PullRequestRefSchema = z.object({
   id: z.number().int(),
   url: z.string(),
   repositoryId: z.string(),

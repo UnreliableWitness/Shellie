@@ -1,0 +1,84 @@
+import type {
+  Build,
+  BuildReport,
+  BuildRound,
+  Finding,
+  ReviewReport,
+} from '../../shared/botBuild';
+
+/** A build of the Implementer for tests: running, at its build step, without a round. */
+export const aBuild = (over: Partial<Build> = {}): Build => ({
+  id: 'b1',
+  project: 'p1',
+  bot: 'implementer',
+  runId: 'r1',
+  item: { repo: null, itemId: 7, type: 'Bug', title: 'Item 7', url: null },
+  agent: 'claude',
+  model: 'claude-code:haiku',
+  practising: false,
+  taskId: 't1',
+  step: 'build',
+  state: 'running',
+  waitsFor: null,
+  criteria: [
+    { text: 'The total is right.', from: 'the item' },
+    { text: 'The code stays.', from: 'a comment' },
+  ],
+  repositories: ['shop-api'],
+  approach: 'Keep the code on the basket.',
+  baseline: [],
+  rounds: [],
+  stuck: null,
+  pulls: [],
+  startedAt: '2026-12-23T09:00:00.000Z',
+  endedAt: null,
+  ...over,
+});
+
+export const aRound = (over: Partial<BuildRound> = {}): BuildRound => ({
+  session: null,
+  startedAt: '2026-12-23T09:05:00.000Z',
+  endedAt: null,
+  tokens: 0,
+  eur: 0,
+  report: null,
+  checks: [],
+  review: null,
+  reviewSession: null,
+  ...over,
+});
+
+export const aDone = (
+  over: Partial<Extract<BuildReport, { result: 'done' }>> = {},
+): BuildReport => ({
+  result: 'done',
+  criteria: [
+    { criterion: 1, did: 'Recalculates the total.', proof: 'A new test.' },
+    { criterion: 2, did: 'Keeps the code.', proof: 'A new test.' },
+  ],
+  commands: ['npm test'],
+  unchecked: [],
+  summary: 'The basket keeps its code.',
+  answers: [],
+  ...over,
+});
+
+export const aFinding = (over: Partial<Finding> = {}): Finding => ({
+  id: 'r1-1',
+  kind: 'must-fix',
+  criterion: null,
+  repo: 'shop-api',
+  file: 'src/basket.ts',
+  line: 12,
+  says: 'An empty basket throws.',
+  ...over,
+});
+
+export const aReview = (findings: Finding[] = []): ReviewReport => ({
+  criteria: [
+    { criterion: 1, met: true, says: null, shows: [] },
+    { criterion: 2, met: true, says: null, shows: [] },
+  ],
+  findings,
+  dropped: 0,
+});

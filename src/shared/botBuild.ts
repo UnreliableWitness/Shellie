@@ -1,0 +1,248 @@
+/**
+ * A build of the Implementer: the record of one work item it builds, from the task it makes to the pull request.
+ * It is kept on this computer (`BuildStore`) and written after every step, so a build goes on after a restart.
+ */
+
+import { z } from 'zod';
+import type { ImplementResult } from './botImplement';
+import { BOT_AGENTS } from './bots';
+import { PullRequestRefSchema } from './types';
+
+/** Rounds of building in one go, whatever caused them; after the last the build is stuck. */
+export const MAX_BUILD_ROUNDS = 3;
+
+/** How much of what an agent or a command says is kept: the number of parts, and the characters of each text. */
+export const BUILD_LIMITS = {
+  did: 400,
+  proof: 300,
+  command: 200,
+  commands: 20,
+  unchecked: 300,
+  uncheckeds: 10,
+  summary: 2000,
+  reason: 600,
+  tried: 600,
+  question: 300,
+  answer: 500,
+  answers: 40,
+  finding: 500,
+  findings: 20,
+  place: 300,
+  places: 5,
+  /** The end of what a test command printed. */
+  output: 4000,
+} as const;
+
+const count = z.number().int().nonnegative();
+
+const TestOutcomeSchema = z.object({
+  /** The repository's name, as in `Build.repositories`. */
+  repo: z.string(),
+  /** Null when the repository has no known test command. */
+  command: z.string().nullable(),
+  /** `not-run`: there is a command, and it was not allowed or could not start; `output` says why. */
+  result: z.enum(['passed', 'failed', 'no-command', 'not-run']),
+  /** How many tests passed and failed; null when the output does not tell. */
+  passed: count.nullable(),
+  failed: count.nullable(),
+  /** The end of what the command printed. */
+  output: z.string(),
+});
+/** What the test command of one repository came to. */
+export type TestOutcome = z.infer<typeof TestOutcomeSchema>;
+
+const CheckOutcomeSchema = z.object({
+  repo: z.string(),
+  /**
+   * `committed`: the branch has commits of its own. `clean`: nothing is uncommitted. `branch`: the worktree is on the
+   * task's branch. `nested-git`: no repository inside the repository. `tests`: the test command.
+   */
+  what: z.enum(['committed', 'clean', 'branch', 'nested-git', 'tests']),
+  /**
+   * Only `failed` starts another round. `as-before`: tests that were red the same way before the change. `skipped`:
+   * it could not be checked, as without a test command.
+   */
+  state: z.enum(['ok', 'failed', 'as-before', 'skipped']),
+  /** What was found, in plain words. */
+  says: z.string(),
+  /** There for `tests`. */
+  test: TestOutcomeSchema.nullable(),
+});
+/** One thing Shellie checked for itself after a round, in one repository. */
+export type CheckOutcome = z.infer<typeof CheckOutcomeSchema>;
+
+const BuildReportSchema = z.discriminatedUnion('result', [
+  z.object({
+    result: z.literal('done'),
+    /** One for each of `Build.criteria`, in that order; `criterion` counts from 1. */
+    criteria: z.array(
+      z.object({ criterion: count, did: z.string(), proof: z.string() }),
+    ),
+    /** The commands it ran to prove it. */
+    commands: z.array(z.string()),
+    unchecked: z.array(z.string()),
+    /** The pull request's "what changed and why"; may have more than one line. */
+    summary: z.string(),
+    /** The findings of earlier reviews it did not follow, by `Finding.id`, with the reason. */
+    answers: z.array(z.object({ finding: z.string(), reason: z.string() })),
+  }),
+  z.object({
+    result: z.literal('stuck'),
+    reason: z.string(),
+    tried: z.string().nullable(),
+    /** The question whose answer would help; null when no answer would. */
+    question: z.string().nullable(),
+  }),
+]);
+/** What the builder says of a round, after Shellie read it: its claims, not yet checked. */
+export type BuildReport = z.infer<typeof BuildReportSchema>;
+
+const FindingSchema = z.object({
+  /** Unique within the build, so an answer always names one finding. */
+  id: z.string(),
+  kind: z.enum(['must-fix', 'note']),
+  /** The criterion that is not met, counted from 1; null for a finding about the code. */
+  criterion: count.nullable(),
+  /** Where it is: null for a criterion that is not met. */
+  repo: z.string().nullable(),
+  file: z.string().nullable(),
+  line: count.nullable(),
+  /** What goes wrong, and when. */
+  says: z.string(),
+});
+export type Finding = z.infer<typeof FindingSchema>;
+
+const ReviewReportSchema = z.object({
+  /** One for each of `Build.criteria`, in that order; `criterion` counts from 1. */
+  criteria: z.array(
+    z.object({
+      criterion: count,
+      met: z.boolean(),
+      says: z.string().nullable(),
+      /** The lines that show it, as the reviewer named them; empty when it named none. */
+      shows: z.array(
+        z.object({
+          repo: z.string(),
+          file: z.string(),
+          line: count.nullable(),
+        }),
+      ),
+    }),
+  ),
+  /** What must be fixed first. A criterion that is not met is one of these too. */
+  findings: z.array(FindingSchema),
+  /** The findings left out: outside the change, without words, or too many. */
+  dropped: count,
+});
+/** What a review came to, after Shellie checked it against the change. */
+export type ReviewReport = z.infer<typeof ReviewReportSchema>;
+
+const BuildRoundSchema = z.object({
+  /** The builder's session: kept as soon as it is known, to go on in it after a stop. */
+  session: z.string().nullable(),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  /** All tokens of the round so far, building and reviewing, in every run of it. */
+  tokens: count,
+  /** Their price; null when it is not known. */
+  eur: z.number().nullable(),
+  report: BuildReportSchema.nullable(),
+  checks: z.array(CheckOutcomeSchema),
+  review: ReviewReportSchema.nullable(),
+  reviewSession: z.string().nullable(),
+});
+export type BuildRound = z.infer<typeof BuildRoundSchema>;
+
+export const BuildSchema = z.object({
+  id: z.string(),
+  /** The project it belongs to, by the same key as the bot's runs (`BotStore`). */
+  project: z.string(),
+  /** The bot's id. */
+  bot: z.string(),
+  /** The run that found the item clear. */
+  runId: z.string(),
+  /** A `BotTarget`, with what a page shows of it. */
+  item: z.object({
+    repo: z.string().nullable(),
+    itemId: z.number().int(),
+    type: z.string(),
+    title: z.string(),
+    url: z.string().nullable(),
+  }),
+  agent: z.enum(BOT_AGENTS),
+  model: z.string(),
+  /** Nothing is written to the tracker and nothing is pushed until a person says so. */
+  practising: z.boolean(),
+  taskId: z.string().nullable(),
+  /** The step it is at, or goes on with. */
+  step: z.enum(['task', 'build', 'review', 'pull-request']),
+  /**
+   * `running` and `waiting` hold the lane. `ready`: a person can open the pull request. `failed`: this computer could
+   * not do it, which says nothing of the item.
+   */
+  state: z.enum([
+    'running',
+    'waiting',
+    'ready',
+    'stuck',
+    'opened',
+    'taken-over',
+    'let-go',
+    'failed',
+  ]),
+  waitsFor: z.enum(['limit', 'computer', 'paused', 'restart']).nullable(),
+  /** What "done" means, as the check found it; the order is fixed, for the reports count in it. */
+  criteria: z.array(
+    z.object({ text: z.string(), from: z.string() }),
+  ) satisfies z.ZodType<ImplementResult['criteria']>,
+  /** The repositories to change, the task's home first. */
+  repositories: z.array(z.string()),
+  approach: z.string().nullable(),
+  /** The tests on the untouched worktree. */
+  baseline: z.array(TestOutcomeSchema),
+  /** Oldest first. Try again adds to them, so there can be more than `MAX_BUILD_ROUNDS`. */
+  rounds: z.array(BuildRoundSchema),
+  stuck: z
+    .object({ reason: z.string(), question: z.string().nullable() })
+    .nullable(),
+  pulls: z.array(PullRequestRefSchema),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+});
+export type Build = z.infer<typeof BuildSchema>;
+export type BuildStep = Build['step'];
+export type BuildState = Build['state'];
+
+/** Whether the build keeps the next one from starting: one at a time on a computer. */
+export const holdsLane = (b: Pick<Build, 'state'>): boolean =>
+  b.state === 'running' || b.state === 'waiting';
+
+/** Whether something is still to be done with the build, by the bot or by a person. */
+export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
+  holdsLane(b) || b.state === 'ready' || b.state === 'stuck';
+
+/** What of a review asks for another round. */
+export const mustFix = (r: Pick<ReviewReport, 'findings'>): Finding[] =>
+  r.findings.filter((f) => f.kind === 'must-fix');
+
+/** What of Shellie's own check asks for another round. */
+export const failedChecks = (r: Pick<BuildRound, 'checks'>): CheckOutcome[] =>
+  r.checks.filter((c) => c.state === 'failed');
+
+/** The findings the builder answered instead of following, oldest first. An answer to no earlier finding is left out. */
+export function answeredFindings(
+  rounds: Pick<BuildRound, 'report' | 'review'>[],
+): { finding: Finding; reason: string }[] {
+  const found = new Map<string, Finding>();
+  const out: { finding: Finding; reason: string }[] = [];
+  for (const { report, review } of rounds) {
+    // The report first: a round is built before it is reviewed.
+    if (report?.result === 'done')
+      for (const { finding: id, reason } of report.answers) {
+        const finding = found.get(id);
+        if (finding) out.push({ finding, reason });
+      }
+    for (const f of review?.findings ?? []) found.set(f.id, f);
+  }
+  return out;
+}
