@@ -57,6 +57,24 @@ describe('whether a repository rests after its setup failed', () => {
     });
     expect(rest([failed(0), failed(1), built(2)], 2.5)).toBeNull();
   });
+  it('counts one that ended before its first round by its end, not as the newest for ever', () => {
+    const letGo = aBuild({
+      id: 'gone',
+      state: 'let-go',
+      setUp: true,
+      repositories: ['web'],
+      startedAt: at(0),
+      endedAt: at(0.1),
+      rounds: [],
+    });
+    expect(rest([letGo, failed(1), failed(2)], 100)).toMatchObject({
+      build: 'f2',
+      until: null,
+    });
+    // One that is set up and goes on is the newest.
+    const now = { ...letGo, state: 'running' as const, endedAt: null };
+    expect(rest([now, failed(1), failed(2)], 100)).toBeNull();
+  });
   it('not with other settings, nor for another repository', () => {
     const two = [failed(0), failed(2)];
     expect(rest(two, 3, 'm2')).toBeNull();

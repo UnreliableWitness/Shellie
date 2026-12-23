@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Build } from '../../../shared/botBuild';
+import { holdsLane, type Build } from '../../../shared/botBuild';
 import type { GatedConfig } from '../../services/commandsFor';
 import { isUnsettled } from './handOver';
 
@@ -58,7 +58,9 @@ export function setupRest(
       ? Date.parse(b.endedAt ?? b.startedAt)
       : b.rounds[0]
         ? Date.parse(b.rounds[0].startedAt)
-        : Infinity;
+        : holdsLane(b)
+          ? Infinity
+          : Date.parse(b.endedAt ?? b.startedAt);
   const all = builds
     .filter(
       (b) =>
