@@ -304,10 +304,13 @@ describe('the lane in the app', () => {
     const r = await handlers['build:takeOver']('c1', b.id);
     expect(r).toMatchObject({ ok: true, taskId: task.id, goesOn: true });
     expect(opened).toEqual([{ session: b.rounds[0].session, atWork: false }]);
-    expect(await handlers['build:takeOver']('c1', b.id)).toMatchObject({
+    // Pressed again, it is the same task and session.
+    expect((await handlers['bot:get']('c1')).builds[0].canOpenTab).toBe(true);
+    expect(await handlers['build:takeOver']('c1', b.id)).toEqual(r);
+    expect(opened).toEqual([opened[0], opened[0]]);
+    expect(await handlers['build:letGo']('c1', b.id)).toMatchObject({
       ok: false,
     });
-    expect(opened).toHaveLength(1);
     expect(await handlers['bot:work']()).toEqual({});
     await two.bots.quit();
   }, 60_000);

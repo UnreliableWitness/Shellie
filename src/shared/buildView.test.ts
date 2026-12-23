@@ -12,6 +12,8 @@ import type { Build } from './botBuild';
 import {
   buildRefusal,
   buildView,
+  buildWaits,
+  elsewhere,
   hiding,
   stepped,
   taskWork,
@@ -46,6 +48,7 @@ const CAN = {
   tryAgain: 'canTryAgain',
   letGo: 'canLetGo',
   goOn: 'canGoOn',
+  openTab: 'canOpenTab',
 } as const satisfies Record<BuildAct, keyof BuildView>;
 const ACTS = Object.keys(CAN) as BuildAct[];
 const acts = (v: BuildView): BuildAct[] => ACTS.filter((a) => v[CAN[a]]);
@@ -98,7 +101,14 @@ describe('what a person can do', () => {
     ['stuck', { state: 'stuck' }, {}, ['takeOver', 'tryAgain', 'letGo']],
     ['failed', { state: 'failed' }, {}, ['tryAgain', 'letGo']],
     ['opened', { state: 'opened' }, {}, []],
-    ['taken over', { state: 'taken-over' }, {}, []],
+    ['taken over', { state: 'taken-over' }, {}, ['openTab']],
+    ['taken over, task gone', { state: 'taken-over' }, { task: null }, []],
+    [
+      'taken over, task finished',
+      { state: 'taken-over' },
+      { task: { id: 't1', done: true, workspaces: [] } },
+      [],
+    ],
     ['let go', { state: 'let-go' }, {}, []],
   ])('%s', (_name, b, f, can) => {
     expect(acts(view(b, f))).toEqual(can);
@@ -180,12 +190,39 @@ describe('why it waits', () => {
     expect(view({ state: 'running' }, { going: true }).waits).toBeNull();
     expect(view({ state: 'ready' }).waits).toBeNull();
   });
-  it('is the person’s, with the reason', () => {
+  it('goes on in a moment when nothing keeps it', () => {
+    const moment = {
+      why: 'restart',
+      says: 'It goes on by itself in a moment.',
+      yours: false,
+    };
+    expect(view({ state: 'running' }).waits).toEqual(moment);
+    for (const waitsFor of ['limit', 'computer', 'paused', 'restart'] as const)
+      expect(waits({ waitsFor, reason: 'No network.' })).toEqual(moment);
+  });
+  it('is told on another project’s page with its item and project', () => {
+    const b = aBuild({ state: 'waiting', waitsFor: 'person' });
+    expect(elsewhere(buildWaits(b, facts()), b, 'Shop')).toMatchObject({
+      says: 'The bot waits for you on #7 Item 7 in Shop.',
+      holds: expect.stringContaining('Nothing else is built'),
+    });
+    const by = buildWaits(
+      aBuild({ state: 'waiting', waitsFor: 'limit' }),
+      facts(),
+    );
+    expect(elsewhere(by, b, 'Shop')).toBe(by);
+  });
+  it('is the person’s, with the reason and what it holds up', () => {
     expect(waits({ waitsFor: 'person', reason: 'You stopped it.' })).toEqual({
       why: 'person',
       says: 'You stopped it.',
       yours: true,
+      holds:
+        'Nothing else is built on this computer until you go on, take over or let it go.',
     });
+    expect(waits({ waitsFor: 'person' }, { task: null })?.holds).toBe(
+      'Nothing else is built on this computer until you go on or let it go.',
+    );
   });
   it('is what keeps the lane now, before what ended the last step', () => {
     expect(waits({ waitsFor: 'restart' }, { wait: 'tracker' })?.why).toBe(
@@ -432,6 +469,60 @@ it('tells pull requests that were opened from those that were linked', () => {
       linkedPulls: ['https://example.com/2'],
     }).pulls.map((p) => p.how),
   ).toEqual(['opened', 'linked']);
+});
+
+it('knows a pull request as the task does', () => {
+  const pull = (id: number) => ({
+    id,
+    url: `https://example.com/${id}`,
+    repositoryId: 'r',
+    project: 'Shop',
+    repo: 'shop-api',
+    status: 'active' as const,
+    isDraft: false,
+  });
+  const task = {
+    id: 't1',
+    workspaces: [
+      {
+        id: 'home',
+        repoId: 'r1',
+        name: 'Shop API',
+        branch: 'x',
+        pull: { url: 'https://example.com/1', status: 'completed' as const },
+      },
+    ],
+  };
+  const v = view({ state: 'opened', pulls: [pull(1), pull(2)] }, { task });
+  expect(v.pulls.map((p) => p.status)).toEqual(['completed', 'active']);
+});
+
+it('has the tags people gave the item, without the bot’s own', () => {
+  const itemTags = [
+    'triaged',
+    'size-s',
+    'Implementer-Clear',
+    'implementer-checking-3fa9c1',
+  ];
+  expect(view({ itemTags }).itemTags).toEqual(['triaged', 'size-s']);
+  expect(view({}).itemTags).toEqual([]);
+});
+
+it('says how the tab of a take over goes on', () => {
+  const rounds = [aRound({ session: 's1' })];
+  const b = {
+    state: 'taken-over' as const,
+    agent: 'claude' as const,
+    model: 'claude-code:sonnet',
+    rounds,
+  };
+  expect(view(b).tabNote).toBe(
+    'The tab goes on in the bot’s conversation, with the bot’s model (Sonnet).',
+  );
+  expect(view({ ...b, rounds: [] }).tabNote).toBe(
+    'The tab starts a new conversation.',
+  );
+  expect(view({ ...b, state: 'opened' }).tabNote).toBeNull();
 });
 
 it('shows the comment and the tags only of a build that wrote them', () => {

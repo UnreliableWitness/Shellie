@@ -10,12 +10,12 @@ import {
   BUILD_REFUSALS,
   FOLLOW_MS,
   type BotWork,
-  type BuildAct,
 } from '../../../shared/buildView';
 import type { Connection, Repo } from '../../../shared/types';
 import { aBuild, aRound } from '../../test-helpers/build';
 import { testTask } from '../../test-helpers/task';
 import { BUILDS_SHOWN, createBuildHandlers } from './buildHandlers';
+import { inWindow } from '../../ipc/callingWindow';
 import type { Lane, LaneState } from './lane';
 
 const P = 'c1';
@@ -31,7 +31,7 @@ let order: string[];
 let works: BotWork[];
 let lines: unknown[];
 let logs: Record<string, string>;
-let lane: Record<BuildAct | 'stopBuild', ReturnType<typeof vi.fn>>;
+let lane: Record<(typeof ACTS)[number] | 'stopBuild', ReturnType<typeof vi.fn>>;
 
 const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
   createBuildHandlers({
@@ -46,7 +46,9 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
         tick: async () => undefined,
       }) as unknown as Lane,
     tasks: () => [TASK],
-    repos: () => [{ id: TASK.repoId, name: 'shop-api' } as Repo],
+    repos: () => [
+      { id: TASK.repoId, name: 'shop-api', path: '/src/shop-api' } as Repo,
+    ],
     folders: () => [{ path: '/home/robin', as: '~' }],
     sessionExists: (id) => id === 'kept',
     openClaude: async (_task, session) => {
@@ -167,11 +169,9 @@ describe('what a person asks of a build', () => {
     const states: [Partial<Build>, boolean][] = [
       [{ state: 'running' }, true],
       [{ state: 'waiting', waitsFor: 'limit' }, false],
-      [{ state: 'waiting', waitsFor: 'person' }, false],
       [{ state: 'ready' }, false],
       [{ state: 'stuck' }, false],
       [{ state: 'failed' }, false],
-      [{ state: 'taken-over' }, false],
       [{ state: 'let-go' }, false],
     ];
     const { handlers, viewsOf } = make();
@@ -225,6 +225,28 @@ describe('what a person asks of a build', () => {
     });
   });
 
+  it('a second Stop is fine, and does not ask the lane', async () => {
+    given({ state: 'waiting', waitsFor: 'person' });
+    expect(await make().handlers['build:stop'](P, 'b1')).toEqual({ ok: true });
+    expect(lane.stopBuild).not.toHaveBeenCalled();
+  });
+
+  it('hides a repository’s own folder and that of its tasks, also of a build without a task', async () => {
+    const at = 'D:\\work\\shop-api';
+    given({
+      state: 'failed',
+      taskId: null,
+      reason: `${at}\\a.ts, d:/WORK/shop-api.worktrees/7-x/b.ts and D:\\work\\shop-api-2`,
+    });
+    const m = make({
+      tasks: () => [],
+      repos: () => [{ id: 'r', name: 'shop-api', path: at } as Repo],
+    });
+    expect(m.viewsOf(P)[0].reason).toBe(
+      'shop-api\\a.ts, Shellie’s task folders/7-x/b.ts and D:\\work\\shop-api-2',
+    );
+  });
+
   it('gives a refusal of the lane without the folders in it', async () => {
     given({ state: 'ready' });
     lane.openPulls.mockResolvedValue({
@@ -251,6 +273,72 @@ describe('Take over', () => {
       tabError: null,
     });
     expect(order).toEqual(['agent ended', 'tab kept']);
+  });
+
+  const takenOver = (session = 'kept') =>
+    given({ state: 'taken-over', taskId: 't1', rounds: [aRound({ session })] });
+
+  it('pressed again shows the tab, from the record', async () => {
+    takenOver();
+    const m = make();
+    expect(m.viewsOf(P)[0]).toMatchObject({
+      canTakeOver: false,
+      canOpenTab: true,
+    });
+    expect(await m.handlers['build:takeOver'](P, 'b1')).toEqual({
+      ok: true,
+      taskId: 't1',
+      terminalId: 'tab1',
+      goesOn: true,
+      tabError: null,
+    });
+    expect(order).toEqual(['tab kept']);
+    expect(lane.takeOver).not.toHaveBeenCalled();
+  });
+
+  it('pressed again without that session shows the tab the task has', async () => {
+    takenOver('lost');
+    const tab = { id: 'tab9', kind: 'claude' as const, label: 'Claude Code' };
+    const m = make({ tasks: () => [{ ...TASK, terminals: [tab] }] });
+    expect(await m.handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      terminalId: 'tab9',
+      goesOn: false,
+    });
+    expect(order).toEqual([]);
+    expect(await make().handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      terminalId: 'tab1',
+    });
+  });
+
+  it('is refused once the task is gone', async () => {
+    takenOver();
+    expect(
+      await make({ tasks: () => [] }).handlers['build:takeOver'](P, 'b1'),
+    ).toEqual({ ok: false, reason: 'Its task is gone.' });
+  });
+
+  it('pressed twice at once opens one tab', async () => {
+    given({ state: 'running' }, true);
+    const { handlers } = make();
+    const [a, b] = await Promise.all([
+      handlers['build:takeOver'](P, 'b1'),
+      handlers['build:takeOver'](P, 'b1'),
+    ]);
+    expect(a).toMatchObject({ ok: true, terminalId: 'tab1' });
+    expect(b).toEqual(a);
+    expect(order).toEqual(['agent ended', 'tab kept']);
+  });
+
+  it('opens the tab too when somebody else ended the build as taken over meanwhile', async () => {
+    given({ state: 'ready' });
+    lane.takeOver.mockImplementation(async () => {
+      takenOver();
+      return { ok: false, reason: 'This build has ended.' };
+    });
+    expect(await make().handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      ok: true,
+      goesOn: true,
+    });
   });
 
   it('opens a new conversation when that session is gone', async () => {
@@ -444,6 +532,29 @@ describe('the lines of the agent', () => {
     m.line('b1', edit('e.ts'));
     expect(lines).toHaveLength(1);
   });
+});
+
+it('one window that stops following leaves another its lines', async () => {
+  given({ rounds: [aRound()] }, true);
+  const m = make();
+  const say = (f: string) =>
+    m.line('b1', using('Edit', { file_path: `${WT}/${f}` }));
+  await inWindow(1, () => m.handlers['build:log'](P, 'b1', true));
+  await inWindow(2, () => m.handlers['build:log'](P, 'b1', true));
+  await inWindow(2, () => m.handlers['build:log'](P, 'b1', false));
+  say('a.ts');
+  expect(lines).toHaveLength(1);
+  await inWindow(1, () => m.handlers['build:log'](P, 'b1', false));
+  say('b.ts');
+  expect(lines).toHaveLength(1);
+});
+
+it('on another project’s page says where the bot waits for you', () => {
+  const b = given({ state: 'waiting', waitsFor: 'person', reason: 'x' });
+  state.current = { ...b, project: 'c2' };
+  expect(make().buildingOf(P, [])?.current?.waits?.says).toBe(
+    'The bot waits for you on #7 Item 7 in Shop.',
+  );
 });
 
 describe('what tasks show', () => {

@@ -13,8 +13,10 @@ import {
   buildRefusal,
   buildView,
   buildWaits,
+  elsewhere,
   FOLLOW_MS,
   hiding,
+  lastSession,
   LOG_LINES,
   stepped,
   taskWork,
@@ -24,6 +26,7 @@ import {
   type BuildFacts,
   type BuildingView,
   type BuildLog,
+  type BuildTakenOver,
   type BuildView,
   type Folder,
 } from '../../../shared/buildView';
@@ -31,6 +34,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Events, Handlers } from '../../../shared/ipc';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
+import { callingWindow } from '../../ipc/callingWindow';
 import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
 import { buildStepOf } from './buildProgress';
@@ -90,8 +94,21 @@ export function createBuildHandlers(d: Deps) {
 
   /** What the agent that works now does. One build goes on at a time, so there is one. */
   let doing: { buildId: string; doing: BuildDoing } | null = null;
-  /** The build a window follows, and until when. */
-  let followed: { buildId: string; until: number } | null = null;
+  /** Which builds are followed, by window, and until when. */
+  const followed = new Map<string, { buildId: string; until: number }>();
+  const isFollowed = (buildId: string): boolean => {
+    for (const [key, f] of followed)
+      if (f.until <= d.now()) followed.delete(key);
+    return [...followed.values()].some((f) => f.buildId === buildId);
+  };
+  /** The take overs that go on, so that a double press opens one tab. */
+  const taking = new Map<string, Promise<BuildTakenOver>>();
+
+  const find = (project: string, id: string): Build | null =>
+    d
+      .lane()
+      ?.all(project)
+      .find((b) => b.id === id) ?? null;
 
   /** Also of a build that does not know its task yet. */
   const taskOf = (b: Pick<Build, 'id' | 'taskId'>): Task | null =>
@@ -106,6 +123,11 @@ export function createBuildHandlers(d: Deps) {
       path: w.worktreePath,
       as: repoName(w.repoId) ?? 'the task’s folder',
     })),
+    // Also for a build without a task: a repository can be anywhere, and tasks from before task folders are beside it.
+    ...(d.repos?.() ?? []).flatMap((x) => [
+      { path: x.path, as: x.name },
+      { path: `${x.path}.worktrees`, as: 'Shellie’s task folders' },
+    ]),
     ...(d.folders?.() ?? []),
   ];
 
@@ -120,11 +142,13 @@ export function createBuildHandlers(d: Deps) {
       laneTaken: now.current !== null || now.going,
       task: task && {
         id: task.id,
+        done: task.status === 'done',
         workspaces: activeWorkspaces(task).map((w) => ({
           id: w.id,
           repoId: w.repoId,
           name: repoName(w.repoId) ?? '',
           branch: w.branch,
+          pull: w.pullRequest,
         })),
       },
       folders: foldersOf(task),
@@ -164,6 +188,8 @@ export function createBuildHandlers(d: Deps) {
     const { builds } = d;
     const state = lane.state();
     const b = state.current;
+    const name = b ? (d.connection(b.project)?.project ?? '') : '';
+    const waits = b && buildWaits(b, factsOf(lane, b));
     const settings = d.settingsOf(project);
     const hide = hiding(foldersOf(null));
     return {
@@ -180,12 +206,12 @@ export function createBuildHandlers(d: Deps) {
       ),
       current: b && {
         id: b.id,
-        project: d.connection(b.project)?.project ?? '',
+        project: name,
         here: b.project === project,
         itemId: b.item.itemId,
         itemTitle: b.item.title,
         going: state.going,
-        waits: buildWaits(b, factsOf(lane, b)),
+        waits: b.project === project ? waits : elsewhere(waits, b, name),
       },
       resting: state.resting
         .filter((r) => r.project === project)
@@ -274,6 +300,61 @@ export function createBuildHandlers(d: Deps) {
       .slice(-LOG_LINES);
   };
 
+  /** Opens the tab of a build that is the person's now. When it does not open, they can press again. */
+  const showTab = async (
+    b: Build,
+    taskId: string,
+    session: string | null,
+    isAgain: boolean,
+  ): Promise<BuildTakenOver> => {
+    const goesOn = session !== null && d.sessionExists?.(session) === true;
+    const taken = { ok: true as const, taskId };
+    // No conversation of the bot to go on in: the one the first press began is the one to show.
+    const there =
+      isAgain && !goesOn
+        ? taskOf(b)?.terminals.findLast((t) => t.kind === 'claude')
+        : undefined;
+    if (there)
+      return { ...taken, terminalId: there.id, goesOn, tabError: null };
+    try {
+      if (!d.openClaude) throw new Error(BOT_REFUSALS.notStarted);
+      const tab = await d.openClaude(taskId, goesOn ? session : null);
+      return { ...taken, terminalId: tab.id, goesOn, tabError: null };
+    } catch (e) {
+      return {
+        ...taken,
+        terminalId: null,
+        goesOn: false,
+        tabError: hiding(foldersOf(taskOf(b)))(errorMessage(e)),
+      };
+    }
+  };
+
+  /** Pressed again on a build that was taken over, it shows the task's tab. */
+  const takeOver = (
+    project: string,
+    buildId: string,
+  ): Promise<BuildTakenOver> => {
+    const isTaken = find(project, buildId)?.state === 'taken-over';
+    return act<BuildTakenOver>(
+      project,
+      buildId,
+      isTaken ? 'openTab' : 'takeOver',
+      async (lane, b) => {
+        const r = isTaken
+          ? no(BUILD_REFUSALS.gone)
+          : await lane.takeOver(buildId);
+        if (r.ok) return showTab(b, r.taskId, r.session, false);
+        // It is the person's already, maybe since the lane was asked.
+        const now = find(project, buildId);
+        const facts = now && factsOf(lane, now);
+        return now && facts?.task && !buildRefusal('openTab', now, facts)
+          ? showTab(now, facts.task.id, lastSession(now), true)
+          : r;
+      },
+    );
+  };
+
   const handlers: BuildHandlers = {
     'bot:work': async () => workNow(),
 
@@ -310,38 +391,26 @@ export function createBuildHandlers(d: Deps) {
           : r;
       }),
 
-    'build:takeOver': (project, buildId) =>
-      act(project, buildId, 'takeOver', async (lane, b) => {
-        const r = await lane.takeOver(buildId);
-        if (!r.ok) return r;
-        const session =
-          r.session !== null && d.sessionExists?.(r.session) === true
-            ? r.session
-            : null;
-        const { taskId } = r;
-        const taken = { ok: true as const, taskId };
-        try {
-          if (!d.openClaude) throw new Error(BOT_REFUSALS.notStarted);
-          const tab = await d.openClaude(taskId, session);
-          return {
-            ...taken,
-            terminalId: tab.id,
-            goesOn: session !== null,
-            tabError: null,
-          };
-        } catch (e) {
-          // The build is the person's all the same: they can open a tab themselves.
-          return {
-            ...taken,
-            terminalId: null,
-            goesOn: false,
-            tabError: hiding(foldersOf(taskOf(b)))(errorMessage(e)),
-          };
-        }
-      }),
+    'build:takeOver': (project, buildId) => {
+      const key = `${project} ${buildId}`;
+      const going = taking.get(key);
+      if (going) return going;
+      const took = takeOver(project, buildId).finally(() => taking.delete(key));
+      taking.set(key, took);
+      return took;
+    },
 
-    'build:stop': (project, buildId) =>
-      act(project, buildId, 'stop', (lane) => lane.stopBuild(buildId)),
+    'build:stop': async (project, buildId) => {
+      const r = await act(project, buildId, 'stop', (lane) =>
+        lane.stopBuild(buildId),
+      );
+      if (r.ok) return r;
+      // A second press: it stands still already.
+      const b = find(project, buildId);
+      return b?.state === 'waiting' && b.waitsFor === 'person'
+        ? { ok: true }
+        : r;
+    },
     'build:goOn': (project, buildId) =>
       act(project, buildId, 'goOn', (lane) => lane.goOn(buildId)),
     'build:tryAgain': (project, buildId) =>
@@ -356,9 +425,10 @@ export function createBuildHandlers(d: Deps) {
       if (!lane) throw new Error(BOT_REFUSALS.notStarted);
       const b = lane.all(project).find((x) => x.id === buildId);
       if (!b) throw new Error(BUILD_REFUSALS.gone);
-      if (follow === true) followed = { buildId, until: d.now() + FOLLOW_MS };
-      else if (follow === false && followed?.buildId === buildId)
-        followed = null;
+      const key = `${callingWindow()} ${buildId}`;
+      if (follow === true)
+        followed.set(key, { buildId, until: d.now() + FOLLOW_MS });
+      else if (follow === false) followed.delete(key);
       const going = lane.state().current?.id === buildId && lane.busy();
       for (let round = b.rounds.length; round > 0; round--)
         for (const kind of ['review', 'build'] as const) {
@@ -399,7 +469,7 @@ export function createBuildHandlers(d: Deps) {
       const next = stepped(was, says);
       if (next === was) return;
       doing = { buildId, doing: next };
-      if (followed?.buildId === buildId && followed.until > d.now())
+      if (isFollowed(buildId))
         d.buildLine?.({ project: b.project, buildId, doing: next });
     },
   };

@@ -302,6 +302,8 @@ export const BuildSchema = z.object({
   itemAt: z.string().optional(),
   /** The marks of the check that were on the item when the build took it: they go back on when it gives it back. */
   marks: z.array(z.string()).default([]),
+  /** The item's tags as the bot last read them, right before the build took it. */
+  itemTags: z.array(z.string()).optional(),
   /** The task's setup ended well. */
   setUp: z.boolean().default(false),
   /** The work item was started for this build; never while practising. */

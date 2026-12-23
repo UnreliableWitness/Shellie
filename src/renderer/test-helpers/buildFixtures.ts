@@ -55,6 +55,7 @@ const sample = (
       url: 'https://dev.azure.com/shop/Shop/_workitems/edit/1423',
     },
     model: 'claude-code:sonnet',
+    itemTags: ['triaged', 'size-s', 'implementer-clear'],
     taskId: BUILD_TASK,
     criteria: [
       {

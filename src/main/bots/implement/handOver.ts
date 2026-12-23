@@ -97,6 +97,7 @@ export function buildOf(
     assignedTo: said.given?.assignedTo ?? null,
     itemAt: item.changedDate,
     marks: CHECK_MARKS.filter((tag) => hasTag(item.tags, tag)),
+    itemTags: item.tags,
     setUp: false,
     started: false,
     fullLimits: 0,

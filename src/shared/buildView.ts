@@ -12,6 +12,7 @@ import {
   type TestOutcome,
 } from './botBuild';
 import { IMPLEMENTER_MARKS, IMPLEMENTER_TAGS } from './botTags';
+import { botModelName } from './bots';
 import type { BotWait } from './botView';
 import type { PullRequestRef } from './types';
 
@@ -27,7 +28,9 @@ export type BuildAct =
   | 'stop'
   | 'tryAgain'
   | 'letGo'
-  | 'goOn';
+  | 'goOn'
+  /** The task's tab again, after a take over; the call is `build:takeOver`. */
+  | 'openTab';
 
 /** Why the build that holds the lane does not go on (the lane's `LaneWait`). */
 export type BuildWait = BotWait | 'build-limit' | 'tracker' | 'later';
@@ -43,7 +46,16 @@ export type BuildFacts = {
   /** Its task, when it is on this computer. */
   task: {
     id: string;
-    workspaces: { id: string; repoId: string; name: string; branch: string }[];
+    /** It was finished, so no tab opens in it. */
+    done?: boolean;
+    workspaces: {
+      id: string;
+      repoId: string;
+      name: string;
+      branch: string;
+      /** Its pull request, as last heard. */
+      pull?: Pick<PullRequestRef, 'url' | 'status'> | null;
+    }[];
   } | null;
   /** Folders of this computer, and what a page calls them. */
   folders: Folder[];
@@ -76,6 +88,8 @@ export type BuildWaits = {
   says: string;
   /** Nothing happens until the person does something. */
   yours: boolean;
+  /** There when it is the person's: that nothing else is built meanwhile, and what ends that. */
+  holds?: string;
 };
 
 export type BuildTestView = {
@@ -231,6 +245,8 @@ export type BuildView = {
   })[];
   /** The tags the build has on the item; empty for one that practises or let go. */
   tags: string[];
+  /** The other tags of the item, as the bot last read them; empty for a build from before they were kept. */
+  itemTags: string[];
   /** Why the item does not show yet how the build ended; it is tried again. */
   owed: string | null;
   /** Building and reviewing; the check before it is not in it. */
@@ -251,6 +267,10 @@ export type BuildView = {
   canTryAgain: boolean;
   canLetGo: boolean;
   canGoOn: boolean;
+  /** "Open the task's tab": it was taken over, and its task is there. The call is `build:takeOver`. */
+  canOpenTab: boolean;
+  /** How the tab of Take over or of `canOpenTab` goes on; null when neither is possible. */
+  tabNote: string | null;
   /** Why Try again is not possible now though the build has ended: another build is going. */
   tryAgainLater: string | null;
 };
@@ -337,6 +357,11 @@ export function buildRefusal(
   b: Pick<Build, 'state' | 'waitsFor'>,
   f: Pick<BuildFacts, 'laneTaken' | 'task'>,
 ): string | null {
+  if (act === 'openTab') {
+    if (b.state !== 'taken-over') return 'This build was not taken over.';
+    if (!f.task) return 'Its task is gone.';
+    return f.task.done ? 'Its task was finished.' : null;
+  }
   switch (b.state) {
     case 'opened':
       return 'Its pull requests are open already.';
@@ -475,7 +500,7 @@ export function hiding(folders: Folder[]): (text: string) => string {
 /** Why the build does not go on now; null when it does, or has ended. */
 export function buildWaits(
   b: Pick<Build, 'state' | 'waitsFor' | 'reason'>,
-  f: Pick<BuildFacts, 'going' | 'wait' | 'folders'>,
+  f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task'>,
 ): BuildWaits | null {
   if (!holdsLane(b) || f.going) return null;
   const reason = b.reason === null ? null : hiding(f.folders)(b.reason);
@@ -484,26 +509,19 @@ export function buildWaits(
       why: 'person',
       says: sentence(reason ?? 'It needs you before it can go on'),
       yours: true,
+      holds: `Nothing else is built on this computer until you go on${f.task ? ', take over' : ''} or let it go.`,
     };
   const by = (w: Omit<BuildWaits, 'yours'>) => ({ ...w, yours: false });
   // What keeps the lane now says more than what ended the last step.
-  if (f.wait !== null && f.wait !== 'later') return by(WAITS[f.wait]);
-  if (b.state === 'running') return null;
+  if (f.wait === null)
+    return by({ why: 'restart', says: 'It goes on by itself in a moment.' });
+  if (f.wait !== 'later') return by(WAITS[f.wait]);
+  // It is tried again after a while: why, is what ended the last step.
   switch (b.waitsFor) {
     case 'limit':
       return by({
         why: 'limit',
         says: 'A usage limit was reached. Shellie tries again by itself in a while.',
-      });
-    case 'paused':
-      return by({
-        why: 'paused',
-        says: 'It was paused. It goes on by itself in a moment.',
-      });
-    case 'restart':
-      return by({
-        why: 'restart',
-        says: 'Shellie was closed or this computer slept. It goes on by itself in a moment.',
       });
     default:
       return by({
@@ -514,6 +532,28 @@ export function buildWaits(
       });
   }
 }
+
+/** The same on the page of another project, which shows nothing else of the build. */
+export const elsewhere = (
+  waits: BuildWaits | null,
+  b: Pick<Build, 'item'>,
+  project: string,
+): BuildWaits | null =>
+  waits?.yours
+    ? {
+        ...waits,
+        says: `The bot waits for you on #${b.item.itemId} ${b.item.title} in ${project}.`,
+      }
+    : waits;
+
+/** The builder's last session, which a tab can go on in. */
+export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
+  b.rounds.findLast((r) => r.session)?.session ?? null;
+
+const tabNote = (b: Build): string =>
+  b.agent === 'claude' && lastSession(b) !== null
+    ? `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)}).`
+    : 'The tab starts a new conversation.';
 
 /** Where the step the build is at stands. */
 function stateNow(b: Build, waits: BuildWaits | null): BuildStepState {
@@ -556,6 +596,9 @@ function tagsOf(b: Build): string[] {
     ? [IMPLEMENTER_TAGS.done]
     : [IMPLEMENTER_MARKS.working];
 }
+
+/** Tags and marks the Implementer sets itself. */
+const BOTS_OWN = /^implementer-/i;
 
 export function buildView(b: Build, f: BuildFacts): BuildView {
   const hide = hiding(f.folders);
@@ -745,10 +788,13 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       id: p.id,
       url: p.url,
       repo: p.repo,
-      status: p.status,
+      status:
+        f.task?.workspaces.find((w) => w.pull?.url === p.url)?.pull?.status ??
+        p.status,
       how: b.linkedPulls.includes(p.url) ? 'linked' : 'opened',
     })),
     tags: tagsOf(b),
+    itemTags: (b.itemTags ?? []).filter((t) => !BOTS_OWN.test(t.trim())),
     owed: hidden(f.owed),
     used: {
       tokens: sum(b.rounds.map((r) => r.tokens)),
@@ -773,6 +819,8 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     canTryAgain: can('tryAgain'),
     canLetGo: can('letGo'),
     canGoOn: can('goOn'),
+    canOpenTab: can('openTab'),
+    tabNote: can('takeOver') || can('openTab') ? tabNote(b) : null,
     tryAgainLater: isDone ? buildRefusal('tryAgain', b, f) : null,
   };
 }
