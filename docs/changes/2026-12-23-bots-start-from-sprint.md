@@ -18,11 +18,21 @@ The Start menu of an item that has no task here also offers the **Implementer** 
 - **The scheduler** serves wishes before its queue, through the same `runBot` as a look. `itemBlocked.ts` says in words why an item cannot be taken; it is asked for the menu, at the press, and again when it is the wish's turn.
 - **What ends a wish and what makes it wait.** A pause, a used up limit and a provider that is down make it wait, with why on the row. A withdrawn OK, a bot that is off, a mode that changed since the press, setup commands that wait, and an item that is closed, taken or has a task end it, with why. A stop by the person ends it too; quitting does not.
 - **The build** has `person: true`. It does not count for the one practice build a day, and the check's prompt no longer turns down an item for its type, size or risk.
+- **A claim of its own.** The wish has the mark of its claims before the first is written, and each run keeps the mark it used. A claim that a sleep or a crash left is known by it: the start goes on at once, or takes the claim off when it ends. A question that was already on the item when Shellie went away is not asked again; its tags and its run are put right, so the reply is read. Only a claim with another mark is "on another computer".
+- **Asked twice.** The tracker takes a while to answer. After it did, the OK, the pauses, the mode and the limits are looked at again, and nothing waits between that and the run.
+- **After a reply** on an item a person started, what follows is still the person's: the build does not count for the one practice build a day, and a bot that practises makes its practice build. On an item nobody started, a practising bot only checks the answer, and its page and the row say so.
+- **Rows go away** after two weeks, and when a page with rows opens and the item turns out closed, or its question answered and read on another computer (asked at most every five minutes).
+- A pause, by the person or for the team, lets a start wait. Only Stop on the run itself ends it as stopped by the person.
 - **Two computers**: the claim on the item decides, as for a look. The other one says that the item is taken, and by whom when the tracker tells.
 - **The rows** get `bot:onItems`, pushed only when it changed. What a bot does in a task stays with `bot:work`.
 - The menu asks the bots' names once when the page opens, and why one cannot start when the menu opens.
 - Two repairs in the menu that other menus have as well: the first item gets the focus also when the items come a moment later, and a menu low in the window opens upwards.
+- Sprint, the left list and Home call the bot by its own name in what it does in a task.
 - Telemetry: `bot.implement` has `person`.
+
+## A fault that was fixed
+
+This was also in released versions, for items nobody started. Somebody answered the Implementer's question, the item was clear, and then the setup of its task failed. The item went back as `implementer-asked`, with the answer still there, so every look paid for a new check of the same item, which failed on the same setup. Now it goes back as `implementer-clear`: the check is kept, and the build is tried again after the rest of an hour. After two failures in a row it waits until a person tries or the settings change. While a repository rests, an item that turns out clear is left as clear and is not built.
 
 ## Checked
 
@@ -36,5 +46,7 @@ The Start menu of an item that has no task here also offers the **Implementer** 
 - Only what a person started and what runs now is on the rows. A question the Implementer asked after its own look is on the Bots page.
 - GitHub does not say who holds a claim, so the row only says that the item is taken.
 - When Shellie crashes between a practising check and the start of its build, the build does not come. The row says that the item was found clear, and it can be started again.
+- A practice build after an answer that finds the lane taken, or a limit used up, is not made later. The run and the row say why.
+- The list of builds is read when Shellie starts. When that fails, the Implementer cannot be started until the next start.
 - A wish waits as long as the pause or the limit lasts; there is no end to it by itself.
 - Custom bots and the keepers cannot be started this way. Neither can an item with a task.
