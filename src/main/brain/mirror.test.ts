@@ -436,6 +436,102 @@ describe('wiki mirror', () => {
     }
   });
 
+  it('warns about a credential in a page and still copies it', async () => {
+    await put(
+      'Customers/Acme/Second-brain/Keys.md',
+      'One\nTwo\nAKIAIOSFODNN7EXAMPLE\n',
+    );
+    expect(
+      await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl),
+    ).toMatchObject({
+      ok: true,
+      added: 3,
+      warnings: [
+        'Second brain/Keys.md looks like it holds a AWS access key (line 3)',
+      ],
+    });
+    expect(await exists('sources/wiki/Second brain/Keys.md')).toBe(true);
+  });
+
+  it('warns once for linked pictures the wiki does not have', async () => {
+    await put('Customers/Acme/Second-brain.md', '![a](/.attachments/a.png)\n');
+    await put(KICK, '![b](/.attachments/b.png)\n');
+    expect(
+      await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl),
+    ).toMatchObject({
+      ok: true,
+      added: 2,
+      attachments: 0,
+      warnings: ['2 linked attachments not found in the wiki'],
+    });
+    expect(await exists('sources/wiki/Second brain.md')).toBe(true);
+    expect(await exists('sources/wiki/Second brain/Kick-off notes.md')).toBe(
+      true,
+    );
+  });
+
+  it('gives its warnings in a fixed order', async () => {
+    await put(
+      KICK,
+      'AKIAIOSFODNN7EXAMPLE\n![f](/.attachments/flow.emf) ![a](/.attachments/a.png)\n',
+    );
+    const r = await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl);
+    expect(r.ok && r.warnings).toEqual([
+      'Attachments in formats the agent cannot view are left as links (emf)',
+      'Second brain/Kick-off notes.md looks like it holds a AWS access key (line 1)',
+      '1 linked attachment not found in the wiki',
+    ]);
+  });
+
+  it('leaves the copy alone when reading fails', async () => {
+    await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl);
+    const copy = async () => {
+      const root = path.join(dir, 'sources/wiki');
+      const files = (await fs.readdir(root, { recursive: true })).sort();
+      return Promise.all(
+        files
+          .filter((f) => f.endsWith('.md'))
+          .map(async (f) => [f, await fs.readFile(path.join(root, f), 'utf8')]),
+      );
+    };
+    const [before, commits] = [await copy(), await count()];
+    expect(before).toHaveLength(2);
+    const r = await refreshMirror(
+      git,
+      dir,
+      { ...wiki, version: 'nope' },
+      ROOT,
+      auth,
+      pageUrl,
+    );
+    expect(r.ok).toBe(false);
+    expect(await copy()).toEqual(before);
+    expect(await count()).toBe(commits);
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('updates a picture replaced under the same name', async () => {
+    await put('.attachments/a.png', 'old');
+    await put(KICK, '![a](/.attachments/a.png)\n');
+    await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl);
+    await put('.attachments/a.png', 'new');
+    expect(
+      await refreshMirror(git, dir, wiki, ROOT, auth, pageUrl),
+    ).toMatchObject({
+      ok: true,
+      added: 0,
+      changed: 0,
+      removed: 0,
+      attachments: 1,
+    });
+    expect(
+      await fs.readFile(
+        path.join(dir, 'sources/wiki/.attachments/a.png'),
+        'utf8',
+      ),
+    ).toBe('new');
+  });
+
   it('sparsePatterns for the wiki root and for a page', () => {
     expect(sparsePatterns({ ...wiki, rootPath: '/', mappedPath: '/' })).toEqual(
       ['/**'],
