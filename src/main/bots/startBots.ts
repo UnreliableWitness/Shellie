@@ -55,6 +55,7 @@ import { endMarked } from '../platform';
 import type { TaskServices } from '../tasks/taskServices';
 import type { UsageStore } from '../usage/UsageStore';
 import { buildAgent, CALL_MARK } from './implement/buildAgent';
+import type { BuildTeller } from './implement/buildLive';
 import { buildTitle, cleanLeftCalls } from './implement/opencodeCli';
 import { opencodeHere } from './implement/opencodeHere';
 import type { BuildStore } from './implement/BuildStore';
@@ -109,6 +110,8 @@ export type BuildNeeds = {
   probeOpencode: () => Promise<AgentProbe>;
   /** Each line an agent of a build prints, without secrets. */
   onLine?: (buildId: string, line: string) => void;
+  /** Told what goes on in the builds, for the pages. */
+  live?: BuildTeller;
 };
 
 /** Where the agents of builds have their folders: outside the bots' (`StepsDeps.root`). */
@@ -603,6 +606,8 @@ export async function startBots(d: StartBotsDeps): Promise<
 
   async function makeLane(b: BuildNeeds): Promise<Lane> {
     const read = await b.store.load();
+    const { live } = b;
+    if (live) b.store.onSaved = (was, now) => live.saved(was, now);
     if (read.recovered)
       console.error('[builds] builds.json was unreadable and was moved away');
     // The page of such a build is that of its run, and a new build of its item goes by it.
@@ -628,6 +633,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         changed: () => d.changed(),
         now: Date.now,
       }),
+      live: b.live,
       steps: createSteps({
         ...d,
         ...acts,
@@ -661,6 +667,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         room,
         root,
         onLine: (build, line) => b.onLine?.(build.id, line),
+        live: b.live,
         now: Date.now,
       }),
       projects: () => Object.keys(d.settings.get().bots.projects),
@@ -795,6 +802,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     wake: () => lane?.wake(),
     quit: async () => {
       await Promise.all([scheduler.quit(), lane?.quit()]);
+      await d.builds?.live?.flush();
     },
     atWork: () => scheduler.running() !== null || lane?.busy() === true,
     runLog: (project, runId) => logs.read(project, runId),

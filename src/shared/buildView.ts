@@ -66,7 +66,6 @@ export type BuildFacts = {
   } | null;
   /** Folders of this computer, and what a page calls them. */
   folders: Folder[];
-  doing: BuildDoing | null;
   /** The comment of a build that is stuck, as it is on the item. */
   comment: string | null;
   /** Why the item does not show yet how the build ended. */
@@ -77,9 +76,6 @@ export type BuildFacts = {
   holdsRepository?: boolean;
 };
 export type Folder = { path: string; as: string };
-
-/** What the agent does now, and what it did right before, the latest first. */
-export type BuildDoing = { says: string; before: string[] };
 
 /**
  * `waiting`: it goes on by itself. `yours`: it waits for a person. `stopped`: the build ended here without it.
@@ -165,7 +161,12 @@ export type BuildRoundView = {
     /** Why the round ended without a report. */
     failed: string | null;
   };
-  check: { state: BuildStepState; found: BuildCheckView[] };
+  check: {
+    state: BuildStepState;
+    /** How long it took; null while that is not known. */
+    workedMs: number | null;
+    found: BuildCheckView[];
+  };
   review: {
     state: BuildStepState;
     workedMs: number;
@@ -225,7 +226,6 @@ export type BuildView = {
   /** The round it is in, of at most so many; 0 before the first. */
   round: { now: number; of: number };
   rounds: BuildRoundView[];
-  doing: BuildDoing | null;
   /** The task's home first. */
   repositories: {
     name: string;
@@ -239,6 +239,8 @@ export type BuildView = {
   criteria: BuildCriterionView[];
   /** The tests before anything was changed. */
   before: BuildTestView[];
+  /** How long the setup and those tests took; null for a build from before that was kept. */
+  took: { setupMs: number | null; beforeMs: number | null };
   /** What changed and why, in the builder's words; may have more than one line. */
   summary: string | null;
   /** What the builder could not check. */
@@ -343,16 +345,6 @@ export type TaskBotWork = {
 /** By task id. */
 export type BotWork = Record<string, TaskBotWork>;
 
-/** What the agent of the last step did, a line each, the latest last (`build:log`). */
-export type BuildLog = {
-  /** At most `LOG_LINES`. */
-  lines: string[];
-  /** Whose lines these are; null when there are none. */
-  of: 'builder' | 'reviewer' | null;
-  /** More lines may come. */
-  going: boolean;
-};
-
 /** How a person's action ended, with the reason in plain words when it did not go. */
 export type BuildActed =
   | {
@@ -377,7 +369,6 @@ export type BuildTakenOver =
 
 export const TESTS_SHOWN = 20;
 export const FILES_SHOWN = 20;
-export const LOG_LINES = 200;
 /** How long lines come after a window asked for them. */
 export const FOLLOW_MS = 60_000;
 
@@ -799,7 +790,11 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
               ? `The builder’s report was not taken: ${hide(r.refused ?? 'it could not be read.')}`
               : null,
       },
-      check: { state: check, found: r.checks.map((c) => checkView(c, isLast)) },
+      check: {
+        state: check,
+        workedMs: r.checkMs ?? null,
+        found: r.checks.map((c) => checkView(c, isLast)),
+      },
       review: {
         state: review,
         workedMs: r.reviewMs,
@@ -856,8 +851,6 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     },
     round: { now: b.rounds.length - b.roundsBefore, of: MAX_BUILD_ROUNDS },
     rounds: b.rounds.map(roundView),
-    // Between two calls Shellie itself works: what the agent did last is over.
-    doing: f.going && last?.callAt ? f.doing : null,
     repositories: b.repositories.map((name) => {
       const w = f.task?.workspaces.find((x) => nameOf(x) === name);
       const check = committed.find((c) => c.repo === name);
@@ -889,6 +882,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       };
     }),
     before: b.baseline.map((t) => testView(t, true)),
+    took: { setupMs: b.setupMs ?? null, beforeMs: b.beforeMs ?? null },
     summary: report ? hide(report.summary) : null,
     unchecked: report?.unchecked.map(hide) ?? [],
     leftOpen: review
@@ -999,14 +993,5 @@ export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
         : b.step === 'review'
           ? 'Bot is reviewing'
           : 'Bot is building',
-  };
-}
-
-/** What the agent does after one more line of it; the same object when that says nothing new. */
-export function stepped(doing: BuildDoing | null, says: string): BuildDoing {
-  if (doing?.says === says) return doing;
-  return {
-    says,
-    before: doing ? [doing.says, ...doing.before].slice(0, 3) : [],
   };
 }

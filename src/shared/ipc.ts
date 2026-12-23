@@ -71,11 +71,10 @@ import type {
 } from './dreams';
 import type { BotText } from './botAsk';
 import type { BotsSettings } from './bots';
+import type { BuildLive, BuildLiveChange } from './buildLive';
 import type {
   BotWork,
   BuildActed,
-  BuildDoing,
-  BuildLog,
   BuildTakenOver,
   BuildView,
 } from './buildView';
@@ -2003,12 +2002,12 @@ export type Channels = {
       | { ok: false; reason: string };
   };
   /**
-   * What the agent of the last step did, in words. With `follow` its next lines come as `build:line` for
-   * `FOLLOW_MS`: a page that shows them asks again before that is over.
+   * What goes on in a build and what went on before. With `follow` what changes comes as `build:live` for
+   * `FOLLOW_MS`: a page that shows it asks again before that is over.
    */
   'build:log': {
     args: [connectionId: string, buildId: string, follow?: boolean];
-    result: BuildLog;
+    result: BuildLive;
   };
   /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
   'bot:retry': {
@@ -2243,8 +2242,8 @@ export type Events = {
   'bot:changed': Record<string, never>;
   /** What the Implementer does in tasks changed: all of it (`bot:work`). */
   'bot:work': BotWork;
-  /** What the agent of a build does now, while a window follows it (`build:log`). */
-  'build:line': { project: string; buildId: string; doing: BuildDoing };
+  /** What changed in a build that a window follows (`build:log`). */
+  'build:live': BuildLiveChange;
   /**
    * What the agent of a running ask is doing: its steps so far and, where the agent says, the answer as far as it
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`, at most four a second per run; or

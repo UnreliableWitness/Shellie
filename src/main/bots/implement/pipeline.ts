@@ -91,8 +91,14 @@ export interface PipelineSteps {
   ) => Promise<
     { ok: true; taskId: string } | Extract<Done, { ok: false }> | Taken
   >;
-  /** Waits until the setup has ended with its commands. One that ended with an earlier Shellie it runs again. */
-  setupDone: (build: Build, signal: AbortSignal) => Promise<Done>;
+  /**
+   * Waits until the setup has ended with its commands, for at most `SETUP_MAX_MS` with `Build.setupMs`. One that
+   * ended with an earlier Shellie it runs again. `tookMs`: how long it was waited for this setup in all.
+   */
+  setupDone: (
+    build: Build,
+    signal: AbortSignal,
+  ) => Promise<Done & { tookMs?: number }>;
   /** Whether the item was started for this build already. */
   isStarted: (build: Build) => Promise<boolean>;
   /** It MUST look first whether the item is still held for this build, and else answer `taken`. */
@@ -335,7 +341,9 @@ async function makeTask(run: Run): Promise<void> {
 
 async function setUp(run: Run): Promise<void> {
   const done = await run.steps.setupDone(run.build, run.signal);
-  if (done.ok) return save(run, { ...MOVED, setUp: true });
+  const took = done.tookMs === undefined ? {} : { setupMs: done.tookMs };
+  if (done.ok) return save(run, { ...MOVED, ...took, setUp: true });
+  if (run.signal.aborted && done.tookMs !== undefined) await save(run, took);
   // Stopped waiting is no failed setup.
   run.signal.throwIfAborted();
   return over(run, 'failed', done.reason);
@@ -352,10 +360,17 @@ async function startItem(run: Run): Promise<void> {
 }
 
 /** Saved together with the step to building, so it is never taken on code the builder changed. */
-const takeBaseline = (run: Run): Promise<void> =>
-  withBaseline(run, (taken) =>
-    save(run, { ...MOVED, ...taken, step: 'build' }),
+const takeBaseline = (run: Run): Promise<void> => {
+  const from = run.steps.now();
+  return withBaseline(run, (taken) =>
+    save(run, {
+      ...MOVED,
+      ...taken,
+      beforeMs: Math.max(0, run.steps.now() - from),
+      step: 'build',
+    }),
   );
+};
 
 /** Goes on with the tests from before the change. When they cannot be run here, the build waits. */
 async function withBaseline(
@@ -595,6 +610,7 @@ async function takeBuildReport(run: Run, text: string): Promise<void> {
 
 /** Shellie's own check. One that could not be done, or waits for a person, is not kept: it is done again. */
 async function check(run: Run): Promise<void> {
+  const from = run.steps.now();
   const checks = await run.steps.check(run.build, run.signal);
   run.signal.throwIfAborted();
   const notHere = uncheckedHere({ checks });
@@ -606,7 +622,11 @@ async function check(run: Run): Promise<void> {
   }
   const theirs = inTheWay({ ...lastRound(run), checks });
   if (theirs) return wait(run, { waitsFor: 'person', reason: theirs });
-  const done = { checks, recheck: false };
+  const done = {
+    checks,
+    recheck: false,
+    checkMs: Math.max(0, run.steps.now() - from),
+  };
   return failedChecks({ checks }).length > 0
     ? saveRound(run, { ...done, endedAt: nowOf(run) }, MOVED)
     : saveRound(run, done, { ...MOVED, step: 'review' });

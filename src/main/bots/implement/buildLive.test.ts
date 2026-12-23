@@ -1,0 +1,327 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Build } from '../../../shared/botBuild';
+import {
+  LIVE_LINES,
+  type BuildLiveChange,
+  type BuildLogLine,
+} from '../../../shared/buildLive';
+import {
+  aBuild,
+  aCheck,
+  aDone,
+  aFinding,
+  aReview,
+  aRound,
+} from '../../test-helpers/build';
+import { LeakMatcher } from '../../secrets/LeakMatcher';
+import { createBuildLive, marksOf, type MaskPart } from './buildLive';
+import type { LiveLogs } from './liveLog';
+
+const WT = '/home/robin/tasks/7/shop-api';
+const SECRET = 'correct-horse-battery';
+const b = aBuild({ id: 'b1', project: 'c1', rounds: [aRound()] });
+
+let disk: Map<string, BuildLogLine[]>;
+let told: BuildLiveChange[];
+let isFollowed: boolean;
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-23T10:00:00.000Z') });
+  disk = new Map();
+  told = [];
+  isFollowed = true;
+});
+afterEach(() => vi.useRealTimers());
+
+const logs: LiveLogs = {
+  read: async (_p, id) => disk.get(id) ?? [],
+  add: (_p, id, _line, all) => void disk.set(id, all),
+  flush: async () => undefined,
+};
+const matcher = LeakMatcher.from([
+  { name: 'API_KEY', env: 'development', value: SECRET },
+]);
+const mask: MaskPart = (data, carry, final) => matcher.mask(data, carry, final);
+const make = () =>
+  createBuildLive({
+    logs,
+    foldersOf: () => ({
+      folders: [
+        { path: WT, as: 'shop-api' },
+        { path: '/home/robin', as: '~' },
+      ],
+      worktrees: [WT],
+    }),
+    isFollowed: () => isFollowed,
+    tell: (c) => told.push(c),
+    now: () => Date.now(),
+  });
+const uses = (name: string, input: object) =>
+  JSON.stringify({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', name, input }] },
+  });
+const texts = async (live: ReturnType<typeof make>) =>
+  (await live.read(b)).lines.map((l) => l.text);
+
+describe('what goes on', () => {
+  it('has each phase with its time, what it came to and how long it took', async () => {
+    const live = make();
+    await live.read(b);
+    live.phase(b, { what: 'worktree' });
+    live.part(b, 'Fetch base');
+    vi.advanceTimersByTime(3000);
+    live.partCame(b);
+    live.part(b, `Create ${WT}`);
+    vi.advanceTimersByTime(4000);
+    live.phase(b, { what: 'worktree' });
+    live.phase(b, {
+      what: 'tests-before',
+      repo: 'shop-api',
+      limitMs: 1_800_000,
+    });
+    vi.advanceTimersByTime(60_000);
+    const during = await live.read(b);
+    expect(during.now).toMatchObject({
+      what: 'tests-before',
+      repo: 'shop-api',
+      since: '2026-12-23T10:00:07.000Z',
+      limitMs: 1_800_000,
+      round: 1,
+    });
+    live.came(b, { text: 'The tests: 3 passed', tone: 'good' });
+    const { now, lines } = await live.read(b);
+    expect(now).toBeNull();
+    expect(lines.map((l) => [l.kind, l.text, l.ms, l.open])).toEqual([
+      ['phase', 'Making the worktree', 7000, undefined],
+      ['step', 'Fetch base', 3000, undefined],
+      ['step', 'Create shop-api', 4000, undefined],
+      ['phase', 'The tests: 3 passed', 60_000, undefined],
+    ]);
+  });
+
+  it('has what the agent does and says, and knows its first word', async () => {
+    const live = make();
+    live.phase(b, { what: 'agent', limitMs: 1000 });
+    live.agent(b, '{"type":"system","subtype":"init"}', 600_000);
+    expect((await live.read(b)).now).toMatchObject({
+      spoken: false,
+      quietMs: 600_000,
+    });
+    vi.advanceTimersByTime(2000);
+    live.agent(b, uses('Read', { file_path: `${WT}/a.ts` }), null);
+    live.agent(b, uses('Read', { file_path: `${WT}/a.ts` }), null);
+    live.agent(b, uses('Bash', { command: `cd ${WT} && npm test` }), null);
+    const { now, lines } = await live.read(b);
+    expect(now).toMatchObject({
+      spoken: true,
+      quietMs: null,
+      heardAt: '2026-12-23T10:00:02.000Z',
+    });
+    expect(lines.slice(1)).toMatchObject([
+      { who: 'builder', kind: 'did', text: 'Reading a.ts' },
+      { who: 'builder', kind: 'did', text: 'Running cd shop-api && npm test' },
+    ]);
+  });
+
+  it('keeps its log over a restart, and says what was cut off by it', async () => {
+    const before = make();
+    before.phase(b, { what: 'setup' });
+    await before.read(b);
+    const live = make();
+    // Told before the log is read: it still comes after what was there.
+    live.phase(b, { what: 'tests-before', repo: 'web' });
+    const { lines } = await live.read(b);
+    expect(lines.map((l) => [l.n, l.text])).toEqual([
+      [1, 'Running the project’s setup, cut off'],
+      [2, 'Running the tests before the change in web'],
+    ]);
+  });
+
+  it('holds the last lines only', async () => {
+    const live = make();
+    live.phase(b, { what: 'agent' });
+    for (let i = 0; i < LIVE_LINES + 50; i++)
+      live.agent(b, uses('Bash', { command: `echo ${i}` }), null);
+    expect(await texts(live)).toHaveLength(LIVE_LINES);
+  });
+});
+
+describe('what a command prints', () => {
+  const printing = async (...chunks: string[]) => {
+    const live = make();
+    live.phase(b, { what: 'setup' });
+    live.command(b, {
+      command: `deploy --key ${SECRET} ${WT}`,
+      terminalId: 'tab',
+      mask,
+    });
+    for (const c of chunks) live.print(b, c);
+    return (await live.read(b)).output;
+  };
+
+  it('is shown without folders, colours and earlier states of a line', async () => {
+    expect(
+      await printing('10%\r', '\x1b[32m99%\x1b[0m\r\n', `in ${WT}/src\r\n`),
+    ).toEqual({
+      command: 'deploy --key [API_KEY] shop-api',
+      terminalId: 'tab',
+      lines: ['99%', 'in shop-api/src'],
+    });
+  });
+
+  it.each([
+    ['whole', [`key=${SECRET} ok\n`]],
+    ['over the edge of a chunk', ['key=correct-ho', 'rse-battery ok\n']],
+    ['a letter at a time', [...`key=${SECRET} ok\n`]],
+    ['with a colour in it', ['key=correct-\x1b[1mhorse-bat', 'tery ok\n']],
+    [
+      'drawn in two parts',
+      ['key=correct-horse', '\x1b[1G\x1b[17C-battery ok\n'],
+    ],
+  ])('has no secret that comes %s', async (_how, chunks) => {
+    const out = await printing(...chunks);
+    const text = out!.lines.join('\n');
+    expect(text).toContain('[API_KEY]');
+    expect(text).not.toMatch(/horse|battery|correct/);
+  });
+
+  it('shows no start of a secret while the rest is still to come', async () => {
+    const out = await printing('key=correct-horse');
+    expect(out!.lines.join('')).toBe('key=');
+  });
+
+  it('knows the last line, for why a setup was ended', async () => {
+    const live = make();
+    live.phase(b, { what: 'setup' });
+    live.command(b, { command: 'npm ci', mask });
+    await live.read(b);
+    live.print(b, 'added 3\n\nwaiting for the lock\n\n');
+    expect(live.printed(b)).toBe('waiting for the lock');
+  });
+});
+
+describe('what a window is told', () => {
+  it('comes at most twice a second, with what changed only', async () => {
+    const live = make();
+    live.phase(b, { what: 'setup' });
+    live.command(b, { command: 'npm ci', mask });
+    await live.read(b);
+    for (let i = 0; i < 100; i++) {
+      live.print(b, `line ${i}\n`);
+      vi.advanceTimersByTime(20);
+    }
+    vi.advanceTimersByTime(1000);
+    expect(told.length).toBeGreaterThan(2);
+    expect(told.length).toBeLessThanOrEqual(6);
+    expect(told.at(-1)?.output?.lines.at(-1)).toBe('line 99');
+    expect(told.map((t) => t.seq)).toEqual(told.map((_, i) => i + 1));
+    expect(told[0].lines).toHaveLength(1);
+    expect(told.at(-1)?.lines).toEqual([]);
+    // What the step before printed is not of this one.
+    live.part(b, 'npm ci');
+    vi.advanceTimersByTime(1000);
+    expect(told.at(-1)?.output).toBeNull();
+    // A tab goes on through all its commands.
+    live.command(b, { command: null, terminalId: 'tab1', mask });
+    vi.advanceTimersByTime(1000);
+    live.part(b, 'npm run build');
+    vi.advanceTimersByTime(1000);
+    expect(told.at(-1)).not.toHaveProperty('output');
+  });
+
+  it('is nothing while no window follows', async () => {
+    isFollowed = false;
+    const live = make();
+    live.phase(b, { what: 'setup' });
+    live.command(b, { command: 'npm ci', mask });
+    await live.read(b);
+    live.print(b, 'x'.repeat(200_000));
+    vi.advanceTimersByTime(10_000);
+    expect(told).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    isFollowed = true;
+    live.print(b, '\nlast\n');
+    vi.advanceTimersByTime(1000);
+    expect(told).toHaveLength(1);
+    expect(told[0].output?.lines.at(-1)).toBe('last');
+  });
+});
+
+describe('what a save of the build says', () => {
+  const round = aRound({ report: aDone() });
+  const at = (over: Partial<Build>) => aBuild(over);
+  it.each<[string, Partial<Build>, Partial<Build>, string[]]>([
+    ['nothing new', {}, {}, []],
+    [
+      'a round',
+      { rounds: [round] },
+      { rounds: [round, aRound()] },
+      ['Round 2 of at most 3 begins'],
+    ],
+    [
+      'a round after a Try again',
+      { rounds: [round], roundsBefore: 1 },
+      { rounds: [round, aRound()], roundsBefore: 1 },
+      ['Round 1 of at most 3 begins'],
+    ],
+    [
+      'a report',
+      { rounds: [aRound()] },
+      { rounds: [round] },
+      ['The builder says it is done'],
+    ],
+    [
+      'a good check',
+      { rounds: [round] },
+      { rounds: [{ ...round, checks: [aCheck()] }] },
+      ['Round 1 passed the check'],
+    ],
+    [
+      'a bad check',
+      { rounds: [round] },
+      {
+        rounds: [
+          {
+            ...round,
+            checks: [aCheck({ state: 'failed', says: '1 of 3 tests fails.' })],
+          },
+        ],
+      },
+      ['Round 1 did not pass the check. shop-api: 1 of 3 tests fails.'],
+    ],
+    [
+      'a review',
+      { rounds: [round] },
+      { rounds: [{ ...round, review: aReview([aFinding()]) }] },
+      ['The review of round 1: 1 thing to fix'],
+    ],
+    [
+      'a wait and its end',
+      { state: 'waiting' },
+      { state: 'running' },
+      ['It goes on'],
+    ],
+    [
+      'the end of a setup',
+      {},
+      { state: 'failed', reason: 'No room.' },
+      ['The task could not be made: No room.'],
+    ],
+  ])('%s', (_what, was, now, says) => {
+    expect(marksOf(at(was), at(now)).map((m) => m.text)).toEqual(says);
+  });
+
+  it('ends what went on when the build stops', async () => {
+    const live = make();
+    await live.read(b);
+    live.phase(b, { what: 'agent' });
+    vi.advanceTimersByTime(1000);
+    live.saved(b, { ...b, state: 'waiting', waitsFor: 'restart' });
+    const { now, lines } = await live.read(b);
+    expect(now).toBeNull();
+    expect(lines.map((l) => [l.text, l.ms])).toEqual([
+      ['The builder works, stopped', 1000],
+      ['It was stopped, and goes on later', undefined],
+    ]);
+  });
+});

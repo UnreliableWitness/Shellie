@@ -26,8 +26,11 @@ export type BuildAgentCall = {
   };
   /** Aborted with a `BotLimitReached` as its reason, the call ended at a limit. */
   signal: AbortSignal;
-  /** Each line the agent prints, masked (`buildStepOf`). */
-  onLine?: (line: string) => void;
+  /**
+   * Each line the agent prints, masked (`agentSaid`). `quietMs`: it is ended after so long without another one; null
+   * while a tool of it runs.
+   */
+  onLine?: (line: string, quietMs: number | null) => void;
 } & (
   | {
       kind: 'build';

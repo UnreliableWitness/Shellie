@@ -1,94 +1,25 @@
 import path from 'node:path';
+import { COMMAND_MAX, SAID_MAX } from '../../../shared/buildLive';
 import { clip, oneLine } from '../../../shared/text';
-import { toolUseOf } from '../progress';
+import { toolUseOf, type AgentLine } from '../progress';
 
 /** What a page has room for. */
 export const STEP_MAX = 120;
 
-/** Programs whose next words say what they do; of any other only the name is told. */
-const RUNNERS =
-  /^(npm|npx|pnpm|yarn|bun|node|git|dotnet|cargo|go|make|mvn|mvnw|gradle|gradlew|python3?|ruby|bundle|composer|docker|shellie)$/;
-/** A word of a subcommand or a script's name. A value looks otherwise nearly always: it has digits, signs or capitals. */
-const PLAIN = /^[a-z][a-z:-]{0,29}$/;
+/** What an agent did or said, for the log of the build. */
+export type AgentSaid = { kind: 'did' | 'said'; text: string };
 
-/** Commands that only prepare the next one. */
-const BEFORE = ['cd', 'export', 'set', 'source', '.'];
-
-type Word = { text: string; quoted: boolean };
-
-/**
- * The words of the first command at `from`, and where the next one begins. `end` is null from where it cannot be told
- * without being a shell: an open quote, an escape, a command within a command, text for a command on the next lines.
- */
-function wordsAt(
-  s: string,
-  from: number,
-): { words: Word[]; end: number | null } {
-  const words: Word[] = [];
-  let word: Word | null = null;
-  const close = () => {
-    if (word) words.push(word);
-    word = null;
-  };
-  for (let i = from; i < s.length; i++) {
-    const c = s[i];
-    // `2>&1` is one word.
-    if (/[;|\n]/.test(c) || (c === '&' && s[i - 1] !== '>')) {
-      close();
-      while (/[;|&\s]/.test(s[i] ?? '')) i++;
-      return { words, end: i };
-    }
-    if (/\s/.test(c)) {
-      close();
-      continue;
-    }
-    // In `$'…'` a quote can be escaped.
-    if (/[\\`(){}]/.test(c) || /^(<<|\$['"])/.test(s.slice(i, i + 2)))
-      return { words, end: null };
-    word ??= { text: '', quoted: false };
-    if (c === '"' || c === "'") {
-      const to = s.indexOf(c, i + 1);
-      const inside = to < 0 ? null : s.slice(i + 1, to);
-      if (inside === null || (c === '"' && /[\\`]|\$\(/.test(inside)))
-        return { words, end: null };
-      word.quoted = true;
-      word.text += inside;
-      i = to;
-    } else word.text += c;
-  }
-  close();
-  return { words, end: s.length };
-}
-
-/**
- * The program of a command and at most two plain words after it; null when that is not sure. The rest may hold a secret
- * and is never told.
- */
-function commandWords(command: string): string | null {
-  let at = 0;
-  while (at < command.length) {
-    const { words, end } = wordsAt(command, at);
-    const first = words.findIndex((w) => !/^\w+\+?=/.test(w.text));
-    // `KEY= value` is a slip for `KEY=value` as often as it is meant.
-    if (words.some((w, i) => (first < 0 || i < first) && w.text.endsWith('=')))
-      return null;
-    if (first < 0 || BEFORE.includes(words[first].text)) {
-      if (end === null) return null;
-      at = end;
-      continue;
-    }
-    const [{ text, quoted }, ...rest] = words.slice(first);
-    const program = text.replace(/^.*\//, '');
-    if (quoted || !/^[a-z][\w.-]{0,29}$/i.test(program)) return null;
-    if (!RUNNERS.test(program)) return program;
-    const next = rest.slice(0, 2);
-    const stop = next.findIndex((w) => w.quoted || !PLAIN.test(w.text));
-    return [
-      program,
-      ...(stop < 0 ? next : next.slice(0, stop)).map((w) => w.text),
-    ].join(' ');
-  }
-  return null;
+/** The first line of a command, whole as far as there is room. The line comes masked; `hide` takes the folders out. */
+export function shownCommand(
+  command: string,
+  hide: (text: string) => string = (t) => t,
+): string {
+  const lines = hide(command)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const first = oneLine(lines[0] ?? '');
+  return clip(lines.length > 1 ? `${first} …` : first, COMMAND_MAX);
 }
 
 /** The file as a page names it: inside one of the worktrees, else null. */
@@ -105,41 +36,36 @@ function inWorktrees(file: unknown, worktrees: string[]): string | null {
   return null;
 }
 
-/**
- * What a line of the builder's or the reviewer's output says it is doing, in plain words for a page; null when the line
- * starts nothing. Files are named by their path in the task's worktrees, any other place is not named.
- */
-export function buildStepOf(line: string, worktrees: string[]): string | null {
-  let used: ReturnType<typeof toolUseOf>;
-  try {
-    used = toolUseOf(JSON.parse(line));
-  } catch {
-    return null;
-  }
-  if (!used || used.done) return null;
-  const { tool, input } = used;
-  const file = inWorktrees(
-    input.file_path ?? input.filePath ?? input.notebook_path,
-    worktrees,
-  );
+/** What a call of a tool does, in plain words; null for one that says nothing to a person. */
+function stepWords(
+  { tool, input }: { tool: string; input: Record<string, unknown> },
+  worktrees: string[],
+  hide: (text: string) => string,
+): string | null {
+  const at = input.file_path ?? input.filePath ?? input.notebook_path;
+  const file = inWorktrees(at, worktrees);
+  /** Such as its report, or the change it reviews: Shellie's own, beside the worktrees. */
+  const other = typeof at === 'string' ? ' a file outside the worktrees' : '';
   const say = (words: string) => clip(oneLine(words), STEP_MAX);
   switch (tool) {
     case 'read':
-      return say(file ? `Reading ${file}` : 'Reading');
+      return say(file ? `Reading ${file}` : `Reading${other}`);
     case 'edit':
     case 'multiedit':
     case 'notebookedit':
     case 'write':
     case 'apply_patch':
-      return say(file ? `Editing ${file}` : 'Writing');
+      return say(file ? `Editing ${file}` : `Writing${other}`);
     case 'grep':
     case 'glob':
       return 'Searching the code';
     case 'bash':
     case 'powershell': {
-      const words =
-        typeof input.command === 'string' ? commandWords(input.command) : null;
-      return say(words ? `Running ${words}` : 'Running a command');
+      const command =
+        typeof input.command === 'string'
+          ? shownCommand(input.command, hide)
+          : '';
+      return command ? `Running ${command}` : 'Running a command';
     }
     case 'task':
     case 'agent':
@@ -147,4 +73,47 @@ export function buildStepOf(line: string, worktrees: string[]): string | null {
     default:
       return null;
   }
+}
+
+/** The report an agent says instead of writing it: nothing to read for a person, and the page shows what it holds. */
+const isReport = (text: string): boolean => /^(```\w*\s*)?[{[]/.test(text);
+
+/**
+ * What a line of the builder's or the reviewer's output says it does, and its own words between that, for a page. The
+ * line is masked already. Files are named by their path in the task's worktrees, any other place is not named, but in
+ * a command, which is shown as it is but for the folders `hide` knows.
+ */
+export function agentSaid(
+  line: string,
+  worktrees: string[],
+  hide: (text: string) => string = (t) => t,
+): AgentSaid[] {
+  let e: AgentLine & { part?: { text?: unknown } };
+  try {
+    e = JSON.parse(line) as typeof e;
+  } catch {
+    return [];
+  }
+  if (e === null || typeof e !== 'object') return [];
+  const said = (text: unknown): AgentSaid[] => {
+    const words = typeof text === 'string' ? text.trim() : '';
+    return words === '' || isReport(words)
+      ? []
+      : [{ kind: 'said', text: clip(oneLine(hide(words)), SAID_MAX) }];
+  };
+  const did = (used: ReturnType<typeof toolUseOf>): AgentSaid[] => {
+    const text = used && !used.done && stepWords(used, worktrees, hide);
+    return text ? [{ kind: 'did', text }] : [];
+  };
+  if (e.type === 'text') return said(e.part?.text);
+  if (e.type !== 'assistant') return did(toolUseOf(e));
+  const { content } = e.message ?? {};
+  if (!Array.isArray(content)) return [];
+  // One message can hold words and several calls.
+  return (content as ({ type?: unknown; text?: unknown } | null)[]).flatMap(
+    (part) =>
+      part?.type === 'text'
+        ? said(part.text)
+        : did(toolUseOf({ type: 'assistant', message: { content: [part] } })),
+  );
 }

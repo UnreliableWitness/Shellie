@@ -156,6 +156,8 @@ function trimmed(builds: unknown[], saved: Build): unknown[] {
 export class BuildStore {
   private readonly store: JsonFileStore<BuildFile>;
   private readonly listeners = new Set<() => void>();
+  /** Told of every change that was kept, with the build as it was. */
+  onSaved: ((was: Build | null, now: Build) => void) | null = null;
   private read: { from: unknown[]; builds: Build[] } | null = null;
 
   constructor(
@@ -287,7 +289,10 @@ export class BuildStore {
     id: string,
     make: (was: Build | null) => { next: Build; refused?: string },
   ): Promise<Build> {
-    const box: { made?: { next: Build; refused?: string } } = {};
+    const box: {
+      made?: { next: Build; refused?: string };
+      was?: Build | null;
+    } = {};
     await this.store.update((f) => {
       const at = f.builds.findIndex((raw) => fieldsOf(raw).id === id);
       const raw = f.builds[at];
@@ -295,6 +300,7 @@ export class BuildStore {
       if (at >= 0 && !was)
         throw new Error('This Shellie cannot read this build.');
       box.made = make(was);
+      box.was = was;
       const { next } = box.made;
       this.count(f, next, tokensIn(next.rounds) - tokensIn(was?.rounds ?? []));
       if (!was && next.practising) f.practised = dayWindow(this.now()).day;
@@ -306,6 +312,7 @@ export class BuildStore {
     const made = box.made as NonNullable<typeof box.made>;
     for (const fn of this.listeners) fn();
     if (made.refused) throw new Error(made.refused);
+    this.onSaved?.(box.was ?? null, made.next);
     return made.next;
   }
 

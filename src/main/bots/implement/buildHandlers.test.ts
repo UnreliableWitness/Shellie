@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
 import {
@@ -6,6 +9,7 @@ import {
   type BotPage,
   type BotsAll,
 } from '../../../shared/bots';
+import type { BuildLiveChange } from '../../../shared/buildLive';
 import {
   BUILD_REFUSALS,
   FOLLOW_MS,
@@ -29,7 +33,8 @@ let all: BotsAll;
 let clock: number;
 let order: string[];
 let works: BotWork[];
-let lines: unknown[];
+let lines: BuildLiveChange[];
+let botsDir: string;
 let logs: Record<string, string>;
 let lane: Record<(typeof ACTS)[number] | 'stopBuild', ReturnType<typeof vi.fn>>;
 
@@ -61,7 +66,8 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
       return { id: 'tab2', kind: 'opencode', label: 'OpenCode' };
     },
     work: (w) => works.push(w),
-    buildLine: (l) => lines.push(l),
+    buildLive: (c) => lines.push(c),
+    botsDir,
     runLog: async (_p, id) =>
       logs[id] === undefined
         ? null
@@ -117,6 +123,7 @@ beforeEach(() => {
   works = [];
   lines = [];
   logs = {};
+  botsDir = mkdtempSync(path.join(tmpdir(), 'shellie-handlers-'));
   const ok = async () => ({ ok: true });
   lane = {
     openPulls: vi.fn(ok),
@@ -559,79 +566,93 @@ describe('what the page gets', () => {
   });
 });
 
-describe('the lines of the agent', () => {
+describe('what goes on in a build', () => {
   const edit = (f: string) => using('Edit', { file_path: `${WT}/${f}` });
+  const log = async (m: ReturnType<typeof make>, follow?: boolean) =>
+    m.handlers['build:log'](P, 'b1', follow);
+  /** Longer than it takes to tell a window. */
+  const later = () => new Promise((r) => setTimeout(r, 30));
 
-  it('are words, the last 200, without two the same after each other', async () => {
-    given({ rounds: [aRound()] });
+  it('has for a build from before there was a log what its agents printed, of every round', async () => {
+    given({ rounds: [aRound(), aRound()] });
     logs['b1-build-1'] = [
       'model: x',
-      ...Array.from({ length: 250 }, (_, i) => edit(`f${i}.ts`)),
-      edit('f249.ts'),
-      '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}',
+      edit('a.ts'),
+      edit('a.ts'),
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"I look in /home/robin/x."}]}}',
     ].join('\n');
-    const r = await make().handlers['build:log'](P, 'b1');
-    expect(r).toMatchObject({ of: 'builder', going: false });
-    expect(r.lines).toHaveLength(200);
-    expect(r.lines.at(-1)).toBe('Editing f249.ts');
-    expect(r.lines.join()).not.toMatch(/[{}]|robin/);
-  });
-
-  it('are the reviewer’s once it has begun, and of the round before while a new one has none', async () => {
-    given({ rounds: [aRound(), aRound()] });
-    logs['b1-build-1'] = edit('a.ts');
     logs['b1-review-1'] = using('Read', { file_path: `${WT}/a.ts` });
-    expect(await make().handlers['build:log'](P, 'b1')).toMatchObject({
-      of: 'reviewer',
-      lines: ['Reading a.ts'],
-    });
+    logs['b1-build-2'] = edit('b.ts');
+    const r = await log(make());
+    expect(r).toMatchObject({ now: null, output: null, going: false });
+    expect(r.lines.map((l) => [l.who, l.text])).toEqual([
+      ['shellie', 'Round 1, the builder'],
+      ['builder', 'Editing a.ts'],
+      ['builder', 'I look in ~/x.'],
+      ['shellie', 'Round 1, the reviewer'],
+      ['reviewer', 'Reading a.ts'],
+      ['shellie', 'Round 2, the builder'],
+      ['builder', 'Editing b.ts'],
+    ]);
+    expect(r.lines.every((l) => l.at === null && l.n <= 0)).toBe(true);
     logs = {};
-    expect(await make().handlers['build:log'](P, 'b1')).toEqual({
-      lines: [],
-      of: null,
-      going: false,
-    });
+    given({ rounds: [aRound()] });
+    expect(await log(make())).toMatchObject({ lines: [], going: false });
   });
 
-  it('come by themselves only while a window follows, and are in the view all the same', async () => {
-    given({ rounds: [aRound({ callAt: '2026-12-23T10:00:00.000Z' })] }, true);
+  it('has once what an agent did while Shellie was updated', async () => {
+    const b = given({ rounds: [aRound()] }, true);
+    clock = Date.parse('2026-12-23T12:00:00.000Z');
     const m = make();
-    m.line('b1', edit('a.ts'));
-    expect(lines).toEqual([]);
-    expect(m.viewsOf(P)[0].doing).toEqual({ says: 'Editing a.ts', before: [] });
-    await m.handlers['build:log'](P, 'b1', true);
-    m.line('b1', edit('b.ts'));
-    m.line('b1', edit('b.ts'));
-    m.line('other', edit('c.ts'));
-    expect(lines).toEqual([
-      {
-        project: P,
-        buildId: 'b1',
-        doing: { says: 'Editing b.ts', before: ['Editing a.ts'] },
-      },
+    logs['b1-build-1'] = [edit('a.ts'), edit('b.ts')].join('\n');
+    m.live.phase(b, { what: 'agent' });
+    m.live.agent(b, edit('b.ts'), null);
+    const { lines: all } = await log(m);
+    expect(all.map((l) => l.text)).toEqual([
+      'Round 1, the builder',
+      'Editing a.ts',
+      'The builder works',
+      'Editing b.ts',
     ]);
-    clock = FOLLOW_MS;
-    m.line('b1', edit('d.ts'));
-    await m.handlers['build:log'](P, 'b1', true);
-    await m.handlers['build:log'](P, 'b1', false);
-    m.line('b1', edit('e.ts'));
+    // Asked again with more in it, what was before stays that.
+    logs['b1-build-1'] += `\n${edit('c.ts')}`;
+    m.live.agent(b, edit('c.ts'), null);
+    expect((await log(m)).lines.map((l) => l.text).slice(-2)).toEqual([
+      'Editing b.ts',
+      'Editing c.ts',
+    ]);
+    expect((await log(m)).lines).toHaveLength(5);
+  });
+
+  it('comes by itself only while a window follows', async () => {
+    const b = given({ rounds: [aRound()] }, true);
+    const m = make();
+    m.live.phase(b, { what: 'agent' });
+    m.live.agent(b, edit('a.ts'), null);
+    await log(m);
+    await later();
+    expect(lines).toEqual([]);
+    await inWindow(1, () => log(m, true));
+    await inWindow(2, () => log(m, true));
+    await inWindow(2, () => log(m, false));
+    m.live.agent(b, edit('b.ts'), null);
+    m.live.agent(b, edit('c.ts'), null);
+    await later();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      project: P,
+      buildId: 'b1',
+      now: { what: 'agent', spoken: true },
+    });
+    expect(lines[0].lines.map((l) => l.text)).toEqual([
+      'Editing b.ts',
+      'Editing c.ts',
+    ]);
+    clock += FOLLOW_MS;
+    m.live.agent(b, edit('d.ts'), null);
+    await later();
     expect(lines).toHaveLength(1);
   });
-});
-
-it('one window that stops following leaves another its lines', async () => {
-  given({ rounds: [aRound()] }, true);
-  const m = make();
-  const say = (f: string) =>
-    m.line('b1', using('Edit', { file_path: `${WT}/${f}` }));
-  await inWindow(1, () => m.handlers['build:log'](P, 'b1', true));
-  await inWindow(2, () => m.handlers['build:log'](P, 'b1', true));
-  await inWindow(2, () => m.handlers['build:log'](P, 'b1', false));
-  say('a.ts');
-  expect(lines).toHaveLength(1);
-  await inWindow(1, () => m.handlers['build:log'](P, 'b1', false));
-  say('b.ts');
-  expect(lines).toHaveLength(1);
 });
 
 it('on another project’s page says where the bot waits for you', () => {

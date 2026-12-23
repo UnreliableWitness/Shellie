@@ -330,7 +330,7 @@ export function buildAgent(d: BuildAgentDeps) {
       const kept = cli.tidy?.(line) ?? line;
       const masked = clip(maskLine(kept, o.mask), LOG_LINE_MAX);
       d.logs.add(o.log.project, o.log.id, masked);
-      o.onLine?.(masked);
+      o.onLine?.(masked, agent.result || agent.toolRuns() ? null : times.quiet);
     };
     const follow = () => start.follow?.().forEach(take);
     const following = start.follow && setInterval(follow, FOLLOW_MS);

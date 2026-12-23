@@ -245,6 +245,8 @@ const BuildRoundSchema = z.object({
   failedResumes: count.default(0),
   /** Something moved after a good check: `checks` no longer hold, and what they find next is not the builder's. */
   recheck: z.boolean().default(false),
+  /** How long Shellie's own check of it took, with the tests. */
+  checkMs: z.number().nonnegative().optional(),
   checks: z.array(CheckOutcomeSchema),
   review: ReviewReportSchema.nullable(),
   reviewSession: z.string().nullable(),
@@ -318,6 +320,10 @@ export const BuildSchema = z.object({
   itemTags: z.array(z.string()).optional(),
   /** The task's setup ended well. */
   setUp: z.boolean().default(false),
+  /** How long was waited for that setup so far: it has a limit (`SETUP_MAX_MS`). */
+  setupMs: z.number().nonnegative().optional(),
+  /** How long the tests before the change took, in all repositories. */
+  beforeMs: z.number().nonnegative().optional(),
   /** The work item was started for this build; never while practising. */
   started: z.boolean().default(false),
   /** How often in a row this step was stopped by a limit that was unused when it began. */
@@ -403,7 +409,7 @@ export const isOpenBuild = (b: Pick<Build, 'state'>): boolean =>
 export const again = (b: Build, replies: string[]): Build => ({
   ...b,
   ...(b.step === 'task'
-    ? { taskId: null, setUp: false, started: false }
+    ? { taskId: null, setUp: false, started: false, setupMs: undefined }
     : { step: 'build' }),
   state: 'running',
   taskLeaves: undefined,

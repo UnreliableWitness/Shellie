@@ -18,6 +18,7 @@ import { buildUnreadHere, type TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import type { Room } from '../ceiling';
 import type { BuildBlock } from '../scheduler';
+import type { BuildTeller } from './buildLive';
 import type { BuildStore } from './BuildStore';
 import type { ImplementDeps } from './clear';
 import { isUnsettled, type Builder } from './handOver';
@@ -91,6 +92,8 @@ export type LaneDeps = {
   /** Ends every process with this mark of an agent call (`BuildRound.mark`) or of a run of the tests (`testMark`). */
   endMarked: (mark: string, of: 'agent' | 'tests') => Promise<void>;
   event?: ImplementEvent;
+  /** Told what goes on, for the pages. */
+  live?: BuildTeller;
   changed: () => void;
   now: () => number;
   every: (ms: number, fn: () => Promise<void>) => () => void;
