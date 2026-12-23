@@ -373,12 +373,13 @@ export class TerminalManager extends EventEmitter<{
 
   /**
    * Kills and forgets a terminal. Resolves when the process has exited, or after the fallback wait,
-   * so a caller can then remove the folder it ran in (Windows refuses while a process has it as cwd).
+   * so a caller can then remove the folder it ran in (Windows refuses while a process has it as cwd). True when it was
+   * seen to exit.
    * Callers that do not need to wait can ignore the promise.
    */
-  kill(id: string): Promise<void> {
+  kill(id: string): Promise<boolean> {
     const e = this.entries.get(id);
-    if (!e) return Promise.resolve();
+    if (!e) return Promise.resolve(false);
     this.entries.delete(id);
     clearTimeout(e.flushTimer);
     try {
@@ -387,8 +388,12 @@ export class TerminalManager extends EventEmitter<{
     } catch {
       // Already gone; the exit (or the timeout) settles the wait.
     }
-    if (e.exited) return Promise.resolve();
-    return withTimeout(e.exit, this.killWaitMs, () => undefined);
+    if (e.exited) return Promise.resolve(true);
+    return withTimeout(
+      e.exit.then(() => true),
+      this.killWaitMs,
+      () => false,
+    );
   }
 
   /**

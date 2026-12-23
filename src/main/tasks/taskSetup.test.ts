@@ -45,6 +45,8 @@ class Tabs extends EventEmitter<{
   readonly codes = new Map<string, number | null>();
   readonly printed = new Map<string, string>();
   readonly killed: string[] = [];
+  /** Whether one that is killed is seen to end. */
+  ends = true;
   buffer = (id: string) => this.printed.get(id) ?? null;
   print(id: string, text: string) {
     this.printed.set(id, (this.printed.get(id) ?? '') + text);
@@ -53,6 +55,7 @@ class Tabs extends EventEmitter<{
   kill = async (id: string) => {
     this.killed.push(id);
     this.codes.delete(id);
+    return this.ends;
   };
   has = (id: string) => this.codes.has(id);
   exitCode = (id: string) => this.codes.get(id) ?? null;
@@ -593,6 +596,18 @@ describe('who follows a setup', () => {
     await x.setup.stopSetup(t.id);
     expect(x.tabs.killed).toEqual([tab]);
     expect(await done).toMatchObject({ ok: false });
+    // Known to be over, so what it left can be told from a person's work.
+    expect(x.setup.isStopped(tab)).toBe(true);
+    expect(x.setup.endedAt(t.id)).toBeGreaterThan(0);
+  });
+
+  it('does not call a tab ended that was not seen to end', async () => {
+    const x = await make({ setup: ['npm ci'] });
+    const t = await x.setup.create(x.input());
+    const tab = (await x.ready(t.id)).terminals[0].id;
+    x.tabs.ends = false;
+    await x.setup.stopSetup(t.id);
+    expect(x.setup.isStopped(tab)).toBe(false);
   });
 
   it('can end it in a step that does not end by itself', async () => {

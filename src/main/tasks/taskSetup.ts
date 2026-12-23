@@ -148,6 +148,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const homeWaits = new Map<string, boolean>();
   /** When each task's first setup ended, its commands aside: what is there at a retry can be a person's. */
   const ends = new Map<string, number>();
+  /** When a Setup tab that Shellie stopped itself was seen to end: one that is stopped keeps no exit. */
+  const stopped = new Map<string, number>();
   /** What `setupDone` looks at again: a setup ended, or the tab with this id was stopped. */
   const waiting = new Set<(stoppedTab?: string) => void>();
   const watches = new Map<string, Set<SetupWatch>>();
@@ -562,6 +564,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const forget = (taskId: string) => {
     setupStates.delete(taskId);
     failures.delete(taskId);
+    const tab = setupTabs.get(taskId);
+    if (tab) stopped.delete(tab);
     setupTabs.delete(taskId);
     homeWaits.delete(taskId);
     ends.delete(taskId);
@@ -576,11 +580,16 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     if (end === undefined || running.has(taskId)) return null;
     const tab = setupTabs.get(taskId);
     if (!tab) return end;
+    if (isStopped(tab)) return Math.max(end, stopped.get(tab) ?? end);
     const at = terminals.exitedAt(tab);
     // Opened during that setup, unless it was started again since.
     if (at === null || at - terminals.runMs(tab) > end) return null;
     return Math.max(end, at);
   };
+
+  /** Whether this Shellie stopped the Setup tab with this id and saw it end. */
+  const isStopped = (terminalId: string): boolean =>
+    stopped.has(terminalId) && !terminals.has(terminalId);
 
   /** Follows the setup of a task until the function it gives is called. */
   const watchSetup = (taskId: string, w: SetupWatch): (() => void) => {
@@ -626,7 +635,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const task = store.state.tasks.find((t) => t.id === taskId);
     const tab = task && setupTabOf(task);
     if (!tab || terminals.exitCode(tab) !== null) return;
-    await terminals.kill(tab);
+    if (await terminals.kill(tab)) stopped.set(tab, Date.now());
     tabStopped(tab);
   };
 
@@ -654,6 +663,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     endedAt,
     forget,
     tabStopped,
+    isStopped,
   };
 }
 
