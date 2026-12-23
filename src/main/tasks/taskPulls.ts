@@ -148,8 +148,6 @@ export function createTaskPulls(deps: {
 }) {
   const { ops, git, repos, connections, trackers, secrets } = deps;
   const { telemetry: tel, rememberSensitive } = deps;
-  /** Per task, the pull request (by workspace id) each row of the last `openAll` made or linked. */
-  const lastOpened = new Map<string, Map<string, number>>();
 
   /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
   const targetOf = async (repoId: string) => {
@@ -348,20 +346,24 @@ export function createTaskPulls(deps: {
 
   /**
    * Pushes the workspaces given and opens the pull requests asked for, one after the other. Each reference is stored
-   * on the task as soon as it is there; a row that fails does not stop the next. A pull request that the `openAll`
-   * just before this one made or linked is kept as it is, so a retry opens only what failed. With several, each new
-   * one then lists the others. The caller holds the task's claim or has a guard of its own.
+   * on the task as soon as it is there; a row that fails does not stop the next. With several, each new one then
+   * lists the others. Which pull request a branch has is asked of the tracker, except for those in `keep`. The
+   * caller holds the task's claim or has a guard of its own.
    */
   const openAll = async (
     taskId: string,
     rows: PullAsk[],
-    /** Told of each pull request made or linked now, as soon as it is stored. */
-    opened?: (ref: PullRequestRef) => void,
+    o: {
+      /**
+       * By workspace id, the stored pull requests to keep without looking, even if completed or abandoned since: for
+       * a retry, those the attempt before it made or linked.
+       */
+      keep?: ReadonlyMap<string, number>;
+      /** Told of each pull request made or linked now, as soon as it is stored. */
+      opened?: (ref: PullRequestRef) => void;
+    } = {},
   ): Promise<PullRow[]> => {
     const task = ops.taskById(taskId);
-    const before = lastOpened.get(taskId);
-    const now = new Map<string, number>();
-    lastOpened.set(taskId, now);
     const out: PullRow[] = [];
     const made: {
       row: PullRow;
@@ -388,7 +390,6 @@ export function createTaskPulls(deps: {
         relink: OpenedPull['relink'] | null,
       ) => {
         result.pullRequest = { id: ref.id, url: ref.url, linked };
-        now.set(w.id, ref.id);
         made.push({
           row,
           repo: repos.repoName(w.repoId),
@@ -400,15 +401,15 @@ export function createTaskPulls(deps: {
         const stored = w.pullRequest;
         if (r.action === 'push') {
           row.summary = await push(task, w, r.summary, r.confirmLeak);
-        } else if (stored && before?.get(w.id) === stored.id) {
-          // Kept even if completed or abandoned since; only new commits are pushed.
+        } else if (stored && o.keep?.get(w.id) === stored.id) {
+          // Only new commits are pushed.
           row.summary = await push(task, w, r.summary, r.confirmLeak);
           has(stored, true, null);
         } else {
           const pr = await open(task, w, r.summary, r);
           row.summary = pr.summary;
           await ops.patchWorkspace(taskId, w.id, { pullRequest: pr.ref });
-          opened?.(pr.ref);
+          o.opened?.(pr.ref);
           has(pr.ref, pr.existed, pr.existed ? null : pr.relink);
         }
         result.pushed = true;
@@ -436,12 +437,7 @@ export function createTaskPulls(deps: {
     return out;
   };
 
-  /** The next `openAll` of the task looks every pull request up again. */
-  const forget = (taskId: string) => {
-    lastOpened.delete(taskId);
-  };
-
-  return { targetOf, contextOf, push, open, openAll, forget };
+  return { targetOf, contextOf, push, open, openAll };
 }
 
 export type TaskPulls = ReturnType<typeof createTaskPulls>;

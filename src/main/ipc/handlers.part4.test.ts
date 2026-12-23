@@ -1989,6 +1989,39 @@ describe('handlers: finish every workspace of a task', () => {
     expect(existsSync(path.join(hx.t.worktreePath, 'draft.txt'))).toBe(true);
   });
 
+  it.each([
+    ['was dirty before the push', true],
+    ['was written during the push', false],
+  ])(
+    'refuses to drop a repo when a file that %s is committed while another repo is pushed',
+    async (_when, dirtyBefore) => {
+      const hx = await multiHarness([{ name: 'api' }]);
+      commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+      if (dirtyBefore)
+        writeFileSync(path.join(hx.t.worktreePath, 'late.txt'), 'late\n');
+      hx.push.mockImplementationOnce(async () => {
+        commitFile(hx.t.worktreePath, 'late.txt', 'late\n', 'Late change');
+      });
+      await expect(
+        hx.h['tasks:finish'](hx.t.id, {
+          ...opts,
+          workspaces: [
+            { workspaceId: 'home', action: 'drop' },
+            { workspaceId: hx.ids[0], action: 'push' },
+          ],
+        }),
+      ).rejects.toThrow('Not removed: webshop has changes now; reload Finish');
+      expect(hx.push).toHaveBeenCalledTimes(1);
+      const task = hx.store.state.tasks[0];
+      expect(task.status).toBe('ready');
+      expect(task.homeDropped).toBe(false);
+      expect(existsSync(path.join(hx.t.worktreePath, 'late.txt'))).toBe(true);
+      expect(git(hx.repo, 'log', '-1', '--format=%s', hx.t.branch).trim()).toBe(
+        'Late change',
+      );
+    },
+  );
+
   it('a folder that cannot be removed yet waits for the background cleanup; the rest finishes (#115)', async () => {
     const hx = await multiHarness([{ name: 'api' }]);
     commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');

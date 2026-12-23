@@ -4430,7 +4430,8 @@ export function createHandlers(s: Services): Handlers {
     s.stopRuns?.(task.id, 'The task was finished in Shellie');
     leakWatch.dropTask(task.id);
     prDrafts.forget(task.id);
-    pulls.forget(task.id);
+    // A later Finish (after Reopen) is a new one, not a retry of this.
+    finishResults.delete(task.id);
     reportFinished(task, options, counts);
     await afterFinish(task.id, options);
   };
@@ -4449,8 +4450,12 @@ export function createHandlers(s: Services): Handlers {
   ): Promise<{ warnings: string[] }> =>
     withClaim(taskId, ['ready'], 'finish', async () => {
       const warnings: string[] = [];
-      // A retry keeps the pull requests the attempt just before it made or linked; any other Finish looks again.
-      if (!finishResults.has(taskId)) pulls.forget(taskId);
+      // PRs the previous attempt of this Finish made or linked; a retry keeps those instead of looking again.
+      const keep = new Map(
+        (finishResults.get(taskId) ?? []).flatMap((r) =>
+          r.ok && r.pullRequest ? [[r.workspaceId, r.pullRequest.id]] : [],
+        ),
+      );
       finishResults.delete(taskId);
       const task = taskById(taskId);
       // A worktree on another branch (a long-lived `dev` joined by hand) is not the task's to remove.
@@ -4530,11 +4535,15 @@ export function createHandlers(s: Services): Handlers {
                     ]
                   : [],
               ),
-              (ref) => void s.openExternal(ref.url).catch(() => undefined),
+              {
+                keep,
+                opened: (ref) =>
+                  void s.openExternal(ref.url).catch(() => undefined),
+              },
             )
           ).map((p) => [p.result.workspaceId, p]),
         );
-        // In the page's order. A dropped workspace is looked at after the pushes, so closer to its removal.
+        // In the page's order, whatever ran first.
         const failures: string[] = [];
         const results: FinishRowResult[] = [];
         for (const r of rows) {
@@ -4563,14 +4572,17 @@ export function createHandlers(s: Services): Handlers {
           results.push(result);
           if (r.action === 'drop') {
             // The page judged "no changes" when it loaded; Claude may have worked since. Never force-remove work.
+            // The commits are read again, and after the files: `r.summary` is from before the pushes, and a file
+            // committed meanwhile shows in neither that old count nor the clean status.
             const files = await s.git
               .summary(r.w.worktreePath, r.w.baseRef)
               .then((x) => x.files)
               .catch(() => null);
+            const latest = await summaryOf(r.w);
             const changed =
-              !r.summary ||
-              !r.summary.baseKnown ||
-              r.summary.commitCount > 0 ||
+              !latest ||
+              !latest.baseKnown ||
+              latest.commitCount > 0 ||
               files === null ||
               files.length > 0;
             if (changed) {
@@ -4635,8 +4647,6 @@ export function createHandlers(s: Services): Handlers {
           },
           { pendingCleanup },
         );
-        // A later Finish (after Reopen) is a new one, not a retry of this.
-        finishResults.delete(taskId);
         void pulse.refresh().catch(() => undefined);
         return { warnings };
       } catch (e) {

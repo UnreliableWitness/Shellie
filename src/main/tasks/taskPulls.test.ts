@@ -262,7 +262,7 @@ describe('openAll', () => {
       if (worktree === '/w/api') throw new Error('rejected');
     });
     const opened = vi.fn();
-    const rows = await t.pulls.openAll('t1', t.asks(), opened);
+    const rows = await t.pulls.openAll('t1', t.asks(), { opened });
     expect(rows.map((r) => [r.result.ok, r.result.error])).toEqual([
       [true, null],
       [false, 'rejected'],
@@ -289,16 +289,21 @@ describe('openAll', () => {
     expect(t.event).toHaveBeenCalledWith('pr.failed', { kind: 'git' });
   });
 
-  it('opens only the failed row the second time', async () => {
+  it('opens only the failed row when told to keep the others', async () => {
     const t = make();
     t.push.mockImplementation(async (worktree) => {
       if (worktree === '/w/api') throw new Error('rejected');
     });
-    await t.pulls.openAll('t1', t.asks());
+    const first = await t.pulls.openAll('t1', t.asks());
     t.push.mockImplementation(async () => {});
     t.create.mockClear();
     t.findOpen.mockClear();
-    const rows = await t.pulls.openAll('t1', t.asks());
+    const keep = new Map(
+      first.flatMap(({ result: r }) =>
+        r.pullRequest ? [[r.workspaceId, r.pullRequest.id]] : [],
+      ),
+    );
+    const rows = await t.pulls.openAll('t1', t.asks(), { keep });
     expect(t.create.mock.calls.map(([repo]) => repo.name)).toEqual(['api']);
     expect(t.findOpen).toHaveBeenCalledTimes(1);
     expect(rows.map((r) => r.result.pullRequest)).toEqual([
@@ -308,13 +313,24 @@ describe('openAll', () => {
     ]);
   });
 
-  it('looks every pull request up again once told to forget', async () => {
+  it('looks at what is open now without keep, and never gives back a closed one', async () => {
     const t = make();
     await t.pulls.openAll('t1', t.asks());
-    t.pulls.forget('t1');
-    t.findOpen.mockClear();
-    await t.pulls.openAll('t1', t.asks());
-    expect(t.findOpen).toHaveBeenCalledTimes(3);
+    // The home's pull request is still open; the others were closed since.
+    const open = { ...t.task.pullRequest! };
+    t.findOpen.mockResolvedValueOnce(open);
+    t.create.mockClear();
+    const rows = await t.pulls.openAll('t1', t.asks());
+    expect(t.findOpen).toHaveBeenCalledTimes(6);
+    expect(t.create.mock.calls.map(([repo]) => repo.name)).toEqual([
+      'api',
+      'docs',
+    ]);
+    expect(rows.map((r) => r.result.pullRequest)).toMatchObject([
+      { id: 1, linked: true },
+      { id: 4, linked: false },
+      { id: 5, linked: false },
+    ]);
   });
 
   it('only pushes a row that asks for no pull request, and says what a leak was', async () => {
