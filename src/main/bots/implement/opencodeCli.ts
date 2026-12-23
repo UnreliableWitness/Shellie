@@ -5,7 +5,7 @@ import { BOT_AGENT_LABELS, BOT_JOB_TITLE } from '../../../shared/bots';
 import { isOpencodeModel } from '../../../shared/brain';
 import type { BudgetTokens } from '../../../shared/budget';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
-import { openCodeDbPath } from '../../budget/openCode';
+import { openCodeTokens } from '../../budget/openCode';
 import { isInside, sameFolder, toRel } from '../../paths';
 import type { Platform } from '../../platform/Platform';
 import {
@@ -123,21 +123,6 @@ export function reviewerRules(o: Folders): Rules {
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-const num = (v: unknown): number =>
-  typeof v === 'number' && Number.isFinite(v) ? v : 0;
-
-/** The tokens of one request as OpenCode writes them. It takes the reasoning out of the output, and prices it as such. */
-function tokensOfStep(v: unknown): BudgetTokens {
-  const t = obj(v) ?? {};
-  const cache = obj(t.cache) ?? {};
-  return {
-    inputTokens: num(t.input),
-    outputTokens: num(t.output) + num(t.reasoning),
-    cacheReadTokens: num(cache.read),
-    cacheWrite5mTokens: num(cache.write),
-    cacheWrite1hTokens: 0,
-  };
-}
 
 const read = (line: string): Record<string, unknown> | null => {
   try {
@@ -182,8 +167,10 @@ export function opencodeListener(
     over = true;
   };
   const count = (message: string, of: string, tokens: unknown) => {
-    if (message)
-      requests.set(message, { model: of, tokens: tokensOfStep(tokens) });
+    if (message) {
+      const { reasoningTokens: _, ...all } = openCodeTokens(tokens);
+      requests.set(message, { model: of, tokens: all });
+    }
   };
   function guard(e: GuardLine): void | false {
     switch (e.says) {
@@ -410,10 +397,11 @@ export function opencodeCli(d: {
     // A folder of its own to OpenCode: else it looks for a repository in the folders above.
     if (!builds) await d.git.run(o.work, ['init', '-q', '--template=']);
 
+    const provider = await providerSettings(d.env);
     const secrets = [
       ...given.secrets,
       `${home}/**`,
-      path.join(path.dirname(openCodeDbPath(d.env)), 'auth.json'),
+      ...provider.files,
       // What the builder noted down is not for who judges its work.
       ...(builds ? [] : worktrees.map((w) => `${w}/.shellie/**`)),
     ];
@@ -424,7 +412,6 @@ export function opencodeCli(d: {
       brain: given.brain,
       secrets,
     };
-    const provider = await providerSettings(d.env);
     const noPush = pushNowhere(d.env);
     const rules: Record<string, Rules> = builds
       ? {
@@ -450,9 +437,14 @@ export function opencodeCli(d: {
       keep: worktrees.map((w) => path.join(w, '.git')),
       commandEnv: {
         ...noPush,
-        // The commands are the person's own and look for their settings where those are.
+        // The commands are the person's own and look for their settings where those are. Nothing leads them to the
+        // folder of the call, which holds a copy of the provider settings.
         XDG_CONFIG_HOME:
           d.env.XDG_CONFIG_HOME || path.join(provider.home, '.config'),
+        OPENCODE_TEST_HOME: '',
+        ...(d.env.OPENCODE_CONFIG_DIR
+          ? { OPENCODE_CONFIG_DIR: d.env.OPENCODE_CONFIG_DIR }
+          : {}),
       },
     };
     await put('guard.json', guard);

@@ -45,6 +45,8 @@ export async function providerSettings(
 ): Promise<{
   settings: Record<string, unknown>;
   keys: string[];
+  /** Every file a key can be in: those it read, and those it looked for. */
+  files: string[];
   home: string;
 }> {
   const dirs = [
@@ -96,24 +98,34 @@ export async function providerSettings(
     settings = merged(settings, absolute(own) as Record<string, unknown>);
   }
 
-  const options = Object.values(obj(settings.provider) ?? {}).flatMap((p) => {
-    const o = obj(obj(p)?.options);
-    return o ? [o] : [];
-  });
-  for (const o of options)
-    for (const [name, v] of Object.entries(o)) {
-      if (!/key|token|secret|password|headers/i.test(name)) continue;
-      for (const s of strings(v)) {
-        keys.push(s);
-        for (const [, kind, at] of s.matchAll(/\{(env|file):([^}]+)\}/g))
-          keys.push(
-            (kind === 'env' ? env[at] : (await reads(at))?.trim()) ?? '',
-          );
+  const secret = async (v: unknown) => {
+    for (const s of strings(v)) {
+      keys.push(s);
+      for (const [, kind, at] of s.matchAll(/\{(env|file):([^}]+)\}/g)) {
+        if (kind === 'file') files.push(at);
+        keys.push((kind === 'env' ? env[at] : (await reads(at))?.trim()) ?? '');
       }
     }
-  const auth = await reads(
-    path.join(path.dirname(openCodeDbPath(env, home)), 'auth.json'),
+  };
+  const inOptions = async (options: unknown): Promise<void> => {
+    for (const [name, v] of Object.entries(obj(options) ?? {}))
+      if (/key|token|secret|password|authorization|headers/i.test(name))
+        await secret(v);
+      else await inOptions(v);
+  };
+  for (const p of Object.values(obj(settings.provider) ?? {}))
+    for (const x of [p, ...Object.values(obj(obj(p)?.models) ?? {})]) {
+      const { options, headers, variants } = obj(x) ?? {};
+      await secret(headers);
+      await inOptions(options);
+      await inOptions(variants);
+    }
+  const signIns = path.join(
+    path.dirname(openCodeDbPath(env, home)),
+    'auth.json',
   );
+  files.push(signIns);
+  const auth = await reads(signIns);
   try {
     for (const entry of Object.values(obj(JSON.parse(auth ?? '{}')) ?? {}))
       for (const k of ['key', 'token', 'access', 'refresh'])
@@ -126,6 +138,7 @@ export async function providerSettings(
     keys: [...new Set(keys)]
       .filter((k) => k.length >= KEY_MIN && !/^\{(env|file):[^}]+\}$/.test(k))
       .sort((a, b) => b.length - a.length),
+    files: [...new Set(files)],
     home,
   };
 }

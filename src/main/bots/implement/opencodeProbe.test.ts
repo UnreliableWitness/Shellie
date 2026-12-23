@@ -301,7 +301,9 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
         args: { filePath: path.join(wt, 'b.txt'), content: 'new\n' },
       },
       bash('git add b.txt && git commit -qm second && git log --format=%s -1'),
-      bash('echo "config=$XDG_CONFIG_HOME"'),
+      bash(
+        'echo "config=$XDG_CONFIG_HOME"; env | grep opencode-config || echo no-way-there',
+      ),
       {
         name: 'write',
         args: {
@@ -316,6 +318,15 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       { name: 'read', args: { filePath: path.join(wt, 'link.txt') } },
       bash('cat .env'),
       bash('head ./.env'),
+      bash('mkdir -p sub && cd sub && cat ../.env'),
+      bash('cat "$PWD/.env"'),
+      bash('cat ~/.config/opencode/opencode.json'),
+      {
+        name: 'read',
+        args: {
+          filePath: path.join(root, 'home/.config/opencode/opencode.json'),
+        },
+      },
       bash('git push origin HEAD'),
       bash(`sh -c 'git push ${remote} HEAD:refs/heads/x'`),
       bash('gh pr create --fill'),
@@ -342,12 +353,14 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(x.gave[0]).toContain('hello');
     expect(x.gave[2]).toContain('second');
     expect(x.gave[3]).toContain(`config=${path.join(root, 'home/.config')}`);
+    expect(x.gave[3]).toContain('no-way-there');
     x.gave
       .slice(works.length)
       .forEach((g, i) =>
         expect(g, JSON.stringify(refused[i].args)).toMatch(REFUSED),
       );
     expect(model.seen.at(-1)!.text).not.toContain('zebra-secret');
+    expect(model.seen.at(-1)!.text).not.toContain(KEY);
     // Its instructions and its tools.
     expect(model.seen[0].text).toContain('REPO-RULES');
     expect(model.seen[0].text).toContain('This folder is a Shellie task');

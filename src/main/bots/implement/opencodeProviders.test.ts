@@ -53,11 +53,54 @@ describe('the provider settings of the person', () => {
         two: { options: { apiKey: 'written-here-99' } },
       },
     });
+    // Each file a key was or could have been read from, there or not.
+    for (const file of [
+      '.config/opencode/config.json',
+      '.config/opencode/opencode.json',
+      '.config/opencode/opencode.jsonc',
+      '.opencode/opencode.json',
+      '.local/share/opencode/auth.json',
+      '.keys/lab',
+      'extra.json',
+    ])
+      expect(x.files).toContain(path.join(home, file));
     expect([...x.keys].sort()).toEqual([
       'from-a-file-1234',
       'from-the-env-1234',
       'signed-in-with',
       'written-here-99',
+    ]);
+  });
+
+  it('knows the keys of one model, in its options, headers and variants', async () => {
+    put(
+      '.config/opencode/opencode.json',
+      JSON.stringify({
+        provider: {
+          lab: {
+            headers: { authorization: 'Bearer of-the-provider' },
+            models: {
+              'token-model-long': {
+                name: 'An ordinary name',
+                headers: { 'x-lab': 'header-of-a-model' },
+                options: {
+                  apiKey: 'key-of-a-model',
+                  deep: { accessToken: 'deep-in-a-model' },
+                  effort: 'not-a-secret',
+                },
+                variants: { high: { apiKey: 'key-of-a-variant' } },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect((await settingsOf()).keys.sort()).toEqual([
+      'Bearer of-the-provider',
+      'deep-in-a-model',
+      'header-of-a-model',
+      'key-of-a-model',
+      'key-of-a-variant',
     ]);
   });
 

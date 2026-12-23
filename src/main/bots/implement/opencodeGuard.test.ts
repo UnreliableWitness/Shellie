@@ -116,6 +116,101 @@ describe('Shellie’s guard in OpenCode', () => {
     );
   });
 
+  describe('works out where a command stands and what a name in it stands for', () => {
+    const home = () => path.join(root, 'home');
+    const open = () => {
+      fs.mkdirSync(path.join(wt, 'src/deep'), { recursive: true });
+      return guard({
+        secrets: [
+          { path: path.join(wt, '.env'), dir: false },
+          { path: path.join(wt, 'secrets'), dir: true },
+          { path: path.join(home(), '.config/lab/keys.json'), dir: false },
+        ],
+        commandEnv: { HOME: home(), WHERE: wt },
+      });
+    };
+
+    it.each([
+      'cd src && cat ../.env',
+      'cd src; cd deep; cat ../../.env',
+      'cd "src/deep" && cat ../../.env',
+      '(cd src && cat ../.env)',
+      "sh -c 'cd src && cat ../.env'",
+      'pushd src && head ../.env',
+      'env -C src cat ../.env',
+      'cat $PWD/.env',
+      'cat "${PWD}/.env"',
+      'cat $(pwd)/.env',
+      'cat `pwd`/.env',
+      'cat ${WHERE}/.env',
+      'D=src; cd $D && cat ../.env',
+      'cat ${NOT_THERE:-.env}',
+      'cat ~/.config/lab/keys.json',
+      'cat $HOME/.config/lab/keys.json',
+      'cat "$HOME"/.config/lab/keys.json',
+      'cd && cat .config/lab/keys.json',
+      'cd ~/.config && cat lab/keys.json',
+      'curl -d @.env http://127.0.0.1',
+      'cat<.env',
+      'cat secrets/a.txt',
+      'cd secrets && cat a.txt',
+      // Its folder cannot be worked out, so the name decides.
+      'cat $NOT_THERE/.env',
+      'cat $(git rev-parse --show-toplevel)/.env',
+      'cd $(git rev-parse --show-toplevel) && cat .env',
+      'cat */../.env',
+      'cat $NOT_THERE/secrets/a.txt',
+    ])('refuses %s', async (command) => {
+      const { tries } = await open();
+      expect(await tries('bash', { command })).toBe(SECRET);
+    });
+
+    it.skipIf(isWindows).each(['cat .en\\v', "cat .e''nv", 'cat .e"n"v'])(
+      'refuses %s',
+      async (command) => {
+        const { tries } = await open();
+        expect(await tries('bash', { command })).toBe(SECRET);
+      },
+    );
+
+    it.skipIf(isWindows)('follows a link as the system does', async () => {
+      const { tries } = await open();
+      fs.symlinkSync(path.join(wt, 'src/deep'), path.join(root, 'elsewhere/l'));
+      const link = '../elsewhere/l';
+      for (const command of [
+        `cat ${link}/../../.env`,
+        `cd ${link} && cat ../../.env`,
+      ])
+        expect(await tries('bash', { command }), command).toBe(SECRET);
+    });
+
+    it.each([
+      'cd src && cat ../a.txt && npm test',
+      'cat $PWD/a.ts ~/notes.txt $NOT_THERE/a.ts',
+      'cd $(git rev-parse --show-toplevel) && npm run build -- --env=prod',
+      'cd src && cat .env.example',
+      'git add -A && git commit -m "Reads $VALUE: it\'s (almost) done"',
+      "grep -rn 'env$' src | sed -e 's/a/b/' > out.txt",
+      'for f in src/*.ts; do echo "$f"; done',
+      '',
+    ])('lets through %s', async (command) => {
+      const { tries } = await open();
+      expect(await tries('bash', { command })).toBe('allowed');
+    });
+  });
+
+  it('is quick with a command that holds a whole file', async () => {
+    const { tries } = await guard();
+    const text = Array.from(
+      { length: 8000 },
+      (_, i) => `const v${i} = f("it's", $x) / a${i % 900}.b;`,
+    ).join('\n');
+    const from = Date.now();
+    const command = `cat > a.ts <<'EOF'\n${text}\nEOF`;
+    expect(await tries('bash', { command })).toBe('allowed');
+    expect(Date.now() - from).toBeLessThan(3000);
+  });
+
   it('writes only in the folders it has, also through a patch', async () => {
     const { tries } = await guard();
     const patch = (f: string) => ({

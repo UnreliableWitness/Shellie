@@ -21,6 +21,7 @@ const step = (part: Record<string, unknown>) => ({
   part: { type: 'step-finish', ...part },
 });
 const TOKENS = {
+  total: 156,
   input: 100,
   output: 20,
   reasoning: 30,
@@ -78,6 +79,18 @@ describe('what OpenCode says as it goes', () => {
       { ...used, message: 'm2', model: 'opencode/big-pickle' },
     );
     expect(l.used()).toEqual({ tokens: 2 * 156, eur: null });
+  });
+
+  it.each([
+    ['in the output already', { ...TOKENS, output: 50 }, 156],
+    [
+      'apart, by a message without a total',
+      { ...TOKENS, total: undefined },
+      126,
+    ],
+  ])('counts the reasoning once: %s', (_, tokens, all) => {
+    const { l } = listen(step({ messageID: 'm1', tokens }));
+    expect(l.used().tokens).toBe(all);
   });
 
   it('knows a tool that runs, in whatever order it is told', () => {
@@ -302,13 +315,32 @@ describe('how OpenCode is started', () => {
       dir: true,
     });
     expect(guard.secrets).toContainEqual({ path: home, dir: true });
+    // Where a key of the person lies, and nothing that leads a command to the copy.
+    expect(guard.secrets).toContainEqual({
+      path: path.join(root, 'home/.config/opencode/opencode.json'),
+      dir: false,
+    });
     expect(guard.commandEnv.XDG_CONFIG_HOME).toBe(
       path.join(root, 'home/.config'),
     );
+    const seen = { ...env, ...guard.commandEnv } as Record<string, string>;
+    expect(Object.keys(seen).filter((k) => seen[k].includes(home))).toEqual([]);
     if (!isWindows) expect(modes).toEqual([0o700, 0o600, 0o600]);
     // A key was in it.
     expect(fs.existsSync(home)).toBe(false);
     expect(x.said).toEqual(['mark mark-1', 'session s1']);
+  });
+
+  it('gives a command the person’s own OpenCode folder back', async () => {
+    const own = path.join(root, 'mine');
+    const x = make(
+      { lines: good },
+      { env: { HOME: path.join(root, 'home'), OPENCODE_CONFIG_DIR: own } },
+    );
+    await x.call();
+    const { env, guard } = x.started();
+    expect(env.OPENCODE_CONFIG_DIR).toContain('opencode-config');
+    expect(guard.commandEnv.OPENCODE_CONFIG_DIR).toBe(own);
   });
 
   it('never in a repository with a plugin of its own, but the reviewer stands outside it', async () => {
