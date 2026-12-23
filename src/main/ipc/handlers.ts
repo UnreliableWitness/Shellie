@@ -99,6 +99,7 @@ import type {
   FinishRowResult,
   PendingCleanup,
   Repo,
+  NewTerminal,
   RepoOverrides,
   Task,
   TaskSummary,
@@ -3162,11 +3163,83 @@ export function createHandlers(s: Services): Handlers {
       })
       .catch(() => null);
 
+  /** Opens a tab in the task. `session`: Claude Code goes on in it instead of starting a conversation. */
+  const openTab = async (
+    taskId: string,
+    def: NewTerminal,
+    session: string | null = null,
+  ): Promise<TerminalDef> => {
+    // Claimed first, as before secrets: a task that is not ready (finishing, discarded) refuses at once.
+    claim(taskId, ['ready'], 'open a terminal in');
+    release(taskId);
+    const full: TerminalDef = {
+      id: randomUUID(),
+      ...def,
+      // A shell tab is named after the platform's shell (PowerShell, zsh), like the one setup opens.
+      ...(def.kind === 'shell' ? { label: s.platform.shellLabel } : {}),
+      ...(def.kind === 'claude' ? { sessionId: session ?? randomUUID() } : {}),
+    };
+    // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
+    // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
+    let started: Promise<void>;
+    for (let attempt = 0; ; attempt++) {
+      const env = taskById(taskId).environment;
+      const secrets = await prepareTab(taskById(taskId), full);
+      // Not withClaim: a synchronous spawn holds the claim for no tick, so the other open's claim never sees it.
+      claim(taskId, ['ready'], 'open a terminal in');
+      try {
+        if (taskById(taskId).environment === env) {
+          started = startTerminal(
+            taskById(taskId),
+            full,
+            secrets,
+            session !== null,
+          );
+          break;
+        }
+        if (attempt >= 2) throw new Error('Task is busy');
+      } finally {
+        release(taskId);
+      }
+    }
+    await started;
+    await updateTerminals(taskId, (list) => [...list, full]);
+    // A switch, an expiry or Finish in the gap before the tab was listed missed it: it still holds the old
+    // environment's values, so it starts again with the current ones (or stops when the task is no longer ready).
+    if (
+      spawnedWithSecrets.has(full.id) &&
+      spawnedEnv.get(full.id) !== taskById(taskId).environment
+    ) {
+      let claimed = false;
+      try {
+        claim(taskId, ['ready'], 'open a terminal in');
+        claimed = true;
+      } catch {
+        // Busy or no longer ready: the tab must not keep the old values.
+      }
+      try {
+        if (claimed) {
+          await s.terminals.kill(full.id);
+          await spawnTerminal(taskById(taskId), full, session !== null);
+        } else await stopTab(full.id);
+      } finally {
+        if (claimed) release(taskId);
+      }
+    }
+    tel.event('terminal.opened', { kind: full.kind, initial: false });
+    return full;
+  };
+
   s.onTaskServices?.({
     ops,
     setup: taskSetup,
     pulls,
     launch,
+    openClaude: async (taskId, session) =>
+      (session === null
+        ? undefined
+        : taskById(taskId).terminals.find((t) => t.sessionId === session)) ??
+      openTab(taskId, { kind: 'claude', label: 'Claude Code' }, session),
     commandsFor,
     testsEnv: (repo) =>
       secretsEnv(
@@ -4561,62 +4634,7 @@ export function createHandlers(s: Services): Handlers {
       await editors.openFolder(ws.repoId, ws.worktreePath);
     },
 
-    'terminals:open': async (taskId, def) => {
-      // Claimed first, as before secrets: a task that is not ready (finishing, discarded) refuses at once.
-      claim(taskId, ['ready'], 'open a terminal in');
-      release(taskId);
-      const full: TerminalDef = {
-        id: randomUUID(),
-        ...def,
-        // A shell tab is named after the platform's shell (PowerShell, zsh), like the one setup opens.
-        ...(def.kind === 'shell' ? { label: s.platform.shellLabel } : {}),
-        ...(def.kind === 'claude' ? { sessionId: randomUUID() } : {}),
-      };
-      // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
-      // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
-      let started: Promise<void>;
-      for (let attempt = 0; ; attempt++) {
-        const env = taskById(taskId).environment;
-        const secrets = await prepareTab(taskById(taskId), full);
-        // Not withClaim: a synchronous spawn holds the claim for no tick, so the other open's claim never sees it.
-        claim(taskId, ['ready'], 'open a terminal in');
-        try {
-          if (taskById(taskId).environment === env) {
-            started = startTerminal(taskById(taskId), full, secrets);
-            break;
-          }
-          if (attempt >= 2) throw new Error('Task is busy');
-        } finally {
-          release(taskId);
-        }
-      }
-      await started;
-      await updateTerminals(taskId, (list) => [...list, full]);
-      // A switch, an expiry or Finish in the gap before the tab was listed missed it: it still holds the old
-      // environment's values, so it starts again with the current ones (or stops when the task is no longer ready).
-      if (
-        spawnedWithSecrets.has(full.id) &&
-        spawnedEnv.get(full.id) !== taskById(taskId).environment
-      ) {
-        let claimed = false;
-        try {
-          claim(taskId, ['ready'], 'open a terminal in');
-          claimed = true;
-        } catch {
-          // Busy or no longer ready: the tab must not keep the old values.
-        }
-        try {
-          if (claimed) {
-            await s.terminals.kill(full.id);
-            await spawnTerminal(taskById(taskId), full);
-          } else await stopTab(full.id);
-        } finally {
-          if (claimed) release(taskId);
-        }
-      }
-      tel.event('terminal.opened', { kind: full.kind, initial: false });
-      return full;
-    },
+    'terminals:open': (taskId, def) => openTab(taskId, def),
     'terminals:write': async (id, data) => {
       // Paused after a Production value showed up: nothing reaches the agent until Resume.
       if (leakWatch.isPaused(id)) return;
