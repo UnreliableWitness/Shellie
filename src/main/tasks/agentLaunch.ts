@@ -1,0 +1,555 @@
+import { existsSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { opencodeModelArg, type Brain } from '../../shared/brain';
+import {
+  BRAIN_AGENT,
+  brainAgentDescription,
+  brainAgentPrompt,
+  CLAUDE_BRAIN_AGENT,
+} from '../../shared/brainAgent';
+import { claudeContext } from '../../shared/naming';
+import type { ColorScheme } from '../../shared/theme';
+import type { Repo, Task, TerminalDef } from '../../shared/types';
+import {
+  activeHome,
+  activeWorkspaces,
+  taskWorkspaces,
+} from '../../shared/workspaces';
+import type { OpencodeBrainAgent } from '../attention/opencodePlugin';
+import { entryParts } from '../copyEntry';
+import { folderPaths, isInside, samePath } from '../paths';
+import type { Command, Platform } from '../platform/Platform';
+import { localFilesOf, rootOf } from '../projects/localFiles';
+import {
+  type CopyEntry,
+  denyRulesFor,
+  denyTargets,
+  editDenyRulesFor,
+  folderDenyRules,
+  inWorktree,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
+} from '../secrets/deny';
+import type { discoverSecrets } from '../secrets/discover';
+import type { RunHub } from '../secrets/RunHub';
+import { colorFgBg } from '../services/claudeTheme';
+import type { GitClient } from '../services/GitClient';
+import type { RepoRegistry } from '../services/RepoRegistry';
+import { telemetryEnv } from '../usage/telemetryEnv';
+
+/** What is started for a task: a tab's definition, which needs no terminal id and need not be a tab of the task. */
+export type LaunchDef = Omit<TerminalDef, 'id'>;
+
+/** What was looked up before a start, see `prepare`. */
+export type PreparedTab = {
+  /** The stored secrets it gets; none for an agent. */
+  env: Record<string, string>;
+  /** The definition with the command as it runs. */
+  def: LaunchDef;
+  /** What an agent is told it can `shellie run` (only when its repo has a stored secret). */
+  runNames?: string[];
+  /** The untracked secret files an agent must not read. */
+  denyPaths?: string[];
+  /** A task folder's `copy:` entries, denied in every worktree of the folder. */
+  copyEntries?: CopyEntry[];
+};
+
+export type LaunchOptions = {
+  /** Claude Code goes on with the definition's session instead of starting it. */
+  resume?: boolean;
+  /** Set last, over everything Shellie sets. */
+  extraEnv?: Record<string, string>;
+  /** Extra arguments of a run command (`shellie run`), passed as arguments and never in its command line. */
+  runArgs?: string[];
+  /** For Claude Code only, beside what every tab gets; refused for anything else. A person's tab passes none. */
+  claude?: {
+    /** Command line flags, after Shellie's own. */
+    flags?: string[];
+    /** Permission rules (`Bash(git push:*)`) for the settings file; without that file nothing is started. */
+    deny?: string[];
+  };
+};
+
+/** What main is told about a start, to add the environment only it knows. */
+export type LaunchContext = {
+  taskId: string;
+  /** The names agents are told about, only when the repo has a stored secret. */
+  runNames?: string[];
+  /** The untracked secret files an agent must not read (relative to its folder, absolute for another repo's worktree). */
+  denyPaths?: string[];
+  /** The task's brain folder an OpenCode tab may read (when the brain gives tasks read access). */
+  brainDir?: string;
+  /** The tab's folder as given and real, which OpenCode's edit rules are relative to. */
+  worktrees?: string[];
+  /** This OpenCode start leaves the project's own config out. */
+  withoutProjectConfig?: boolean;
+  /** A task-folder task's folders: those its agents may read, and those they may not edit. */
+  folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
+  /**
+   * For OpenCode, the start context Claude gets as its system prompt (the task, `.shellie/task.md`, the `shellie run`
+   * names and the brain), which main gives OpenCode as an instructions file.
+   */
+  context?: string;
+  /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
+  brainAgent?: OpencodeBrainAgent;
+};
+
+/** The workspace a terminal runs in; a removed or dropped one falls back to the active home. */
+export const terminalWorkspace = (
+  task: Task,
+  def: Pick<TerminalDef, 'workspaceId'>,
+) => {
+  const w = taskWorkspaces(task).find((x) => x.id === def.workspaceId);
+  return w && !w.dropped ? w : activeHome(task);
+};
+
+/**
+ * What a task's agents and other tabs are started with: the command, the settings file, the folders and files an agent
+ * is kept from, the brain and the environment. It starts nothing and keeps nothing about what runs.
+ */
+export function createAgentLaunch(deps: {
+  platform: Pick<
+    Platform,
+    | 'claudeCommand'
+    | 'opencodeCommand'
+    | 'copilotCommand'
+    | 'setupCommands'
+    | 'runCommand'
+    | 'interactiveShell'
+  >;
+  repos: Pick<RepoRegistry, 'find' | 'list'>;
+  git: Pick<GitClient, 'run'>;
+  /** The brain of the task's project. */
+  brainOf: (task: Task) => Brain | null;
+  /** A repository's `copy:` list. */
+  copyOf: (repoPath: string) => Promise<string[]>;
+  /** The secret files in a folder. */
+  discover: (folder: string) => ReturnType<typeof discoverSecrets>;
+  /** Whether the repo it runs in has a stored secret. */
+  hasSecrets: (task: Task, def: LaunchDef) => boolean;
+  runs?: Pick<RunHub, 'names'>;
+  sessionExists: (sessionId: string) => boolean;
+  /** Writes Claude Code's settings file; null when there is none. */
+  claudeSettings: (o: {
+    deny?: string[];
+    additionalDirectories?: string[];
+  }) => string | null;
+  /** The plugin folder with the brain's agent; null when there is none. */
+  brainAgentPlugin: (brain: Brain) => string | null;
+  /** The environment only main knows. */
+  terminalEnv: (
+    def: LaunchDef,
+    ctx: LaunchContext,
+  ) => Record<string, string> | undefined;
+  colorScheme: () => ColorScheme | null;
+  receiverPort: () => number;
+  usageDir: string;
+  now: () => number;
+}) {
+  const { platform, repos, git, runs, brainOf, copyOf, discover } = deps;
+  const { hasSecrets, sessionExists, claudeSettings, brainAgentPlugin } = deps;
+  const { terminalEnv, colorScheme, receiverPort, usageDir, now } = deps;
+
+  /** The task's brain its agent tabs may read, when the brain gives tasks read access and the folder is there. */
+  const brainToRead = (task: Task): Brain | undefined => {
+    const b = brainOf(task);
+    return b?.options.addDirForClaude && existsSync(b.path) ? b : undefined;
+  };
+
+  /**
+   * The registered repositories of a task folder's project and those its workspaces use (a managed clone of another
+   * connection included).
+   */
+  const taskFolderRepos = (task: Task): Repo[] => {
+    const connectionId =
+      task.connectionId ??
+      (task.repoId ? (repos.find(task.repoId)?.connectionId ?? null) : null);
+    const workspaceRepos = new Set(activeWorkspaces(task).map((w) => w.repoId));
+    return repos
+      .list()
+      .filter(
+        (r) =>
+          (connectionId && r.connectionId === connectionId) ||
+          workspaceRepos.has(r.id),
+      );
+  };
+
+  /** How long a tab's spawn waits for git to say which copy: entries a repository tracks. */
+  const LS_FILES_LIMIT_MS = 10_000;
+  /**
+   * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
+   * is kept from them in a worktree `shellie use` makes after it started, and in a clone that has its own (`copyRoots`).
+   * An entry any of those repositories tracks
+   * is left out. Empty for a task made before task folders.
+   */
+  const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
+    if (!task.taskFolder) return [];
+    /** The kinds an entry may have: both while nothing is there to tell. */
+    const kindsOf = async (r: Repo, entry: string): Promise<boolean[]> => {
+      if (/[\\/]$/.test(entry)) return [true];
+      const at = path.join(await rootOf(r, entry), entry);
+      return fs.stat(at).then(
+        (st) => [st.isDirectory()],
+        () => [false, true],
+      );
+    };
+    const lists = await Promise.all(
+      taskFolderRepos(task).map(async (r) =>
+        Promise.all(
+          (await copyOf(r.path)).map(async (entry) =>
+            (await kindsOf(r, entry)).map((dir) => ({ path: entry, dir })),
+          ),
+        ),
+      ),
+    );
+    const seen = new Set<string>();
+    const entries = lists.flat(2).filter((e) => {
+      const key = `${e.dir}:${e.path}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (entries.length === 0) return [];
+    // The glob covers every worktree of the folder: an entry one repository tracks (a file, or one inside a folder
+    // entry) would keep agents from that tracked file, so it is not denied. Read once per spawn, never kept, with a
+    // time limit: a repository git cannot read in time keeps every entry denied.
+    const tracked = await Promise.all(
+      taskFolderRepos(task).map((r) =>
+        git
+          .run(
+            r.path,
+            [
+              'ls-files',
+              '-z',
+              '--',
+              ...entries.map((e) => `:(literal)${e.path}`),
+            ],
+            { timeoutMs: LS_FILES_LIMIT_MS },
+          )
+          .then((out) => out.split('\0').filter(Boolean))
+          .catch(() => [] as string[]),
+      ),
+    );
+    const files = tracked.flat();
+    return entries.filter((e) => {
+      const p = entryParts(e.path)?.join('/');
+      return !files.some((f) => f === p || f.startsWith(`${p}/`));
+    });
+  };
+
+  /** The project folders of a task folder: its own, and those of other projects' clones the task works in; real too. */
+  const projectFoldersOf = (task: Task): string[] => [
+    ...new Set(
+      [
+        path.dirname(path.dirname(task.taskFolder!)),
+        ...taskFolderRepos(task).flatMap((r) => {
+          const local = localFilesOf(r);
+          return local ? [path.dirname(path.dirname(local))] : [];
+        }),
+      ].flatMap((p) => folderPaths(p)),
+    ),
+  ];
+
+  /** The folders whose subfolders may hold copied files: the task folder's worktrees, and the projects' clones. */
+  const copyRoots = (task: Task): string[] => [
+    task.taskFolder!,
+    ...projectFoldersOf(task).map((p) => path.join(p, 'repos')),
+  ];
+
+  /**
+   * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
+   * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
+   * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
+   * task folder stays readable. A folder that holds the task folder is never denied (a data folder inside a checkout).
+   * The local files Shellie keeps for its clones (`localFilesOf`) they may neither read nor edit, whether the folder is
+   * there yet or not: of the project, and of another project's clone the task works in.
+   */
+  const taskFolderAccess = (
+    task: Task,
+  ): { read: string[]; denyEdit: string[]; denyRead: string[] } | null => {
+    const folder = task.taskFolder;
+    if (!folder) return null;
+    const own = taskFolderRepos(task).map((r) => r.path);
+    const unique = (list: string[]) =>
+      list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
+    const project = path.dirname(path.dirname(folder));
+    const denyRead = projectFoldersOf(task).map((p) => path.join(p, 'local'));
+    const readOnly = unique([path.join(project, 'repos'), ...own]).filter(
+      (d) => !isInside(d, folder),
+    );
+    const outside = activeWorkspaces(task)
+      .map((w) => w.worktreePath)
+      .filter((p) => !isInside(folder, p) && existsSync(p));
+    return {
+      read: unique([folder, ...readOnly.filter(existsSync), ...outside]),
+      denyEdit: [...readOnly, ...denyRead],
+      denyRead,
+    };
+  };
+
+  /**
+   * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
+   * session, starts it again when the user never sent a message (nothing was saved), or continues the latest
+   * session in the worktree for tabs from before session ids.
+   */
+  const terminalCommand = (
+    task: Task,
+    prepared: PreparedTab,
+    o: LaunchOptions,
+  ): Command => {
+    const { def, runNames, denyPaths = [], copyEntries = [] } = prepared;
+    // The repo's own start command (#191); a repo removed since falls back to the default.
+    const own = repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
+    if (def.kind === 'claude') {
+      const cwd = terminalWorkspace(task, def).worktreePath;
+      // A task folder's folders go in the settings file instead of a flag per workspace.
+      const folders = taskFolderAccess(task);
+      const dirs = folders
+        ? []
+        : activeWorkspaces(task)
+            // A folder removed by hand would make Claude refuse to start.
+            .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
+            .flatMap((w) => ['--add-dir', w.worktreePath]);
+      const b = brainToRead(task);
+      if (b) dirs.push('--add-dir', b.path);
+      // The brain agent: a question about the project is answered in a conversation of its own.
+      // Not for a repo's own start command: what it runs may not be a Claude Code that knows the flag.
+      const plugin = b && !own?.claude?.trim() ? brainAgentPlugin(b) : null;
+      if (plugin) dirs.push('--plugin-dir', plugin);
+      const deny = [...(o.claude?.deny ?? []), ...denyRulesFor(denyPaths)];
+      const themeFile = claudeSettings(
+        folders
+          ? {
+              deny: [
+                ...deny,
+                ...copyRoots(task).flatMap((f) =>
+                  taskFolderCopyDenyRules(f, copyEntries),
+                ),
+                ...folders.denyRead.flatMap(folderDenyRules),
+                ...editDenyRulesFor(folders.denyEdit),
+              ],
+              additionalDirectories: folders.read,
+            }
+          : { deny },
+      );
+      // A tab of a person starts without its rules when the file cannot be written; a caller's own rules are a promise.
+      if (!themeFile && o.claude?.deny?.length)
+        throw new Error(
+          'Claude Code was not started: its settings file with the deny rules could not be written',
+        );
+      const flags = [
+        ...dirs,
+        ...(themeFile ? ['--settings', themeFile] : []),
+        ...(o.claude?.flags ?? []),
+      ];
+      if (o.resume && !def.sessionId)
+        return platform.claudeCommand(
+          null,
+          ['--continue', ...flags],
+          own?.claude,
+        );
+      if (o.resume && def.sessionId && sessionExists(def.sessionId))
+        return platform.claudeCommand(
+          null,
+          ['--resume', def.sessionId, ...flags],
+          own?.claude,
+        );
+      return platform.claudeCommand(
+        // Only a brain Claude can read is named in its prompt.
+        claudeContext(
+          task,
+          runNames,
+          b && {
+            name: b.name,
+            path: b.path,
+            ...(plugin ? { agent: CLAUDE_BRAIN_AGENT } : {}),
+          },
+        ),
+        [...(def.sessionId ? ['--session-id', def.sessionId] : []), ...flags],
+        own?.claude,
+      );
+    }
+    if (def.kind === 'run' && def.setupCommands)
+      return platform.setupCommands(def.setupCommands);
+    if (def.kind === 'run' && def.command)
+      return platform.runCommand(def.command, o.runArgs);
+    if (def.kind === 'copilot') return platform.copilotCommand();
+    if (def.kind === 'opencode') return platform.opencodeCommand(own?.opencode);
+    return platform.interactiveShell();
+  };
+
+  /** A worktree's deny targets, kept briefly so a task opening Claude and OpenCode walks each repo once. */
+  const denyCache = new Map<
+    string,
+    { at: number; targets: Promise<string[]> }
+  >();
+  const DENY_CACHE_MS = 30_000;
+  const worktreeDenyTargets = (worktreePath: string): Promise<string[]> => {
+    const hit = denyCache.get(worktreePath);
+    if (hit && now() - hit.at < DENY_CACHE_MS) return hit.targets;
+    const targets = discover(worktreePath)
+      .then((r) =>
+        denyTargets(r).filter(
+          // A file that is gone needs no rule; a user-secrets path is absolute already.
+          (t) => t.endsWith('/**') || existsSync(path.resolve(worktreePath, t)),
+        ),
+      )
+      // No rules rather than a failed tab, and not remembered: the next tab tries again. Nothing found is logged.
+      .catch(() => {
+        denyCache.delete(worktreePath);
+        console.warn('[secrets] could not look for secret files to deny');
+        return [] as string[];
+      });
+    denyCache.set(worktreePath, { at: now(), targets });
+    return targets;
+  };
+
+  /**
+   * The untracked secret files in the task's worktrees, for an agent tab: relative to the tab's own folder, absolute
+   * for another repo's worktree (Claude's --add-dir) and for user secrets. Tracked config stays readable.
+   */
+  const agentDenyPaths = async (
+    task: Task,
+    def: LaunchDef,
+  ): Promise<string[]> => {
+    const own = terminalWorkspace(task, def);
+    const lists = await Promise.all(
+      activeWorkspaces(task).map(async (w) => {
+        if (!existsSync(w.worktreePath)) return [];
+        const targets = await worktreeDenyTargets(w.worktreePath);
+        return w.id === own.id
+          ? targets
+          : targets.map((t) => inWorktree(w.worktreePath, t));
+      }),
+    );
+    return [...new Set(lists.flat())];
+  };
+
+  /** The `shellie run` names for an agent tab, when its repo has a stored secret; undefined otherwise. */
+  const agentRunNames = async (
+    task: Task,
+    def: LaunchDef,
+  ): Promise<string[] | undefined> => {
+    const ws = terminalWorkspace(task, def);
+    if (!runs || !hasSecrets(task, def)) return undefined;
+    // An unreadable .shellie.yml only means the agent is not told the names.
+    return runs.names(task.id, ws.worktreePath).then(
+      (r) => r.names,
+      () => undefined,
+    );
+  };
+
+  /**
+   * What an agent of the task (Claude Code, OpenCode, Copilot) is told and kept from, read at each start. Rejects
+   * when Shellie cannot tell which files are copied, rather than keep the agent from fewer.
+   */
+  const prepare = async (task: Task, def: LaunchDef): Promise<PreparedTab> => {
+    const runNames = await agentRunNames(task, def);
+    const [denyPaths, copyEntries] = await Promise.all([
+      agentDenyPaths(task, def),
+      taskFolderCopyEntries(task),
+    ]);
+    return {
+      env: {},
+      def,
+      ...(runNames ? { runNames } : {}),
+      ...(denyPaths.length > 0 ? { denyPaths } : {}),
+      ...(copyEntries.length > 0 ? { copyEntries } : {}),
+    };
+  };
+
+  /**
+   * What to start: the command, its folder, and the environment to add to Shellie's own. Reads nothing the caller has
+   * to wait for, so one that holds a claim keeps it only for the start itself. Writes Claude Code's settings file.
+   */
+  const build = (
+    task: Task,
+    def: LaunchDef,
+    prepared: PreparedTab,
+    o: LaunchOptions = {},
+  ): {
+    command: string;
+    args: string[];
+    cwd: string;
+    env: Record<string, string>;
+  } => {
+    if (o.claude && def.kind !== 'claude')
+      throw new Error('Only Claude Code takes extra flags and deny rules');
+    const cmd = terminalCommand(task, prepared, o);
+    // OpenCode's counterpart of Claude's --add-dir for the brain, given through its config.
+    const brain = def.kind === 'opencode' ? brainToRead(task) : undefined;
+    const brainDir = brain?.path;
+    // OpenCode has no system prompt flag: Claude's start context goes in through its config's instructions.
+    const context =
+      def.kind === 'opencode'
+        ? claudeContext(
+            task,
+            prepared.runNames,
+            brain && {
+              name: brain.name,
+              path: brain.path,
+              agent: BRAIN_AGENT,
+            },
+          )
+        : undefined;
+    const cwd = terminalWorkspace(task, def).worktreePath;
+    const folders = def.kind === 'opencode' ? taskFolderAccess(task) : null;
+    const denyPaths = [
+      ...(prepared.denyPaths ?? []),
+      ...(folders && prepared.copyEntries
+        ? copyRoots(task).flatMap((f) =>
+            taskFolderCopyTargets(f, prepared.copyEntries!),
+          )
+        : []),
+    ];
+    const scheme = colorScheme();
+    return {
+      command: cmd.command,
+      args: cmd.args,
+      cwd,
+      // Values go in as environment variables, never through a shell line, so they arrive as stored.
+      env: {
+        ...prepared.env,
+        ...telemetryEnv(task.id, receiverPort(), usageDir),
+        ...(scheme ? { COLORFGBG: colorFgBg(scheme) } : {}),
+        ...terminalEnv(def, {
+          taskId: task.id,
+          ...(prepared.runNames ? { runNames: prepared.runNames } : {}),
+          ...(denyPaths.length > 0 ? { denyPaths } : {}),
+          // OpenCode also looks in the tab's folder for the developer's own agents, to deny the files to each.
+          ...(brainDir ||
+          folders ||
+          (def.kind === 'opencode' && denyPaths.length > 0)
+            ? { worktrees: folderPaths(cwd) }
+            : {}),
+          ...(o.extraEnv?.OPENCODE_DISABLE_PROJECT_CONFIG
+            ? { withoutProjectConfig: true }
+            : {}),
+          ...(brainDir ? { brainDir } : {}),
+          ...(folders ? { folders } : {}),
+          ...(brain
+            ? {
+                brainAgent: {
+                  description: brainAgentDescription(brain.name),
+                  prompt: brainAgentPrompt(brain.path),
+                  // The brain's own OpenCode model when it has one; else the tab's.
+                  model:
+                    brain.options.agent === 'opencode'
+                      ? opencodeModelArg(brain.options.opencodeModel)
+                      : null,
+                },
+              }
+            : {}),
+          ...(context ? { context } : {}),
+        }),
+        ...cmd.env,
+        ...o.extraEnv,
+      },
+    };
+  };
+
+  return { prepare, build, brainToRead, worktreeDenyTargets };
+}
+
+export type AgentLaunch = ReturnType<typeof createAgentLaunch>;
