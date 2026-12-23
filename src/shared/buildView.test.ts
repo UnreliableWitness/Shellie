@@ -272,6 +272,44 @@ describe('the steps', () => {
     );
   });
 
+  it('are built when the last review is what it is stuck on', () => {
+    const endedAt = '2026-12-23T10:00:00.000Z';
+    const rounds = [
+      aRound({
+        endedAt,
+        report: aDone(),
+        checks: [aCheck()],
+        review: aReview([aFinding()]),
+      }),
+    ];
+    const at = (over: Partial<Build>) =>
+      states(view({ step: 'build', rounds, ...over })).slice(2, 4);
+    expect(at({ state: 'stuck' })).toEqual(['done', 'failed']);
+    expect(at({ state: 'taken-over' })).toEqual(['done', 'failed']);
+    // The next round is about to begin.
+    expect(at({ state: 'waiting', waitsFor: 'person' })).toEqual([
+      'yours',
+      'todo',
+    ]);
+    // Of before the last Try again.
+    expect(at({ state: 'taken-over', roundsBefore: 1 })).toEqual([
+      'stopped',
+      'todo',
+    ]);
+  });
+
+  it('tell a review that found something from one that was not done', () => {
+    const last = (over: Partial<Build>) =>
+      view({ step: 'review', state: 'stuck', ...over }).rounds.at(-1)?.review;
+    expect(last({ rounds: [aRound({ report: aDone() })] })).toMatchObject({
+      state: 'failed',
+      finished: false,
+    });
+    expect(
+      last({ rounds: [aRound({ review: aReview([aFinding()]) })] }),
+    ).toMatchObject({ state: 'failed', finished: true });
+  });
+
   it('of a round are its building, its check and its review', () => {
     const round = (b: Partial<Build>, f: Partial<BuildFacts> = {}) => {
       const r = view(b, f).rounds.at(-1);

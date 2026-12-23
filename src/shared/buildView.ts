@@ -156,6 +156,8 @@ export type BuildRoundView = {
   review: {
     state: BuildStepState;
     workedMs: number;
+    /** It came to a report; false also for one that was begun and not done. */
+    finished: boolean;
     findings: BuildFindingView[];
     /** The findings that were left out, as outside the change. */
     dropped: { mustFix: number; notes: number };
@@ -688,6 +690,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       review: {
         state: review,
         workedMs: r.reviewMs,
+        finished: r.review !== null,
         findings: r.review?.findings.map(findingView) ?? [],
         dropped: r.review?.dropped ?? { mustFix: 0, notes: 0 },
       },
@@ -697,9 +700,18 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
   const report = last?.report?.result === 'done' ? last.report : null;
   const said = last?.report?.result === 'stuck' ? last.report : null;
   const review = last?.review ?? null;
-  const at = ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
+  // After a review that found something the record is back at building; one that ended there ended on that review.
+  const isOnReview =
+    !holdsLane(b) &&
+    b.step === 'build' &&
+    b.rounds.length > b.roundsBefore &&
+    review !== null &&
+    mustFix(review).length > 0;
+  const at = isOnReview
+    ? 2
+    : ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
   const step = (n: number): BuildStepState =>
-    n < at ? 'done' : n === at ? now : 'todo';
+    n < at ? 'done' : n > at ? 'todo' : isOnReview ? 'failed' : now;
   const committed = last?.checks.filter((c) => c.what === 'committed') ?? [];
   const nameOf = (w: { repoId: string; name: string }) =>
     b.baseline.find((t) => t.repoId === w.repoId)?.repo ?? w.name;
