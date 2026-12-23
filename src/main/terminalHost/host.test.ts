@@ -11,7 +11,9 @@ import type { SessionFromHost, TerminalMeta, SessionToHost } from './protocol';
 type FakePty = {
   killed: number;
   data(d: string): void;
-  exit(code: number): void;
+  exit(code: number | undefined): void;
+  /** What node-pty knows on Windows, also after it said that the terminal ended. */
+  agent: { exitCode: number | undefined };
 };
 
 function fake() {
@@ -19,22 +21,24 @@ function fake() {
   const pty: PtyModule = {
     spawn: () => {
       let onData: (d: string) => void = () => {};
-      let onExit: (e: { exitCode: number }) => void = () => {};
+      let onExit: (e: { exitCode?: number }) => void = () => {};
       const p: FakePty = {
         killed: 0,
+        agent: { exitCode: undefined },
         data: (d) => onData(d),
         exit: (exitCode) => onExit({ exitCode }),
       };
       ptys.push(p);
       return {
         pid: 40 + ptys.length,
+        _agent: p.agent,
         write: () => {},
         resize: () => {},
         kill: () => p.killed++,
         onData: (l: (d: string) => void) => {
           onData = l;
         },
-        onExit: (l: (e: { exitCode: number }) => void) => {
+        onExit: (l: (e: { exitCode?: number }) => void) => {
           onExit = l;
         },
       } as unknown as IPty;
@@ -144,6 +148,30 @@ describe('terminal host', () => {
       { t: 'data', n: 1, data: 'three' },
       { t: 'exit', n: 1, exitCode: 3 },
     ]);
+  });
+
+  it('waits a moment for an exit code that Windows tells after the terminal closed', () => {
+    const { ptys, client } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    ptys[0].exit(undefined);
+    const exits = () => c.got.filter((m) => m.t === 'exit');
+    vi.advanceTimersByTime(200);
+    expect(exits()).toEqual([]);
+    ptys[0].agent.exitCode = 0;
+    vi.advanceTimersByTime(200);
+    expect(exits()).toEqual([{ t: 'exit', n: 1, exitCode: 0 }]);
+    vi.advanceTimersByTime(10_000);
+    expect(exits()).toHaveLength(1);
+  });
+
+  it('says that a terminal ended also when its exit code never comes', () => {
+    const { ptys, client } = setup();
+    const c = client();
+    c.receive(spawnMsg(1));
+    ptys[0].exit(undefined);
+    vi.advanceTimersByTime(3_100);
+    expect(c.got.at(-1)).toEqual({ t: 'exit', n: 1, exitCode: undefined });
   });
 
   it('trims scrollback to the last 200000 characters', () => {
