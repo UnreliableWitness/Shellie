@@ -55,14 +55,14 @@ A **reader** returns the pages (path segments, title, source address, Markdown),
 
 ### 2. The choice
 
-`BrainWiki` becomes a union: today's shape, read as Azure DevOps when it has no `kind`, and
+A brain gets a field of its own beside `wiki`, `confluence`, null by default; at most one of the two is set. (Changed while planning step 3: this section first made `wiki` a union. An older Shellie that finds a shape it does not know there cannot read `brains.json` at all, sets it aside and starts with no brains; a field it does not know it ignores.)
 
 ```ts
 { kind: 'confluence', siteUrl, spaceId, spaceKey, spaceName,
   rootPageId: string | null, rootTitle: string | null }   // null: the whole space
 ```
 
-Code that shows a wiki's name and start page goes through one shared helper instead of reading `wikiName` and `rootPath`.
+Code that asks whether a brain follows a wiki, or shows its name and start page, goes through shared helpers instead of reading `wiki`. Starting a task keeps reading `wiki`, so it never refreshes Confluence.
 
 ### 3. Sign-in
 
@@ -147,7 +147,7 @@ Handbook › Architecture
 
 ### 9. Around it
 
-- `templates.ts` says that `sources/wiki/` holds "the chosen Azure DevOps wiki pages"; it becomes "the chosen wiki's pages (Azure DevOps or Confluence)".
+- `templates.ts` says that `sources/wiki/` holds "the chosen Azure DevOps wiki pages"; it becomes "the chosen wiki's pages (Azure DevOps or Confluence)", with the next change to the skills: a new skills version for one phrase would hold every job of colleagues on an older Shellie.
 - Telemetry gains the wiki's kind as a fixed word, never a site, space or title; `docs/telemetry.md` is updated.
 
 ## Order
