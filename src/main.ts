@@ -1777,7 +1777,7 @@ async function boot(): Promise<void> {
         .catch(() => undefined);
     }, 5_000);
     const claudeSettings = (
-      o: { deny?: string[]; additionalDirectories?: string[] } = {},
+      o: Omit<Parameters<typeof claudeSettingsFile>[1], 'theme'> = {},
     ): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {

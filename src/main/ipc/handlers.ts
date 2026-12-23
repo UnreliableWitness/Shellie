@@ -539,6 +539,7 @@ export type Services = {
   claudeThemeSettings?: (o: {
     deny?: string[];
     additionalDirectories?: string[];
+    env?: Record<string, string>;
   }) => string | null;
   /**
    * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it

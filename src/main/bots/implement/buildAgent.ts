@@ -20,7 +20,12 @@ import {
   timedOut,
   type runWithInput,
 } from '../../services/prSummary';
-import type { AgentLaunch, LaunchDef } from '../../tasks/agentLaunch';
+import { claudeConfigDir } from '../../services/claudeSessions';
+import {
+  terminalWorkspace,
+  type AgentLaunch,
+  type LaunchDef,
+} from '../../tasks/agentLaunch';
 import {
   claudeLineOf,
   messageMeter,
@@ -47,13 +52,14 @@ const NAME = BOT_AGENT_LABELS.claude;
 const MINUTE = 60_000;
 
 export const BUILD_TIMES = {
-  /** The most one call may take. */
-  build: 90 * MINUTE,
+  /** The most a review may take. A build gets what is left of its round. */
   review: 20 * MINUTE,
   /** How long an agent may say nothing while no tool of it runs. */
   quiet: 10 * MINUTE,
-  /** How long it may take to end after its last word; a server it left running can hold it. */
+  /** How long it may take to end after its last word. */
   after: MINUTE,
+  /** The same while a command of it still runs in the background: it goes on when that ends, a server never does. */
+  background: 10 * MINUTE,
 };
 
 /** A line can hold a whole file, and is only understood whole. */
@@ -109,15 +115,19 @@ const headless = (model: BrainModel, mode: string): string[] => [
   mode,
 ];
 
+type Env = Record<string, unknown>;
+
 /**
- * Gives `origin` a push address that does not work, after what `env` already tells git. The empty one first clears a
- * push address of the clone's own.
+ * Gives `origin` a push address that does not work, after what any of `envs` already tells git. The empty one first
+ * clears a push address of the clone's own.
  */
-export function pushNowhere(
-  env: Record<string, string | undefined>,
-): Record<string, string> {
-  const n = Number(env.GIT_CONFIG_COUNT ?? 0);
-  const at = Number.isSafeInteger(n) && n > 0 ? n : 0;
+export function pushNowhere(...envs: Env[]): Record<string, string> {
+  const at = Math.max(
+    0,
+    ...envs
+      .map((e) => Number(e.GIT_CONFIG_COUNT ?? 0))
+      .filter(Number.isSafeInteger),
+  );
   return {
     GIT_CONFIG_COUNT: String(at + 2),
     [`GIT_CONFIG_KEY_${at}`]: 'remote.origin.pushurl',
@@ -127,6 +137,30 @@ export function pushNowhere(
   };
 }
 
+/** `env` of the settings files Claude Code reads for a tab in `folder`: it lays them over its environment. */
+async function settingsEnvs(
+  folder: string,
+  processEnv: NodeJS.ProcessEnv,
+): Promise<Env[]> {
+  const files = [
+    path.join(claudeConfigDir(processEnv), 'settings.json'),
+    path.join(folder, '.claude', 'settings.json'),
+    path.join(folder, '.claude', 'settings.local.json'),
+  ];
+  return Promise.all(
+    files.map(async (file) => {
+      try {
+        return obj(obj(JSON.parse(await fs.readFile(file, 'utf8')))?.env) ?? {};
+      } catch {
+        // Not there, or not one Claude Code can read either.
+        return {};
+      }
+    }),
+  );
+}
+
+const NO_ACTIVE_TIME = { OTEL_METRICS_EXPORTER: 'none' };
+
 /** `telemetryEnv` without the active time, which would become hours on the task. */
 function withoutActiveTime(env: Record<string, string>) {
   const {
@@ -134,7 +168,7 @@ function withoutActiveTime(env: Record<string, string>) {
     OTEL_METRIC_EXPORT_INTERVAL: __,
     ...rest
   } = env;
-  return { ...rest, OTEL_METRICS_EXPORTER: 'none' };
+  return { ...rest, ...NO_ACTIVE_TIME };
 }
 
 /** What the reviewer may do, as Claude Code's settings: read `read`, write in `out`. */
@@ -169,15 +203,30 @@ export function reviewSettings(o: {
 const rows = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.map(obj).filter((x) => x !== null) : [];
 
-/** The last JSON in a text that looks like the report of this kind of call: fenced, or the whole of the text. */
+/** The fenced blocks of a text, whatever language they name. */
+function fencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let open: { fence: string; lines: string[] } | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!open) {
+      if (fence) open = { fence: fence[1], lines: [] };
+    } else if (fence?.[1].startsWith(open.fence) && fence[2].trim() === '') {
+      blocks.push(open.lines.join('\n'));
+      open = null;
+    } else open.lines.push(line);
+  }
+  return blocks;
+}
+
+/** The last JSON in a text that looks like the report of this kind of call: fenced, else the whole of the text. */
 function lastReport(text: string, kind: 'build' | 'review'): string | null {
-  const from = text.indexOf('{');
-  const candidates = [
-    text.slice(Math.max(from, 0), text.lastIndexOf('}') + 1),
-    ...[...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].map((m) => m[1]),
-  ];
+  const whole = text.slice(
+    Math.max(text.indexOf('{'), 0),
+    text.lastIndexOf('}') + 1,
+  );
   return (
-    candidates.findLast((c) => {
+    [whole, ...fencedBlocks(text)].findLast((c) => {
       try {
         const r = obj(JSON.parse(c));
         return r !== null && (kind === 'build' ? 'result' : 'criteria') in r;
@@ -188,64 +237,99 @@ function lastReport(text: string, kind: 'build' | 'review'): string | null {
   );
 }
 
-/** What was counted by model, with the most of either count for the one model. */
-function filledUp(
-  byModel: Record<string, BudgetTokens>,
-  model: string,
-  own: BudgetTokens,
-): Record<string, BudgetTokens> {
-  const most = { ...(byModel[model] ?? own) };
-  for (const k of Object.keys(own) as (keyof BudgetTokens)[])
-    most[k] = Math.max(most[k], own[k]);
-  return { ...byModel, [model]: most };
+type ByModel = Record<string, BudgetTokens>;
+
+/** Two counts of the same use, each of which can miss a part: the most of either. */
+function mostOf(a: ByModel, b: ByModel): ByModel {
+  const all = { ...a };
+  for (const [model, t] of Object.entries(b)) {
+    const most = { ...(all[model] ?? t) };
+    for (const k of Object.keys(t) as (keyof BudgetTokens)[])
+      most[k] = Math.max(most[k], t[k]);
+    all[model] = most;
+  }
+  return all;
 }
+
+/** The model of a message Claude Code wrote itself, as at a limit: it used nothing and has no price. */
+const SYNTHETIC = '<synthetic>';
 
 /** What an agent's output says as it comes. */
 function listener(kind: 'build' | 'review', resumed: boolean) {
   const meter = messageMeter();
+  /** What the results say was used. */
+  let told: ByModel = {};
   let model = '';
   /** The tool calls without an answer yet. */
   const open = new Set<unknown>();
+  let background = 0;
   let message: unknown = null;
-  let whole: Record<string, BudgetTokens> | null = null;
+  /** What the last message of the agent itself says, and the result after it. */
+  let lastSaid: string[] = [];
+  let resultSaid: string[] = [];
+
+  /**
+   * The messages tell the output only in part, the results all of it. `modelUsage` is of every model, over the whole
+   * session: of one that goes on it holds the earlier calls too (seen with 2.1.356). There `usage` is taken, which is
+   * of the one result.
+   */
+  const count = (e: ClaudeLine): void => {
+    if (!resumed) {
+      for (const [m, u] of Object.entries(e.modelUsage ?? {}))
+        if (m !== SYNTHETIC) told[m] = tokensFrom(u);
+      return;
+    }
+    const usage = obj(e.usage);
+    if (!usage || !model) return;
+    const own = tokensFrom(usage);
+    const sum = (told[model] ??= tokensFrom({}));
+    for (const k of Object.keys(own) as (keyof BudgetTokens)[])
+      sum[k] += own[k];
+  };
+
   const heard = {
     session: null as string | null,
-    /** How the agent says it ended: null while it did not, `failed` null when it ended well. */
+    /**
+     * How the agent says it ended: null while it did not, `failed` null when it ended well. While a command runs in the
+     * background it can go on after it and end again.
+     */
     result: null as { failed: string | null; limit: boolean } | null,
-    /** The report when it said it instead of writing the file. */
-    said: null as string | null,
+    /** The report when it said it, at the very end, instead of writing the file. */
+    said: () =>
+      lastReport(resultSaid.join('\n'), kind) ??
+      lastReport(lastSaid.join('\n'), kind),
     toolRuns: () => open.size > 0,
-    used: () => usedOf(whole ?? meter.byModel()),
+    inBackground: () => background > 0,
+    used: () => usedOf(mostOf(meter.byModel(), told)),
     take(e: ClaudeLine, line: string): void {
       if (typeof e.session_id === 'string' && e.session_id)
         heard.session = e.session_id;
+      if (e.type === 'system' && e.subtype === 'background_tasks_changed')
+        background = Array.isArray(e.tasks) ? e.tasks.length : 0;
       const main = typeof e.parent_tool_use_id !== 'string';
       const content = rows(e.message?.content);
       if (e.type === 'assistant') {
-        meter.add(e);
+        const real = e.message?.model !== SYNTHETIC;
+        if (real) meter.add(e);
         // The agent only goes on when every tool it called has answered.
         if (main && e.message?.id !== message) {
           message = e.message?.id;
-          model = String(e.message?.model);
+          if (real) model = String(e.message?.model);
           open.clear();
+          heard.result = null;
+          lastSaid = [];
+          resultSaid = [];
         }
         for (const c of content) if (c.type === 'tool_use') open.add(c.id);
+        if (main) lastSaid.push(...saidIn(line));
       }
       if (e.type === 'user')
         for (const c of content)
           if (c.type === 'tool_result') open.delete(c.tool_use_id);
-      if (main)
-        for (const text of saidIn(line))
-          heard.said = lastReport(text, kind) ?? heard.said;
       if (e.type !== 'result') return;
       open.clear();
-      // The messages tell the output only in part. The models' totals are whole, but of a session that goes on they
-      // hold the earlier calls too (seen with 2.1.356); there `usage`, which is the call's own, fills up the messages.
-      const models = Object.entries(e.modelUsage ?? {});
-      if (!resumed && models.length > 0)
-        whole = Object.fromEntries(models.map(([m, u]) => [m, tokensFrom(u)]));
-      if (resumed && model && obj(e.usage))
-        whole = filledUp(meter.byModel(), model, tokensFrom(obj(e.usage)!));
+      resultSaid = saidIn(line);
+      count(e);
       if (e.is_error !== true && e.subtype === 'success') {
         heard.result = { failed: null, limit: false };
         return;
@@ -261,6 +345,10 @@ function listener(kind: 'build' | 'review', resumed: boolean) {
   };
   return heard;
 }
+
+/** Whether Shellie ended it at its time limit. A time-out the program itself speaks of is a failure of the network. */
+const isTimeUp = (e: unknown): boolean =>
+  timedOut(e) && !(e instanceof ExitError);
 
 /** Masks a line as the values were before they were written as JSON: a quote or a line break in one is escaped there. */
 function maskLine(line: string, mask: (text: string) => string): string {
@@ -300,7 +388,7 @@ export type BuildAgentDeps = {
   logs: Pick<RunLogs, 'start' | 'add' | 'end'>;
   /** Tests only. */
   newId?: () => string;
-  env?: Record<string, string | undefined>;
+  env?: NodeJS.ProcessEnv;
   times?: Partial<typeof BUILD_TIMES>;
 };
 
@@ -324,7 +412,12 @@ export type BuildAgentCall = {
   /** Each line the agent prints, masked (`buildStepOf`). */
   onLine?: (line: string) => void;
 } & (
-  | { kind: 'build'; resume: string | null }
+  | {
+      kind: 'build';
+      resume: string | null;
+      /** `BuildAsk.timeLeftMs`: the call's time limit. */
+      timeLeftMs: number;
+    }
   /** `work`: where the reviewer stands, a sibling of `out` that holds the item and the diffs. Always a new session. */
   | { kind: 'review'; work: string }
 );
@@ -352,6 +445,12 @@ export function buildAgent(d: BuildAgentDeps) {
       sessionId: session,
     };
     const prepared = await d.launch.prepare(o.task, def);
+    const folder = terminalWorkspace(o.task, def).worktreePath;
+    // In the settings file too: `env` in the settings of the person or the repository goes over the process's own.
+    const noPush = pushNowhere(
+      processEnv,
+      ...(await settingsEnvs(folder, processEnv)),
+    );
     const start = d.launch.build(o.task, def, prepared, {
       resume: o.resume !== null,
       claude: {
@@ -360,6 +459,7 @@ export function buildAgent(d: BuildAgentDeps) {
         flags: [...headless(model, 'bypassPermissions'), '--strict-mcp-config'],
         deny: BUILDER_DENY,
         start: START,
+        env: { ...noPush, ...(o.practising ? NO_ACTIVE_TIME : {}) },
       },
     });
     return {
@@ -370,7 +470,7 @@ export function buildAgent(d: BuildAgentDeps) {
         SHELLIE_TASK_ID: o.task.id,
         MIAC_TASK_ID: o.task.id,
         SHELLIE_TERMINAL_ID: '',
-        ...pushNowhere({ ...processEnv, ...start.env }),
+        ...noPush,
       },
     };
   }
@@ -443,7 +543,9 @@ export function buildAgent(d: BuildAgentDeps) {
   function stopped(signal: AbortSignal): AgentEnd {
     const why: unknown = signal.reason;
     if (why instanceof BotLimitReached)
-      return { end: 'limit', unused: why.had === 'whole' };
+      return why.had === 'nothing'
+        ? { end: 'no-room' }
+        : { end: 'limit', unused: why.had === 'whole' };
     throw new BotCallFailed('stopped');
   }
 
@@ -454,6 +556,8 @@ export function buildAgent(d: BuildAgentDeps) {
     const resume = o.kind === 'build' ? o.resume : null;
     if (resume !== null && !d.sessionExists(resume))
       return { end: 'session-gone' };
+    const timeoutMs = o.kind === 'build' ? o.timeLeftMs : times.review;
+    if (timeoutMs <= 0) return { end: 'timeout' };
     const session = resume ?? newId();
     let start: Started;
     try {
@@ -488,6 +592,7 @@ export function buildAgent(d: BuildAgentDeps) {
         { ...start, env },
         session,
         resume !== null,
+        timeoutMs,
       );
       if (end.end !== 'report')
         error = end.end === 'failed' ? end.reason : end.end;
@@ -511,6 +616,7 @@ export function buildAgent(d: BuildAgentDeps) {
     start: Started,
     session: string,
     resumed: boolean,
+    timeoutMs: number,
   ): Promise<AgentEnd> {
     const agent = listener(o.kind, resumed);
     /** What was told, one after the other; the last is awaited before the call ends. */
@@ -537,10 +643,16 @@ export function buildAgent(d: BuildAgentDeps) {
     o.signal.addEventListener('abort', stop, { once: true });
     if (o.signal.aborted) stop();
     let quiet = false;
+    /** It was cut off when it had only stopped to wait for a command in the background. */
+    let waited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waitForMore = () => {
       clearTimeout(timer);
-      if (agent.result) timer = setTimeout(stop, times.after);
+      if (agent.result)
+        timer = setTimeout(
+          stop,
+          agent.inBackground() ? times.background : times.after,
+        );
       else if (!agent.toolRuns())
         timer = setTimeout(() => {
           quiet = true;
@@ -554,7 +666,7 @@ export function buildAgent(d: BuildAgentDeps) {
       {
         cwd: start.cwd,
         input: o.prompt,
-        timeoutMs: times[o.kind],
+        timeoutMs,
         env: start.env,
         signal: ending.signal,
         ownGroup: true,
@@ -574,6 +686,8 @@ export function buildAgent(d: BuildAgentDeps) {
       await abortable(running, ending.signal);
     } catch (e) {
       failure = e;
+      const cutOff = ending.signal.aborted || isTimeUp(e);
+      waited = cutOff && agent.result !== null && agent.inBackground();
       // The process needs a moment to end before its folder is used again.
       if (ending.signal.aborted) await settledWithin(running, RUN_GRACE_MS);
     } finally {
@@ -583,22 +697,26 @@ export function buildAgent(d: BuildAgentDeps) {
     }
 
     const { result } = agent;
-    if (result?.failed === null)
-      return { end: 'report', text: await reportOf(o, agent.said) };
+    if (result?.failed === null && !waited)
+      return { end: 'report', text: await reportOf(o, agent.said()) };
     if (o.signal.aborted) return stopped(o.signal);
-    if (result?.limit) return { end: 'limit', unused: false };
+    const why = result ? result.failed : failure ? errorMessage(failure) : '';
+    if (result?.limit || (!result && OUT_OF_USAGE.test(why ?? '')))
+      return { end: 'limit', unused: false };
     if (quiet)
       return {
         end: 'failed',
         reason: `${NAME} went quiet: the model may be unreachable`,
       };
-    // What the program itself says of a time-out is a failure of the network.
-    if (timedOut(failure) && !(failure instanceof ExitError) && !result)
-      return { end: 'timeout' };
+    if (isTimeUp(failure) && (!result || waited)) return { end: 'timeout' };
+    if (waited)
+      return {
+        end: 'failed',
+        reason: `${NAME} was cut off: it waited for a command in the background that did not end`,
+      };
     if (programMissing(failure))
       return { end: 'failed', reason: `${NAME} (claude) was not found` };
-    const why = result?.failed ?? (failure ? errorMessage(failure) : '');
-    if (resumed && /no conversation found/i.test(why))
+    if (resumed && why && /no conversation found/i.test(why))
       return { end: 'session-gone' };
     return {
       end: 'failed',

@@ -19,7 +19,7 @@ const NOT_SIGNED_IN =
  * credit balance that is too low: waiting does not help those, so they are `other`.
  */
 export const OUT_OF_USAGE =
-  /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ([\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
+  /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ((?!context)[\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
 /** Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`). */
 const OWN_NOT_FOUND =
   /(Claude Code \(claude\)|OpenCode \(opencode\)) was not found/;

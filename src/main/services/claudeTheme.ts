@@ -148,21 +148,29 @@ export function claudeSettingsFile(
     theme?: string | null;
     deny?: string[];
     additionalDirectories?: string[];
+    /** A bot's: Claude Code lays it over the environment and over `env` of the person's and the repository's settings. */
+    env?: Record<string, string>;
   },
 ): string | null {
+  const { env } = opts;
   const deny = opts.deny ?? [];
   const dirs = opts.additionalDirectories ?? [];
-  if (deny.length === 0 && dirs.length === 0)
+  if (deny.length === 0 && dirs.length === 0 && !env)
     return opts.theme ? claudeThemeSettingsFile(dir, opts.theme) : null;
-  // Without extra folders the hash is of the rules alone, as before they existed.
+  // What a tab does not have is left out of the hash, so its file keeps its name.
   const hash = createHash('sha256')
-    .update(JSON.stringify(dirs.length > 0 ? { deny, dirs } : deny))
+    .update(
+      JSON.stringify(
+        env ? { deny, dirs, env } : dirs.length > 0 ? { deny, dirs } : deny,
+      ),
+    )
     .digest('hex')
     .slice(0, 10);
   return writeSettings(
     path.join(dir, `claude-settings-${opts.theme ?? 'custom'}-${hash}.json`),
     {
       ...(opts.theme ? { theme: opts.theme } : {}),
+      ...(env ? { env } : {}),
       permissions: {
         ...(deny.length > 0 ? { deny } : {}),
         ...(dirs.length > 0 ? { additionalDirectories: dirs } : {}),

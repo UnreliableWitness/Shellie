@@ -114,6 +114,8 @@ export type ClaudeLine = {
   errors?: unknown;
   api_error_status?: unknown;
   usage?: unknown;
+  /** What runs in the background, on `background_tasks_changed`. */
+  tasks?: unknown;
   modelUsage?: Record<string, Record<string, unknown>>;
 };
 

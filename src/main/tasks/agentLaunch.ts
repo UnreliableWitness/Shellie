@@ -78,6 +78,8 @@ export type LaunchOptions = {
     deny?: string[];
     /** What a new session is told about starting, in place of waiting for the user. */
     start?: string;
+    /** Environment for the settings file, where nothing of the person's or the repository's settings goes over it. */
+    env?: Record<string, string>;
   };
 };
 
@@ -160,6 +162,7 @@ export function createAgentLaunch(deps: {
   claudeSettings: (o: {
     deny?: string[];
     additionalDirectories?: string[];
+    env?: Record<string, string>;
   }) => string | null;
   /** The plugin folder with the brain's agent; null when there is none. */
   brainAgentPlugin: (brain: Brain) => string | null;
@@ -370,8 +373,9 @@ export function createAgentLaunch(deps: {
       const plugin = b && !own?.claude?.trim() ? brainAgentPlugin(b) : null;
       if (plugin) dirs.push('--plugin-dir', plugin);
       const deny = [...(o.claude?.deny ?? []), ...denyRulesFor(denyPaths)];
-      const themeFile = claudeSettings(
-        folders
+      const themeFile = claudeSettings({
+        ...(o.claude?.env ? { env: o.claude.env } : {}),
+        ...(folders
           ? {
               deny: [
                 ...deny,
@@ -380,8 +384,8 @@ export function createAgentLaunch(deps: {
               ],
               additionalDirectories: folders.read,
             }
-          : { deny },
-      );
+          : { deny }),
+      });
       // A tab of a person starts without its rules when the file cannot be written.
       if (!themeFile && o.claude)
         throw new Error(

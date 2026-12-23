@@ -11,23 +11,82 @@ const RUNNERS =
 /** A word of a subcommand or a script's name. A value looks otherwise nearly always: it has digits, signs or capitals. */
 const PLAIN = /^[a-z][a-z:-]{0,29}$/;
 
-/** The program of a command and at most two plain words after it. The rest may hold a secret and is never told. */
+/** Commands that only prepare the next one. */
+const BEFORE = ['cd', 'export', 'set', 'source', '.'];
+
+type Word = { text: string; quoted: boolean };
+
+/**
+ * The words of the first command at `from`, and where the next one begins. `end` is null from where it cannot be told
+ * without being a shell: an open quote, an escape, a command within a command.
+ */
+function wordsAt(
+  s: string,
+  from: number,
+): { words: Word[]; end: number | null } {
+  const words: Word[] = [];
+  let word: Word | null = null;
+  const close = () => {
+    if (word) words.push(word);
+    word = null;
+  };
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    // `2>&1` is one word.
+    if (/[;|\n]/.test(c) || (c === '&' && s[i - 1] !== '>')) {
+      close();
+      while (/[;|&\s]/.test(s[i] ?? '')) i++;
+      return { words, end: i };
+    }
+    if (/\s/.test(c)) {
+      close();
+      continue;
+    }
+    if (/[\\`(){}]/.test(c)) return { words, end: null };
+    word ??= { text: '', quoted: false };
+    if (c === '"' || c === "'") {
+      const to = s.indexOf(c, i + 1);
+      const inside = to < 0 ? null : s.slice(i + 1, to);
+      if (inside === null || (c === '"' && /[\\`]|\$\(/.test(inside)))
+        return { words, end: null };
+      word.quoted = true;
+      word.text += inside;
+      i = to;
+    } else word.text += c;
+  }
+  close();
+  return { words, end: s.length };
+}
+
+/**
+ * The program of a command and at most two plain words after it; null when that is not sure. The rest may hold a secret
+ * and is never told.
+ */
 function commandWords(command: string): string | null {
-  const parts = command
-    .split(/&&|\|\||[;|\n]/)
-    .map((p) => p.trim().split(/\s+/))
-    // Going to a folder and setting a variable is not what is run.
-    .map((words) => {
-      const at = words.findIndex((w) => !/^\w+=/.test(w));
-      return at < 0 ? [] : words.slice(at);
-    })
-    .filter((w) => w[0] && !['cd', 'export', 'set', 'source'].includes(w[0]));
-  const [first = '', ...rest] = parts[0] ?? [];
-  const program = first.replace(/^.*[\\/]/, '');
-  if (!/^[\w.-]{1,30}$/.test(program)) return null;
-  if (!RUNNERS.test(program)) return program;
-  const end = rest.slice(0, 2).findIndex((w) => !PLAIN.test(w));
-  return [program, ...rest.slice(0, end < 0 ? 2 : end)].join(' ');
+  let at = 0;
+  while (at < command.length) {
+    const { words, end } = wordsAt(command, at);
+    const first = words.findIndex((w) => !/^\w+\+?=/.test(w.text));
+    // `KEY= value` is a slip for `KEY=value` as often as it is meant.
+    if (words.some((w, i) => (first < 0 || i < first) && w.text.endsWith('=')))
+      return null;
+    if (first < 0 || BEFORE.includes(words[first].text)) {
+      if (end === null) return null;
+      at = end;
+      continue;
+    }
+    const [{ text, quoted }, ...rest] = words.slice(first);
+    const program = text.replace(/^.*\//, '');
+    if (quoted || !/^[a-z][\w.-]{0,29}$/i.test(program)) return null;
+    if (!RUNNERS.test(program)) return program;
+    const next = rest.slice(0, 2);
+    const stop = next.findIndex((w) => w.quoted || !PLAIN.test(w.text));
+    return [
+      program,
+      ...(stop < 0 ? next : next.slice(0, stop)).map((w) => w.text),
+    ].join(' ');
+  }
+  return null;
 }
 
 /** The file as a page names it: inside one of the worktrees, else null. */

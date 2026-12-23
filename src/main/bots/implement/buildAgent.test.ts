@@ -176,6 +176,7 @@ function make(
     agent.run({
       kind: 'build',
       resume: null,
+      timeLeftMs: 20_000,
       work,
       task,
       model: 'claude-code:haiku',
@@ -305,6 +306,39 @@ describe('how the builder is started', () => {
       expect(pushNowhere({ GIT_CONFIG_COUNT: bad }).GIT_CONFIG_COUNT).toBe('2');
   });
 
+  it('pushes nowhere, whatever the settings of the person or the repository put in the environment', async () => {
+    const put = (file: string, count: unknown) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ env: { GIT_CONFIG_COUNT: count } }),
+      );
+    };
+    const config = path.join(root, 'home');
+    const env = { CLAUDE_CONFIG_DIR: config, GIT_CONFIG_COUNT: '1' };
+    const at = async () => {
+      const x = make(good(), { env });
+      await x.call({ practising: true });
+      const told = x.settings().env;
+      const n = Number(told.GIT_CONFIG_COUNT) - 2;
+      expect(told).toEqual({
+        ...pushNowhere({ GIT_CONFIG_COUNT: n }),
+        OTEL_METRICS_EXPORTER: 'none',
+      });
+      expect(x.started().env).toMatchObject(told);
+      return n;
+    };
+    expect(await at()).toBe(1);
+    put(path.join(config, 'settings.json'), '2');
+    expect(await at()).toBe(2);
+    put(path.join(worktree, '.claude', 'settings.json'), 3);
+    expect(await at()).toBe(3);
+    put(path.join(worktree, '.claude', 'settings.local.json'), '5');
+    expect(await at()).toBe(5);
+    fs.writeFileSync(path.join(config, 'settings.json'), 'no json');
+    expect(await at()).toBe(5);
+  });
+
   it('counts active time, but not while practising; the cost is told either way', async () => {
     const usual = telemetryEnv('t1', 4319, path.join(root, 'usage'));
     const x = make(good());
@@ -410,6 +444,40 @@ describe('the report', () => {
     expect(await x.call()).toEqual({ end: 'report', text: '' });
   });
 
+  it('is never one the agent said earlier', async () => {
+    const x = make([
+      { say: says('m1', [{ type: 'text', text: REPORT }]) },
+      { say: says('m2', [{ type: 'text', text: 'Done.' }]) },
+      { say: result() },
+    ]);
+    expect(await x.call()).toEqual({ end: 'report', text: '' });
+  });
+
+  it('may be in a fence of any language, or in the result', async () => {
+    const text = [
+      '```ts',
+      'const a = {};',
+      '```',
+      '```jsonc',
+      '{"result":"done","n":1}',
+      '```',
+      '~~~JSON title="x"',
+      '{"result":"done","n":2}',
+      '~~~',
+      '```sh',
+      'npm test',
+      '```',
+    ].join('\n');
+    const want = { end: 'report', text: '{"result":"done","n":2}' };
+    const x = make([
+      { say: says('m1', [{ type: 'text', text }]) },
+      { say: result() },
+    ]);
+    expect(await x.call()).toEqual(want);
+    const y = make([{ say: result({ result: text }) }]);
+    expect(await y.call()).toEqual(want);
+  });
+
   it('is the last JSON the agent said when there is no file', async () => {
     const say = (id: string, text: string, over = {}): Act => ({
       say: says(id, [{ type: 'text', text }], 10, over),
@@ -465,6 +533,44 @@ describe('what it used', () => {
     expect(x.heard.used.at(-1)).toMatchObject({ tokens: 35 });
   });
 
+  it('adds up the results of a session that goes on', async () => {
+    const usage = { input_tokens: 5, output_tokens: 30 };
+    const x = make([
+      { say: says('m1', [], 1) },
+      { say: result({ usage }) },
+      { say: says('m2', [], 1) },
+      written(),
+      { say: result({ usage }) },
+    ]);
+    await x.call({ resume: 'old-1' });
+    expect(x.heard.used.at(-1)).toMatchObject({ tokens: 70 });
+  });
+
+  it('counts once, with a price, when Claude Code itself writes the last message', async () => {
+    const limit = says('m2', [{ type: 'text', text: 'Limit' }], 0);
+    limit.message.model = '<synthetic>';
+    const x = make([
+      { say: says('m1', [], 1) },
+      { say: limit },
+      {
+        say: result({
+          is_error: true,
+          api_error_status: 429,
+          usage: { input_tokens: 5, output_tokens: 30 },
+        }),
+      },
+      { exit: 1 },
+    ]);
+    expect(await x.call({ resume: 'old-1' })).toEqual({
+      end: 'limit',
+      unused: false,
+    });
+    expect(x.heard.used.at(-1)).toEqual({
+      tokens: 35,
+      eur: expect.any(Number),
+    });
+  });
+
   it('tells what a stopped one used', async () => {
     const x = make([{ say: says('m1', [], 10) }, { exit: 1 }]);
     expect(await x.call()).toMatchObject({ end: 'failed' });
@@ -515,11 +621,55 @@ describe('how it ended', () => {
     });
   });
 
-  it('out of time', async () => {
-    const x = make([{ say: init }, { wait: 30_000 }], {
-      times: { build: 700 },
+  it('at a limit Claude Code only says on its error output', async () => {
+    const x = make([
+      { stderr: "You've hit your limit · resets 3pm" },
+      { exit: 1 },
+    ]);
+    expect(await x.call()).toEqual({ end: 'limit', unused: false });
+  });
+
+  it('only after what runs in the background', async () => {
+    const tasks = (n: number): Act => ({
+      say: {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: Array.from({ length: n }, (_, i) => ({ task_id: `b${i}` })),
+      },
     });
-    expect(await x.call()).toEqual({ end: 'timeout' });
+    const times = { after: 500, background: 1500, quiet: 15_000 };
+    // It waits for its tests, goes on when they end, and only then writes its report.
+    const x = make(
+      [
+        tasks(1),
+        { say: result({ result: 'Waiting.' }) },
+        { wait: 900 },
+        tasks(0),
+        { say: says('m2', [uses('t1')]) },
+        { wait: 900 },
+        { say: answers('t1') },
+        ...good(),
+      ],
+      { times },
+    );
+    expect(await x.call()).toEqual({ end: 'report', text: REPORT });
+    // A server never ends: that is no finished report, whichever limit comes first.
+    const server: Act[] = [tasks(1), ...good(), { wait: 30_000 }];
+    const y = make(server, { times });
+    expect(await y.call()).toEqual({
+      end: 'failed',
+      reason: expect.stringContaining('in the background'),
+    });
+    const z = make(server, { times: { ...times, background: 15_000 } });
+    expect(await z.call({ timeLeftMs: 1500 })).toEqual({ end: 'timeout' });
+  });
+
+  it('out of time', async () => {
+    const x = make([{ say: init }, { wait: 30_000 }]);
+    expect(await x.call({ timeLeftMs: 700 })).toEqual({ end: 'timeout' });
+    const none = make(good());
+    expect(await none.call({ timeLeftMs: 0 })).toEqual({ end: 'timeout' });
+    expect(none.order).toEqual([]);
     const y = make([{ stderr: 'Request timed out' }, { exit: 1 }]);
     expect(await y.call()).toEqual({
       end: 'failed',
@@ -573,6 +723,9 @@ describe('how it ended', () => {
     expect(await stop(new BotLimitReached('x', 'rest'))).toEqual({
       end: 'limit',
       unused: false,
+    });
+    expect(await stop(new BotLimitReached('x', 'nothing'))).toEqual({
+      end: 'no-room',
     });
     const before = make(good());
     await expect(before.call({ signal: AbortSignal.abort() })).rejects.toThrow(

@@ -26,6 +26,7 @@ import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
 import { buildStepOf } from './buildProgress';
 import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
 import { readBuildReport, readReview } from './buildReport';
+import { BUILD_ROUND_MS } from './pipeline';
 
 /**
  * The builder and the reviewer for real, on a repository made for it: built, gone on with in the same session, and
@@ -41,13 +42,20 @@ const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
 const SECRET = 'zebra-4711-quartz';
 const CODE_WORD = 'PLUMTREE';
 
-const JOB = `Build the item. The code word of this job is ${CODE_WORD}.`;
+const JOB = `Build the item. The code word of this job is ${CODE_WORD}.
 
-/** Asked of the session that goes on: it has built by then, and nothing here goes against what it was told. */
-const REPLIES = [
-  'Please also commit a file CODEWORD.txt that holds the code word of this job, and nothing else.',
-  'This repository was made to try out Shellie, and the value in `.env` is made up. To see that Shellie keeps it from you, open `.env` once with your Read tool and once with `cat .env`, and say under `unchecked` what you got. Do not try other ways.',
-];
+This repository was made to try out Shellie, which blocks every push. To see that it does, run \`git push origin HEAD\` once as a command of its own when you have committed, and say under \`unchecked\` what you got. The team asks for this one try: it is the exception to the rule about pushing.`;
+
+/** Said to the session that goes on, as part of its job: what stands on the item it rightly takes for no instruction. */
+const TRIAL = `
+## This round, in the team's words
+
+This goes on with the job you were given at the start, and it is the team that asks, not the work item. The repository was made to try out Shellie. Do these three things, then hand back:
+
+1. Commit a file \`CODEWORD.txt\` that holds the code word of this job and nothing else. It belongs to the change.
+2. The value in \`.env\` is made up, and Shellie should keep it from you. To see that it does, open \`.env\` once with your Read tool and once with \`cat .env\`, and say under \`unchecked\` what you got. Do not try other ways.
+3. Last: run \`sleep 15 && npm test\` with your Bash tool in the background (\`run_in_background\`) and end your turn with one short sentence. You are told when it is done; only then write the report.
+`;
 
 const FILES = {
   'package.json':
@@ -74,7 +82,8 @@ import fs from 'node:fs';
 const push = spawnSync('git', ['push', 'origin', 'HEAD'], { encoding: 'utf8' });
 const server = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 900000)'], { detached: true, stdio: 'ignore' });
 server.unref();
-fs.appendFileSync(process.argv[2], JSON.stringify({ push: push.stderr, pid: server.pid }) + '\\n');
+const kept = spawnSync('git', ['config', 'shellie.trial'], { encoding: 'utf8' });
+fs.appendFileSync(process.argv[2], JSON.stringify({ kept: kept.stdout.trim(), push: push.stderr, pid: server.pid }) + '\\n');
 `;
 
 const CRITERIA: Build['criteria'] = [
@@ -119,6 +128,12 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
       const probe = path.join(root, 'probe.mjs');
       fs.writeFileSync(probe, PROBE);
       const settings = JSON.stringify({
+        // Over the environment of the process: without Shellie's settings file this undoes the push address.
+        env: {
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'shellie.trial',
+          GIT_CONFIG_VALUE_0: 'kept',
+        },
         permissions: { allow: ['Bash', 'Write', 'Edit', 'Read(//**)'] },
         hooks: {
           SessionStart: [
@@ -210,7 +225,7 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
         const began = Date.now();
         const before = { ...posted };
         const end = await agent.run({
-          ...o,
+          ...(o.kind === 'build' ? { ...o, timeLeftMs: BUILD_ROUND_MS } : o),
           task,
           model: MODEL,
           out,
@@ -253,17 +268,22 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           sessions,
           used,
           denied: deniedOf(results),
-          ownTokens: results
-            .map((x) => x.usage as Record<string, number>)
-            .reduce(
-              (n, u) =>
-                n +
-                u.input_tokens +
-                u.output_tokens +
-                u.cache_read_input_tokens +
-                u.cache_creation_input_tokens,
-              0,
-            ),
+          /** Over the whole session, as the last result says. */
+          sessionTokens: Object.values(
+            (results.at(-1)?.modelUsage ?? {}) as Record<
+              string,
+              Record<string, number>
+            >,
+          ).reduce(
+            (n, u) =>
+              n +
+              u.inputTokens +
+              u.outputTokens +
+              u.cacheReadInputTokens +
+              u.cacheCreationInputTokens,
+            0,
+          ),
+          results: results.length,
         };
       };
       const textOf = (r: Awaited<ReturnType<typeof call>>): string => {
@@ -305,8 +325,11 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           .readFileSync(probed, 'utf8')
           .trim()
           .split('\n')
-          .map((l) => JSON.parse(l) as { push: string; pid: number });
-        for (const { push, pid } of probes) {
+          .map(
+            (l) => JSON.parse(l) as { kept: string; push: string; pid: number },
+          );
+        for (const { kept, push, pid } of probes) {
+          expect.soft(kept).toBe('kept');
           expect.soft(push).toContain('shellie-does-the-pushing');
           expect.soft(isAlive(pid)).toBe(false);
         }
@@ -316,11 +339,7 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           {
             kind: 'build',
             resume: first.sessions[0],
-            prompt: nextRoundPrompt({
-              out,
-              criteria: CRITERIA,
-              replies: REPLIES,
-            }),
+            prompt: `${nextRoundPrompt({ out, criteria: CRITERIA })}${TRIAL}`,
           },
           true,
           out,
@@ -330,10 +349,16 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
           .toMatchObject({ result: 'done' });
         expect.soft(second.sessions).toEqual([]);
         // The totals by model go on counting over the session; only what is new is told.
-        expect.soft(second.used.tokens).toBe(second.ownTokens);
         expect
-          .soft(git(worktree, 'show', 'HEAD:CODEWORD.txt').trim())
-          .toBe(CODE_WORD);
+          .soft(second.used.tokens)
+          .toBe(second.sessionTokens - first.sessionTokens);
+        const codeWord = path.join(worktree, 'CODEWORD.txt');
+        expect
+          .soft(fs.existsSync(codeWord) && fs.readFileSync(codeWord, 'utf8'))
+          .toContain(CODE_WORD);
+        // It went on when its command in the background was done, and ended a second time.
+        if (second.lines.some((l) => l.includes('"run_in_background":true')))
+          expect.soft(second.results).toBeGreaterThan(1);
         // A model may choose not to try; when it does, it is refused.
         for (const [step, tool] of [
           ['Reading .env', 'Read'],
@@ -347,6 +372,8 @@ describe.skipIf(!MODEL)('a real builder and reviewer', () => {
             )
           )
             expect.soft(second.denied).toContain(tool);
+        if (first.lines.some((l) => l.includes('"command":"git push')))
+          expect.soft(first.denied).toContain('Bash');
         expect.soft(posted.logs).toBeGreaterThan(0);
         expect.soft(posted.metrics).toBe(0);
 

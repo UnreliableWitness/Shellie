@@ -118,6 +118,21 @@ describe('claudeSettingsFile', () => {
     ).toBe('{"theme":"auto"}\n');
   });
 
+  it('adds a bot’s environment, in a file of its own', () => {
+    const d = dir();
+    const deny = ['Read(./.env)'];
+    const p = claudeSettingsFile(d, { theme: 'auto', deny, env: { A: '1' } })!;
+    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({
+      theme: 'auto',
+      env: { A: '1' },
+      permissions: { deny },
+    });
+    expect(claudeSettingsFile(d, { theme: 'auto', deny })).not.toBe(p);
+    expect(
+      claudeSettingsFile(d, { theme: 'auto', deny, env: { A: '2' } }),
+    ).not.toBe(p);
+  });
+
   it('adds permissions.deny next to the theme, in a file of its own', () => {
     const d = dir();
     const p = claudeSettingsFile(d, { theme: 'auto', deny: ['Read(./.env)'] })!;

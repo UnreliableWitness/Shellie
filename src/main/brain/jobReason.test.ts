@@ -160,6 +160,8 @@ describe('brainJobReason', () => {
   it('a context limit or a credit balance is not a usage limit: waiting does not help', () => {
     for (const text of [
       'Context limit reached · /compact or /clear to continue',
+      "You've hit your context limit",
+      "You've hit your model's context window limit",
       'Credit balance is too low',
       'Prompt is too long',
     ])
