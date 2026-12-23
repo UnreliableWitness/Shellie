@@ -70,10 +70,13 @@ export async function refreshConfluence(
   const signIn = await d.signIn(choice.siteUrl);
   if (!signIn) return failed(connectFirst(choice.siteUrl), { signIn: true });
 
+  const client = new ConfluenceClient(signIn, d.fetchImpl, d.wait);
   let read;
   try {
+    // First: without a sign-in that works, pages look deleted.
+    await client.check();
     read = await readConfluence({
-      client: new ConfluenceClient(signIn, d.fetchImpl, d.wait),
+      client,
       choice,
       copyDir: absPath(b.path, MIRROR_SOURCE),
       pictureCache: absPath(b.path, PICTURE_CACHE),

@@ -68,6 +68,17 @@ describe('connecting a Confluence site', () => {
     expect((await sites.get(SITE))?.token).toBe('secret-token');
   });
 
+  it('says that a token no longer works when it lists spaces or pages', async () => {
+    await make().h['confluence:connect'](input);
+    const { h } = make({ token: 'another', open: true });
+    await expect(h['confluence:spaces'](SITE)).rejects.toThrow(
+      'did not accept the sign-in',
+    );
+    await expect(h['confluence:pages'](SITE, '1')).rejects.toThrow(
+      'did not accept the sign-in',
+    );
+  });
+
   it('asks nothing of an address that is not a Confluence site, or without an email and token', async () => {
     const { h, requests } = make();
     for (const bad of [

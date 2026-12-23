@@ -8,6 +8,7 @@ import { ConnectSite, hostOf } from './ConnectSite';
 export function SiteSignIn({
   siteUrl,
   email,
+  refused,
   open,
   onOpen,
   onConnected,
@@ -15,6 +16,8 @@ export function SiteSignIn({
   siteUrl: string;
   /** Null: nobody. */
   email: string | null;
+  /** The site refuses it: who it is of would read as if all is well. */
+  refused: boolean;
   open: boolean;
   onOpen: (open: boolean) => void;
   onConnected: () => void;
@@ -34,7 +37,7 @@ export function SiteSignIn({
         />
       </div>
     );
-  if (email === null) return null;
+  if (email === null || refused) return null;
   const signOut = async () => {
     trackBrain('sources-action', { step: 'sign-out', source: 'wiki' });
     setBusy(true);

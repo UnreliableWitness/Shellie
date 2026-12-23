@@ -239,6 +239,16 @@ describe('refreshConfluence', () => {
       problem: { signIn: true },
       result: { ok: false },
     });
+    // An expired token: the site does not refuse it, it answers as to an anonymous visitor.
+    for (const open of [false, true])
+      expect(await make({ token: 'another', open }).run()).toMatchObject({
+        ran: true,
+        problem: { signIn: true },
+        result: {
+          ok: false,
+          message: 'acme.atlassian.net did not accept the sign-in',
+        },
+      });
     // Another failure is not the sign-in's.
     const other = await make({ before: () => json({}, 400) }).run();
     expect(other).toMatchObject({ ran: true, result: { ok: false } });

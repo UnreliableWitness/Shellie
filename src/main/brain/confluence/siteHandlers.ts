@@ -35,7 +35,9 @@ export function createSiteHandlers(d: {
   const client = async (siteUrl: string) => {
     const signIn = await store().get(siteUrl);
     if (!signIn) throw new Error(connectFirst(siteUrl));
-    return new ConfluenceClient(signIn, d.fetchImpl, d.wait);
+    const asked = new ConfluenceClient(signIn, d.fetchImpl, d.wait);
+    await asked.check();
+    return asked;
   };
   return {
     'confluence:sites': async () => d.sites?.list() ?? [],

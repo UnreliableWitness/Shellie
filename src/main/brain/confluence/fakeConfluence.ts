@@ -31,6 +31,10 @@ export type FakeSite = {
   restrictions: Record<string, string>;
   attachments: FakeAttachment[];
   pageSize: number;
+  /** The one token the site knows; any other makes the caller anonymous, as on the real site. Null: all are known. */
+  token: string | null;
+  /** Anonymous callers may read. */
+  open: boolean;
   /** Answers before the table does. */
   before?: (url: URL, init: RequestInit) => Response | undefined;
 };
@@ -55,6 +59,8 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
     restrictions: {},
     attachments: [],
     pageSize: 250,
+    token: null,
+    open: false,
     ...over,
   };
   const requests: { url: string; headers: Headers }[] = [];
@@ -72,7 +78,7 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
     });
   };
 
-  const answer = (url: URL): Response => {
+  const answer = (url: URL, headers: Headers): Response => {
     if (url.pathname === '/_edge/tenant_info')
       return json({ cloudId: CLOUD_ID });
     const media = /^\/file\/(\w+)$/.exec(url.pathname);
@@ -82,6 +88,22 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
     }
     const path = url.pathname.slice(url.pathname.indexOf('/wiki/') + 5);
     let m;
+    const known =
+      site.token === null ||
+      Buffer.from(
+        (headers.get('authorization') ?? '').replace('Basic ', ''),
+        'base64',
+      )
+        .toString()
+        .endsWith(`:${site.token}`);
+    if (path === '/rest/api/user/current')
+      return known
+        ? json({ type: 'known' })
+        : site.open
+          ? json({ type: 'anonymous' })
+          : json({ statusCode: 403 }, 403);
+    // Not 401: the real site hides what an anonymous caller may not see.
+    if (!known && !site.open) return missing();
     if (path === '/api/v2/spaces') return list(url, site.spaces);
     if ((m = /^\/api\/v2\/spaces\/(\d+)\/pages$/.exec(path))) {
       if (!site.spaces.some((s) => s.id === m![1])) return missing();
@@ -147,7 +169,7 @@ export function fakeConfluence(over: Partial<FakeSite> = {}) {
   const fetch = (async (input: string | URL | Request, init = {}) => {
     const url = new URL(String(input));
     requests.push({ url: url.href, headers: new Headers(init.headers) });
-    return site.before?.(url, init) ?? answer(url);
+    return site.before?.(url, init) ?? answer(url, new Headers(init.headers));
   }) as typeof globalThis.fetch;
   return { site, fetch, requests };
 }

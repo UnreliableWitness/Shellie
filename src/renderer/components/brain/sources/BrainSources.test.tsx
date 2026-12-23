@@ -443,6 +443,7 @@ describe('the wiki of a brain that follows Confluence', () => {
       },
     });
     await open();
+    expect(screen.queryByText(/Signed in to/)).toBeNull();
     await userEvent.click(
       screen.getByRole('button', { name: 'Enter a new token' }),
     );
@@ -461,6 +462,7 @@ describe('the wiki of a brain that follows Confluence', () => {
       handlers: { 'confluence:signOut': () => undefined },
     });
     await open();
+    expect(screen.queryByTestId('wiki-choice')).toBeNull();
     expect(
       screen.getByText('Signed in to acme.atlassian.net as ann@acme.example'),
     ).toBeInTheDocument();

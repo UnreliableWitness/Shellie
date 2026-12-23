@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
+import { followsWiki } from '../../../../shared/brainWiki';
 import { BrainAzureSection } from '../../../screens/settings/BrainAzureSection';
 import { HelpTip } from '../../ui';
 import { trackBrain } from '../brainActions';
@@ -89,7 +90,7 @@ export function SourceDetail({
           )}
         </div>
       )}
-      {row.id === 'wiki' && !brain.wiki && !brain.archived && (
+      {row.id === 'wiki' && !followsWiki(brain) && !brain.archived && (
         <WikiChoice brain={brain} />
       )}
       {row.id === 'wiki' &&
@@ -99,6 +100,7 @@ export function SourceDetail({
           <SiteSignIn
             siteUrl={brain.confluence.siteUrl}
             email={brain.confluenceEmail}
+            refused={row.needs?.action === 'connect-confluence'}
             open={signingIn === brain.id}
             onOpen={(open) => setSigningIn(open ? brain.id : null)}
             onConnected={() => {

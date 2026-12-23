@@ -69,7 +69,7 @@ Code that asks whether a brain follows a wiki, or shows its name and start page,
 - One sign-in per site per computer: address, email, API token. Kept in the app's data folder and encrypted like the connections' tokens (`TokenCrypto`). It never enters the brain, a log or telemetry.
 - Only `https://<site>.atlassian.net` is accepted, so a typed token goes nowhere else.
 - Atlassian has two kinds of token. One without scopes works on the site's own address. One with scopes works only through `https://api.atlassian.com/ex/confluence/<cloudId>`. Connecting tries the site first, then the gateway, and remembers which worked. Scopes needed: `read:space:confluence`, `read:page:confluence`, `read:attachment:confluence`, `read:folder:confluence`, `read:hierarchical-content:confluence` and `readonly:content.attachment:confluence`.
-- Tokens expire, after a year by default. A 401 makes the Sources row say that the sign-in no longer works, with a button to enter a new token. The copied pages stay.
+- Tokens expire, after a year by default. A wrong or expired token is not answered with 401: Confluence treats the caller as an anonymous visitor (404, or on a site open to all only what everyone may see). So every connect, list and refresh first asks who is signed in (`/wiki/rest/api/user/current`). A refused sign-in makes the Sources row say that the sign-in no longer works, with a button to enter a new token. The copied pages stay.
 
 ### 4. Reading
 

@@ -95,6 +95,13 @@ describe('ConfluencePicker', () => {
     expect(screen.getByText('Nothing found.')).toBeInTheDocument();
   });
 
+  it('leaves out the key of a person’s own space', async () => {
+    setup({
+      'confluence:spaces': () => [{ id: '3', key: '~71202', name: 'Ann' }],
+    });
+    expect(names(await list('Spaces'))).toEqual(['Ann']);
+  });
+
   it('shows the first 50 of many', async () => {
     setup({
       'confluence:spaces': () =>

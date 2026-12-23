@@ -139,7 +139,8 @@ export function ConfluencePicker({
           items={spaces.value.map((s) => ({
             id: s.id,
             label: s.name,
-            detail: s.key,
+            // A person's own space has a long number for a key.
+            detail: s.key.startsWith('~') ? undefined : s.key,
           }))}
           value={spaceId}
           disabled={disabled}
@@ -167,7 +168,7 @@ export function ConfluencePicker({
           key={`${site.siteUrl} ${value.spaceId}`}
           label="Start at"
           listLabel="Pages"
-          placeholder="Search pages, to follow one and what is under it"
+          placeholder="Search pages"
           first={{ id: WHOLE, label: 'Whole space' }}
           items={pages.value.map((p) => ({
             id: p.id,
