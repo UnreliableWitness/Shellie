@@ -150,7 +150,7 @@ function HowItBuilds() {
   return (
     <section aria-label="How it builds" className="bots-section">
       <h2 className="home-band-title">How it builds</h2>
-      <ol className="bot-steps">
+      <ol className="bot-steps is-five">
         {BUILD_STEPS.map((s, i) => (
           <li key={s.title} className="card bot-step">
             <strong>

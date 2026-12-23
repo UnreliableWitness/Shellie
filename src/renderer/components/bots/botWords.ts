@@ -813,7 +813,7 @@ export function waitingForYou(v: BotsView): BotLine[] {
     if (asksToBuild(v, b))
       out.push({
         tone: 'calm',
-        text: `${b.bot.name} can build now, and needs your OK again for that.`,
+        text: `${b.bot.name} can build now. It needs your OK again.`,
         sub: 'Until then it goes on checking and asking, and builds nothing.',
         action: {
           kind: 'open-bot',
