@@ -279,12 +279,16 @@ const sorted = (list: readonly string[]) => [...list].sort().join(',');
 /**
  * What a colleague accepts when they let a bot run in their name. It changes when the bot starts on something else
  * or may read, write or tag more or other things; never when its name, job or face does. Triage's and the Brain
- * keeper's are the texts they always were, so nobody ticks again for them.
+ * keeper's are the texts they always were, so nobody ticks again for them. `model`: what the bot runs with here. The
+ * Implementer promises less with OpenCode than with Claude Code, so an OK to build with it is one of its own.
  */
 export function botGrant(
   of: FixedKind | Pick<BotPage, 'kind' | 'blocks'>,
+  model: string | null = null,
 ): string {
   const bot = typeof of === 'string' ? { kind: of } : of;
+  if (bot.kind === 'implementer' && isOpencodeBot(model))
+    return `${botGrant('implementer')}|opencode`;
   if (bot.kind !== 'custom')
     return `${bot.kind}:${BOT_KINDS[bot.kind].writes.join(',')}`;
   const b = blocksOf(bot);
@@ -300,7 +304,8 @@ export const GRANT_BEFORE_BUILDS = 'implementer:comment,tags';
  */
 export const botSeen = (
   bot: Pick<BotPage, 'kind' | 'blocks' | 'since'>,
-): string => `${botGrant(bot)} from ${bot.since}`;
+  model: string | null = null,
+): string => `${botGrant(bot, model)} from ${bot.since}`;
 
 const START_WORDS: Record<BotStart, string> = {
   'new-work-item': 'a new work item',
@@ -749,6 +754,8 @@ export function claudeModelOf(model: string | null): BrainModel | null {
 }
 export const botAgentOf = (model: string | null): BotAgent =>
   model?.startsWith(CLAUDE_BOT) ? 'claude' : 'opencode';
+const isOpencodeBot = (model: string | null): boolean =>
+  model !== null && botAgentOf(model) === 'opencode';
 /** A model a bot can run with: a Claude Code one or an OpenCode `provider/model`. */
 export const isBotModel = (model: string): boolean =>
   botAgentOf(model) === 'claude'
@@ -903,9 +910,22 @@ const reachesBack = (s: BotsSettings, b: BotPage): boolean => {
   return was !== undefined && Date.parse(b.since) < Date.parse(was);
 };
 
+/** Stands for any model of OpenCode in a grant. */
+const ANY_OPENCODE = 'opencode/any';
+
+/** Whether the OK kept for the bot is the one of now, given with this model or with one that promises less. */
+const isAccepted = (
+  s: BotsSettings,
+  b: BotPage,
+  model: string | null,
+): boolean =>
+  [botGrant(b, model), botGrant(b, ANY_OPENCODE)].includes(
+    s.accepted[b.id] ?? '',
+  );
+
 /** Whether the grant kept for the bot lets it run: the one of now, or for the Implementer the one without builds. */
 const isGranted = (s: BotsSettings, b: BotPage): boolean =>
-  s.accepted[b.id] === botGrant(b) ||
+  isAccepted(s, b, null) ||
   (b.kind === 'implementer' && s.accepted[b.id] === GRANT_BEFORE_BUILDS);
 
 /** Whether the colleague's OK covers the bot as it is now. */
@@ -914,12 +934,15 @@ const accepts = (s: BotsSettings, b: BotPage): boolean =>
 
 /**
  * Whether the colleague's OK also covers building. One given before the bot could build does not: with it the bot goes
- * on checking and asking, and its page asks again.
+ * on checking and asking, and its page asks again. Nor does one for Claude Code cover OpenCode. `model`: of the build,
+ * when it is not the bot's of now.
  */
-export const mayBuild = (s: BotsSettings, b: BotPage): boolean =>
-  b.kind === 'implementer' &&
-  s.accepted[b.id] === botGrant(b) &&
-  !reachesBack(s, b);
+export const mayBuild = (
+  s: BotsSettings,
+  b: BotPage,
+  model: string | null = botModelOf(s, b.id),
+): boolean =>
+  b.kind === 'implementer' && isAccepted(s, b, model) && !reachesBack(s, b);
 
 /**
  * Whether the OKs kept here were given for this organization and project (`botsPlace`). Null, from before it was

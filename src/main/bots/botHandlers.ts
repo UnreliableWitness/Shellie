@@ -1607,14 +1607,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
+      const cur = settingsOf(project);
       // The OK is for each bot as the page showed it: one that changed since (a brain sync between reading and
       // allowing), or is gone, stops all of it before anything is written, so no other bot starts again unasked.
       for (const id of Object.keys(seen)) {
         const bot = bots.find((b) => b.id === id);
         if (!bot) throw new Error(BOT_REFUSALS.gone);
-        if (seen[id] !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
+        if (seen[id] !== botSeen(bot, botModelOf(cur, id)))
+          throw new Error(BOT_REFUSALS.changed);
       }
-      const cur = settingsOf(project);
       const shown = bots.filter(
         (b) => !cur.off.includes(b.id) && Object.hasOwn(seen, b.id),
       );
@@ -1639,7 +1640,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           onFor: place,
           accepted: {
             ...(same ? s.accepted : {}),
-            ...Object.fromEntries(shown.map((b) => [b.id, botGrant(b)])),
+            ...Object.fromEntries(
+              shown.map((b) => [b.id, botGrant(b, botModelOf(cur, b.id))]),
+            ),
           },
           acceptedSince: {
             ...(same ? s.acceptedSince : {}),
@@ -1661,10 +1664,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const { bots } = await pagesOf(project);
       const bot = bots.find((b) => b.id === botId);
       if (!bot) throw new Error(BOT_REFUSALS.gone);
-      if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
+      const model = botModelOf(settingsOf(project), bot.id);
+      if (seen !== botSeen(bot, model)) throw new Error(BOT_REFUSALS.changed);
       const next = await update(project, (s) => ({
         ...s,
-        accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
+        accepted: { ...s.accepted, [bot.id]: botGrant(bot, model) },
         acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
       }));
       recheck();

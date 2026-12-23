@@ -1818,7 +1818,7 @@ export type Channels = {
     args: [connectionId: string, seen: Record<string, string>];
     result: BotsSettings;
   };
-  /** The tick for a bot that is new, or that may write more than was agreed: `seen` is `botSeen` as the page showed it. */
+  /** The tick for a bot that is new, or that may do more than was agreed: `seen` is `botSeen` as the page showed it, with the model. */
   'bot:accept': {
     args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;

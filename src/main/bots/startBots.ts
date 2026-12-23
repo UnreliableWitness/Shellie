@@ -669,7 +669,8 @@ export async function startBots(d: StartBotsDeps): Promise<
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
-      mayBuild: (project, bot) => mayBuild(settingsOf(project), bot),
+      mayBuild: (project, bot, model) =>
+        mayBuild(settingsOf(project), bot, model),
       room,
       root,
       endMarked: (mark, of) =>

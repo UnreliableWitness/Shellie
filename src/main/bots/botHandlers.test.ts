@@ -2700,6 +2700,25 @@ describe('the Brain keeper on the screens', () => {
     expect(ado.tags(23)).toEqual(['triaged']);
   });
 
+  it('keeps with which agent the Implementer was allowed, and refuses an OK read for the other', async () => {
+    await h()['bot:add'](P, 'implementer');
+    const p = page('implementer');
+    if (!p.ok) throw new Error('no page');
+    set({ enabled: true, agents: { implementer: 'lab/m1' } });
+    const accept = (model: string) =>
+      h()['bot:accept'](P, 'implementer', botSeen(p.bot, model));
+    await expect(accept('claude-code:haiku')).rejects.toThrow(
+      BOT_REFUSALS.changed,
+    );
+    expect((await accept('lab/m1')).accepted.implementer).toBe(
+      botGrant(p.bot, 'lab/m1'),
+    );
+    const on = await h()['bot:switchOn'](P, {
+      implementer: botSeen(p.bot, 'lab/m1'),
+    });
+    expect(on.accepted.implementer).toBe(botGrant(p.bot, 'lab/m1'));
+  });
+
   it('adds the Implementer once, practising', async () => {
     await h()['bot:add'](P, 'implementer');
     expect(page('implementer')).toMatchObject({

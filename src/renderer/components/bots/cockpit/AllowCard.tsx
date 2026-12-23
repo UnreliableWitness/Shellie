@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { botModelLabel, botSeen } from '../../../../shared/bots';
+import { botGrant, botModelLabel, botSeen } from '../../../../shared/bots';
 import { itemName } from '../../../../shared/botPr';
 import { needsPerson } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
@@ -39,28 +39,32 @@ export function AllowCard({
 }) {
   const bot = card.bot;
   const { act, run, busy, error } = useBotActions(project);
-  const [read, setRead] = useState(false);
+  /** What the box was ticked for: with another agent the card can say something else. */
+  const [readOf, setReadOf] = useState<string | null>(null);
+  const seen = botSeen(bot, card.agent.model);
+  const read = readOf === seen;
   /** The limit that is typed cannot be saved. */
   const [badLimit, setBadLimit] = useState(false);
   const limit = view.building?.limits[bot.id];
   const off = offHere(view);
   const again = startAgainWords(view, 'too');
   const ready = card.agent.model !== null && !needsPerson(card.hold);
+  const isForClaude = view.settings.accepted[bot.id] === botGrant(bot);
   const before = view.settings.accepted[bot.id] !== undefined;
   // It can be tried without an OK, and a run may still go that began before it changed.
   const atWork = view.running?.botId === bot.id ? view.running : null;
   const allow = () =>
     run(() =>
       off
-        ? api().invoke('bot:switchOn', project, { [bot.id]: botSeen(bot) })
-        : api().invoke('bot:accept', project, bot.id, botSeen(bot)),
+        ? api().invoke('bot:switchOn', project, { [bot.id]: seen })
+        : api().invoke('bot:accept', project, bot.id, seen),
     );
   return (
     <section className="card bot-allow" aria-labelledby="bot-allow">
       <h2 id="bot-allow">Allow {bot.name} on this computer?</h2>
       <p>
         {onLater
-          ? 'You allowed it before. It can now build as well, so it needs your OK again. Until then it goes on checking and asking.'
+          ? `${isForClaude ? 'You allowed it to build with Claude Code. With OpenCode a script it writes can reach more, so that needs your OK again.' : 'You allowed it before. It can now build as well, so it needs your OK again.'} Until then it goes on checking and asking.`
           : before
             ? 'You allowed it before. Since then it may do something else, or look back at older work, so it needs your OK again.'
             : 'It runs on this computer only after you read what it may do and allow it.'}{' '}
@@ -90,9 +94,12 @@ export function AllowCard({
       )}
       {onLater ? (
         <div className="bot-may">
-          <Points title="New: what it may do" points={BUILD_MAY} />
+          <Points
+            title={isForClaude ? 'What it may do' : 'New: what it may do'}
+            points={BUILD_MAY}
+          />
           <Points title="It never" points={BUILD_NEVER}>
-            <NotALockedRoom />
+            <NotALockedRoom model={card.agent.model} />
           </Points>
         </div>
       ) : (
@@ -145,7 +152,7 @@ export function AllowCard({
         <input
           type="checkbox"
           checked={read}
-          onChange={(e) => setRead(e.target.checked)}
+          onChange={(e) => setReadOf(e.target.checked ? seen : null)}
         />
         <span>I have read what this bot may do in my name.</span>
       </label>

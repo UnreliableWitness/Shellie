@@ -2976,7 +2976,7 @@ describe('whether a build may go on', () => {
   const mine = (over: Partial<BotsSettings> = {}) =>
     on({
       agents: { implementer: MODEL },
-      accepted: { implementer: botGrant(page) },
+      accepted: { implementer: botGrant(page, MODEL) },
       acceptedSince: { implementer: page.since },
       ...over,
     });
@@ -2984,15 +2984,20 @@ describe('whether a build may go on', () => {
     pages = [{ ok: true, bot: page }];
     settings.c1 = mine();
   });
-  const ask = async (practising = false) => {
+  const ask = async (practising = false, model = MODEL) => {
     const s = await start();
     return s.buildBlock({
       project: 'c1',
       bot: 'implementer',
-      model: MODEL,
+      model,
       practising,
     });
   };
+  it('goes by the model of the build: an OK for Claude Code holds one with OpenCode, and lets its own go on', async () => {
+    settings.c1 = mine({ accepted: { implementer: botGrant(page) } });
+    expect(await ask()).toEqual({ wait: 'needs-tick', stops: true });
+    expect(await ask(false, 'claude-code:haiku')).toBeNull();
+  });
   it('a real build stops when its bot is back to practising; one that practises goes on', async () => {
     pages = [{ ok: true, bot: { ...page, shadow: true } }];
     expect(await ask()).toEqual({ wait: 'practising', stops: true });

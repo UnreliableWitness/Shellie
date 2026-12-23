@@ -25,9 +25,16 @@ const canBuild = (v: BotsView, card: BotCard): boolean =>
 const isOn = (v: BotsView, card: BotCard): boolean =>
   ['practising', 'live', 'no-agent'].includes(botState(v, card));
 
-/** Whether the page asks for the OK again: the bot runs here on one from before it could build. */
+/**
+ * Whether the page asks for the OK again: the bot runs here on one from before it could build, or on one for Claude Code
+ * while it has OpenCode. An OpenCode that cannot build is said first: there is nothing to allow then.
+ */
 export const asksToBuild = (v: BotsView, card: BotCard): boolean =>
-  canBuild(v, card) && isOn(v, card) && !mayBuild(v.settings, card.bot);
+  canBuild(v, card) &&
+  isOn(v, card) &&
+  !mayBuild(v.settings, card.bot) &&
+  (agentWords(v, card.agent.model) === null ||
+    !mayBuild(v.settings, card.bot, null));
 
 /** What the person can do when the chosen agent cannot build; null when it can, or none is chosen. */
 export function agentWords(v: BotsView, model: string | null): string | null {

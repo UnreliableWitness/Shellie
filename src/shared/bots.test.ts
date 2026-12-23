@@ -838,6 +838,27 @@ describe('the Implementer', () => {
       expect(allowedHere(s, page, 'acme/Shop')).toBe(true);
       expect(mayBuild(s, page)).toBe(true);
     });
+    it('asks again for OpenCode when the OK was given for Claude Code, not the other way', () => {
+      const oc = 'lab/m1';
+      const cc = 'claude-code:sonnet';
+      const given = (model: string | null, now: string) =>
+        settings({
+          agents: { implementer: now },
+          accepted: { implementer: botGrant(page, model) },
+        });
+      expect(mayBuild(given(cc, oc), page)).toBe(false);
+      // It goes on checking and asking meanwhile.
+      expect(allowedHere(given(cc, oc), page, 'acme/Shop')).toBe(true);
+      expect(mayBuild(given(oc, oc), page)).toBe(true);
+      expect(mayBuild(given(oc, cc), page)).toBe(true);
+      // A build keeps the model it began with, whatever the bot has now.
+      expect(mayBuild(given(cc, oc), page, cc)).toBe(true);
+      expect(mayBuild(given(cc, cc), page, oc)).toBe(false);
+      expect(botSeen(page, oc)).not.toBe(botSeen(page, cc));
+      expect(botSeen({ ...page, kind: 'triage' }, oc)).toBe(
+        botSeen({ ...page, kind: 'triage' }, cc),
+      );
+    });
     it('asks for everything when it was never allowed, or reaches further back', () => {
       const back = { ...page, since: '2026-11-01T09:00:00.000Z' };
       for (const [s, b] of [

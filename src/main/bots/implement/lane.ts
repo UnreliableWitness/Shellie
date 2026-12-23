@@ -80,8 +80,8 @@ export type LaneDeps = {
     build: Pick<Build, 'project' | 'bot' | 'model' | 'practising'>,
   ) => Promise<BuildBlock | null>;
   modelOf: (project: string, bot: string) => string | null;
-  /** Whether the person's OK on this computer covers building. */
-  mayBuild: (project: string, bot: BotPage) => boolean;
+  /** Whether the person's OK on this computer covers building, with this model or the bot's own. */
+  mayBuild: (project: string, bot: BotPage, model?: string) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   usage: Pick<UsageStore, 'setBillable'>;
   /** The OpenCode of this computer; null while that is not known. */
@@ -672,7 +672,7 @@ export function createLane(d: LaneDeps) {
     });
     // Without a model, by the one the bot would use: the look and the job must get the same answer.
     const by = model ?? d.modelOf(project, bot.id);
-    if (!d.mayBuild(project, bot)) return no('ok');
+    if (!d.mayBuild(project, bot, model)) return no('ok');
     if (by === null || !isBotModel(by)) return no('agent');
     const cannot = whyNoBuild(by, whyNoOpencode(d.opencode()));
     if (cannot !== null) return no('agent', cannot);

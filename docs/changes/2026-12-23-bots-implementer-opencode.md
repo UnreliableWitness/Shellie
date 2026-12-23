@@ -1,11 +1,12 @@
 # Bots: the Implementer builds with OpenCode too
 
-The Implementer can build and review with OpenCode 1.17.20 or later, beside Claude Code. Building as a whole is still switched off or on with the rest of the Implementer.
+The Implementer can build and review with OpenCode 1.17.20 or later, beside Claude Code.
 
 ## What a person sees
 
 - With an OpenCode model chosen, the bot builds. When OpenCode is missing or older than 1.17.20, its page says so and names the version. Shellie looks again every minute until it can, so an update needs no restart.
 - **A repository with an OpenCode plugin of its own is not built in with OpenCode.** The page names the repository and the file, and what to do: choose Claude Code for the bot, or remove the plugin. Plugins are files in `.opencode/plugin` or `.opencode/plugins`, and `plugin` or `plugins` in `opencode.json(c)`, there or in `.opencode`. Every file in those folders counts, also behind a link or with a name that starts with a dot (OpenCode loads those), except exactly `README.md`, `.gitkeep` and `.DS_Store`. It is looked for again before every call of the builder, so one that the builder wrote itself is not run in the next round.
+- **Switching from Claude Code to OpenCode asks the OK again**, because the card promises less: Shellie keeps OpenCode from opening files with secrets, but a script it writes can still read one, and also the keys in the person's OpenCode provider settings (they are copied for the call). Until the new OK the bot checks and asks. A build that began with Claude Code goes on. An OK given with OpenCode covers Claude Code too, so the way back asks nothing. When OpenCode cannot build here, that is said first and no OK is asked.
 - **Take over** opens an OpenCode tab in the bot's conversation, with its model and the person's own settings and permissions. Restarting the tab goes on in it. When the conversation is gone, the tab starts a new one and Shellie says so.
 - A limit of the provider ends the call within seconds, a rate limit after about half a minute. The build then waits like it does for Claude Code. OpenCode by itself would try for ever without a word.
 
