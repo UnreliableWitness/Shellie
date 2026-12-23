@@ -217,7 +217,7 @@ function clearPath(
     place,
     IMPLEMENTER_OPS,
   );
-  /** The item's revision with this run's claim on it. */
+  /** The item's revision with this run's claim on it: what the agent reads is at least as new. */
   let claimRev: number | undefined;
   const lock: Lock<Target> = {
     jitterMs: items.jitterMs,
@@ -225,6 +225,13 @@ function clearPath(
       const held = await items.claim(item, o);
       if (!held) return null;
       claimRev = held.record?.claimRev;
+      if (d.builder) {
+        // The lock guesses it when it could not read its claim back, and on GitHub a revision is no count.
+        const now = await d.tracker.items
+          .forBot(place, item.id, item.repo)
+          .catch(() => null);
+        if (now && isMine(now.tags)) claimRev = now.rev;
+      }
       // The item lock leaves its claim on an item that changed since. Here a changed item is one a person may just
       // have closed or taken, and nobody would ever take the claim off that.
       const off = (change: (tags: string[]) => string[]) =>
@@ -453,8 +460,12 @@ function clearPath(
             run: { id: run.id, implement },
             job,
           });
-          const to = await handOver({ ...d, builder }, place, build, (i) =>
-            isMine(i.tags),
+          // Asked again when the write is: whatever changed since the claim, the agent did not see.
+          const to = await handOver(
+            { ...d, builder },
+            place,
+            build,
+            (i) => i.rev === claimRev && isMine(i.tags),
           );
           if ('lost' in to) throw new TargetGone(to.lost);
           if ('build' in to) {

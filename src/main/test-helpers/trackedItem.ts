@@ -208,9 +208,9 @@ function githubItem() {
         };
       issue.comments.push({
         text: (body as { body: string }).body,
-        at: new Date().toISOString(),
+        // GitHub's own clock, as that of its changes.
+        at: new Date(touch()).toISOString(),
       });
-      touch();
       return { status: 201, body: { id: 1 } };
     }
     const isClosed = issue.state === 'Done';

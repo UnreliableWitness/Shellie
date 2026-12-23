@@ -15,6 +15,7 @@ import {
   builtFrom,
   clearedHere,
   putRight,
+  settle,
   type Builder,
 } from './handOver';
 import type { ItemDeps } from './item';
@@ -228,8 +229,11 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     look: async ({
       project,
       ...o
-    }: { project: string } & Parameters<typeof lookTriaged>[1]) =>
-      lookTriaged(await depsOf(project, true), o),
+    }: { project: string } & Parameters<typeof lookTriaged>[1]) => {
+      const deps = await depsOf(project, true);
+      await settle({ ...deps, place: o.place }, project);
+      return lookTriaged(deps, o);
+    },
     run: async (job: BotJob): Promise<BotResult> => {
       const deps = await depsOf(job.project, false);
       return counted(job, deps, clearItem(deps, job));

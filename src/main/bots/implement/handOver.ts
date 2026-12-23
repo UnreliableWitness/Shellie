@@ -8,15 +8,17 @@ import {
 } from '../../../shared/botTags';
 import { jobKey, type BotItem } from '../../../shared/botTracker';
 import { botAgentOf, type BotPage } from '../../../shared/bots';
+import type { Task } from '../../../shared/types';
 import type { MarksPart } from '../../trackers/Tracker';
 import type { BotRun, BotStore } from '../BotStore';
 import type { BotJob, BotResult } from '../run/driver';
-import { writeTags } from '../run/itemLock';
+import { writeTags, type Claims } from '../run/itemLock';
 import type { BuildStore } from './BuildStore';
 import type { ImplementDeps } from './clear';
 import {
   dropMark,
   giveBack,
+  isOurs,
   letGo,
   markOf,
   opened,
@@ -34,11 +36,17 @@ import { isAsChecked, lookBlocked, readTarget } from './look';
  *   take    the item, in one write that also takes this computer's claim off
  *   begin   the lane is told; it must not begin with a build it only sees in the store
  *
- * A build whose item could not be taken is removed again. What a crash leaves between the two is put right at the
- * next start (`putRight`).
+ * A build whose item could not be taken is removed again, once its mark is off the item: until then it is kept as
+ * failed, which nothing builds (`settle`). What a crash leaves between the two is put right at the next start
+ * (`putRight`).
  */
 export type Builder = {
-  /** Whether a build could start on this computer now: the lane, the limits, the day's one practice build. */
+  /**
+   * Whether a build could start on this computer now: the lane, the limits, the day's one practice build. Without a
+   * `model` it must not say yes where it says no with the model the bot would use: the look goes by the first answer
+   * and the job by the second, so the item would be found and refused at every look. Take the bot's own model then,
+   * and say no when that is not known.
+   */
   free: (o: {
     project: string;
     bot: BotPage;
@@ -49,8 +57,8 @@ export type Builder = {
   builds: Pick<BuildStore, 'save' | 'remove' | 'all' | 'unreadable'>;
   /** The build is saved and its item is taken. */
   begin: (build: Build) => void;
-  /** The task made for the build (`taskOfBuild`), and whom its start assigned to the item. */
-  taskOf: (buildId: string) => { assigned: string | null } | null;
+  /** The task made for the build (`taskOfBuild`), with what its start set on the item. */
+  taskOf: (buildId: string) => Pick<Task, 'itemStart'> | null;
 };
 
 /** The build of an item that `run` found clear. */
@@ -87,6 +95,7 @@ export function buildOf(
     waitsFor: null,
     reason: null,
     assignedTo: said.given?.assignedTo ?? null,
+    itemAt: item.changedDate,
     marks: CHECK_MARKS.filter((tag) => hasTag(item.tags, tag)),
     setUp: false,
     started: false,
@@ -105,6 +114,44 @@ export function buildOf(
     startedAt: new Date(d.now()).toISOString(),
     endedAt: null,
   };
+}
+
+const UNSETTLED =
+  'The work item could not be taken, and the tracker did not answer.';
+
+const unsettle = (builds: Pick<BuildStore, 'save'>, b: Build) =>
+  builds.save({
+    ...b,
+    state: 'failed',
+    reason: UNSETTLED,
+    endedAt: new Date().toISOString(),
+  });
+
+/** A build that never got its item, and whose mark may still be on it: nothing builds it, and `settle` removes it. */
+export const isUnsettled = (b: Build): boolean =>
+  b.state === 'failed' &&
+  b.step === 'task' &&
+  b.taskId === null &&
+  b.reason === UNSETTLED;
+
+/**
+ * Takes the marks of such builds off, and then the builds. Before every look and at a start; one of which the tracker
+ * still does not answer stays for the next time. It never throws, and it touches no other build.
+ */
+export async function settle(
+  d: Claims & { place: string; builder?: Pick<Builder, 'builds'> },
+  project: string,
+): Promise<void> {
+  const builds = d.builder?.builds;
+  for (const b of builds?.all(project).filter(isUnsettled) ?? []) {
+    // A later build from the same check has the same mark, and that one is its own.
+    const isLeft = builds
+      ?.all(project)
+      .some((x) => x.id !== b.id && x.runId === b.runId && !isUnsettled(x));
+    const at = { place: d.place, ...b.item };
+    if (isLeft || (await dropMark(d, at, markOf(b.runId), b.marks)))
+      await builds?.remove(b.id).catch(() => undefined);
+  }
 }
 
 /**
@@ -131,13 +178,13 @@ export async function handOver(
     try {
       const took = await take(d, at, token, may);
       if (!took.ok) {
-        await builds.remove(build.id);
+        await (took.left ? unsettle(builds, kept) : builds.remove(build.id));
         return { lost: took.reason };
       }
     } catch (e) {
       // It may have landed all the same.
-      await dropMark(d, at, token, build.marks);
-      await builds.remove(build.id);
+      const isOff = await dropMark(d, at, token, build.marks);
+      await (isOff ? builds.remove(build.id) : unsettle(builds, kept));
       throw e;
     }
   }
@@ -220,7 +267,9 @@ export async function buildCleared(
 export const builtFrom =
   (builds: Pick<BuildStore, 'all'>) =>
   (project: string, run: BotRun): Partial<BotRun> | null => {
-    const b = builds.all(project).find((x) => x.runId === run.id);
+    const b = builds
+      .all(project)
+      .find((x) => x.runId === run.id && !isUnsettled(x));
     return b
       ? {
           implement: {
@@ -247,6 +296,7 @@ const DAY_MS = 24 * 3_600_000;
  *                              let go of the item: the build ends as `let-go`, and is given back to the caller
  *   ended, with its tag        what its end does to the item is finished
  *   its tag, without a build   the tag comes off
+ *   never got its item         `settle`
  *
  * Another computer's mark is never touched. It throws when the tracker cannot be asked; calling it again is fine.
  */
@@ -262,6 +312,7 @@ export async function putRight(
   project: string,
 ): Promise<Build[]> {
   const { builds, taskOf } = d.builder;
+  await settle(d, project);
   const mine = builds.all(project).filter((b) => !b.practising);
   const holds = (b: Build, tags: string[]) =>
     WORKING_OPS.claimIs(tags, markOf(b.runId));
@@ -274,8 +325,12 @@ export async function putRight(
     if (item && holds(b, item.tags)) continue;
     if (b.step === 'task' && b.taskId === null && !taskOf(b.id)) {
       const at = { place: d.place, ...b.item };
-      if (item) await dropMark(d, at, markOf(b.runId), b.marks);
-      await builds.remove(b.id);
+      const isOff =
+        !item ||
+        (isOurs(item.tags, markOf(b.runId))
+          ? (await giveBack(d, b)).ok
+          : await dropMark(d, at, markOf(b.runId), b.marks));
+      await (isOff ? builds.remove(b.id) : unsettle(builds, b));
     } else if (item) {
       gone.push(
         await builds.save({
@@ -300,7 +355,7 @@ export async function putRight(
       case 'taken-over':
         return takenOver(d, b);
       case 'let-go':
-        return letGo(d, b, taskOf(b.id)?.assigned ?? null);
+        return letGo(d, b, taskOf(b.id)?.itemStart ?? null);
       default:
         return null;
     }
@@ -314,10 +369,15 @@ export async function putRight(
     none: [],
     createdSince: EVER,
   });
+  /** Also when only its mark was taken off by hand, of a build that ended lately. */
+  const isLate = (b: Build) =>
+    d.now() - Date.parse(b.endedAt ?? '') < DAY_MS && !holdsLane(b);
+  const isOf = (b: Build, tags: string[]) =>
+    holds(b, tags) || (isLate(b) && isOurs(tags, markOf(b.runId)));
   const done = new Set<string>();
   for (const item of tagged) {
     const key = jobKey({ repo: item.repo, itemId: item.id });
-    const b = newest.find((x) => jobKey(x.item) === key && holds(x, item.tags));
+    const b = newest.find((x) => jobKey(x.item) === key && isOf(x, item.tags));
     if (b) {
       done.add(b.id);
       await finish(b);
@@ -348,9 +408,9 @@ export async function putRight(
       (isOpenBuild(b) && b.state !== 'stuck')
     )
       continue;
-    if (!(d.now() - Date.parse(b.endedAt ?? '') < DAY_MS)) continue;
+    if (!isLate(b)) continue;
     const item = await read(b);
-    if (item && holds(b, item.tags)) await finish(b);
+    if (item && isOf(b, item.tags)) await finish(b);
   }
   return gone;
 }

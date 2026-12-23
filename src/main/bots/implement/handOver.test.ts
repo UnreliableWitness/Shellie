@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
+import type { Task } from '../../../shared/types';
 import type { BotPage } from '../../../shared/bots';
 import { aBuild, aRound } from '../../test-helpers/build';
 import {
@@ -21,9 +22,10 @@ import {
   builtFrom,
   clearedHere,
   putRight,
+  settle,
   type Builder,
 } from './handOver';
-import { isHeld, markOf, type ItemDeps } from './item';
+import { isHeld, letGo, markOf, type ItemDeps } from './item';
 import { lookTriaged } from './look';
 
 const bot: BotPage = {
@@ -73,7 +75,7 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       off?: Off;
       free?: boolean;
       during?: () => void;
-      tasks?: Record<string, { assigned: string | null }>;
+      tasks?: Record<string, Pick<Task, 'itemStart'>>;
     } = {},
   ) => {
     const dir = path.join(root, who);
@@ -334,6 +336,152 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     expectTags(READY);
   });
 
+  /** `d` with `before` run right before the tags are written that hand the item over, once. */
+  const atHandOver = (
+    d: Computer['deps'],
+    before: () => void | Promise<never>,
+  ): Computer['deps'] => {
+    const { marks } = d.tracker;
+    let done = false;
+    return {
+      ...d,
+      tracker: {
+        ...d.tracker,
+        marks: {
+          ...marks,
+          updateItemTags: async (
+            ...x: Parameters<typeof marks.updateItemTags>
+          ) => {
+            if (!done && x[2].includes('implementer-working')) {
+              done = true;
+              await before();
+            }
+            return marks.updateItemTags(...x);
+          },
+        },
+      },
+    };
+  };
+
+  it.each<[string, () => void]>([
+    ['retitled', () => world.retitle('Other')],
+    ['closed', () => world.setState('Done')],
+    ['given to somebody else', () => world.assign('bo@example.com')],
+    ['written on', () => world.say('Not like that.')],
+  ])(
+    'an item that is %s in the last moment is not built',
+    async (_n, change) => {
+      const a = await computer();
+      const r = await clearItem(atHandOver(a.deps, change), job());
+      expect(r.outcome).toBe('lost-claim');
+      expect(a.builds.all(P)).toEqual([]);
+      expect(a.begun).toEqual([]);
+      expectTags(READY);
+    },
+  );
+
+  it('its own claim is no change, also when that could not be read back', async () => {
+    const a = await computer();
+    const { items, marks } = a.deps.tracker;
+    let fail = false;
+    const tracker = {
+      ...a.deps.tracker,
+      items: {
+        ...items,
+        forBot: async (...x: Parameters<typeof items.forBot>) => {
+          if (!fail) return items.forBot(...x);
+          fail = false;
+          throw new Error('offline');
+        },
+      },
+      marks: {
+        ...marks,
+        updateItemTags: async (
+          ...x: Parameters<typeof marks.updateItemTags>
+        ) => {
+          const r = await marks.updateItemTags(...x);
+          fail = x[2].includes('implementer-checking');
+          return r;
+        },
+      },
+    };
+    expect((await clearItem({ ...a.deps, tracker }, job())).outcome).toBe(
+      'posted',
+    );
+    expect(a.builds.all(P)).toHaveLength(1);
+  });
+
+  describe('a hand-over that landed while the connection dropped', () => {
+    /** The write lands, and from then on the tracker does not answer until `up`. */
+    const dropped = async () => {
+      const a = await waiting();
+      const { items, marks } = a.deps.tracker;
+      const line = { up: true };
+      const over = <T extends object>(part: T): T =>
+        new Proxy(part, {
+          get: (target, key) => {
+            const fn = target[key as keyof T] as unknown;
+            if (typeof fn !== 'function') return fn;
+            return async (...x: unknown[]) => {
+              if (!line.up) throw new Error('offline');
+              const r = await (fn as (...y: unknown[]) => unknown)(...x);
+              if (
+                key === 'updateItemTags' &&
+                (x[2] as string[]).includes('implementer-working')
+              ) {
+                line.up = false;
+                throw new Error('offline');
+              }
+              return r;
+            };
+          },
+        });
+      const deps = {
+        ...a.deps,
+        tracker: { ...a.deps.tracker, items: over(items), marks: over(marks) },
+      };
+      const run = a.store.runs(P)[0].id;
+      await expect(clearItem(deps, job({ cleared: { run } }))).rejects.toThrow(
+        'offline',
+      );
+      expect(world.tags()).toContain('implementer-working');
+      expect(a.begun).toEqual([]);
+      return { a, deps, line };
+    };
+
+    it('keeps a record that never builds, until the tracker answers', async () => {
+      const { a, deps, line } = await dropped();
+      expect(a.builds.all(P)).toMatchObject([{ state: 'failed' }]);
+      expect(a.builds.current()).toBeNull();
+      await settle(deps, P);
+      expect(a.builds.all(P)).toHaveLength(1);
+      line.up = true;
+      await settle(deps, P);
+      expect(a.builds.all(P)).toEqual([]);
+      expectTags(CLEAR);
+    });
+
+    it('is settled at a start too', async () => {
+      const { a } = await dropped();
+      expect(await (await computer()).start()).toEqual([]);
+      expect((await computer()).builds.all(P)).toEqual([]);
+      expectTags(CLEAR);
+      expect(a.store.unfinished()).toEqual([]);
+    });
+
+    it('leaves the mark when a later build of the same check has it', async () => {
+      const { a, deps, line } = await dropped();
+      line.up = true;
+      const [left] = a.builds.all(P);
+      const next = { ...left, id: 'next', state: 'running' as const };
+      await a.builds.save({ ...next, reason: null, endedAt: null });
+      const tags = world.tags();
+      await settle(deps, P);
+      expect(a.builds.all(P)).toMatchObject([{ id: 'next' }]);
+      expectTags(tags);
+    });
+  });
+
   it('can be cut off at any write', async () => {
     // 1 is the claim, 2 the hand-over.
     for (const at of [1, 2])
@@ -476,9 +624,71 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
       expectTags(READY);
     });
 
+    it('one whose mark was taken off by hand ends, and leaves nothing on the item', async () => {
+      const START = { state: 'Doing', assigned: ME };
+      const tasks = { b1: { itemStart: START } };
+      const bare = [...READY, 'implementer-working'];
+      await saved({}, bare);
+      world.setState('Doing');
+      world.assign(ME);
+      const a = await computer('a', { tasks });
+      const [gone] = await a.start();
+      expect(gone).toMatchObject({ id: 'b1', state: 'let-go' });
+      expect(await letGo(a.deps, gone, START)).toEqual({ ok: true });
+      expectTags(READY);
+      expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
+      // The same when the computer goes off before the caller got to it.
+      world.retag(bare);
+      await (await computer('a', { tasks })).start();
+      expectTags(READY);
+    });
+
+    it('one with nothing made goes with its mark, and stays while that cannot be taken off', async () => {
+      const mine = `implementer-working-${markOf('r1')}`;
+      const cut = { step: 'task', taskId: null } as const;
+      // Beside the mark of the computer that won.
+      const both = [
+        ...READY,
+        'implementer-working',
+        'implementer-working-000000',
+      ];
+      await saved(cut, [...both, mine]);
+      const a = await computer();
+      const { marks } = a.deps.tracker;
+      const write = marks.updateItemTags;
+      const refuse = async () => {
+        throw new Error('offline');
+      };
+      a.deps.tracker = {
+        ...a.deps.tracker,
+        marks: { ...marks, updateItemTags: refuse },
+      };
+      expect(await a.start()).toEqual([]);
+      expect(a.builds.all(P)).toMatchObject([{ state: 'failed' }]);
+      a.deps.tracker.marks.updateItemTags = write;
+      await settle(a.deps, P);
+      expect(a.builds.all(P)).toEqual([]);
+      expectTags(both);
+      await saved(cut, [...READY, 'implementer-working']);
+      const b = await computer();
+      expect(await b.start()).toEqual([]);
+      expect(b.builds.all(P)).toEqual([]);
+      expectTags(READY);
+    });
+
+    it('gives back what a start set that the build does not know of', async () => {
+      await saved({ state: 'let-go', started: false });
+      world.setState('Doing');
+      world.assign(ME);
+      const itemStart = { state: 'Doing', assigned: ME };
+      await (await computer('a', { tasks: { b1: { itemStart } } })).start();
+      expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
+      expectTags(READY);
+    });
+
     it('one that made a task before it could say so is not thrown away', async () => {
       await saved({ step: 'task', taskId: null }, READY);
-      const a = await computer('a', { tasks: { b1: { assigned: null } } });
+      const a = await computer('a', { tasks: { b1: {} } });
       expect(await a.start()).toMatchObject([{ id: 'b1', state: 'let-go' }]);
     });
 

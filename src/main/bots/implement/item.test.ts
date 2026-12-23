@@ -12,7 +12,9 @@ import {
   type Off,
   type TrackedItem,
 } from '../../test-helpers/trackedItem';
+import { STALE_CLAIM_MS } from '../run/itemLock';
 import {
+  dropMark,
   giveBack,
   isHeld,
   letGo,
@@ -169,6 +171,34 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
       expect(isQuestion(text)).toBe(false);
     });
 
+    it('says it once when this computer’s clock runs ahead, and again for another build', async () => {
+      stuckBuild();
+      const taken = (await on().d.tracker.items.forBot(
+        world.place,
+        7,
+        world.target.repo,
+      ))!.changedDate;
+      build = {
+        ...build,
+        itemAt: new Date(Date.parse(taken) - 1).toISOString(),
+        startedAt: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      const first = on({}, { at: 1, landed: true });
+      expect(await Promise.race([stuck(first.d, build), first.gone])).toBe(
+        'off',
+      );
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expect(world.comments()).toHaveLength(1);
+      // The next build of the item says the same.
+      world.retag(HELD);
+      build = {
+        ...build,
+        itemAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      expect(await stuck(on().d, build)).toEqual(OK);
+      expect(world.comments()).toHaveLength(2);
+    });
+
     it('says it again after a Try again that got stuck too', async () => {
       stuckBuild();
       await stuck(on().d, build);
@@ -216,48 +246,111 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
   });
 
   describe('letGo', () => {
+    /** What the start of the task set on the item. */
+    const START = { state: 'Doing', assigned: ME };
+    const now = () => [world.state(), world.assignee()];
     beforeEach(() => {
       world.setState('Doing');
       world.assign(ME);
     });
 
     it('makes the item new again', async () => {
-      expect(await letGo(on().d, build, ME)).toEqual(OK);
-      expect(world.state()).toBe('To Do');
-      expect(world.assignee()).toBeNull();
+      expect(await letGo(on().d, build, START)).toEqual(OK);
+      expect(now()).toEqual(['To Do', null]);
       expectTags(READY);
       const writes = world.writes();
-      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expect(await letGo(on().d, build, START)).toEqual(OK);
       expect(world.writes()).toBe(writes);
     });
 
-    it('keeps an assignee the bot did not set', async () => {
-      expect(await letGo(on().d, build, null)).toEqual(OK);
-      expect(world.state()).toBe('To Do');
-      expect(world.assignee()).toBe(ME);
+    it('also when the build does not know that its start landed', async () => {
+      const b = { ...build, started: false };
+      expect(await letGo(on().d, b, START)).toEqual(OK);
+      expect(now()).toEqual(['To Do', null]);
+      expectTags(READY);
     });
 
-    it('changes only the tags of an item somebody else has, or that it never started', async () => {
-      world.assign(OTHER);
-      expect(await letGo(on().d, build, ME)).toEqual(OK);
-      expect([world.state(), world.assignee()]).toEqual(['Doing', OTHER]);
+    it('takes only the tags off an item a person has a task for', async () => {
+      const hasTask: ItemDeps['hasTask'] = (_r, _i, own) => own?.id === 'b1';
+      expect(await letGo(on({ hasTask }).d, build, START)).toEqual(OK);
+      expect(now()).toEqual(['Doing', ME]);
       expectTags(READY);
+    });
+
+    it('keeps the state an item was moved on to, and one the bot did not set', async () => {
+      const review = { ...START, state: 'In Review' };
+      expect(await letGo(on().d, build, review)).toEqual(OK);
+      expect(now()).toEqual(['Doing', null]);
       world.retag(HELD);
-      world.assign(ME);
-      expect(await letGo(on().d, { ...build, started: false }, ME)).toEqual(OK);
-      expect([world.state(), world.assignee()]).toEqual(['Doing', ME]);
+      expect(await letGo(on().d, build, null)).toEqual(OK);
+      expect(world.state()).toBe('Doing');
+      expectTags(READY);
+    });
+
+    it('keeps an assignee the bot did not set', async () => {
+      const start = { ...START, assigned: null };
+      expect(await letGo(on().d, build, start)).toEqual(OK);
+      expect(now()).toEqual(['To Do', ME]);
+    });
+
+    it('gives an item a colleague had at the check back to them', async () => {
+      world.assign(OTHER);
+      const b = { ...build, assignedTo: OTHER };
+      const start = { ...START, assigned: null };
+      expect(await letGo(on().d, b, start)).toEqual(OK);
+      expect(now()).toEqual(['To Do', OTHER]);
+      expectTags(READY);
+    });
+
+    it('changes only the tags of an item somebody else has since', async () => {
+      world.assign(OTHER);
+      expect(await letGo(on().d, build, START)).toEqual(OK);
+      expect(now()).toEqual(['Doing', OTHER]);
+      expectTags(READY);
+    });
+
+    it('takes a hold off whose mark somebody removed by hand', async () => {
+      world.retag([...READY, 'implementer-working']);
+      expect(await letGo(on().d, build, START)).toEqual(OK);
+      expect(now()).toEqual(['To Do', null]);
       expectTags(READY);
     });
 
     it('takes another computer’s item back only when a person says so', async () => {
       world.retag(ANOTHERS);
-      expect(await letGo(on().d, build, ME)).toEqual(OK);
+      expect(await letGo(on().d, build, START)).toEqual(OK);
       expectTags(ANOTHERS);
       expect(world.state()).toBe('Doing');
-      const o = { token: null, started: true, assigned: ME };
+      const o = { token: null, start: START };
       expect(await letGoOf(on().d, world.target, o)).toEqual(OK);
       expectTags(READY);
-      expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
+      expect(now()).toEqual(['To Do', null]);
+    });
+  });
+
+  describe('beside a check claim another computer left', () => {
+    const CLAIM = ['implementer-checking', 'implementer-checking-beef00'];
+    const old = () => Date.now() + STALE_CLAIM_MS + 60_000;
+
+    it.each([
+      ['opened', opened, 'implementer-checked'],
+      ['stuck', stuck, 'implementer-check-failed'],
+    ])('%s ends its own hold', async (_n, end, tag) => {
+      stuckBuild();
+      world.retag([...HELD, ...CLAIM]);
+      expect(await end(on().d, build)).toEqual(OK);
+      // A claim that is not old may be of a computer that is at work.
+      expectTags([...READY, ...CLAIM, tag]);
+      world.retag([...HELD, ...CLAIM]);
+      build = { ...build, rounds: [aRound()] };
+      expect(await end(on({ now: old }).d, build)).toEqual(OK);
+      expectTags([...READY, tag]);
+    });
+
+    it('opened leaves an item it does not hold', async () => {
+      world.retag([...READY, ...CLAIM]);
+      expect(await opened(on().d, build)).toMatchObject({ lost: true });
+      expectTags([...READY, ...CLAIM]);
     });
   });
 
@@ -315,7 +408,7 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
       stuck(d, b),
       opened(d, b),
       takenOver(d, b),
-      letGo(d, b, ME),
+      letGo(d, b, null),
       takeAgain(d, b),
     ];
     for (const end of ends) expect(await end).toEqual(OK);
@@ -351,7 +444,7 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
     [
       'letGo',
       {
-        end: (d, b) => letGo(d, b, ME),
+        end: (d, b) => letGo(d, b, { state: 'Doing', assigned: ME }),
         writes: 2,
         tags: READY,
         comments: 0,
@@ -376,6 +469,18 @@ describe.each(TRACKERS)('the item of a build, on %s', (name) => {
         if (_name === 'letGo')
           expect([world.state(), world.assignee()]).toEqual(['To Do', null]);
       }
+  });
+
+  it('dropMark says whether the mark is off', async () => {
+    const { d } = on();
+    expect(await dropMark(d, at(), markOf('r1'))).toBe(true);
+    expectTags(READY);
+    const { items } = d.tracker;
+    const forBot = async () => {
+      throw new Error('offline');
+    };
+    d.tracker = { ...d.tracker, items: { ...items, forBot } };
+    expect(await dropMark(d, at(), markOf('r1'))).toBe(false);
   });
 
   it('says in plain words when the tracker refuses', async () => {

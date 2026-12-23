@@ -29,6 +29,7 @@ import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
+import { aBuild } from '../test-helpers/build';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { realGitFor } from '../test-helpers/useFakeGit';
@@ -2725,6 +2726,29 @@ describe('the Brain keeper on the screens', () => {
     expect(store.itemFailures(P, 23)).toBeNull();
     expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
     expect(scheduler.s.looked).toEqual([P]);
+  });
+
+  it('Try again leaves an item that a build on this computer is stuck on', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    const tags = 'triaged; implementer-check-failed';
+    ado.retag(23, tags);
+    const stuck = aBuild({
+      project: P,
+      state: 'stuck',
+      item: { ...aBuild().item, itemId: 23 },
+    });
+    let builds = [stuck];
+    const retry = () =>
+      h({ builds: { all: () => builds } })['bot:retry'](P, 23, 'implementer');
+    await expect(retry()).rejects.toThrow(
+      'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
+    );
+    expect(ado.tags(23)).toEqual(tags.split('; '));
+    // It ended since, or it is about another item.
+    builds = [{ ...stuck, state: 'let-go' }];
+    await retry();
+    expect(ado.tags(23)).toEqual(['triaged']);
   });
 
   it('Try again leaves an item that a build has', async () => {

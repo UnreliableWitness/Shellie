@@ -518,6 +518,38 @@ describe('what builds', () => {
     expect(w.built).toBeUndefined();
   });
 
+  it('settles at a look what a dropped connection left', async () => {
+    clone('web', WEB);
+    report = CLEAR;
+    const b = await builder();
+    await wiring({ builder: { ...b, free: () => false } }).run(job());
+    const w = wiring({ builder: b });
+    const { marks, items } = tracker;
+    const real = { write: marks.updateItemTags, read: items.forBot };
+    const offline = async () => {
+      throw new Error('offline');
+    };
+    marks.updateItemTags = async (...a) => {
+      await real.write(...a);
+      items.forBot = offline;
+      marks.updateItemTags = offline;
+      throw new Error('offline');
+    };
+    const run = store.runs('c1')[0].id;
+    try {
+      await expect(w.run(job({ cleared: { run } }))).rejects.toThrow('offline');
+    } finally {
+      marks.updateItemTags = real.write;
+      items.forBot = real.read;
+    }
+    expect(b.builds.all('c1')).toMatchObject([{ state: 'failed' }]);
+    expect(tags).toContain('implementer-working');
+    await look(w);
+    expect(b.builds.all('c1')).toEqual([]);
+    expect(tags).toContain('implementer-clear');
+    expect(tags).not.toContain('implementer-working');
+  });
+
   it('gets the item, and knows the build’s own task from any other', async () => {
     clone('web', WEB);
     report = CLEAR;
