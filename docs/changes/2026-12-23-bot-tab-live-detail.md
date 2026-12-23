@@ -4,20 +4,22 @@
 
 ## What a person sees
 
-- **Now.** The busy step says what goes on, since when (it counts) and how long it may take: making the worktree, the project's setup with the step or command that runs, starting the item, the tests before the change by repository, waiting for the agent's first word, the agent with what it did and said last, the look at the commits, the tests by repository, the reviewer, opening the pull requests. After a minute without anything new it says so, with what happens at the limit.
-- **Its output.** The last lines of the setup or the tests, live, twelve in sight. It stays at the end only while the reader is there. Output of the Setup tab has "Open the Setup tab".
+- **Now.** The busy step says what goes on, since when (it counts) and how long it may take: making the worktree, the project's setup with the step or command that runs, starting the item, the tests before the change by repository, waiting for the agent's first word, the agent with what it did and said last, the look at the commits, the tests by repository, the reviewer, opening the pull requests. After a minute without anything new it says so, with what ends it and when: the whole setup after 60 minutes, `git worktree add` after 5, the tests after 30, an agent that says nothing after 10 (also before its first word).
+- **Its output.** The last lines of the setup or the tests, live, twelve in sight. It stays at the end only while the reader is there; for one who scrolled up the shown lines stay as they are. A progress bar moves, also in the tests. Output of the Setup tab has "Open the Setup tab".
 - **The log.** Every phase, part, round and outcome, and what the agents read, edited, ran and said, with times and durations; at most 500 lines. Open while the build goes on; Close is kept for that build (the last 20 builds). It is there after a restart.
-- **So far.** Tokens, cost, minutes, and files changed with + and −. Finished steps and rounds say how long they took.
+- **So far.** Tokens, cost, minutes, and files changed with + and −. Finished steps and rounds say how long they took. A setup that was cut off has a time too, but is called done only when it is (`BuildView.setUp`).
 
 ## How it works
 
 - `src/shared/buildLive.ts` is the contract: `build:log` gives all of it, the event `build:live` what changed since. It replaces `build:line` and `BuildView.doing`.
 - `buildLive.ts` (main) keeps it. `steps.ts` tells it the phases, `setupWatch.ts` the setup, `check.ts` the tests, `buildAgent.ts` the lines of the agent, `BuildStore.onSaved` the rounds and outcomes. A window gets at most two updates a second, and only while it follows.
-- The log is `logs/<build>.live.jsonl` beside the run logs: the last 20 builds of a project, rewritten when it is over 2,000 lines. `builds.json` gets only the optional `setupMs`, `beforeMs` and `checkMs`.
-- `outputLines.ts` draws what a command prints as a small terminal would: CRLF, colour codes and lines that are written over show as their last state.
-- Output is masked over chunks and once more over whole lines before anything is cut. This computer's folders are taken out. A command of an agent is shown whole: its first line, masked, at most 200 characters. None of it goes to telemetry, the item, the brain or a pull request.
-- **The setup of a bot's task has 60 minutes in all**, also over a quit; a setup that runs anew has them again. Then its processes end and the build fails like any failed setup, with the last line it printed. A person's own task has no limit. A tab that Shellie stopped itself leaves no exit code, so `taskSetup.isStopped` remembers that it was seen to end; without that the empty task would have stayed.
+- The log is `logs/<build>.live.jsonl` beside the run logs: the last 20 builds of a project, rewritten when it is over 2,000 lines. Only this user can read it (mode 0600), and it goes when the task is discarded. `builds.json` gets only the optional `setupMs`, `beforeMs` and `checkMs`.
+- `outputLines.ts` draws what a command prints as a small terminal would: CRLF, colour codes and lines that are written over show as their last state. `setupWatch.ts` looks there for the row `$ <command>`, so it also knows a command that Windows' console draws with a move of the cursor.
+- `runWithInput` has `lineStates`: `onLine` is then also given each state of a progress bar. Only the tests of a build ask for it; what is counted is still the whole line.
+- Output is masked over chunks and once more over whole lines, with what the mask holds back drawn in, before anything is cut. Behind a masked value nothing stays on its line: it could be the end of a longer one. This computer's folders are taken out. A command of an agent is shown whole: its first line, masked, at most 200 characters. None of it goes to telemetry, the item, the brain or a pull request.
+- **The setup of a bot's task has 60 minutes in all**, also over a quit; a setup that runs anew has them again. Then its processes end, also one that ignores the hang-up (`TerminalManager.end`; `killTree` is only a hang-up on macOS), nothing more is copied (from what was, the stored secrets are still taken out), no tab is opened, and the build fails like any failed setup, with the last line it printed. A person's own task has no limit. A tab that Shellie stopped itself leaves no exit code, so `taskSetup.isStopped` remembers that it was seen to end; without that the empty task would have stayed.
 - A build from before this has no live log: the page shows what its agents printed, from the run logs, without times. One that ran while Shellie was updated shows both.
+- **The files a setup copies from a person's own folder**, for every task: an entry behind a link in the worktree is left out, with a line in the setup's log, and stored secrets are taken only out of the files that were copied, not out of what the branch has beside them.
 
 ## Verified
 
@@ -30,6 +32,8 @@
 - Nothing was run on Windows.
 - OpenCode was not run for real with this; its lines are covered by tests.
 - Test counts are in the log only for the test tools Shellie can count. `node --test` says "they pass".
-- A `git fetch` or `git worktree add` that hangs is not killed at the limit; Shellie stops waiting for it after ten seconds.
-- Windows' console breaks long lines itself: a secret over such a break is not recognised. Up to two letters of the start of a value can show while the rest has not come.
-- The running command of the Setup tab is known by the `$ command` line the tab prints. A tool that prints the exact next command that way moves it on too early.
+- The `git fetch` of a setup has no time limit of its own, for a person can be signing in. One that hangs is not killed at the 60 minutes; Shellie stops waiting for it after ten seconds.
+- Tests that print dots on one line, without a line end or a CR, still count as silence until that line ends.
+- The logs of what the agents printed (`runLog.ts`, for all bots) have the usual file mode, and go by the "last 40" rule only.
+- A secret over a line that Windows' console broke itself is masked too, after a line end and after a move of the cursor. The end of a value that is drawn before its start shows until the start comes. Up to two letters of the start of a value can show while the rest has not come.
+- The running command of the Setup tab is known by the `$ command` line the tab prints. A tool that prints the exact next command that way moves it on too early. A Setup tab that is made taller than 30 rows and then drawn again on Windows can show a row in another place here: a command can then begin again in the log, or be there twice.
