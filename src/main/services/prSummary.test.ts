@@ -504,9 +504,9 @@ describe('runWithInput in a group of its own', () => {
   it('does not wait for what a command that ended left behind', async () => {
     const { end, pid } = await run('c.unref();', { timeoutMs: 30_000 });
     expect(end).toBe('ended');
-    // Windows has no group left to end once the command is gone.
+    // Windows has no group left to end once the command is gone; there it may go by itself.
     if (process.platform !== 'win32')
       await expect.poll(() => alive(pid)).toBe(false);
-    else process.kill(pid);
+    else if (alive(pid)) process.kill(pid);
   }, 20_000);
 });
