@@ -31,6 +31,9 @@ export function useTaskBuild(
   bot: string;
   creature: BotCreature;
   reading: boolean;
+  /** The build could not be read; `retry` reads again. */
+  failed: boolean;
+  retry: () => void;
   /** Finish waits for the bot. */
   waits: boolean;
 } {
@@ -38,7 +41,7 @@ export function useTaskBuild(
   const own = useTaskConnectionId(task);
   const id = work?.buildId ?? task.botBuild ?? null;
   const project = id === null ? null : (work?.project ?? own);
-  const { view, failed } = useBotsState(visible ? project : null);
+  const { view, failed, retry } = useBotsState(visible ? project : null);
   const found = view?.builds.find((b) => b.id === id) ?? null;
   const build = found && !isHandedOver(found) ? found : null;
   const card = view?.bots.find((x) => x.bot.id === found?.bot);
@@ -48,6 +51,8 @@ export function useTaskBuild(
     bot: card?.bot.name ?? 'Implementer',
     creature: card?.creature ?? 'jelly',
     reading: project !== null && view === null && !failed,
+    failed,
+    retry,
     waits: finishWaits(work, found),
   };
 }
@@ -71,10 +76,14 @@ export function useFollow(project: string, b: BuildView): void {
   }, [project, id, isWorking]);
 }
 
-/** What the agent of the last step did, a line each; new lines are added while the build is followed. */
+/**
+ * What the agent of the last step did, a line each; new lines are added while the build is followed. `log.of`
+ * can be the agent before `of`, until that one has a line.
+ */
 export function useBuildLog(
   project: string,
   buildId: string,
+  of: 'builder' | 'reviewer',
   /** Read again when this changes, as when another agent goes on. */
   stamp: string,
 ): { log: BuildLog | null; error: string | null } {
@@ -82,18 +91,24 @@ export function useBuildLog(
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    api()
-      .invoke('build:log', project, buildId)
-      .then(
-        (l) => {
-          if (!live) return;
-          setLog(l);
-          setError(null);
-        },
-        (e: unknown) => live && setError(botError(e)),
-      );
+    let isOther = false;
+    const load = () =>
+      void api()
+        .invoke('build:log', project, buildId)
+        .then(
+          (l) => {
+            if (!live) return;
+            isOther = l.of !== null && l.of !== of;
+            setLog(l);
+            setError(null);
+          },
+          (e: unknown) => live && setError(botError(e)),
+        );
+    load();
     const off = api().on('build:line', (p) => {
       if (p.buildId !== buildId) return;
+      // The lines there are of the agent before this one: a line of its own begins a new log.
+      if (isOther) return load();
       setLog((l) =>
         l === null || l.lines.at(-1) === p.doing.says
           ? l
@@ -104,7 +119,7 @@ export function useBuildLog(
       live = false;
       off();
     };
-  }, [project, buildId, stamp]);
+  }, [project, buildId, of, stamp]);
   return { log, error };
 }
 
@@ -161,6 +176,16 @@ export function useBuildActs(
     if (settled)
       (settled.to?.isConnected ? settled.to : focus.current)?.focus();
   }, [settled, focus]);
+
+  // What was refused, or asked, was about the build as it was.
+  useEffect(() => setRefused(null), [b.state, b.waits?.why]);
+  const isMoot = asking && !b.canLetGo;
+  useEffect(() => {
+    if (!isMoot) return;
+    setAsking(false);
+    // The question had the focus, and took it along.
+    if (document.activeElement === document.body) setSettled({ to: null });
+  }, [isMoot]);
 
   /** Runs the call; gives why it was refused, or null. */
   const call = async (act: BuildAct): Promise<string | null> => {
@@ -219,7 +244,7 @@ export function useBuildActs(
   return {
     busy,
     refused,
-    asking,
+    asking: asking && b.canLetGo,
     press: (act, place) => {
       if (act !== 'letGo') return void run(act, place);
       setRefused(null);

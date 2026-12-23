@@ -319,7 +319,9 @@ export const TerminalTabs = memo(function TerminalTabs({
   const isBots = useStore((s) => s.botWork[task.id] !== undefined);
   const botShown =
     task.status === 'ready' &&
-    (bot.build !== null || isBots || (stored === BOT_TAB && bot.reading));
+    (bot.build !== null ||
+      isBots ||
+      (stored === BOT_TAB && (bot.reading || bot.failed)));
   const active =
     brainTermShown && brainTerm
       ? brainTerm.id
@@ -328,6 +330,13 @@ export const TerminalTabs = memo(function TerminalTabs({
         ? (task.terminals[0]?.id ?? USAGE_TAB)
         : stored;
   const setTab = useStore((s) => s.setTab);
+  // A bot's task opens on its Bot view without a choice. Once seen it is the choice: when the bot is done, as after its
+  // pull request was opened there, the person stays where they are.
+  const isBotSeen = visible && active === BOT_TAB;
+  useEffect(() => {
+    if (isBotSeen && useStore.getState().tabByTask[task.id] !== BOT_TAB)
+      setTab(task.id, BOT_TAB);
+  }, [isBotSeen, setTab, task.id]);
   // Only this task's terminals: an agent in another task must not re-render this one.
   const attention = useStore(
     useShallow((s) =>

@@ -32,11 +32,44 @@ export const MinutesTip = ({ label }: { label: string }) => (
   </HelpTip>
 );
 
-/** The lines of the agent that works now, or worked last. */
-function BuildLines({ project, b }: { project: string; b: BuildView }) {
+/** What the minutes beside a step are: of that step alone, in the round it is in. */
+const StepMinutesTip = ({
+  row,
+  round,
+}: {
+  row: BuildStepRow;
+  round: number;
+}) => {
+  const isReview = row.key === 'review';
+  return (
+    <HelpTip label={`the minutes of ${row.name}`}>
+      <p>
+        <strong>Minutes</strong> are how long the{' '}
+        {isReview ? 'reviewer' : 'builder'} worked in round {round}.
+      </p>
+      <p>
+        {isReview
+          ? 'The building before it and the time the build waited are not in it.'
+          : 'The tests Shellie runs itself, the review, and the time the build waited are not in it.'}
+      </p>
+    </HelpTip>
+  );
+};
+
+/** The lines of the agent that works now, or worked last; nothing when that is the agent of the other step. */
+function BuildLines({
+  project,
+  b,
+  of,
+}: {
+  project: string;
+  b: BuildView;
+  of: 'builder' | 'reviewer';
+}) {
   const { log, error } = useBuildLog(
     project,
     b.id,
+    of,
     `${b.rounds.length}:${b.steps.build}:${b.steps.review}`,
   );
   const box = useRef<HTMLPreElement>(null);
@@ -48,7 +81,8 @@ function BuildLines({ project, b }: { project: string; b: BuildView }) {
   if (log === null) return <p className="muted small">Loading&hellip;</p>;
   if (lines === 0)
     return <p className="muted small">Nothing is written down yet.</p>;
-  const title = `What the ${log.of ?? 'builder'} did${log.going ? '' : ' last'}`;
+  if (log.of !== null && log.of !== of) return null;
+  const title = `What the ${of} did${log.going ? '' : ' last'}`;
   return (
     <section aria-label={title} className="build-part">
       <h4>{title}</h4>
@@ -128,6 +162,20 @@ function BuiltDetails({ project, b }: { project: string; b: BuildView }) {
           <h4>{roundName(r)}</h4>
           {r.build.says && <p className="build-says">{r.build.says}</p>}
           {r.build.failed && <p>{r.build.failed}</p>}
+          {/* The points hold what the last round came to. */}
+          {r === b.rounds.at(-1) && b.criteria.some((c) => c.built) && (
+            <ul className="build-list" aria-label="What it did for each point">
+              {b.criteria.map(
+                (c, i) =>
+                  c.built && (
+                    <li key={i}>
+                      <span>{c.text}</span>
+                      <span className="muted">{c.built.did}</span>
+                    </li>
+                  ),
+              )}
+            </ul>
+          )}
           {!r.build.says && !r.build.failed && (
             <p className="muted">
               {r.endedAt === null && isGoing(b)
@@ -147,7 +195,9 @@ function BuiltDetails({ project, b }: { project: string; b: BuildView }) {
             ))}
         </section>
       ))}
-      <BuildLines project={project} b={b} />
+      {b.steps.review === 'todo' && (
+        <BuildLines project={project} b={b} of="builder" />
+      )}
     </>
   );
 }
@@ -174,7 +224,7 @@ const FoundItem = ({ f }: { f: BuildFindingView }) => {
 
 function ReviewedDetails({ b }: { b: BuildView }) {
   return b.rounds
-    .filter((r) => r.review.state === 'done' || r.review.state === 'failed')
+    .filter((r) => r.review.finished)
     .toReversed()
     .map((r) => (
       <section
@@ -245,7 +295,7 @@ function Step({
               {' · '}
               <span className="build-minutes">
                 {minutesShort(row.workedMs + running)}{' '}
-                <MinutesTip label={`the minutes of ${row.name}`} />
+                <StepMinutesTip row={row} round={b.round.now} />
               </span>
             </>
           )}
@@ -295,14 +345,13 @@ export function BuildSteps({
     build:
       b.rounds.length > 0 ? <BuiltDetails project={project} b={b} /> : null,
     review:
-      b.steps.review === 'busy' ? (
+      // Once it began, the lines are the reviewer's.
+      b.steps.review !== 'todo' ? (
         <>
           <ReviewedDetails b={b} />
-          <BuildLines project={project} b={b} />
+          <BuildLines project={project} b={b} of="reviewer" />
         </>
-      ) : b.rounds.some(
-          (r) => r.review.state === 'done' || r.review.state === 'failed',
-        ) ? (
+      ) : b.rounds.some((r) => r.review.finished) ? (
         <ReviewedDetails b={b} />
       ) : null,
     pullRequest: null,

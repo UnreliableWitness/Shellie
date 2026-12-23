@@ -316,6 +316,38 @@ const SAMPLES = {
       },
     };
   },
+  /** Every round was built well, and the review found something to fix each time. */
+  stuckOnReview: () =>
+    sample({
+      state: 'stuck',
+      endedAt: AT('15:20'),
+      stuck: {
+        reason:
+          'Not done after 3 rounds. src/basket.ts: An empty basket throws.',
+        question: null,
+      },
+      rounds: [ROUNDS[0], ROUNDS[0], ROUNDS[1]].map((r, i) => ({
+        ...r,
+        startedAt: AT(`14:${16 + i * 20}`),
+        review: {
+          ...REVIEW,
+          findings: [aFinding({ id: `r${i + 1}-1` })],
+        },
+      })),
+    }),
+  /** The review of its second round ran into the limit twice. */
+  reviewNotDone: () =>
+    sample({
+      step: 'review',
+      state: 'stuck',
+      endedAt: AT('15:20'),
+      stuck: {
+        reason:
+          'The review used up a whole limit twice and was not done. This item is too big for the limit.',
+        question: null,
+      },
+      rounds: [ROUNDS[0], { ...ROUNDS[1], review: null }],
+    }),
   waitsForLimit: () => waiting('limit', 'build-limit'),
   waitsPaused: () => waiting('paused', 'paused'),
   waitsForConnection: () => waiting('restart', 'tracker'),
@@ -406,6 +438,15 @@ const SAMPLES = {
       pulls: PULLS,
       linkedPulls: [PULLS[1].url],
     }),
+  /** One of its two pull requests is merged. */
+  oneMerged: () =>
+    sample({
+      ...READY,
+      state: 'opened',
+      pulls: [{ ...PULLS[0], status: 'completed' }, PULLS[1]],
+    }),
+  /** Built and reviewed, and then its task was removed. */
+  readyNoTask: () => sample(READY, { task: null }),
   takenOver: () =>
     sample({
       state: 'taken-over',

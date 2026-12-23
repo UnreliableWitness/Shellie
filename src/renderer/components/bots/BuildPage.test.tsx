@@ -375,3 +375,128 @@ it('opens what is behind a step', async () => {
     screen.getByText('Keep the code with the basket, as the checkout does.'),
   ).toBeVisible();
 });
+
+describe('what is behind the steps', () => {
+  const lines = (of: 'builder' | 'reviewer', going: boolean): Extra => ({
+    'build:log': () => ({ lines: ['Reading src/basket.ts'], of, going }),
+  });
+
+  it('has the live lines under the step that is busy, and only there', async () => {
+    await open(sampleBuild('reviewing'), lines('reviewer', true));
+    await press('Open Built');
+    await press('Run log Reviewing');
+    expect(
+      await screen.findByRole('region', { name: 'What the reviewer did' }),
+    ).toBeVisible();
+    expect(screen.getAllByText('Reading src/basket.ts')).toHaveLength(2);
+  });
+
+  it('has the builder’s lines of a new round though the last ones were the reviewer’s', async () => {
+    const log = { of: 'reviewer' as 'reviewer' | 'builder', line: 'Reading a' };
+    const { emit } = await open(sampleBuild('building'), {
+      'build:log': () => ({ lines: [log.line], of: log.of, going: true }),
+    });
+    await press('Run log Building');
+    await act(async () => {});
+    expect(screen.queryByText('Reading a')).toBeNull();
+    log.of = 'builder';
+    log.line = 'Reading b';
+    act(() =>
+      emit('build:line', {
+        project: P,
+        buildId: 'b1423',
+        doing: { says: 'Reading b', before: [] },
+      }),
+    );
+    expect(
+      await screen.findByRole('region', { name: 'What the builder did' }),
+    ).toHaveTextContent('Reading b');
+  });
+
+  it('has the lines of a review that was not done under the review', async () => {
+    await open(sampleBuild('reviewNotDone'), lines('reviewer', false));
+    await press('Open Built');
+    expect(screen.queryByText('Reading src/basket.ts')).toBeNull();
+    await press('Open Review');
+    expect(
+      await screen.findByRole('region', { name: 'What the reviewer did last' }),
+    ).toBeVisible();
+    expect(screen.queryByText('The review had nothing to say.')).toBeNull();
+  });
+
+  it('says what the builder did for each point', async () => {
+    await open(sampleBuild('ready'), lines('reviewer', false));
+    await press('Open Built');
+    const last = within(
+      screen.getByRole('region', { name: 'Building, round 2' }),
+    );
+    expect(last.getByText('The basket keeps its code.')).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Building, round 1' }),
+      ).queryByText('The basket keeps its code.'),
+    ).toBeNull();
+  });
+
+  it('explains the minutes of a step by that step', async () => {
+    await open(sampleBuild('stopped'));
+    await press('Help: the minutes of Building');
+    expect(
+      await screen.findByText(/how long the builder worked in round 1/),
+    ).toBeVisible();
+  });
+});
+
+describe('what no longer holds', () => {
+  it('a refusal goes when the build is in another state', async () => {
+    const { now, emit } = await open(sampleBuild('ready'), {
+      'build:openPulls': () => ({ ok: false, reason: 'The item is closed.' }),
+    });
+    await press('Open 2 pull requests');
+    expect(await screen.findByRole('alert')).toBeVisible();
+    now.b = sampleBuild('letGo');
+    act(() => emit('bot:changed', undefined as never));
+    await screen.findByRole('heading', { name: 'Let go' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('the question before Let it go goes when that is not possible any more', async () => {
+    const { now, emit } = await open(sampleBuild('stuck'));
+    await press('Let it go');
+    expect(screen.getByRole('alertdialog')).toBeVisible();
+    now.b = sampleBuild('takenOver');
+    act(() => emit('bot:changed', undefined as never));
+    const head = await screen.findByRole('heading', { name: 'Taken over' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(head).toHaveFocus());
+  });
+
+  it('says the reason of a refusal once', async () => {
+    const { now, emit } = await open(sampleBuild('ready'), {
+      'build:openPulls': () => ({
+        ok: false,
+        reason: 'The connection was lost.',
+      }),
+    });
+    await press('Open 2 pull requests');
+    await screen.findByRole('alert');
+    now.b = sampleBuild('halfOpened');
+    act(() => emit('bot:changed', undefined as never));
+    await screen.findByRole('heading', {
+      name: '1 of 2 pull requests is made',
+    });
+    expect(screen.getAllByText('The connection was lost.')).toHaveLength(1);
+  });
+
+  it('says why a ready build without its task cannot be tried again now', async () => {
+    await open(
+      sampleBuild('readyNoTask', {
+        canTryAgain: false,
+        tryAgainLater: 'Another build is going on this computer.',
+      }),
+    );
+    expect(
+      screen.getByText('Another build is going on this computer.'),
+    ).toBeVisible();
+  });
+});

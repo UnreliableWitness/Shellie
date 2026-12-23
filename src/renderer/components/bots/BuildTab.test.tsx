@@ -183,6 +183,67 @@ describe('the Bot view of a task', () => {
     ).toBeVisible();
   });
 
+  it('stays the tab that shows after its pull requests are opened in it', async () => {
+    const now: { name: BuildSample } = { name: 'ready' };
+    const { emit } = show('ready', {
+      'bot:get': () => {
+        const b = sampleBuild(now.name);
+        return botsView({
+          bots: [implementerCard()],
+          builds: [b],
+          building: sampleBuilding([b]),
+        });
+      },
+      'build:openPulls': () => {
+        now.name = 'opened';
+        return { ok: true, pulls: [] };
+      },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open 2 pull requests' }),
+    );
+    // The task's row lets go of the bot at once, before the build is read again.
+    act(() => useStore.setState({ botWork: {} }));
+    act(() => emit('bot:changed', undefined as never));
+    expect(
+      await screen.findByRole('heading', { name: '2 pull requests are open' }),
+    ).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Bot' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
+  it('can be read again when that failed', async () => {
+    let isBroken = true;
+    show('building', {
+      'bot:get': () => {
+        if (isBroken) throw new Error('no');
+        const b = sampleBuild('building');
+        return botsView({ bots: [implementerCard()], builds: [b] });
+      },
+    });
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    isBroken = false;
+    await userEvent.click(again);
+    expect(
+      await screen.findByRole('region', { name: 'The steps' }),
+    ).toBeVisible();
+  });
+
+  it('is loading while the build is not in the list yet', async () => {
+    const { calls } = show('building', {
+      'bot:get': () => botsView({ bots: [implementerCard()], builds: [] }),
+    });
+    await waitFor(() =>
+      expect(calls.map((c) => c.channel)).toContain('bot:get'),
+    );
+    await act(async () => {});
+    expect(screen.getByText('Loading…')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('says what is left open of a build that is ready, and lets Finish through', async () => {
     show('ready');
     expect(

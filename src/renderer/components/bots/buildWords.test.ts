@@ -62,7 +62,7 @@ describe('where a build stands', () => {
       ['task', 'takeOver'],
     ],
     halfOpened: [
-      '1 of 2 pull requests is open',
+      '1 of 2 pull requests is made',
       'openPulls',
       ['changes'],
       ['task', 'takeOver'],
@@ -79,6 +79,20 @@ describe('where a build stands', () => {
       ['tryAgain'],
       ['task', 'letGo'],
     ],
+    stuckOnReview: [
+      'Stuck after three rounds',
+      'takeOver',
+      ['tryAgain'],
+      ['task', 'letGo'],
+    ],
+    reviewNotDone: [
+      'Stuck after two rounds',
+      'takeOver',
+      ['tryAgain'],
+      ['task', 'letGo'],
+    ],
+    readyNoTask: ['Built, but its task is gone', 'tryAgain', [], ['letGo']],
+    oneMerged: ['1 of 2 pull requests is still open', null, [], ['task']],
     waitsForLimit: [
       'Waiting for its limit',
       null,
@@ -148,9 +162,18 @@ describe('where a build stands', () => {
   });
 
   it('leaves a way out when the task of a ready build is gone', () => {
-    const b = sampleBuild('ready', { taskId: null, canOpenPulls: false });
-    expect(buildButtons(b)).toMatchObject({ main: 'tryAgain', top: ['letGo'] });
-    expect(buildHead(b).words.join(' ')).toContain('Its task is gone');
+    for (const practising of [false, true]) {
+      const b = sampleBuild('readyNoTask', { practising });
+      expect(buildButtons(b)).toMatchObject({
+        main: 'tryAgain',
+        top: ['letGo'],
+      });
+      const { head, words } = buildHead(b);
+      expect(`${head} ${words.join(' ')}`).not.toMatch(/pull request/);
+    }
+    expect(rowOf('readyNoTask', 'pullRequest').says).toBe(
+      'There is nothing to open',
+    );
   });
 
   it('says what the pull requests still are', () => {
@@ -175,8 +198,26 @@ describe('where a build stands', () => {
         i < n ? { ...p, status: 'completed' as const } : p,
       ),
     });
-    expect(buildHead(merged(1)).head).toBe('2 pull requests are open');
+    expect(buildHead(merged(1)).head).toBe(
+      '1 of 2 pull requests is still open',
+    );
     expect(buildHead(merged(2)).head).toBe('2 pull requests are merged');
+    const closed = (n: number) => ({
+      ...b,
+      pulls: merged(n).pulls.map((p) =>
+        p.status === 'active' ? { ...p, status: 'abandoned' as const } : p,
+      ),
+    });
+    expect(buildHead(closed(1)).head).toBe('1 of 2 pull requests is merged');
+    expect(buildHead(closed(0)).head).toBe('2 pull requests are closed');
+  });
+
+  it('says that the work is in the task only while there is one', () => {
+    const says = 'What it did so far is in its task.';
+    expect(buildHead(sampleBuild('stopped')).words).toContain(says);
+    expect(
+      buildHead(sampleBuild('stopped', { taskId: null })).words,
+    ).not.toContain(says);
   });
 
   it('tells a practising build apart, and lets go of it in other words', () => {
@@ -254,6 +295,29 @@ describe('the steps', () => {
     expect(rowOf('stuck', 'pullRequest').says).toBe('');
   });
 
+  it('is stuck on its review when only that had something to fix', () => {
+    expect(rowOf('stuckOnReview', 'build')).toMatchObject({
+      name: 'Built',
+      state: 'done',
+      says: '3 rounds · 502 tests pass',
+    });
+    expect(rowOf('stuckOnReview', 'review')).toMatchObject({
+      name: 'Reviewed',
+      state: 'failed',
+      // Nothing came of the rounds before: no later review was content.
+      says: '1 thing to fix in round 1 · 1 thing to fix in round 2 · 1 thing still to fix',
+    });
+  });
+
+  it('says that the last review was not done', () => {
+    expect(rowOf('reviewNotDone', 'build').state).toBe('done');
+    expect(rowOf('reviewNotDone', 'review')).toMatchObject({
+      name: 'Review',
+      state: 'failed',
+      says: 'The review was not done · 1 thing to fix in round 1',
+    });
+  });
+
   it('always says that there is no test command or that tests were red', () => {
     expect(rowOf('noTestCommand', 'task').says).toContain('no test command');
     expect(rowOf('noTestCommand', 'build').says).toContain('no test command');
@@ -266,7 +330,8 @@ describe('the steps', () => {
   });
 
   it('counts the pull requests', () => {
-    expect(rowOf('halfOpened', 'pullRequest').says).toBe('1 of 2 open');
+    expect(rowOf('halfOpened', 'pullRequest').says).toBe('1 of 2 made');
+    expect(rowOf('oneMerged', 'pullRequest').says).toBe('1 of 2 still open');
     expect(rowOf('opened', 'pullRequest').says).toBe('Open');
   });
 });

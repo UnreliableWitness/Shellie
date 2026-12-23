@@ -74,14 +74,19 @@ const PRACTISING =
 export const pullsToOpen = (b: BuildView): number =>
   Math.max(1, b.repositories.filter((r) => r.changed).length - b.pulls.length);
 
-/** The pull requests of a build whose work is done: open, merged, or no longer either. */
+/** The pull requests of a build whose work is done: how many are open still, else merged, else closed. */
 function openedHead(b: BuildView): string {
-  const n = b.pulls.length;
-  const are = n > 1 ? `${n} pull requests are` : 'The pull request is';
-  if (b.pulls.some((p) => p.status === 'active')) return `${are} open`;
-  return b.pulls.every((p) => p.status === 'completed')
-    ? `${are} merged`
-    : `${are} closed`;
+  const all = b.pulls.length;
+  const count = (status: BuildView['pulls'][number]['status']) =>
+    b.pulls.filter((p) => p.status === status).length;
+  const say = (n: number, what: string, still = '') =>
+    n < all
+      ? `${n} of ${all} pull requests ${n === 1 ? 'is' : 'are'} ${still}${what}`
+      : `${all > 1 ? `${all} pull requests are` : 'The pull request is'} ${what}`;
+  const open = count('active');
+  if (open > 0) return say(open, 'open', 'still ');
+  const merged = count('completed');
+  return merged > 0 ? say(merged, 'merged') : say(all, 'closed');
 }
 
 /** Where a build stands, in a head and a few sentences. */
@@ -120,7 +125,9 @@ export function buildHead(b: BuildView): BuildHead {
         return say('calm', WAITING_HEADS[waits.why], [waits.says]);
       const stopped = waits.says === YOU_STOPPED;
       return say('warn', stopped ? 'You stopped it' : WAITING_HEADS.person, [
-        stopped ? 'What it did so far is in its task.' : waits.says,
+        stopped
+          ? b.taskId !== null && 'What it did so far is in its task.'
+          : waits.says,
         waits.holds ?? null,
       ]);
     }
@@ -128,21 +135,24 @@ export function buildHead(b: BuildView): BuildHead {
       const n = pullsToOpen(b);
       const open = b.pulls.length;
       const names = b.pulls.map((p) => p.repo).join(', ');
+      if (b.taskId === null)
+        return say('warn', 'Built, but its task is gone', [
+          'The task was removed from this computer, so this build cannot go further.',
+          b.reason,
+        ]);
       return say(
         'warn',
         open > 0
-          ? `${open} of ${open + n} pull requests ${open === 1 ? 'is' : 'are'} open`
+          ? `${open} of ${open + n} pull requests ${open === 1 ? 'is' : 'are'} made`
           : 'Built and reviewed. Open the pull request?',
         [
           open > 0 &&
-            `Open in ${names}. The ${n > 1 ? 'others are' : 'other is'} not open yet.`,
+            `Made in ${names}. The ${n > 1 ? 'others are' : 'other is'} not made yet.`,
           b.reason,
           open === 0 &&
             (b.practising
               ? PRACTISING
               : `Nothing has left this computer yet. The pull request${n > 1 ? 's are' : ' is'} made in your name and linked to the item.`),
-          b.taskId === null &&
-            'Its task is gone from this computer, so there is nothing to open.',
         ],
       );
     }
@@ -441,7 +451,9 @@ const NAMES: Record<BuildStepKey, { todo: string; now: string; done: string }> =
 function reviewSaid(b: BuildView): string {
   const rounds = roundsNow(b);
   const last = rounds.at(-1);
-  const parts = rounds.flatMap((r) => {
+  // Only a later review that wants nothing fixed tells that it was.
+  const good = rounds.findLastIndex((r) => r.review.state === 'done');
+  const parts = rounds.flatMap((r, i) => {
     const fix = r.review.findings.filter((f) => f.kind === 'must-fix');
     const open = fix.filter((f) => f.answer === null).length;
     const answered = fix.length - open;
@@ -450,7 +462,7 @@ function reviewSaid(b: BuildView): string {
         ? [
             r === last
               ? `${plural(open, 'thing')} still to fix`
-              : `${plural(open, 'thing')} to fix in round ${r.number}, fixed`,
+              : `${plural(open, 'thing')} to fix in round ${r.number}${i < good ? ', fixed' : ''}`,
           ]
         : []),
       ...(answered > 0
@@ -460,6 +472,7 @@ function reviewSaid(b: BuildView): string {
   });
   const notes = b.leftOpen.filter((f) => f.kind === 'note').length;
   if (notes > 0) parts.push(`${plural(notes, 'note')} left`);
+  if (last && !last.review.finished) parts.unshift('The review was not done');
   return parts.join(' · ') || 'Nothing to fix';
 }
 
@@ -525,8 +538,10 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
         ? `Stopped in round ${now}`
         : `Round ${now} of at most ${of}`;
     case 'pullRequest': {
+      if (b.state === 'ready' && b.taskId === null && b.pulls.length === 0)
+        return 'There is nothing to open';
       if (b.pulls.length > 0 && state !== 'done')
-        return `${b.pulls.length} of ${b.pulls.length + pullsToOpen(b)} open`;
+        return `${b.pulls.length} of ${b.pulls.length + pullsToOpen(b)} made`;
       if (state === 'done') {
         const open = b.pulls.filter((p) => p.status === 'active').length;
         const all = b.pulls.length;
@@ -559,7 +574,9 @@ export function buildStepRows(b: BuildView): BuildStepRow[] {
         state,
         name: isNow
           ? names.now
-          : state === 'done' || (state === 'failed' && key !== 'task')
+          : state === 'done' ||
+              (state === 'failed' &&
+                (key === 'review' ? last?.review.finished : key !== 'task'))
             ? names.done
             : names.todo,
         says: stepSays(b, key),

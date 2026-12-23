@@ -114,6 +114,9 @@ export function BuildOutcome({
 }) {
   const { tone, head, words, question, note } = buildHead(b);
   const { main, beside } = buildButtons(b);
+  // A refusal is often kept as the build's reason too: it is said once, where the button is.
+  const refused = acts.refused?.why ?? null;
+  const card = acts.refused?.place === 'card' ? refused : null;
   return (
     <section aria-label="Where it stands" className="card bot-state">
       <div className={`bot-line is-${tone}`}>
@@ -122,9 +125,11 @@ export function BuildOutcome({
           <h2 ref={heading} tabIndex={-1}>
             {head}
           </h2>
-          {words.map((w) => (
-            <p key={w}>{w}</p>
-          ))}
+          {[...new Set(words)]
+            .filter((w) => w !== refused)
+            .map((w) => (
+              <p key={w}>{w}</p>
+            ))}
           {question && (
             <p>
               <strong>{question}</strong>
@@ -173,13 +178,14 @@ export function BuildOutcome({
               ))}
             </div>
           )}
-          <Refused
-            why={acts.refused?.place === 'card' ? acts.refused.why : null}
-          />
+          <Refused why={card} />
           {note && <p className="muted small">{note}</p>}
-          {b.tryAgainLater && b.state !== 'ready' && (
-            <p className="muted small">{b.tryAgainLater}</p>
-          )}
+          {b.tryAgainLater &&
+            b.tryAgainLater !== refused &&
+            // A build that is ready is only tried again when its task is gone.
+            (b.state !== 'ready' || b.taskId === null) && (
+              <p className="muted small">{b.tryAgainLater}</p>
+            )}
           {b.owed && <p className="muted small">{b.owed}</p>}
         </div>
       </div>

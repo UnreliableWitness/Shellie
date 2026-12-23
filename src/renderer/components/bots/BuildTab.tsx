@@ -27,11 +27,18 @@ export function BuildTab({
   if (of.build === null || of.project === null)
     return (
       <div className="page-body build-body build-tab">
-        <p className="muted">
-          {of.reading
-            ? 'Loading…'
-            : 'What the bot does here could not be read.'}
-        </p>
+        {of.failed ? (
+          <>
+            <p className="muted">What the bot does here could not be read.</p>
+            <div className="actions actions-start">
+              <button type="button" className="btn" onClick={of.retry}>
+                Try again
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="muted">Loading&hellip;</p>
+        )}
       </div>
     );
   return (
