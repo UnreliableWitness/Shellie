@@ -18,6 +18,7 @@ import type {
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
+import { isAnyBotComment } from '../../shared/botImplement';
 import { errorMessage } from '../../shared/errors';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
@@ -317,6 +318,14 @@ export type RawPrThread = {
   status: string | null;
   isDeleted: boolean;
   comments: { authorId: string; commentType: string; isDeleted: boolean }[];
+};
+
+/** A comment a person or a tool left on a pull request, without its text. */
+export type RawPrComment = {
+  authorId: string;
+  publishedAt: string;
+  /** One of Shellie's bots wrote it, in a colleague's name. */
+  byShellie: boolean;
 };
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -1559,45 +1568,66 @@ export class AdoClient {
       {},
       { code: true },
     );
-    return (data.value ?? []).map((d) => {
-      const base = toRawPr(d, path);
-      const web = ((d._links as Json | undefined)?.web as Json | undefined)
-        ?.href;
-      const reviewers = Array.isArray(d.reviewers)
-        ? (d.reviewers as Json[])
-        : [];
-      return {
-        ...base,
-        creationDate: str(d.creationDate) ?? '',
-        closedDate: str(d.closedDate),
-        mergeStatus: str(d.mergeStatus),
-        projectId:
-          str(
-            ((d.repository as Json | undefined)?.project as Json | undefined)
-              ?.id,
-          ) ?? '',
-        createdById: str((d.createdBy as Json | undefined)?.id),
-        webUrl:
-          str(web) ??
-          prWebUrl(
-            this.organizationUrl,
-            project,
-            str((d.repository as Json | undefined)?.name) ?? repositoryId,
-            base.pullRequestId,
-          ),
-        reviewers: reviewers.flatMap((r) =>
-          typeof r.id === 'string'
-            ? [
-                {
-                  id: r.id,
-                  vote: typeof r.vote === 'number' ? r.vote : 0,
-                  isContainer: r.isContainer === true,
-                },
-              ]
-            : [],
+    return (data.value ?? []).map((d) =>
+      this.toRawPrDetail(d, path, project, repositoryId),
+    );
+  }
+
+  /** One pull request with its author and its reviewers' votes. */
+  async pullRequestDetail(
+    project: string,
+    repositoryId: string,
+    id: number,
+  ): Promise<RawPrDetail> {
+    const path = `${prPath(project, repositoryId)}/${id}`;
+    const data = await this.request<unknown>(
+      `${path}?${API}`,
+      {},
+      { code: true },
+    );
+    return this.toRawPrDetail(data, path, project, repositoryId);
+  }
+
+  private toRawPrDetail(
+    data: unknown,
+    path: string,
+    project: string,
+    repositoryId: string,
+  ): RawPrDetail {
+    const d = (data ?? {}) as Json;
+    const base = toRawPr(data, path);
+    const web = ((d._links as Json | undefined)?.web as Json | undefined)?.href;
+    const reviewers = Array.isArray(d.reviewers) ? (d.reviewers as Json[]) : [];
+    return {
+      ...base,
+      creationDate: str(d.creationDate) ?? '',
+      closedDate: str(d.closedDate),
+      mergeStatus: str(d.mergeStatus),
+      projectId:
+        str(
+          ((d.repository as Json | undefined)?.project as Json | undefined)?.id,
+        ) ?? '',
+      createdById: str((d.createdBy as Json | undefined)?.id),
+      webUrl:
+        str(web) ??
+        prWebUrl(
+          this.organizationUrl,
+          project,
+          str((d.repository as Json | undefined)?.name) ?? repositoryId,
+          base.pullRequestId,
         ),
-      };
-    });
+      reviewers: reviewers.flatMap((r) =>
+        typeof r.id === 'string'
+          ? [
+              {
+                id: r.id,
+                vote: typeof r.vote === 'number' ? r.vote : 0,
+                isContainer: r.isContainer === true,
+              },
+            ]
+          : [],
+      ),
+    };
   }
 
   /** The project's open pull requests that are not drafts, newest first, at most 100. */
@@ -2313,6 +2343,28 @@ export class AdoClient {
         }),
       ),
     }));
+  }
+
+  /** Who commented on a pull request and when: nothing deleted, no system comments, and never the text. */
+  async pullRequestComments(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<RawPrComment[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? [])
+      .filter((t) => t.isDeleted !== true)
+      .flatMap((t) => (Array.isArray(t.comments) ? (t.comments as Json[]) : []))
+      .filter((c) => c.isDeleted !== true && c.commentType !== 'system')
+      .map((c) => ({
+        authorId: str((c.author as Json | undefined)?.id) ?? '',
+        publishedAt: str(c.publishedDate) ?? '',
+        byShellie: isAnyBotComment(str(c.content) ?? ''),
+      }));
   }
 
   async createPullRequest(

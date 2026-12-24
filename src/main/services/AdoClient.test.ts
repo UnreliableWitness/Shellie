@@ -1998,6 +1998,55 @@ describe('AdoClient pull request pulse reads', () => {
     ]);
   });
 
+  it('reads one pull request with its author and votes', async () => {
+    server.route('GET', `${PR}/9`, {
+      body: {
+        pullRequestId: 9,
+        status: 'completed',
+        createdBy: { id: 'author' },
+        reviewers: [{ id: 'u1', vote: -5 }],
+      },
+    });
+    expect(await client.pullRequestDetail('Shellie', 'r1', 9)).toMatchObject({
+      pullRequestId: 9,
+      status: 'completed',
+      createdById: 'author',
+      reviewers: [{ id: 'u1', vote: -5, isContainer: false }],
+    });
+  });
+
+  it('reads who commented and when, never the text', async () => {
+    const said = (over: Record<string, unknown> = {}) => ({
+      author: { id: 'ann' },
+      commentType: 'text',
+      publishedDate: '2026-12-16T11:00:00Z',
+      content: 'Made-up words',
+      ...over,
+    });
+    server.route('GET', `${PR}/9/threads`, {
+      body: {
+        value: [
+          {
+            comments: [
+              said(),
+              said({ isDeleted: true }),
+              said({ content: 'Looks fine\n\nReviewer, by Shellie' }),
+            ],
+          },
+          { isDeleted: true, comments: [said()] },
+          { comments: [said({ commentType: 'system' })] },
+          {},
+        ],
+      },
+    });
+    const got = await client.pullRequestComments('Shellie', 'r1', 9);
+    const one = { authorId: 'ann', publishedAt: '2026-12-16T11:00:00Z' };
+    expect(got).toEqual([
+      { ...one, byShellie: false },
+      { ...one, byShellie: true },
+    ]);
+  });
+
   it('names the Code scope when any of the four is denied', async () => {
     const reads: [string, () => Promise<unknown>][] = [
       [PR, () => client.pullRequestsForBranch('Shellie', 'r1', 'b')],

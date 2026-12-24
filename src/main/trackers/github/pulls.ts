@@ -1,6 +1,8 @@
 import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
 import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
+import { isAnyBotComment } from '../../../shared/botImplement';
+import { pushedAfter } from '../changeAsked';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import { REPOS_PER_SEARCH, type GitHubScope } from './items';
@@ -34,7 +36,36 @@ type RestComment = {
   line?: number | null;
   original_line?: number | null;
   in_reply_to_id?: number;
+  created_at?: string;
+  /** The review a comment on a line was sent with. */
+  pull_request_review_id?: number | null;
+  user?: RestUser;
 };
+
+type RestUser = { login: string; type?: string } | null;
+
+type RestReview = {
+  id: number;
+  state: string;
+  body?: string | null;
+  /** Missing on a review not sent yet. */
+  submitted_at?: string | null;
+  user?: RestUser;
+};
+
+/** Whether changes requested by anyone still stood at `mergedAt`: a person's later approval or a dismissal ends it. */
+function changesStand(reviews: RestReview[], mergedAt: string): boolean {
+  const last = new Map<string, { state: string; at: number }>();
+  for (const r of reviews) {
+    const at = Date.parse(r.submitted_at ?? '');
+    // A review that only comments leaves the vote as it was.
+    if (r.state === 'COMMENTED' || !(at <= Date.parse(mergedAt))) continue;
+    const who = r.user?.login ?? '';
+    const had = last.get(who);
+    if (!had || at >= had.at) last.set(who, { state: r.state, at });
+  }
+  return [...last.values()].some((r) => r.state === 'CHANGES_REQUESTED');
+}
 
 /**
  * Open pull requests a bot looks at, as on Azure DevOps, and closed ones it reads of each repository: one with many
@@ -411,6 +442,29 @@ export function githubPulls(
       timer ??= setTimeout(flush, WINDOW_MS);
     });
 
+  const versions: PullsPart['versions'] = async (
+    _place,
+    repositoryId,
+    prId,
+  ): Promise<BotPrVersion[]> => {
+    const { createdAt, baseSha, commits } = await prCommits(
+      client,
+      owner,
+      repositoryId,
+      prId,
+    );
+    return commits.map((c) => ({
+      id: c.version,
+      // GitHub keeps no push time: a commit made before the pull request was opened counts from its opening.
+      createdAt:
+        Date.parse(c.committedAt) > Date.parse(createdAt)
+          ? c.committedAt
+          : createdAt,
+      head: c.sha,
+      base: baseSha,
+    }));
+  };
+
   return {
     findOpen,
     create,
@@ -421,6 +475,47 @@ export function githubPulls(
         `${repoPath(repo)}/pulls/${pull.id}`,
       );
       return { status: statusOf(p), isDraft: p.draft === true };
+    },
+    async ended(repo, pull) {
+      const path = repoPath(repo);
+      const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
+      const status = statusOf(p);
+      if (status !== 'completed') return { status };
+      const [allReviews, inline, talk] = await Promise.all([
+        client.restAll<RestReview>(`${path}/pulls/${pull.id}/reviews`),
+        client.restAll<RestComment>(`${path}/pulls/${pull.id}/comments`),
+        client.restAll<RestComment>(`${path}/issues/${pull.id}/comments`),
+      ]);
+      const counts = (c: { user?: RestUser; body?: string | null }) =>
+        c.user?.type !== 'Bot' &&
+        c.user?.login !== p.user?.login &&
+        !isAnyBotComment(c.body ?? '');
+      const reviews = allReviews.filter(counts);
+      if (changesStand(reviews, p.merged_at ?? ''))
+        return { status, asked: true };
+      // A comment on a line is dated when it was written; the author sees it when its review is sent.
+      const sentAt = new Map(allReviews.map((r) => [r.id, r.submitted_at]));
+      const askedAt = [
+        ...reviews
+          .filter(
+            (r) =>
+              r.state === 'CHANGES_REQUESTED' ||
+              (r.state === 'COMMENTED' && r.body?.trim()),
+          )
+          .map((r) => r.submitted_at),
+        ...inline
+          .filter(counts)
+          .map(
+            (c) => sentAt.get(c.pull_request_review_id ?? 0) ?? c.created_at,
+          ),
+        ...talk.filter(counts).map((c) => c.created_at),
+      ].map((t) => t ?? '');
+      return {
+        status,
+        asked: await pushedAfter(askedAt, () =>
+          versions(repo.place, repo.name, pull.id),
+        ),
+      };
     },
     async pulse(repo, branch, openedAt, now): Promise<PullPulse> {
       const asked = gather(repo.name, branch);
@@ -549,24 +644,7 @@ export function githubPulls(
         isDraft: made.isDraft,
       };
     },
-    async versions(_place, repositoryId, prId): Promise<BotPrVersion[]> {
-      const { createdAt, baseSha, commits } = await prCommits(
-        client,
-        owner,
-        repositoryId,
-        prId,
-      );
-      return commits.map((c) => ({
-        id: c.version,
-        // GitHub keeps no push time: a commit made before the pull request was opened counts from its opening.
-        createdAt:
-          Date.parse(c.committedAt) > Date.parse(createdAt)
-            ? c.committedAt
-            : createdAt,
-        head: c.sha,
-        base: baseSha,
-      }));
-    },
+    versions,
     async workItems(_place, repositoryId, prId) {
       const data = await client.graphql<{
         repository: {

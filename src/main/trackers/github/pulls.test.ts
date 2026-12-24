@@ -996,3 +996,212 @@ describe('githubPulls.active', () => {
     expect(queries).toEqual([]);
   });
 });
+
+describe('githubPulls.ended', () => {
+  const at = (hour: number) => `2026-12-16T${hour}:00:00Z`;
+  const by = (login: string, type = 'User') => ({ user: { login, type } });
+  const PULL = '/repos/acme/web/pulls/7';
+  type Row = Record<string, unknown>;
+
+  /** Pull request 7 of ann, opened at 10 and merged at 20, with a commit at each of `pushes`. */
+  function setup(o: {
+    pull?: Row;
+    reviews?: Row[];
+    inline?: Row[];
+    talk?: Row[];
+    pushes?: number[];
+  }) {
+    const gh = fakeGithub(
+      {
+        [`GET ${PULL}`]: {
+          body: {
+            number: 7,
+            state: 'closed',
+            merged_at: at(20),
+            ...by('ann'),
+            ...o.pull,
+          },
+        },
+        [`GET ${PULL}/reviews`]: { body: o.reviews ?? [] },
+        [`GET ${PULL}/comments`]: { body: o.inline ?? [] },
+        'GET /repos/acme/web/issues/7/comments': { body: o.talk ?? [] },
+      },
+      () =>
+        o.pushes
+          ? {
+              body: {
+                data: {
+                  repository: {
+                    pullRequest: {
+                      createdAt: at(10),
+                      baseRefOid: 'base0',
+                      headRefOid: 'none',
+                      pushes: { totalCount: 0 },
+                      commits: {
+                        totalCount: o.pushes.length,
+                        nodes: o.pushes.map((h) => ({
+                          commit: { oid: `c${h}`, committedDate: at(h) },
+                        })),
+                      },
+                    },
+                  },
+                },
+              },
+            }
+          : { status: 500 },
+    );
+    const pulls = githubPulls(
+      new GitHubClient(async () => 't', gh.fetch),
+      scope,
+      async () => 'me',
+    );
+    return {
+      ended: () => pulls.ended(repo, { id: 7, repositoryId: 'web' }),
+      calls: gh.calls,
+    };
+  }
+  const review = (state: string, over: Row = {}) => ({
+    id: 1,
+    state,
+    body: '',
+    submitted_at: at(12),
+    ...by('bob'),
+    ...over,
+  });
+  const comment = (over: Row = {}) => ({
+    id: 5,
+    body: 'Made-up words',
+    created_at: at(12),
+    ...by('bob'),
+    ...over,
+  });
+
+  it.each([
+    ['active', { state: 'open', merged_at: null }],
+    ['abandoned', { merged_at: null }],
+  ])('gives %s without reading comments', async (status, pull) => {
+    const { ended, calls } = setup({ pull });
+    expect(await ended()).toEqual({ status });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each<[string, Parameters<typeof setup>[0], boolean]>([
+    ['no comments', { pushes: [11, 13] }, false],
+    [
+      'a colleague’s comment, then a push',
+      { talk: [comment()], pushes: [11, 13] },
+      true,
+    ],
+    [
+      'a colleague’s comment on a line, then a push',
+      { inline: [comment()], pushes: [11, 13] },
+      true,
+    ],
+    [
+      'a colleague’s comment and no push after',
+      { talk: [comment()], pushes: [11, 12] },
+      false,
+    ],
+    [
+      'the author’s own comment, then a push',
+      { talk: [comment(by('ann'))], pushes: [11, 13] },
+      false,
+    ],
+    [
+      'a Shellie bot’s comment, then a push',
+      {
+        talk: [comment({ body: 'Looks fine\n\nReviewer, by Shellie' })],
+        pushes: [11, 13],
+      },
+      false,
+    ],
+    [
+      'a GitHub app’s comment, then a push',
+      { talk: [comment(by('ci[bot]', 'Bot'))], pushes: [11, 13] },
+      false,
+    ],
+    [
+      'a review that says something, then a push',
+      {
+        reviews: [review('COMMENTED', { body: 'Made-up words' })],
+        pushes: [11, 13],
+      },
+      true,
+    ],
+    [
+      'a review without words, then a push',
+      { reviews: [review('COMMENTED')], pushes: [11, 13] },
+      false,
+    ],
+    [
+      'an approval that says something, then a push',
+      {
+        reviews: [review('APPROVED', { body: 'Made-up words' })],
+        pushes: [11, 13],
+      },
+      false,
+    ],
+    [
+      'a line comment written before a push and sent with its review after it',
+      {
+        reviews: [review('COMMENTED', { submitted_at: at(14) })],
+        inline: [comment({ pull_request_review_id: 1 })],
+        pushes: [11, 13],
+      },
+      false,
+    ],
+    [
+      'changes requested, a push, then approved',
+      {
+        reviews: [
+          review('CHANGES_REQUESTED'),
+          review('APPROVED', { id: 2, submitted_at: at(14) }),
+        ],
+        pushes: [11, 13],
+      },
+      true,
+    ],
+    [
+      'changes requested, then approved without a push',
+      {
+        reviews: [
+          review('CHANGES_REQUESTED'),
+          review('APPROVED', { id: 2, submitted_at: at(14) }),
+        ],
+        pushes: [11],
+      },
+      false,
+    ],
+    [
+      'changes requested that still stand, also after a later comment',
+      {
+        reviews: [
+          review('CHANGES_REQUESTED'),
+          review('COMMENTED', { id: 2, submitted_at: at(14) }),
+        ],
+        pushes: [11],
+      },
+      true,
+    ],
+    [
+      'changes requested only after the merge',
+      {
+        reviews: [review('CHANGES_REQUESTED', { submitted_at: at(21) })],
+        pushes: [11],
+      },
+      false,
+    ],
+  ])('merged with %s', async (_name, o, asked) => {
+    expect(await setup(o).ended()).toEqual({ status: 'completed', asked });
+  });
+
+  it('needs the push times only when a comment counts', async () => {
+    expect(await setup({}).ended()).toEqual({
+      status: 'completed',
+      asked: false,
+    });
+    await expect(setup({ talk: [comment()] }).ended()).rejects.toThrow(
+      TrackerError,
+    );
+  });
+});

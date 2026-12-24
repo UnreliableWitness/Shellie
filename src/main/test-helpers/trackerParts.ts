@@ -49,6 +49,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'findOpen',
     'create',
     'state',
+    'ended',
     'pulse',
     'link',
     'get',
