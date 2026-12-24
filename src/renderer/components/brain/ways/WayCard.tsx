@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef } from 'react';
 import { plural } from '../../../../shared/text';
-import { WAY_LIMITS, whenOf, type WayRow } from '../../../../shared/ways';
+import {
+  WAY_LIMITS,
+  whenOf,
+  type WayRow,
+  type WayStep,
+} from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { useWaysAct } from './useWays';
@@ -10,6 +15,10 @@ export const whenLine = (w: { when: string; title: string }): string => {
   const when = whenOf(w.when);
   return when ? `When ${when}` : w.title;
 };
+
+/** What to do, as the one field of the words shows it. */
+export const doLine = (w: { steps: WayStep[] }): string =>
+  w.steps.map((s) => s.do).join(' ');
 
 /** Words being changed, and where the cursor is in them (`caret` null: at the end). */
 export type WayDraft = {
@@ -101,7 +110,15 @@ export function WayCard({
           }}
           onSave={(words) =>
             void run('ways-change', () =>
-              api().invoke('brain:ways:save', brainId, way.page, words),
+              api().invoke('brain:ways:save', brainId, way.page, {
+                when: words.when,
+                // One field for all steps: they stay as they are unless it was changed.
+                steps:
+                  words.do === doLine(way).trim()
+                    ? way.steps
+                    : [{ do: words.do, needs: '', outside: false }],
+                ends: way.ends,
+              }),
             ).then((ok) => {
               if (ok) onDraft(null);
             })
@@ -110,7 +127,7 @@ export function WayCard({
       ) : (
         <>
           <h3 id={id}>{whenLine(way)}</h3>
-          <p>{way.steps.map((s) => s.do).join(' ')}</p>
+          <p>{doLine(way)}</p>
           <div className="brain-way-foot">
             <span className="muted small brain-way-seen">
               <SeenIn way={way} />

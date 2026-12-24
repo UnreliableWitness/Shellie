@@ -547,7 +547,7 @@ describe('brain handlers', () => {
       expect(trained).toEqual([['branch-feature-basket'], []]);
       expect(events.at(-1)).toEqual([
         'brain.ways',
-        { action: 'train', work: 0, ways: 0, dropped: 0 },
+        { action: 'train', work: 0, ways: 0, changes: 0, dropped: 0 },
       ]);
     });
 

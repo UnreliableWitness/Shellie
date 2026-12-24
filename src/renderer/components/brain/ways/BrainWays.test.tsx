@@ -64,12 +64,13 @@ const steps = (what: string) => ({
 });
 const STAGED: WaysView = view({
   ways: [],
-  training: { state: 'review', done: 2, of: 2, reason: null },
+  training: { state: 'idle', done: 2, of: 2, reason: null },
   staged: [
     {
       id: 's1',
       work: 'item-1',
       title: 'Login page',
+      from: 'finish',
       ways: [
         {
           id: 'a',
@@ -91,6 +92,7 @@ const STAGED: WaysView = view({
       id: 's2',
       work: 'item-2',
       title: 'Export to Excel',
+      from: 'finish',
       ways: [
         {
           id: 'c',
@@ -274,7 +276,7 @@ describe('BrainWays: the ways', () => {
     expect(args('brain:ways:save')).toEqual([
       'b1',
       'wiki/way-mockup.md',
-      { when: 'a screen changes', do: 'Make a mockup first.' },
+      { when: 'a screen changes', ...steps('Make a mockup first.') },
     ]);
     expect(
       within(await card('When it is mockup')).getByRole('button', {
@@ -684,7 +686,7 @@ describe('BrainWays: the training', () => {
     const s = setup(STAGED, {
       'brain:ways:accept': () => {
         s.now.view = view();
-        return { ways: 2 };
+        return { ways: 2, changes: 0 };
       },
     });
     const boxes = await screen.findAllByRole('checkbox');
@@ -698,7 +700,59 @@ describe('BrainWays: the training', () => {
       screen.getByRole('button', { name: 'Add to the brain' }),
     );
     await section('Pinned · 1');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', ['a', 'c'], ['b']]);
+    expect(s.args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'a' }, { id: 'c' }],
+      ['b'],
+    ]);
+  });
+
+  it('shows what waits while a training runs, a proposed change apart', async () => {
+    const [first] = STAGED.staged;
+    setup({
+      ...STAGED,
+      ways: [way('tidy')],
+      training: { state: 'running', done: 1, of: 4, reason: null },
+      staged: [
+        {
+          ...first,
+          ways: [
+            first.ways[0],
+            { ...first.ways[1], known: 'wiki/way-tidy.md' },
+          ],
+        },
+      ],
+    });
+    await screen.findByText('Reading task 2 of 4');
+    expect(screen.getByRole('list', { name: 'New' })).toHaveTextContent(
+      'When it is a',
+    );
+    expect(
+      screen.getByRole('list', { name: 'Proposed changes' }),
+    ).toHaveTextContent('When it is b Do b.');
+    expect(screen.queryByText('Already in the brain, seen again')).toBeNull();
+  });
+
+  it('keeps the steps of a way when only its When is changed', async () => {
+    const two = [
+      { do: 'Ask.', needs: 'A key', outside: true },
+      { do: 'Write.', needs: '', outside: false },
+    ];
+    const { args } = setup(
+      view({ ways: [way('two', { steps: two, ends: 'It works' })] }),
+      { 'brain:ways:save': () => undefined },
+    );
+    await press('When it is two', 'Change');
+    fireEvent.change(screen.getByRole('textbox', { name: 'When' }), {
+      target: { value: 'it is new' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(args('brain:ways:save')?.[2]).toEqual({
+      when: 'it is new',
+      steps: two,
+      ends: 'It works',
+    });
   });
 
   it('has one row for a way that was found more than once, and one tick for all of it', async () => {
@@ -712,29 +766,38 @@ describe('BrainWays: the training', () => {
     const { args } = setup(
       view({
         ways: [way('tidy')],
-        training: { state: 'review', done: 3, of: 3, reason: null },
+        training: { state: 'idle', done: 3, of: 3, reason: null },
         staged: [
           {
             id: 's1',
             work: 'item-1',
             title: 'Login page',
-            ways: [found('a', null), found('k', 'wiki/way-tidy.md')],
+            from: 'finish',
+            ways: [
+              found('a', null),
+              { ...found('k', 'wiki/way-tidy.md'), steps: [] },
+            ],
           },
           {
             id: 's2',
             work: 'item-2',
             title: 'Export to Excel',
-            ways: [found('b', 'staged:a'), found('m', 'wiki/way-tidy.md')],
+            from: 'finish',
+            ways: [
+              found('b', 'staged:a'),
+              { ...found('m', 'wiki/way-tidy.md'), steps: [] },
+            ],
           },
           {
             id: 's3',
             work: 'item-3',
             title: 'Nightly import',
+            from: 'finish',
             ways: [found('c', 'staged:b'), found('d', null)],
           },
         ],
       }),
-      { 'brain:ways:accept': () => ({ ways: 1 }) },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0 }) },
     );
     const a = await screen.findByRole('checkbox', { name: /When it is a/ });
     expect(a.closest('li')).toHaveTextContent(
@@ -761,10 +824,10 @@ describe('BrainWays: the training', () => {
     );
     const [, keep, drop] = args('brain:ways:accept') as [
       string,
-      string[],
+      { id: string }[],
       string[],
     ];
-    expect(keep.toSorted()).toEqual(['d', 'k', 'm']);
+    expect(keep.map((k) => k.id).toSorted()).toEqual(['d', 'k', 'm']);
     expect(drop.toSorted()).toEqual(['a', 'b', 'c']);
   });
 
@@ -779,23 +842,24 @@ describe('BrainWays: the training', () => {
     const { args } = setup(
       view({
         ways: [way('gone', { state: 'removed' })],
-        training: { state: 'review', done: 1, of: 1, reason: null },
+        training: { state: 'idle', done: 1, of: 1, reason: null },
         staged: [
           {
             id: 's1',
             work: 'item-1',
             title: 'Login page',
+            from: 'finish',
             ways: [found('a', null), found('g', 'wiki/way-gone.md')],
           },
         ],
       }),
-      { 'brain:ways:accept': () => ({ ways: 1 }) },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0 }) },
     );
     expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('button', { name: 'Add to the brain' }),
     );
-    expect(args('brain:ways:accept')).toEqual(['b1', ['a'], ['g']]);
+    expect(args('brain:ways:accept')).toEqual(['b1', [{ id: 'a' }], ['g']]);
   });
 
   it('keeps the list and the ticks when it could not be added', async () => {

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { WaysQueue, type WorkToLearn } from './WaysQueue';
+import { stagedKey, WaysQueue, type WorkToLearn } from './WaysQueue';
 
 let dir: string;
 let file: string;
@@ -30,7 +30,7 @@ const way = {
 };
 
 describe('WaysQueue', () => {
-  it('joins the sessions of the same work, and a finished task is never held for a look', async () => {
+  it('joins the sessions of the same work, and a finished task stays finished', async () => {
     const q = new WaysQueue(file);
     await q.add(work());
     await q.add(
@@ -95,14 +95,22 @@ describe('WaysQueue', () => {
     await q.add(work());
     await q.stageDone(
       'b1',
-      { work: 'item-7', title: 'One', ways: [way, way] },
+      { work: 'item-7', title: 'One', from: 'training', ways: [way, way] },
       ['s1'],
     );
     // One write: it never waits for a look and to be read again at once.
     expect(q.pending('b1')).toEqual([]);
     expect(q.wasRead('b1', 's1')).toBe(true);
-    await q.stageDone('b1', { work: 'item-8', title: 'Two', ways: [way] }, []);
-    await q.stageDone('b1', { work: 'item-9', title: 'None', ways: [] }, []);
+    await q.stageDone(
+      'b1',
+      { work: 'item-8', title: 'Two', from: 'training', ways: [way] },
+      [],
+    );
+    await q.stageDone(
+      'b1',
+      { work: 'item-9', title: 'None', from: 'training', ways: [] },
+      [],
+    );
     expect(q.staged('b1')).toHaveLength(2);
     const [one, two] = q.staged('b1');
     const ids = [...one.ways, ...two.ways].map((w) => w.id);
@@ -165,16 +173,55 @@ describe('WaysQueue', () => {
     expect(q.pending('b1')).toHaveLength(1);
   });
 
-  it('stages nothing of work whose finish is being written at that moment', async () => {
+  it('reads staged ways of another shape as none, and keeps the rest of the file', async () => {
     const q = new WaysQueue(file);
     await q.add(work());
-    const [, staged] = await Promise.all([
-      q.add(work({ from: 'finish' })),
-      q.stageDone('b1', { work: 'item-7', title: 'One', ways: [way] }, ['s1']),
+    await q.done('b1', 'item-1', ['s9']);
+    const saved = JSON.parse(await fs.readFile(file, 'utf8')) as object;
+    const old = { id: 'w', known: null, title: 'T', when: 'W', do: 'D' };
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        ...saved,
+        staged: {
+          b1: [{ id: 's', work: 'item-1', title: 'One', ways: [old] }],
+        },
+      }),
+    );
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.staged('b1')).toEqual([]);
+    expect(next.pending('b1')).toEqual([work()]);
+    expect(next.wasRead('b1', 's9')).toBe(true);
+    expect(await fs.readdir(dir)).toEqual(['ways.json']);
+  });
+
+  it('takes out what only repeats a way that was left out, and points the rest at the page', async () => {
+    const q = new WaysQueue(file);
+    const stage = async (known: string | null) => {
+      await q.stageDone(
+        'b1',
+        {
+          work: 'item-7',
+          title: 'One',
+          from: 'finish',
+          ways: [{ ...way, known, steps: known === null ? way.steps : [] }],
+        },
+        [],
+      );
+      return q.staged('b1').at(-1)!.ways[0].id;
+    };
+    const kept = await stage(null);
+    const left = await stage(null);
+    const again = await stage(stagedKey(kept));
+    await stage(stagedKey(await stage(stagedKey(left))));
+    const page = 'wiki/way-small-steps.md';
+    await q.clearStaged('b1', [kept, left], new Map([[stagedKey(kept), page]]));
+    expect(q.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { id: again, known: page },
     ]);
-    expect(staged).toBe(false);
-    expect(q.staged('b1')).toEqual([]);
-    expect(q.pending('b1')).toHaveLength(1);
+    expect(q.becamePage(stagedKey(kept))).toBe(page);
+    expect(q.becamePage(stagedKey(left))).toBeUndefined();
   });
 
   it('moves a file it cannot read aside and starts empty', async () => {

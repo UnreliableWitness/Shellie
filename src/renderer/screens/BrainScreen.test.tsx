@@ -117,6 +117,7 @@ describe('BrainScreen', () => {
       id,
       work: `item-${id}`,
       title: 'Login page',
+      from: 'finish' as const,
       ways: ['1', '2'].map((n) => ({
         id: id + n,
         known: id === 'b' && n === '2' ? 'staged:a2' : null,
@@ -130,7 +131,7 @@ describe('BrainScreen', () => {
       'brain:ways:view': () => ({
         ready: true,
         ways: [],
-        training: { state: 'review', done: 2, of: 2, reason: null },
+        training: { state: 'idle', done: 2, of: 2, reason: null },
         staged: [staged('a'), staged('b')],
       }),
     });

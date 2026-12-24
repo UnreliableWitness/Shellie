@@ -202,21 +202,28 @@ export type WayRow = {
 
 const StagedWaySchema = z.object({
   id: z.string(),
-  /** The page that says the same, or `staged:<id>` for another way that waits; null for a new one. */
+  /**
+   * Null for a new way; a page for a proposed change of it, or, without steps, for one more task it was seen in;
+   * `staged:<id>` for a way that waits here too and was seen again.
+   */
   known: z.string().nullable(),
   title: z.string(),
   when: z.string(),
-  /** Empty for a known way walked as the brain has it. */
+  /** Empty for a way that was only seen again. */
   steps: z.array(WayStepSchema),
   ends: z.string(),
 });
+export type StagedWay = z.infer<typeof StagedWaySchema>;
+/** A way's words as a person sends them. */
+export type WayWords = { when: string; steps: WayStep[]; ends: string };
 export const StagedSchema = z.object({
   id: z.string(),
   work: z.string(),
   title: z.string(),
+  from: z.enum(['finish', 'training']),
   ways: z.array(StagedWaySchema),
 });
-/** What the training found in one piece of work, waiting for a person's look. */
+/** What one piece of work showed that waits for a person's look. */
 export type Staged = z.infer<typeof StagedSchema>;
 
 /** What the training would read on this computer for a brain. Work is counted, not sessions, unless it says so. */
@@ -246,14 +253,15 @@ export type WaysView = {
   ways: WayRow[];
   /**
    * `running` while work of the training has a job; `paused` when work is left and none has one (`train` goes on with
-   * it); `review` when only a person's look is left. `reason`: why the last job failed, when paused; null when none did.
+   * it). `reason`: why the last job failed, when paused; null when none did.
    */
   training: {
-    state: 'idle' | 'running' | 'paused' | 'review';
+    state: 'idle' | 'running' | 'paused';
     done: number;
     of: number;
     reason: 'sign-in' | 'usage' | 'other' | null;
   };
+  /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
 };
 

@@ -7,6 +7,7 @@ const staged = (...known: (string | null)[]): Staged[] =>
     id: `s${i}`,
     work: `item-${i}`,
     title: `Task ${i}`,
+    from: 'finish',
     ways: [
       {
         id: `${i}`,
@@ -51,6 +52,25 @@ describe('reviewRows', () => {
     ]);
     expect(r.rows.map((x) => x.ids)).toEqual([['2']]);
     expect(r.removed).toEqual(['0', '1']);
+  });
+
+  it('tells a proposed change from a way only seen again, in the words proposed', () => {
+    const s = staged(PAGE, PAGE, 'staged:1');
+    s[1].ways[0].steps = [{ do: 'Do it so.', needs: '', outside: false }];
+    expect(reviewRows(s, [{ page: PAGE, state: 'trying' }]).rows).toMatchObject(
+      [
+        {
+          ids: ['0', '1', '2'],
+          change: true,
+          when: 'it is 1',
+          do: 'Do it so.',
+        },
+      ],
+    );
+    expect(
+      reviewRows(staged(PAGE), [{ page: PAGE, state: 'trying' }]).rows[0]
+        .change,
+    ).toBe(false);
   });
 
   it('ends on ways that name each other', () => {

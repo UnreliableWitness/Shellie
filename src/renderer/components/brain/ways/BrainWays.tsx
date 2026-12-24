@@ -4,7 +4,7 @@ import { whenOf, type WayRow, type WayState } from '../../../../shared/ways';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { Training } from './Training';
 import type { Ways } from './useWays';
-import { WayCard, type WayDraft } from './WayCard';
+import { doLine, WayCard, type WayDraft } from './WayCard';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -39,7 +39,7 @@ export function BrainWays({
         next.set(way.page, {
           ...(was.get(way.page) ?? {
             when: whenOf(way.when),
-            do: way.steps.map((s) => s.do).join(' '),
+            do: doLine(way),
             at: { field: 'when', caret: null },
           }),
           ...patch,

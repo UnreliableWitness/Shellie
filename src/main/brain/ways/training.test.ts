@@ -7,9 +7,11 @@ import type { Repo, Task } from '../../../shared/types';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
+import { WAY_CHANGED_MESSAGE, WAYS_LEARNED_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { readSightings, readWays, setWay } from './store';
 import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
+import type { LearnedWay } from './waysAnswer';
 import { createWaysHooks } from './waysHooks';
 import { stagedKey, WaysQueue } from './WaysQueue';
 
@@ -48,6 +50,16 @@ const session = (over: Partial<FoundSession>): FoundSession => ({
   ...over,
 });
 const brain = (id: string) => ({ id, path: brainDir }) as Brain;
+/** What `accept` is given to keep ways as they are. */
+const as = (...ids: string[]) => ids.map((id) => ({ id }));
+/** A way that waits, seen again. */
+const seen = (known: string) => ({
+  known,
+  title: '',
+  when: '',
+  steps: [],
+  ends: '',
+});
 const way = (title: string, known: string | null = null) => ({
   known,
   title,
@@ -56,7 +68,10 @@ const way = (title: string, known: string | null = null) => ({
   ends: '',
 });
 
-function setup(sessions: FoundSession[]) {
+function setup(
+  sessions: FoundSession[],
+  actionsGit: Pick<GitClient, 'run'> = git,
+) {
   const queue = new WaysQueue(path.join(data, 'ways.json'));
   const jobs: BrainJob[] = [];
   const events: unknown[] = [];
@@ -95,7 +110,7 @@ function setup(sessions: FoundSession[]) {
   const topOf = vi.fn(gitTopOf(git));
   const clock = { now: NOW };
   const actions = createWaysActions({
-    git,
+    git: actionsGit,
     queue,
     hooks,
     sessions: async () => sessions,
@@ -152,7 +167,10 @@ describe('the training', () => {
       claudeKeepsDays: 30,
     });
     expect(t.events).toEqual([
-      ['brain.ways', { action: 'survey', work: 2, ways: 0, dropped: 0 }],
+      [
+        'brain.ways',
+        { action: 'survey', work: 2, ways: 0, changes: 0, dropped: 0 },
+      ],
     ]);
   });
 
@@ -208,7 +226,7 @@ describe('the training', () => {
     await t.actions.train(one);
     await t.queue.stageDone(
       'b1',
-      { work: 'w', title: 'w', ways: [way('a')] },
+      { work: 'w', title: 'w', from: 'training', ways: [way('a')] },
       [],
     );
     await t.actions.place(one, loose, false);
@@ -268,7 +286,7 @@ describe('the training', () => {
     await t.actions.train(one);
     await t.queue.stageDone(
       'b1',
-      { work: 'branch-a', title: 'a', ways: [way('one')] },
+      { work: 'branch-a', title: 'a', from: 'training', ways: [way('one')] },
       ['a'],
     );
     t.jobs[0].status = 'done';
@@ -286,10 +304,6 @@ describe('the training', () => {
       of: 3,
       reason: 'sign-in',
     });
-    const [staged] = t.queue.staged('b1')[0].ways;
-    await expect(t.actions.accept(one, [staged.id], [])).rejects.toThrow(
-      'Wait until the training has finished, or stop it first.',
-    );
     t.sessions.push(session({ id: 'd', branch: 'd' }));
     expect(await t.actions.train(one)).toEqual({ work: 3 });
     expect(t.jobs.slice(3).map((j) => j.input)).toEqual([
@@ -304,7 +318,6 @@ describe('the training', () => {
       reason: null,
     });
     expect(await t.actions.train(one)).toEqual({ work: 0 });
-    await expect(t.actions.accept(one, [staged.id], [])).rejects.toThrow();
     t.fail(t.jobs[3], 'out-of-usage');
     t.fail(t.jobs[4], 'out-of-usage');
     t.fail(t.jobs[5], 'out-of-usage');
@@ -434,7 +447,7 @@ describe('the training', () => {
     await t.actions.train(brain('b1'));
     await t.queue.stageDone(
       'b1',
-      { work: 'branch-a', title: 'a', ways: [way('one')] },
+      { work: 'branch-a', title: 'a', from: 'training', ways: [way('one')] },
       ['a'],
     );
     const next = setup(all);
@@ -452,7 +465,7 @@ describe('the training', () => {
     await next.actions.stop(brain('b1'));
     expect(next.jobs.map((j) => j.status)).toEqual(['stopped', 'stopped']);
     expect(await next.actions.view(brain('b1'))).toMatchObject({
-      training: { state: 'review', done: 1, of: 1 },
+      training: { state: 'idle', done: 1, of: 1 },
       staged: [{ work: 'branch-a' }],
     });
     // Stopped is not read: a new start takes it up again.
@@ -461,8 +474,12 @@ describe('the training', () => {
 
   it('adds the kept ways only, in one commit; a way that says the same as another is one page', async () => {
     const t = setup([]);
-    const stage = async (work: string, ways: ReturnType<typeof way>[]) => {
-      await t.queue.stageDone('b1', { work, title: work, ways }, []);
+    const stage = async (work: string, ways: LearnedWay[]) => {
+      await t.queue.stageDone(
+        'b1',
+        { work, title: work, from: 'training', ways },
+        [],
+      );
       return t.queue
         .staged('b1')
         .at(-1)!
@@ -470,52 +487,53 @@ describe('the training', () => {
     };
     const [a, b] = await stage('w1', [way('a'), way('b')]);
     const [againA, againB] = await stage('w2', [
-      way('same as a', stagedKey(a)),
-      way('same as b', stagedKey(b)),
+      seen(stagedKey(a)),
+      seen(stagedKey(b)),
     ]);
     const [c] = await stage('w3', [way('c')]);
-    const [later] = await stage('w4', [way('later', stagedKey(a))]);
+    const [later] = await stage('w4', [seen(stagedKey(a))]);
     const before = await commits();
     expect(
-      await t.actions.accept(brain('b1'), [a, againA, againB], [b, c]),
-    ).toEqual({ ways: 2 });
+      await t.actions.accept(brain('b1'), as(a, againA, againB), [b, c]),
+    ).toEqual({ ways: 1, changes: 0 });
     expect(await commits()).toBe(before + 1);
     expect(
       (await readWays(brainDir)).map((w) => [
         w.page,
         w.seenIn.map((s) => s.work).sort(),
       ]),
-    ).toEqual([
-      ['wiki/way-a.md', ['w1', 'w2']],
-      ['wiki/way-same-as-b.md', ['w2']],
-    ]);
+    ).toEqual([['wiki/way-a.md', ['w1', 'w2']]]);
     expect((await readSightings(brainDir)).map((s) => s.from)).toEqual([
       'training',
       'training',
     ]);
     expect(t.events.at(-1)).toEqual([
       'brain.ways',
-      { action: 'accepted', work: 2, ways: 2, dropped: 2 },
+      { action: 'accepted', work: 2, ways: 1, changes: 0, dropped: 2 },
     ]);
     // What still waits names the page now.
     expect(t.queue.staged('b1')).toMatchObject([
       { work: 'w4', ways: [{ id: later, known: 'wiki/way-a.md' }] },
     ]);
-    await t.actions.accept(brain('b1'), [later], []);
-    expect(await readWays(brainDir)).toHaveLength(2);
+    await t.actions.accept(brain('b1'), as(later), []);
+    expect((await readWays(brainDir))[0].seenIn).toHaveLength(3);
+    expect(await readWays(brainDir)).toHaveLength(1);
     expect(t.queue.staged('b1')).toEqual([]);
   });
 
   it('makes no double of a page with the same words, and no commit when nothing is kept', async () => {
     const t = setup([]);
-    const s = { title: 'w', ways: [way('a')] };
+    const s = { title: 'w', from: 'training' as const, ways: [way('a')] };
     await t.queue.stageDone('b1', { work: 'w1', ...s }, []);
     await t.queue.stageDone('b1', { work: 'w2', ...s }, []);
     const ids = t.queue.staged('b1').flatMap((x) => x.ways.map((w) => w.id));
-    expect(await t.actions.accept(brain('b1'), ids, [])).toEqual({ ways: 1 });
+    expect(await t.actions.accept(brain('b1'), as(...ids), [])).toEqual({
+      ways: 1,
+      changes: 0,
+    });
     await t.queue.stageDone('b1', { work: 'w3', ...s }, []);
     const [third] = t.queue.staged('b1')[0].ways;
-    await t.actions.accept(brain('b1'), [third.id], []);
+    await t.actions.accept(brain('b1'), as(third.id), []);
     expect(await readWays(brainDir)).toMatchObject([
       { page: 'wiki/way-a.md', seenIn: [{}, {}, {}] },
     ]);
@@ -524,6 +542,7 @@ describe('the training', () => {
     const [fourth] = t.queue.staged('b1')[0].ways;
     expect(await t.actions.accept(brain('b1'), [], [fourth.id])).toEqual({
       ways: 0,
+      changes: 0,
     });
     expect(await commits()).toBe(before);
     expect(t.queue.staged('b1')).toEqual([]);
@@ -533,23 +552,29 @@ describe('the training', () => {
     const t = setup([]);
     await t.queue.stageDone(
       'b1',
-      { work: 'w1', title: 'w', ways: [way('a')] },
+      { work: 'w1', title: 'w', from: 'training', ways: [way('a')] },
       [],
     );
     await t.actions.accept(
       brain('b1'),
-      [t.queue.staged('b1')[0].ways[0].id],
+      as(t.queue.staged('b1')[0].ways[0].id),
       [],
     );
     await t.queue.stageDone(
       'b1',
-      { work: 'w2', title: 'w', ways: [way('x', 'wiki/way-a.md')] },
+      {
+        work: 'w2',
+        title: 'w',
+        from: 'training',
+        ways: [seen('wiki/way-a.md')],
+      },
       [],
     );
     await setWay(git, brainDir, 'wiki/way-a.md', 'removed');
     const [x] = t.queue.staged('b1')[0].ways;
-    expect(await t.actions.accept(brain('b1'), [x.id], [])).toEqual({
+    expect(await t.actions.accept(brain('b1'), as(x.id), [])).toEqual({
       ways: 0,
+      changes: 0,
     });
     expect(await readWays(brainDir)).toHaveLength(1);
   });
@@ -558,18 +583,22 @@ describe('the training', () => {
     const t = setup([]);
     await t.queue.stageDone(
       'b1',
-      { work: 'w1', title: 'w', ways: [way('a')] },
+      { work: 'w1', title: 'w', from: 'training', ways: [way('a')] },
       [],
     );
     await t.actions.accept(
       brain('b1'),
-      [t.queue.staged('b1')[0].ways[0].id],
+      as(t.queue.staged('b1')[0].ways[0].id),
       [],
     );
     await t.actions.set(brain('b1'), 'wiki/way-a.md', 'pinned');
     await t.actions.save(brain('b1'), 'wiki/way-a.md', {
       when: 'One\ntwo',
-      do: 'x'.repeat(900),
+      steps: [
+        { do: 'x'.repeat(900), needs: 'A key', outside: true },
+        { do: 'Then y', needs: '', outside: false },
+      ],
+      ends: 'It works',
     });
     const [row] = await readWays(brainDir);
     expect(row).toMatchObject({
@@ -577,14 +606,217 @@ describe('the training', () => {
       when: 'One two',
       setByPerson: true,
     });
-    expect(row.steps).toHaveLength(1);
+    expect(row.ends).toBe('It works');
+    expect(row.steps).toMatchObject([
+      { needs: 'A key', outside: true },
+      { do: 'Then y' },
+    ]);
     expect(row.steps[0].do).toHaveLength(200);
+    await expect(
+      t.actions.save(brain('b1'), 'wiki/way-a.md', {
+        when: 'x',
+        do: 'y',
+      } as never),
+    ).rejects.toThrow('could not be read');
     await expect(
       t.actions.set(brain('b1'), 'wiki/orders.md', 'removed'),
     ).rejects.toThrow();
     await expect(
       t.actions.set(brain('b1'), 'wiki/way-a.md', 'gone' as never),
     ).rejects.toThrow();
+  });
+});
+
+describe('the look', () => {
+  const PAGE = 'wiki/way-a.md';
+  const one = () => brain('b1');
+  const words = (what: string) => ({
+    when: `it is ${what}`,
+    steps: [{ do: what, needs: 'A `key`', outside: true }],
+    ends: `${what} works`,
+  });
+  type T = ReturnType<typeof setup>;
+  const stage = async (
+    t: T,
+    work: string,
+    ways: LearnedWay[],
+    from: 'finish' | 'training' = 'finish',
+  ) => {
+    await t.queue.stageDone('b1', { work, title: work, from, ways }, []);
+    return t.queue
+      .staged('b1')
+      .at(-1)!
+      .ways.map((w) => w.id);
+  };
+  /** A brain with the way `a`, seen in w0. */
+  const withA = async (actionsGit: Pick<GitClient, 'run'> = git) => {
+    const t = setup([], actionsGit);
+    const ids = await stage(t, 'w0', [way('a')]);
+    await t.actions.accept(one(), as(...ids), []);
+    return t;
+  };
+  const subjects = async (count: number) =>
+    (await git.run(brainDir, ['log', `-${count}`, '--format=%s']))
+      .trim()
+      .split('\n');
+
+  it('takes the ways given while a training runs or is paused, and no others', async () => {
+    const t = setup([
+      session({ id: 'x', branch: 'x' }),
+      session({ id: 'y', branch: 'y' }),
+    ]);
+    const [a, b] = await stage(t, 'w1', [way('a'), way('b')]);
+    await t.actions.train(one());
+    expect((await t.actions.view(one())).training.state).toBe('running');
+    expect(await t.actions.accept(one(), as(a), [])).toEqual({
+      ways: 1,
+      changes: 0,
+    });
+    expect((await readSightings(brainDir)).map((s) => s.from)).toEqual([
+      'finish',
+    ]);
+    for (const j of t.jobs) t.fail(j, 'out-of-usage');
+    const v = await t.actions.view(one());
+    expect(v.training.state).toBe('paused');
+    expect(v.staged.flatMap((s) => s.ways.map((w) => w.id))).toEqual([b]);
+    await t.actions.accept(one(), as(b), []);
+    expect(await readWays(brainDir)).toHaveLength(2);
+  });
+
+  it('writes a new way in the words a person made of it', async () => {
+    const t = setup([]);
+    const [a] = await stage(t, 'w1', [way('a')]);
+    await t.actions.accept(one(), [{ id: a, way: words('Mine') }], []);
+    expect(await readWays(brainDir)).toMatchObject([
+      { page: PAGE, ...words('Mine'), setByPerson: true, seenIn: [{}] },
+    ]);
+    // Not as Shellie's own: a clash with a colleague's page would lose it.
+    expect(await subjects(1)).toEqual([WAY_CHANGED_MESSAGE]);
+  });
+
+  it('puts a proposed change on its page, over what a person made of it meanwhile, and counts its work', async () => {
+    const t = await withA();
+    const change = { ...way('b', PAGE), ends: 'New end' };
+    const [plain] = await stage(t, 'w1', [change]);
+    await t.actions.save(one(), PAGE, words('Meanwhile'));
+    expect(await t.actions.accept(one(), as(plain), [])).toEqual({
+      ways: 0,
+      changes: 1,
+    });
+    expect(await subjects(2)).toEqual([
+      WAYS_LEARNED_MESSAGE,
+      WAY_CHANGED_MESSAGE,
+    ]);
+    const [row] = await readWays(brainDir);
+    expect(row).toMatchObject({
+      page: PAGE,
+      title: 'a',
+      when: change.when,
+      steps: change.steps,
+      ends: 'New end',
+    });
+    expect(row.seenIn.map((s) => s.work)).toEqual(['w0', 'w1']);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways',
+      { action: 'accepted', work: 1, ways: 0, changes: 1, dropped: 0 },
+    ]);
+    // Two for one page: a person's words before those as proposed.
+    const [first] = await stage(t, 'w2', [way('c', PAGE)]);
+    const [second] = await stage(t, 'w3', [way('d', PAGE)]);
+    expect(
+      await t.actions.accept(
+        one(),
+        [{ id: first }, { id: second, way: words('Mine') }],
+        [],
+      ),
+    ).toEqual({ ways: 0, changes: 1 });
+    expect(await readWays(brainDir)).toMatchObject([words('Mine')]);
+  });
+
+  it('drops a proposed change of a page that is removed or gone, and shows none of a page that is gone', async () => {
+    const t = await withA();
+    const [x] = await stage(t, 'w1', [way('b', PAGE)]);
+    await setWay(git, brainDir, PAGE, 'removed');
+    const before = await commits();
+    expect(await t.actions.accept(one(), as(x), [])).toEqual({
+      ways: 0,
+      changes: 0,
+    });
+    expect(t.queue.staged('b1')).toEqual([]);
+    const [y] = await stage(t, 'w2', [way('b', PAGE)]);
+    await stage(t, 'w3', [seen(stagedKey(y))]);
+    expect((await t.actions.view(one())).staged).toHaveLength(2);
+    await fs.rm(path.join(brainDir, PAGE));
+    expect((await t.actions.view(one())).staged).toEqual([]);
+    expect(await t.actions.accept(one(), as(y), [])).toEqual({
+      ways: 0,
+      changes: 0,
+    });
+    expect(await commits()).toBe(before);
+    expect(await readWays(brainDir)).toEqual([]);
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('does nothing the second time', async () => {
+    const t = setup([]);
+    const [a, b] = await stage(t, 'w1', [way('a'), way('b')]);
+    await t.actions.accept(one(), as(a), [b]);
+    const [before, events] = [await commits(), t.events.length];
+    expect(await t.actions.accept(one(), as(a, b), [b])).toEqual({
+      ways: 0,
+      changes: 0,
+    });
+    expect(await commits()).toBe(before);
+    expect(t.events).toHaveLength(events);
+  });
+
+  it('keeps everything on the list when a commit fails, and accepting again makes no double', async () => {
+    let fails = false;
+    const t = await withA({
+      run: ((cwd: string, args: string[], o?: never) =>
+        fails && args.includes('commit') && args.includes(WAYS_LEARNED_MESSAGE)
+          ? Promise.reject(new Error('no commit'))
+          : git.run(cwd, args, o)) as GitClient['run'],
+    });
+    const ids = await stage(t, 'w1', [way('b', PAGE), way('c')]);
+    fails = true;
+    await expect(t.actions.accept(one(), as(...ids), [])).rejects.toThrow(
+      'no commit',
+    );
+    expect(t.queue.staged('b1')[0].ways.map((w) => w.id)).toEqual(ids);
+    fails = false;
+    // Written, but the list could not be: the page is found by its words.
+    const clear = vi
+      .spyOn(t.queue, 'clearStaged')
+      .mockRejectedValueOnce(new Error('disk full'));
+    await expect(t.actions.accept(one(), as(...ids), [])).rejects.toThrow(
+      'disk full',
+    );
+    clear.mockRestore();
+    expect(await t.actions.accept(one(), as(...ids), [])).toEqual({
+      ways: 1,
+      changes: 1,
+    });
+    expect(await readWays(brainDir)).toHaveLength(2);
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('refuses words that say too little before it writes anything', async () => {
+    const t = setup([]);
+    const [a, b] = await stage(t, 'w1', [way('a'), way('b')]);
+    const before = await commits();
+    for (const [mine, why] of [
+      [{ ...words('x'), steps: [] }, 'what to do'],
+      [{ when: 'x' }, 'could not be read'],
+    ] as const)
+      await expect(
+        t.actions.accept(one(), [{ id: a }, { id: b, way: mine as never }], []),
+      ).rejects.toThrow(why);
+    await expect(t.actions.accept(one(), [a] as never, [])).rejects.toThrow(
+      'could not be read',
+    );
+    expect(await commits()).toBe(before);
+    expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
   });
 });
 

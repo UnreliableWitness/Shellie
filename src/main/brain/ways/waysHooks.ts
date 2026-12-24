@@ -1,8 +1,9 @@
 /**
  * The `ways` job's hooks: what a piece of work showed of how it goes well. The agent is given a masked digest of the
  * work's sessions and the ways already known, has no tools at all (Claude Code) or every permission denied (OpenCode),
- * and answers with JSON. Shellie checks each way against what the person typed; what a finished task showed goes into
- * the brain, what the training found waits for a person's look. Modelled on the `link` job (`links/linkHooks.ts`).
+ * and answers with JSON. Shellie checks each way against what the person typed. That a way the brain has was seen again
+ * goes into it at once; a new way and a change of one wait for a person's look, a finished task's too. Modelled on the
+ * `link` job (`links/linkHooks.ts`).
  *
  * The person's words stay out of the brain, the queue, the job's result, errors and logs. Shellie writes only new pages
  * and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and after a
@@ -16,6 +17,7 @@ import {
   type WayRow,
   type WaysView,
 } from '../../../shared/ways';
+import { plural } from '../../../shared/text';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
@@ -85,16 +87,16 @@ function workOf(job: Pick<BrainJob, 'input'>): string | null {
   }
 }
 
-/** What an answer gave, in one sentence. */
-function sentence(from: WorkToLearn['from'], ways: number, fresh: number) {
-  const did = from === 'finish' ? 'Learned' : 'Found';
-  if (ways === 0) return 'No way of working was found in this work.';
-  if (ways === 1)
-    return fresh
-      ? `${did} 1 new way of working.`
-      : 'Saw 1 known way of working again.';
-  return `${did} ${ways} ways of working, ${fresh || 'none'} of them new.`;
-}
+/** What came of an answer: `again` ways the brain has, and `look` that wait for a person. */
+const sentence = (again: number, look: number): string =>
+  [
+    ...(again ? [`${plural(again, 'way')} seen again.`] : []),
+    ...(look
+      ? [
+          `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Ways of working tab.`,
+        ]
+      : []),
+  ].join(' ') || 'Nothing to learn from this task.';
 
 /** A page of the brain, or a way that still waits for a look. */
 type KnownWay = Pick<WayRow, 'title' | 'when' | 'steps' | 'ends'>;
@@ -148,48 +150,63 @@ export function createWaysHooks(d: {
     }
   };
 
-  /** Writes what a finished task showed into the brain; the sentence says how much of it is new. */
-  const keep = async (
-    { work: w, title }: Before,
-    ways: LearnedWay[],
-  ): Promise<string> => {
-    const dir = d.brainDir(w.brainId);
-    const install = await d.installId();
-    const at = now();
+  /**
+   * Keeps what a piece of work showed: one more sighting of a way the brain has goes in at once, anything with words of
+   * its own waits for a person's look. Marks the work read, and says in one sentence what came of it. With the brain's
+   * git held, so ways are not accepted halfway.
+   */
+  const keep = (b: Before, ways: LearnedWay[]): Promise<string> => {
+    const { brainId, work } = b.work;
+    const dir = d.brainDir(brainId);
     return withBrainGit(dir, async () => {
-      const had = new Map((await readWays(dir)).map((r) => [r.page, r.state]));
-      const again = new Set(
-        ways.flatMap(({ known }) => {
-          const state = known === null ? undefined : had.get(known);
-          return known !== null && state && state !== 'removed' ? [known] : [];
-        }),
+      const install = await d.installId();
+      const pages = new Set(
+        (await readWays(dir))
+          .filter((r) => r.state !== 'removed')
+          .map((r) => r.page),
       );
-      await keepLearned(d.git, dir, {
-        work: w.work,
-        title,
-        install,
-        from: 'finish',
-        today: dayKey(at),
-        at: at.toISOString(),
-        ways,
-      });
-      const fresh = (await readWays(dir)).filter((r) => !had.has(r.page));
-      return sentence('finish', again.size + fresh.length, fresh.length);
+      const waiting = new Set(
+        d.queue
+          .staged(brainId)
+          .flatMap((s) => s.ways.map((w) => stagedKey(w.id))),
+      );
+      const again = new Map<string, LearnedWay>();
+      const look: LearnedWay[] = [];
+      for (const w of ways) {
+        if (w.known === null || waiting.has(w.known)) {
+          look.push(w);
+          continue;
+        }
+        // One that waited when the job began may have become a page meanwhile; one a person left out stays out.
+        const page = d.queue.becamePage(w.known) ?? w.known;
+        if (!pages.has(page)) continue;
+        if (w.steps.length) look.push(w);
+        else again.set(page, { ...w, known: page });
+      }
+      const at = now();
+      const of = {
+        work,
+        title: b.title,
+        // It may have been finished while the training read it.
+        from: pendingWork(brainId, work)?.from ?? b.work.from,
+      };
+      if (again.size)
+        await keepLearned(d.git, dir, {
+          ...of,
+          install,
+          today: dayKey(at),
+          at: at.toISOString(),
+          ways: [...again.values()],
+        });
+      if (look.length)
+        await d.queue.stageDone(brainId, { ...of, ways: look }, idsOf(b.work));
+      // What there was to keep is in the brain: work that stays in the queue is only read once more.
+      else
+        await d.queue
+          .done(brainId, work, idsOf(b.work))
+          .catch((e: unknown) => console.error('[brain] ways queue', e));
+      return sentence(again.size, look.length);
     });
-  };
-
-  /** Puts what the training found aside for a person's look; null when the work was finished while it was read. */
-  const stage = async (
-    { work: w, title }: Before,
-    ways: LearnedWay[],
-  ): Promise<string | null> => {
-    const s = { work: w.work, title, ways };
-    if (!(await d.queue.stageDone(w.brainId, s, idsOf(w)))) return null;
-    return sentence(
-      'training',
-      ways.length,
-      ways.filter((x) => x.known === null).length,
-    );
   };
 
   const pendingWork = (brainId: string, name: string | null) =>
@@ -232,13 +249,20 @@ export function createWaysHooks(d: {
       }
       const title = mask(work.title);
       const own = await opencodeRulePatterns(configs(dir));
-      const known = new Map<string, KnownWay>([
-        ...(await readWays(dir))
+      // Before the pages: one accepted in between is given as both, never as neither.
+      const waiting = d.queue.staged(job.brainId).flatMap((s) => s.ways);
+      const pages = new Map(
+        (await readWays(dir))
           .filter((w) => w.state !== 'removed')
           .map((w) => [w.page, w] as const),
-        // Finished work goes into the brain at once: only a page there can be what it says again.
-        ...(work.from === 'training' ? d.queue.staged(job.brainId) : [])
-          .flatMap((s) => s.ways)
+      );
+      const known = new Map<string, KnownWay>([
+        ...pages,
+        // Not one that only says another was seen again, nor a change of a page that is gone: that is never looked at.
+        ...waiting
+          .filter(
+            (w) => w.steps.length && (w.known === null || pages.has(w.known)),
+          )
           .map((w) => [stagedKey(w.id), w] as const),
       ]);
       before.set(job.brainId, {
@@ -309,13 +333,7 @@ export function createWaysHooks(d: {
         };
       });
       try {
-        const staged = b.work.from === 'training' ? await stage(b, ways) : null;
-        job.result = staged ?? (await keep(b, ways));
-        if (staged === null)
-          // The ways are in the brain: work that stays in the queue is only read once more.
-          await d.queue
-            .done(job.brainId, b.work.work, idsOf(b.work))
-            .catch((e: unknown) => console.error('[brain] ways queue', e));
+        job.result = await keep(b, ways);
       } catch (e) {
         console.error('[brain] ways could not be kept', e);
         throw new Error(NOT_KEPT, { cause: e });

@@ -8,6 +8,8 @@ export type ReviewRow = {
   ids: string[];
   /** The brain has it already: this only counts more tasks for it. */
   known: boolean;
+  /** A tick replaces the steps the brain has with these. */
+  change: boolean;
   title: string;
   when: string;
   do: string;
@@ -54,6 +56,7 @@ export function reviewRows(
         key,
         ids: [],
         known: pages.has(key),
+        change: false,
         title: w.title,
         when: w.when,
         do: w.steps.map((s) => s.do).join(' '),
@@ -61,6 +64,11 @@ export function reviewRows(
       };
       rows.set(key, row);
       row.ids.push(w.id);
+      if (w.known === key && w.steps.length && !row.change) {
+        row.change = true;
+        row.when = w.when;
+        row.do = w.steps.map((s) => s.do).join(' ');
+      }
       if (counted.has(`${key}\n${work}`)) continue;
       counted.add(`${key}\n${work}`);
       row.tasks.push(title);

@@ -2120,8 +2120,8 @@ export function createBrainHandlers(
     },
     'brain:ways:set': (id, page, set) =>
       onWays(id, (w, b) => w.set(b, page, set)),
-    'brain:ways:save': (id, page, text) =>
-      onWays(id, (w, b) => w.save(b, page, text)),
+    'brain:ways:save': (id, page, way) =>
+      onWays(id, (w, b) => w.save(b, page, way)),
     'brain:ways:survey': async (id) => {
       const b = live(id);
       if (!ways || !waysReady(b)) throw new Error(WAYS_SKILLS_NOT_READY);

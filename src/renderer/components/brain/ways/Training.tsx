@@ -44,25 +44,27 @@ export function Training({
   reread: () => Promise<void>;
 }) {
   const { state, done, of, reason } = view.training;
+  const looks = view.staged.length > 0;
   const at = Math.min(done + 1, of);
   const act = useWaysAct(reread);
   const title = useRef<HTMLHeadingElement>(null);
   const id = useId();
   // The button that was pressed goes away with the state it was in: the keyboard goes to the card's heading, unless
   // it is somewhere else by then. Once the training was read again in the same state, no later change is its doing.
-  const pressed = useRef<typeof state | null>(null);
+  const shows = `${state}${looks ? ' look' : ''}`;
+  const pressed = useRef<string | null>(null);
   const { busy, clear } = act;
   useEffect(() => {
     if (pressed.current === null) return;
-    if (pressed.current !== state) {
+    if (pressed.current !== shows) {
       if (document.activeElement === document.body) title.current?.focus();
       pressed.current = null;
     } else if (!busy) pressed.current = null;
-  }, [state, busy]);
+  }, [shows, busy]);
   useEffect(() => clear(), [state, clear]);
   const press: Act['run'] = async (action, call) => {
     if (busy) return false;
-    pressed.current = state;
+    pressed.current = shows;
     return act.run(action, call);
   };
   const readTip = (
@@ -138,7 +140,7 @@ export function Training({
           </div>
         </>
       )}
-      {state === 'review' && (
+      {looks && (
         <Review
           {...reviewRows(view.staged, view.ways)}
           busy={act.busy !== null}
@@ -356,7 +358,7 @@ function Folders({
   );
 }
 
-/** What the training found, a row per way: all of it ticked, and only what stays ticked goes into the brain. */
+/** What waits for a look, a row per way: all of it ticked, and only what stays ticked goes into the brain. */
 function Review({
   rows,
   removed,
@@ -367,7 +369,7 @@ function Review({
   /** Found again though a person removed them from the brain: dropped with the unticked ones. */
   removed: string[];
   busy: boolean;
-  onAccept: (keep: string[], drop: string[]) => void;
+  onAccept: (keep: { id: string }[], drop: string[]) => void;
 }) {
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const id = useId();
@@ -381,7 +383,7 @@ function Review({
       return next;
     });
   const list = (name: string, of: ReviewRow[], note?: string) => {
-    const listId = `${id}-${of[0]?.known ? 'again' : 'new'}`;
+    const listId = `${id}-${of[0]?.change ? 'change' : of[0]?.known ? 'again' : 'new'}`;
     return (
       of.length > 0 && (
         <div className="brain-ways-list">
@@ -422,8 +424,13 @@ function Review({
         rows.filter((r) => !r.known),
       )}
       {list(
+        'Proposed changes',
+        rows.filter((r) => r.change),
+        'A tick replaces the steps the brain has with these.',
+      )}
+      {list(
         'Already in the brain, seen again',
-        rows.filter((r) => r.known),
+        rows.filter((r) => r.known && !r.change),
         'A tick counts these tasks for it.',
       )}
       <div className="brain-ways-line brain-ways-accept">
@@ -433,7 +440,7 @@ function Review({
           aria-disabled={busy || undefined}
           onClick={() =>
             onAccept(
-              kept.flatMap((r) => r.ids),
+              kept.flatMap((r) => r.ids.map((way) => ({ id: way }))),
               [...left.flatMap((r) => r.ids), ...removed],
             )
           }

@@ -201,10 +201,9 @@ export function BrainScreen({
   const [waysOpened, setWaysOpened] = useState<string | null>(null);
   if (view === 'ways' && waysOpened !== brainId) setWaysOpened(brainId);
   const ways = useWays(brainId, !!brain);
-  const waysWaiting =
-    ways.value?.training.state === 'review'
-      ? reviewRows(ways.value.staged, ways.value.ways).rows.length
-      : 0;
+  const waysWaiting = ways.value
+    ? reviewRows(ways.value.staged, ways.value.ways).rows.length
+    : 0;
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');
   if (view === 'home' && !homeOpened) setHomeOpened(true);

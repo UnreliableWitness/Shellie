@@ -44,7 +44,7 @@ import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
-import type { TrainingSurvey, WaysView } from './ways';
+import type { TrainingSurvey, WaysView, WayWords } from './ways';
 import type {
   AccessGiven,
   AccessList,
@@ -1382,9 +1382,9 @@ export type Channels = {
     args: [brainId: string, page: string, set: 'pinned' | 'removed' | null];
     result: void;
   };
-  /** Changes a way's words, one line each (`WAY_LIMITS`); Shellie never rewrites them after. */
+  /** Changes a way's words, each within its limit (`WAY_LIMITS`); Shellie never rewrites them after. */
   'brain:ways:save': {
-    args: [brainId: string, page: string, text: { when: string; do: string }];
+    args: [brainId: string, page: string, way: WayWords];
     result: void;
   };
   /** What the training would read of the sessions on this computer. Nothing is read of what was said. */
@@ -1401,10 +1401,18 @@ export type Channels = {
   };
   /** Stops the training; what waits for a look stays. */
   'brain:ways:stop': { args: [brainId: string]; result: void };
-  /** The person's look: ids of staged ways (not of their work) to put in the brain and to drop; how many pages. Refused while the training runs or is paused. */
+  /**
+   * The person's look, whatever the training does: the staged ways (by their own ids, not their work's) to put in the
+   * brain, `way` with the words the person made of one (of the way itself, not of one that repeats it), and those to
+   * drop. How many pages were made or seen again, and how many had their steps changed.
+   */
   'brain:ways:accept': {
-    args: [brainId: string, keep: string[], drop: string[]];
-    result: { ways: number };
+    args: [
+      brainId: string,
+      keep: { id: string; way?: WayWords }[],
+      drop: string[],
+    ];
+    result: { ways: number; changes: number };
   };
   /**
    * Fetches the connection's repositories, by identity, into its project's folder

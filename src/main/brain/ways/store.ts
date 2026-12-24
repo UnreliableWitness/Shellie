@@ -25,6 +25,7 @@ import {
   type Sighting,
   type WayRow,
   type WayStep,
+  type WayWords,
 } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -42,6 +43,9 @@ export { wayEditOf } from '../projectGuard';
 type Git = Pick<GitClient, 'run'>;
 
 const NO_WAY = 'This way of working is no longer in the brain.';
+/** Why words cannot be a way's. */
+export const TOO_LITTLE =
+  'A way of working says when it applies and what to do.';
 
 const setOf = (data: Record<string, unknown>): 'pinned' | 'removed' | null =>
   data.set === 'pinned' || data.set === 'removed' ? data.set : null;
@@ -179,9 +183,10 @@ async function writeAndCommit(
 }
 
 /** What one piece of work showed. */
-type LearnedWork = {
+export type LearnedWork = {
   work: string;
   title: string;
+  from: Sighting['from'];
   ways: {
     /** The page that says the same, or the `key` of an earlier way of the same call. */
     known: string | null;
@@ -190,18 +195,20 @@ type LearnedWork = {
     steps: WayStep[];
     ends: string;
     key?: string;
+    /** A new way's words are a person's. */
+    setBy?: 'person';
   }[];
 };
 type LearnedHow = {
   install: string;
-  from: Sighting['from'];
   today: string;
   at: string;
 };
 
 /**
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
- * all in one commit (WAYS_LEARNED_MESSAGE). A page that is there is never rewritten. A known way whose page is gone is
+ * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_CHANGED_MESSAGE when a new page has a person's words, which a clash
+ * with a colleague's page must not lose. A page that is there is never rewritten. A known way whose page is gone is
  * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
  * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
  * was dropped). Run with the brain's git held.
@@ -220,6 +227,7 @@ export async function keepLearnedMany(
     ),
   );
   const byKey = new Map<string, string | null>();
+  let byPerson = false;
   const pageOf = async (w: LearnedWork['ways'][number]) => {
     const earlier = w.known === null ? undefined : byKey.get(w.known);
     if (earlier !== undefined) return earlier;
@@ -236,11 +244,12 @@ export async function keepLearnedMany(
     const slug = waySlug(w.title, taken);
     taken.add(slug);
     const page = `wiki/${slug}.md`;
+    byPerson ||= w.setBy === 'person';
     written.set(page, wayPageText({ ...w, today: o.today }));
     return page;
   };
   const out: { ways: string[]; pages: (string | null)[] }[] = [];
-  for (const { work, title, ways: learned } of o.works) {
+  for (const { work, title, from, ways: learned } of o.works) {
     const pages: (string | null)[] = [];
     for (const w of learned) {
       const page = await pageOf(w);
@@ -260,7 +269,7 @@ export async function keepLearnedMany(
         title,
         at: o.at,
         install: installPart(o.install),
-        from: o.from,
+        from,
         ways,
       });
     out.push({ ways, pages });
@@ -273,7 +282,12 @@ export async function keepLearnedMany(
     ),
     ...written,
   ]);
-  await writeAndCommit(git, dir, files, WAYS_LEARNED_MESSAGE);
+  await writeAndCommit(
+    git,
+    dir,
+    files,
+    byPerson ? WAY_CHANGED_MESSAGE : WAYS_LEARNED_MESSAGE,
+  );
   return out;
 }
 
@@ -281,11 +295,11 @@ export async function keepLearnedMany(
 export async function keepLearned(
   git: Git,
   dir: string,
-  { work, title, ways, ...how }: LearnedHow & LearnedWork,
+  { work, title, from, ways, ...how }: LearnedHow & LearnedWork,
 ): Promise<string[]> {
   const [kept] = await keepLearnedMany(git, dir, {
     ...how,
-    works: [{ work, title, ways }],
+    works: [{ work, title, from, ways }],
   });
   return kept.ways;
 }
@@ -336,14 +350,13 @@ export async function saveWay(
   git: Git,
   dir: string,
   page: string,
-  w: { when: string; steps: WayStep[]; ends: string },
+  w: WayWords,
   today: string,
 ): Promise<void> {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
   const steps = stepsText(w.steps);
-  if (!when || !steps)
-    throw new Error('A way of working says when it applies and what to do.');
+  if (!when || !steps) throw new Error(TOO_LITTLE);
   await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front) => {
     front.set('when', when);
     front.set('summary', when);
