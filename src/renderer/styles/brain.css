@@ -5463,8 +5463,14 @@ button.brain-reads-row:hover {
   gap: 4px 6px;
   margin-top: auto;
 }
-.brain-way-seen {
+.brain-way-seen,
+.brain-ways-from {
   margin-right: auto;
+}
+.brain-ways-from {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .brain-way-steps {
   display: flex;
@@ -5555,6 +5561,31 @@ button.brain-reads-row:hover {
   min-width: 0;
   margin: 6px 0 0 30px;
   overflow-wrap: anywhere;
+}
+/* The ways a merge would fold into the one that stays. */
+.brain-ways-list h3 {
+  display: inline;
+}
+.brain-ways-others {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+}
+.brain-ways-others > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.brain-ways-steps > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.brain-ways-steps[open] > :not(:last-child) {
+  margin-bottom: 6px;
 }
 /* The way as the brain has it and as proposed. */
 .brain-ways-beside {

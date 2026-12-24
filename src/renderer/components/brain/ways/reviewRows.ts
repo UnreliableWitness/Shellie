@@ -11,28 +11,45 @@ export type ReviewRow = {
   key: string;
   /** The staged ways it stands for: kept or dropped together. */
   ids: string[];
-  /** `change`: a tick replaces the words of `page`; `again`: it only counts more tasks for it. */
-  kind: 'new' | 'change' | 'again';
+  /**
+   * `change`: a tick replaces the words of `page`; `merge`: it folds the ways in `drop` into it; `again`: it only counts
+   * more tasks for it.
+   */
+  kind: 'new' | 'change' | 'merge' | 'again';
   /** The brain's page it is about; null for a new way. */
   page: string | null;
   when: string;
   steps: WayStep[];
   ends: string;
+  /** The pages a merge folds into `page`; none for any other row. */
+  drop: string[];
+  /**
+   * It can only be left out: a change of a way that was folded into another, or a merge whose ways are no longer as
+   * they were proposed. Main itself refuses fewer merges.
+   */
+  lost: boolean;
   /** The tasks it was found in. */
-  tasks: { work: string; title: string }[];
+  tasks: Work[];
+  /** The tasks whose reviewers asked for it. */
+  reviews: Work[];
+  /** The weekly look at the ways proposed it. */
+  weekly: boolean;
 };
+type Work = { work: string; title: string };
+type Way = Pick<WayRow, 'page' | 'state' | 'when' | 'into' | 'setByPerson'>;
 
 /** `known` of a way that repeats another staged one (`stagedKey` in main). */
 const STAGED = 'staged:';
 
 /**
  * What waits for a look, one row per way: those that repeat another staged way are one with it, each proposed change of
- * a page is its own. `removed`: the staged ways whose page a person removed from the brain; they are not asked about,
- * and dropped.
+ * a page and each merge is its own. What was seen of a page that was folded into another is listed for that one, as
+ * main counts it. `removed`: the staged ways whose page a person removed from the brain; they are not asked about, and
+ * dropped.
  */
 export function reviewRows(
   staged: Staged[],
-  ways: Pick<WayRow, 'page' | 'state' | 'when'>[],
+  ways: Way[],
 ): { rows: ReviewRow[]; removed: string[] } {
   const pages = new Map(ways.map((w) => [w.page, w]));
   const byId = new Map(staged.flatMap((s) => s.ways.map((w) => [w.id, w])));
@@ -48,32 +65,61 @@ export function reviewRows(
       at = next;
     }
   };
+  /** Whether each of these can still go: no page that went, and none whose words or place a person chose. */
+  const canGo = (drop: string[]): boolean =>
+    drop.every((p) => {
+      const w = pages.get(p);
+      return (
+        w && w.state !== 'removed' && w.state !== 'pinned' && !w.setByPerson
+      );
+    });
   const rows = new Map<string, ReviewRow>();
   const removed: string[] = [];
-  for (const { work, title, ways: found } of staged)
+  for (const { work, title, from, ways: found } of staged)
     for (const w of found) {
       const root = rootOf(w);
-      const page = pages.get(root.known ?? '');
-      if (page?.state === 'removed') {
+      const { merge } = root;
+      const own = pages.get(root.known ?? '');
+      const into = pages.get(own?.into ?? '');
+      if (!merge && own?.state === 'removed' && !into) {
         removed.push(w.id);
         continue;
       }
-      const kind = !page ? 'new' : root.steps.length ? 'change' : 'again';
+      const kind = merge
+        ? 'merge'
+        : !own
+          ? 'new'
+          : root.steps.length
+            ? 'change'
+            : 'again';
+      const page = kind === 'again' ? (into ?? own) : own;
       const key = page && kind === 'again' ? page.page : root.id;
       const row = rows.get(key) ?? {
         key,
         ids: [],
         kind,
         page: page?.page ?? null,
-        when: page && kind === 'again' ? page.when : root.when,
+        when:
+          page && (kind === 'again' || kind === 'merge')
+            ? page.when
+            : root.when,
         steps: root.steps,
         ends: root.ends,
+        drop: merge?.drop ?? [],
+        lost: merge
+          ? !own || own.state === 'removed' || !canGo(merge.drop)
+          : kind === 'change' && !!into,
         tasks: [],
+        reviews: [],
+        weekly: false,
       };
       rows.set(key, row);
       row.ids.push(w.id);
-      if (!row.tasks.some((t) => t.work === work))
-        row.tasks.push({ work, title });
+      if (from === 'reflect') row.weekly = true;
+      else {
+        const of = from === 'review' ? row.reviews : row.tasks;
+        if (!of.some((t) => t.work === work)) of.push({ work, title });
+      }
     }
   return { rows: [...rows.values()], removed };
 }
@@ -89,9 +135,21 @@ export const firstTicks = (rows: ReviewRow[]): Ticks =>
   new Map(rows.map((r) => [r.key, r.kind === 'again' ? true : 'open']));
 
 /**
- * How a row stands. `open`: it was there when the look opened; `held`: another change of its page is ticked, and main
- * takes one at a time; `waited`: it was held and is not any more; `late`: it came in after the look was opened. A person
- * neither ticked nor unticked these four since, and none is sent, to keep or to drop.
+ * Whether only one of two rows can be ticked: they change the same page, or one merge takes away a page the other is
+ * about.
+ */
+const clash = (a: ReviewRow, b: ReviewRow): boolean => {
+  if (a.lost || b.lost || a.kind !== b.kind) return false;
+  if (a.kind === 'change') return a.page === b.page;
+  const takesFrom = (x: ReviewRow, y: ReviewRow) =>
+    x.drop.some((p) => p === y.page || y.drop.includes(p));
+  return takesFrom(a, b) || takesFrom(b, a);
+};
+
+/**
+ * How a row stands. `open`: it was there when the look opened, or can only be left out; `held`: one it cannot go in
+ * beside is ticked (`clash`); `waited`: it was held and is not any more; `late`: it came in after the look was opened. A
+ * person neither ticked nor unticked these four since, and none is sent, to keep or to drop.
  */
 export type RowState =
   | 'ticked'
@@ -106,23 +164,24 @@ export function rowStates(
   opened: Ticks,
   ticks: Ticks,
 ): Map<string, RowState> {
-  const taken = new Set<string>();
+  const taken: ReviewRow[] = [];
   return new Map(
     rows.map((r): [string, RowState] => {
-      const page = r.kind === 'change' ? r.page : null;
       if (ticks.get(r.key) === false) return [r.key, 'unticked'];
-      if (page !== null && taken.has(page)) return [r.key, 'held'];
+      if (taken.some((t) => clash(t, r))) return [r.key, 'held'];
       const tick = ticks.get(r.key) ?? opened.get(r.key) ?? 'late';
       if (typeof tick === 'string') return [r.key, tick];
-      if (tick && page !== null) taken.add(page);
+      // Ticked while it could still be done.
+      if (tick && r.lost) return [r.key, 'open'];
+      if (tick) taken.push(r);
       return [r.key, tick ? 'ticked' : 'unticked'];
     }),
   );
 }
 
 /**
- * The ticks after a person set one: with a change ticked, the later ones of its page wait for their turn, and so does
- * this one when an earlier one is ticked. What was left out stays so. `on` null: as if they never said.
+ * The ticks after a person set one: the later ones it clashes with wait for their turn, and so does this one when an
+ * earlier one is ticked. What was left out stays so. `on` null: as if they never said.
  */
 export function tickRow(
   rows: ReviewRow[],
@@ -135,9 +194,9 @@ export function tickRow(
     next.delete(row.key);
     return next;
   }
-  if (!on || row.kind !== 'change') return next.set(row.key, on);
+  if (!on) return next.set(row.key, false);
   const at = rows.findIndex((x) => x.key === row.key);
-  const others = rows.filter((r) => r.kind === 'change' && r.page === row.page);
+  const others = rows.filter((r) => r.key !== row.key && clash(r, row));
   for (const r of others)
     if (rows.indexOf(r) > at && next.get(r.key) !== false)
       next.set(r.key, 'waited');
