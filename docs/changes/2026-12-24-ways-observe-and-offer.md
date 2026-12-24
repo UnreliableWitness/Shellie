@@ -1,5 +1,7 @@
 # Ways of working, release 1: observe and offer (2026-12-24)
 
+> Changed before it was released: a way now has steps, and waits for a person's look before it enters the brain. See [ways as routes with steps](2026-12-24-ways-as-scenarios.md).
+
 A project's brain now learns small habits, called ways, from what people ask of Claude Code and OpenCode: when a habit applies, and what to do. It learns once from the sessions already on a computer and again each time a task is finished. The ways are on a new tab, Ways of working, and the ones that fit a piece of work are given to the agents and bots that do it.
 
 Design: `docs/superpowers/specs/2026-12-24-how-we-work-design.md`. Plan: `docs/superpowers/plans/2026-12-24-ways-1-observe-and-offer.md`. This is release 1 without "the test on the past", which gets a plan of its own once there are ways.
