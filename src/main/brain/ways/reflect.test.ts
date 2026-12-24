@@ -37,7 +37,7 @@ const row = (page: string, over: Partial<WayRow> = {}): WayRow => ({
     rounds: null,
     given: 0,
     followed: 0,
-    neverFollowed: false,
+    otherWay: { n: 0, good: 0 },
   },
   changed: null,
   setByPerson: false,
@@ -184,7 +184,7 @@ describe('the figures of a way', () => {
           followed: 6,
         }),
       }),
-      row(B, { figures: figures({ given: 5, neverFollowed: true }) }),
+      row(B, { figures: figures({ given: 5 }) }),
     ];
     const uses = [use(1, 'good', A, { cost: { tokens: 91234, eur: 47.11 } })];
     const it = shown(ways, uses, true);

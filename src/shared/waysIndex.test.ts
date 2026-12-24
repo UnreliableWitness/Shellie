@@ -65,6 +65,9 @@ const plain = {
       (u) => follows(u) || u.given?.some((p) => pages.includes(p)),
     ).length;
     const followed = looked.filter(follows).length;
+    const elsewhere = looked.filter(
+      (u) => !follows(u) && u.given?.some((p) => pages.includes(p)),
+    );
     return {
       cost: cost.ratio,
       time: days.ratio,
@@ -73,7 +76,10 @@ const plain = {
       rounds: rounds.length ? median(rounds) : null,
       given,
       followed,
-      neverFollowed: given >= WAY_FIGURES.neverFollowed && followed === 0,
+      otherWay: {
+        n: elsewhere.length,
+        good: elsewhere.filter((u) => u.end === 'good').length,
+      },
     } satisfies WayFigures;
   },
   /** What `waysWeek` says, from the states with and without the ends of the week. */

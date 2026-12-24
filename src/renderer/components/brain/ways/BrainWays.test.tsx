@@ -41,7 +41,7 @@ const figures = (over: Partial<WayFigures> = {}): WayFigures => ({
   rounds: null,
   given: 0,
   followed: 0,
-  neverFollowed: false,
+  otherWay: { n: 0, good: 0 },
   ...over,
 });
 const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
@@ -343,25 +343,55 @@ describe('BrainWays: the ways', () => {
     },
   );
 
-  it('says of a way that nobody follows in how many tasks it was given', async () => {
+  it.each([
+    [
+      { n: 6, good: 5 },
+      'Given to 6 tasks that went another way; 5 of them ended well.',
+    ],
+    [
+      { n: 3, good: 1 },
+      'Given to 3 tasks that went another way; 1 of them ended well.',
+    ],
+    [
+      { n: 4, good: 0 },
+      'Given to 4 tasks that went another way; none of them ended well.',
+    ],
+    [
+      { n: 3, good: 3 },
+      'Given to 3 tasks that went another way; 3 of them ended well.',
+    ],
+  ])(
+    'says how work that went another way ended (%o)',
+    async (otherWay, line) => {
+      // Followed elsewhere, too.
+      setup(
+        view({
+          ways: [
+            way('one', {
+              figures: figures({ given: 9, followed: 3, otherWay }),
+            }),
+          ],
+        }),
+      );
+      const one = within(await card('When it is one'));
+      expect(one.getByText(line)).toBeInTheDocument();
+      await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
+      expect(screen.getByRole('tooltip').textContent).toBe(
+        "Tasks that were given this way in full, were looked back at, and used none of its steps. It is a hint that the way's steps or its situation may need a change; it does not change the way's state.",
+      );
+    },
+  );
+
+  it('says nothing of figures that are not known, nor of another way in fewer than three tasks', async () => {
     setup(
       view({
         ways: [
-          way('one', { figures: figures({ given: 6, neverFollowed: true }) }),
+          way('one', {
+            figures: figures({ given: 4, otherWay: { n: 2, good: 2 } }),
+          }),
         ],
       }),
     );
-    const line = 'Given to 6 tasks, followed in none.';
-    const one = within(await card('When it is one'));
-    expect(one.getByText(line)).toBeInTheDocument();
-    await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
-    expect(screen.getByRole('tooltip').textContent).toBe(
-      'Tasks that were given this way in full and were looked back at. Its "when" may draw work it does not fit.',
-    );
-  });
-
-  it('says nothing of figures that are not known, nor of a way given to few', async () => {
-    setup(view({ ways: [way('one', { figures: figures({ given: 4 }) })] }));
     const one = await card('When it is one');
     expect(one).not.toHaveTextContent(/Costs|Takes|Given to/);
   });

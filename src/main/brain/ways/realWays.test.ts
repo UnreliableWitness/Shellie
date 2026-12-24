@@ -797,7 +797,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     expect(byPage.get(NEVER)?.figures).toMatchObject({
       given: 6,
       followed: 0,
-      neverFollowed: true,
+      otherWay: { n: 6, good: 6 },
     });
 
     expect(ended).toMatchObject({ status: 'done', error: null });

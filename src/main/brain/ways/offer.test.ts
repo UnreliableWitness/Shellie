@@ -29,7 +29,7 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
     rounds: null,
     given: 0,
     followed: 0,
-    neverFollowed: false,
+    otherWay: { n: 0, good: 0 },
   },
   changed: null,
   into: null,
