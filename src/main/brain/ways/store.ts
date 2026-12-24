@@ -125,12 +125,29 @@ export const readSightings = (dir: string): Promise<Sighting[]> =>
 export const readUses = async (dir: string): Promise<WayUse[]> =>
   onePerWork(await readRecords(dir, WAY_USES_DIR, useOf));
 
-/** The use one computer kept of a piece of work; null when there is none. */
+/** The use one computer kept of a piece of work; null when there is none, or none this Shellie can read. */
 export const readUse = async (
   dir: string,
   work: string,
   install: string,
 ): Promise<WayUse | null> => useOf(await readText(dir, useFile(work, install)));
+
+/** As `readUse`, but tells a use that is not there from one that cannot be read now, as when the brain's folder is away. */
+export async function findUse(
+  dir: string,
+  work: string,
+  install: string,
+): Promise<WayUse | 'gone' | 'unreadable'> {
+  const text = await readText(dir, useFile(work, install));
+  if (text !== null) return useOf(text) ?? 'unreadable';
+  return fs.stat(dir).then(
+    () => 'gone' as const,
+    (e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return 'unreadable' as const;
+      throw e;
+    },
+  );
+}
 
 /** The brain's ways, by path, each with the pieces of work it was seen in and its record; a page that cannot be read is left out. */
 export async function readWays(dir: string): Promise<WayRow[]> {
@@ -401,8 +418,9 @@ function joinUsed(had: WayUse['ways'], now: WayUse['ways']): WayUse['ways'] {
 
 /**
  * Keeps in which work ways were followed, in place of what this computer kept for that work before. How the work ended
- * stays, and with it when it was done: an old end never counts as one from after a way was changed. What a bot followed is joined with what a person did in the same work, and stays a bot's: it began it. False
- * when nothing changed. Run with the brain's git held.
+ * stays, and with it when it was done: an old end never counts as one from after a way was changed. What a bot
+ * followed is joined with what a person did in the same work, and stays a bot's: it began it. False when nothing
+ * changed. Run with the brain's git held.
  */
 export async function keepUse(
   git: Git,
@@ -416,15 +434,13 @@ export async function keepUse(
   return putUse(git, dir, {
     ...now,
     ...(isBots ? { by: 'bot', ways: joinUsed(had.ways, now.ways) } : {}),
-    ...(now.end === null && had.end !== null
-      ? { at: had.at, end: had.end, endAt: had.endAt }
-      : {}),
+    ...(had.end !== null ? { at: had.at, end: had.end, endAt: had.endAt } : {}),
   });
 }
 
 /**
- * Writes how the work ended into the use this computer kept of it. False when there is none, or it has that end: the
- * first time stays. Run with the brain's git held.
+ * Writes how the work ended into the use this computer kept of it. An end is final: false when it has one, or when
+ * there is no use. Run with the brain's git held.
  */
 export async function endUse(
   git: Git,
@@ -435,7 +451,7 @@ export async function endUse(
   at: string,
 ): Promise<boolean> {
   const use = await readUse(dir, work, install);
-  if (!use || use.end === end) return false;
+  if (!use || use.end !== null) return false;
   return putUse(git, dir, { ...use, work, install, end, endAt: at });
 }
 

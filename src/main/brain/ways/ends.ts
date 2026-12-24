@@ -14,7 +14,7 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
-import { endUse, readUse } from './store';
+import { endUse, findUse } from './store';
 import type { Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
@@ -39,6 +39,12 @@ const pullsOf = (
   ).values(),
 ];
 
+/**
+ * What came of writing an end. `done-already`: the use has one, which stays. `gone`: there is no such use any more.
+ * `later`: it cannot be written now, so the work stays watched.
+ */
+export type EndAnswer = 'ended' | 'done-already' | 'gone' | 'later';
+
 export function createEndsPass(d: {
   queue: WaysQueue;
   now: () => Date;
@@ -46,8 +52,13 @@ export function createEndsPass(d: {
   build: (id: string) => Build | undefined;
   /** How a pull request of the task ended, asked of its tracker. */
   ended: (task: Task, pull: PullRequestRef) => Promise<PullEnd>;
-  /** Writes the end into the use; false when there was nothing to write. */
-  end: (brainId: string, work: string, end: WayEnd) => Promise<boolean>;
+  /** Writes the end into the use, only if `still` says so when it is the brain's turn. */
+  end: (
+    brainId: string,
+    work: string,
+    end: WayEnd,
+    still: () => boolean,
+  ) => Promise<EndAnswer>;
   /** Whether an end can be written into the brain now; until then nothing is asked for it. Absent: always. */
   canEnd?: (brainId: string) => boolean;
 }) {
@@ -58,6 +69,8 @@ export function createEndsPass(d: {
     if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
     if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
+    // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
+    if (w.buildId !== null && !build) return 'wait';
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task.
     if (build?.state === 'taken-over' && !build.usedReady) return 'bad';
@@ -89,10 +102,13 @@ export function createEndsPass(d: {
       if (signal?.aborted) break;
       try {
         const end = await look(w);
-        // The work may have been finished once more while the tracker was asked: that is looked at the next time.
-        if (end === 'wait' || signal?.aborted || !d.queue.isWatched(w))
-          continue;
-        if (end !== 'stop' && (await d.end(w.brainId, w.work, end))) ended += 1;
+        // The work may be finished once more while the tracker is asked: that is looked at the next time.
+        const still = () => !signal?.aborted && d.queue.isWatched(w);
+        if (end === 'wait' || !still()) continue;
+        const answer =
+          end === 'stop' ? end : await d.end(w.brainId, w.work, end, still);
+        if (answer === 'later') continue;
+        if (answer === 'ended') ended += 1;
         await d.queue.unwatch(w);
       } catch (e) {
         console.error(
@@ -154,20 +170,25 @@ export function createUseEnds(d: {
       brainId: string,
       work: string,
       end: WayEnd,
-    ): Promise<boolean> => {
+      still: () => boolean,
+    ): Promise<EndAnswer> => {
       const dir = d.brain(brainId)?.path;
-      if (dir === undefined) return false;
+      if (dir === undefined) return 'gone';
       const install = await d.installId();
       // After what else is written in the brain, as the job's own commit.
-      const by = await withBrainGit(dir, async () => {
+      return withBrainGit(dir, async () => {
+        // The job that held the brain may have kept the work anew.
+        if (!still()) return 'later';
+        const use = await findUse(dir, work, install);
+        if (use === 'gone') return use;
+        if (use === 'unreadable') return 'later';
         const at = d.now().toISOString();
-        const wrote = await endUse(d.git, dir, work, install, end, at);
-        return wrote ? (await readUse(dir, work, install))?.by : undefined;
+        if (!(await endUse(d.git, dir, work, install, end, at)))
+          return 'done-already';
+        d.event('brain.ways.end', { end, by: use.by });
+        d.changed(brainId);
+        return 'ended';
       });
-      if (!by) return false;
-      d.event('brain.ways.end', { end, by });
-      d.changed(brainId);
-      return true;
     },
   };
 }

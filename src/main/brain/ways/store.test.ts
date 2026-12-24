@@ -553,10 +553,12 @@ describe('how ways were used', () => {
       use({ install: 'aaaaaaaa', end: 'good', endAt: END_AT }),
     ]);
     const after = await head();
-    // The same end again, later: the first time stays.
-    expect(await endUse(git, dir, 'item-1', LAPTOP, 'good', NOW.at)).toBe(
-      false,
-    );
+    // Any end again, later: the first stays, also when the work is kept once more with another.
+    for (const again of ['good', 'bad'] as const)
+      expect(await endUse(git, dir, 'item-1', LAPTOP, again, NOW.at)).toBe(
+        false,
+      );
+    await keepUse(git, dir, use({ at: NOW.at, end: 'bad', endAt: NOW.at }));
     expect(await head()).toBe(after);
   });
 

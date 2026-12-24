@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
 import type { Brain } from '../../../shared/brain';
 import type { PullRequestRef, Task, Workspace } from '../../../shared/types';
-import type { WayEnd, WayUse } from '../../../shared/ways';
+import { useFile, type WayEnd, type WayUse } from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
 import { aBuild } from '../../test-helpers/build';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
@@ -18,6 +18,7 @@ import {
   FIRST_PASS_MS,
   PASS_EVERY_MS,
   startEndsPass,
+  type EndAnswer,
   type Watched,
 } from './ends';
 import { keepUse, readUses } from './store';
@@ -86,7 +87,14 @@ function setup(
     if (e instanceof Error) throw e;
     return e;
   });
-  const end = vi.fn(async (_b: string, _w: string, _e: WayEnd) => true);
+  const end = vi.fn(
+    async (
+      _b: string,
+      _w: string,
+      _e: WayEnd,
+      _still: () => boolean,
+    ): Promise<EndAnswer> => 'ended',
+  );
   const pass = createEndsPass({
     queue,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
@@ -272,6 +280,48 @@ describe('how work ended', () => {
     expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
   });
 
+  it.each([
+    ['done-already', 0],
+    ['gone', 0],
+    ['later', 1],
+  ] as const)('counts no end for %s', async (answer, left) => {
+    const t = setup();
+    await t.watch();
+    t.end.mockResolvedValueOnce(answer);
+    expect(await t.pass.run()).toEqual({ ended: 0, left });
+  });
+
+  it('waits when the build cannot be found, whatever the task says, until day 60', async () => {
+    const t = setup();
+    await t.watch({ buildId: 'b9' });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    t.now.task = null;
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.ended).not.toHaveBeenCalled();
+    t.now.days = 60;
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+    expect(t.end).not.toHaveBeenCalled();
+  });
+
+  it('tells the writer when the work is finished again or Shellie quits', async () => {
+    const t = setup();
+    await t.watch();
+    const stop = new AbortController();
+    const seen: boolean[] = [];
+    t.end.mockImplementation(async (_b, _w, _e, still) => {
+      seen.push(still());
+      if (seen.length === 1)
+        await t.watch({ since: '2026-12-02T08:00:00.000Z' });
+      else stop.abort();
+      seen.push(still());
+      return 'later';
+    });
+    await t.pass.run();
+    await t.pass.run(stop.signal);
+    expect(seen).toEqual([true, false, true, false]);
+    expect(queue.watched()).toHaveLength(1);
+  });
+
   it('writes nothing for work finished again meanwhile, nor after a stop', async () => {
     const t = setup();
     await t.watch();
@@ -347,25 +397,58 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     const t = ends({ path: dir });
     let free = () => {};
     const held = withBrainGit(dir, () => new Promise<void>((r) => (free = r)));
-    const wrote = t.end('b1', 'item-7', 'mixed');
+    const wrote = t.end('b1', 'item-7', 'mixed', () => true);
     await new Promise((r) => setTimeout(r, 50));
     expect(await readUses(dir)).toEqual([USE]);
     free();
     await held;
-    expect(await wrote).toBe(true);
+    expect(await wrote).toBe('ended');
     expect(await readUses(dir)).toEqual([{ ...USE, end: 'mixed', endAt: at }]);
-    expect(await t.end('b1', 'item-7', 'mixed')).toBe(false);
-    expect(await t.end('b1', 'item-9', 'good')).toBe(false);
+    // The pull request changed state since: the end stays.
+    for (const end of ['mixed', 'bad'] as const)
+      expect(await t.end('b1', 'item-7', end, () => true)).toBe('done-already');
+    expect(await readUses(dir)).toEqual([{ ...USE, end: 'mixed', endAt: at }]);
+    expect(await t.end('b1', 'item-9', 'good', () => true)).toBe('gone');
     expect(t.event.mock.calls).toEqual([
       ['brain.ways.end', { end: 'mixed', by: 'bot' }],
     ]);
     expect(t.changed.mock.calls).toEqual([['b1']]);
   });
 
+  it('writes no old end into work that was finished again while it waited for the brain', async () => {
+    const dir = await makeRepo();
+    await keepUse(git, dir, USE);
+    const t = ends({ path: dir });
+    let isWatched = true;
+    let free = () => {};
+    const held = withBrainGit(dir, () => new Promise<void>((r) => (free = r)));
+    const wrote = t.end('b1', 'item-7', 'bad', () => isWatched);
+    await new Promise((r) => setTimeout(r, 50));
+    isWatched = false;
+    free();
+    await held;
+    expect(await wrote).toBe('later');
+    expect(await readUses(dir)).toEqual([USE]);
+    expect(t.event).not.toHaveBeenCalled();
+  });
+
+  it('comes back later for a brain whose folder is away, or a use it cannot read', async () => {
+    const dir = await makeRepo();
+    const away = ends({ path: path.join(dir, 'away') });
+    expect(await away.end('b1', 'item-7', 'good', () => true)).toBe('later');
+    await keepUse(git, dir, USE);
+    const file = path.join(dir, useFile('item-7', INSTALL));
+    await fs.writeFile(file, '{"format":');
+    const t = ends({ path: dir });
+    expect(await t.end('b1', 'item-7', 'good', () => true)).toBe('later');
+    expect(await fs.readFile(file, 'utf8')).toBe('{"format":');
+    expect(t.event).not.toHaveBeenCalled();
+  });
+
   it('lets go of a brain that is gone, and waits for one that is archived or of another Shellie', async () => {
     const gone = ends(null);
     expect(gone.canEnd('b1')).toBe(true);
-    expect(await gone.end('b1', 'item-7', 'good')).toBe(false);
+    expect(await gone.end('b1', 'item-7', 'good', () => true)).toBe('gone');
     expect(ends({}).canEnd('b1')).toBe(true);
     expect(ends({ archived: true }).canEnd('b1')).toBe(false);
     expect(ends({ templatesVersion: 23 }).canEnd('b1')).toBe(false);
