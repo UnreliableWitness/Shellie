@@ -25,7 +25,7 @@ A brain below skills 27 gets no own routes; the offer's words and the tab's line
 
 ## Verified
 
-- `npm test`: 17,464 passed, 61 skipped, 1 failed: `GitDirWatcher.test.ts`, not touched here and known to fail under load (it passed alone earlier today); typecheck clean; lint without errors.
+- `npm test`: 17,474 passed, 61 skipped, 3 failed, all three in tests of git watching and bot start-up that this change does not touch and that pass when run alone (the computer was under load); typecheck clean; lint without errors.
 - A real model (Haiku on the Claude subscription, made-up content): a bot's session that was given a way, did not use it and reached the end by three commands gave one own route that passed the checks, and did not claim the given way, in 5 of 5 runs on the final code. Before that it failed 4 of 7 runs on the strict grammar, for two reasons the runs showed and that were then put right: the model writes a way's commands with open places (`npm run test:bench -- {page}`), which the grammar refused, and it sometimes leaves the `own` mark out, so every way of a bot's session now counts as its own. In two runs the review case of an earlier release failed (once a proposed way was dropped by a check, once a way kept words about the one change); not looked into.
 - A reviewer attacked the allow list with 268 hostile command lines: 160 passed the first version; all 268 are refused by the grammar and are a test now. 28 of its 37 ordinary lines pass.
 - The same reviewer reproduced, and the fixes closed: a reopened task releasing a new route on its old merge; work item text coming back as a way; an own route rewriting a pinned way.
