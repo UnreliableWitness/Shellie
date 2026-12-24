@@ -225,15 +225,15 @@ export function Look({
         {late.length > 0 && (
           <p className="muted small" role="status">
             {late.length === 1
-              ? '1 way came in since you opened this. It stays here until you tick or untick it.'
-              : `${late.length} ways came in since you opened this. They stay here until you tick or untick them.`}
+              ? '1 way came in since you opened this. It stays here until you tick it or leave it out.'
+              : `${late.length} ways came in since you opened this. They stay here until you tick them or leave them out.`}
           </p>
         )}
         {waited.length > 0 && (
           <p className="muted small" role="status">
             {waited.length === 1
-              ? '1 change waited for the one before it. It stays here until you tick or untick it.'
-              : `${waited.length} changes waited for the one before them. They stay here until you tick or untick them.`}
+              ? '1 change waited for the one before it. It stays here until you tick it or leave it out.'
+              : `${waited.length} changes waited for the one before them. They stay here until you tick them or leave them out.`}
           </p>
         )}
         <div className="brain-ways-line">
@@ -249,7 +249,7 @@ export function Look({
                 : rows.length === 0
                   ? 'Leave them out'
                   : dropped.length < rows.length
-                    ? 'Leave out what you unticked'
+                    ? 'Leave out what you marked'
                     : 'Leave all of them out'}
             </button>
           )}
@@ -263,8 +263,8 @@ export function Look({
                   asked about after another is not counted.
                 </p>
                 <p>
-                  A way you did not touch stays here. To leave one out for good,
-                  tick it, untick it and press the button.
+                  A way you leave out is gone for good. One you have not touched
+                  stays here.
                 </p>
               </HelpTip>
             </span>
@@ -330,7 +330,8 @@ function LookRow({
   state: RowState;
   /** It came in after the look was opened, and was not touched yet. */
   late: boolean;
-  onTick: (on: boolean) => void;
+  /** Null takes back what they said. */
+  onTick: (on: boolean | null) => void;
 }) {
   const id = useId();
   const opener = useOpener(draft !== null);
@@ -436,6 +437,21 @@ function LookRow({
               }}
             >
               Change the words
+            </button>
+          )}
+          {row.kind !== 'again' && state === 'unticked' && (
+            <span className="muted small">Left out</span>
+          )}
+          {/* One button for both, so the keyboard stays on it. */}
+          {row.kind !== 'again' && (
+            <button
+              id={`${id}-out`}
+              type="button"
+              className="btn btn-sm btn-ghost"
+              aria-labelledby={`${id}-out ${id}`}
+              onClick={() => onTick(state === 'unticked' ? null : false)}
+            >
+              {state === 'unticked' ? 'Undo' : 'Leave out'}
             </button>
           )}
         </div>

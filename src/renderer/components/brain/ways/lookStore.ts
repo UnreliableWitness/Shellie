@@ -14,7 +14,7 @@ export type LookState = {
   drafts: ReadonlyMap<string, WayDraft>;
   /** What was made of the words of ways that wait, by staged way. */
   words: ReadonlyMap<string, WayWords>;
-  /** The rows that were sent, to keep or to drop, and may still be listed. */
+  /** The rows that were sent, to keep or to drop, until they are off the list. */
   sent: ReadonlySet<string>;
 };
 const EMPTY: LookState = {
@@ -61,9 +61,9 @@ function only<V>(
 }
 
 /**
- * The state for the list as it is now: opened when `shown` with something to look at, without the rows that were sent
- * and are listed no more. A row that is only not listed keeps what a person said of it: a page that cannot be read for
- * a moment takes its rows off the list. The words typed on a way's own card stay.
+ * The state for the list as it is now: opened when `shown` with something to look at, without the rows that are
+ * listed no more. An empty list takes only those that were sent: pages that cannot be read for a moment take their rows
+ * off it, and what a person said of them must stand when they are back. The words typed on a way's own card stay.
  */
 export function settled(
   was: LookState,
@@ -71,7 +71,8 @@ export function settled(
   shown: boolean,
 ): LookState {
   const keys = new Set(rows.map((r) => r.key));
-  const stays = (key: string) => keys.has(key) || !was.sent.has(key);
+  const stays = (key: string) =>
+    rows.length ? keys.has(key) : !was.sent.has(key);
   let opened = was.opened && only(was.opened, stays);
   if (!rows.length && !opened?.size) opened = null;
   else if (!opened && rows.length && shown) opened = firstTicks(rows);

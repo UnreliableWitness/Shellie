@@ -110,6 +110,7 @@ export function rowStates(
   return new Map(
     rows.map((r): [string, RowState] => {
       const page = r.kind === 'change' ? r.page : null;
+      if (ticks.get(r.key) === false) return [r.key, 'unticked'];
       if (page !== null && taken.has(page)) return [r.key, 'held'];
       const tick = ticks.get(r.key) ?? opened.get(r.key) ?? 'late';
       if (typeof tick === 'string') return [r.key, tick];
@@ -119,16 +120,29 @@ export function rowStates(
   );
 }
 
-/** The ticks after a person set one: with a change ticked, the later ones of its page wait for their turn. */
+/**
+ * The ticks after a person set one: with a change ticked, the later ones of its page wait for their turn, and so does
+ * this one when an earlier one is ticked. What was left out stays so. `on` null: as if they never said.
+ */
 export function tickRow(
   rows: ReviewRow[],
   ticks: Ticks,
   row: ReviewRow,
-  on: boolean,
+  on: boolean | null,
 ): Ticks {
   const next = new Map(ticks);
-  if (on && row.kind === 'change')
-    for (const r of rows.slice(rows.findIndex((x) => x.key === row.key) + 1))
-      if (r.kind === 'change' && r.page === row.page) next.set(r.key, 'waited');
-  return next.set(row.key, on);
+  if (on === null) {
+    next.delete(row.key);
+    return next;
+  }
+  if (!on || row.kind !== 'change') return next.set(row.key, on);
+  const at = rows.findIndex((x) => x.key === row.key);
+  const others = rows.filter((r) => r.kind === 'change' && r.page === row.page);
+  for (const r of others)
+    if (rows.indexOf(r) > at && next.get(r.key) !== false)
+      next.set(r.key, 'waited');
+  const held = others.some(
+    (r) => rows.indexOf(r) < at && next.get(r.key) === true,
+  );
+  return next.set(row.key, held ? 'waited' : true);
 }

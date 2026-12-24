@@ -1176,14 +1176,82 @@ describe('BrainWays: the look', () => {
     expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], []]);
   });
 
-  it('says that it leaves out only what was unticked', async () => {
+  it('says that it leaves out only what was marked', async () => {
     const s = setup(LOOK, {
       'brain:ways:accept': () => ({ ways: 0, changes: 0, left: 0 }),
     });
     await tick('New');
     await tick('New');
-    await click('Leave out what you unticked');
+    await click('Leave out what you marked');
     expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['n', 'n2']]);
+  });
+
+  it('leaves a row out with its button, and takes that back', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }),
+    });
+    const heading = 'When the export of Acme is late';
+    const out = await screen.findByRole('button', {
+      name: `Leave out ${heading}`,
+    });
+    out.focus();
+    await userEvent.keyboard('{Enter}');
+    const r = await row('New');
+    expect(r.getByText('Left out')).toHaveClass('muted');
+    expect(r.getByRole('checkbox')).not.toBeChecked();
+    // The keyboard stays where it was.
+    const undo = r.getByRole('button', { name: `Undo ${heading}` });
+    expect(undo).toHaveFocus();
+    await screen.findByRole('button', { name: 'Leave out what you marked' });
+    // Untouched again: there is nothing to send.
+    await userEvent.keyboard('{Enter}');
+    expect(r.queryByText('Left out')).toBeNull();
+    expect(screen.queryByRole('button', { name: /brain$|marked$/ })).toBeNull();
+    await userEvent.click(out);
+    await tick('Proposed changes');
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'p' }],
+      ['n', 'n2'],
+    ]);
+  });
+
+  it('leaves out a change that waits for another, whatever becomes of that one', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
+    });
+    await tick('Proposed changes');
+    const second = await row('Proposed changes', 1);
+    await userEvent.click(second.getByRole('button', { name: /^Leave out/ }));
+    await tick('Proposed changes');
+    await tick('Proposed changes');
+    expect(second.getByRole('button', { name: /^Undo/ })).toBeInTheDocument();
+    // Ticked beside the first, it only waits again, and never goes in by itself.
+    await tick('Proposed changes', 1);
+    expect(second.getByRole('checkbox')).toBeDisabled();
+    await tick('Proposed changes');
+    expect(second.getByRole('checkbox')).not.toBeChecked();
+    await userEvent.click(second.getByRole('button', { name: /^Leave out/ }));
+    await tick('Proposed changes');
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'p' }], ['q']]);
+  });
+
+  it('has no such button for a way that was only seen again', async () => {
+    setup({
+      ...LOOK,
+      staged: [
+        {
+          ...LOOK.staged[0],
+          ways: [
+            { id: 'k', known: INVOICE.page, when: '', steps: [], ends: '' },
+          ],
+        },
+      ],
+    });
+    await row('Already in the brain, seen again');
+    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull();
   });
 
   it('says what to check, and shows a new way with its steps', async () => {
@@ -1395,7 +1463,7 @@ describe('BrainWays: the look', () => {
     await click('Add to the brain');
     // Also when the rest is left out.
     await userEvent.click((await row('New')).getByRole('checkbox'));
-    await click('Leave out what you unticked');
+    await click('Leave out what you marked');
     const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
     expect(calls.slice(1).map((c) => c.args)).toEqual([
       ['b1', [{ id: 'n' }, { id: 'n2' }], []],
@@ -1446,7 +1514,7 @@ describe('BrainWays: the look', () => {
     expect(screen.getAllByText('New since you opened this')).toHaveLength(1);
     expect(
       screen.getByText(
-        '1 way came in since you opened this. It stays here until you tick or untick it.',
+        '1 way came in since you opened this. It stays here until you tick it or leave it out.',
       ),
     ).toBeInTheDocument();
     await click('Add to the brain');
@@ -1609,7 +1677,7 @@ describe('BrainWays: the look', () => {
       await screen.findByRole('button', { name: 'Help: What is ticked' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.A way you did not touch stays here. To leave one out for good, tick it, untick it and press the button.',
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.A way you leave out is gone for good. One you have not touched stays here.',
     );
   });
 
@@ -1710,6 +1778,28 @@ describe('BrainWays: the look', () => {
     // Unticked, not untouched: it can be left out.
     await click('Leave all of them out');
     expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['n']]);
+  });
+
+  it('forgets a row that is no longer among those listed, sent or not', async () => {
+    const s = setup(LOOK);
+    await tick('New');
+    // Taken in another window: only the changes are left.
+    const [first, second] = LOOK.staged;
+    s.now.view = {
+      ...LOOK,
+      staged: [
+        { ...first, ways: [first.ways[1]] },
+        { ...second, ways: [second.ways[1]] },
+      ],
+    };
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'New' })).toBeNull(),
+    );
+    s.now.view = LOOK;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    expect((await row('New')).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByText('New since you opened this')).toBeInTheDocument();
   });
 
   it('forgets a row once it was sent: the page seen again later is asked about anew', async () => {
