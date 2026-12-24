@@ -31,8 +31,11 @@ import {
   type Watched,
 } from './ends';
 import type { HowMerged } from './figures';
-import { keepUse, readUses, wayPageText } from './store';
+import { keepUse, readUses, readWays, wayPageText } from './store';
 import { WaysQueue } from './WaysQueue';
+
+// The real ones, whose calls can be counted.
+vi.mock('./store', { spy: true });
 
 const SINCE = '2026-12-01T12:00:00.000Z';
 const USE: WayUse = {
@@ -514,6 +517,69 @@ describe('from skills 26 on', () => {
       figures: { size: 's', cost: { tokens: 9, eur: 0.1 }, days: 1, rounds: 3 },
     });
     expect(queue.reviews()).toHaveLength(1);
+  });
+
+  it('writes no end while its figures cannot be read, until day 60', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = setup26();
+    t.figures.mockRejectedValue(new Error('offline'));
+    await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.end).not.toHaveBeenCalled();
+    t.now.days = 60;
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+  });
+
+  it.each([
+    ['cannot be written', { canEnd: false }],
+    ['has a use that cannot be read', { use: 'unreadable' }],
+  ] as [string, Parameters<typeof setup>[0]][])(
+    'lets go after 60 days of the work of a brain that %s',
+    async (_name, o) => {
+      const t = setup26({ ...o, days: 59 });
+      await t.watch({ work });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.days = 60;
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+    },
+  );
+
+  describe('when a person said not to learn from it', () => {
+    it('writes no use, and lets go of its work', async () => {
+      const t = setup26();
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+      expect(t.ended).not.toHaveBeenCalled();
+    });
+
+    it('still ends a use that was kept before', async () => {
+      const t = setup26({ use: { by: 'person' } });
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    });
+
+    it('writes one after all when they say yes at a later Finish', async () => {
+      const t = setup26();
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      await queue.add({
+        brainId: 'brain1',
+        work,
+        title: 'Orders',
+        from: 'finish',
+        sessions: [{ agent: 'claude', id: 's1' }],
+        repoIds: [],
+        taskId: 't1',
+      });
+      // Too short to look back at.
+      await queue.done('brain1', work, ['s1']);
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+      expect(t.end.mock.calls[0][4]?.fresh).toMatchObject({ looked: false });
+    });
   });
 
   it('knows no merge of work that was not accepted, and its rounds as counted', async () => {
@@ -1128,6 +1194,23 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
       expect(JSON.stringify(t.event.mock.calls)).not.toMatch(
         /wiki|item-|Orders|coupon|7\.31|2\.4/,
       );
+    });
+
+    it('reads no way for a use that names none', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      // Not one Shellie keeps itself.
+      await keepUse(git, dir, USE);
+      await fs.writeFile(
+        path.join(dir, useFile('item-7', INSTALL)),
+        JSON.stringify({ ...USE, ways: [] }),
+      );
+      vi.mocked(readWays).mockClear();
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'good', () => true, { figures: known });
+      expect(readWays).not.toHaveBeenCalled();
+      expect(told(t, 'brain.ways.end')).toHaveLength(1);
+      expect(told(t, 'brain.ways.state')).toEqual([]);
     });
 
     it('tells no state below 26', async () => {

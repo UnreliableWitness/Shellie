@@ -347,7 +347,7 @@ describe('FinishScreen', () => {
     await userEvent.click(await screen.findByLabelText(LEARN));
     // Not before Finish is pressed.
     expect(localStorage.length).toBe(0);
-    expect(await finishArgs(calls)).not.toHaveProperty('learnWays');
+    expect(await finishArgs(calls)).toMatchObject({ learnWays: false });
     expect(readWaysOff(listedBrain().connectionId)).toBe(true);
     unmount();
     useStore.setState({ screen: { kind: 'finish', taskId: 'a' } });

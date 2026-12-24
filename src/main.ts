@@ -293,6 +293,7 @@ import {
   taskConnectionId,
   taskWorkspaces,
 } from './shared/workspaces';
+import { workKey } from './shared/ways';
 import { migrateTaskFolders } from './main/migrate/taskFolders';
 import { SetupRunner, ensureExcluded } from './main/services/SetupRunner';
 import { TaskStore } from './main/services/TaskStore';
@@ -2699,6 +2700,8 @@ async function boot(): Promise<void> {
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
+      dontLearn: (task, brainId) =>
+        waysQueue.dontLearn(brainId, workKey(task), task.id),
       gaveWays: createGivenWatch({
         queue: waysQueue,
         ready: wayEnds.isSignals,

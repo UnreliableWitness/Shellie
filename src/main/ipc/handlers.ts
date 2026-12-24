@@ -426,6 +426,8 @@ export type Services = {
   opencodeModelsRead?: (models: string[] | null) => void;
   /** Queues a finished task's sessions to learn ways of working from (main); absent in most tests. */
   learnWays?: (work: WorkToLearn) => Promise<void>;
+  /** A person left learning from a finished task's work unticked (main); absent in most tests. */
+  dontLearn?: (task: Task, brainId: string) => Promise<void>;
   /** Watches the work of a task that was given ways for its end (main); absent in most tests. */
   gaveWays?: (task: Task, brainId: string) => Promise<void>;
   /** The sessions of the Implementer's builds in a task, never learned from; absent: none. */
@@ -2355,6 +2357,13 @@ export function createHandlers(s: Services): Handlers {
         );
       }
     }
+    if (options.learnWays === false)
+      await s.dontLearn?.(task, b.id).catch((e: unknown) => {
+        console.error(
+          '[brain] that a task is not learned from was not kept at finish:',
+          errorMessage(e),
+        );
+      });
     if (options.captureTaskMd && (await pathExists(taskMd))) {
       // A copy named after the task, so the source's name says which task it was.
       try {

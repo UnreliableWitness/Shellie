@@ -5,7 +5,8 @@
  * without an answer in `WAY_RECORD.watchDays` stays a use without an end.
  *
  * From skills 26 on (`signalsReady`) work is watched from the moment its task was given ways: when it ends and nobody
- * looked back at it, its use is written here, and every end comes with what the work cost (`figures.ts`).
+ * looked back at it, its use is written here, and every end comes with what the work cost (`figures.ts`). Not when a
+ * person unticked learning from it at Finish (`Watched.unasked`).
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
@@ -167,6 +168,8 @@ export function createEndsPass(d: {
   const ageOf = (at: string) => d.now().getTime() - Date.parse(at);
   // A date that cannot be read counts as long ago.
   const isOver = (at: string) => !(ageOf(at) < WAY_RECORD.watchDays * DAY_MS);
+  /** For a brain that cannot be asked: its work is not watched for ever, though its task may still be open. */
+  const orOver = (w: Watched) => (isOver(w.since) ? 'stop' : 'wait');
 
   /** When the task's work was done, by its Finish or the end of its build; null while it goes on. */
   const doneOf = (w: Watched, task: Task) => {
@@ -187,12 +190,13 @@ export function createEndsPass(d: {
   ): Promise<{ use: FreshUse; buildId: string | null } | 'wait' | 'stop'> => {
     const task = w.taskId === null ? undefined : d.task(w.taskId);
     const given = givenInFull(task?.ways);
-    if (!task || !given.length) return 'stop';
+    if (!task || !given.length || w.unasked) return 'stop';
     // Its branch got another name since: a look back kept its use under that one.
     const key = workKey(task);
     if (key !== w.work) {
       const other = await d.use(w.brainId, key);
-      if (other !== 'gone') return other === 'unreadable' ? 'wait' : 'stop';
+      if (other === 'unreadable') return orOver(w);
+      if (other !== 'gone') return 'stop';
     }
     const { buildId, isBots, at } = doneOf(w, task);
     if (at === null) return 'wait';
@@ -224,10 +228,10 @@ export function createEndsPass(d: {
     const signals = d.signals?.ready(w.brainId) ? d.signals : null;
     // Without a use yet, the days count from when the work was done.
     if (!signals && isOver(w.since)) return 'stop';
-    if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
+    if (d.canEnd && !d.canEnd(w.brainId)) return orOver(w);
     // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
     const kept = await d.use(w.brainId, w.work);
-    if (kept === 'unreadable') return 'wait';
+    if (kept === 'unreadable') return orOver(w);
     let use: FreshUse;
     let fresh: FreshUse | undefined;
     if (kept !== 'gone') {
@@ -250,10 +254,12 @@ export function createEndsPass(d: {
     const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
     const taskId = w.taskId ?? build?.taskId ?? null;
+    const { brainId, work, buildId, since } = w;
+    const { title, by } = use;
     // Work nobody asked to learn from teaches nothing by its review either.
     const review = fresh
       ? null
-      : { ...w, taskId, title: use.title, by: use.by };
+      : { brainId, work, title, taskId, buildId, by, since };
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
     // Read anew each time: a pull request may have been opened since.
@@ -451,6 +457,7 @@ const statesOf = async (
   named: ReadonlySet<string>,
   now: Date,
 ): Promise<Map<string, WayState>> => {
+  if (!named.size) return new Map();
   const ways = await readWays(dir, now).catch(() => []);
   return new Map(
     ways
@@ -540,7 +547,10 @@ export function createUseEnds(d: {
             d.event('brain.ways.end', endProps({ ...of, ...figures }, end)),
           );
           // By the same clock: only what this end changed.
-          for (const [page, to] of await statesOf(dir, named, now)) {
+          const after = before.size
+            ? await statesOf(dir, named, now)
+            : new Map<string, WayState>();
+          for (const [page, to] of after) {
             const from = before.get(page);
             if (from !== undefined && from !== to)
               safeEvent(() => d.event('brain.ways.state', { from, to }));

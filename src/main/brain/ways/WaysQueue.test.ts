@@ -56,6 +56,33 @@ describe('the work watched for its end', () => {
     expect(q.watched()).toHaveLength(2);
   });
 
+  it('keeps that a person said not to learn from it, by its work or its task, over a restart', async () => {
+    const q = new WaysQueue(file);
+    const w = {
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: '2026-12-01T09:00:00.000Z',
+    };
+    for (const over of [
+      {},
+      { work: 'item-8', taskId: 't2' },
+      { brainId: 'b2' },
+    ])
+      await q.watchGiven({ ...w, ...over }, () => false);
+    await q.dontLearn('b1', 'item-7', 't9');
+    // Its branch was renamed since.
+    await q.dontLearn('b1', 'item-9', 't2');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.watched().map((x) => [x.brainId, x.unasked])).toEqual([
+      ['b1', true],
+      ['b1', true],
+      ['b2', undefined],
+    ]);
+  });
+
   const watch = (over: Partial<Watched> = {}): Watched => ({
     brainId: 'b1',
     work: 'item-7',
@@ -718,6 +745,17 @@ describe('the new ways a person left out', () => {
     await q.clearStaged('b1', [q.staged('b1')[0].ways[0].id]);
     expect(q.staged('b1')).toEqual([]);
     expect(q.notWanted('b1')).toEqual([]);
+  });
+
+  it('are forgotten when a way for the same situation goes in, or when a person says so', async () => {
+    const q = new WaysQueue(file);
+    await leaveOut(q, ['it is late', 'it is lost', 'it is odd'].map(saying));
+    await leaveOut(q, [saying('it is odd')], 'b2');
+    await q.clearStaged('b1', [], new Map(), [], ['When it is  Lost.']);
+    expect(q.notWanted('b1')).toEqual(['it is late', 'it is odd']);
+    await q.forgetNotWanted('b1');
+    expect(q.notWanted('b1')).toEqual([]);
+    expect(q.notWanted('b2')).toEqual(['it is odd']);
   });
 
   it('are none in a file from before, or when they cannot be read; the rest stays', async () => {
