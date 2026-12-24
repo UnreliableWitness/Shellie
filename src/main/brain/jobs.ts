@@ -72,6 +72,14 @@ const OWN_RIGHTS: ReadonlySet<BrainJobKind> = new Set([
   'link',
   'ways',
 ]);
+/**
+ * The kinds whose run is never put back when it stopped or failed: the agent has no tools, so whatever changed in the
+ * brain meanwhile is a person's.
+ */
+const NOTHING_TO_PUT_BACK: ReadonlySet<BrainJobKind> = new Set(['ways']);
+/** What a ways job says when its agent failed: the agent's own words can hold the person's. */
+export const WAYS_RUN_FAILED =
+  'The agent stopped before it had an answer. Nothing was kept.';
 /** The hook that gives such a job its rights was not wired. */
 const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
@@ -760,23 +768,31 @@ export class BrainJobRunner {
         // Stopped by the person: not a failure, and nothing it wrote is kept.
         job.status = 'stopped';
         job.error = null;
-        await d
-          .discard?.(brainId)
-          .catch((err: unknown) =>
-            console.error(
-              '[brain] a stopped job’s output could not be put back',
-              err,
-            ),
-          );
+        if (!NOTHING_TO_PUT_BACK.has(job.kind))
+          await d
+            .discard?.(brainId)
+            .catch((err: unknown) =>
+              console.error(
+                '[brain] a stopped job’s output could not be put back',
+                err,
+              ),
+            );
       } else {
         job.status = 'failed';
-        job.error = errorMessage(e);
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
+        job.error =
+          job.kind === 'ways' && job.failedIn === 'agent'
+            ? WAYS_RUN_FAILED
+            : errorMessage(e);
         // Only the agent's run can say why the agent failed: anything before or after it is Shellie's own.
         job.reason = job.failedIn === 'agent' ? brainJobReason(e) : 'other';
         // An unattended job's changes can be taken back: half of one would instead be committed by the next job as a
         // hand edit, with no Take back.
-        if (agentRan && d.unattended?.(job))
+        if (
+          agentRan &&
+          d.unattended?.(job) &&
+          !NOTHING_TO_PUT_BACK.has(job.kind)
+        )
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>

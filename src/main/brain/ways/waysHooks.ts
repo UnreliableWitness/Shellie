@@ -5,8 +5,8 @@
  * the brain, what the training found waits for a person's look. Modelled on the `link` job (`links/linkHooks.ts`).
  *
  * The person's words stay out of the brain, the queue, the job's result, errors and logs. Shellie writes only new pages
- * and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and a stopped
- * run has nothing to put back.
+ * and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and after a
+ * stopped or failed run nothing is put back (`BrainJobRunner` calls no `discard` for this job).
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
@@ -30,6 +30,11 @@ type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue'>;
 const GONE = 'There is nothing left to learn from in this work.';
 const TOO_SHORT =
   'The sessions of this work are gone, or too short to learn from.';
+
+/** As `workDigest`: a session with fewer typed turns is not in the digest, so nothing can be quoted from it. */
+const MIN_TYPED = 3;
+/** Why nothing was kept when writing it failed: git's own words can name the agent's. */
+const NOT_KEPT = 'What this work showed could not be saved. Run it again.';
 
 const InputSchema = z.object({ work: z.string().min(1) });
 const inputOf = (work: string): string => JSON.stringify({ work });
@@ -59,6 +64,8 @@ function sentence(from: WorkToLearn['from'], ways: number, fresh: number) {
 type Before = {
   jobId: string;
   work: WorkToLearn;
+  /** The work's title, masked: it goes into the brain. */
+  title: string;
   known: Set<string>;
   /** What the person typed, masked as the agent was given it. */
   typed: { who: string; text: string }[][];
@@ -92,15 +99,20 @@ export function createWaysHooks(d: {
     return b?.jobId === job.id ? b : undefined;
   };
 
-  const doneWith = (w: WorkToLearn) =>
-    d.queue.done(
-      w.brainId,
-      w.work,
-      w.sessions.map((s) => s.id),
-    );
+  const idsOf = (w: WorkToLearn) => w.sessions.map((s) => s.id);
+  const changed = (brainId: string) => {
+    try {
+      d.changed?.(brainId);
+    } catch (e) {
+      console.error('[brain] ways changed', e);
+    }
+  };
 
   /** Writes what a finished task showed into the brain; the sentence says how much of it is new. */
-  const keep = async (w: WorkToLearn, ways: LearnedWay[]): Promise<string> => {
+  const keep = async (
+    { work: w, title }: Before,
+    ways: LearnedWay[],
+  ): Promise<string> => {
     const dir = d.brainDir(w.brainId);
     const install = await d.installId();
     const at = now();
@@ -114,28 +126,33 @@ export function createWaysHooks(d: {
       );
       await keepLearned(d.git, dir, {
         work: w.work,
-        title: w.title,
+        title,
         install,
-        from: w.from,
+        from: 'finish',
         today: dayKey(at),
         at: at.toISOString(),
         ways,
       });
       const fresh = (await readWays(dir)).filter((r) => !had.has(r.page));
-      return sentence(w.from, again.size + fresh.length, fresh.length);
+      return sentence('finish', again.size + fresh.length, fresh.length);
     });
   };
 
   /** Puts what the training found aside for a person's look. */
-  const stage = async (w: WorkToLearn, ways: LearnedWay[]): Promise<string> => {
-    if (ways.length)
-      await d.queue.stage(w.brainId, { work: w.work, title: w.title, ways });
+  const stage = async (
+    { work: w, title }: Before,
+    ways: LearnedWay[],
+  ): Promise<string> => {
+    await d.queue.stageDone(w.brainId, { work: w.work, title, ways }, idsOf(w));
     return sentence(
-      w.from,
+      'training',
       ways.length,
       ways.filter((x) => x.known === null).length,
     );
   };
+
+  const pendingWork = (brainId: string, name: string | null) =>
+    d.queue.pending(brainId).find((w) => w.work === name);
 
   /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
   const enqueue = (w: WorkToLearn): void => {
@@ -159,29 +176,33 @@ export function createWaysHooks(d: {
     /** Reads a ways job's sessions now (they are never kept) and prepares its rights; returns the prompt. */
     promptFor: async (job: BrainJob): Promise<JobPrompt> => {
       if (job.kind !== 'ways') return undefined;
-      const name = workOf(job);
       await d.queue.load();
-      const work = d.queue.pending(job.brainId).find((w) => w.work === name);
+      const work = pendingWork(job.brainId, workOf(job));
       if (!work) return { skip: GONE };
       const dir = d.brainDir(job.brainId);
       const mask = maskFor(d.matcher(work.repoIds));
-      const sessions = await d.turns(work);
+      const sessions = (await d.turns(work)).filter(
+        (turns) =>
+          turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
+      );
       const digest = workDigest(work.title, sessions, mask);
       if (digest === null) {
-        await doneWith(work);
+        await d.queue.done(work.brainId, work.work, idsOf(work));
         return { skip: TOO_SHORT };
       }
+      const title = mask(work.title);
       const own = await opencodeRulePatterns(configs(dir));
       const known = [
         ...(await readWays(dir)).filter((w) => w.state !== 'removed'),
-        ...d.queue
-          .staged(job.brainId)
+        // Finished work goes into the brain at once: only a page there can be what it says again.
+        ...(work.from === 'training' ? d.queue.staged(job.brainId) : [])
           .flatMap((s) => s.ways)
           .map((w) => ({ ...w, page: stagedKey(w.id) })),
       ].map((w) => ({ page: w.page, when: w.when, do: w.do }));
       before.set(job.brainId, {
         jobId: job.id,
         work,
+        title,
         known: new Set(known.map((w) => w.page)),
         typed: sessions.map((turns) =>
           turns
@@ -196,7 +217,7 @@ export function createWaysHooks(d: {
         },
       });
       return `/ways ${JSON.stringify(
-        { work: { title: mask(work.title) }, known, session: digest },
+        { work: { title }, known, session: digest },
         (_key, v: unknown) => (typeof v === 'string' ? asPlainWords(v) : v),
       )}`;
     },
@@ -207,7 +228,7 @@ export function createWaysHooks(d: {
 
     /**
      * Instead of the runner's commit: checks the answer, keeps its ways and takes the work out of the queue. A throw
-     * fails the job, and the work stays in the queue for a later try.
+     * fails the job, and the work is tried once more (`afterJob`).
      */
     commit: async (job: BrainJob): Promise<void> => {
       // It quotes the person: out of the job before anything else can show it.
@@ -223,23 +244,31 @@ export function createWaysHooks(d: {
         sessions: b.typed,
       });
       if (!read) throw new Error(NO_ANSWER);
-      const told =
-        b.work.from === 'finish'
-          ? await keep(b.work, read.ways)
-          : await stage(b.work, read.ways);
-      await doneWith(b.work);
+      // As the queue has it now: the work may have been finished while the training read it.
+      const { from } = pendingWork(job.brainId, b.work.work) ?? b.work;
+      let told: string;
+      try {
+        if (from === 'finish') {
+          told = await keep(b, read.ways);
+          await d.queue.done(job.brainId, b.work.work, idsOf(b.work));
+        } else told = await stage(b, read.ways);
+      } catch (e) {
+        console.error('[brain] ways could not be kept', e);
+        throw new Error(NOT_KEPT, { cause: e });
+      }
       job.result = told;
-      d.changed?.(job.brainId);
+      changed(job.brainId);
     },
 
-    /** Forgets the run the brain was preparing or doing (it was stopped or failed): it wrote nothing. */
-    discard: async (brainId: string): Promise<void> => {
-      before.delete(brainId);
-    },
-
-    /** Forgets the job. */
+    /** Forgets the job; a failure counts against its work, which is given up after the second. A stop does not. */
     afterJob: (job: BrainJob): void => {
+      if (job.kind !== 'ways') return;
       if (prepared(job)) before.delete(job.brainId);
+      const work = workOf(job);
+      if (job.status === 'failed' && work !== null)
+        d.queue
+          .failed(job.brainId, work)
+          .catch((e: unknown) => console.error('[brain] ways queue', e));
     },
 
     /** Learns from a piece of work: puts it in the queue, then queues its job. */

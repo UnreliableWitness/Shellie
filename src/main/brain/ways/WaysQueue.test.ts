@@ -91,8 +91,18 @@ describe('WaysQueue', () => {
 
   it('gives each waiting way an id of its own, and takes out the ones that were judged', async () => {
     const q = new WaysQueue(file);
-    await q.stage('b1', { work: 'item-7', title: 'One', ways: [way, way] });
-    await q.stage('b1', { work: 'item-8', title: 'Two', ways: [way] });
+    await q.add(work());
+    await q.stageDone(
+      'b1',
+      { work: 'item-7', title: 'One', ways: [way, way] },
+      ['s1'],
+    );
+    // One write: it never waits for a look and to be read again at once.
+    expect(q.pending('b1')).toEqual([]);
+    expect(q.wasRead('b1', 's1')).toBe(true);
+    await q.stageDone('b1', { work: 'item-8', title: 'Two', ways: [way] }, []);
+    await q.stageDone('b1', { work: 'item-9', title: 'None', ways: [] }, []);
+    expect(q.staged('b1')).toHaveLength(2);
     const [one, two] = q.staged('b1');
     const ids = [...one.ways, ...two.ways].map((w) => w.id);
     expect(new Set([...ids, one.id, two.id]).size).toBe(5);
@@ -101,6 +111,30 @@ describe('WaysQueue', () => {
     expect(q.staged('b1')).toEqual([{ ...one, ways: [one.ways[1]] }]);
     await q.clearStaged('b1', [ids[1]]);
     expect(q.staged('b1')).toEqual([]);
+  });
+
+  it('gives work up after two failures, unread, until it is asked for again', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.failed('b1', 'item-7');
+    expect(q.pending('b1')).toEqual([work()]);
+    // Asked for again as it is: the count stays, also over a restart.
+    await q.add(work());
+    const next = new WaysQueue(file);
+    await next.failed('b1', 'item-7');
+    expect(next.pending()).toEqual([]);
+    expect(next.givenUp('b1')).toEqual([work()]);
+    expect(next.givenUp('b2')).toEqual([]);
+    expect(next.wasRead('b1', 's1')).toBe(false);
+    await next.failed('b1', 'item-7');
+    await next.add(work());
+    expect(next.givenUp('b1')).toEqual([]);
+    await next.failed('b1', 'item-7');
+    expect(next.pending('b1')).toHaveLength(1);
+    // A session it had not tried yet gets its own two tries.
+    await next.add(work({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await next.failed('b1', 'item-7');
+    expect(next.pending('b1')).toHaveLength(1);
   });
 
   it('moves a file it cannot read aside and starts empty', async () => {

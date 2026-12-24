@@ -40,13 +40,38 @@ export type Staged = z.infer<typeof StagedSchema>;
 
 const FileSchema = z.object({
   format: z.literal(1),
-  pending: z.array(WorkSchema),
+  /** `failures`: how often its job failed since it was put here or got a new session. */
+  pending: z.array(WorkSchema.extend({ failures: z.number() })),
+  /** Work whose job failed too often: not tried again by itself, and its sessions are not read. */
+  givenUp: z.array(WorkSchema),
   /** Brain id -> the ids of the sessions read for it. */
   read: z.record(z.string(), z.array(z.string())),
   /** Brain id -> what waits for a look. */
   staged: z.record(z.string(), z.array(StagedSchema)),
 });
 type File = z.infer<typeof FileSchema>;
+
+/** After this many failed jobs the work is given up: each try costs tokens. */
+const MAX_FAILURES = 2;
+
+const isWork =
+  (brainId: string, work: string) =>
+  (w: WorkToLearn): boolean =>
+    w.brainId === brainId && w.work === work;
+
+/** These sessions of the work were read; it leaves the queue when it has no others. */
+function markRead(
+  f: File,
+  brainId: string,
+  work: string,
+  sessions: string[],
+): void {
+  f.read[brainId] = [...new Set([...(f.read[brainId] ?? []), ...sessions])];
+  const it = isWork(brainId, work);
+  for (const w of f.pending.filter(it))
+    w.sessions = w.sessions.filter((s) => !sessions.includes(s.id));
+  f.pending = f.pending.filter((w) => !it(w) || w.sessions.length > 0);
+}
 
 /** A waiting way as the agent is given it and names it, before it has a page. */
 export const stagedKey = (id: string): string => `staged:${id}`;
@@ -61,6 +86,7 @@ export class WaysQueue {
     this.store = new JsonFileStore<File>(file, FileSchema, () => ({
       format: 1,
       pending: [],
+      givenUp: [],
       read: {},
       staged: {},
     }));
@@ -84,54 +110,76 @@ export class WaysQueue {
     await this.store.update(mutate);
   }
 
-  /** Puts work in the queue; the same work of a brain has its sessions joined, and what was finished stays so. */
+  /**
+   * Puts work in the queue, also work that was given up. The same work of a brain has its sessions joined, and what was
+   * finished stays so.
+   */
   add(w: WorkToLearn): Promise<void> {
     return this.change((f) => {
-      const had = f.pending.find(
-        (p) => p.brainId === w.brainId && p.work === w.work,
-      );
+      const it = isWork(w.brainId, w.work);
+      f.givenUp = f.givenUp.filter((g) => !it(g));
+      const had = f.pending.find(it);
       if (!had) {
-        f.pending.push(structuredClone(w));
+        f.pending.push({ ...structuredClone(w), failures: 0 });
         return;
       }
       if (w.from === 'finish') had.from = 'finish';
       for (const s of w.sessions)
-        if (!had.sessions.some((x) => x.agent === s.agent && x.id === s.id))
+        if (!had.sessions.some((x) => x.agent === s.agent && x.id === s.id)) {
           had.sessions.push({ ...s });
+          had.failures = 0;
+        }
       had.repoIds = [...new Set([...had.repoIds, ...w.repoIds])];
     });
   }
 
+  /** The work that waits, without what was given up. */
   pending(brainId?: string): WorkToLearn[] {
-    return this.store.value.pending.filter(
-      (w) => brainId === undefined || w.brainId === brainId,
-    );
+    return this.store.value.pending
+      .filter((w) => brainId === undefined || w.brainId === brainId)
+      .map(({ failures: _failures, ...w }) => w);
   }
 
-  /** These sessions of the work were read; it leaves the queue when it has no others. */
-  done(brainId: string, work: string, sessions: string[]): Promise<void> {
+  /** The work whose job failed too often, until it is added again. */
+  givenUp(brainId: string): WorkToLearn[] {
+    return this.store.value.givenUp.filter((w) => w.brainId === brainId);
+  }
+
+  /** The work's job failed: it stays in the queue for one more try, then it is given up. */
+  failed(brainId: string, work: string): Promise<void> {
     return this.change((f) => {
-      f.read[brainId] = [...new Set([...(f.read[brainId] ?? []), ...sessions])];
-      for (const w of f.pending)
-        if (w.brainId === brainId && w.work === work)
-          w.sessions = w.sessions.filter((s) => !sessions.includes(s.id));
-      f.pending = f.pending.filter(
-        (w) =>
-          w.brainId !== brainId || w.work !== work || w.sessions.length > 0,
-      );
+      const it = isWork(brainId, work);
+      const w = f.pending.find(it);
+      if (!w) return;
+      const { failures, ...rest } = w;
+      w.failures = failures + 1;
+      if (w.failures < MAX_FAILURES) return;
+      f.pending = f.pending.filter((p) => !it(p));
+      f.givenUp.push(rest);
     });
+  }
+
+  /** These sessions of the work were read, and there is nothing to keep for a look. */
+  done(brainId: string, work: string, sessions: string[]): Promise<void> {
+    return this.change((f) => markRead(f, brainId, work, sessions));
   }
 
   wasRead(brainId: string, session: string): boolean {
     return this.store.value.read[brainId]?.includes(session) ?? false;
   }
 
-  /** Keeps ways for a person's look; the entry and each way get an id. */
-  stage(
+  /**
+   * Keeps the ways these sessions of the work showed for a person's look (the entry and each way get an id), and marks
+   * the sessions read: one write, so a quit never leaves work staged and still to be read.
+   */
+  stageDone(
     brainId: string,
     s: { work: string; title: string; ways: LearnedWay[] },
+    sessions: string[],
   ): Promise<void> {
     return this.change((f) => {
+      markRead(f, brainId, s.work, sessions);
+      if (!s.ways.length) return;
       (f.staged[brainId] ??= []).push({
         id: shortId(),
         work: s.work,

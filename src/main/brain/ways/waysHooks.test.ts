@@ -9,7 +9,8 @@ import { GitClient } from '../../services/GitClient';
 import type { WorkTurn } from '../../sessions/workDigest';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { WAYS_LEARNED_MESSAGE } from '../brainCommits';
-import { BrainJobRunner, type BrainJobDeps } from '../jobs';
+import { discardJobOutput } from '../brainHandlers';
+import { BrainJobRunner, type BrainJobDeps, WAYS_RUN_FAILED } from '../jobs';
 import { readSightings, readWays, setWay } from './store';
 import { createWaysHooks } from './waysHooks';
 import { WaysQueue, type WorkToLearn } from './WaysQueue';
@@ -147,7 +148,7 @@ function setup(
     promptFor: (j) => hooks.promptFor(j),
     rights: (j) => hooks.rights(j),
     unattended: (j) => j.kind === 'ways',
-    discard: (id) => hooks.discard(id),
+    discard: () => discardJobOutput(git, dir),
     afterJob: (j) => {
       hooks.afterJob(j);
       ended.push(j);
@@ -229,11 +230,15 @@ describe('the ways job', () => {
     await t.done(1);
     expect(t.ended[0].result).toBe('Learned 2 ways of working, 2 of them new.');
     await setWay(git, dir, 'wiki/way-old-habit.md', 'removed');
-    await t.queue.stage('b1', {
-      work: 'item-1',
-      title: 'Earlier',
-      ways: [{ known: null, title: 'T', when: 'W', do: 'D' }],
-    });
+    await t.queue.stageDone(
+      'b1',
+      {
+        work: 'item-1',
+        title: 'Earlier',
+        ways: [{ known: null, title: 'T', when: 'W', do: 'D' }],
+      },
+      [],
+    );
     const staged = `staged:${t.queue.staged('b1')[0].ways[0].id}`;
     next = [
       way({ known: 'wiki/way-ask-the-api.md' }),
@@ -243,10 +248,19 @@ describe('the ways job', () => {
     await t.done(2);
     expect(given(t.calls[1].input).known.map((k) => k.page)).toEqual([
       'wiki/way-ask-the-api.md',
-      staged,
     ]);
     expect(t.ended[1].result).toBe('Learned 2 ways of working, 1 of them new.');
     expect((await readWays(dir))[0].seenIn).toHaveLength(2);
+    // Only the training is told what waits for a look.
+    next = [way({ known: staged })];
+    await t.hooks.learn(work({ work: 'item-9', from: 'training' }));
+    await t.done(3);
+    expect(given(t.calls[2].input).known.map((k) => k.page)).toEqual([
+      'wiki/way-ask-the-api.md',
+      'wiki/way-look-twice.md',
+      staged,
+    ]);
+    expect(t.queue.staged('b1')[1].ways[0].known).toBe(staged);
   });
 
   it('puts what the training found aside for a look and writes nothing in the brain', async () => {
@@ -284,8 +298,10 @@ describe('the ways job', () => {
       result: null,
     });
     expect(await count()).toBe(before);
-    // Still there for a later try.
-    expect(t.queue.pending()).toHaveLength(1);
+    // Two tries: given up, but not read.
+    await vi.waitFor(() => expect(t.queue.givenUp('b1')).toHaveLength(1));
+    expect(t.queue.pending()).toEqual([]);
+    expect(t.queue.wasRead('b1', 's1')).toBe(false);
     expect(t.seen.join('\n')).not.toContain(SAID);
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
@@ -372,6 +388,114 @@ describe('the ways job', () => {
     ).toEqual(['{"work":"item-7"}', '{"work":"item-8"}']);
     expect(t.runner.jobs('gone')).toEqual([]);
     expect(t.queue.pending().map((w) => w.brainId)).toEqual(['gone']);
+  });
+
+  it.each(['fails', 'is stopped'])(
+    'leaves a page a person edits during a run that %s as it is',
+    async (how) => {
+      const page = path.join(dir, 'wiki', 'orders.md');
+      await fs.mkdir(path.dirname(page), { recursive: true });
+      await fs.writeFile(page, 'Before\n');
+      await git.run(dir, ['add', '-A']);
+      await git.run(dir, ['commit', '-q', '-m', 'page']);
+      const t = setup(async () => {
+        await fs.writeFile(page, 'By hand\n');
+        if (how === 'fails') return 'No JSON here.';
+        t.runner.stopJob('b1', t.runner.jobs('b1')[0].id);
+        throw new Error('killed');
+      });
+      await t.hooks.learn(work());
+      await t.done(1);
+      expect(t.ended[0].status).toBe(how === 'fails' ? 'failed' : 'stopped');
+      expect(await fs.readFile(page, 'utf8')).toBe('By hand\n');
+      expect((await git.run(dir, ['stash', 'list'])).trim()).toBe('');
+    },
+  );
+
+  it('a stop is no failure: the work keeps both its tries', async () => {
+    const t = setup(async () => {
+      const job = t.runner.jobs('b1').find((j) => j.status === 'running');
+      t.runner.stopJob('b1', job!.id);
+      throw new Error('killed');
+    });
+    for (const n of [1, 2, 3]) {
+      await t.hooks.learn(work());
+      await t.done(n);
+    }
+    await t.queue.failed('b1', 'item-7');
+    expect(t.queue.pending('b1')).toHaveLength(1);
+  });
+
+  it('says nothing of what the agent said when its run fails', async () => {
+    const t = setup(() => {
+      throw new Error(`The agent stopped at: ${SAID}`);
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'failed',
+      failedIn: 'agent',
+      error: WAYS_RUN_FAILED,
+    });
+  });
+
+  it('keeps work that was finished while the training read it', async () => {
+    const t = setup(async () => {
+      await t.queue.add(work());
+      return answer([way()]);
+    });
+    await t.hooks.learn(work({ from: 'training' }));
+    await t.done(1);
+    expect(t.queue.staged('b1')).toEqual([]);
+    expect(await readWays(dir)).toHaveLength(1);
+  });
+
+  it('masks the title of the work in the brain and in what waits for a look', async () => {
+    const t = setup(() => answer([way()]), {
+      hooks: {
+        matcher: () =>
+          LeakMatcher.from([
+            { name: 'DB', value: 'winter-orders-42', env: 'test' },
+          ]),
+      },
+    });
+    const title = 'Rotate winter-orders-42';
+    await t.hooks.learn(work({ title }));
+    await t.hooks.learn(work({ title, work: 'item-8', from: 'training' }));
+    await t.done(2);
+    expect((await readSightings(dir))[0].title).toBe('Rotate [DB]');
+    expect(t.queue.staged('b1')[0].title).toBe('Rotate [DB]');
+  });
+
+  it('takes no quote from a session the agent was not shown', async () => {
+    const t = setup(() => answer([way()]), {
+      hooks: {
+        turns: async () => [
+          [dev(`Please ${SAID}.`)],
+          [dev('Fix the import.'), dev('And the test.'), dev('Thanks.')],
+        ],
+      },
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.calls[0].input).not.toContain(SAID);
+    expect(await readWays(dir)).toEqual([]);
+  });
+
+  it('is done also when telling the windows fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = setup(() => answer([way()]), {
+      hooks: {
+        changed: () => {
+          throw new Error('no window');
+        },
+      },
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 
   it('never runs without its own rights', async () => {

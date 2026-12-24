@@ -1718,7 +1718,6 @@ async function boot(): Promise<void> {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
         await linkHooks.discard(id);
-        await waysHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
       progress: (_brainId, jobId, p) =>
@@ -1767,13 +1766,12 @@ async function boot(): Promise<void> {
       // A relate job runs with its own rights (reading only), a link or a ways job with its own (no tools at all).
       rights: (j) =>
         relateHooks.rights(j) ?? linkHooks.rights(j) ?? waysHooks.rights(j),
-      // A tidy, an ontology, a relate, a link or a ways job runs unattended, and what it changes can be taken back.
+      // A tidy, an ontology, a relate or a link job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
         j.kind === 'tidy' ||
         j.kind === 'ontology' ||
         j.kind === 'relate' ||
-        j.kind === 'link' ||
-        j.kind === 'ways',
+        j.kind === 'link',
       afterJob: (j) => {
         // First, whatever the other hooks do.
         brainSyncing.jobEnded(j);
