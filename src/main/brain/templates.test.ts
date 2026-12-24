@@ -952,6 +952,12 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('"steps":[{"do","needs"}]');
     expect(skill).toContain('at most 8.');
     expect(skill).toContain(
+      'Put only a whole command, path or address between backticks, never a bare tool name.',
+    );
+    expect(skill).toContain(
+      "Repeat a known step's `do` word for word when the step did not change.",
+    );
+    expect(skill).toContain(
       "in one of the step's `**Developer:**` or `**Ran:**` lines",
     );
     expect(skill).toContain('at least 12 characters and 3 words');

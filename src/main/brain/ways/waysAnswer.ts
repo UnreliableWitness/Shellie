@@ -47,42 +47,66 @@ const plain = (v: unknown): string =>
 const FRAGMENT = /`+([^`]+)`+/g;
 const outsideBackticks = (s: string): string => s.replace(FRAGMENT, ' ');
 
-/** What stands for one or more characters: one short name in braces. Any other braces are text. */
-const PLACEHOLDER = /\{[\p{L}\p{N}_-]{1,30}\}/u;
+/** What stands for one value: one short name in braces. Any other braces are text. */
+const PLACEHOLDER = /\{[\p{L}\p{N}_-]{1,30}\}/gu;
 const LETTER = /[\p{L}\p{N}]/gu;
 /** A fragment with fewer letters and digits outside its placeholders is in almost any line. */
 const MIN_LETTERS = 3;
 const ENDS_IN_WORD = /[\p{L}\p{M}\p{N}]$/u;
 const STARTS_IN_WORD = /^[\p{L}\p{M}\p{N}]/u;
 
-/** Whether a line holds the fragment, on whole words at both its ends. */
+/** The quote mark each placeholder of a fragment stands between, null for none. */
+function quotesAround(parts: readonly string[]): (string | null)[] {
+  let open: string | null = null;
+  return parts.slice(0, -1).map((part, i) => {
+    for (const c of part)
+      if (c === open) open = null;
+      else if (open === null && (c === '"' || c === "'")) open = c;
+    const mark = open;
+    return mark !== null && parts.slice(i + 1).some((p) => p.includes(mark))
+      ? mark
+      : null;
+  });
+}
+
+/**
+ * Whether a line holds the fragment, on whole words at both its ends. A placeholder is at least one character, never
+ * `;`, `|` or `&`, and white space only between quotes, which it does not leave.
+ */
 function holds(line: string, fragment: string): boolean {
-  // Part by part, never as one pattern: many placeholders would make that take forever.
   const parts = fragment.split(PLACEHOLDER);
   if ((parts.join('').match(LETTER)?.length ?? 0) < MIN_LETTERS) return false;
-  /** The end of the first place from `from` on where this part stands; -1 for none. */
-  const endOf = (i: number, from: number): number => {
-    const part = parts[i];
-    const start = i === 0 && STARTS_IN_WORD.test(part);
-    const end = i === parts.length - 1 && ENDS_IN_WORD.test(part);
-    for (
-      let at = line.indexOf(part, from);
-      at >= 0;
-      at = line.indexOf(part, at + 1)
-    ) {
-      const to = at + part.length;
-      if (start && ENDS_IN_WORD.test(line.slice(Math.max(0, at - 2), at)))
-        continue;
-      if (end && STARTS_IN_WORD.test(line.slice(to, to + 2))) continue;
-      return to;
+  const quotes = quotesAround(parts);
+  // Every place a part can start, part by part: as one pattern, many placeholders would take forever.
+  let starts = Array.from({ length: line.length + 1 }, (_, at) => at).filter(
+    (at) =>
+      !STARTS_IN_WORD.test(parts[0]) ||
+      !ENDS_IN_WORD.test(line.slice(Math.max(0, at - 2), at)),
+  );
+  for (const [i, part] of parts.entries()) {
+    const ends = new Set(
+      starts
+        .filter((at) => line.startsWith(part, at))
+        .map((at) => at + part.length),
+    );
+    if (i === parts.length - 1)
+      return [...ends].some(
+        (to) =>
+          !ENDS_IN_WORD.test(part) ||
+          !STARTS_IN_WORD.test(line.slice(to, to + 2)),
+      );
+    const quote = quotes[i];
+    starts = [];
+    let inValue = false;
+    for (let at = 0; at < line.length; at++) {
+      const c = line[at];
+      const fits =
+        !/[;|&]/.test(c) && (quote === null ? !/\s/.test(c) : c !== quote);
+      inValue = fits && (inValue || ends.has(at));
+      if (inValue) starts.push(at + 1);
     }
-    return -1;
-  };
-  let at = endOf(0, 0);
-  for (let i = 1; i < parts.length && at >= 0; i++)
-    // A placeholder takes at least one character.
-    at = at < line.length ? endOf(i, at + 1) : -1;
-  return at >= 0;
+  }
+  return false;
 }
 
 const fragmentsOf = (needs: string): string[] =>
@@ -122,8 +146,15 @@ const sameText = (a: string, b: string): boolean => {
   return sameSteps(asStep(a), asStep(b));
 };
 
-/** A step as answered, with the lines that back it: what the person typed or what ran, never the agent's talk. */
-type GivenStep = WayStep & { lines: DigestLine[] };
+/** Whether two needs read the same, whatever their placeholders are called. */
+const sameNeeds = (a: string, b: string): boolean =>
+  sameText(a.replace(PLACEHOLDER, '{}'), b.replace(PLACEHOLDER, '{}'));
+
+/** A step as answered (`outside` null when it does not say), with the lines that back it: what the person typed or what ran, never the agent's talk. */
+type GivenStep = Omit<WayStep, 'outside'> & {
+  outside: boolean | null;
+  lines: DigestLine[];
+};
 
 /**
  * The ways that hold. `known`: the steps of each page the agent was given, null for a waiting way; `lines`: the digest
@@ -175,7 +206,7 @@ export function waysAnswer(
         {
           do: what,
           needs: plain(s.needs),
-          outside: s.outside === true,
+          outside: typeof s.outside === 'boolean' ? s.outside : null,
           lines: lines.flatMap((n) => {
             const at = typeof n === 'string' && /^\d+$/.test(n) ? Number(n) : n;
             return backing.get(at as number) ?? [];
@@ -197,7 +228,7 @@ export function waysAnswer(
     const kept = given.flatMap((s): { step: WayStep; own: boolean }[] => {
       const same = page.filter((p) => sameText(p.do, s.do));
       const had =
-        same.find((p) => sameText(p.needs, s.needs)) ??
+        same.find((p) => sameNeeds(p.needs, s.needs)) ??
         same.find((p) => !used.has(p)) ??
         same.at(0);
       const backed = holdsUp(s) && isBacked(s.needs, s.lines);
@@ -206,11 +237,15 @@ export function waysAnswer(
         const changed =
           backed &&
           fragmentsOf(s.needs).length > 0 &&
-          !sameText(had.needs, s.needs);
+          !sameNeeds(had.needs, s.needs);
         return changed
           ? [
               {
-                step: { ...had, needs: s.needs, outside: s.outside },
+                step: {
+                  ...had,
+                  needs: s.needs,
+                  outside: s.outside ?? had.outside,
+                },
                 own: true,
               },
             ]
@@ -220,7 +255,7 @@ export function waysAnswer(
       const step = {
         do: clip(s.do, WAY_LIMITS.step),
         needs: backed ? s.needs : '',
-        outside: s.outside,
+        outside: s.outside ?? false,
       };
       return [{ step, own: true }];
     });

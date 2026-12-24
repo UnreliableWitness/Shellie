@@ -197,9 +197,51 @@ describe('waysAnswer', () => {
     // A later place where it does stand on its own counts.
     for (const needs of ['`npm test`', '`run {x} test`'])
       expect(
-        needsWith(needs, 'Bash: rerun npm tests; run npm tests; npm test'),
+        needsWith(needs, 'Bash: rerun npm tests; run npm tests; run npm test'),
         needs,
       ).toBe(needs);
+  });
+
+  it('takes a placeholder for one value, never for a stretch of the line', () => {
+    for (const [needs, text] of [
+      ['`git push {remote} --force`', 'git push origin main && rm --force x'],
+      [
+        '`curl {a}/delete-all`',
+        'curl https://a.test/health; echo never /delete-all',
+      ],
+      ['`npm test{x}build`', 'npm test;build'],
+      ['`npm test{x}build`', 'npm test|build'],
+      ['`npm test{x}build`', 'npm test&&build'],
+      // The quotes in the line end before the words do.
+      ['`git commit -m "{what}" --force`', 'git commit -m "a" b "c" --force'],
+      // Its quote never closes.
+      ['`git commit -m "{what} now`', 'git commit -m "fix it now"'],
+      ['`echo "a" {what} done`', 'echo "a" b c done'],
+    ])
+      expect(needsWith(needs, `Bash: ${text}`), needs).toBe('');
+  });
+
+  it('takes a placeholder between quotes for words with spaces', () => {
+    for (const needs of [
+      '`git commit -m "{message}"`',
+      '`git commit -m "Fix {what} today" --no-edit`',
+    ])
+      expect(
+        needsWith(
+          needs,
+          'Bash: git commit -m "Fix the orders import today" --no-edit',
+        ),
+        needs,
+      ).toBe(needs);
+  });
+
+  it('tries every place where a fragment can begin', () => {
+    const needs = '`git push {remote} --force`';
+    expect(
+      needsWith(needs, 'Bash: git push a b; git push origin --force'),
+    ).toBe(needs);
+    const two = '`copy {from} to {there} now`';
+    expect(needsWith(two, 'Bash: copy a to b c; copy a to b now')).toBe(two);
   });
 
   it('is quick on a fragment of nothing but placeholders', () => {
@@ -350,6 +392,44 @@ describe('waysAnswer', () => {
           change({ ...asGiven, ...over }, fresh),
           JSON.stringify(over),
         ).toEqual([FULL[0], saved]);
+    });
+
+    it('takes no notice of how a placeholder is called', () => {
+      const page = [
+        { ...FULL[0], needs: 'The shop: `/api/orders/{id}/lines`' },
+      ];
+      const steps = (needs: string) =>
+        waysAnswer(
+          {
+            ways: [
+              way({
+                known: KNOWN,
+                steps: [{ do: FULL[0].do, needs, lines: [3] }, fresh],
+              }),
+            ],
+          },
+          { known: new Map([[KNOWN, page]]), lines },
+        )!.ways[0].steps;
+      expect(steps('The shop: `/api/orders/{order}/lines`')).toEqual([
+        page[0],
+        saved,
+      ]);
+      const other = 'The shop: `/api/{what}/42/lines`';
+      expect(steps(other)[0].needs).toBe(other);
+    });
+
+    it('keeps whether the step reaches outside unless the answer says it', () => {
+      const needs = 'The shop: `/api/orders/{id}/lines`';
+      const outside = (given: unknown) =>
+        change({ do: FULL[0].do, needs, outside: given, lines: [3] })[0]
+          .outside;
+      expect([undefined, null, 'no', true, false].map(outside)).toEqual([
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]);
     });
 
     it('takes other needs that are backed, with the page’s words of what to do', () => {
