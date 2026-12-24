@@ -17,7 +17,7 @@ The owner, 2026-12-24: "There should be a feedback loop on tasks which pr did no
 5. **Once a week all ways are looked at** (`only: 'reflect'`, `src/main/brain/ways/reflect.ts`). On the keeper's computer, by the weekly digest's Monday rule, when the brain has 2 or more ways that are not removed. The agent is shown each way's page, state, `when`, steps, counts and the titles of the work it ended in since the way last changed, nothing of a session or a comment, at most 60,000 characters (titles go first, then whole ways, taking turns by week). It may propose at most 5 things:
    - **make one way of two** that describe the same situation;
    - **a sharper `when`** for a way that ended badly in work it did not fit. Only the `when` changes: when a person accepts it, the steps and the end are the page's own of that moment.
-   `reflectAnswer` refuses to drop a pinned way or one a person changed, a page that is already removed, and a page named twice; `mergeWays` refuses the same once more when the merge is accepted, and the row then reads "No longer possible". The job writes nothing into the brain.
+   One rule (`canFold` in `src/shared/ways.ts`) says which way may be folded away: not a pinned one, not one a person changed, not a removed one. `reflectAnswer` uses it on the answer (and takes a page named twice only once), `mergeWays` when the merge is accepted, and the look, where a row that fails it reads "No longer possible" and leaving it out is not remembered as a no. A merge another computer already made is accepted as nothing to do. The job writes nothing into the brain.
 6. **The look** shows them as "From the weekly look at the ways". A merge is its own group, "Make one way of these", and starts unticked like every new thing: pressing "Add to the brain" with nothing touched merges nothing. A proposal a person leaves out is remembered on that computer and not proposed again.
 7. **Making one way of two** (`mergeWays` in `store.ts`): the way that stays is untouched; the other page stays in the brain as removed, with `into: <the page that stays>`. What was seen and used of it counts for the way that stays, each piece of work once, and can make it proven. It can never make it doubtful: doubt is counted from the kept way's own work only. Work that was given the old page and is looked back at later credits the way that stays. "Put back" on the removed way undoes it.
 8. **What changed this week** (`waysWeek` in `src/shared/ways.ts`): the ways that became proven or doubtful through ends written in the last 7 days, and the ways a review came back on. The tab shows it as one line of counts with an information tip; the weekly digest gets the same as a section "Ways of working this week" (the ways' `when`, no page paths, no work titles).
@@ -30,13 +30,14 @@ The owner, 2026-12-24: "There should be a feedback loop on tasks which pr did no
 
 ## Verified
 
-- `npm test` on the final code: 16,651 passed, 59 skipped, 0 failed; `npm run typecheck` clean; `npm run lint` without errors.
+- `npm test` on the final code: 16,654 passed, 59 skipped, 0 failed; `npm run typecheck` clean; `npm run lint` without errors.
 - **A real model on both new modes** (`realWays.test.ts`, Haiku on the Claude subscription, made-up content), 3 runs, every case passed each time:
   - a review with three comments, one of them about a typo: one proposed way each run, the typo ignored, no run of 8 words of a comment in what was kept, nothing committed to the brain (5-6 s, about 1,000 output tokens);
   - a weekly look at four ways of which two say the same: exactly that one merge each run, nothing committed (5-7 s, about 1,000 output tokens).
 - Tests with a real queue, runner and git (no model): a comment's text is in no kept file, job record or message to a window; nothing merges that nobody ticked; a merge never makes the kept way doubtful; work counts once after a merge; the weekly look with 100 full ways stays under its size limit and shows every way within ten weeks; an older `ways.json` still parses.
 - The look and the tab were looked at as screenshots in light and dark (the components on a made-up API, not the running app).
 - Each task was reviewed by a separate agent, and the whole branch once more at the end; a reviewer reproduced and the fix closed: a comment's sentence reaching a way through backticks, a merge turning a proven way doubtful, and a sharper `when` putting back old steps.
+- A `/simplify` pass at the end: record files are read once per view instead of twice, and the folding rule is in one place.
 
 ## Not verified
 
