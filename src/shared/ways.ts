@@ -65,6 +65,15 @@ export const whenOf = (s: string): string =>
 export const wayLine = (s: string, max: number): string =>
   clip(oneLine(withoutHidden(s)), max);
 
+/**
+ * The title of a way's page, always made from its `when`: a person reads and corrects that, never an agent's title,
+ * which would go to colleagues unseen.
+ */
+export const wayTitle = (when: string): string =>
+  clip(whenOf(withoutHidden(when)), WAY_LIMITS.title).replace(/^\p{Ll}/u, (c) =>
+    c.toUpperCase(),
+  );
+
 /** One step of a way: what to do, what it needs ('' for nothing), and whether it reaches a system outside the repositories. */
 export type WayStep = { do: string; needs: string; outside: boolean };
 export const WayStepSchema: z.ZodType<WayStep> = z.object({

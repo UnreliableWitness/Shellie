@@ -9,7 +9,7 @@ import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { WAY_CHANGED_MESSAGE, WAYS_LEARNED_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
-import { readSightings, readWays, setWay } from './store';
+import { keepLearned, readSightings, readWays, setWay } from './store';
 import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
 import type { LearnedWay } from './waysAnswer';
 import { createWaysHooks } from './waysHooks';
@@ -495,7 +495,7 @@ describe('the training', () => {
     const before = await commits();
     expect(
       await t.actions.accept(brain('b1'), as(a, againA, againB), [b, c]),
-    ).toEqual({ ways: 1, changes: 0 });
+    ).toEqual({ ways: 1, changes: 0, left: 0 });
     expect(await commits()).toBe(before + 1);
     expect(
       (await readWays(brainDir)).map((w) => [
@@ -530,6 +530,7 @@ describe('the training', () => {
     expect(await t.actions.accept(brain('b1'), as(...ids), [])).toEqual({
       ways: 1,
       changes: 0,
+      left: 0,
     });
     await t.queue.stageDone('b1', { work: 'w3', ...s }, []);
     const [third] = t.queue.staged('b1')[0].ways;
@@ -543,6 +544,7 @@ describe('the training', () => {
     expect(await t.actions.accept(brain('b1'), [], [fourth.id])).toEqual({
       ways: 0,
       changes: 0,
+      left: 0,
     });
     expect(await commits()).toBe(before);
     expect(t.queue.staged('b1')).toEqual([]);
@@ -575,6 +577,7 @@ describe('the training', () => {
     expect(await t.actions.accept(brain('b1'), as(x.id), [])).toEqual({
       ways: 0,
       changes: 0,
+      left: 0,
     });
     expect(await readWays(brainDir)).toHaveLength(1);
   });
@@ -671,6 +674,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(a), [])).toEqual({
       ways: 1,
       changes: 0,
+      left: 0,
     });
     expect((await readSightings(brainDir)).map((s) => s.from)).toEqual([
       'finish',
@@ -688,7 +692,12 @@ describe('the look', () => {
     const [a] = await stage(t, 'w1', [way('a')]);
     await t.actions.accept(one(), [{ id: a, way: words('Mine') }], []);
     expect(await readWays(brainDir)).toMatchObject([
-      { page: PAGE, ...words('Mine'), setByPerson: true, seenIn: [{}] },
+      {
+        page: 'wiki/way-it-is-mine.md',
+        ...words('Mine'),
+        setByPerson: true,
+        seenIn: [{}],
+      },
     ]);
     // Not as Shellie's own: a clash with a colleague's page would lose it.
     expect(await subjects(1)).toEqual([WAY_CHANGED_MESSAGE]);
@@ -702,6 +711,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(plain), [])).toEqual({
       ways: 0,
       changes: 1,
+      left: 0,
     });
     expect(await subjects(2)).toEqual([
       WAYS_LEARNED_MESSAGE,
@@ -710,7 +720,7 @@ describe('the look', () => {
     const [row] = await readWays(brainDir);
     expect(row).toMatchObject({
       page: PAGE,
-      title: 'a',
+      title: 'B',
       when: change.when,
       steps: change.steps,
       ends: 'New end',
@@ -720,17 +730,182 @@ describe('the look', () => {
       'brain.ways',
       { action: 'accepted', work: 1, ways: 0, changes: 1, dropped: 0 },
     ]);
-    // Two for one page: a person's words before those as proposed.
+  });
+
+  it('puts one change on a page at a time: the first one given, the others wait on', async () => {
+    const t = await withA();
     const [first] = await stage(t, 'w2', [way('c', PAGE)]);
     const [second] = await stage(t, 'w3', [way('d', PAGE)]);
     expect(
       await t.actions.accept(
         one(),
-        [{ id: first }, { id: second, way: words('Mine') }],
+        [{ id: second, way: words('Mine') }, { id: first }],
         [],
       ),
-    ).toEqual({ ways: 0, changes: 1 });
-    expect(await readWays(brainDir)).toMatchObject([words('Mine')]);
+    ).toEqual({ ways: 0, changes: 1, left: 1 });
+    expect(await readWays(brainDir)).toMatchObject([
+      { ...words('Mine'), seenIn: [{ work: 'w0' }, { work: 'w3' }] },
+    ]);
+    expect(t.queue.staged('b1').map((s) => s.ways[0].id)).toEqual([first]);
+  });
+
+  it('writes the title from the when as it is kept: nothing a person took out of it is in the brain', async () => {
+    const t = setup([]);
+    const [a] = await stage(t, 'w1', [
+      { ...way('x'), title: 'Zorgcorp invoices', when: 'Zorgcorp calls' },
+    ]);
+    await t.actions.accept(
+      one(),
+      [{ id: a, way: { ...words('x'), when: 'when a customer calls.' } }],
+      [],
+    );
+    const [row] = await readWays(brainDir);
+    expect(row).toMatchObject({
+      page: 'wiki/way-a-customer-calls.md',
+      title: 'A customer calls',
+    });
+    // Nor by a change, whose page keeps its name.
+    const [b] = await stage(t, 'w2', [
+      { ...way('y', row.page), title: 'Zorgcorp again' },
+    ]);
+    await t.actions.accept(one(), as(b), []);
+    expect(await readWays(brainDir)).toMatchObject([
+      { page: row.page, title: 'Y' },
+    ]);
+    await t.actions.save(one(), row.page, words('new'));
+    expect(await readWays(brainDir)).toMatchObject([{ title: 'It is new' }]);
+    expect(
+      await git.run(brainDir, ['log', '-p', '--all', '--stat']),
+    ).not.toMatch(/zorgcorp/i);
+    const names = await fs.readdir(brainDir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    for (const e of names.filter(
+      (x) => x.isFile() && !x.parentPath.includes('.git'),
+    )) {
+      expect(e.name).not.toMatch(/zorgcorp/i);
+      expect(
+        await fs.readFile(path.join(e.parentPath, e.name), 'utf8'),
+      ).not.toMatch(/zorgcorp/i);
+    }
+  });
+
+  it('puts another end on the page that has the same words, when a person wrote it', async () => {
+    const t = await withA();
+    const same = { when: way('a').when, steps: way('a').steps };
+    const [x, y] = await stage(t, 'w1', [way('a'), way('a')]);
+    expect(
+      await t.actions.accept(
+        one(),
+        [{ id: x, way: { ...same, ends: 'It all works' } }],
+        [],
+      ),
+    ).toEqual({ ways: 0, changes: 1, left: 0 });
+    // No end given takes none away.
+    await t.actions.accept(one(), [{ id: y, way: { ...same, ends: '' } }], []);
+    expect(await readWays(brainDir)).toMatchObject([
+      {
+        page: PAGE,
+        ends: 'It all works',
+        setByPerson: true,
+        seenIn: [{ work: 'w0' }, { work: 'w1' }],
+      },
+    ]);
+  });
+
+  it('leaves a repeat waiting while the way it repeats does', async () => {
+    const t = await withA();
+    const [a, change] = await stage(t, 'w1', [way('b'), way('c', PAGE)]);
+    const repeats = await stage(t, 'w2', [
+      seen(stagedKey(a)),
+      seen(stagedKey(change)),
+    ]);
+    const before = await commits();
+    expect(await t.actions.accept(one(), as(...repeats), [])).toEqual({
+      ways: 0,
+      changes: 0,
+      left: 2,
+    });
+    expect(await commits()).toBe(before);
+    expect(
+      t.queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id)),
+    ).toEqual([a, change, ...repeats]);
+    await t.actions.accept(one(), as(a, change, ...repeats), []);
+    expect((await readWays(brainDir)).map((w) => w.seenIn.length)).toEqual([
+      3, 2,
+    ]);
+  });
+
+  it('leaves a change waiting whose page cannot be read now, and does the rest', async () => {
+    const t = await withA();
+    const file = path.join(brainDir, PAGE);
+    const text = await fs.readFile(file, 'utf8');
+    const [x, b] = await stage(t, 'w1', [way('c', PAGE), way('b')]);
+    await fs.writeFile(file, '---\ntitle: [oops\n---\nText.\n');
+    expect(await t.actions.accept(one(), as(x, b), [])).toEqual({
+      ways: 1,
+      changes: 0,
+      left: 1,
+    });
+    expect(t.queue.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { id: x },
+    ]);
+    await fs.writeFile(file, text);
+    expect(await t.actions.accept(one(), as(x), [])).toEqual({
+      ways: 0,
+      changes: 1,
+      left: 0,
+    });
+  });
+
+  it('joins an accepted way to what the same work was seen in before', async () => {
+    const t = await withA();
+    await keepLearned(git, brainDir, {
+      work: 'w1',
+      title: 'w1',
+      from: 'finish',
+      install: 'aaaaaaaa-1111',
+      today: '2026-12-24',
+      at: '2026-12-24T09:00:00.000Z',
+      ways: [seen(PAGE)],
+    });
+    const [b] = await stage(t, 'w1', [way('b')]);
+    await t.actions.accept(one(), as(b), []);
+    expect(
+      (await readSightings(brainDir)).find((s) => s.work === 'w1')?.ways,
+    ).toEqual([PAGE, 'wiki/way-b.md']);
+  });
+
+  it('cleans and shortens the words a person sent', async () => {
+    const t = setup([]);
+    const long = 'w\u200B'.repeat(900);
+    const [a] = await stage(t, 'w1', [way('a')]);
+    await t.actions.accept(
+      one(),
+      [
+        {
+          id: a,
+          way: {
+            when: long,
+            steps: [{ do: long, needs: long, outside: false }],
+            ends: `It\n${long}`,
+          },
+        },
+      ],
+      [],
+    );
+    const [row] = await readWays(brainDir);
+    expect(
+      await fs.readFile(path.join(brainDir, row.page), 'utf8'),
+    ).not.toMatch(/\u200B/);
+    expect([
+      row.title.length,
+      row.when.length,
+      row.steps[0].do.length,
+      row.steps[0].needs.length,
+      row.ends.length,
+    ]).toEqual([80, 200, 200, 300, 200]);
   });
 
   it('drops a proposed change of a page that is removed or gone, and shows none of a page that is gone', async () => {
@@ -741,6 +916,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(x), [])).toEqual({
       ways: 0,
       changes: 0,
+      left: 0,
     });
     expect(t.queue.staged('b1')).toEqual([]);
     const [y] = await stage(t, 'w2', [way('b', PAGE)]);
@@ -751,6 +927,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(y), [])).toEqual({
       ways: 0,
       changes: 0,
+      left: 0,
     });
     expect(await commits()).toBe(before);
     expect(await readWays(brainDir)).toEqual([]);
@@ -765,6 +942,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(a, b), [b])).toEqual({
       ways: 0,
       changes: 0,
+      left: 0,
     });
     expect(await commits()).toBe(before);
     expect(t.events).toHaveLength(events);
@@ -772,9 +950,11 @@ describe('the look', () => {
 
   it('keeps everything on the list when a commit fails, and accepting again makes no double', async () => {
     let fails = false;
+    // The change is committed, the new page is not.
+    let tries = 0;
     const t = await withA({
       run: ((cwd: string, args: string[], o?: never) =>
-        fails && args.includes('commit') && args.includes(WAYS_LEARNED_MESSAGE)
+        fails && args.includes('commit') && ++tries === 2
           ? Promise.reject(new Error('no commit'))
           : git.run(cwd, args, o)) as GitClient['run'],
     });
@@ -796,6 +976,7 @@ describe('the look', () => {
     expect(await t.actions.accept(one(), as(...ids), [])).toEqual({
       ways: 1,
       changes: 1,
+      left: 0,
     });
     expect(await readWays(brainDir)).toHaveLength(2);
     expect(t.queue.staged('b1')).toEqual([]);

@@ -21,6 +21,7 @@ import {
   WAYS_DIR,
   waySlug,
   wayState,
+  wayTitle,
   WAY_TYPE,
   type Sighting,
   type WayRow,
@@ -131,9 +132,31 @@ export async function readWays(dir: string): Promise<WayRow[]> {
     .sort((a, b) => compareNames(a.page, b.page));
 }
 
-/** The text of a way's page. `setBy: person` says its words are a person's. */
+/**
+ * How a way's page is now, by its path. `gone`: no such page, or no way any more; `unreadable`: it is there, but its file
+ * or its top cannot be read now.
+ */
+export async function wayPageState(
+  dir: string,
+  page: string,
+): Promise<'live' | 'removed' | 'gone' | 'unreadable'> {
+  const rel = wayPath(page);
+  if (rel === null) return 'gone';
+  let text: string | null;
+  try {
+    text = await readText(dir, rel);
+  } catch {
+    return 'unreadable';
+  }
+  if (text === null) return 'gone';
+  const { data } = splitFrontmatter(text);
+  if (data === null) return 'unreadable';
+  if (!isWay(rel, data)) return 'gone';
+  return setOf(data) === 'removed' ? 'removed' : 'live';
+}
+
+/** The text of a way's page, its title made from its `when`. `setBy: person` says its words are a person's. */
 export function wayPageText(w: {
-  title: string;
   when: string;
   steps: WayStep[];
   ends: string;
@@ -144,7 +167,7 @@ export function wayPageText(w: {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
   const front = {
-    title: wayLine(w.title, WAY_LIMITS.title),
+    title: wayTitle(when),
     summary: when,
     sources: [],
     last_updated: w.today,
@@ -190,7 +213,6 @@ export type LearnedWork = {
   ways: {
     /** The page that says the same, or the `key` of an earlier way of the same call. */
     known: string | null;
-    title: string;
     when: string;
     steps: WayStep[];
     ends: string;
@@ -207,8 +229,8 @@ type LearnedHow = {
 
 /**
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
- * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_CHANGED_MESSAGE when a new page has a person's words, which a clash
- * with a colleague's page must not lose. A page that is there is never rewritten. A known way whose page is gone is
+ * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_CHANGED_MESSAGE with a new page, which a person let in: a clash with a
+ * colleague's page must not lose it. A page that is there is never rewritten. A known way whose page is gone is
  * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
  * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
  * was dropped). Run with the brain's git held.
@@ -227,7 +249,6 @@ export async function keepLearnedMany(
     ),
   );
   const byKey = new Map<string, string | null>();
-  let byPerson = false;
   const pageOf = async (w: LearnedWork['ways'][number]) => {
     const earlier = w.known === null ? undefined : byKey.get(w.known);
     if (earlier !== undefined) return earlier;
@@ -241,10 +262,9 @@ export async function keepLearnedMany(
     }
     // Only seen again, and there is nothing left to have seen.
     if (!w.steps.length) return null;
-    const slug = waySlug(w.title, taken);
+    const slug = waySlug(wayTitle(w.when), taken);
     taken.add(slug);
     const page = `wiki/${slug}.md`;
-    byPerson ||= w.setBy === 'person';
     written.set(page, wayPageText({ ...w, today: o.today }));
     return page;
   };
@@ -286,7 +306,7 @@ export async function keepLearnedMany(
     git,
     dir,
     files,
-    byPerson ? WAY_CHANGED_MESSAGE : WAYS_LEARNED_MESSAGE,
+    written.size ? WAY_CHANGED_MESSAGE : WAYS_LEARNED_MESSAGE,
   );
   return out;
 }
@@ -358,6 +378,7 @@ export async function saveWay(
   const steps = stepsText(w.steps);
   if (!when || !steps) throw new Error(TOO_LITTLE);
   await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front) => {
+    front.set('title', wayTitle(when));
     front.set('when', when);
     front.set('summary', when);
     if (ends) front.set('ends', ends);

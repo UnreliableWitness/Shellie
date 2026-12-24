@@ -17,6 +17,7 @@ import {
   saveWay,
   setWay,
   wayEditOf,
+  wayPageState,
   wayPageText,
 } from './store';
 
@@ -24,7 +25,7 @@ import {
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const git = new GitClient();
-const ASK = 'wiki/way-ask-the-api.md';
+const ASK = 'wiki/way-an-api-is-not-in-the-repository.md';
 const SMALL = 'wiki/way-small-steps.md';
 const TODAY = '2026-12-24';
 const LAPTOP = 'aaaaaaaa-1111';
@@ -58,7 +59,6 @@ const step = (what: string, over: Partial<WayStep> = {}): WayStep => ({
 });
 const ask = {
   known: null,
-  title: 'Ask the API',
   when: 'An API is not in the repository.',
   steps: [
     step('Call it once', { needs: '`npm run ask`', outside: true }),
@@ -89,7 +89,6 @@ beforeEach(async () => {
   await write(
     SMALL,
     wayPageText({
-      title: 'Small steps',
       when: 'A change is large.',
       steps: [step('Commit each step.')],
       ends: '',
@@ -104,8 +103,7 @@ describe('wayPageText', () => {
   it('is a page Health finds nothing missing on', () => {
     const { data, body } = splitFrontmatter(
       wayPageText({
-        title: 'Ask: the API',
-        when: 'An API\nis unknown.',
+        when: 'when an API:\nis unknown.',
         steps: [step(' Call\n it. '), step('Write it', { needs: 'a key' })],
         ends: 'It\n works.',
         today: '2026-12-24',
@@ -114,13 +112,13 @@ describe('wayPageText', () => {
       }),
     );
     expect(data).toEqual({
-      title: 'Ask: the API',
-      summary: 'An API is unknown.',
+      title: 'An API: is unknown',
+      summary: 'when an API: is unknown.',
       sources: [],
       last_updated: '2026-12-24',
       confidence: 'medium',
       type: 'shellieWay',
-      when: 'An API is unknown.',
+      when: 'when an API: is unknown.',
       ends: 'It works.',
       set: 'pinned',
       setBy: 'person',
@@ -133,7 +131,6 @@ describe('wayPageText', () => {
     const page = (ends: string) =>
       splitFrontmatter(
         wayPageText({
-          title: long,
           when: long,
           steps: Array.from({ length: 10 }, () => step(long)),
           ends,
@@ -156,7 +153,7 @@ describe('keepLearned', () => {
     const small = await read(SMALL);
     expect(await learn([ask, know(SMALL)])).toEqual([ASK, SMALL]);
     const file = sightingFile('item-1', LAPTOP);
-    expect(await subject()).toBe(WAYS_LEARNED_MESSAGE);
+    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
     expect((await filesOfHead()).sort()).toEqual([file, ASK].sort());
     expect(await status()).toEqual(['?? wiki/draft.md']);
     expect(await read(SMALL)).toBe(small);
@@ -172,7 +169,7 @@ describe('keepLearned', () => {
     });
     expect(await way(ASK)).toEqual({
       page: ASK,
-      title: ask.title,
+      title: 'An API is not in the repository',
       when: ask.when,
       steps: ask.steps,
       ends: ask.ends,
@@ -184,7 +181,10 @@ describe('keepLearned', () => {
 
   it('counts pieces of work, not computers', async () => {
     await learn([ask]);
+    // A person ticked the new page; that it was seen again is Shellie's own.
+    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
     await learn([know(ASK)], { install: DESKTOP });
+    expect(await subject()).toBe(WAYS_LEARNED_MESSAGE);
     expect(await readSightings(dir)).toHaveLength(2);
     expect(await way(ASK)).toMatchObject({
       state: 'trying',
@@ -218,7 +218,7 @@ describe('keepLearned', () => {
     expect(
       await learn([
         know('wiki/way-gone.md'),
-        { ...know('wiki/../README.md'), title: 'Other' },
+        { ...know('wiki/../README.md'), when: 'Other' },
       ]),
     ).toEqual([ASK, 'wiki/way-other.md']);
   });
@@ -231,9 +231,9 @@ describe('keepLearned', () => {
     await commitAll('own pages');
     expect(
       await learn([
-        { ...ask, title: 'Of working' },
-        { ...know(OWN), title: 'Of working' },
-        { ...ask, title: 'Small talk' },
+        { ...ask, when: 'Of working' },
+        { ...know(OWN), when: 'Of working' },
+        { ...ask, when: 'Small talk' },
       ]),
     ).toEqual([
       'wiki/way-of-working-2.md',
@@ -257,8 +257,11 @@ describe('keepLearned', () => {
     expect(await read(OWN)).toBe(own);
   });
 
-  it('gives two ways of one title each a page', async () => {
-    expect(await learn([ask, ask])).toEqual([ASK, 'wiki/way-ask-the-api-2.md']);
+  it('gives two ways with one when each a page', async () => {
+    expect(await learn([ask, ask])).toEqual([
+      ASK,
+      'wiki/way-an-api-is-not-in-the-repository-2.md',
+    ]);
   });
 
   it('drops a way a person removed, and commits nothing when none is left', async () => {
@@ -366,7 +369,7 @@ describe('what a person does with a way', () => {
     expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
     const saved = await read(SMALL);
     expect(splitFrontmatter(saved).data).toMatchObject({
-      title: 'Small steps',
+      title: 'A change: more than a day',
       summary: 'A change: more than a day.',
       last_updated: TODAY,
       setBy: 'person',
@@ -421,6 +424,37 @@ describe('reading', () => {
     expect(await readSightings(dir)).toHaveLength(1);
     expect(await readWays(path.join(dir, 'nowhere'))).toEqual([]);
     expect(await readSightings(path.join(dir, 'nowhere'))).toEqual([]);
+  });
+});
+
+describe('wayPageState', () => {
+  it('tells a page that is gone or removed from one that cannot be read now', async () => {
+    const own = 'wiki/way-of-working.md';
+    await write(own, '---\ntitle: Ours\n---\nOurs.\n');
+    await write(ASK, '---\ntitle: [oops\n---\nText.\n');
+    const states = async () =>
+      Promise.all(
+        [SMALL, ASK, own, 'wiki/way-gone.md', 'README.md'].map((p) =>
+          wayPageState(dir, p),
+        ),
+      );
+    expect(await states()).toEqual([
+      'live',
+      'unreadable',
+      'gone',
+      'gone',
+      'gone',
+    ]);
+    await setWay(git, dir, SMALL, 'removed');
+    expect((await states())[0]).toBe('removed');
+    const locked = vi
+      .spyOn(fs, 'readFile')
+      .mockRejectedValue(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    try {
+      expect(await wayPageState(dir, SMALL)).toBe('unreadable');
+    } finally {
+      locked.mockRestore();
+    }
   });
 });
 

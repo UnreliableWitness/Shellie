@@ -105,14 +105,14 @@ export const MAIL_ATTACHMENTS_MESSAGE = 'Brain: mail attachments noted';
 
 /**
  * Ways of working (`wiki/way-*.md`, `sources/ways/`). None is a job subject `parseJobSubject` reads back, so a clash
- * never runs a session's reading again. What Shellie learned is person-free; what a person set or changed is not: it
- * must not be lost in a clash.
+ * never runs a session's reading again. Where a way was seen is person-free; what a person set, changed or let in is
+ * not: it must not be lost in a clash.
  */
-/** Shellie kept what a session showed: new way pages and where they were seen (`jobSubject` of a ways job). */
+/** Shellie kept where ways the brain has were seen (`jobSubject` of a ways job). */
 export const WAYS_LEARNED_MESSAGE = 'Brain: ways learned';
 /** A person pinned or removed a way, or took that back. */
 export const WAY_SET_MESSAGE = 'Brain: way set';
-/** A person changed a way's words. */
+/** A person changed a way's words, or let a new one in. */
 export const WAY_CHANGED_MESSAGE = 'Brain: way changed';
 
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
@@ -260,7 +260,7 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   // Read from Azure, and the choice of what to read: no person's text in either.
   AZURE_MESSAGE,
   AZURE_CONFIG_MESSAGE,
-  // Ways learned: Shellie's own words. Two computers that learn one way keep the server's page.
+  // Where ways were seen: Shellie's own record, no page.
   WAYS_LEARNED_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>

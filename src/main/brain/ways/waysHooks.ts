@@ -33,7 +33,7 @@ import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
 import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
-import { keepLearned, readWays } from './store';
+import { keepLearned, readWays, wayPageState } from './store';
 import { asPlainWords, waysAnswer, type LearnedWay } from './waysAnswer';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
@@ -160,11 +160,6 @@ export function createWaysHooks(d: {
     const dir = d.brainDir(brainId);
     return withBrainGit(dir, async () => {
       const install = await d.installId();
-      const pages = new Set(
-        (await readWays(dir))
-          .filter((r) => r.state !== 'removed')
-          .map((r) => r.page),
-      );
       const waiting = new Set(
         d.queue
           .staged(brainId)
@@ -179,8 +174,11 @@ export function createWaysHooks(d: {
         }
         // One that waited when the job began may have become a page meanwhile; one a person left out stays out.
         const page = d.queue.becamePage(w.known) ?? w.known;
-        if (!pages.has(page)) continue;
-        if (w.steps.length) look.push(w);
+        const state = await wayPageState(dir, page);
+        if (state === 'gone' || state === 'removed') continue;
+        // Nothing can be kept of a page that cannot be read now: that it was seen again waits too.
+        if (w.steps.length || state === 'unreadable')
+          look.push({ ...w, known: page });
         else again.set(page, { ...w, known: page });
       }
       const at = now();

@@ -12,6 +12,7 @@ import {
   stepsText,
   wayState,
   waySlug,
+  wayTitle,
   whenOf,
   branchWork,
   workKey,
@@ -150,6 +151,15 @@ describe('whenOf', () => {
     expect(whenOf(' When a  screen changes. ')).toBe('a screen changes');
     expect(whenOf('a screen changes')).toBe('a screen changes');
     expect(whenOf('whenever it rains')).toBe('whenever it rains');
+  });
+});
+
+describe('wayTitle', () => {
+  it('is the clause as a title, short and without what a reader does not see', () => {
+    expect(wayTitle('When a \u200Bscreen\n changes.')).toBe('A screen changes');
+    expect(wayTitle('écrans change')).toBe('Écrans change');
+    expect(wayTitle('w'.repeat(200))).toHaveLength(80);
+    expect(wayTitle(' ')).toBe('');
   });
 });
 

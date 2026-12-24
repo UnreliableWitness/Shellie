@@ -84,7 +84,7 @@ const kept = async () => {
 };
 
 /** Puts a way in the brain, as a person who looked at it did. */
-const have = (title: string) =>
+const have = (when: string) =>
   keepLearned(git, dir, {
     work: 'item-0',
     title: 'Before',
@@ -95,8 +95,7 @@ const have = (title: string) =>
     ways: [
       {
         known: null,
-        title,
-        when: 'An API is not in the repository.',
+        when,
         steps: [
           {
             do: 'Ask it once, then write the code.',
@@ -108,7 +107,8 @@ const have = (title: string) =>
       },
     ],
   });
-const ASK = 'wiki/way-ask-the-api.md';
+const ASK = 'wiki/way-an-api-is-not-in-the-repository.md';
+const NO_API = 'An API is not in the repository.';
 const again = () => way({ known: ASK, steps: [] });
 
 function setup(
@@ -257,7 +257,7 @@ describe('the ways job', () => {
   it.each(['finish', 'training'] as const)(
     'commits only that a way was seen again, and keeps the rest for a look (%s)',
     async (from) => {
-      await have('Ask the API');
+      await have(NO_API);
       const page = await fs.readFile(path.join(dir, ASK), 'utf8');
       const before = await count();
       const change = way({
@@ -318,7 +318,7 @@ describe('the ways job', () => {
         const id = key.slice('staged:'.length);
         const pages = new Map<string, string>();
         if (how === 'accepted') {
-          await have('Ask the API');
+          await have(NO_API);
           pages.set(key, ASK);
         }
         await t.queue.clearStaged('b1', [id], pages);
@@ -357,6 +357,35 @@ describe('the ways job', () => {
     },
   );
 
+  it('keeps no sighting of a page a person removed while the job ran', async () => {
+    await have(NO_API);
+    let before = 0;
+    const t = setup(async () => {
+      await setWay(git, dir, ASK, 'removed');
+      before = await count();
+      return answer([again()]);
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0].result).toBe('Nothing to learn from this task.');
+    expect(await count()).toBe(before);
+    expect((await readSightings(dir)).map((s) => s.work)).toEqual(['item-0']);
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('keeps for a look what is about a page that cannot be read at the end of the job', async () => {
+    await have(NO_API);
+    const t = setup(async () => {
+      await fs.writeFile(path.join(dir, ASK), '---\ntitle: [oops\n---\nx\n');
+      return answer([again()]);
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.queue.staged('b1')).toMatchObject([
+      { work: 'item-7', ways: [{ known: ASK, steps: [] }] },
+    ]);
+  });
+
   it('tries the work again when what waits for a look could not be written', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const t = setup(() => answer([way()]));
@@ -390,7 +419,7 @@ describe('the ways job', () => {
   });
 
   it('gives the ways the brain has and those that wait for a look, never one a person removed', async () => {
-    await have('Ask the API');
+    await have(NO_API);
     await have('Old habit');
     await setWay(git, dir, 'wiki/way-old-habit.md', 'removed');
     let next = [way({ title: 'Look twice' })];
@@ -613,7 +642,7 @@ describe('the ways job', () => {
   });
 
   it('masks the title of the work in the brain and in what waits for a look', async () => {
-    await have('Ask the API');
+    await have(NO_API);
     const t = setup(() => answer([again(), way({ title: 'Other' })]), {
       hooks: {
         matcher: () =>
@@ -662,7 +691,7 @@ describe('the ways job', () => {
 
   it('is done when the ways are kept but the queue cannot be written', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await have('Ask the API');
+    await have(NO_API);
     const t = setup(() => answer([again()]));
     vi.spyOn(t.queue, 'done').mockRejectedValue(new Error('disk full'));
     await t.hooks.learn(work());

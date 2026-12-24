@@ -686,7 +686,7 @@ describe('BrainWays: the training', () => {
     const s = setup(STAGED, {
       'brain:ways:accept': () => {
         s.now.view = view();
-        return { ways: 2, changes: 0 };
+        return { ways: 2, changes: 0, left: 0 };
       },
     });
     const boxes = await screen.findAllByRole('checkbox');
@@ -797,7 +797,7 @@ describe('BrainWays: the training', () => {
           },
         ],
       }),
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0 }) },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
     );
     const a = await screen.findByRole('checkbox', { name: /When it is a/ });
     expect(a.closest('li')).toHaveTextContent(
@@ -853,7 +853,7 @@ describe('BrainWays: the training', () => {
           },
         ],
       }),
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0 }) },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
     );
     expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
     await userEvent.click(

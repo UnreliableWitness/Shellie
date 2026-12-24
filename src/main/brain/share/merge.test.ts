@@ -696,7 +696,7 @@ describe('mergeServer', () => {
     },
   );
 
-  it('two computers that learned a way at one path: the server’s page, both sightings, no note', async () => {
+  it('two computers that accepted a way at one path: the server’s page, both sightings, ours as a note', async () => {
     const learn = (dir: string, install: string, what: string) =>
       keepLearned(git, dir, {
         work: 'item-1',
@@ -708,7 +708,6 @@ describe('mergeServer', () => {
         ways: [
           {
             known: null,
-            title: 'Ask the API',
             when: 'Always.',
             steps: [{ do: what, needs: '', outside: false }],
             ends: '',
@@ -717,20 +716,18 @@ describe('mergeServer', () => {
       });
     await learn(a, 'aaaaaaaa', 'Ours.');
     await learn(b, 'bbbbbbbb', 'Theirs.');
-    expect(await serverThenMerge()).toEqual({
-      merged: true,
-      rerun: [],
-      notes: [],
-    });
+    const { notes, ...r } = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [] });
+    expect(notes).toHaveLength(1);
+    expect(await read(a, notes[0])).toContain('Ours.');
     const ways = await readWays(a);
     expect(ways.map((w) => [w.page, w.steps.map((s) => s.do)])).toEqual([
-      ['wiki/way-ask-the-api.md', ['Theirs.']],
+      ['wiki/way-always.md', ['Theirs.']],
     ]);
     expect((await readSightings(a)).map((s) => s.install)).toEqual([
       'aaaaaaaa',
       'bbbbbbbb',
     ]);
-    expect(await fs.readdir(path.join(a, 'sources'))).not.toContain('notes');
     await expectCleanTree(a);
   });
 

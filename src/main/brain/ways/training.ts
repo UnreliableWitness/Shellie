@@ -40,6 +40,7 @@ import {
   saveWay,
   setWay,
   TOO_LITTLE,
+  wayPageState,
   type LearnedWork,
 } from './store';
 import type { createWaysHooks } from './waysHooks';
@@ -168,19 +169,15 @@ function sentWords(v: unknown): WayWords {
   return w;
 }
 
-/**
- * What a staged way comes down to: a page of the brain, or the first staged way that says it (its `stagedKey`), itself
- * when it repeats none. Null when what it repeats does not wait any more.
- */
+/** The staged way with words of its own that a staged way repeats, or itself; null when that waits no more. */
 function rootOf(
   way: StagedWay,
   byKey: ReadonlyMap<string, StagedWay>,
-): string | null {
+): StagedWay | null {
   const seen = new Set<StagedWay>();
   for (let at = way; !seen.has(at);) {
     seen.add(at);
-    if (at.known === null) return stagedKey(at.id);
-    if (isWayPath(at.known)) return at.known;
+    if (at.known === null || isWayPath(at.known)) return at;
     const next = byKey.get(at.known);
     if (!next) return null;
     at = next;
@@ -306,10 +303,12 @@ export function createWaysActions(
       const staged = waits
         .map((s) => ({
           ...s,
-          // What is about a page that is gone is nothing to look at.
+          // What is about a page that is gone, or cannot be read now, is nothing to look at.
           ways: s.ways.filter((w) => {
             const root = rootOf(w, byKey);
-            return root !== null && (!isWayPath(root) || pages.has(root));
+            return (
+              root !== null && (root.known === null || pages.has(root.known))
+            );
           }),
         }))
         .filter((s) => s.ways.length > 0);
@@ -412,13 +411,15 @@ export function createWaysActions(
     /**
      * Puts the kept ways into the brain and takes them and the dropped ones off the list: a proposed change on its
      * page, then the new ways and where all of them were seen in one commit. When it fails nothing leaves the list,
-     * and accepting again finds what was written by its words.
+     * and accepting again finds what was written by its words. `left`: how many to keep still wait, untouched: what is
+     * about a page that cannot be read now, every change of a page but the first given, and what repeats a way that
+     * waits on.
      */
     accept: async (
       b: AboutBrain,
       keep: { id: string; way?: WayWords }[],
       drop: string[],
-    ): Promise<{ ways: number; changes: number }> => {
+    ): Promise<{ ways: number; changes: number; left: number }> => {
       const asked = KeepSchema.safeParse(keep).data;
       if (!asked || !isIds(drop)) throw new Error(UNREADABLE);
       // All of them before anything is written.
@@ -433,55 +434,78 @@ export function createWaysActions(
         const staged = d.queue.staged(b.id);
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
-        const dropped = ids.filter((id) => !kept.has(id) && drop.includes(id));
-        const gone = ids.filter((id) => kept.has(id) || dropped.includes(id));
-        if (!gone.length) return null;
+        const byId = new Map([...byKey.values()].map((w) => [w.id, w]));
         const live = (await readWays(b.path)).filter(
           (w) => w.state !== 'removed',
         );
-        const pages = new Set(live.map((w) => w.page));
+        const states = new Map<
+          string,
+          Awaited<ReturnType<typeof wayPageState>>
+        >();
+        for (const { known } of byId.values())
+          if (known !== null && isWayPath(known) && !states.has(known))
+            states.set(known, await wayPageState(b.path, known));
+
+        /** The ids to keep that wait on. */
+        const left = new Set<string>();
+        /** Page -> its new words: those of the first given. */
+        const changes = new Map<string, WayWords>();
+        const change = (page: string, words: WayWords, id: string) => {
+          if (changes.has(page)) left.add(id);
+          else changes.set(page, words);
+        };
+        for (const [id, sent] of kept) {
+          const w = byId.get(id);
+          if (!w) continue;
+          if (w.known === null) {
+            // The brain has these words, but a person says otherwise how it ends well.
+            const ends = wayLine(sent?.ends ?? '', WAY_LIMITS.ends);
+            const row = live.find((x) => wordsOf(x) === wordsOf(sent ?? w));
+            if (sent && row && ends && ends !== row.ends)
+              change(row.page, sent, id);
+          } else if (states.get(w.known) === 'unreadable') left.add(id);
+          else if (states.get(w.known) === 'live' && (sent || w.steps.length))
+            change(w.known, sent ?? w, id);
+        }
+        for (const id of kept.keys()) {
+          const w = byId.get(id);
+          const root = w && rootOf(w, byKey);
+          if (!root || root === w) continue;
+          const waitsOn = kept.has(root.id)
+            ? left.has(root.id)
+            : !drop.includes(root.id);
+          if (waitsOn) left.add(id);
+        }
+
+        const dropped = ids.filter((id) => !kept.has(id) && drop.includes(id));
+        const gone = ids.filter(
+          (id) => (kept.has(id) && !left.has(id)) || dropped.includes(id),
+        );
+        if (!gone.length) return { counts: null, left: left.size };
         // The page, or the way kept just now, that has these words already.
         const same = new Map(live.map((w) => [wordsOf(w), w.page]));
-        /** Page -> the words it gets: a person's own before those as proposed, else the first. */
-        const changes = new Map<string, { words: WayWords; sent: boolean }>();
         const works = staged.flatMap(({ work, title, from, ways }) => {
           const chosen = ways.flatMap((w): LearnedWork['ways'] => {
             const sent = kept.get(w.id);
-            if (sent === undefined) return [];
+            if (sent === undefined || left.has(w.id)) return [];
             const key = stagedKey(w.id);
-            const root = rootOf(w, byKey);
-            // Only seen again: of a page, or of a way that is kept now too.
-            const seen = { ...w, key, steps: [] };
-            if (root === null) return [];
-            if (root !== key && !isWayPath(root))
-              return [{ ...seen, known: root }];
-            if (root !== key) {
-              if (!pages.has(root)) return [];
-              if (w.known === root && (sent || w.steps.length)) {
-                const had = changes.get(root);
-                if (!had || (sent && !had.sent))
-                  changes.set(root, { words: sent ?? w, sent: !!sent });
-              }
-              return [{ ...seen, known: root }];
+            if (w.known !== null) {
+              const root = rootOf(w, byKey);
+              // Only that it was seen: its words are on the page by now.
+              const known =
+                root === null || root === w ? w.known : stagedKey(root.id);
+              return [{ known, key, when: '', steps: [], ends: '' }];
             }
-            const words = sent ?? w;
-            const known = same.get(wordsOf(words)) ?? null;
-            if (known === null) same.set(wordsOf(words), key);
-            return [
-              {
-                key,
-                known,
-                title: w.title,
-                when: words.when,
-                steps: words.steps,
-                ends: words.ends,
-                ...(sent && { setBy: 'person' as const }),
-              },
-            ];
+            const { when, steps, ends } = sent ?? w;
+            const words = wordsOf({ when, steps });
+            const known = same.get(words) ?? null;
+            if (known === null) same.set(words, key);
+            const setBy = sent ? { setBy: 'person' as const } : {};
+            return [{ known, key, when, steps, ends, ...setBy }];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
-        for (const [page, { words }] of changes)
+        for (const [page, words] of changes)
           await saveWay(d.git, b.path, page, words, today);
         const written = await keepLearnedMany(d.git, b.path, {
           install,
@@ -500,18 +524,20 @@ export function createWaysActions(
           ),
         );
         await d.queue.clearStaged(b.id, gone, became);
-        return {
+        const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
           changes: changes.size,
           dropped: dropped.length,
         };
+        return { counts, left: left.size };
       });
-      // Accepted before, or in another window.
-      if (!done) return { ways: 0, changes: 0 };
-      event('accepted', done);
-      return { ways: done.ways, changes: done.changes };
+      const { counts, left } = done;
+      // Nothing left the list: accepted before, in another window, or all of it waits on.
+      if (!counts) return { ways: 0, changes: 0, left };
+      event('accepted', counts);
+      return { ways: counts.ways, changes: counts.changes, left };
     },
 
     set: async (
