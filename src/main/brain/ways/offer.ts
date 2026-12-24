@@ -1,6 +1,6 @@
 /** Which of a brain's ways of working an agent is given for a piece of work, and the words it gets them in. */
 import { clip, oneLine } from '../../../shared/text';
-import { WAY_LIMITS, type WayRow } from '../../../shared/ways';
+import { WAY_LIMITS, whenOf, type WayRow } from '../../../shared/ways';
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /** A way as an agent gets it: `how` people here work (pinned), or one to `try`. */
@@ -10,15 +10,6 @@ export type GivenWay = {
   do: string;
   as: 'how' | 'try';
 };
-
-/** A way's `when` as it stands after the word "When". */
-const whenOf = (s: string): string =>
-  clip(
-    oneLine(s)
-      .replace(/^when\s+/i, '')
-      .replace(/[\s.:;,]+$/, ''),
-    WAY_LIMITS.when,
-  );
 
 /** The ways of one state that fit the words, closest first, ranked among themselves only. */
 function fitting(

@@ -7,6 +7,7 @@ import {
   sightingFile,
   wayState,
   waySlug,
+  whenOf,
   branchWork,
   workKey,
 } from './ways';
@@ -20,6 +21,14 @@ describe('wayState', () => {
   it('is what a person set, whatever the count', () => {
     expect(wayState('pinned', 0)).toBe('pinned');
     expect(wayState('removed', 5)).toBe('removed');
+  });
+});
+
+describe('whenOf', () => {
+  it('is the clause that stands after "When"', () => {
+    expect(whenOf(' When a  screen changes. ')).toBe('a screen changes');
+    expect(whenOf('a screen changes')).toBe('a screen changes');
+    expect(whenOf('whenever it rains')).toBe('whenever it rains');
   });
 });
 

@@ -54,6 +54,7 @@ import {
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { BrainWays } from '../components/brain/ways/BrainWays';
+import { reviewRows } from '../components/brain/ways/reviewRows';
 import { useWays } from '../components/brain/ways/useWays';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
@@ -202,7 +203,7 @@ export function BrainScreen({
   const ways = useWays(brainId, !!brain);
   const waysWaiting =
     ways.value?.training.state === 'review'
-      ? ways.value.staged.reduce((n, s) => n + s.ways.length, 0)
+      ? reviewRows(ways.value.staged, ways.value.ways).length
       : 0;
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');

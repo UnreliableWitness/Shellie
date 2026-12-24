@@ -81,7 +81,12 @@ export function useBrainQuery<T>(
   load: (() => Promise<T>) | null,
   brainId: string,
   hidden = false,
-): { value: T | null; error: boolean; reload: () => void } {
+): {
+  value: T | null;
+  error: boolean;
+  reload: () => void;
+  reread: () => Promise<void>;
+} {
   const hiddenNow = useRef(hidden);
   hiddenNow.current = hidden;
   const stale = useRef(false);

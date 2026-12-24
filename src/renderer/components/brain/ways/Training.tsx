@@ -2,13 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
 import { reasonSentence } from '../../../../shared/brainJobReason';
 import { plural } from '../../../../shared/text';
-import type { Staged, TrainingSurvey, WaysView } from '../../../../shared/ways';
+import type { TrainingSurvey, WaysView } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { NO_SUBSCRIBE, useLiveQuery } from '../../../hooks/useLiveQuery';
 import { HelpTip } from '../../ui/HelpTip';
 import { JobFixButton } from '../JobFailure';
 import { Failed, Loading } from '../../ui/LoadState';
+import { reviewRows, type ReviewRow } from './reviewRows';
 import { useWaysAct } from './useWays';
+import { whenLine } from './WayCard';
 
 type Act = ReturnType<typeof useWaysAct>;
 
@@ -32,35 +34,45 @@ export function Training({
   view,
   agent,
   shown,
-  reload,
+  reread,
 }: {
   brainId: string;
   view: WaysView;
   /** The brain's agent, which reads the sessions. */
   agent: BrainAgent;
   shown: boolean;
-  reload: () => void;
+  reread: () => Promise<void>;
 }) {
   const { state, done, of, reason } = view.training;
   const at = Math.min(done + 1, of);
-  const act = useWaysAct(reload);
+  const act = useWaysAct(reread);
   const title = useRef<HTMLHeadingElement>(null);
   const id = useId();
   // The button that was pressed goes away with the state it was in: the keyboard goes to the card's heading, unless
-  // it is somewhere else by then.
-  const pressed = useRef(false);
+  // it is somewhere else by then. Once the training was read again in the same state, no later change is its doing.
+  const pressed = useRef<typeof state | null>(null);
+  const { busy, clear } = act;
   useEffect(() => {
-    if (pressed.current && document.activeElement === document.body)
-      title.current?.focus();
-    pressed.current = false;
-  }, [state]);
+    if (pressed.current === null) return;
+    if (pressed.current !== state) {
+      if (document.activeElement === document.body) title.current?.focus();
+      pressed.current = null;
+    } else if (!busy) pressed.current = null;
+  }, [state, busy]);
+  useEffect(() => clear(), [state, clear]);
   const press: Act['run'] = async (action, call) => {
-    if (act.busy) return false;
-    pressed.current = true;
-    const ok = await act.run(action, call);
-    if (!ok) pressed.current = false;
-    return ok;
+    if (busy) return false;
+    pressed.current = state;
+    return act.run(action, call);
   };
+  const readTip = (
+    <HelpTip label={`Reading task ${at} of ${of}`}>
+      <p>
+        How many of this training&apos;s tasks have been read. A task is the
+        sessions of one work item or branch.
+      </p>
+    </HelpTip>
+  );
   const stop = (
     <button
       type="button"
@@ -80,11 +92,20 @@ export function Training({
         Train on the sessions on this computer
       </h2>
       {state === 'idle' && (
-        <Idle brainId={brainId} shown={shown} act={act} press={press} />
+        <Idle
+          brainId={brainId}
+          shown={shown}
+          act={act}
+          press={press}
+          reread={reread}
+        />
       )}
       {state === 'running' && (
         <div className="brain-ways-line">
-          <span role="status">{`Reading task ${at} of ${of}`}</span>
+          <span>
+            <span role="status">{`Reading task ${at} of ${of}`}</span>
+            {readTip}
+          </span>
           {stop}
         </div>
       )}
@@ -119,7 +140,7 @@ export function Training({
       )}
       {state === 'review' && (
         <Review
-          staged={view.staged}
+          rows={reviewRows(view.staged, view.ways)}
           busy={act.busy !== null}
           onAccept={(keep, drop) =>
             void press('ways-accept', () =>
@@ -169,11 +190,13 @@ function Idle({
   shown,
   act,
   press,
+  reread,
 }: {
   brainId: string;
   shown: boolean;
   act: Act;
   press: Act['run'];
+  reread: () => Promise<void>;
 }) {
   // It lists every session on the computer: asked when the tab shows, not on every change of the brain.
   const survey = useLiveQuery<TrainingSurvey>(
@@ -181,18 +204,28 @@ function Idle({
     NO_SUBSCRIBE,
     [brainId, shown],
   );
-  const s = survey.value;
+  // Back on the tab it asks again: what it said before stays until then.
+  const last = useRef<TrainingSurvey | null>(null);
+  if (survey.value) last.current = survey.value;
+  const s = survey.value ?? last.current;
+  const placing = useWaysAct(reread);
+  /** The folder last said to be this project's or not: why it could not be shows beside it. */
+  const [placed, setPlaced] = useState<string | null>(null);
+  const busy = act.busy !== null || placing.busy !== null;
   const start = () =>
-    press('ways-train', async () => {
+    !busy &&
+    void press('ways-train', async () => {
       const { work } = await api().invoke('brain:ways:train', brainId);
       // Nothing was left to read after all: what is said here is old.
-      if (work === 0) survey.reload();
+      if (work === 0) await survey.reread();
     });
-  const place = async (folder: string, mine: boolean) => {
-    const ok = await act.run('ways-place', () =>
-      api().invoke('brain:ways:place', brainId, folder, mine),
-    );
-    if (ok) survey.reload();
+  const place = (folder: string, mine: boolean) => {
+    if (busy) return;
+    setPlaced(folder);
+    void placing.run('ways-place', async () => {
+      await api().invoke('brain:ways:place', brainId, folder, mine);
+      await survey.reread();
+    });
   };
   return (
     <>
@@ -217,29 +250,40 @@ function Idle({
           </p>
           <Folders
             survey={s}
-            busy={act.busy !== null}
-            onPlace={(folder, mine) => void place(folder, mine)}
+            busy={busy}
+            failed={
+              placed && placing.error
+                ? { folder: placed, why: placing.error }
+                : null
+            }
+            onPlace={place}
           />
           {s.work > 0 && (
             <div className="brain-ways-line">
               <button
                 type="button"
                 className="btn btn-primary"
-                aria-disabled={act.busy !== null || undefined}
-                onClick={() => void start()}
+                aria-disabled={busy || undefined}
+                onClick={start}
               >
                 {act.busy === 'ways-train' ? 'Starting…' : 'Start'}
               </button>
             </div>
           )}
         </>
-      ) : survey.error ? (
+      ) : (
+        !survey.error && (
+          <Loading
+            text="Looking at the sessions on this computer…"
+            delayMs={0}
+          />
+        )
+      )}
+      {survey.error && (
         <Failed
           what="The sessions on this computer could not be read."
           onRetry={survey.reload}
         />
-      ) : (
-        <Loading text="Looking at the sessions on this computer…" delayMs={0} />
       )}
     </>
   );
@@ -249,10 +293,12 @@ function Idle({
 function Folders({
   survey,
   busy,
+  failed,
   onPlace,
 }: {
   survey: TrainingSurvey;
   busy: boolean;
+  failed: { folder: string; why: string } | null;
   onPlace: (folder: string, mine: boolean) => void;
 }) {
   const id = useId();
@@ -298,6 +344,11 @@ function Folders({
                 {r.mine ? "Not this project's" : "This is this project's"}
               </button>
             )}
+            {failed?.folder === r.folder && (
+              <span className="brain-error small" role="alert">
+                {failed.why}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -305,63 +356,88 @@ function Folders({
   );
 }
 
-/** What the training found: all of it ticked, and only what stays ticked goes into the brain. */
+/** What the training found, a row per way: all of it ticked, and only what stays ticked goes into the brain. */
 function Review({
-  staged,
+  rows,
   busy,
   onAccept,
 }: {
-  staged: Staged[];
+  rows: ReviewRow[];
   busy: boolean;
   onAccept: (keep: string[], drop: string[]) => void;
 }) {
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
-  const ways = staged.flatMap((s) =>
-    s.ways.map((w) => ({ ...w, task: s.title })),
-  );
-  const keep = ways.filter((w) => !unticked.has(w.id)).map((w) => w.id);
-  const drop = ways.filter((w) => unticked.has(w.id)).map((w) => w.id);
-  const tick = (id: string, on: boolean) =>
+  const id = useId();
+  const kept = rows.filter((r) => !unticked.has(r.key));
+  const left = rows.filter((r) => unticked.has(r.key));
+  const tick = (key: string, on: boolean) =>
     setUnticked((was) => {
       const next = new Set(was);
-      if (on) next.delete(id);
-      else next.add(id);
+      if (on) next.delete(key);
+      else next.add(key);
       return next;
     });
+  const list = (name: string, of: ReviewRow[], note?: string) => {
+    const listId = `${id}-${of[0]?.known ? 'again' : 'new'}`;
+    return (
+      of.length > 0 && (
+        <div className="brain-ways-list">
+          <h3 id={listId}>{name}</h3>
+          {note && <p className="muted small">{note}</p>}
+          <ul className="brain-ways-review" aria-labelledby={listId}>
+            {of.map((r) => (
+              <li key={r.key}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!unticked.has(r.key)}
+                    onChange={(e) => tick(r.key, e.target.checked)}
+                  />
+                  <span className="brain-ways-found">
+                    <strong>{whenLine(r)}</strong> <span>{r.do}</span>{' '}
+                    <span className="muted small">
+                      {`Seen in ${plural(r.tasks.length, 'task')}: ${r.tasks.join(', ')}`}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )
+    );
+  };
   return (
     <>
       <p className="muted">
         This is what the sessions showed. Untick what should not go into the
         brain.
       </p>
-      <ul className="brain-ways-review">
-        {ways.map((w) => (
-          <li key={w.id}>
-            <label>
-              <input
-                type="checkbox"
-                checked={!unticked.has(w.id)}
-                onChange={(e) => tick(w.id, e.target.checked)}
-              />
-              <span className="brain-ways-found">
-                <strong>{w.when}</strong> <span>{w.do}</span>{' '}
-                <span className="muted small">{w.task}</span>
-              </span>
-            </label>
-          </li>
-        ))}
-      </ul>
+      {list(
+        'New',
+        rows.filter((r) => !r.known),
+      )}
+      {list(
+        'Already in the brain, seen again',
+        rows.filter((r) => r.known),
+        'A tick counts these tasks for it.',
+      )}
       <div className="brain-ways-line brain-ways-accept">
         <button
           type="button"
           className="btn btn-primary"
           aria-disabled={busy || undefined}
-          onClick={() => onAccept(keep, drop)}
+          onClick={() =>
+            onAccept(
+              kept.flatMap((r) => r.ids),
+              left.flatMap((r) => r.ids),
+            )
+          }
         >
-          {keep.length > 0 ? 'Add to the brain' : 'Leave all of them out'}
+          {kept.length > 0 ? 'Add to the brain' : 'Leave all of them out'}
         </button>
         <span className="muted small">
-          {keep.length} of {ways.length} ticked
+          {kept.length} of {rows.length} ticked
         </span>
       </div>
     </>

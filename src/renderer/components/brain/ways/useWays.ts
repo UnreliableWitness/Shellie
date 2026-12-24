@@ -16,10 +16,10 @@ export const useWays = (brainId: string, on: boolean) =>
 export type Ways = ReturnType<typeof useWays>;
 
 /**
- * What a person does with the ways, one thing at a time. `run` counts the action, says whether it worked and keeps
- * why not in `error`, to show in place.
+ * What a person does with the ways, one thing at a time, `busy` until the ways were read again. `run` counts the
+ * action, says whether it worked and keeps why not in `error`, to show in place until `clear`.
  */
-export function useWaysAct(reload: () => void) {
+export function useWaysAct(reread: () => Promise<void>) {
   const [busy, setBusy] = useState<BrainAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
@@ -35,7 +35,7 @@ export function useWaysAct(reload: () => void) {
       trackBrain(action);
       try {
         await call();
-        reload();
+        await reread();
         return true;
       } catch (e) {
         setError(errorMessage(e));
@@ -45,7 +45,8 @@ export function useWaysAct(reload: () => void) {
         setBusy(null);
       }
     },
-    [reload],
+    [reread],
   );
-  return { busy, error, run };
+  const clear = useCallback(() => setError(null), []);
+  return { busy, error, run, clear };
 }

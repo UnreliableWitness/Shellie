@@ -5500,6 +5500,11 @@ button.brain-reads-row:hover {
 .brain-ways-folders .mono {
   overflow-wrap: anywhere;
 }
+.brain-ways-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .brain-ways-review > li {
   padding: 10px 0;
   border-top: 1px solid var(--line);

@@ -119,9 +119,9 @@ describe('BrainScreen', () => {
       title: 'Login page',
       ways: ['1', '2'].map((n) => ({
         id: id + n,
-        known: null,
+        known: id === 'b' && n === '2' ? 'staged:a2' : null,
         title: 'A',
-        when: `When ${id}${n}.`,
+        when: `it is ${id}${n}`,
         do: 'Do it.',
       })),
     });
@@ -135,18 +135,20 @@ describe('BrainScreen', () => {
     });
     render(<BrainScreen brainId="b1" />);
     const tab = await screen.findByRole('tab', {
-      name: 'Ways of working, 4 to look at',
+      name: 'Ways of working, 3 to look at',
     });
-    expect(tab).toHaveTextContent('Ways of working4');
+    expect(tab).toHaveTextContent('Ways of working3');
     await userEvent.click(tab);
-    expect(await screen.findByText('When a1.')).toBeInTheDocument();
+    expect(await screen.findByText('When it is a1')).toBeInTheDocument();
     expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
     // A tick taken out survives a look elsewhere.
-    await userEvent.click(screen.getByRole('checkbox', { name: /When a1\./ }));
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: /When it is a1/ }),
+    );
     await userEvent.click(screen.getByRole('tab', { name: 'Sources' }));
     await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
     expect(
-      screen.getByRole('checkbox', { name: /When a1\./ }),
+      screen.getByRole('checkbox', { name: /When it is a1/ }),
     ).not.toBeChecked();
   });
 

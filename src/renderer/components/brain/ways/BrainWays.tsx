@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
-import type { WayRow, WayState } from '../../../../shared/ways';
+import { whenOf, type WayRow, type WayState } from '../../../../shared/ways';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { Training } from './Training';
 import type { Ways } from './useWays';
-import { WayCard } from './WayCard';
+import { WayCard, type WayDraft } from './WayCard';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -28,7 +28,26 @@ export function BrainWays({
   shown: boolean;
   onUpdateSkills: () => void;
 }) {
-  const { value: view, error, reload } = ways;
+  const { value: view, error, reload, reread } = ways;
+  /** The words being changed, by page: a card that moves to another section takes them along. */
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, WayDraft>>(
+    new Map(),
+  );
+  const draftOf = (way: WayRow, patch: Partial<WayDraft> | null) =>
+    setDrafts((was) => {
+      const next = new Map(was);
+      if (patch)
+        next.set(way.page, {
+          ...(was.get(way.page) ?? {
+            when: whenOf(way.when),
+            do: way.do,
+            at: { field: 'when', caret: null },
+          }),
+          ...patch,
+        });
+      else next.delete(way.page);
+      return next;
+    });
   const [removedOpen, setRemovedOpen] = useState(false);
   // When the ways shown were read: a failed read again says from when.
   const [readAt, setReadAt] = useState(() => new Date());
@@ -51,7 +70,8 @@ export function BrainWays({
     const next = lists.current.get(was.state)?.children[
       Math.min(was.at, left.length - 1)
     ] as HTMLElement | undefined;
-    (next ?? body.current)?.focus();
+    if (document.activeElement === document.body)
+      (next ?? body.current)?.focus();
   }, [view]);
 
   if (!view)
@@ -72,7 +92,10 @@ export function BrainWays({
 
   const section = (state: WayState, name: string, rows: WayRow[]) => {
     const heading = `${name} · ${rows.length}`;
-    const closed = state === 'removed' && !removedOpen;
+    const closed =
+      state === 'removed' &&
+      !removedOpen &&
+      !rows.some((w) => drafts.has(w.page));
     return (
       <section key={state} className="brain-card" aria-label={heading}>
         <h2>
@@ -103,9 +126,13 @@ export function BrainWays({
                 key={w.page}
                 brainId={brainId}
                 way={w}
-                reload={reload}
+                draft={drafts.get(w.page) ?? null}
+                onDraft={(patch) => draftOf(w, patch)}
+                reread={reread}
                 onLeave={(leaves) => {
-                  leaving.current = leaves ? { page: w.page, state, at } : null;
+                  if (leaves) leaving.current = { page: w.page, state, at };
+                  else if (leaving.current?.page === w.page)
+                    leaving.current = null;
                 }}
               />
             ))}
@@ -137,7 +164,7 @@ export function BrainWays({
         view={view}
         agent={agent}
         shown={shown}
-        reload={reload}
+        reread={reread}
       />
       {SECTIONS.map(([state, name]) => {
         const rows = view.ways.filter((w) => w.state === state);

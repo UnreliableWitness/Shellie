@@ -1,32 +1,59 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { plural } from '../../../../shared/text';
-import { WAY_LIMITS, type WayRow } from '../../../../shared/ways';
+import { WAY_LIMITS, whenOf, type WayRow } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { useWaysAct } from './useWays';
+
+/** A way's heading: the sentence its `when` completes. */
+export const whenLine = (w: { when: string; title: string }): string => {
+  const when = whenOf(w.when);
+  return when ? `When ${when}` : w.title;
+};
+
+/** Words being changed, and where the cursor is in them (`caret` null: at the end). */
+export type WayDraft = {
+  when: string;
+  do: string;
+  at: { field: 'when' | 'do'; caret: number | null };
+};
 
 /** One way of working: when it applies, what to do, where it was seen, and what a person can do with it. */
 export function WayCard({
   brainId,
   way,
-  reload,
+  draft,
+  onDraft,
+  reread,
   onLeave,
 }: {
   brainId: string;
   way: WayRow;
-  reload: () => void;
+  /** The words being changed; null when they are not. */
+  draft: WayDraft | null;
+  /** Changes the draft, or starts one; null ends it. */
+  onDraft: (patch: Partial<WayDraft> | null) => void;
+  reread: () => Promise<void>;
   /** The card is about to leave its section (`true`), or stays after all. */
   onLeave: (leaves: boolean) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const { busy, error, run } = useWaysAct(reload);
+  const editing = draft !== null;
+  const { busy, error, run, clear } = useWaysAct(reread);
+  const id = useId();
   const change = useRef<HTMLButtonElement>(null);
   const edited = useRef(false);
   // Back from the words to the button that opened them.
   useEffect(() => {
-    if (!editing && edited.current) change.current?.focus();
+    if (!editing && edited.current && document.activeElement === document.body)
+      change.current?.focus();
     edited.current = editing;
   }, [editing]);
+  // The ways were read again and the card is still here: it does not leave. (One that left is unmounted by now.)
+  const was = useRef(busy);
+  useEffect(() => {
+    if (was.current && !busy) onLeave(false);
+    was.current = busy;
+  }, [busy, onLeave]);
 
   const set = (
     action: 'ways-pin' | 'ways-unpin' | 'ways-remove' | 'ways-put-back',
@@ -36,9 +63,7 @@ export function WayCard({
     onLeave(true);
     void run(action, () =>
       api().invoke('brain:ways:set', brainId, way.page, to),
-    ).then((ok) => {
-      if (!ok) onLeave(false);
-    });
+    );
   };
   const button = (
     label: string,
@@ -48,6 +73,7 @@ export function WayCard({
     <button
       ref={ref}
       type="button"
+      aria-describedby={id}
       className={`btn btn-sm${quiet ? ' btn-ghost' : ''}`}
       // Not `disabled`: that would take the keyboard off the card.
       aria-disabled={busy !== null || undefined}
@@ -58,23 +84,32 @@ export function WayCard({
   );
 
   return (
-    <li className="brain-way" aria-label={way.title} tabIndex={-1}>
-      {editing ? (
+    <li
+      className="brain-way"
+      aria-labelledby={draft ? undefined : id}
+      aria-label={draft ? whenLine(way) : undefined}
+      tabIndex={-1}
+    >
+      {draft ? (
         <WayWords
-          way={way}
+          draft={draft}
+          onDraft={onDraft}
           busy={busy !== null}
-          onCancel={() => setEditing(false)}
+          onCancel={() => {
+            clear();
+            onDraft(null);
+          }}
           onSave={(words) =>
             void run('ways-change', () =>
               api().invoke('brain:ways:save', brainId, way.page, words),
             ).then((ok) => {
-              if (ok) setEditing(false);
+              if (ok) onDraft(null);
             })
           }
         />
       ) : (
         <>
-          <strong>{way.when}</strong>
+          <h3 id={id}>{whenLine(way)}</h3>
           <p>{way.do}</p>
           <div className="brain-way-foot">
             <span className="muted small brain-way-seen">
@@ -87,7 +122,7 @@ export function WayCard({
                 {way.state === 'pinned'
                   ? button('Unpin', () => set('ways-unpin', null))
                   : button('Pin', () => set('ways-pin', 'pinned'))}
-                {button('Change', () => !busy && setEditing(true), {
+                {button('Change', () => !busy && onDraft({}), {
                   quiet: true,
                   ref: change,
                 })}
@@ -132,54 +167,76 @@ function SeenIn({ way }: { way: WayRow }) {
 
 /** The words of a way, changed in place. */
 function WayWords({
-  way,
+  draft,
+  onDraft,
   busy,
   onSave,
   onCancel,
 }: {
-  way: WayRow;
+  draft: WayDraft;
+  onDraft: (patch: Partial<WayDraft>) => void;
   busy: boolean;
   onSave: (words: { when: string; do: string }) => void;
   onCancel: () => void;
 }) {
-  const [when, setWhen] = useState(way.when);
-  const [what, setWhat] = useState(way.do);
-  const first = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => first.current?.focus(), []);
+  const when = useRef<HTMLTextAreaElement>(null);
+  const what = useRef<HTMLTextAreaElement>(null);
+  const opened = useRef(draft.at);
+  // The cursor starts in "When"; after a move to another section it goes on where it was.
+  useEffect(() => {
+    const { field, caret } = opened.current;
+    const el = (field === 'when' ? when : what).current;
+    if (!el || document.activeElement !== document.body) return;
+    el.focus();
+    const at = caret ?? el.value.length;
+    el.setSelectionRange(at, at);
+  }, []);
+  const words = { when: whenOf(draft.when), do: draft.do.trim() };
   return (
     <form
       className="brain-way-words"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ when: when.trim(), do: what.trim() });
+        onSave(words);
       }}
     >
       <label>
         <span className="small muted">When</span>
         <textarea
-          ref={first}
+          ref={when}
           className="field"
           rows={2}
           maxLength={WAY_LIMITS.when}
-          value={when}
-          onChange={(e) => setWhen(e.target.value)}
+          value={draft.when}
+          onChange={(e) => onDraft({ when: e.target.value })}
+          onSelect={(e) =>
+            onDraft({
+              at: { field: 'when', caret: e.currentTarget.selectionEnd },
+            })
+          }
         />
       </label>
       <label>
         <span className="small muted">What to do</span>
         <textarea
+          ref={what}
           className="field"
           rows={4}
           maxLength={WAY_LIMITS.do}
-          value={what}
-          onChange={(e) => setWhat(e.target.value)}
+          value={draft.do}
+          onChange={(e) => onDraft({ do: e.target.value })}
+          onSelect={(e) =>
+            onDraft({
+              at: { field: 'do', caret: e.currentTarget.selectionEnd },
+            })
+          }
         />
       </label>
       <div className="brain-way-foot">
         <button
           type="submit"
           className="btn btn-sm btn-primary"
-          disabled={!when.trim() || !what.trim()}
+          disabled={!words.when || !words.do}
           aria-disabled={busy || undefined}
         >
           Save

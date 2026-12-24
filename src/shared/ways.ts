@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { slugify } from './naming';
+import { clip, oneLine } from './text';
 import type { Task } from './types';
 
 /**
@@ -24,6 +25,15 @@ export const WAY_LIMITS = {
   title: 80,
   quoteMin: 12,
 } as const;
+
+/** A way's `when` as it stands after the word "When". */
+export const whenOf = (s: string): string =>
+  clip(
+    oneLine(s)
+      .replace(/^when\s+/i, '')
+      .replace(/[\s.:;,]+$/, ''),
+    WAY_LIMITS.when,
+  );
 
 export type WayState = 'new' | 'trying' | 'pinned' | 'removed';
 
