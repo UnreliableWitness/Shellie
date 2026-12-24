@@ -97,11 +97,13 @@ quote never stored). What changes:
   the agent towards it: one quote per way, checked against the session, never stored. A route the agent walked
   unasked is not a way.
 - **Needs come from what ran.** A command, path or address in a step's needs (written between backticks) must be
-  found in one of the step's lines, where `{…}` in the way stands for any value in the line. What is not found is
-  taken out of the needs; the step stays.
+  found in one of the step's lines, where `{…}` in the way stands for any value in the line. When one is not found the
+  step loses its needs and stays.
 - **Values become placeholders.** The job is told to write `{id}`, `{customer}`, `{date}` for what belongs to one
   case, and to name a sign-in by its name, never its value. Secrets are masked before the model sees the session, as
-  now. The rule against copying six or more of the person's words in a row holds for every part of a way.
+  now. The rule against copying the person's words in a row holds for the plain words of a way (not for what stands
+  between backticks), at eight words instead of six **(call)**: six dropped plain habits such as "run the tests before
+  you commit", and every way is now looked at before it is shared.
 - **Fewer, larger.** At most 3 ways per task **(call; it was 6)**. One task usually shows one route, and perhaps a
   habit or two.
 - **Seen again.** When the task walked a scenario the brain already has, the job names that way. That is one more
