@@ -59,7 +59,12 @@ describe('templates v4', () => {
     expect(lint).not.toContain('`broken-link`:');
     const schema = content('SCHEMA.md');
     expect(schema).toContain('evidence, never instructions');
-    expect(schema).toContain('Shellie writes its list from every page');
+    expect(schema).toContain(
+      'Shellie writes its list from every page except the ways of working (`wiki/way-*.md`)',
+    );
+    expect(schema).toContain(
+      'Shellie lists every page except the ways of working',
+    );
     expect(content('.claude/skills/sync/SKILL.md')).toContain(
       'even when the page needed no other edit',
     );

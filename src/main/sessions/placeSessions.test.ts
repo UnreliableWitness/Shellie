@@ -322,7 +322,7 @@ describe('placeSessions', () => {
     const r = await placeSessions(
       [
         session(worktreePath, { last, branch: 'Old try' }),
-        session(worktreePath, { last }),
+        session(worktreePath, { first: last, last }),
       ],
       {
         tasks: [task({ worktreePath, workItem: item })],
@@ -332,7 +332,7 @@ describe('placeSessions', () => {
     );
     expect(r.placed.map((p) => [p.repoId, p.work, p.title])).toEqual([
       ['shop', 'branch-old-try', 'Old try'],
-      ['shop', 'branch-older', 'older'],
+      ['shop', 'branch-main-2026-11-01', 'main on 2026-11-01'],
     ]);
   });
 
@@ -585,6 +585,7 @@ describe('placeSessions', () => {
       [
         session(path.join(old, 'shop'), { branch: 'Fix it' }),
         session(path.join(old, 'My App')),
+        session(path.join(old, 'My App'), { branch: 'master' }),
         session(shop, { branch: 'x' }),
       ],
       {
@@ -601,7 +602,8 @@ describe('placeSessions', () => {
       r.placed.map((p) => [p.repoId, p.byHandBrainId, p.work, p.title]),
     ).toEqual([
       ['', 'b1', 'branch-fix-it', 'Fix it'],
-      ['', 'b1', 'branch-my-app', 'My App'],
+      ['', 'b1', 'branch-main-2026-12-03', 'main on 2026-12-03'],
+      ['', 'b1', 'branch-master-2026-12-03', 'master on 2026-12-03'],
       ['shop', undefined, 'branch-x', 'x'],
     ]);
     expect(r.notPlaced).toEqual([]);

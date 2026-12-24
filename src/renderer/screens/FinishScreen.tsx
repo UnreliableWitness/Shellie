@@ -266,9 +266,9 @@ function BrainCaptureOptions({
             Learn from how I worked
           </label>
           <div className="muted small">
-            Shellie reads what you asked your agent in this task and keeps the
-            habits that helped, in general words. What you typed stays on this
-            computer.
+            The brain&apos;s agent reads what you asked your agent in this task
+            and keeps the habits that helped, in general words. Your own words
+            are not kept in the brain.
           </div>
         </>
       )}

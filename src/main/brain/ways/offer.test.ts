@@ -94,6 +94,21 @@ describe('waysFor', () => {
     ).toEqual([]);
   });
 
+  it('gives no character a reader of the page does not see', () => {
+    const tag = String.fromCodePoint(0xe0041);
+    const [w] = waysFor(
+      [
+        way('a', {
+          when: `the bil\u200Bling export\u202E changes${tag}`,
+          do: `Run\u2060 it\u00AD once.\u0007 Really.${tag}`,
+        }),
+      ],
+      ['billing'],
+    );
+    expect(w.when).toBe('the billing export changes');
+    expect(w.do).toBe('Run it once. Really.');
+  });
+
   it('keeps each way on one line and short', () => {
     const [w] = waysFor(
       [way('a', { do: `One.\n\n## Two\n${'x'.repeat(2000)}` })],

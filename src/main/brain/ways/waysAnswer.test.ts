@@ -98,6 +98,30 @@ describe('waysAnswer', () => {
       expect(ask([way(over)])?.dropped, JSON.stringify(over)).toBe(1);
   });
 
+  it('drops a way that holds six words in a row of anything the person typed, never for five', () => {
+    // Typed: "Run `npm test` on @src/a.ts before you stop.", another sentence than the quote.
+    for (const over of [
+      { do: 'Always RUN npm  test, on src/a first.' },
+      { when: 'It is time to run "npm test" on @\u200Bsrc/a.ts' },
+      { title: 'Test on src/a.ts before you leave' },
+    ])
+      expect(ask([way(over)]), JSON.stringify(over)).toEqual({
+        ways: [],
+        dropped: 1,
+      });
+    expect(ask([way({ do: 'Always run npm test on src first.' })])).toEqual({
+      ways: [
+        expect.objectContaining({ do: 'Always run npm test on src first.' }),
+      ],
+      dropped: 0,
+    });
+    // What the agent said is no one's own words.
+    expect(
+      ask([way({ do: 'I will split the change into small commits.' })])
+        ?.dropped,
+    ).toBe(0);
+  });
+
   it('finds a quote copied from text that was made safe for the prompt', () => {
     const r = ask([
       way({ quote: "Run 'npm test' on @\u200Bsrc/a.ts before you stop" }),

@@ -189,7 +189,7 @@ describe('the ways job', () => {
       },
     ]);
     expect(await readSightings(dir)).toMatchObject([
-      { from: 'finish', install: 'aaaaaaaa-1111', at: NOW.toISOString() },
+      { from: 'finish', install: 'aaaaaaaa', at: NOW.toISOString() },
     ]);
     expect((await git.run(dir, ['log', '-1', '--format=%s'])).trim()).toBe(
       WAYS_LEARNED_MESSAGE,

@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
-import type { WaysView } from '../../../shared/ways';
+import { withoutHidden, type WaysView } from '../../../shared/ways';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
@@ -233,7 +233,11 @@ export function createWaysHooks(d: {
         ...(work.from === 'training' ? d.queue.staged(job.brainId) : [])
           .flatMap((s) => s.ways)
           .map((w) => ({ ...w, page: stagedKey(w.id) })),
-      ].map((w) => ({ page: w.page, when: w.when, do: w.do }));
+      ].map((w) => ({
+        page: w.page,
+        when: withoutHidden(w.when),
+        do: withoutHidden(w.do),
+      }));
       before.set(job.brainId, {
         jobId: job.id,
         work,

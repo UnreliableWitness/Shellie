@@ -1,6 +1,11 @@
 /** Which of a brain's ways of working an agent is given for a piece of work, and the words it gets them in. */
 import { clip, oneLine } from '../../../shared/text';
-import { WAY_LIMITS, whenOf, type WayRow } from '../../../shared/ways';
+import {
+  WAY_LIMITS,
+  whenOf,
+  withoutHidden,
+  type WayRow,
+} from '../../../shared/ways';
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /** A way as an agent gets it: `how` people here work (pinned), or one to `try`. */
@@ -21,8 +26,9 @@ function fitting(
   const docs: RankDoc[] = [];
   for (const w of ways) {
     if (w.state !== state) continue;
-    const when = whenOf(w.when);
-    const what = clip(oneLine(w.do), WAY_LIMITS.do);
+    // The page may be edited by hand: what a person does not see there reaches no agent.
+    const when = whenOf(withoutHidden(w.when));
+    const what = clip(oneLine(withoutHidden(w.do)), WAY_LIMITS.do);
     // Without both there is nothing to tell an agent.
     if (!when || !what) continue;
     given.set(w.page, {

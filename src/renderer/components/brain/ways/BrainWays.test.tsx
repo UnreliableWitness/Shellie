@@ -745,6 +745,36 @@ describe('BrainWays: the training', () => {
     expect(drop.toSorted()).toEqual(['a', 'b', 'c']);
   });
 
+  it('does not ask about a way that was removed, and drops it with the rest', async () => {
+    const found = (id: string, known: string | null) => ({
+      id,
+      known,
+      title: id,
+      when: `it is ${id}`,
+      do: `Do ${id}.`,
+    });
+    const { args } = setup(
+      view({
+        ways: [way('gone', { state: 'removed' })],
+        training: { state: 'review', done: 1, of: 1, reason: null },
+        staged: [
+          {
+            id: 's1',
+            work: 'item-1',
+            title: 'Login page',
+            ways: [found('a', null), found('g', 'wiki/way-gone.md')],
+          },
+        ],
+      }),
+      { 'brain:ways:accept': () => ({ ways: 1 }) },
+    );
+    expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add to the brain' }),
+    );
+    expect(args('brain:ways:accept')).toEqual(['b1', ['a'], ['g']]);
+  });
+
   it('keeps the list and the ticks when it could not be added', async () => {
     setup(STAGED, {
       'brain:ways:accept': () => {

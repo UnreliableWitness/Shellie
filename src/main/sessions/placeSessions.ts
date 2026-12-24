@@ -15,7 +15,7 @@ export type Placed = {
   session: FoundSession;
   /** Empty for a session placed by hand, which is in a brain but in no repository Shellie knows. */
   repoId: string;
-  /** `item-<work item>` or `branch-<slug>`, as in a `Sighting`. */
+  /** As in a `Sighting` (`workKey`, `branchWork`). */
   work: string;
   title: string;
   /** Set only for a session placed by hand: the brain its folder was given to, and the folder as it was given. */
@@ -274,7 +274,7 @@ export async function placeSessions(
               work: workKey(w.task),
               title: w.task.workItem?.title ?? w.task.name,
             }
-          : byBranch(session, p)),
+          : byBranchOrDay(session)),
       });
     } else if (place.repoId !== null)
       placed.push({ session, repoId: place.repoId, ...byBranchOrDay(session) });
@@ -284,7 +284,7 @@ export async function placeSessions(
         repoId: '',
         byHandBrainId: place.byHand.brainId,
         byHandFolder: place.byHand.folder,
-        ...byBranch(session, p),
+        ...byBranchOrDay(session),
       });
     else {
       const row = notPlaced.get(key) ?? {
@@ -306,13 +306,7 @@ export async function placeSessions(
 
 type Named = Pick<Placed, 'work' | 'title'>;
 
-/** A session's work by its branch, else by its folder's name. */
-function byBranch(s: FoundSession, p: typeof nodePath): Named {
-  const name = s.branch ?? p.basename(p.resolve(s.folder));
-  return { work: branchWork(name), title: name };
-}
-
-/** A session's work in a repository by its branch; on `main` or `master`, or without a branch, a work per day. */
+/** The work of a session that is no task's: by its branch; on `main` or `master`, or without a branch, a work per day. */
 function byBranchOrDay(s: FoundSession): Named {
   const branch = s.branch ?? 'main';
   if (branch !== 'main' && branch !== 'master')

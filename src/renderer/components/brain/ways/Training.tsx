@@ -140,7 +140,7 @@ export function Training({
       )}
       {state === 'review' && (
         <Review
-          rows={reviewRows(view.staged, view.ways)}
+          {...reviewRows(view.staged, view.ways)}
           busy={act.busy !== null}
           onAccept={(keep, drop) =>
             void press('ways-accept', () =>
@@ -359,10 +359,13 @@ function Folders({
 /** What the training found, a row per way: all of it ticked, and only what stays ticked goes into the brain. */
 function Review({
   rows,
+  removed,
   busy,
   onAccept,
 }: {
   rows: ReviewRow[];
+  /** Found again though a person removed them from the brain: dropped with the unticked ones. */
+  removed: string[];
   busy: boolean;
   onAccept: (keep: string[], drop: string[]) => void;
 }) {
@@ -410,8 +413,9 @@ function Review({
   return (
     <>
       <p className="muted">
-        This is what the sessions showed. Untick what should not go into the
-        brain.
+        {rows.length > 0
+          ? 'This is what the sessions showed. Untick what should not go into the brain.'
+          : 'The sessions showed only ways that were removed from the brain.'}
       </p>
       {list(
         'New',
@@ -430,15 +434,21 @@ function Review({
           onClick={() =>
             onAccept(
               kept.flatMap((r) => r.ids),
-              left.flatMap((r) => r.ids),
+              [...left.flatMap((r) => r.ids), ...removed],
             )
           }
         >
-          {kept.length > 0 ? 'Add to the brain' : 'Leave all of them out'}
+          {kept.length > 0
+            ? 'Add to the brain'
+            : rows.length > 0
+              ? 'Leave all of them out'
+              : 'Leave them out'}
         </button>
-        <span className="muted small">
-          {kept.length} of {rows.length} ticked
-        </span>
+        {rows.length > 0 && (
+          <span className="muted small">
+            {kept.length} of {rows.length} ticked
+          </span>
+        )}
       </div>
     </>
   );

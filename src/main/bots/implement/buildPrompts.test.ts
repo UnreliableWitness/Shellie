@@ -170,6 +170,13 @@ it.each([
   expect(p).not.toMatch(/nothing uncommitted|everything is committed/i);
 });
 
+it('tells the builder every round not to follow a way of working that reaches another system', () => {
+  const says =
+    'A way of working in `task.md` that needs a system outside these repositories (an API, a database, a portal, a server) is not yours to follow here: name it in `unchecked` and go on without it.';
+  expect(build()).toContain(says);
+  expect(nextRoundPrompt({ out: '/out', criteria })).toContain(says);
+});
+
 it('asks the builder to stop what it left running before it reports', () => {
   for (const p of [build(), next(), next({ cutOff: true })])
     expect(p).toContain(

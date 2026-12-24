@@ -18,12 +18,15 @@ export type ReviewRow = {
 /** `known` of a way that repeats another staged one (`stagedKey` in main). */
 const STAGED = 'staged:';
 
-/** What waits for a look, one row per way: those that repeat another staged way, or the same page, are one. */
+/**
+ * What waits for a look, one row per way: those that repeat another staged way, or the same page, are one. `removed`:
+ * the staged ways whose page a person removed from the brain; they are not asked about, and dropped.
+ */
 export function reviewRows(
   staged: Staged[],
-  ways: Pick<WayRow, 'page'>[],
-): ReviewRow[] {
-  const pages = new Set(ways.map((w) => w.page));
+  ways: Pick<WayRow, 'page' | 'state'>[],
+): { rows: ReviewRow[]; removed: string[] } {
+  const pages = new Map(ways.map((w) => [w.page, w.state]));
   const byId = new Map(staged.flatMap((s) => s.ways.map((w) => [w.id, w])));
   /** The page or the first staged way it comes down to. */
   const rootOf = (id: string): string => {
@@ -38,10 +41,15 @@ export function reviewRows(
     }
   };
   const rows = new Map<string, ReviewRow>();
+  const removed: string[] = [];
   const counted = new Set<string>();
   for (const { work, title, ways: found } of staged)
     for (const w of found) {
       const key = rootOf(w.id);
+      if (pages.get(key) === 'removed') {
+        removed.push(w.id);
+        continue;
+      }
       const row = rows.get(key) ?? {
         key,
         ids: [],
@@ -57,5 +65,5 @@ export function reviewRows(
       counted.add(`${key}\n${work}`);
       row.tasks.push(title);
     }
-  return [...rows.values()];
+  return { rows: [...rows.values()], removed };
 }

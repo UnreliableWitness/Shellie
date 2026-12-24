@@ -180,7 +180,11 @@ describe('the training', () => {
     });
     expect(await t.actions.train(one)).toEqual({ work: 1 });
     expect(t.queue.pending('b1')).toMatchObject([
-      { work: 'branch-loose', repoIds: [], from: 'training' },
+      {
+        work: expect.stringMatching(/^branch-main-\d{4}-\d{2}-\d{2}$/),
+        repoIds: [],
+        from: 'training',
+      },
     ]);
     await t.actions.place(one, loose, false);
     expect(t.queue.placedByHand('b1')).toEqual([]);

@@ -1184,6 +1184,22 @@ describe('handlers: finish with a brain', () => {
     expect(hx.asked[0].since).toBe(Date.parse(hx.t.createdAt));
   });
 
+  it("finish still learns from Claude Code's sessions when OpenCode's cannot be read", async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const learnWays = vi.fn(async (_w: { sessions: unknown }) => {});
+    const hx = await waysTask({
+      learnWays,
+      opencodeSessionIds: () => {
+        throw new Error('database is locked');
+      },
+    });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: true });
+    expect(learnWays.mock.calls[0]?.[0].sessions).toEqual([
+      { agent: 'claude', id: 'mine' },
+    ]);
+    logged.mockRestore();
+  });
+
   it('finish names the work of a task without a work item after its branch', async () => {
     const learnWays = vi.fn(async (_w: { work: string }) => {});
     const hx = await waysTask({ learnWays });

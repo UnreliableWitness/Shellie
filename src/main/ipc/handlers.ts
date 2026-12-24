@@ -2237,13 +2237,20 @@ export function createHandlers(s: Services): Handlers {
       ...(task.botSessions ?? []),
       ...(s.buildSessions?.(task.id) ?? []),
     ]);
-    const opencode =
-      s.opencodeSessionIds && hasTab(task, 'opencode')
-        ? s.opencodeSessionIds(
-            opencodeDirs(task),
-            Date.parse(task.createdAt) || 0,
-          )
-        : [];
+    let opencode: string[] = [];
+    if (s.opencodeSessionIds && hasTab(task, 'opencode'))
+      try {
+        opencode = s.opencodeSessionIds(
+          opencodeDirs(task),
+          Date.parse(task.createdAt) || 0,
+        );
+      } catch (e) {
+        // OpenCode may be writing its database: the other sessions are still learned from.
+        console.error(
+          '[brain] OpenCode sessions not read for ways of working:',
+          e instanceof Error ? e.message : e,
+        );
+      }
     const sessions = [
       ...claudeSessionIds(task).map((id) => ({
         agent: 'claude' as const,

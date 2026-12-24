@@ -10,11 +10,11 @@ const staged = (...known: (string | null)[]): Staged[] =>
     ways: [{ id: `${i}`, known: k, title: '', when: `it is ${i}`, do: 'x' }],
   }));
 const PAGE = 'wiki/way-tidy.md';
-const ids = (s: Staged[], pages = [PAGE]) =>
-  reviewRows(
-    s,
-    pages.map((page) => ({ page })),
-  ).map((r) => [r.known, ...r.ids]);
+const ids = (s: Staged[]) =>
+  reviewRows(s, [{ page: PAGE, state: 'new' }]).rows.map((r) => [
+    r.known,
+    ...r.ids,
+  ]);
 
 describe('reviewRows', () => {
   it('follows a chain, also to a page', () => {
@@ -36,6 +36,14 @@ describe('reviewRows', () => {
     ]);
   });
 
+  it('gives no row to a way a person removed, or one that repeats it', () => {
+    const r = reviewRows(staged(PAGE, 'staged:0', null), [
+      { page: PAGE, state: 'removed' },
+    ]);
+    expect(r.rows.map((x) => x.ids)).toEqual([['2']]);
+    expect(r.removed).toEqual(['0', '1']);
+  });
+
   it('ends on ways that name each other', () => {
     expect(ids(staged('staged:1', 'staged:0')).flat()).toContain('0');
   });
@@ -46,6 +54,6 @@ describe('reviewRows', () => {
       ...one,
       ways: [...one.ways, { ...one.ways[0], id: 'x', known: 'staged:0' }],
     };
-    expect(reviewRows([twice], [])[0].tasks).toEqual(['Task 0']);
+    expect(reviewRows([twice], []).rows[0].tasks).toEqual(['Task 0']);
   });
 });

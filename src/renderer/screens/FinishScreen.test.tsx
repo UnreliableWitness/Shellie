@@ -335,7 +335,7 @@ describe('FinishScreen', () => {
     expect(await screen.findByLabelText(LEARN)).toBeChecked();
     expect(
       screen.getByText(
-        'Shellie reads what you asked your agent in this task and keeps the habits that helped, in general words. What you typed stays on this computer.',
+        "The brain's agent reads what you asked your agent in this task and keeps the habits that helped, in general words. Your own words are not kept in the brain.",
       ),
     ).toBeInTheDocument();
     expect(await finishArgs(calls)).toMatchObject({ learnWays: true });
