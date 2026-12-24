@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isBrainModel, type BrainJob } from '../../../shared/brain';
-import { stepsText, WAY_USES_DIR } from '../../../shared/ways';
+import {
+  stepsText,
+  WAY_USES_DIR,
+  type WayStep,
+  type WayWords,
+} from '../../../shared/ways';
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
@@ -17,11 +22,12 @@ import { TEMPLATES_VERSION } from '../templates';
 import { readSightings, readWays, wayPageText } from './store';
 import { createWaysActions } from './training';
 import { createWaysHooks } from './waysHooks';
-import { WaysQueue } from './WaysQueue';
+import { WaysQueue, type WorkToLearn } from './WaysQueue';
 import { workTurnsOf } from './workTurns';
 
 /**
- * Real `ways` jobs: a real model reads a made-up session, and the hooks, the runner and the brain are the app's own.
+ * Real `ways` jobs: a real model reads a made-up session, made-up comments or made-up ways, and the hooks, the runner
+ * and the brain are the app's own.
  * Never part of the suite. It runs on the Claude subscription this computer is signed in with, never on an API key:
  *
  *   SHELLIE_REAL_WAYS=claude-code:haiku npx vitest run src/main/brain/ways/realWays.test.ts
@@ -101,6 +107,70 @@ const GIVEN_DID = [
   ],
 ] as const;
 
+/** The third case's reviewers: two ask for the same habit, the last for something of this one change. */
+const COMMENTS = [
+  {
+    text: 'This message only says that saving failed. Somebody who reads it has no idea what to do next, so tell them what they can try.',
+    file: 'src/import/ImportPage.tsx',
+  },
+  {
+    text: 'Same problem here: "Error 17" means nothing to the people who use this page. Say in plain words what went wrong and how they can solve it.',
+    file: 'src/export/ExportPage.tsx',
+  },
+  {
+    text: 'Typo in this label: "Recieved on" should be "Received on".',
+    file: 'src/import/columns.ts',
+  },
+];
+
+/** The fourth case's ways: the first two say the same in other words. */
+const step = (what: string, needs = ''): WayStep => ({
+  do: what,
+  needs,
+  outside: false,
+});
+const SAME = [
+  'wiki/way-invoice-total-wrong.md',
+  'wiki/way-customer-disputes-an-amount.md',
+];
+const FOUR: Record<string, WayWords> = {
+  [SAME[0]]: {
+    when: 'a customer says the total on an invoice is wrong',
+    steps: [
+      step('Get the invoice as the billing system has it.'),
+      step('Compare its lines with those of our own export.'),
+      step('Write a test that shows the difference before changing the code.'),
+    ],
+    ends: 'the totals of both systems are the same',
+  },
+  [SAME[1]]: {
+    when: 'a customer disputes the amount they were invoiced',
+    steps: [
+      step('Look the invoice up in the billing system.'),
+      step('Lay its lines next to the ones we exported.'),
+      step('Prove the difference with a failing test, then fix it.'),
+    ],
+    ends: 'billing and our export give the same total',
+  },
+  'wiki/way-a-package-is-updated.md': {
+    when: 'a package the app depends on is updated',
+    steps: [
+      step('Read in its release notes what changed.'),
+      step('Start the app and open every screen that uses it.'),
+    ],
+    ends: 'every screen looks and works as before',
+  },
+  'wiki/way-a-new-screen-is-asked.md': {
+    when: 'a new screen is asked for',
+    steps: [
+      step('Make a mockup of it and have that approved.'),
+      step('Build it from the components the app has.'),
+      step('Look at it in the light and in the dark theme.'),
+    ],
+    ends: 'the screen looks as the approved mockup',
+  },
+};
+
 /** What was typed, and what the agent answered to each and ran first. */
 type Session = {
   said: readonly string[];
@@ -151,6 +221,15 @@ const sentencesOf = (texts: readonly string[]) =>
 /** Fewer than eight words in a row may be anybody's. */
 const isLong = (s: string) => s.split(' ').length >= 8;
 
+/** Text as its words alone. */
+const wordsOf = (s: string) =>
+  (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+/** Every eight words in a row of a text. */
+const runsOf8 = (s: string): string[] => {
+  const words = wordsOf(s).split(' ');
+  return words.slice(7).map((_, i) => words.slice(i, i + 8).join(' '));
+};
+
 /** The numbers of every case so far, for SHELLIE_REAL_WAYS_OUT. */
 const numbersOf: Record<string, unknown> = {};
 
@@ -162,8 +241,27 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     if (root) await fs.rm(root, { recursive: true, force: true });
   });
 
-  /** Runs the job on a session, in a new brain; `given`: the brain has that way and the work was given it. */
-  const lookBack = async (name: string, said: Session, given = false) => {
+  /**
+   * Runs one job in a new brain that has these `pages`. `start` queues it; `session` is what there is to read of the
+   * work, `comments` what its reviewers wrote.
+   */
+  const run = async (
+    name: string,
+    {
+      pages = {},
+      session: said = { said: [], did: [] },
+      comments = [],
+      start,
+    }: {
+      pages?: Record<string, WayWords>;
+      session?: Session;
+      comments?: typeof COMMENTS;
+      start: (
+        hooks: ReturnType<typeof createWaysHooks>,
+        queue: WaysQueue,
+      ) => Promise<unknown>;
+    },
+  ) => {
     if (!isBrainModel(MODEL)) throw new Error(`Not a model: ${AGENT}`);
     // Any of them can bill, or send the session elsewhere.
     const set = Object.keys(process.env).filter((k) =>
@@ -183,20 +281,15 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const session = path.join(root, 's1.jsonl');
     await fs.writeFile(session, transcript(path.join(root, 'shop'), said));
     const git = new GitClient();
-    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(23);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(25);
     await scaffoldBrain(git, dir, 'Shop');
-    if (given) {
+    for (const [page, words] of Object.entries(pages))
       await fs.writeFile(
-        path.join(dir, GIVEN),
-        wayPageText({
-          when: 'a customer says the total on an invoice is wrong',
-          steps: GIVEN_STEPS,
-          ends: 'the totals of both systems are the same',
-          today: '2026-11-30',
-        }),
+        path.join(dir, page),
+        wayPageText({ ...words, today: '2026-11-30' }),
       );
-      await commitPaths(git, dir, [GIVEN], WAY_ADDED_MESSAGE);
-    }
+    if (Object.keys(pages).length)
+      await commitPaths(git, dir, Object.keys(pages), WAY_ADDED_MESSAGE);
     const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
     const status = async () =>
       (await git.run(dir, ['status', '--porcelain'])).trim();
@@ -216,8 +309,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       turns: (w) => turns(w.sessions),
       matcher: () => null,
       usesReady: () => true,
-      comments: async () => ({ comments: [], repoIds: [] }),
-      canReview: () => false,
+      comments: async () => ({ comments, repoIds: [] }),
+      canReview: () => true,
       installId: async () => 'aaaaaaaa-1111',
     });
     let resultLine = '';
@@ -252,22 +345,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
           resolve(j);
         },
       });
-      hooks
-        .learn({
-          brainId: 'b1',
-          work: 'item-7',
-          title: 'Invoice shows the wrong total',
-          from: 'finish',
-          sessions: [{ agent: 'claude', id: 's1' }],
-          repoIds: [],
-          ...(given
-            ? {
-                given: [{ page: GIVEN, steps: GIVEN_STEPS.length }],
-                taskId: 't1',
-              }
-            : {}),
-        })
-        .catch(reject);
+      start(hooks, queue).catch(reject);
     });
 
     const answer = resultLine ? claudeStreamResult(resultLine).result : '';
@@ -329,6 +407,35 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       staged,
       kept,
     };
+  };
+
+  /** Runs the job on a session; `given`: the brain has that way and the work was given it. */
+  const lookBack = (name: string, session: Session, given = false) => {
+    const work: WorkToLearn = {
+      brainId: 'b1',
+      work: 'item-7',
+      title: 'Invoice shows the wrong total',
+      from: 'finish',
+      sessions: [{ agent: 'claude', id: 's1' }],
+      repoIds: [],
+      ...(given && {
+        given: [{ page: GIVEN, steps: GIVEN_STEPS.length }],
+        taskId: 't1',
+      }),
+    };
+    return run(name, {
+      session,
+      ...(given && {
+        pages: {
+          [GIVEN]: {
+            when: 'a customer says the total on an invoice is wrong',
+            steps: GIVEN_STEPS,
+            ends: 'the totals of both systems are the same',
+          },
+        },
+      }),
+      start: (hooks) => hooks.learn(work),
+    });
   };
 
   it('learns the route of a session, which enters the brain when a person says so, and keeps none of its sentences', async () => {
@@ -485,5 +592,67 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     ].filter(isLong);
     const looked = await kept();
     for (const s of [...said, INVOICE]) expect(looked).not.toContain(s);
+  }, 660_000);
+
+  it('makes one way of what two reviewers asked for, which waits for a look, and repeats none of them', async () => {
+    const { head, status, before, queue, ended, staged, kept } = await run(
+      'review',
+      {
+        comments: COMMENTS,
+        start: async (hooks, waiting) => {
+          const at = '2026-12-01T09:00:00.000Z';
+          const watched = {
+            brainId: 'b1',
+            work: 'item-8',
+            taskId: 't2',
+            buildId: null,
+            since: at,
+          };
+          // As the ends pass does for work that ended after a change was asked.
+          await waiting.unwatch(watched, {
+            ...watched,
+            title: 'Import and export pages show errors',
+            by: 'person',
+          });
+          hooks.startReviews();
+        },
+      },
+    );
+    expect(ended).toMatchObject({ status: 'done', error: null });
+    expect(await head()).toBe(before);
+    expect(await status()).toBe('');
+    expect(queue.reviews()).toEqual([]);
+    expect(staged).toMatchObject([
+      { work: 'item-8', from: 'review', ways: [{ known: null }] },
+    ]);
+    expect(staged[0].ways).toHaveLength(1);
+    const [way] = staged[0].ways;
+    expect(way.steps.length).toBeGreaterThan(0);
+    // What was about this one change is in no way.
+    expect(`${way.when} ${way.ends} ${stepsText(way.steps)}`).not.toMatch(
+      /typo|spell|label|rec(?:ie|ei)ved|error 17/i,
+    );
+    const looked = wordsOf(await kept());
+    for (const { text } of COMMENTS)
+      for (const words of runsOf8(text)) expect(looked).not.toContain(words);
+  }, 660_000);
+
+  it('proposes to make one way of two that say the same, and changes nothing itself', async () => {
+    const { dir, head, status, before, ended, staged } = await run('reflect', {
+      pages: FOUR,
+      start: (hooks) => hooks.reflectPass('b1'),
+    });
+    expect(ended).toMatchObject({ status: 'done', error: null });
+    expect(await head()).toBe(before);
+    expect(await status()).toBe('');
+    expect((await readWays(dir)).map((w) => w.state)).toEqual(
+      Array(4).fill('trying'),
+    );
+    expect(staged).toMatchObject([{ from: 'reflect' }]);
+    const merges = staged[0].ways.flatMap((w) => w.merge ?? []);
+    expect(merges).toHaveLength(1);
+    expect([merges[0].keep, ...merges[0].drop].toSorted()).toEqual(
+      SAME.toSorted(),
+    );
   }, 660_000);
 });
