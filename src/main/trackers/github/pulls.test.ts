@@ -1273,6 +1273,31 @@ describe('githubPulls.ended', () => {
       expect(await closed.reviewed()).toEqual([words('Made-up words')]);
     });
 
+    it('gives a review asking for changes that stood at the merge, and its lines, without a push', async () => {
+      const { reviewed, ended } = setup({
+        reviews: [review('CHANGES_REQUESTED', { body: 'Whole review' })],
+        inline: [line({ body: 'On a line', pull_request_review_id: 1 })],
+        talk: [comment({ body: 'In the talk' })],
+        pushes: [11],
+      });
+      expect(await ended()).toEqual({ status: 'completed', asked: true });
+      expect(await reviewed()).toEqual([
+        words('Whole review'),
+        words('On a line', 'src/made-up.ts'),
+      ]);
+    });
+
+    it('leaves out changes asked for that were approved later without a push', async () => {
+      const { reviewed } = setup({
+        reviews: [
+          review('CHANGES_REQUESTED', { body: 'Whole review' }),
+          review('APPROVED', { id: 2, submitted_at: at(14) }),
+        ],
+        pushes: [11],
+      });
+      expect(await reviewed()).toEqual([]);
+    });
+
     it('gives nothing of an open pull request, without reading comments', async () => {
       const { reviewed, calls } = setup({
         pull: { state: 'open', merged_at: null },

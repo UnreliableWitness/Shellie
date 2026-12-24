@@ -187,7 +187,7 @@ export interface PullsPart {
   ): Promise<PullEnd>;
   /**
    * The words behind `ended`: the comments it counts that say something, of a merged pull request those a push came
-   * after, of one closed without merging all of them, none of an open one. Oldest first, at most 30, each at most
+   * after and those of a request for changes that stood at the merge, of one closed without merging all of them, none of an open one. Oldest first, at most 30, each at most
    * 1,000 characters. For use on this computer only: never log or send the text.
    */
   reviewed(

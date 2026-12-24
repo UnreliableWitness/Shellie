@@ -53,18 +53,23 @@ type RestReview = {
   user?: RestUser;
 };
 
-/** Whether changes requested by anyone still stood at `mergedAt`: a person's later approval or a dismissal ends it. */
-function changesStand(reviews: RestReview[], mergedAt: string): boolean {
-  const last = new Map<string, { state: string; at: number }>();
+/** The requests for changes that still stood at `mergedAt`: a person's later approval or a dismissal ends theirs. */
+function standingChanges(
+  reviews: RestReview[],
+  mergedAt: string,
+): RestReview[] {
+  const last = new Map<string, { review: RestReview; at: number }>();
   for (const r of reviews) {
     const at = Date.parse(r.submitted_at ?? '');
     // A review that only comments leaves the vote as it was.
     if (r.state === 'COMMENTED' || !(at <= Date.parse(mergedAt))) continue;
     const who = r.user?.login ?? '';
     const had = last.get(who);
-    if (!had || at >= had.at) last.set(who, { state: r.state, at });
+    if (!had || at >= had.at) last.set(who, { review: r, at });
   }
-  return [...last.values()].some((r) => r.state === 'CHANGES_REQUESTED');
+  return [...last.values()]
+    .map((l) => l.review)
+    .filter((r) => r.state === 'CHANGES_REQUESTED');
 }
 
 /**
@@ -467,7 +472,8 @@ export function githubPulls(
 
   /**
    * What counts for `ended` and `reviewed` on an ended pull request: the reviews, and what was asked with when its
-   * author could see it, never by a bot and by its author only with `authorCounts`.
+   * author could see it, never by a bot and by its author only with `authorCounts`. `standing`: the requests for
+   * changes that stood at the merge; they and their comments on lines count without a push.
    */
   const askedOn = async (path: string, p: RestPull, authorCounts: boolean) => {
     const [allReviews, inline, talk] = await Promise.all([
@@ -482,6 +488,8 @@ export function githubPulls(
     const reviews = allReviews.filter(counts);
     // A comment on a line is dated when it was written; the author sees it when its review is sent.
     const sentAt = new Map(allReviews.map((r) => [r.id, r.submitted_at]));
+    const standing = standingChanges(reviews, p.merged_at ?? '');
+    const stood = new Set(standing.map((r) => r.id));
     const said = [
       ...reviews
         .filter(
@@ -489,17 +497,26 @@ export function githubPulls(
             r.state === 'CHANGES_REQUESTED' ||
             (r.state === 'COMMENTED' && r.body?.trim()),
         )
-        .map((r) => ({ at: r.submitted_at, text: r.body, file: null })),
+        .map((r) => ({
+          at: r.submitted_at,
+          text: r.body,
+          file: null,
+          stands: stood.has(r.id),
+        })),
       ...inline.filter(counts).map((c) => ({
         at: sentAt.get(c.pull_request_review_id ?? 0) ?? c.created_at,
         text: c.body,
         file: c.path ?? null,
+        stands: stood.has(c.pull_request_review_id ?? 0),
       })),
-      ...talk
-        .filter(counts)
-        .map((c) => ({ at: c.created_at, text: c.body, file: null })),
-    ].map((c) => ({ at: c.at ?? '', text: c.text ?? '', file: c.file }));
-    return { reviews, said };
+      ...talk.filter(counts).map((c) => ({
+        at: c.created_at,
+        text: c.body,
+        file: null,
+        stands: false,
+      })),
+    ].map((c) => ({ ...c, at: c.at ?? '', text: c.text ?? '' }));
+    return { standing, said };
   };
 
   return {
@@ -518,9 +535,8 @@ export function githubPulls(
       const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
       const status = statusOf(p);
       if (status !== 'completed') return { status };
-      const { reviews, said } = await askedOn(path, p, authorCounts);
-      if (changesStand(reviews, p.merged_at ?? ''))
-        return { status, asked: true };
+      const { standing, said } = await askedOn(path, p, authorCounts);
+      if (standing.length > 0) return { status, asked: true };
       const asked = await followedByPush(said, () =>
         versions(repo.place, repo.name, pull.id),
       );

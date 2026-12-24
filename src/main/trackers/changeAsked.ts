@@ -19,18 +19,28 @@ const TEXT_MAX = 1000;
 
 /**
  * The comments as `PullsPart.reviewed` gives them: of `said`, those with words that led to a change, which of a
- * merged pull request are the ones a push followed and of one closed without merging all of them. Oldest first.
+ * merged pull request are the ones a push followed or that still `stands` at the merge, and of one closed without
+ * merging all of them. Oldest first.
  * The text is private: never log it.
  */
 export async function reviewedOf(
-  said: { at: string; text: string; file: string | null }[],
+  said: { at: string; text: string; file: string | null; stands?: boolean }[],
   merged: boolean,
   versions: () => Promise<BotPrVersion[]>,
 ): Promise<{ text: string; file: string | null }[]> {
   const worded = said
     .map((c) => ({ ...c, text: c.text.trim() }))
     .filter((c) => c.text);
-  const led = merged ? await followedByPush(worded, versions) : worded;
+  let led = worded;
+  if (merged) {
+    const pushed = new Set(
+      await followedByPush(
+        worded.filter((c) => !c.stands),
+        versions,
+      ),
+    );
+    led = worded.filter((c) => c.stands || pushed.has(c));
+  }
   return led
     .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
     .slice(0, COMMENTS_MAX)
