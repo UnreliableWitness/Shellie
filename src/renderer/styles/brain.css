@@ -5466,8 +5466,34 @@ button.brain-reads-row:hover {
 .brain-way-seen {
   margin-right: auto;
 }
+.brain-way-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
+}
+.brain-way-outside {
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.brain-ways code {
+  padding: 1px 4px;
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+  font-family: var(--font-code);
+  font-size: 0.92em;
+}
+.brain-way-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
 .brain-way-words,
-.brain-way-words > label {
+.brain-way-words label:not(.checkbox) {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -5509,21 +5535,45 @@ button.brain-reads-row:hover {
   padding: 10px 0;
   border-top: 1px solid var(--line);
 }
-.brain-ways-review label {
+.brain-ways-review > li > label {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
+/* Under the heading, not under its tick. */
 .brain-ways-found {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
+  margin: 6px 0 0 30px;
   overflow-wrap: anywhere;
+}
+/* The way as the brain has it and as proposed. */
+.brain-ways-beside {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+}
+.brain-ways-beside > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.brain-ways-beside h4 {
+  margin: 0;
 }
 /* What was found can be long: the button stays in sight. */
 .brain-ways-accept {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   position: sticky;
   /* At the window's edge: under the view's own 32px of padding. */
   bottom: -32px;

@@ -20,19 +20,20 @@ const staged = (...known: (string | null)[]): Staged[] =>
     ],
   }));
 const PAGE = 'wiki/way-tidy.md';
+const rowsOf = (s: Staged[]) =>
+  reviewRows(s, [{ page: PAGE, state: 'trying', when: 'it is tidy' }]).rows;
 const ids = (s: Staged[]) =>
-  reviewRows(s, [{ page: PAGE, state: 'trying' }]).rows.map((r) => [
-    r.known,
-    ...r.ids,
-  ]);
+  reviewRows(s, [{ page: PAGE, state: 'trying', when: 'it is tidy' }]).rows.map(
+    (r) => [r.kind, ...r.ids],
+  );
 
 describe('reviewRows', () => {
   it('follows a chain, also to a page', () => {
     expect(ids(staged(null, 'staged:0', 'staged:1'))).toEqual([
-      [false, '0', '1', '2'],
+      ['new', '0', '1', '2'],
     ]);
     expect(ids(staged(PAGE, 'staged:0', PAGE))).toEqual([
-      [true, '0', '1', '2'],
+      ['again', '0', '1', '2'],
     ]);
   });
 
@@ -40,37 +41,47 @@ describe('reviewRows', () => {
     expect(
       ids(staged('staged:gone', 'wiki/way-gone.md', 'wiki/way-gone.md')),
     ).toEqual([
-      [false, '0'],
-      [false, '1'],
-      [false, '2'],
+      ['new', '0'],
+      ['new', '1'],
+      ['new', '2'],
     ]);
   });
 
   it('gives no row to a way a person removed, or one that repeats it', () => {
     const r = reviewRows(staged(PAGE, 'staged:0', null), [
-      { page: PAGE, state: 'removed' },
+      { page: PAGE, state: 'removed', when: 'it is tidy' },
     ]);
     expect(r.rows.map((x) => x.ids)).toEqual([['2']]);
     expect(r.removed).toEqual(['0', '1']);
   });
 
-  it('tells a proposed change from a way only seen again, in the words proposed', () => {
-    const s = staged(PAGE, PAGE, 'staged:1');
-    s[1].ways[0].steps = [{ do: 'Do it so.', needs: '', outside: false }];
-    expect(reviewRows(s, [{ page: PAGE, state: 'trying' }]).rows).toMatchObject(
-      [
-        {
-          ids: ['0', '1', '2'],
-          change: true,
-          when: 'it is 1',
-          do: 'Do it so.',
-        },
-      ],
-    );
-    expect(
-      reviewRows(staged(PAGE), [{ page: PAGE, state: 'trying' }]).rows[0]
-        .change,
-    ).toBe(false);
+  it('gives a proposed change its own words, apart from the way only seen again', () => {
+    const s = staged(PAGE, PAGE, 'staged:1', PAGE);
+    const steps = [{ do: 'Do it so.', needs: '', outside: false }];
+    s[1].ways[0].steps = steps;
+    expect(rowsOf(s)).toMatchObject([
+      { key: PAGE, ids: ['0', '3'], kind: 'again', when: 'it is tidy' },
+      {
+        key: '1',
+        ids: ['1', '2'],
+        kind: 'change',
+        page: PAGE,
+        when: 'it is 1',
+        steps,
+        contested: false,
+      },
+    ]);
+  });
+
+  it('gives each change of one page a row, and says so', () => {
+    const s = staged(PAGE, PAGE, null);
+    for (const i of [0, 1])
+      s[i].ways[0].steps = [{ do: `Do ${i}.`, needs: '', outside: false }];
+    expect(rowsOf(s).map((r) => [r.key, r.contested])).toEqual([
+      ['0', true],
+      ['1', true],
+      ['2', false],
+    ]);
   });
 
   it('ends on ways that name each other', () => {
@@ -83,6 +94,8 @@ describe('reviewRows', () => {
       ...one,
       ways: [...one.ways, { ...one.ways[0], id: 'x', known: 'staged:0' }],
     };
-    expect(reviewRows([twice], []).rows[0].tasks).toEqual(['Task 0']);
+    expect(reviewRows([twice], []).rows[0].tasks).toEqual([
+      { work: 'item-0', title: 'Task 0' },
+    ]);
   });
 });

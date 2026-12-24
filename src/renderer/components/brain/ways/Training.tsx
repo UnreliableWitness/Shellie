@@ -8,9 +8,7 @@ import { NO_SUBSCRIBE, useLiveQuery } from '../../../hooks/useLiveQuery';
 import { HelpTip } from '../../ui/HelpTip';
 import { JobFixButton } from '../JobFailure';
 import { Failed, Loading } from '../../ui/LoadState';
-import { reviewRows, type ReviewRow } from './reviewRows';
 import { useWaysAct } from './useWays';
-import { whenLine } from './WayCard';
 
 type Act = ReturnType<typeof useWaysAct>;
 
@@ -26,8 +24,8 @@ const pausedWords = (
       : 'The last task could not be read. The details are in Activity.';
 
 /**
- * The initial training on the sessions of this computer: what it would read, how far it is, and what it found, for a
- * person to look at before it goes into the brain.
+ * The initial training on the sessions of this computer: what it would read, and how far it is. What it found waits in
+ * `Look`.
  */
 export function Training({
   brainId,
@@ -44,27 +42,25 @@ export function Training({
   reread: () => Promise<void>;
 }) {
   const { state, done, of, reason } = view.training;
-  const looks = view.staged.length > 0;
   const at = Math.min(done + 1, of);
   const act = useWaysAct(reread);
   const title = useRef<HTMLHeadingElement>(null);
   const id = useId();
   // The button that was pressed goes away with the state it was in: the keyboard goes to the card's heading, unless
   // it is somewhere else by then. Once the training was read again in the same state, no later change is its doing.
-  const shows = `${state}${looks ? ' look' : ''}`;
   const pressed = useRef<string | null>(null);
   const { busy, clear } = act;
   useEffect(() => {
     if (pressed.current === null) return;
-    if (pressed.current !== shows) {
+    if (pressed.current !== state) {
       if (document.activeElement === document.body) title.current?.focus();
       pressed.current = null;
     } else if (!busy) pressed.current = null;
-  }, [shows, busy]);
+  }, [state, busy]);
   useEffect(() => clear(), [state, clear]);
   const press: Act['run'] = async (action, call) => {
     if (busy) return false;
-    pressed.current = shows;
+    pressed.current = state;
     return act.run(action, call);
   };
   const readTip = (
@@ -139,17 +135,6 @@ export function Training({
             {stop}
           </div>
         </>
-      )}
-      {looks && (
-        <Review
-          {...reviewRows(view.staged, view.ways)}
-          busy={act.busy !== null}
-          onAccept={(keep, drop) =>
-            void press('ways-accept', () =>
-              api().invoke('brain:ways:accept', brainId, keep, drop),
-            )
-          }
-        />
       )}
       {act.error && (
         <p className="brain-error small" role="alert">
@@ -355,108 +340,5 @@ function Folders({
         ))}
       </ul>
     </div>
-  );
-}
-
-/** What waits for a look, a row per way: all of it ticked, and only what stays ticked goes into the brain. */
-function Review({
-  rows,
-  removed,
-  busy,
-  onAccept,
-}: {
-  rows: ReviewRow[];
-  /** Found again though a person removed them from the brain: dropped with the unticked ones. */
-  removed: string[];
-  busy: boolean;
-  onAccept: (keep: { id: string }[], drop: string[]) => void;
-}) {
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
-  const id = useId();
-  const kept = rows.filter((r) => !unticked.has(r.key));
-  const left = rows.filter((r) => unticked.has(r.key));
-  const tick = (key: string, on: boolean) =>
-    setUnticked((was) => {
-      const next = new Set(was);
-      if (on) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const list = (name: string, of: ReviewRow[], note?: string) => {
-    const listId = `${id}-${of[0]?.change ? 'change' : of[0]?.known ? 'again' : 'new'}`;
-    return (
-      of.length > 0 && (
-        <div className="brain-ways-list">
-          <h3 id={listId}>{name}</h3>
-          {note && <p className="muted small">{note}</p>}
-          <ul className="brain-ways-review" aria-labelledby={listId}>
-            {of.map((r) => (
-              <li key={r.key}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!unticked.has(r.key)}
-                    onChange={(e) => tick(r.key, e.target.checked)}
-                  />
-                  <span className="brain-ways-found">
-                    <strong>{whenLine(r)}</strong> <span>{r.do}</span>{' '}
-                    <span className="muted small">
-                      {`Seen in ${plural(r.tasks.length, 'task')}: ${r.tasks.join(', ')}`}
-                    </span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )
-    );
-  };
-  return (
-    <>
-      <p className="muted">
-        {rows.length > 0
-          ? 'This is what the sessions showed. Untick what should not go into the brain.'
-          : 'The sessions showed only ways that were removed from the brain.'}
-      </p>
-      {list(
-        'New',
-        rows.filter((r) => !r.known),
-      )}
-      {list(
-        'Proposed changes',
-        rows.filter((r) => r.change),
-        'A tick replaces the steps the brain has with these.',
-      )}
-      {list(
-        'Already in the brain, seen again',
-        rows.filter((r) => r.known && !r.change),
-        'A tick counts these tasks for it.',
-      )}
-      <div className="brain-ways-line brain-ways-accept">
-        <button
-          type="button"
-          className="btn btn-primary"
-          aria-disabled={busy || undefined}
-          onClick={() =>
-            onAccept(
-              kept.flatMap((r) => r.ids.map((way) => ({ id: way }))),
-              [...left.flatMap((r) => r.ids), ...removed],
-            )
-          }
-        >
-          {kept.length > 0
-            ? 'Add to the brain'
-            : rows.length > 0
-              ? 'Leave all of them out'
-              : 'Leave them out'}
-        </button>
-        {rows.length > 0 && (
-          <span className="muted small">
-            {kept.length} of {rows.length} ticked
-          </span>
-        )}
-      </div>
-    </>
   );
 }

@@ -1,77 +1,86 @@
-import type { Staged, WayRow } from '../../../../shared/ways';
+import type {
+  Staged,
+  StagedWay,
+  WayRow,
+  WayStep,
+} from '../../../../shared/ways';
 
-/** One way of the review: every staged way that says the same. */
+/** One way to look at: a staged way with those that repeat it. */
 export type ReviewRow = {
-  /** The brain's page of it, or the first staged way of a new one. */
+  /** The staged way whose words these are; for one that was only seen again, its page. */
   key: string;
   /** The staged ways it stands for: kept or dropped together. */
   ids: string[];
-  /** The brain has it already: this only counts more tasks for it. */
-  known: boolean;
-  /** A tick replaces the steps the brain has with these. */
-  change: boolean;
-  title: string;
+  /** `change`: a tick replaces the words of `page`; `again`: it only counts more tasks for it. */
+  kind: 'new' | 'change' | 'again';
+  /** The brain's page it is about; null for a new way. */
+  page: string | null;
   when: string;
-  do: string;
-  /** The titles of the tasks it was found in. */
-  tasks: string[];
+  steps: WayStep[];
+  ends: string;
+  /** The tasks it was found in. */
+  tasks: { work: string; title: string }[];
+  /** Another row proposes a change of the same page: only the first ticked one is taken. */
+  contested: boolean;
 };
 
 /** `known` of a way that repeats another staged one (`stagedKey` in main). */
 const STAGED = 'staged:';
 
 /**
- * What waits for a look, one row per way: those that repeat another staged way, or the same page, are one. `removed`:
- * the staged ways whose page a person removed from the brain; they are not asked about, and dropped.
+ * What waits for a look, one row per way: those that repeat another staged way are one with it, each proposed change of
+ * a page is its own. `removed`: the staged ways whose page a person removed from the brain; they are not asked about,
+ * and dropped.
  */
 export function reviewRows(
   staged: Staged[],
-  ways: Pick<WayRow, 'page' | 'state'>[],
+  ways: Pick<WayRow, 'page' | 'state' | 'when'>[],
 ): { rows: ReviewRow[]; removed: string[] } {
-  const pages = new Map(ways.map((w) => [w.page, w.state]));
+  const pages = new Map(ways.map((w) => [w.page, w]));
   const byId = new Map(staged.flatMap((s) => s.ways.map((w) => [w.id, w])));
-  /** The page or the first staged way it comes down to. */
-  const rootOf = (id: string): string => {
-    const seen = new Set<string>();
-    for (let at = id; ;) {
+  /** The staged way that this one comes down to. */
+  const rootOf = (way: StagedWay): StagedWay => {
+    const seen = new Set<StagedWay>();
+    for (let at = way; ;) {
       seen.add(at);
-      const known = byId.get(at)?.known ?? null;
-      if (known !== null && pages.has(known)) return known;
-      const next = known?.startsWith(STAGED) ? known.slice(STAGED.length) : '';
-      if (!byId.has(next) || seen.has(next)) return at;
+      const next = at.known?.startsWith(STAGED)
+        ? byId.get(at.known.slice(STAGED.length))
+        : undefined;
+      if (!next || seen.has(next)) return at;
       at = next;
     }
   };
   const rows = new Map<string, ReviewRow>();
   const removed: string[] = [];
-  const counted = new Set<string>();
   for (const { work, title, ways: found } of staged)
     for (const w of found) {
-      const key = rootOf(w.id);
-      if (pages.get(key) === 'removed') {
+      const root = rootOf(w);
+      const page = pages.get(root.known ?? '');
+      if (page?.state === 'removed') {
         removed.push(w.id);
         continue;
       }
+      const kind = !page ? 'new' : root.steps.length ? 'change' : 'again';
+      const key = page && kind === 'again' ? page.page : root.id;
       const row = rows.get(key) ?? {
         key,
         ids: [],
-        known: pages.has(key),
-        change: false,
-        title: w.title,
-        when: w.when,
-        do: w.steps.map((s) => s.do).join(' '),
+        kind,
+        page: page?.page ?? null,
+        when: page && kind === 'again' ? page.when : root.when,
+        steps: root.steps,
+        ends: root.ends,
         tasks: [],
+        contested: false,
       };
       rows.set(key, row);
       row.ids.push(w.id);
-      if (w.known === key && w.steps.length && !row.change) {
-        row.change = true;
-        row.when = w.when;
-        row.do = w.steps.map((s) => s.do).join(' ');
-      }
-      if (counted.has(`${key}\n${work}`)) continue;
-      counted.add(`${key}\n${work}`);
-      row.tasks.push(title);
+      if (!row.tasks.some((t) => t.work === work))
+        row.tasks.push({ work, title });
     }
-  return { rows: [...rows.values()], removed };
+  const all = [...rows.values()];
+  const changes = all.filter((r) => r.kind === 'change');
+  for (const r of changes)
+    r.contested = changes.some((o) => o !== r && o.page === r.page);
+  return { rows: all, removed };
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
-import { whenOf, type WayRow, type WayState } from '../../../../shared/ways';
+import type { WayRow, WayState } from '../../../../shared/ways';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
+import { Look, type LookedWords } from './Look';
 import { Training } from './Training';
 import type { Ways } from './useWays';
-import { doLine, WayCard, type WayDraft } from './WayCard';
+import { WayCard } from './WayCard';
+import { useDrafts } from './wayWords';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -12,7 +14,10 @@ const SECTIONS: readonly [WayState, string][] = [
   ['removed', 'Removed'],
 ];
 
-/** The Ways of working tab: the training on past sessions, then the ways the brain knows, by how sure they are. */
+/**
+ * The Ways of working tab: what waits for a look, the training on past sessions, then the ways the brain knows, by
+ * how sure they are.
+ */
 export function BrainWays({
   brainId,
   ways,
@@ -28,25 +33,10 @@ export function BrainWays({
   onUpdateSkills: () => void;
 }) {
   const { value: view, error, reload, reread } = ways;
-  /** The words being changed, by page: a card that moves to another section takes them along. */
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, WayDraft>>(
-    new Map(),
-  );
-  const draftOf = (way: WayRow, patch: Partial<WayDraft> | null) =>
-    setDrafts((was) => {
-      const next = new Map(was);
-      if (patch)
-        next.set(way.page, {
-          ...(was.get(way.page) ?? {
-            when: whenOf(way.when),
-            do: doLine(way),
-            at: { field: 'when', caret: null },
-          }),
-          ...patch,
-        });
-      else next.delete(way.page);
-      return next;
-    });
+  const words = useDrafts();
+  const { drafts } = words;
+  /** What was made of the words of ways that wait, until they are added. */
+  const [looked, setLooked] = useState<LookedWords>(new Map());
   const [removedOpen, setRemovedOpen] = useState(false);
   // When the ways shown were read: a failed read again says from when.
   const [readAt, setReadAt] = useState(() => new Date());
@@ -54,6 +44,7 @@ export function BrainWays({
     if (view && !error) setReadAt(new Date());
   }, [view, error]);
   const body = useRef<HTMLElement>(null);
+  const toBody = useCallback(() => body.current?.focus(), []);
   const lists = useRef(new Map<WayState, HTMLUListElement>());
   /** The card that was acted on and its place, until it has left its section. */
   const leaving = useRef<{ page: string; state: WayState; at: number } | null>(
@@ -126,7 +117,7 @@ export function BrainWays({
                 brainId={brainId}
                 way={w}
                 draft={drafts.get(w.page) ?? null}
-                onDraft={(patch) => draftOf(w, patch)}
+                onDraft={(patch) => words.change(w.page, w, patch)}
                 reread={reread}
                 onLeave={(leaves) => {
                   if (leaves) leaving.current = { page: w.page, state, at };
@@ -153,11 +144,21 @@ export function BrainWays({
       )}
       {view.ways.length === 0 && (
         <p>
-          A way of working is a small habit that helps work go well: when it
-          applies, and what to do then. The brain learns them from what people
-          ask their agents for, and gives the ones that fit to the next task.
+          A way of working is how a kind of work goes well here: when it
+          applies, the steps to take, and what each step needs. The brain learns
+          them from what people ask their agents for, and gives the ones that
+          fit to the next task.
         </p>
       )}
+      <Look
+        brainId={brainId}
+        view={view}
+        drafts={words}
+        words={looked}
+        onWords={(id, w) => setLooked((was) => new Map(was).set(id, w))}
+        reread={reread}
+        onDone={toBody}
+      />
       <Training
         brainId={brainId}
         view={view}

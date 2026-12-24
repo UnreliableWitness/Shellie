@@ -269,7 +269,7 @@ describe('BrainWays: the ways', () => {
     await userEvent.clear(when);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await userEvent.type(when, 'When a screen changes.');
-    const what = screen.getByRole('textbox', { name: 'What to do' });
+    const what = screen.getByRole('textbox', { name: 'Step 1: what to do' });
     fireEvent.change(what, { target: { value: 'Make a mockup first.' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
@@ -307,7 +307,7 @@ describe('BrainWays: the ways', () => {
   it('keeps words being typed when the way moves to another section', async () => {
     const { now, emit } = setup();
     await press('When it is once', 'Change');
-    const what = screen.getByRole('textbox', { name: 'What to do' });
+    const what = screen.getByRole('textbox', { name: 'Step 1: what to do' });
     await userEvent.clear(what);
     await userEvent.type(what, 'Mine');
     now.view = view({
@@ -317,7 +317,7 @@ describe('BrainWays: the ways', () => {
     });
     act(() => emit('brain:changed', { brainId: 'b1' }));
     await section('Pinned · 2');
-    const moved = screen.getByRole('textbox', { name: 'What to do' });
+    const moved = screen.getByRole('textbox', { name: 'Step 1: what to do' });
     expect(moved).toHaveValue('Mine');
     expect(moved).toHaveFocus();
     await userEvent.type(moved, ' too');
@@ -729,7 +729,9 @@ describe('BrainWays: the training', () => {
     );
     expect(
       screen.getByRole('list', { name: 'Proposed changes' }),
-    ).toHaveTextContent('When it is b Do b.');
+    ).toHaveTextContent(
+      /When it is tidy.*Do what tidy asks\..*When it is b.*Do b\./,
+    );
     expect(screen.queryByText('Already in the brain, seen again')).toBeNull();
   });
 
@@ -880,5 +882,363 @@ describe('BrainWays: the training', () => {
     expect(
       screen.getByRole('checkbox', { name: /When it is b/ }),
     ).not.toBeChecked();
+  });
+});
+
+const INVOICE = way('invoice', {
+  when: 'a total on an invoice is wrong',
+  steps: [
+    {
+      do: 'Get the invoice with `GET /invoices/{id}`.',
+      needs: 'The billing API, sign-in `billing-read`.',
+      outside: true,
+    },
+    { do: 'Write a test.', needs: '', outside: false },
+    { do: 'Fix <b>it</b>.', needs: '', outside: false },
+  ],
+  ends: 'the new total is confirmed.',
+});
+const box = (name: string) => screen.getByRole('textbox', { name });
+const click = (name: string) =>
+  userEvent.click(screen.getByRole('button', { name }));
+
+describe('BrainWays: a way as steps', () => {
+  it('lists the steps in order, with needs, code, the mark and how it ends', async () => {
+    setup(view({ ways: [INVOICE] }));
+    const c = within(await card('When a total on an invoice is wrong'));
+    const items = within(c.getByRole('list')).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(c.getByRole('list').tagName).toBe('OL');
+    expect(items[0]).toHaveTextContent('Needs: The billing API');
+    expect(
+      [...items[0].querySelectorAll('code')].map((x) => x.textContent),
+    ).toEqual(['GET /invoices/{id}', 'billing-read']);
+    expect(items[1]).not.toHaveTextContent('Needs');
+    expect(items[2]).toHaveTextContent('Fix <b>it</b>.');
+    expect(
+      c.getByText('Ends well when the new total is confirmed.'),
+    ).toBeInTheDocument();
+    expect(c.getAllByText('Reaches another system')).toHaveLength(1);
+    await userEvent.hover(
+      c.getByRole('button', { name: 'Help: Reaches another system' }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      "This step uses something outside the project's repositories. A bot leaves it out and says so.",
+    );
+  });
+
+  it('never shows the title of a way', async () => {
+    setup(view({ ways: [way('x', { when: '', title: 'Secret title' })] }));
+    await card('A way that does not say when it applies');
+    expect(screen.queryByText(/Secret title/)).toBeNull();
+  });
+
+  it('changes, adds, moves and removes steps, and saves them in their order', async () => {
+    const { args } = setup(view({ ways: [INVOICE] }), {
+      'brain:ways:save': () => undefined,
+    });
+    await press('When a total on an invoice is wrong', 'Change');
+    expect(
+      screen.getByRole('checkbox', { name: 'Step 1: reaches another system' }),
+    ).toBeChecked();
+    await click('Move down step 1');
+    const down = screen.getByRole('button', { name: 'Move down step 2' });
+    expect(down).toHaveFocus();
+    expect(box('Step 2: needs')).toHaveValue(
+      'The billing API, sign-in `billing-read`.',
+    );
+    await click('Move down step 2');
+    // At the end it can go no further, and the keyboard stays on it.
+    const last = screen.getByRole('button', { name: 'Move down step 3' });
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(last);
+    await click('Move up step 3');
+    expect(
+      screen.getByRole('button', { name: 'Move up step 2' }),
+    ).toHaveFocus();
+    await click('Remove step 1');
+    expect(box('Step 1: what to do')).toHaveFocus();
+    expect(box('Step 1: what to do')).toHaveValue(
+      'Get the invoice with `GET /invoices/{id}`.',
+    );
+    await click('Remove step 2');
+    expect(screen.getByRole('button', { name: 'Add step' })).toHaveFocus();
+    await click('Add step');
+    expect(box('Step 2: what to do')).toHaveFocus();
+    await userEvent.type(box('Step 2: what to do'), 'Compare.');
+    await userEvent.type(box('Step 2: needs'), 'The export.');
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Step 2: reaches another system' }),
+    );
+    fireEvent.change(box('Ends well when'), {
+      target: { value: 'When the totals agree' },
+    });
+    await click('Save');
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(args('brain:ways:save')).toEqual([
+      'b1',
+      'wiki/way-invoice.md',
+      {
+        when: 'a total on an invoice is wrong',
+        steps: [
+          INVOICE.steps[0],
+          { do: 'Compare.', needs: 'The export.', outside: true },
+        ],
+        ends: 'the totals agree',
+      },
+    ]);
+  });
+
+  it('refuses a way without a step, or with needs and nothing to do', async () => {
+    setup();
+    await press('When it is mockup', 'Change');
+    await click('Remove step 1');
+    expect(box('Step 1: what to do')).toHaveValue('');
+    expect(box('Step 1: what to do')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(
+      screen.getByText('A way needs at least one step.'),
+    ).toBeInTheDocument();
+    await userEvent.type(box('Step 1: needs'), 'A key');
+    expect(screen.getByText('Say what to do in step 1.')).toBeInTheDocument();
+    await userEvent.type(box('Step 1: what to do'), 'Ask.');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('has at most eight steps, and counts only near a limit', async () => {
+    setup();
+    await press('When it is mockup', 'Change');
+    for (let i = 0; i < 7; i++) await click('Add step');
+    expect(box('Step 8: what to do')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Add step' })).toBeDisabled();
+    const change = (name: string, n: number) =>
+      fireEvent.change(box(name), { target: { value: 'x'.repeat(n) } });
+    change('Step 1: needs', 279);
+    expect(screen.queryByText(/ of 300 characters/)).toBeNull();
+    change('Step 1: needs', 280);
+    expect(box('Step 1: needs')).toHaveAccessibleDescription(
+      '280 of 300 characters',
+    );
+    for (const name of ['When', 'Step 1: what to do', 'Ends well when'])
+      expect(box(name)).toHaveAttribute('maxlength', '200');
+    await click('Remove step 8');
+    expect(screen.getByRole('button', { name: 'Add step' })).toHaveFocus();
+  });
+});
+
+describe('BrainWays: the look', () => {
+  /** Two changes of the invoice way, and a new way that was found twice. */
+  const LOOK = view({
+    ways: [INVOICE],
+    staged: [
+      {
+        id: 's1',
+        work: 'item-1',
+        title: 'Login page',
+        from: 'finish',
+        ways: [
+          {
+            id: 'n',
+            known: null,
+            title: 'Agent title',
+            when: 'the export of Acme is late',
+            steps: [
+              { do: 'Look at the queue.', needs: '`queue ls`', outside: true },
+            ],
+            ends: '',
+          },
+          {
+            id: 'p',
+            known: INVOICE.page,
+            title: 'Agent title',
+            when: INVOICE.when,
+            ...steps('Ask the billing team.'),
+          },
+        ],
+      },
+      {
+        id: 's2',
+        work: 'item-2',
+        title: 'Export to Excel',
+        from: 'finish',
+        ways: [
+          {
+            id: 'n2',
+            known: 'staged:n',
+            title: '',
+            when: 'other words',
+            ...steps('Other.'),
+          },
+          {
+            id: 'q',
+            known: INVOICE.page,
+            title: '',
+            when: 'a total is wrong',
+            ...steps('Ask first.'),
+          },
+        ],
+      },
+    ],
+  });
+  const row = async (list: string, at = 0) =>
+    within(
+      (await screen.findByRole('list', { name: list })).children[
+        at
+      ] as HTMLElement,
+    );
+
+  it('says what to check, and shows a new way with its steps', async () => {
+    setup(LOOK);
+    await section('Waits for your look');
+    expect(
+      screen.getByText(
+        'Check that no step names a customer, a person or a real record. What you tick is shared with everyone who uses this brain.',
+      ),
+    ).toBeInTheDocument();
+    const r = await row('New');
+    expect(r.getByText('Look at the queue.')).toBeInTheDocument();
+    expect(r.getByText('queue ls').tagName).toBe('CODE');
+    expect(r.getByText('Reaches another system')).toBeInTheDocument();
+    expect(
+      r.getByText('Seen in 2 tasks: Login page, Export to Excel'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Agent title/)).toBeNull();
+  });
+
+  it('shows a change beside the way as the brain has it, and that another waits', async () => {
+    setup(LOOK);
+    const first = await row('Proposed changes');
+    expect(
+      first.getByRole('group', { name: 'As the brain has it' }),
+    ).toHaveTextContent('Write a test.');
+    const proposed = first.getByRole('group', { name: 'As proposed' });
+    expect(proposed).toHaveTextContent('Ask the billing team.');
+    expect(proposed).toHaveTextContent('It no longer says how it ends well.');
+    // The when shows again only where it changes too.
+    expect(proposed).not.toHaveTextContent('When a total');
+    const second = await row('Proposed changes', 1);
+    expect(
+      second.getByRole('group', { name: 'As proposed' }),
+    ).toHaveTextContent('When a total is wrong');
+    for (const r of [first, second])
+      expect(
+        r.getByText(
+          'Another change for this way waits too; they are taken one at a time.',
+        ),
+      ).toBeInTheDocument();
+  });
+
+  it("sends the words a person made of it, with the way's own id", async () => {
+    const { args, tracked } = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
+    });
+    const r = await row('New');
+    await userEvent.click(r.getByRole('button', { name: 'Change the words' }));
+    expect(box('When')).toHaveFocus();
+    fireEvent.change(box('When'), { target: { value: 'an export is late' } });
+    await click('Done');
+    expect(
+      r.getByRole('checkbox', { name: 'When an export is late' }),
+    ).toBeChecked();
+    expect(r.getByRole('button', { name: 'Change the words' })).toHaveFocus();
+    await click('Add to the brain');
+    expect(args('brain:ways:accept')).toEqual([
+      'b1',
+      [
+        {
+          id: 'n',
+          way: {
+            when: 'an export is late',
+            steps: LOOK.staged[0].ways[0].steps,
+            ends: '',
+          },
+        },
+        { id: 'n2' },
+        { id: 'p' },
+        { id: 'q' },
+      ],
+      [],
+    ]);
+    const said = JSON.stringify(tracked);
+    expect(said).toContain('"ways-look-edit"');
+    expect(said).not.toContain('export is late');
+  });
+
+  it('sends what stands in an open form, never the words from before', async () => {
+    const { args, count } = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
+    });
+    await userEvent.click(
+      (await row('New')).getByRole('button', { name: 'Change the words' }),
+    );
+    fireEvent.change(box('When'), { target: { value: '' } });
+    await click('Add to the brain');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Say when it applies. Or untick it.',
+    );
+    expect(count('brain:ways:accept')).toBe(0);
+    fireEvent.change(box('When'), { target: { value: 'an export is late' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await click('Add to the brain');
+    expect(args('brain:ways:accept')?.[1]).toMatchObject([
+      { id: 'n', way: { when: 'an export is late' } },
+      { id: 'n2' },
+      { id: 'p' },
+      { id: 'q' },
+    ]);
+  });
+
+  it('keeps the words being typed when the brain changes', async () => {
+    const { emit, count } = setup(LOOK);
+    await userEvent.click(
+      (await row('New')).getByRole('button', { name: 'Change the words' }),
+    );
+    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
+    const reads = count('brain:ways:view');
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(count('brain:ways:view')).toBe(reads + 1));
+    expect(box('Step 1: what to do')).toHaveValue('Mine.');
+    await click('Cancel');
+    expect(screen.getByText('Look at the queue.')).toBeInTheDocument();
+  });
+
+  it('says what still waits, in rows', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => {
+        s.now.view = {
+          ...LOOK,
+          staged: [{ ...LOOK.staged[1], ways: [LOOK.staged[1].ways[1]] }],
+        };
+        return { ways: 1, changes: 1, left: 1 };
+      },
+    });
+    await screen.findByText('3 of 3 ticked');
+    await click('Add to the brain');
+    expect(
+      await screen.findByText('1 way still waits: try again.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1 of 1 ticked')).toBeInTheDocument();
+    expect(screen.queryByText(/^Another change/)).toBeNull();
+  });
+
+  it('says so too when main does not list what waits, and lets go of the keyboard', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => {
+        s.now.view = view({ ways: [] });
+        return { ways: 1, changes: 0, left: 2 };
+      },
+    });
+    await screen.findByText('3 of 3 ticked');
+    await click('Add to the brain');
+    expect(
+      await screen.findByText(/^2 ways still wait: the page in the brain/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Waits for your look')).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('region', { name: 'Ways of working' }),
+      ).toHaveFocus(),
+    );
   });
 });
