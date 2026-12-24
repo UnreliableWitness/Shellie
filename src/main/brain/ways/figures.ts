@@ -26,52 +26,47 @@ export type HowMerged = {
   rounds: number | null;
 };
 
-/**
- * The requests of the work's tasks. A bot's build is a task's work, so it is among them; a bot's own run on the item
- * (a triage, a review), a brain job and a dream are not.
- */
-function* recordsOf(
-  records: Iterable<CostRecord>,
-  work: LedgerWork,
-): Generator<CostRecord> {
-  for (const r of records) {
-    const a = r.attribution;
-    if (
-      a.level === 'task' &&
-      a.workItemId === work.workItemId &&
-      a.project === work.project &&
-      a.organization === work.organization
-    )
-      yield r;
-  }
-}
+/** What the ledger of this computer holds of a piece of work. */
+type InLedger = {
+  /** What it used, in euros to the cent, 0 when a part of it has no price; null without a record. */
+  cost: { tokens: number; eur: number } | null;
+  /** When its first request was made, so its first session began. */
+  first: string | null;
+};
+
+const keyOf = (w: LedgerWork): string =>
+  JSON.stringify([w.organization, w.project, w.workItemId]);
 
 /**
- * What the ledger of this computer holds of the work, in one walk. `cost`: what it used, in euros to the cent, 0 when a
- * part of it has no price; null without a record. `first`: when its first request was made, so its first session began.
+ * Adds up the requests of the tasks of every piece of work, in one walk, and gives what each used. A bot's build is a
+ * task's work, so it is among them; a bot's own run on the item (a triage, a review), a brain job and a dream are not.
  */
 export function tally(
   records: Iterable<CostRecord>,
-  work: LedgerWork,
-): { cost: { tokens: number; eur: number } | null; first: string | null } {
-  let tokens = 0;
-  let eur = 0;
-  let isPriced = true;
-  let first: string | null = null;
-  for (const r of recordsOf(records, work)) {
-    if (first === null || r.at < first) first = r.at;
+): (work: LedgerWork) => InLedger {
+  type Sum = { tokens: number; eur: number; isPriced: boolean; first: string };
+  const works = new Map<string, Sum>();
+  for (const r of records) {
+    const a = r.attribution;
+    if (a.level !== 'task' || a.workItemId === null) continue;
+    const key = keyOf({ ...a, workItemId: a.workItemId });
+    let sum = works.get(key);
+    if (!sum) {
+      sum = { tokens: 0, eur: 0, isPriced: true, first: r.at };
+      works.set(key, sum);
+    }
+    if (r.at < sum.first) sum.first = r.at;
     const used = tokensOf(r);
-    tokens += used;
-    if (r.costEur !== null) eur += r.costEur;
-    else if (used > 0) isPriced = false;
+    sum.tokens += used;
+    if (r.costEur !== null) sum.eur += r.costEur;
+    else if (used > 0) sum.isPriced = false;
   }
-  return {
-    cost:
-      first === null
-        ? null
-        : // The priced part alone would pass for the whole.
-          { tokens, eur: isPriced ? round2(eur) : 0 },
-    first,
+  return (work) => {
+    const sum = works.get(keyOf(work));
+    if (!sum) return { cost: null, first: null };
+    // The priced part alone would pass for the whole.
+    const eur = sum.isPriced ? round2(sum.eur) : 0;
+    return { cost: { tokens: sum.tokens, eur }, first: sum.first };
   };
 }
 
@@ -85,8 +80,8 @@ export function workDays(
 }
 
 /**
- * Gathers the figures of work that ended. For one pass over the watched work: the ledger is asked for once, when the
- * first work ended. A ledger that cannot be read leaves the cost unknown. Throws when the tags cannot be read: figures
+ * Gathers the figures of work that ended. For one pass over the watched work: the ledger is asked for and walked once,
+ * when the first work ended. A ledger that cannot be read leaves the cost unknown. Throws when the tags cannot be read: figures
  * are written once, so the end waits for them.
  */
 export function createFigures(d: {
@@ -99,18 +94,18 @@ export function createFigures(d: {
 }): (task: Task | undefined, how: HowMerged) => Promise<WorkFigures> {
   const readLedger = async () => {
     try {
-      return await d.records();
+      return tally(await d.records());
     } catch (e) {
       console.error('[brain] the cost of ended work:', errorMessage(e));
       return null;
     }
   };
-  let read: Promise<Iterable<CostRecord> | null> | null = null;
+  let read: ReturnType<typeof readLedger> | null = null;
   return async (task, { mergedAt, rounds }) => {
     if (!task) return { size: null, cost: null, days: null, rounds };
     const work = d.item(task);
-    const records = work && (await (read ??= readLedger()));
-    const used = work && records && tally(records, work);
+    const usedBy = work && (await (read ??= readLedger()));
+    const used = work && usedBy && usedBy(work);
     const tags = work && (await d.tags(task));
     return {
       size: tags && sizeOf(tags),

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../../shared/ledger';
+import type { Task } from '../../../shared/types';
 import { eurOf } from '../../../shared/ways';
 import { testTask } from '../../test-helpers/task';
 import { createFigures, tally, workDays, type LedgerWork } from './figures';
@@ -36,7 +37,7 @@ const rec = (
   }) as unknown as CostRecord;
 
 const workCost = (records: CostRecord[], work: LedgerWork) =>
-  tally(records, work).cost;
+  tally(records)(work).cost;
 
 describe('what work cost', () => {
   it('adds up what its tasks used, a bot’s build among them, in cents', () => {
@@ -125,18 +126,26 @@ describe('the figures of work that ended', () => {
     expect(d.records).toHaveBeenCalledOnce();
   });
 
-  it('walks the ledger once for each work', async () => {
+  it('walks the ledger once for all works', async () => {
     let walks = 0;
     const records = {
       [Symbol.iterator]: () => {
         walks += 1;
-        return [rec(1), rec(2, {}, '2026-12-01T12:00:00.000Z')].values();
+        return [
+          rec(1),
+          rec(5, { workItemId: 8 }),
+          rec(2, {}, '2026-12-01T12:00:00.000Z'),
+        ].values();
       },
     };
-    const figures = createFigures(deps({ records: async () => records }));
+    const item = (t: Task) => (t === task ? WORK : { ...WORK, workItemId: 8 });
+    const figures = createFigures(deps({ records: async () => records, item }));
     expect(await figures(task, how)).toMatchObject({
       cost: { tokens: 30, eur: 3 },
       days: 2.9,
+    });
+    expect(await figures(testTask(), how)).toMatchObject({
+      cost: { tokens: 15, eur: 5 },
     });
     expect(walks).toBe(1);
   });

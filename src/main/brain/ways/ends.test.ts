@@ -31,7 +31,7 @@ import {
   type Watched,
 } from './ends';
 import type { HowMerged } from './figures';
-import { keepUse, readUses, readWays, wayPageText } from './store';
+import { keepUse, readUses, readWayFiles, wayPageText } from './store';
 import { WaysQueue } from './WaysQueue';
 
 // The real ones, whose calls can be counted.
@@ -1183,8 +1183,10 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
         await keepUse(git, dir, { ...USE, work, end: 'good', endAt: SINCE });
       // Given the one, and followed the other: only that one's third good end.
       await keepUse(git, dir, { ...USE, given: [TRY], looked: true });
+      vi.mocked(readWayFiles).mockClear();
       const t = ends({ path: dir, templatesVersion: 26 });
       await t.end('b1', 'item-7', 'good', () => true, { figures: known });
+      expect(readWayFiles).toHaveBeenCalledOnce();
       expect(told(t, 'brain.ways.state')).toEqual([
         [{ from: 'trying', to: 'proven' }],
       ]);
@@ -1205,10 +1207,10 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
         path.join(dir, useFile('item-7', INSTALL)),
         JSON.stringify({ ...USE, ways: [] }),
       );
-      vi.mocked(readWays).mockClear();
+      vi.mocked(readWayFiles).mockClear();
       const t = ends({ path: dir, templatesVersion: 26 });
       await t.end('b1', 'item-7', 'good', () => true, { figures: known });
-      expect(readWays).not.toHaveBeenCalled();
+      expect(readWayFiles).not.toHaveBeenCalled();
       expect(told(t, 'brain.ways.end')).toHaveLength(1);
       expect(told(t, 'brain.ways.state')).toEqual([]);
     });

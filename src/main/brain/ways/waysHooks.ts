@@ -320,7 +320,8 @@ export function createWaysHooks(d: {
     const full = signals ? givenInFull(b.work.given) : [];
     if (!used.length && !full.length) return { followed: 0, watch: null };
     const dir = d.brainDir(b.work.brainId);
-    const rows = new Map((await readWays(dir)).map((w) => [w.page, w]));
+    const all = used.length ? await readWays(dir) : [];
+    const rows = new Map(all.map((w) => [w.page, w]));
     let ways: WayUse['ways'] = [];
     for (const { page, steps } of used) {
       const row = rows.get(page);

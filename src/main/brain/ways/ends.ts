@@ -38,7 +38,16 @@ import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
 import type { HowMerged } from './figures';
-import { endUse, findUse, keepUse, readWays } from './store';
+import {
+  endUse,
+  findUse,
+  keepUse,
+  readUse,
+  readWayFiles,
+  waysOf,
+  withUse,
+  type WayFiles,
+} from './store';
 import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
@@ -450,22 +459,17 @@ export const endProps = (
   };
 };
 
-/** The states as of `now` of the live ways that these pages are, or were merged into; none when they cannot be read. */
-const statesOf = async (
-  dir: string,
+/** The states as of `now` of the live ways that these pages are, or were merged into. */
+const statesOf = (
+  files: WayFiles,
   named: ReadonlySet<string>,
   now: Date,
-): Promise<Map<string, WayState>> => {
-  if (!named.size) return new Map();
-  const ways = await readWays(dir, now).catch(() => []);
-  return new Map(
-    ways
-      .filter(
-        (w) => isLive(w) && [w.page, ...w.merged].some((p) => named.has(p)),
-      )
+): Map<string, WayState> =>
+  new Map(
+    waysOf(files, now, named)
+      .ways.filter(isLive)
       .map((w) => [w.page, w.state]),
   );
-};
 
 /** `use`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
 export function createUseEnds(d: {
@@ -529,8 +533,12 @@ export function createUseEnds(d: {
         ]);
         // An end that is there stays: nothing to compare then.
         const isNew = use === 'gone' || use.end === null;
-        const before =
-          isSignals && isNew ? await statesOf(dir, named, now) : null;
+        const tells = isSignals && isNew;
+        // None when they cannot be read: then no state is told.
+        const files =
+          tells && named.size
+            ? await readWayFiles(dir).catch(() => null)
+            : null;
         if (use === 'gone')
           await keepUse(d.git, dir, {
             ...of,
@@ -541,19 +549,23 @@ export function createUseEnds(d: {
           });
         else if (!(await endUse(d.git, dir, work, install, end, at, figures)))
           return 'done-already';
-        if (before) {
+        if (tells) {
           safeEvent(() =>
             d.event('brain.ways.end', endProps({ ...of, ...figures }, end)),
           );
-          // By the same clock: only what this end changed.
-          const after = before.size
-            ? await statesOf(dir, named, now)
-            : new Map<string, WayState>();
-          for (const [page, to] of after) {
-            const from = before.get(page);
-            if (from !== undefined && from !== to)
-              safeEvent(() => d.event('brain.ways.state', { from, to }));
-          }
+          const written =
+            files && (await readUse(dir, work, install).catch(() => null));
+          if (written)
+            safeEvent(() => {
+              // By the same clock: only what this end changed.
+              const before = statesOf(files, named, now);
+              const after = statesOf(withUse(files, written), named, now);
+              for (const [page, to] of after) {
+                const from = before.get(page);
+                if (from !== undefined && from !== to)
+                  safeEvent(() => d.event('brain.ways.state', { from, to }));
+              }
+            });
         }
         // Older skills keep no use that followed nothing: it tells of work in which ways were followed.
         else if (use !== 'gone' && use.ways.length)

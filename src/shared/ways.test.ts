@@ -3,6 +3,7 @@ import {
   givenInFull,
   joinGiven,
   onePerWork,
+  prepareUses,
   SightingSchema,
   StagedSchema,
   WAY_LIMITS,
@@ -62,9 +63,17 @@ const stateOf = (
   merged: readonly string[] = [],
   now = new Date(day(24)),
 ) => {
-  const figures = wayFigures(page, merged, uses, changed, now);
-  return wayState(set, uses, page, changed, merged, figures);
+  const figures = wayFigures(page, merged, prepareUses(uses, now), changed);
+  return wayState(set, onePerWork(uses), page, changed, merged, figures);
 };
+
+/** The record of the way on `page`, from uses as the computers kept them. */
+const recordOf = (
+  page: string,
+  stepCount: number,
+  uses: readonly WayUse[],
+  ...more: [changed: string | null, merged?: readonly string[]]
+) => wayRecord(page, stepCount, onePerWork(uses), ...more);
 
 describe('wayState', () => {
   const state = (
@@ -155,9 +164,9 @@ describe('wayState', () => {
 describe('wayRecord', () => {
   it('counts uses by how they ended', () => {
     expect(
-      wayRecord(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
+      recordOf(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
     ).toEqual({ used: 5, good: 2, mixed: 1, bad: 1, open: 1, steps: [] });
-    expect(wayRecord('wiki/way-other.md', 1, ended('good'), null)).toEqual({
+    expect(recordOf('wiki/way-other.md', 1, ended('good'), null)).toEqual({
       used: 0,
       good: 0,
       mixed: 0,
@@ -171,7 +180,7 @@ describe('wayRecord', () => {
     const [done, open] = ended('good', null);
     const twice = [open, { ...done, work: open.work }];
     for (const uses of [twice, [...twice].reverse()])
-      expect(wayRecord(PAGE, 0, uses, null)).toMatchObject({
+      expect(recordOf(PAGE, 0, uses, null)).toMatchObject({
         used: 1,
         good: 1,
         open: 0,
@@ -181,7 +190,7 @@ describe('wayRecord', () => {
       [older, open],
       [open, older],
     ])
-      expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
+      expect(recordOf(PAGE, 0, uses, null).used).toBe(1);
   });
 
   it('counts the uses of a way merged into it, each work once, but not by step', () => {
@@ -198,7 +207,7 @@ describe('wayRecord', () => {
         [{ page: other, steps: [1], of: 1 }],
       ][i],
     }));
-    expect(wayRecord(PAGE, 1, uses, null, [other])).toMatchObject({
+    expect(recordOf(PAGE, 1, uses, null, [other])).toMatchObject({
       used: 4,
       good: 3,
       bad: 1,
@@ -218,7 +227,7 @@ describe('wayRecord', () => {
         [{ page: PAGE, steps: [], of: 0 }],
       ][i],
     }));
-    expect(wayRecord(PAGE, 2, uses, null)).toMatchObject({
+    expect(recordOf(PAGE, 2, uses, null)).toMatchObject({
       used: 4,
       steps: [
         { followed: 1, of: 2 },
@@ -232,7 +241,7 @@ describe('wayRecord', () => {
       ...u,
       ways: [{ page: PAGE, steps: [1], of: 1 }],
     }));
-    const of = (changed: string | null) => wayRecord(PAGE, 1, uses, changed);
+    const of = (changed: string | null) => recordOf(PAGE, 1, uses, changed);
     const all = { used: 3, good: 1, bad: 1, open: 1 };
     expect(of(null)).toMatchObject({ ...all, steps: [{ followed: 3, of: 3 }] });
     expect(of(day(2))).toMatchObject({
@@ -278,8 +287,8 @@ describe('onePerWork', () => {
       // The other followed steps, so somebody looked back.
       looked: true,
     });
-    expect(wayRecord(PAGE, 0, [{ ...done, ...given }, there], null)).toEqual(
-      wayRecord(PAGE, 0, [done], null),
+    expect(recordOf(PAGE, 0, [{ ...done, ...given }, there], null)).toEqual(
+      recordOf(PAGE, 0, [done], null),
     );
   });
 
@@ -319,7 +328,8 @@ describe('onePerWork', () => {
     const joined = one(unseen, seen);
     expect(joined).toMatchObject({ given: [PAGE], looked: true });
     const given = (page: string) =>
-      wayFigures(page, [], [unseen, seen], null, new Date(day(24))).given;
+      wayFigures(page, [], prepareUses([unseen, seen], new Date(day(24))), null)
+        .given;
     expect([given(PAGE), given(OTHER)]).toEqual([1, 0]);
     // One without the field followed a step, so it was looked at too.
     expect(one(unseen, there)).not.toHaveProperty('given');
@@ -402,7 +412,7 @@ describe('what cost and speed say of a way', () => {
     uses: WayUse[],
     changed: string | null = null,
     merged: string[] = [],
-  ) => wayFigures(PAGE, merged, uses, changed, NOW);
+  ) => wayFigures(PAGE, merged, prepareUses(uses, NOW), changed);
   const state = (
     uses: WayUse[],
     set: Parameters<typeof wayState>[0] = null,
@@ -1155,7 +1165,7 @@ describe('waysWeek', () => {
     ends: '',
     state: 'trying',
     record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
-    figures: wayFigures(page, [], [], null, NOW),
+    figures: wayFigures(page, [], prepareUses([], NOW), null),
     changed: null,
     setByPerson: false,
     seenIn: [],

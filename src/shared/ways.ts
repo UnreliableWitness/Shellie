@@ -668,8 +668,6 @@ const isOf =
   (pages: readonly string[]) =>
   (u: WayUse): boolean =>
     u.ways.some((w) => pages.includes(w.page));
-const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
-  onePerWork(uses).filter(isOf(pages));
 
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
@@ -680,20 +678,23 @@ export const usesSince = (
   pages: readonly string[],
   uses: readonly WayUse[],
   changed: string | null,
-): WayUse[] => usesOf(pages, uses).filter((u) => isSince(u, changed));
+): WayUse[] =>
+  onePerWork(uses)
+    .filter(isOf(pages))
+    .filter((u) => isSince(u, changed));
 
 /**
  * The record of the way on `page`, which has `stepCount` steps now and last `changed` then. Uses of the pages `merged`
- * into it count too, but not by step: those were steps of another way.
+ * into it count too, but not by step: those were steps of another way. `once`: each piece of work once (`onePerWork`).
  */
 export function wayRecord(
   page: string,
   stepCount: number,
-  uses: readonly WayUse[],
+  once: readonly WayUse[],
   changed: string | null,
   merged: readonly string[] = [],
 ): WayRecord {
-  const all = usesOf([page, ...merged], uses);
+  const all = once.filter(isOf([page, ...merged]));
   const count = (end: WayEnd | null) => all.filter((u) => u.end === end).length;
   // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
   const followed = all
@@ -740,8 +741,6 @@ function ratioOf(
   others: readonly WayUse[],
   figure: (u: WayUse) => number | null,
 ): { ratio: number | null; above: boolean } {
-  // Most ways are followed too seldom: the others need no look then.
-  if (own.length < WAY_FIGURES.uses) return { ratio: null, above: false };
   const groupOf = (u: WayUse) => `${u.size ?? ''} ${u.by}`;
   const like = new Map<string, number[]>();
   for (const u of others) {
@@ -770,27 +769,43 @@ function ratioOf(
   return { ratio, above: ratio > WAY_FIGURES.ratio && steady };
 }
 
+/** The uses as the figures of every way are made from them (`wayFigures`), prepared once for all ways. */
+export type PreparedUses = {
+  /** Each piece of work once (`onePerWork`). */
+  once: readonly WayUse[];
+  /** Those of work that ended, and of these the ones that ended in the last `WAY_FIGURES.days`. */
+  ended: readonly WayUse[];
+  recent: readonly WayUse[];
+};
+export function prepareUses(uses: readonly WayUse[], now: Date): PreparedUses {
+  const once = onePerWork(uses);
+  const ended = once.filter((u) => u.end !== null);
+  const from = now.getTime() - WAY_FIGURES.days * DAY_MS;
+  const recent = ended.filter((u) => timeOf(u.endAt ?? u.at) >= from);
+  return { once, ended, recent };
+}
+
 /**
  * The figures of the way on `page`, which last `changed` then. Its own work is that done since, also with the pages
  * `merged` into it; like work is all other work that was looked back at and followed none of these pages, though it was
  * given one: short work is not looked back at, and would make every way look dear. Both ended in the last
- * `WAY_FIGURES.days` before `now`. A use names a way as it was given then, so one that was given or followed a merged
+ * `WAY_FIGURES.days`. A use names a way as it was given then, so one that was given or followed a merged
  * page counts for this way.
  */
 export function wayFigures(
   page: string,
   merged: readonly string[],
-  uses: readonly WayUse[],
+  { ended, recent }: PreparedUses,
   changed: string | null,
-  now: Date,
 ): WayFigures {
-  const ended = onePerWork(uses).filter((u) => u.end !== null);
-  const from = now.getTime() - WAY_FIGURES.days * DAY_MS;
-  const recent = ended.filter((u) => timeOf(u.endAt ?? u.at) >= from);
   const pages = [page, ...merged];
   const follows = isOf(pages);
   const own = recent.filter((u) => follows(u) && isSince(u, changed));
-  const others = recent.filter((u) => wasLooked(u) && !follows(u));
+  // Most ways are followed too seldom: the others need no look then.
+  const others =
+    own.length < WAY_FIGURES.uses
+      ? []
+      : recent.filter((u) => wasLooked(u) && !follows(u));
   const rounds = own.map((u) => u.rounds).filter(isKnown);
   const looked = ended.filter((u) => wasLooked(u) && isSince(u, changed));
   const followed = looked.filter(follows).length;
@@ -837,17 +852,18 @@ function stateByEnds(
 /**
  * What a person set, else what the ends say (`stateByEnds`); one that would be proven is costly when its work is clearly
  * dearer or slower than like work, as its `figures` (`wayFigures`) say.
+ * `once`: each piece of work once (`onePerWork`).
  */
 export function wayState(
   set: 'pinned' | 'removed' | null,
-  uses: readonly WayUse[],
+  once: readonly WayUse[],
   page: string,
   changed: string | null,
   merged: readonly string[],
   figures: WayFigures,
 ): WayState {
   if (set) return set;
-  const state = stateByEnds(onePerWork(uses), page, changed, merged);
+  const state = stateByEnds(once, page, changed, merged);
   if (state !== 'proven') return state;
   return figures.dear || figures.slow ? 'costly' : 'proven';
 }

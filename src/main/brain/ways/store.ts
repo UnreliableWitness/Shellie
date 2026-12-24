@@ -16,6 +16,7 @@ import {
   isWayPath,
   joinUsed,
   onePerWork,
+  prepareUses,
   sightingFile,
   SightingSchema,
   readsAsSteps,
@@ -110,28 +111,30 @@ const sightingOf = recordOf(SightingSchema);
 /** The use in a file's text; null when it is none this Shellie can read. */
 export const useOf = recordOf(WayUseSchema);
 
-/** The records in a folder, by file name; a file that cannot be read is skipped. */
+/** The records in a folder with their paths, by file name; a file that cannot be read is skipped. */
 async function readRecords<T>(
   dir: string,
   folder: string,
   of: (text: string | null) => T | null,
-): Promise<T[]> {
+): Promise<[file: string, record: T][]> {
   const names = (await namesIn(dir, folder).catch(() => []))
     .filter((n) => n.endsWith('.json'))
     .sort();
-  const read = await mapAtOnce(names, async (n) =>
-    of(await readText(dir, `${folder}${n}`).catch(() => null)),
-  );
-  return read.filter((r) => r !== null);
+  const read = await mapAtOnce(names, async (n): Promise<[string, T][]> => {
+    const file = `${folder}${n}`;
+    const record = of(await readText(dir, file).catch(() => null));
+    return record === null ? [] : [[file, record]];
+  });
+  return read.flat();
 }
 
 /** Where ways were seen, by file name; a file that cannot be read is skipped. */
-export const readSightings = (dir: string): Promise<Sighting[]> =>
-  readRecords(dir, WAYS_DIR, sightingOf);
+export const readSightings = async (dir: string): Promise<Sighting[]> =>
+  (await readRecords(dir, WAYS_DIR, sightingOf)).map(([, s]) => s);
 
 /** The work ways were followed in, each piece once (`onePerWork`); a file that cannot be read is skipped. */
 export const readUses = async (dir: string): Promise<readonly WayUse[]> =>
-  onePerWork(await readRecords(dir, WAY_USES_DIR, useOf));
+  onePerWork((await readRecords(dir, WAY_USES_DIR, useOf)).map(([, u]) => u));
 
 /** The use one computer kept of a piece of work; null when there is none, or none this Shellie can read. */
 export const readUse = async (
@@ -181,10 +184,10 @@ function mergedInto(
   return out;
 }
 
+type WayPage = { page: string; data: Front; body: string };
+
 /** The pages that are ways, by path; one that cannot be read is left out. */
-async function readPages(
-  dir: string,
-): Promise<{ page: string; data: Front; body: string }[]> {
+async function readPages(dir: string): Promise<WayPage[]> {
   const pages = await wayPaths(dir).catch(() => []);
   const read = await mapAtOnce(pages, async (page) => {
     const text = await readText(dir, page).catch(() => null);
@@ -215,24 +218,48 @@ export function liveIntoOf(
 export const countLive = async (dir: string): Promise<number> =>
   (await readPages(dir)).filter((w) => setOf(w.data) !== 'removed').length;
 
-/**
- * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
- * into it included; a page that cannot be read is left out. What its work cost counts as of `now`. With them the uses
- * and the sightings that were read for it.
- */
-export async function readWaysAndRecords(
-  dir: string,
-  now: Date = new Date(),
-): Promise<{
-  ways: WayRow[];
-  uses: readonly WayUse[];
+/** What a brain keeps of its ways, as read at one time; what cannot be read is left out. */
+export type WayFiles = {
+  pages: readonly WayPage[];
   sightings: Sighting[];
-}> {
+  /** As each computer kept them, with their files, by file name. */
+  uses: readonly [file: string, use: WayUse][];
+};
+
+export async function readWayFiles(dir: string): Promise<WayFiles> {
   const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
     readSightings(dir),
-    readUses(dir),
+    readRecords(dir, WAY_USES_DIR, useOf),
   ]);
+  return { pages, sightings, uses };
+}
+
+/** The files as they are once this use is written, in place of what its file held. */
+export function withUse(files: WayFiles, use: WayUse): WayFiles {
+  const file = useFile(use.work, use.install);
+  const uses = new Map(files.uses).set(file, use);
+  return {
+    ...files,
+    uses: [...uses].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  };
+}
+
+/**
+ * The ways in these files, by path, each with the pieces of work it was seen in and its record, those of the pages
+ * merged into it included. What its work cost counts as of `now`. With them the uses, each piece of work once.
+ * `named`: only the ways that are one of these pages, or that one was merged into.
+ */
+export function waysOf(
+  { pages, sightings, uses }: WayFiles,
+  now: Date,
+  named?: ReadonlySet<string>,
+): { ways: WayRow[]; uses: readonly WayUse[] } {
+  const prepared = prepareUses(
+    uses.map(([, u]) => u),
+    now,
+  );
+  const { once } = prepared;
   const into = mergedInto(pages);
   // page -> work -> its title: one piece of work on two computers, or seen in two ways that are one now, counts once.
   const seen = new Map<string, Map<string, string>>();
@@ -245,22 +272,23 @@ export async function readWaysAndRecords(
       works.set(s.work, s.title);
       seen.set(page, works);
     }
-  const ways = pages.map(({ page, data, body }): WayRow => {
+  const ways = pages.flatMap(({ page, data, body }): WayRow[] => {
     const merged = pages.flatMap((w) =>
       into.get(w.page) === page ? [w.page] : [],
     );
+    if (named && ![page, ...merged].some((p) => named.has(p))) return [];
     const works = seen.get(page) ?? new Map<string, string>();
     const steps = stepsOf(body);
     const changed = str(data.changed);
-    const figures = wayFigures(page, merged, uses, changed, now);
-    return {
+    const figures = wayFigures(page, merged, prepared, changed);
+    const row: WayRow = {
       page,
       title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
       when: str(data.when) ?? '',
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), uses, page, changed, merged, figures),
-      record: wayRecord(page, steps.length, uses, changed, merged),
+      state: wayState(setOf(data), once, page, changed, merged, figures),
+      record: wayRecord(page, steps.length, once, changed, merged),
       figures,
       changed,
       setByPerson: data.setBy === 'person',
@@ -270,8 +298,22 @@ export async function readWaysAndRecords(
       merged,
       loose: !readsAsSteps(body),
     };
+    return [row];
   });
-  return { ways, uses, sightings };
+  return { ways, uses: once };
+}
+
+/** The brain's ways as `waysOf` gives them, with the uses and the sightings that were read for it. */
+export async function readWaysAndRecords(
+  dir: string,
+  now: Date = new Date(),
+): Promise<{
+  ways: WayRow[];
+  uses: readonly WayUse[];
+  sightings: Sighting[];
+}> {
+  const files = await readWayFiles(dir);
+  return { ...waysOf(files, now), sightings: files.sightings };
 }
 
 /** The ways of `readWaysAndRecords` alone. */
