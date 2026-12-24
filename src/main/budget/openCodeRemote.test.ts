@@ -6,13 +6,14 @@ import {
   OpenCodeRemote,
   type ReadReply,
   type ReadRequest,
+  type WorkerRequest,
   type WorkerLike,
 } from './openCodeRemote';
 
 class FakeWorker extends EventEmitter implements WorkerLike {
-  sent: ReadRequest[] = [];
+  sent: WorkerRequest[] = [];
   terminated = false;
-  postMessage(m: ReadRequest) {
+  postMessage(m: WorkerRequest) {
     this.sent.push(m);
   }
   terminate() {
@@ -65,6 +66,15 @@ describe('OpenCodeRemote', () => {
       error: 'database is locked',
     });
     await expect(read).rejects.toThrow('database is locked');
+  });
+
+  it('lists the sessions in the worker', async () => {
+    const { remote, workers } = setup();
+    const listing = remote.reader('/no/such/opencode.db').allSessions();
+    const sent = workers[0].sent[0];
+    expect(sent).toMatchObject({ list: 'sessions' });
+    workers[0].reply(createReadHandler()(sent));
+    await expect(listing).resolves.toEqual([]);
   });
 
   it('shares one worker between readers', () => {

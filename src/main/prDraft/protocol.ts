@@ -1,3 +1,4 @@
+import { PR_REQUEST_PREFIX } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
 import { PR_SHAPE } from '../services/prSummary';
 
@@ -6,8 +7,6 @@ import { PR_SHAPE } from '../services/prSummary';
  * request file, and a reply with the description between two marker lines.
  */
 
-const PR_REQUEST_PREFIX =
-  'Shellie: write the pull request description as asked in ';
 export const PR_MARK_OPEN = '<!-- shellie-pr -->';
 export const PR_MARK_CLOSE = '<!-- /shellie-pr -->';
 

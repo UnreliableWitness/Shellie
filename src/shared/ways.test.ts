@@ -7,6 +7,8 @@ import {
   sightingFile,
   wayState,
   waySlug,
+  branchWork,
+  workKey,
 } from './ways';
 
 describe('wayState', () => {
@@ -95,5 +97,26 @@ describe('a sighting', () => {
       title: 80,
       quoteMin: 12,
     });
+  });
+});
+
+describe('workKey', () => {
+  const task = { workItem: null, branch: 'feature/Pay now', slug: 'pay' };
+
+  it("is the work item's, else the branch's", () => {
+    const workItem = {
+      id: '412',
+      type: 'Issue',
+      title: 'Pay',
+      url: null,
+      project: null,
+    };
+    expect(workKey({ ...task, workItem })).toBe('item-412');
+    expect(workKey(task)).toBe('branch-feature-pay-now');
+    expect(branchWork('feature/Pay now')).toBe(workKey(task));
+  });
+
+  it("is the task's own name without a branch", () => {
+    expect(workKey({ ...task, branch: '' })).toBe('branch-pay');
   });
 });

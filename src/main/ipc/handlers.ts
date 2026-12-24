@@ -70,7 +70,7 @@ import type {
   WhatsNew,
   GithubAuth,
 } from '../../shared/ipc';
-import { renderBranch, slugify } from '../../shared/naming';
+import { renderBranch } from '../../shared/naming';
 import {
   claudeHasSessionsIn,
   claudeProjectsDir,
@@ -141,6 +141,7 @@ import {
   parseDocsTarget,
   UNSAVED_WORK,
 } from '../../shared/workspaces';
+import { workKey } from '../../shared/ways';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
@@ -2251,9 +2252,7 @@ export function createHandlers(s: Services): Handlers {
     if (!sessions.length) return;
     await s.learnWays({
       brainId: b.id,
-      work: task.workItem
-        ? `item-${task.workItem.id}`
-        : `branch-${slugify(task.branch || task.slug, 100)}`,
+      work: workKey(task),
       title: task.workItem?.title ?? task.name,
       from: 'finish',
       sessions,

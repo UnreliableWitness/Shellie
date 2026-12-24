@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { slugify } from './naming';
+import type { Task } from './types';
 
 /**
  * Ways of working: the habits a brain learns help work go well. One way is a page, `wiki/way-<slug>.md`; where it was
@@ -38,6 +39,18 @@ export const SightingSchema = z.object({
   ways: z.array(z.string()),
 });
 export type Sighting = z.infer<typeof SightingSchema>;
+
+/** The key of the work done on a branch. */
+export const branchWork = (branch: string): string =>
+  `branch-${slugify(branch, 100)}`;
+
+/** The key of a task's work: its work item's, else its branch's. */
+export const workKey = (
+  task: Pick<Task, 'workItem' | 'branch' | 'slug'>,
+): string =>
+  task.workItem
+    ? `item-${task.workItem.id}`
+    : branchWork(task.branch || task.slug);
 
 /** A way as a screen lists it. */
 export type WayRow = {

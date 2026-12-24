@@ -10,8 +10,9 @@ import {
 } from '../../shared/budget';
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import { DREAM_JOB_TITLE } from '../../shared/dreams';
-import { PR_JOB_TITLE } from '../../shared/prDraft';
+import { PR_JOB_TITLE, PR_REQUEST_PREFIX } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
+import type { FoundSession } from '../sessions/allSessions';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { ranText, type WorkTurn } from '../sessions/workDigest';
 import { writeHitsFromOpenCodeTool } from '../workspaces/sessionLog';
@@ -410,6 +411,47 @@ export class OpenCodeReader {
     }
   }
 
+  /**
+   * Every top-level session, Shellie's own runs too, oldest first. Reads every typed message of the database: from the
+   * app, ask it of the worker (`OpenCodeRemote`).
+   */
+  allSessions(): FoundSession[] {
+    if (!existsSync(this.file)) return [];
+    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, directory, title, time_created AS first, time_updated AS last FROM session${hasParentId(db) ? ' WHERE parent_id IS NULL' : ''} ORDER BY time_created, id`,
+        )
+        .all() as {
+        id: string;
+        directory: string;
+        title: string;
+        first: number;
+        last: number;
+      }[];
+      const typed = new Map<string, number>();
+      for (let i = 0; i < rows.length; i += IDS_PER_QUERY)
+        for (const r of typedCounts(
+          db,
+          rows.slice(i, i + IDS_PER_QUERY).map((s) => s.id),
+        ))
+          typed.set(r.session_id, r.typed);
+      return rows.map(({ id, directory, title, first, last }) => ({
+        agent: 'opencode',
+        id,
+        folder: directory,
+        branch: null,
+        first,
+        last,
+        typed: typed.get(id) ?? 0,
+        title,
+      }));
+    } finally {
+      db.close();
+    }
+  }
+
   /** The top-level session in one of `dirs` updated last, created at or after `since`; Shellie's own runs left out. */
   latestSession(
     dirs: readonly string[],
@@ -687,10 +729,32 @@ type WorkRow = {
   input: string | null;
 };
 
+/** A field of a JSON column, null when the column holds no JSON. */
+const field = (of: string, key: string) =>
+  `(CASE WHEN json_valid(${of}) THEN json_extract(${of}, '$.${key}') END)`;
+
+/**
+ * How many messages a person typed in each of these sessions (none: no row), as `sessionWork` has them, Shellie's
+ * PR-description requests left out. Counted in SQL, so no text reaches JS; the CROSS JOIN makes SQLite go from the
+ * typed messages to their parts, never through every part.
+ */
+function typedCounts(
+  db: DatabaseSync,
+  ids: readonly string[],
+): { session_id: string; typed: number }[] {
+  const text = `trim(${field('part.data', 'text')}, char(9, 10, 13, 32))`;
+  return db
+    .prepare(
+      `SELECT session_id, COUNT(*) AS typed FROM (SELECT message.session_id AS session_id FROM message CROSS JOIN part ON part.message_id = message.id WHERE message.session_id IN (${ids.map(() => '?').join(', ')}) AND ${field('message.data', 'role')} = 'user' AND part.data LIKE '%"type":"text"%' AND ${field('part.data', 'type')} = 'text' AND ${field('part.data', 'synthetic')} IS NOT 1 AND ${text} <> '' GROUP BY message.id HAVING MAX(substr(${text}, 1, ?) = ?) = 0) GROUP BY session_id`,
+    )
+    .all(...ids, PR_REQUEST_PREFIX.length, PR_REQUEST_PREFIX) as {
+    session_id: string;
+    typed: number;
+  }[];
+}
+
 /** The text and tool parts of these sessions, in order. */
 function workRows(db: DatabaseSync, ids: readonly string[]): WorkRow[] {
-  const field = (of: string, key: string) =>
-    `(CASE WHEN json_valid(${of}) THEN json_extract(${of}, '$.${key}') END)`;
   const type = field('part.data', 'type');
   return db
     .prepare(

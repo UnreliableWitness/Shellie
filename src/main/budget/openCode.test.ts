@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { prRequestLine, withoutPrRequests } from '../prDraft/protocol';
 import {
   OpenCodeReader,
   openCodeDbPath,
@@ -1133,5 +1134,65 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
     session('ses_a', 100);
     close();
     expect(new OpenCodeReader(file).sessionIds(['/w'], 0)).toEqual(['ses_a']);
+  });
+
+  it('allSessions gives every top-level session with how often a person typed', () => {
+    const { file, session, say, close } = makeDb();
+    session('ses_a', 300, { title: 'A basket' });
+    session('ses_child', 200, { parent: 'ses_a' });
+    session('ses_job', 400, { title: 'Shellie brain job: ask', dir: '/b' });
+    say('ses_a', 'user', 100, ['Fix it', 'please']);
+    say('ses_a', 'assistant', 110, ['Looking.', call('read', {})]);
+    say('ses_a', 'user', 120, [
+      { type: 'text', text: 'Injected', synthetic: true },
+      { type: 'text', text: ' \n' },
+      { type: 'file', filename: 'a.png' },
+    ]);
+    say('ses_a', 'user', 130, [prRequestLine('.shellie/pr.md')]);
+    say('ses_a', 'user', 140, ['Thanks']);
+    say('ses_child', 'user', 100, ['Look']);
+    close();
+    const reader = new OpenCodeReader(file);
+    expect(reader.allSessions()).toEqual([
+      {
+        agent: 'opencode',
+        id: 'ses_a',
+        folder: '/w',
+        branch: null,
+        first: 1,
+        last: 300,
+        typed: 2,
+        title: 'A basket',
+      },
+      {
+        agent: 'opencode',
+        id: 'ses_job',
+        folder: '/b',
+        branch: null,
+        first: 1,
+        last: 400,
+        typed: 0,
+        title: 'Shellie brain job: ask',
+      },
+    ]);
+    // The count is the digest's own.
+    expect(
+      withoutPrRequests(reader.sessionWork(['ses_a'])[0]).filter(
+        (t) => t.who === 'Developer',
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('allSessions reads more sessions than one query takes, a database without parent_id, and none without one', () => {
+    const { file, session, say, close } = makeDb(false);
+    for (let i = 0; i < 1201; i++) session(`ses_${i}`, 100);
+    say('ses_1200', 'user', 100, ['Last']);
+    close();
+    const all = new OpenCodeReader(file).allSessions();
+    expect(all).toHaveLength(1201);
+    expect(all.filter((s) => s.typed > 0).map((s) => s.id)).toEqual([
+      'ses_1200',
+    ]);
+    expect(new OpenCodeReader('/nope/opencode.db').allSessions()).toEqual([]);
   });
 });
