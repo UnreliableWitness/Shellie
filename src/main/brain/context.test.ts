@@ -182,11 +182,13 @@ describe('brain context', () => {
       );
     });
     afterEach(() => fs.rm(dir, { recursive: true, force: true }));
-    const run = async (taskMd: string | null) => {
+    const run = async (taskMd: string | null, bot?: boolean) => {
       const file = path.join(dir, 'task.md');
       if (taskMd !== null) await fs.writeFile(file, taskMd);
       const b = { name: 'Acme', path: path.join(dir, 'brain') };
-      const detail = await appendBrainContext(b, file, '- index\n');
+      const detail = await appendBrainContext(b, file, '- index\n', null, {
+        bot,
+      });
       return { detail, md: await fs.readFile(file, 'utf8').catch(() => '') };
     };
 
@@ -204,9 +206,27 @@ describe('brain context', () => {
         '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
       );
       const { detail, md } = await run('# Task\n\nFix the invoice export\n');
-      expect(md).toContain('- When an export changes: Run it once.\n');
+      expect(md).toContain('#### When an export changes\n1. Run it once.\n');
       expect(md).not.toContain('way-export.md');
       expect(detail).toBe('context from Acme, 1 related page');
+    });
+
+    it("marks a step that reaches another system for a bot's task, not for a person's", async () => {
+      await fs.writeFile(
+        path.join(dir, 'brain', 'wiki', 'way-export.md'),
+        '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Ask the billing API. *(reaches another system)*\n   Needs: `GET /invoices/{id}`\n',
+      );
+      const taskMd = '# Task\n\nFix the invoice export\n';
+      const person = (await run(taskMd)).md;
+      expect(person).toContain(
+        '1. Ask the billing API.\n   Needs: `GET /invoices/{id}`\n',
+      );
+      expect(person).not.toContain('Not yours to do');
+      const bot = (await run(taskMd, true)).md;
+      expect(bot).toContain(
+        '1. (Not yours to do: it reaches another system.) Ask the billing API.\n',
+      );
+      expect(bot).not.toContain('GET /invoices');
     });
 
     it('is as before when nothing is close', async () => {

@@ -65,7 +65,7 @@ const DATA =
 
 /** Said to the builder every time: nothing yet keeps it from changing a real system it reaches with a person's sign-ins. */
 const NO_OTHER_SYSTEMS =
-  'A way of working in `task.md` that needs a system outside these repositories (an API, a database, a portal, a server) is not yours to follow here: name it in `unchecked` and go on without it.';
+  "In a way of working in `task.md`, a step marked 'Not yours to do' reaches another system. It is not yours to follow here, and neither is any other step that needs a system outside these repositories (an API, a database, a portal, a server): name it in `unchecked` and go on without it.";
 
 const NO_PUSH = `Do not push, not to any address, and do not open pull requests. ${PULL_REQUEST_IS_SHELLIES}`;
 

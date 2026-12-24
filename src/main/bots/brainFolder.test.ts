@@ -82,8 +82,26 @@ describe('placeBrain', () => {
     expect(r).toMatchObject({ related: false, ways: true });
     expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
     expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).toContain(
-      '- When the billing export changes: Run it once. (`wiki/way-billing.md`)',
+      '#### When the billing export changes (`wiki/way-billing.md`)\n1. Run it once.',
     );
+  });
+
+  it('marks a step that reaches another system as not for the bot', async () => {
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing.md'),
+      '---\ntitle: Ask\nwhen: the billing export changes\ntype: shellieWay\n---\n\n1. Ask the billing API. *(reaches another system)*\n   Needs: `GET /invoices/{id}`\n',
+    );
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    const text = await fs.readFile(path.join(dest, 'ways.md'), 'utf8');
+    expect(text).toContain(
+      '1. (Not yours to do: it reaches another system.) Ask the billing API.',
+    );
+    expect(text).not.toContain('GET /invoices');
   });
 
   it('holds no page of a way that is not given: removed or about other work', async () => {

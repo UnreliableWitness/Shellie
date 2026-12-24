@@ -80,12 +80,14 @@ export async function appendBrainContext(
   taskMdPath: string,
   indexMd: string,
   detail: string | null = null,
-  deps: { related?: typeof relatedFor; timeoutMs?: number } = {},
+  o: { bot?: boolean; related?: typeof relatedFor; timeoutMs?: number } = {},
 ): Promise<string> {
-  const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS } = deps;
+  const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS, bot } = o;
   const taskMd = await fs.readFile(taskMdPath, 'utf8').catch(() => '');
   const { text, pages, ways } = await withTimeout(
-    related(b.path, taskMd ? [taskWordsText(taskMd)] : [], `${b.path}/`),
+    related(b.path, taskMd ? [taskWordsText(taskMd)] : [], `${b.path}/`, {
+      bot,
+    }),
     timeoutMs,
     () => NOTHING_RELATED,
   );

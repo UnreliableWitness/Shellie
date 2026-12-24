@@ -172,7 +172,7 @@ it.each([
 
 it('tells the builder every round not to follow a way of working that reaches another system', () => {
   const says =
-    'A way of working in `task.md` that needs a system outside these repositories (an API, a database, a portal, a server) is not yours to follow here: name it in `unchecked` and go on without it.';
+    "In a way of working in `task.md`, a step marked 'Not yours to do' reaches another system. It is not yours to follow here, and neither is any other step that needs a system outside these repositories (an API, a database, a portal, a server): name it in `unchecked` and go on without it.";
   expect(build()).toContain(says);
   expect(nextRoundPrompt({ out: '/out', criteria })).toContain(says);
 });

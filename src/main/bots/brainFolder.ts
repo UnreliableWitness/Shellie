@@ -107,7 +107,10 @@ export async function placeBrain(o: {
     'related.md',
     text.trim() && `# The brain pages closest to this work\n\n${text}`,
   );
-  const ways = await write('ways.md', waysText(given, { pages: true }));
+  const ways = await write(
+    'ways.md',
+    waysText(given, { pages: true, bot: true }),
+  );
   return { ontology, related, ways, given: ways ? given : [] };
 }
 

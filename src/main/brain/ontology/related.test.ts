@@ -624,7 +624,7 @@ relations:
     const r = await relatedFor(dir, ['billing'], '');
     expect(r.pages).toBe(1);
     expect(r.text).not.toContain('way-billing');
-    expect(r.ways).toContain('- When billing changes: Body\n');
+    expect(r.ways).toContain('#### When billing changes\n1. Body\n');
     expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
   });
 

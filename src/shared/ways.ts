@@ -78,7 +78,7 @@ const OUTSIDE = '*(reaches another system)*';
 const OUTSIDE_AT_END = /\s*([*_])\(reaches another system\)\1\.?$/i;
 
 /** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
-const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
+export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
   steps
     .map((s) => {
       let what = oneLine(withoutHidden(s.do));

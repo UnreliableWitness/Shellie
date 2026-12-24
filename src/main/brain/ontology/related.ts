@@ -261,6 +261,8 @@ export async function relatedFor(
   brainDir: string,
   texts: string[],
   prefix: string,
+  /** `bot`: the text is for a bot (`waysText`). */
+  o: { bot?: boolean } = {},
 ): Promise<Related> {
   try {
     const [pages, allWays] = await Promise.all([
@@ -294,7 +296,7 @@ export async function relatedFor(
     const given = waysFor(allWays, texts);
     return {
       ...build({ modules, nodes, edges, pages: known, starts, prefix }),
-      ways: waysText(given),
+      ways: waysText(given, o),
       given,
     };
   } catch (e) {
