@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
-import type { WayRecord, WayStep } from '../../../../shared/ways';
+import type { WayFigures, WayRecord, WayStep } from '../../../../shared/ways';
 import { HelpTip } from '../../ui/HelpTip';
-import { endsOf, recordLine } from './wayWords';
+import { endsOf, figuresLine, recordLine } from './wayWords';
 
 /** Text of a way: what stands between backticks as code, all else as it is. */
 export const Worded = ({ text }: { text: string }) =>
@@ -100,6 +100,40 @@ export function UsedIn({ record }: { record: WayRecord }) {
         </HelpTip>
       )}
     </p>
+  );
+}
+
+/** What the way's work cost and took beside like work, and that nobody follows it; nothing of what is not known. */
+export function Figures({ figures }: { figures: WayFigures }) {
+  const line = figuresLine(figures);
+  const given = `Given to ${plural(figures.given, 'task')}, followed in none.`;
+  return (
+    <>
+      {line && (
+        <p className="muted small">
+          <span>{line}</span>
+          <HelpTip label={line}>
+            <p>
+              Compared with tasks of the same size, done by a person or by a bot
+              as this one was, that ended in the last 180 days. Cost is the AI
+              cost of the task until it ended; time is the days from its first
+              session to the merge. Counted from 5 tasks on.
+            </p>
+          </HelpTip>
+        </p>
+      )}
+      {figures.neverFollowed && (
+        <p className="muted small">
+          <span>{given}</span>
+          <HelpTip label={given}>
+            <p>
+              Tasks that were given this way in full and were looked back at.
+              Its &quot;when&quot; may draw work it does not fit.
+            </p>
+          </HelpTip>
+        </p>
+      )}
+    </>
   );
 }
 

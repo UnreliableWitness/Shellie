@@ -4,7 +4,9 @@ import {
   WAY_LIMITS,
   wayLine,
   whenOf,
+  type WayFigures,
   type WayRecord,
+  type WayRow,
   type WayState,
   type WayStep,
   type WaysWeek,
@@ -22,15 +24,64 @@ export const whenLine = (w: { when: string }): string => {
 export const endsOf = (s: string): string =>
   wayLine(s, WAY_LIMITS.ends).replace(/^(?:ends well )?when\s+/i, '');
 
-/** What a card says of its way's state. */
-export const STATE_WORDS: Record<WayState, string> = {
+const STATE_WORDS: Record<Exclude<WayState, 'costly'>, string> = {
   pinned: 'Pinned',
   proven: 'Proven',
-  costly: 'Proven',
   trying: 'Worth trying',
   doubtful: 'Doubtful: not given to agents',
   removed: 'Removed',
 };
+
+/** What a card says of its way's state; of a costly one in what it is. */
+export function stateLine({
+  state,
+  figures: { dear, slow },
+}: Pick<WayRow, 'state' | 'figures'>): string {
+  if (state !== 'costly') return STATE_WORDS[state];
+  if (dear && slow) return 'Accepted, but dear and slow';
+  return slow ? 'Accepted, but slow' : 'Accepted, but dear';
+}
+
+/** The words for a ratio to like work; the first whose bound it does not pass. */
+const ratioWord = <T>(
+  ratio: number,
+  [less, same, half, twice, more]: readonly [T, T, T, T, T],
+): T => {
+  if (ratio < 0.8) return less;
+  if (ratio <= 1.2) return same;
+  if (ratio <= 1.75) return half;
+  return ratio <= 2.5 ? twice : more;
+};
+
+/** What the work of a way costs and how long it takes beside like work, a sentence each; null when neither is known. */
+export function figuresLine({
+  cost,
+  time,
+}: Pick<WayFigures, 'cost' | 'time'>): string | null {
+  const said: string[] = [];
+  if (cost !== null)
+    said.push(
+      ratioWord(cost, [
+        'Costs less than similar work.',
+        'Costs about what similar work costs.',
+        'Costs about one and a half times what similar work costs.',
+        'Costs about twice what similar work costs.',
+        'Costs more than twice what similar work costs.',
+      ]),
+    );
+  if (time !== null) {
+    const [words, than] = ratioWord(time, [
+      ['Takes less time', 'than'],
+      ['Takes about as long', 'as'],
+      ['Takes about one and a half times as long', 'as'],
+      ['Takes about twice as long', 'as'],
+      ['Takes more than twice as long', 'as'],
+    ]);
+    // After the cost it is clear what it is compared with.
+    said.push(cost === null ? `${words} ${than} similar work.` : `${words}.`);
+  }
+  return said.length ? said.join(' ') : null;
+}
 
 /** In how many tasks a way was used and how those ended; an end no task had is left out. */
 export function recordLine(r: WayRecord): string {

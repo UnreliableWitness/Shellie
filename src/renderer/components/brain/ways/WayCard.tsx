@@ -5,13 +5,13 @@ import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
-import { SeenIn, UsedIn, Worded, WayText } from './WayText';
-import { STATE_WORDS, whenLine, type WayDraft } from './wayWords';
+import { Figures, SeenIn, UsedIn, Worded, WayText } from './WayText';
+import { stateLine, whenLine, type WayDraft } from './wayWords';
 
 const STATE_TAG: Record<WayState, string> = {
   pinned: 'tag-muted',
   proven: 'tag-green',
-  costly: 'tag-green',
+  costly: 'tag-warn',
   trying: 'tag-muted',
   doubtful: 'tag-warn',
   removed: 'tag-muted',
@@ -91,7 +91,7 @@ export function WayCard({
       </h3>
       <p>
         <span className={`tag ${STATE_TAG[way.state]} brain-way-state`}>
-          {STATE_WORDS[way.state]}
+          {stateLine(way)}
         </span>
       </p>
       {way.state === 'doubtful' && (
@@ -131,6 +131,7 @@ export function WayCard({
             record={way.record.steps}
           />
           <UsedIn record={way.record} />
+          <Figures figures={way.figures} />
           {merged.length > 0 && (
             <p className="muted small">
               <span>{also}</span>

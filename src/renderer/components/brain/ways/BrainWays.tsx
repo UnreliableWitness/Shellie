@@ -13,14 +13,11 @@ import { changeDraft, weekLine } from './wayWords';
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
   ['proven', 'Proven'],
+  ['costly', 'Costly'],
   ['trying', 'Worth trying'],
   ['doubtful', 'Doubtful'],
   ['removed', 'Removed'],
 ];
-
-/** The section a way stands in: a costly one is with the proven. */
-const sectionOf = (w: WayRow): WayState =>
-  w.state === 'costly' ? 'proven' : w.state;
 
 /**
  * The Ways of working tab: what waits for a look, the training on past sessions, then the ways the brain knows, by
@@ -61,7 +58,7 @@ export function BrainWays({
   useEffect(() => {
     const was = leaving.current;
     if (!was || !view) return;
-    const left = view.ways.filter((w) => sectionOf(w) === was.state);
+    const left = view.ways.filter((w) => w.state === was.state);
     if (left.some((w) => w.page === was.page)) return;
     leaving.current = null;
     const next = lists.current.get(was.state)?.children[
@@ -110,6 +107,16 @@ export function BrainWays({
             </button>
           ) : (
             heading
+          )}
+          {state === 'costly' && (
+            <HelpTip label={heading}>
+              <p>
+                The work was accepted, but it cost or took clearly more than
+                similar work, in at least three quarters of the tasks. Agents
+                get these ways last. Change a way or pin it to count afresh or
+                keep it.
+              </p>
+            </HelpTip>
           )}
         </h2>
         {!closed && (
@@ -193,7 +200,7 @@ export function BrainWays({
         </p>
       )}
       {SECTIONS.map(([state, name]) => {
-        const rows = view.ways.filter((w) => sectionOf(w) === state);
+        const rows = view.ways.filter((w) => w.state === state);
         return rows.length > 0 && section(state, name, rows);
       })}
     </section>

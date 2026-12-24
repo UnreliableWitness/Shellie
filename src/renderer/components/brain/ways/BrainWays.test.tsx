@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   TrainingSurvey,
+  WayFigures,
   WayRecord,
   WayRow,
   WaysView,
@@ -31,6 +32,17 @@ const record = (used: number, over: Partial<WayRecord> = {}): WayRecord => ({
   steps: [],
   ...over,
 });
+const figures = (over: Partial<WayFigures> = {}): WayFigures => ({
+  cost: null,
+  time: null,
+  dear: false,
+  slow: false,
+  rounds: null,
+  given: 0,
+  followed: 0,
+  neverFollowed: false,
+  ...over,
+});
 const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   page: `wiki/way-${page}.md`,
   title: `Title of ${page}`,
@@ -40,16 +52,7 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   record: record(0),
-  figures: {
-    cost: null,
-    time: null,
-    dear: false,
-    slow: false,
-    rounds: null,
-    given: 0,
-    followed: 0,
-    neverFollowed: false,
-  },
+  figures: figures(),
   changed: null,
   into: null,
   merged: [],
@@ -218,18 +221,110 @@ describe('BrainWays: the ways', () => {
       expect(within(await section(name)).getByText(title)).toBeInTheDocument();
   });
 
-  it('lists a costly way with the proven', async () => {
-    setup(view({ ways: [way('dear', { state: 'costly' })] }));
+  it('says beside the costly ways what that means', async () => {
+    setup(
+      view({
+        ways: [
+          way('dear', { state: 'costly', figures: figures({ dear: true }) }),
+        ],
+      }),
+    );
+    const costly = within(await section('Costly · 1'));
+    expect(costly.getByText('When it is dear')).toBeInTheDocument();
+    await userEvent.click(
+      costly.getByRole('button', { name: 'Help: Costly · 1' }),
+    );
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'The work was accepted, but it cost or took clearly more than similar work, in at least three quarters of the tasks. Agents get these ways last. Change a way or pin it to count afresh or keep it.',
+    );
+  });
+
+  it.each([
+    [{ dear: true }, 'Accepted, but dear'],
+    [{ slow: true }, 'Accepted, but slow'],
+    [{ dear: true, slow: true }, 'Accepted, but dear and slow'],
+  ])('says of a costly way in what (%j)', async (over, words) => {
+    setup(
+      view({
+        ways: [way('one', { state: 'costly', figures: figures(over) })],
+      }),
+    );
     expect(
-      within(await section('Proven · 1')).getByText('When it is dear'),
+      within(await card('When it is one')).getByText(words),
     ).toBeInTheDocument();
   });
 
-  it('lists pinned, proven, trying, doubtful, then removed, whatever order they come in', async () => {
+  it.each([
+    [0.79, null, 'Costs less than similar work.'],
+    [0.8, null, 'Costs about what similar work costs.'],
+    [1.2, null, 'Costs about what similar work costs.'],
+    [1.21, null, 'Costs about one and a half times what similar work costs.'],
+    [1.75, null, 'Costs about one and a half times what similar work costs.'],
+    [1.76, null, 'Costs about twice what similar work costs.'],
+    [2.5, null, 'Costs about twice what similar work costs.'],
+    [2.51, null, 'Costs more than twice what similar work costs.'],
+    [null, 0.5, 'Takes less time than similar work.'],
+    [null, 1, 'Takes about as long as similar work.'],
+    [null, 1.5, 'Takes about one and a half times as long as similar work.'],
+    [null, 2, 'Takes about twice as long as similar work.'],
+    [null, 3, 'Takes more than twice as long as similar work.'],
+    [0.5, 1, 'Costs less than similar work. Takes about as long.'],
+    [2, 0.5, 'Costs about twice what similar work costs. Takes less time.'],
+    [1, 2, 'Costs about what similar work costs. Takes about twice as long.'],
+  ])(
+    'says what the work of a way costs and takes beside like work (%s, %s)',
+    async (cost, time, line) => {
+      setup(
+        view({
+          ways: [
+            way('one', { state: 'proven', figures: figures({ cost, time }) }),
+          ],
+        }),
+      );
+      const one = within(await card('When it is one'));
+      expect(one.getByText(line)).toBeInTheDocument();
+      await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
+      expect(screen.getByRole('tooltip').textContent).toBe(
+        'Compared with tasks of the same size, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended; time is the days from its first session to the merge. Counted from 5 tasks on.',
+      );
+    },
+  );
+
+  it('says of a way that nobody follows in how many tasks it was given', async () => {
+    setup(
+      view({
+        ways: [
+          way('one', { figures: figures({ given: 6, neverFollowed: true }) }),
+        ],
+      }),
+    );
+    const line = 'Given to 6 tasks, followed in none.';
+    const one = within(await card('When it is one'));
+    expect(one.getByText(line)).toBeInTheDocument();
+    await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'Tasks that were given this way in full and were looked back at. Its "when" may draw work it does not fit.',
+    );
+  });
+
+  it('says nothing of figures that are not known, nor of a way given to few', async () => {
+    setup(view({ ways: [way('one', { figures: figures({ given: 4 }) })] }));
+    const one = await card('When it is one');
+    expect(one).not.toHaveTextContent(/Costs|Takes|Given to/);
+  });
+
+  it('lists pinned, proven, costly, trying, doubtful, then removed, whatever order they come in', async () => {
     setup(
       view({
         ways: (
-          ['removed', 'doubtful', 'trying', 'proven', 'pinned'] as const
+          [
+            'removed',
+            'doubtful',
+            'trying',
+            'costly',
+            'proven',
+            'pinned',
+          ] as const
         ).map((state) => way(state, { state })),
       }),
     );
@@ -241,6 +336,7 @@ describe('BrainWays: the ways', () => {
     ).toEqual([
       'Pinned · 1',
       'Proven · 1',
+      'Costly · 1',
       'Worth trying · 1',
       'Doubtful · 1',
       'Removed · 1',
