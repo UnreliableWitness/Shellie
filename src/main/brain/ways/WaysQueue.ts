@@ -412,7 +412,8 @@ export class WaysQueue {
 
   /**
    * Stops watching; work that is watched anew since `w` was read stays watched. `review`: its review is to be read,
-   * once: in the same write, so a quit neither loses it nor asks for it twice.
+   * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
+   * this loses it: that work is not looked at again.
    */
   unwatch(w: Watched, review: ReviewWork | null = null): Promise<void> {
     return this.change((f) => {

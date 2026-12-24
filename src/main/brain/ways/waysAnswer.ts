@@ -139,18 +139,36 @@ const reachesOut = (words: string, lines: readonly DigestLine[]): boolean =>
 
 /** This many words in a row that a person wrote are their sentence, not a way in general words. */
 const COPIED_WORDS = 8;
-/** Every run of that many words of a text, whatever its case, spacing and marks. */
-function runsOf(text: string): string[] {
-  const words = withoutHidden(text)
+/** The words of a text, whatever its case, spacing and marks. */
+const wordsOf = (text: string): string[] =>
+  withoutHidden(text)
     .normalize('NFKC')
     .toLowerCase()
     .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
     .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
+/** Every run of that many words of a text. */
+function runsOf(text: string): string[] {
+  const words = wordsOf(text);
   return words
     .slice(COPIED_WORDS - 1)
     .map((_, i) => words.slice(i, i + COPIED_WORDS).join(' '));
 }
+
+/** What of a step's needs counts as words, when its commands were typed or ran: all but what is between backticks. */
+const outsideCommands = (needs: string): string => outsideBackticks(needs);
+/**
+ * The same of a review, where nothing ran: only what the reviewer put between backticks is a command. Their sentence
+ * is one no less when the answer puts it between them.
+ */
+const outsideQuoted = (needs: string, lines: readonly DigestLine[]): string => {
+  const quoted = lines.flatMap((l) => fragmentsOf(l.text));
+  return needs.replace(FRAGMENT, (_, fragment: string) =>
+    quoted.some((q) => holds(q, comparable(fragment.trim())))
+      ? ' '
+      : ` ${fragment} `,
+  );
+};
 
 /** Whether two texts of a step read the same, also when one went through `asPlainWords`. */
 const sameText = (a: string, b: string): boolean => {
@@ -218,12 +236,14 @@ export function usedAnswer(
 
 /**
  * How one entry of an answer is judged, whatever the lines are of; the way it holds, or null. `backing`: the lines a
- * step may rest on; `written`: those whose words a person wrote, which no way repeats.
+ * step may rest on; `written`: those whose words a person wrote, which no way repeats, not across its fields either;
+ * `counted`: what of a step's needs counts there, given the lines it names.
  */
 function judgeOf(o: {
   known: ReadonlyMap<string, readonly WayStep[] | null>;
   backing: readonly DigestLine[];
   written: readonly DigestLine[];
+  counted: (needs: string, lines: readonly DigestLine[]) => string;
 }): (entry: unknown) => LearnedWay | null {
   const writtenRuns = new Set(
     o.written.flatMap((l) => [
@@ -231,7 +251,6 @@ function judgeOf(o: {
       ...runsOf(outsideBackticks(l.text)),
     ]),
   );
-  /** Of needs, the place for commands, what stands between backticks is left out; anywhere else it counts. */
   const copies = (text: string) =>
     runsOf(text).some((run) => writtenRuns.has(run));
   const backing = new Map(o.backing.map((l) => [l.n, l]));
@@ -254,60 +273,83 @@ function judgeOf(o: {
       ];
     });
   const holdsUp = (s: GivenStep): boolean =>
-    s.lines.length > 0 && !copies(s.do) && !copies(outsideBackticks(s.needs));
+    s.lines.length > 0 && !copies(s.do) && !copies(o.counted(s.needs, s.lines));
   /**
    * The steps that hold, and whether one of them is not the page's. A step the page has stays as it is there, backed
-   * or not, unless it needs something else now and a command of that is in its lines.
+   * or not, unless it needs something else now and a command of that is in its lines. `when` comes before them: a
+   * step that ends eight copied words begun there or in an earlier step goes, or is the page's again.
    */
   const keptSteps = (
     given: readonly GivenStep[],
     page: readonly WayStep[],
-  ): { steps: WayStep[]; differs: boolean } => {
+    when: string,
+  ): { steps: WayStep[]; differs: boolean; before: string } => {
     const used = new Set<WayStep>();
-    const kept = given.flatMap((s): { step: WayStep; own: boolean }[] => {
-      const same = page.filter((p) => sameText(p.do, s.do));
-      const had =
-        same.find((p) => sameNeeds(p.needs, s.needs)) ??
-        same.find((p) => !used.has(p)) ??
-        same.at(0);
-      const backed =
-        holdsUp(s) &&
-        s.needs.length <= WAY_LIMITS.needs &&
-        isBacked(s.needs, WAY_LIMITS.needs, s.lines);
-      if (had) {
-        used.add(had);
-        const changed =
-          backed &&
-          fragmentsOf(s.needs).length > 0 &&
-          !sameNeeds(had.needs, s.needs);
-        return changed
-          ? [
-              {
-                step: {
-                  ...had,
-                  needs: s.needs,
-                  outside:
-                    reachesOut(s.needs, s.lines) || (s.outside ?? had.outside),
+    type Kept = { step: WayStep; own: boolean };
+    const judged = given.flatMap(
+      (s): (Kept & { had?: WayStep; s: GivenStep })[] => {
+        const same = page.filter((p) => sameText(p.do, s.do));
+        const had =
+          same.find((p) => sameNeeds(p.needs, s.needs)) ??
+          same.find((p) => !used.has(p)) ??
+          same.at(0);
+        const backed =
+          holdsUp(s) &&
+          s.needs.length <= WAY_LIMITS.needs &&
+          isBacked(s.needs, WAY_LIMITS.needs, s.lines);
+        if (had) {
+          used.add(had);
+          const changed =
+            backed &&
+            fragmentsOf(s.needs).length > 0 &&
+            !sameNeeds(had.needs, s.needs);
+          return changed
+            ? [
+                {
+                  step: {
+                    ...had,
+                    needs: s.needs,
+                    outside:
+                      reachesOut(s.needs, s.lines) ||
+                      (s.outside ?? had.outside),
+                  },
+                  own: true,
+                  had,
+                  s,
                 },
-                own: true,
-              },
-            ]
-          : [{ step: had, own: false }];
+              ]
+            : [{ step: had, own: false, s }];
+        }
+        if (!holdsUp(s) || !isBacked(s.do, WAY_LIMITS.step, o.backing))
+          return [];
+        const needs = backed ? s.needs : '';
+        const step = {
+          do: clip(s.do, WAY_LIMITS.step),
+          needs,
+          outside:
+            reachesOut(`${s.do} ${needs}`, s.lines) || (s.outside ?? false),
+        };
+        return [{ step, own: true, s }];
+      },
+    );
+    let before = when;
+    const kept: Kept[] = [];
+    for (const { step, own, had, s } of judged) {
+      if (kept.length === WAY_LIMITS.steps) break;
+      const words = `${before} ${step.do} ${o.counted(step.needs, s.lines)}`;
+      if (own && !copies(words)) {
+        kept.push({ step, own });
+        before = words;
+      } else if (had || !own) {
+        // The page's own words are in the brain already: what comes after them starts anew.
+        kept.push({ step: had ?? step, own: false });
+        before = '';
       }
-      if (!holdsUp(s) || !isBacked(s.do, WAY_LIMITS.step, o.backing)) return [];
-      const needs = backed ? s.needs : '';
-      const step = {
-        do: clip(s.do, WAY_LIMITS.step),
-        needs,
-        outside:
-          reachesOut(`${s.do} ${needs}`, s.lines) || (s.outside ?? false),
-      };
-      return [{ step, own: true }];
-    });
-    const shown = kept.slice(0, WAY_LIMITS.steps);
+    }
     return {
-      steps: shown.map((k) => k.step),
-      differs: shown.some((k) => k.own),
+      steps: kept.map((k) => k.step),
+      differs: kept.some((k) => k.own),
+      before,
     };
   };
 
@@ -329,7 +371,7 @@ function judgeOf(o: {
     const when = saysWhen(words) ? words : '';
     const end = plain(e.ends);
     const ends = isBacked(end, WAY_LIMITS.ends, o.backing) ? end : '';
-    const { steps, differs } = keptSteps(given, has ?? []);
+    const { steps, differs, before } = keptSteps(given, has ?? [], when);
     if (
       (known === null && !when) ||
       !differs ||
@@ -340,7 +382,7 @@ function judgeOf(o: {
     return {
       known,
       when: clip(when, WAY_LIMITS.when),
-      ends: clip(ends, WAY_LIMITS.ends),
+      ends: copies(`${before} ${ends}`) ? '' : clip(ends, WAY_LIMITS.ends),
       steps,
     };
   };
@@ -366,7 +408,8 @@ function firstOf(
  * it was shown. An entry is dropped (and counted) when its quote is not in something the person typed, `known` was not
  * given, or there are enough already; a new way also when it has no `when`, no step that holds, eight words in a row of
  * anything the person typed, or something between backticks in its `when` that nobody typed or ran (in its `ends`, only
- * those go). A known way loses only what it proposes to change then, and is still seen again; so it
+ * those go). Eight such words that run on from one of its fields into the next cost it the step or the `ends` they end
+ * in. A known way loses only what it proposes to change then, and is still seen again; so it
  * is when no step of it is new or changed. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
  * the form's object.
  */
@@ -398,6 +441,7 @@ export function waysAnswer(
     known: o.known,
     backing: o.lines.filter((l) => l.who === 'Developer' || l.who === 'Ran'),
     written: typed,
+    counted: outsideCommands,
   });
   const ways = firstOf(
     entries,
@@ -410,7 +454,8 @@ export function waysAnswer(
 
 /**
  * The ways that hold in the answer to a review, by the rules of `waysAnswer` but for the quote. `lines`: the comments
- * as the agent was given them; a step rests on at least one of them, and no way repeats eight words in a row of any.
+ * as the agent was given them; a step rests on at least one of them, and no way repeats eight words in a row of any,
+ * nor between backticks unless the reviewer put them there.
  * Null when it is not the form's object.
  */
 export function reviewAnswer(
@@ -425,7 +470,12 @@ export function reviewAnswer(
   const comments = o.lines.filter((l) => l.who === 'Reviewer');
   return firstOf(
     ways,
-    judgeOf({ known: o.known, backing: comments, written: comments }),
+    judgeOf({
+      known: o.known,
+      backing: comments,
+      written: comments,
+      counted: outsideQuoted,
+    }),
     WAY_LIMITS.reviewed,
   );
 }

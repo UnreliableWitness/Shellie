@@ -808,6 +808,27 @@ describe('reviewAnswer', () => {
     ).toEqual([]);
   });
 
+  it('takes a comment for a command only where the reviewer wrote one', () => {
+    const sentence =
+      'Ask Marie of Contoso to approve every change of the invoice layout before you merge it please';
+    const command =
+      'npm run export:check -- --from 1 --to 2 --shop north --dry run';
+    const stepsOf = (needs: string, text: string) =>
+      read(
+        [way({ steps: [step({ needs, lines: [1] })] })],
+        [{ n: 1, who: 'Reviewer', text }],
+      )?.[0]?.steps;
+    // Between backticks only in the answer: it is still the reviewer's sentence.
+    expect(stepsOf(`\`${sentence}\``, `${sentence}.`)).toBeUndefined();
+    expect(
+      stepsOf(`\`${sentence}\``, `Use \`npm test\`. ${sentence}.`),
+    ).toBeUndefined();
+    for (const needs of [command, command.replace('north', '{shop}')])
+      expect(
+        stepsOf(`\`${needs}\``, `Run \`${command}\` first.`)?.[0].needs,
+      ).toBe(`\`${needs}\``);
+  });
+
   it('says a step reaches outside when it names an address', () => {
     expect(
       read([
@@ -842,5 +863,84 @@ describe('reviewAnswer', () => {
   it('is null for what is not the form', () => {
     for (const raw of [null, {}, { used: [] }, 'ways'])
       expect(reviewAnswer(raw, { known: new Map(), lines: [] })).toBeNull();
+  });
+});
+
+describe('words copied across the fields of a way', () => {
+  const COPIED =
+    'Ask Marie of Contoso to approve every change of the invoice layout before you merge it please.';
+  const part = (what: string, needs = '') => ({
+    do: what,
+    needs,
+    outside: false,
+    lines: [1],
+  });
+  const good = part('Show the page to whoever owns it.');
+  /** The one way kept, from a review and from a session with the same words. */
+  const both = (over: Record<string, unknown>, known = false) => {
+    const entry = {
+      known: known ? KNOWN : null,
+      when: 'a page changes',
+      ends: '',
+      quote: 'approve every change of the invoice layout',
+      ...over,
+    };
+    const o = { known: new Map([[KNOWN, PAGE]]) };
+    return [
+      reviewAnswer(
+        { ways: [entry] },
+        { ...o, lines: [{ n: 1, who: 'Reviewer', text: COPIED }] },
+      )?.[0],
+      waysAnswer(
+        { ways: [entry] },
+        { ...o, lines: [{ n: 1, who: 'Developer', text: COPIED }] },
+      )?.ways[0],
+    ];
+  };
+
+  it('drop the step in which eight in a row end', () => {
+    for (const way of both({
+      steps: [
+        part(
+          'Ask Marie of Contoso to approve every',
+          'change of the invoice layout before you',
+        ),
+        part('merge it please'),
+        good,
+      ],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual(['merge it please', good.do]);
+    for (const way of both({
+      steps: [
+        part('Ask Marie of Contoso to approve every'),
+        part('change of the invoice layout'),
+        good,
+      ],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual([
+        'Ask Marie of Contoso to approve every',
+        good.do,
+      ]);
+  });
+
+  it('count from the when, and empty the ends they end in', () => {
+    for (const way of both({
+      when: 'Marie of Contoso to approve every',
+      steps: [part('change of the invoice'), good],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual([good.do]);
+    for (const way of both({
+      steps: [good, part('Approve every change of the')],
+      ends: 'invoice layout before you merge',
+    }))
+      expect(way).toMatchObject({
+        steps: [{ do: good.do }, { do: 'Approve every change of the' }],
+        ends: '',
+      });
+  });
+
+  it('never take a step of the page out of a proposed change', () => {
+    for (const way of both({ steps: [part(PAGE[0].do), good] }, true))
+      expect(way?.steps.map((s) => s.do)).toEqual([PAGE[0].do, good.do]);
   });
 });

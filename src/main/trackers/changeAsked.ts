@@ -15,7 +15,7 @@ export async function followedByPush<T extends { at: string }>(
 
 /** The most comments of a pull request given with their text, and the most of each. */
 const COMMENTS_MAX = 30;
-const TEXT_MAX = 1000;
+export const TEXT_MAX = 1000;
 
 /**
  * The comments as `PullsPart.reviewed` gives them: of `said`, those with words that led to a change, which of a

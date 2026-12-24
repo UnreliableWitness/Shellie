@@ -42,6 +42,7 @@ import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
 import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
+import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import {
   joinUsed,
@@ -481,10 +482,13 @@ export function createWaysHooks(d: {
       return { skip: NOT_READ };
     }
     const mask = maskFor(d.matcher(found.repoIds));
+    // A comment that was cut may end in half a secret, which no mask would know: its last word goes.
+    const whole = (text: string) =>
+      text.length < TEXT_MAX ? text : text.replace(/\S*$/, '');
     // Masked before it is put on one line, as a session's turns are.
     const lines = found.comments
       .flatMap(({ text, file }) => {
-        const said = oneLine(mask(text));
+        const said = oneLine(mask(whole(text)));
         const on = file === null ? '' : oneLine(mask(file));
         return said ? [on ? `${said} (on ${on})` : said] : [];
       })

@@ -1306,6 +1306,23 @@ describe('the look at a review', () => {
     expect(t.calls[0].input).not.toContain(secret);
   });
 
+  it('leaves the last word out of a comment that was cut, which can be half a secret', async () => {
+    const cut = `${'word '.repeat(196)}key hunter2-hunter2`.slice(0, 1000);
+    expect(cut).toHaveLength(999);
+    const t = await reviewing(
+      () => answer([]),
+      async () => ({
+        comments: [said(`${cut}-`), said('Short hunter')],
+        repoIds: [],
+      }),
+    );
+    t.hooks.startReviews();
+    await t.done(1);
+    const lines = given(t.calls[0].input).review!.split('\n');
+    expect(lines[0]).toMatch(/word key$/);
+    expect(lines[1]).toBe('[2] **Reviewer:** Short hunter');
+  });
+
   it('runs no agent and lets go of it when there is no comment', async () => {
     const t = await reviewing(
       () => answer([]),
