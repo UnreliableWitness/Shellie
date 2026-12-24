@@ -53,6 +53,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  signalsReady,
   usesReady,
   waysReady,
 } from './shared/brain';
@@ -106,6 +107,10 @@ import {
   workComments,
 } from './main/brain/ways/ends';
 import { createWaysDigestHook } from './main/brain/ways/digest';
+import { createFigures } from './main/brain/ways/figures';
+import { maskFor } from './main/sessions/workDigest';
+import { givenInFull, workKey } from './shared/ways';
+import { taskWork } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -228,7 +233,12 @@ import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
 import { CostServerStore } from './main/costServer/CostServerStore';
-import { attributionContext } from './main/ledger/attribute';
+import {
+  attributionContext,
+  costProject,
+  repoNameOnGithub,
+  workItemNumber,
+} from './main/ledger/attribute';
 import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
@@ -1639,6 +1649,52 @@ async function boot(): Promise<void> {
         repo: { place: pull.project, name: pull.repo },
       };
     };
+    /** The stored secrets of these repositories; null when there are none. */
+    const matcherOf = (repoIds: string[]) => {
+      const stored = LeakMatcher.from(secrets.allValues(repoIds));
+      return stored.empty ? null : stored;
+    };
+    /** The connection of the task's work item, and the item's number; null without either. */
+    const itemOf = (task: Task) => {
+      const id = workItemNumber(task.workItem?.id);
+      const at = taskConnectionId(task, repos.list());
+      const conn = connections.list().find((c) => c.id === at);
+      return conn && id !== null ? { conn, id } : null;
+    };
+    /** What the work of a task cost, once it ended (`createEndsPass`). */
+    const workFigures = () =>
+      createFigures({
+        records: async () => {
+          // The last requests of the work may not be in yet; a pass reads only what is new.
+          await ledger.pass();
+          await ledger.ready();
+          return ledgerStore.values();
+        },
+        item: (task) => {
+          const item = itemOf(task);
+          if (!item) return null;
+          const home = repos.list().find((r) => r.id === task.repoId);
+          return {
+            organization: item.conn.organizationUrl,
+            // As the ledger attributes it.
+            project: costProject(
+              item.conn,
+              task.workItem,
+              home ? repoNameOnGithub(home) : '',
+            ),
+            workItemId: item.id,
+          };
+        },
+        tags: async (task) => {
+          const item = itemOf(task);
+          if (!item) return null;
+          const { conn, id } = item;
+          const place = task.workItem?.project || conn.project;
+          const { items } = trackers.tracker(conn.id);
+          const repo = conn.provider === 'github' ? place : null;
+          return (await items.forBot(place, id, repo))?.tags ?? null;
+        },
+      });
     const wayEnds = createUseEnds({
       git,
       brain: (id) => brains.get(id),
@@ -1653,14 +1709,12 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       queue: waysQueue,
       turns: (w) => workTurns(w.sessions),
-      matcher: (repoIds) => {
-        const stored = LeakMatcher.from(secrets.allValues(repoIds));
-        return stored.empty ? null : stored;
-      },
+      matcher: matcherOf,
       usesReady: (id) => {
         const b = brains.get(id);
         return !!b && usesReady(b);
       },
+      signalsReady: wayEnds.isSignals,
       comments: workComments({
         task: taskOf,
         build: buildOf,
@@ -2646,6 +2700,21 @@ async function boot(): Promise<void> {
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
+      gaveWays: async (task, brainId) => {
+        const brain = brains.get(brainId);
+        if (!brain || !signalsReady(brain) || !givenInFull(task.ways).length)
+          return;
+        await waysQueue.watchGiven(
+          {
+            brainId,
+            work: workKey(task),
+            taskId: task.id,
+            buildId: task.botBuild ?? null,
+            since: new Date().toISOString(),
+          },
+          (had) => had.taskId !== null && taskOf(had.taskId) !== undefined,
+        );
+      },
       buildSessions: (taskId) =>
         sessionsOf({
           rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],
@@ -3086,6 +3155,17 @@ async function boot(): Promise<void> {
             return pulls.ended(repo, pull, opts);
           },
           startReviews: () => waysHooks.startReviews(),
+          signals: {
+            ready: wayEnds.isSignals,
+            title: (task) => {
+              const { title, repoIds } = taskWork(task, {
+                brainId: '',
+                sessions: [],
+              });
+              return maskFor(matcherOf(repoIds))(title);
+            },
+            figures: workFigures,
+          },
           ...wayEnds,
         }),
       );

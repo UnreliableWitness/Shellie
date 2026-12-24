@@ -10,7 +10,7 @@ import {
 import { prWebUrl } from '../../services/azureRepos';
 import type { HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
-import { followedByPush, reviewedOf } from '../changeAsked';
+import { askedRounds, reviewedOf } from '../changeAsked';
 import { pickPr, toPrPulse } from './prPulse';
 
 /** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
@@ -184,12 +184,16 @@ export function azurePulls(
           counts(r.id) &&
           ['changes-asked', 'rejected'].includes(voteOf(r.vote)),
       );
-      if (stands) return { status: 'completed', asked: true };
-      const asked = await followedByPush(
+      const rounds = await askedRounds(
         countedOf(await client.pullRequestComments(...at), counts),
         () => client.pullRequestVersions(...at),
       );
-      return { status: 'completed', asked: asked.length > 0 };
+      return {
+        status: 'completed',
+        asked: stands || rounds > 0,
+        rounds,
+        mergedAt: pr.closedDate ?? '',
+      };
     },
     reviewed: async (repo, pull, { authorCounts = false } = {}) => {
       const at = [repo.place, pull.repositoryId, pull.id] as const;

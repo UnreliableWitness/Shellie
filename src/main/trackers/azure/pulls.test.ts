@@ -342,7 +342,7 @@ describe('azurePulls.ended', () => {
   });
   const merged = (reviewers: RawPrDetail['reviewers'] = []) =>
     client.pullRequestDetail.mockResolvedValue(
-      detail({ status: 'completed', reviewers }),
+      detail({ status: 'completed', closedDate: at(20), reviewers }),
     );
   const pushedAt = (...hours: number[]) =>
     client.pullRequestVersions.mockResolvedValue(
@@ -393,7 +393,11 @@ describe('azurePulls.ended', () => {
     merged();
     client.pullRequestComments.mockResolvedValue(comments);
     pushedAt(...pushes);
-    expect(await ended()).toEqual({ status: 'completed', asked });
+    expect(await ended()).toMatchObject({
+      status: 'completed',
+      asked,
+      mergedAt: at(20),
+    });
   });
 
   it.each([
@@ -405,12 +409,16 @@ describe('azurePulls.ended', () => {
     ['a group’s vote, which repeats a member’s', -5, 'team', true, false],
   ])('merged with %s', async (_name, vote, id, isContainer, asked) => {
     merged([{ id, vote, isContainer }]);
-    expect(await ended()).toEqual({ status: 'completed', asked });
+    expect(await ended()).toMatchObject({
+      status: 'completed',
+      asked,
+      mergedAt: at(20),
+    });
   });
 
   it('merged with a service’s vote for changes', async () => {
     merged([{ id: 'scan', vote: -5, isContainer: false, isService: true }]);
-    expect(await ended()).toEqual({ status: 'completed', asked: false });
+    expect(await ended()).toMatchObject({ status: 'completed', asked: false });
   });
 
   describe('when the author counts', () => {
@@ -426,20 +434,55 @@ describe('azurePulls.ended', () => {
         comment({ authorId: 'author', ...over }),
       ]);
       pushedAt(...pushes);
-      expect(await counted()).toEqual({ status: 'completed', asked });
+      expect(await counted()).toMatchObject({
+        status: 'completed',
+        asked,
+        mergedAt: at(20),
+      });
     });
 
     it('merged with their vote for changes', async () => {
       merged([{ id: 'author', vote: -5, isContainer: false }]);
-      expect(await counted()).toEqual({ status: 'completed', asked: true });
+      expect(await counted()).toMatchObject({
+        status: 'completed',
+        asked: true,
+      });
     });
+  });
+
+  it.each<[string, number[], number[], number]>([
+    ['nothing was asked', [], [9, 12], 0],
+    ['no push came after', [13], [9, 12], 0],
+    ['two comments came before one push', [10, 11], [9, 12, 13], 1],
+    ['every push had its own comment', [10, 13, 15], [9, 12, 14, 16], 3],
+  ])('counts the rounds when %s', async (_name, asked, pushes, rounds) => {
+    merged();
+    client.pullRequestComments.mockResolvedValue(
+      asked.map((h) => comment({ publishedAt: at(h) })),
+    );
+    pushedAt(...pushes);
+    expect(await ended()).toEqual({
+      status: 'completed',
+      asked: rounds > 0,
+      rounds,
+      mergedAt: at(20),
+    });
+  });
+
+  it('counts the rounds before a vote that still stood', async () => {
+    merged([{ id: 'ann', vote: -5, isContainer: false }]);
+    client.pullRequestComments.mockResolvedValue([comment()]);
+    pushedAt(9, 12);
+    expect(await ended()).toMatchObject({ asked: true, rounds: 1 });
+    client.pullRequestComments.mockResolvedValue([]);
+    expect(await ended()).toMatchObject({ asked: true, rounds: 0 });
   });
 
   it('needs the push times only when a comment counts', async () => {
     merged();
     const e = new AdoError('http', '/x', 'no', 500);
     client.pullRequestVersions.mockRejectedValue(e);
-    expect(await ended()).toEqual({ status: 'completed', asked: false });
+    expect(await ended()).toMatchObject({ status: 'completed', asked: false });
     client.pullRequestComments.mockResolvedValue([comment()]);
     await expect(ended()).rejects.toBe(e);
   });

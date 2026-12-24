@@ -1195,7 +1195,34 @@ describe('githubPulls.ended', () => {
       false,
     ],
   ])('merged with %s', async (_name, o, asked) => {
-    expect(await setup(o).ended()).toEqual({ status: 'completed', asked });
+    expect(await setup(o).ended()).toMatchObject({
+      status: 'completed',
+      asked,
+      mergedAt: at(20),
+    });
+  });
+
+  it.each<[string, Parameters<typeof setup>[0], number]>([
+    ['nothing was asked', { pushes: [11, 13] }, 0],
+    [
+      'two comments came before one push',
+      {
+        talk: [comment(), comment({ created_at: at(11) })],
+        pushes: [11, 13, 14],
+      },
+      1,
+    ],
+    [
+      'every push had its own comment',
+      {
+        talk: [comment(), comment({ created_at: at(14) })],
+        reviews: [review('CHANGES_REQUESTED', { submitted_at: at(16) })],
+        pushes: [11, 13, 15, 17],
+      },
+      3,
+    ],
+  ])('counts the rounds when %s', async (_name, o, rounds) => {
+    expect(await setup(o).ended()).toMatchObject({ rounds });
   });
 
   const own = by('ann');
@@ -1228,7 +1255,7 @@ describe('githubPulls.ended', () => {
     'when the author counts, merged with %s, then a push',
     async (_name, o, asked) => {
       const { ended } = setup({ ...o, pushes: [11, 13] });
-      expect(await ended({ authorCounts: true })).toEqual({
+      expect(await ended({ authorCounts: true })).toMatchObject({
         status: 'completed',
         asked,
       });
@@ -1280,7 +1307,11 @@ describe('githubPulls.ended', () => {
         talk: [comment({ body: 'In the talk' })],
         pushes: [11],
       });
-      expect(await ended()).toEqual({ status: 'completed', asked: true });
+      expect(await ended()).toMatchObject({
+        status: 'completed',
+        asked: true,
+        rounds: 0,
+      });
       expect(await reviewed()).toEqual([
         words('Whole review'),
         words('On a line', 'src/made-up.ts'),
@@ -1347,6 +1378,8 @@ describe('githubPulls.ended', () => {
     expect(await setup({}).ended()).toEqual({
       status: 'completed',
       asked: false,
+      rounds: 0,
+      mergedAt: at(20),
     });
     await expect(setup({ talk: [comment()] }).ended()).rejects.toThrow(
       TrackerError,

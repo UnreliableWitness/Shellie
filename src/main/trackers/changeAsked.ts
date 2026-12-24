@@ -8,9 +8,30 @@ export async function followedByPush<T extends { at: string }>(
   asked: T[],
   versions: () => Promise<BotPrVersion[]>,
 ): Promise<T[]> {
+  return (await withPush(asked, versions)).map((a) => a.asked);
+}
+
+/** Those of `asked` that a push came after, each with the time of the first one. */
+async function withPush<T extends { at: string }>(
+  asked: T[],
+  versions: () => Promise<BotPrVersion[]>,
+): Promise<{ asked: T; push: number }[]> {
   if (asked.every((a) => isNaN(Date.parse(a.at)))) return [];
-  const pushed = (await versions()).map((v) => Date.parse(v.createdAt));
-  return asked.filter((a) => pushed.some((t) => t > Date.parse(a.at)));
+  const pushed = (await versions())
+    .map((v) => Date.parse(v.createdAt))
+    .sort((a, b) => a - b);
+  return asked.flatMap((a) => {
+    const push = pushed.find((t) => t > Date.parse(a.at));
+    return push === undefined ? [] : [{ asked: a, push }];
+  });
+}
+
+/** How many times a change was asked and then pushed: all that was asked before the same push is one round. */
+export async function askedRounds(
+  asked: { at: string }[],
+  versions: () => Promise<BotPrVersion[]>,
+): Promise<number> {
+  return new Set((await withPush(asked, versions)).map((a) => a.push)).size;
 }
 
 /**

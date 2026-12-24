@@ -3,11 +3,26 @@
  * (`WaysQueue.watched`) and asks the tracker now and then how its pull requests ended; the answer goes into the use's
  * file. Work that ended after a change was asked, or not accepted, has its review read then (`waysHooks.ts`), once. Work
  * without an answer in `WAY_RECORD.watchDays` stays a use without an end.
+ *
+ * From skills 26 on (`signalsReady`) work is watched from the moment its task was given ways: when it ends and nobody
+ * looked back at it, its use is written here, and every end comes with what the work cost (`figures.ts`).
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
-import { reviewReady, usesReady, type Brain } from '../../../shared/brain';
+import {
+  reviewReady,
+  signalsReady,
+  usesReady,
+  type Brain,
+} from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
-import { WAY_RECORD, type WayEnd, type WayUse } from '../../../shared/ways';
+import {
+  givenInFull,
+  WAY_RECORD,
+  workKey,
+  type WayEnd,
+  type WayUse,
+  type WorkFigures,
+} from '../../../shared/ways';
 import type { PullRequestRef, Task } from '../../../shared/types';
 import { taskWorkspaces } from '../../../shared/workspaces';
 import type { GitClient } from '../../services/GitClient';
@@ -16,7 +31,8 @@ import { COMMENTS_MAX } from '../../trackers/changeAsked';
 import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
-import { endUse, findUse } from './store';
+import type { HowMerged } from './figures';
+import { endUse, findUse, keepUse } from './store';
 import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
@@ -86,6 +102,20 @@ export const workComments =
  */
 export type EndAnswer = 'ended' | 'done-already' | 'gone' | 'later';
 
+/** A use of work nobody looked back at, to be written with its end. */
+export type FreshUse = Omit<WayUse, 'install' | 'end' | 'endAt'>;
+/** What is written with an end from skills 26 on. */
+export type EndMore = { figures: WorkFigures; fresh?: FreshUse };
+
+/** What was found of work that ended. `review`: to be read should it not have ended well; null when it is not to be. */
+type Found = {
+  end: WayEnd;
+  review: ReviewWork | null;
+  task: Task | undefined;
+  how: HowMerged;
+  fresh?: FreshUse;
+};
+
 export function createEndsPass(d: {
   queue: WaysQueue;
   now: () => Date;
@@ -108,6 +138,7 @@ export function createEndsPass(d: {
     work: string,
     end: WayEnd,
     still: () => boolean,
+    more?: EndMore,
   ) => Promise<EndAnswer>;
   /** Whether an end can be written into the brain now; until then nothing is asked for it. Absent: always. */
   canEnd?: (brainId: string) => boolean;
@@ -115,56 +146,139 @@ export function createEndsPass(d: {
   canReview: (brainId: string) => boolean;
   /** Queues the jobs for the reviews that wait; after every pass, so one that could not be read is tried again. */
   startReviews: () => void;
+  /** What a brain that is `ready` for it also gets; absent: none is. */
+  signals?: {
+    ready: (brainId: string) => boolean;
+    /** The title of the task's work without secrets: it goes into the brain. */
+    title: (task: Task) => string;
+    /** Gathers what work cost, for one pass (`createFigures`). */
+    figures: () => (
+      task: Task | undefined,
+      how: HowMerged,
+    ) => Promise<WorkFigures>;
+  };
 }) {
+  const ageOf = (at: string) => d.now().getTime() - Date.parse(at);
+  // A date that cannot be read counts as long ago.
+  const isOver = (at: string) => !(ageOf(at) < WAY_RECORD.watchDays * DAY_MS);
+
   /**
-   * How the work ended, and the review to read should it not have ended well; `wait` while that is not known, `stop`
-   * when it never will be. Throws when a tracker does.
+   * The use to write of work that has none, once it is done; `wait` while it goes on or is still to be looked back at,
+   * `stop` when there is none to write. Its `at` is when the work was done.
    */
-  const look = async (
+  const freshUse = async (
     w: Watched,
-  ): Promise<{ end: WayEnd; review: ReviewWork } | 'wait' | 'stop'> => {
-    const age = d.now().getTime() - Date.parse(w.since);
-    // A date that cannot be read counts as long ago.
-    if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
+    signals: NonNullable<typeof d.signals>,
+  ): Promise<{ use: FreshUse; buildId: string | null } | 'wait' | 'stop'> => {
+    const task = w.taskId === null ? undefined : d.task(w.taskId);
+    const given = givenInFull(task?.ways);
+    if (!task || !given.length) return 'stop';
+    // Its branch got another name since: a look back kept its use under that one.
+    const key = workKey(task);
+    if (key !== w.work) {
+      const other = await d.use(w.brainId, key);
+      if (other !== 'gone') return other === 'unreadable' ? 'wait' : 'stop';
+    }
+    const buildId = w.buildId ?? task.botBuild ?? null;
+    const build = buildId === null ? undefined : d.build(buildId);
+    const isBots = build !== undefined && isEnded(build);
+    const at = task.finishedAt ?? (isBots ? build.endedAt : null);
+    if (at === null) return 'wait';
+    if (isOver(at)) return 'stop';
+    const isWaiting = d.queue
+      .pending(w.brainId)
+      .some((p) => p.work === w.work || p.work === key);
+    if (isWaiting) return 'wait';
+    return {
+      use: {
+        format: 1,
+        work: w.work,
+        title: signals.title(task),
+        at,
+        by: isBots ? 'bot' : 'person',
+        ways: [],
+        given,
+        looked: false,
+      },
+      buildId,
+    };
+  };
+
+  /**
+   * How the work ended; `wait` while that is not known, `stop` when it never will be. Throws when a tracker does.
+   */
+  const look = async (watched: Watched): Promise<Found | 'wait' | 'stop'> => {
+    let w = watched;
+    const signals = d.signals?.ready(w.brainId) ? d.signals : null;
+    // Without a use yet, the days count from when the work was done.
+    if (!signals && isOver(w.since)) return 'stop';
     if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
     // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
-    const use = await d.use(w.brainId, w.work);
-    if (use === 'unreadable') return 'wait';
-    if (use === 'gone' || use.end !== null) return 'stop';
+    const kept = await d.use(w.brainId, w.work);
+    if (kept === 'unreadable') return 'wait';
+    let use: FreshUse;
+    let fresh: FreshUse | undefined;
+    if (kept !== 'gone') {
+      if (kept.end !== null || isOver(w.since)) return 'stop';
+      use = kept;
+    } else {
+      const made = signals ? await freshUse(w, signals) : 'stop';
+      if (typeof made === 'string') return made;
+      use = fresh = made.use;
+      w = { ...w, buildId: made.buildId, since: use.at };
+    }
     const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
     const taskId = w.taskId ?? build?.taskId ?? null;
-    const review = { ...w, taskId, title: use.title, by: use.by };
+    // Work nobody asked to learn from teaches nothing by its review either.
+    const review = fresh
+      ? null
+      : { ...w, taskId, title: use.title, by: use.by };
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
+    // Read anew each time: a pull request may have been opened since.
+    const task = taskId === null ? undefined : d.task(taskId);
+    const found = { review, task, ...(fresh ? { fresh } : {}) };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
-      return { end: 'bad', review };
-    // Read anew each time: a pull request may have been opened since.
-    const task = taskId === null ? undefined : d.task(taskId);
+      return { ...found, end: 'bad', how: { mergedAt: null, rounds: null } };
     if (!task) return 'stop';
     // The build of a finished task ends soon, and only then says whether it was ready.
     if (build && !isEnded(build) && build.state !== 'failed') return 'wait';
     const pulls = pullsOf(task, build);
     if (!pulls.length)
-      return build?.state === 'let-go' || age >= NO_PULL_DAYS * DAY_MS
+      return build?.state === 'let-go' ||
+        ageOf(w.since) >= NO_PULL_DAYS * DAY_MS
         ? 'stop'
         : 'wait';
     let end: WayEnd = 'good';
+    let mergedAt: string | null = null;
+    // Of the pull requests that were merged: one closed without merging does not say.
+    let rounds: number | null = null;
     for (const p of pulls) {
       // A bot's pull request is opened as the person, whose review of it is a colleague's.
       const e = await d.ended(task, p, { authorCounts: isBots });
       if (e.status === 'active') return 'wait';
       if (e.status === 'abandoned') end = 'bad';
-      else if (e.asked && end === 'good') end = 'mixed';
+      else {
+        if (e.asked && end === 'good') end = 'mixed';
+        rounds = (rounds ?? 0) + e.rounds;
+        if (mergedAt === null || Date.parse(e.mergedAt) > Date.parse(mergedAt))
+          mergedAt = e.mergedAt;
+      }
     }
-    return { end, review };
+    return {
+      ...found,
+      end,
+      how: { mergedAt: end === 'bad' ? null : mergedAt, rounds },
+    };
   };
 
   const pass = async (signal?: AbortSignal) => {
     await d.queue.load();
     let ended = 0;
+    const figures = d.signals?.figures();
     for (const w of d.queue.watched()) {
       if (signal?.aborted) break;
       try {
@@ -172,10 +286,15 @@ export function createEndsPass(d: {
         // The work may be finished once more while the tracker is asked: that is looked at the next time.
         const still = () => !signal?.aborted && d.queue.isWatched(w);
         if (found === 'wait' || !still()) continue;
-        const answer =
-          found === 'stop'
-            ? found
-            : await d.end(w.brainId, w.work, found.end, still);
+        let answer: EndAnswer | 'stop' = 'stop';
+        if (found !== 'stop') {
+          const { end, task, how, fresh } = found;
+          const more: [EndMore?] =
+            figures && d.signals?.ready(w.brainId)
+              ? [{ figures: await figures(task, how), ...(fresh && { fresh }) }]
+              : [];
+          answer = await d.end(w.brainId, w.work, end, still, ...more);
+        }
         if (answer === 'later') continue;
         if (answer === 'ended') ended += 1;
         const isAsked =
@@ -226,7 +345,7 @@ export function startEndsPass(
   };
 }
 
-/** `use`, `end`, `canEnd` and `canReview` of the pass, on this computer's brains. */
+/** `use`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
   brain: (id: string) => Brain | undefined;
@@ -240,6 +359,10 @@ export function createUseEnds(d: {
     canEnd: (brainId: string): boolean => {
       const b = d.brain(brainId);
       return !b || (!b.archived && !shellieOutdated(b) && usesReady(b));
+    },
+    isSignals: (brainId: string): boolean => {
+      const b = d.brain(brainId);
+      return !!b && signalsReady(b);
     },
     /** Only a brain that is here: there is no other to teach. */
     canReview: (brainId: string): boolean => {
@@ -261,6 +384,7 @@ export function createUseEnds(d: {
       work: string,
       end: WayEnd,
       still: () => boolean,
+      { figures, fresh }: Partial<EndMore> = {},
     ): Promise<EndAnswer> => {
       const dir = d.brain(brainId)?.path;
       if (dir === undefined) return 'gone';
@@ -270,12 +394,17 @@ export function createUseEnds(d: {
         // The job that held the brain may have kept the work anew.
         if (!still()) return 'later';
         const use = await findUse(dir, work, install);
-        if (use === 'gone') return use;
         if (use === 'unreadable') return 'later';
         const at = d.now().toISOString();
-        if (!(await endUse(d.git, dir, work, install, end, at)))
+        if (use === 'gone') {
+          if (!fresh) return use;
+          const ended = { ...fresh, ...figures, install, end, endAt: at };
+          await keepUse(d.git, dir, ended);
+        } else if (!(await endUse(d.git, dir, work, install, end, at, figures)))
           return 'done-already';
-        d.event('brain.ways.end', { end, by: use.by });
+        // It tells of work in which ways were followed.
+        else if (use.ways.length)
+          d.event('brain.ways.end', { end, by: use.by });
         d.changed(brainId);
         return 'ended';
       });
