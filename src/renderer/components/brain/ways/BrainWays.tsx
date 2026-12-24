@@ -19,7 +19,8 @@ import { OlderSessions, TrainingStep, useTraining } from './Training';
 import { useProposals } from './useProposals';
 import { useWaysAct, type Ways } from './useWays';
 import { WayList } from './WayList';
-import { weekLine } from './wayWords';
+import { Beside } from './WayText';
+import { givenLine, weekLine } from './wayWords';
 
 /**
  * The Ways of working tab: what a way is, the three steps and whose turn it is, what waits for a look one at a time,
@@ -189,13 +190,15 @@ function Waiting({ rows, toDo }: { rows: number; toDo: number }) {
       <p className="brain-ways-fact">
         <span>{line}</span>
         {toDo > 0 && (
-          <HelpTip label={line}>
-            <p>
-              New ways, and changes to ways you have, that you did not keep or
-              leave out yet. A way found in more than one task counts once. A
-              change that you are asked about after another is not counted.
-            </p>
-          </HelpTip>
+          <Beside>
+            <HelpTip label={line}>
+              <p>
+                New ways, and changes to ways you have, that you did not keep or
+                leave out yet. A way found in more than one task counts once. A
+                change that you are asked about after another is not counted.
+              </p>
+            </HelpTip>
+          </Beside>
         )}
       </p>
       <p className="muted small">
@@ -205,7 +208,7 @@ function Waiting({ rows, toDo }: { rows: number; toDo: number }) {
   );
 }
 
-/** The third step: how many ways agents get, and what changed in the last week. */
+/** The third step: how many ways agents get, of which lists, and what changed in the last week. */
 function Given({ view }: { view: WaysView }) {
   const given = view.ways.filter(
     (w) => w.state !== 'removed' && w.state !== 'doubtful',
@@ -218,24 +221,29 @@ function Given({ view }: { view: WaysView }) {
     <>
       <p className="brain-ways-fact">
         <span>{line}</span>
-        <HelpTip label={line}>
-          <p>
-            Your rules, the proven ways, those being tried, and the ones that
-            work but are costly. Doubtful and removed ways are not given. An
-            agent gets only the ways that fit its task.
-          </p>
-        </HelpTip>
+        <Beside>
+          <HelpTip label={line}>
+            <p>
+              Your rules, the proven ways, those being tried, and the ones that
+              work but are costly. Doubtful and removed ways are not given. An
+              agent gets only the ways that fit its task.
+            </p>
+          </HelpTip>
+        </Beside>
       </p>
+      {given > 0 && <p className="muted small">{givenLine(view.ways)}</p>}
       {week ? (
         <p className="muted small">
           <span>{week}</span>
-          <HelpTip label={week}>
-            <p>
-              How many ways, in the last 7 days. Proven and doubtful follow how
-              tasks ended. Feedback came back means a reviewer asked again for
-              something a way already says.
-            </p>
-          </HelpTip>
+          <Beside>
+            <HelpTip label={week}>
+              <p>
+                How many ways, in the last 7 days. Proven and doubtful follow
+                how tasks ended. Feedback came back means a reviewer asked again
+                for something a way already says.
+              </p>
+            </HelpTip>
+          </Beside>
         </p>
       ) : (
         <p className="muted small">

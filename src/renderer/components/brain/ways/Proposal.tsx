@@ -9,7 +9,7 @@ import { HelpTip } from '../../ui/HelpTip';
 import { trackBrain } from '../brainActions';
 import { useWayDraft } from './lookStore';
 import { fromLine, keepLine, kindOf } from './lookWords';
-import type { ReviewRow, RowState } from './reviewRows';
+import { hasWords, type ReviewRow, type RowState } from './reviewRows';
 import { useOpener, WayForm } from './WayForm';
 import { SeenTip, UsedIn, Worded, WayText } from './WayText';
 import { stepMarks, whenLine } from './wayWords';
@@ -62,7 +62,6 @@ export function Proposal({
 }) {
   const [draft, onDraft] = useWayDraft(brainId, row.key, row);
   const id = useId();
-  const opener = useOpener(draft !== null);
   const { kind, lost, tasks } = row;
   /** The way as the brain has it. */
   const now = ways.find((w) => w.page === row.page) ?? null;
@@ -72,12 +71,15 @@ export function Proposal({
   const change = kind === 'change' ? now : null;
   const held = state === 'held';
   const canKeep = !lost && !held;
-  const editable = canKeep && (kind === 'new' || kind === 'change');
+  const editable = hasWords(row, state);
+  /** The open form; not one of a row whose words cannot be kept now, which is there again once they can. */
+  const editing = editable ? draft : null;
+  const opener = useOpener(editing !== null);
   const otherWhen = change && whenOf(change.when) !== whenOf(words.when);
-  const marks = change && stepMarks(change.steps, (draft ?? words).steps);
-  const own = draft ? (
+  const marks = change && stepMarks(change.steps, (editing ?? words).steps);
+  const own = editing ? (
     <WayForm
-      draft={draft}
+      draft={editing}
       labelledBy={id}
       onDraft={onDraft}
       save="Keep it with these words"
@@ -199,7 +201,7 @@ export function Proposal({
         </p>
       )}
       <div className="brain-ways-choose">
-        {!draft && (
+        {!editing && (
           <>
             {canKeep && (
               <button
@@ -225,20 +227,23 @@ export function Proposal({
                 Change the words first
               </button>
             )}
-            <button
-              type="button"
-              className="btn"
-              aria-describedby={id}
-              onClick={() => onChoose(false)}
-            >
-              Leave it out
-            </button>
-            {!canKeep && onLater && (
-              <button type="button" className="btn" onClick={onLater}>
-                Decide later
-              </button>
-            )}
           </>
+        )}
+        <button
+          type="button"
+          className="btn"
+          aria-describedby={id}
+          onClick={() => {
+            onDraft(null);
+            onChoose(false);
+          }}
+        >
+          Leave it out
+        </button>
+        {!canKeep && onLater && (
+          <button type="button" className="btn" onClick={onLater}>
+            Decide later
+          </button>
         )}
         {onBack && (
           <button type="button" className="btn btn-ghost" onClick={onBack}>

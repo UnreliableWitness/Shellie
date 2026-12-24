@@ -5476,10 +5476,7 @@ button.brain-reads-row:hover {
 .brain-ways-stage > .brain-ways-line {
   margin-top: 6px;
 }
-/* Its tip stays beside it when it takes two lines. */
 .brain-ways-fact {
-  display: flex;
-  align-items: center;
   font-size: 15px;
   font-weight: 600;
 }
@@ -5642,10 +5639,7 @@ button.brain-reads-row:hover {
   margin: 0;
   padding-left: 22px;
 }
-.brain-way-outside {
-  white-space: nowrap;
-}
-.brain-way-followed {
+.brain-ways-nowrap {
   white-space: nowrap;
 }
 .brain-ways code {

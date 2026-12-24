@@ -1,13 +1,37 @@
+import type { ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
 import type { WayFigures, WayRecord, WayStep } from '../../../../shared/ways';
 import { HelpTip } from '../../ui/HelpTip';
 import { endsOf, figuresLine, otherWayLine, recordLine } from './wayWords';
 
+/** Code, with each option (`--rows`) in one piece: a line may break after its dashes otherwise. */
+const code = (text: string) =>
+  text.split(/((?<!\S)-[\w-]*)/).map((part, i) =>
+    i % 2 ? (
+      <span key={i} className="brain-ways-nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+
 /** Text of a way: what stands between backticks as code, all else as it is. */
 export const Worded = ({ text }: { text: string }) =>
   text
     .split(/`([^`]+)`/)
-    .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+    .map((part, i) => (i % 2 ? <code key={i}>{code(part)}</code> : part));
+
+/**
+ * Around the `?` after a line: it goes to the next line only together with the last word. The joiner holds it to the
+ * word, the class holds the button to the joiner.
+ */
+export const Beside = ({ children }: { children: ReactNode }) => (
+  <span className="brain-ways-nowrap">
+    {'\u2060'}
+    {children}
+  </span>
+);
 
 const OUTSIDE = 'Reaches another system';
 
@@ -28,6 +52,8 @@ export function WayText({
     const r = record?.[i];
     return r && r.of > 0 ? `followed ${r.followed} of ${r.of}` : null;
   };
+  /** Its figure says what all of them count. */
+  const firstFollowed = steps.findIndex((_, i) => followed(i));
   return (
     <>
       <ol className="brain-way-steps">
@@ -41,13 +67,24 @@ export function WayText({
             <Worded text={s.do} />{' '}
             {followed(i) && (
               <>
-                <span className="muted small brain-way-followed">
+                <span className="muted small brain-ways-nowrap">
                   {followed(i)}
+                  {i === firstFollowed && (
+                    <HelpTip label={followed(i) ?? ''}>
+                      <p>
+                        Of the tasks that used this way as it is now, and where
+                        Shellie knows which steps were followed, how many
+                        carried out this step. It can be fewer than the tasks
+                        the way was used in: those from before its last change,
+                        and those of ways folded into it, are not counted here.
+                      </p>
+                    </HelpTip>
+                  )}
                 </span>{' '}
               </>
             )}
             {s.outside && (
-              <span className="brain-way-outside">
+              <span className="brain-ways-nowrap">
                 <span className="tag tag-muted">{OUTSIDE}</span>
                 <HelpTip label={OUTSIDE}>
                   <p>
@@ -90,11 +127,6 @@ export function UsedIn({ record }: { record: WayRecord }) {
             Still open also counts work whose end Shellie no longer looks for.
             This is a hint, not proof: the whole task&apos;s end is counted for
             every way followed in it.
-          </p>
-          <p>
-            &quot;followed 5 of 6&quot; beside a step: it was followed in 5 of
-            the 6 tasks since the way last changed where Shellie knows which
-            steps were.
           </p>
         </HelpTip>
       )}

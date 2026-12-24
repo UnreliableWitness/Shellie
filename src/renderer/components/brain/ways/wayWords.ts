@@ -169,6 +169,20 @@ export function shortRecord({
   return `${of}, ${used === 1 ? '' : 'all '}accepted`;
 }
 
+/** The ways agents get, counted by the list each is in; a list without any is left out. */
+export function givenLine(ways: readonly Pick<WayRow, 'state'>[]): string {
+  const count = (...states: WayState[]) =>
+    ways.filter((w) => states.includes(w.state)).length;
+  const ideas = count('proven', 'trying');
+  const rules = count('pinned');
+  const costly = count('costly');
+  return [
+    ...(ideas ? [plural(ideas, 'idea')] : []),
+    ...(rules ? [plural(rules, 'rule')] : []),
+    ...(costly ? [`${costly} costly`] : []),
+  ].join(', ');
+}
+
 /** What changed in the last 7 days, counted in ways; what no way did is left out, and null is said of a week without any. */
 export function weekLine({
   proven,

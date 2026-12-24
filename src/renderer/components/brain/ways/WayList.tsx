@@ -22,7 +22,7 @@ const GROUPS: readonly {
 }[] = [
   {
     id: 'given',
-    name: 'Given to agents',
+    name: 'Ideas for agents',
     states: ['proven', 'trying'],
     about:
       'Agents get these as ideas for work that fits. A proven way went well in at least 3 accepted tasks; one being tried has not yet.',

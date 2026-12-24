@@ -9,6 +9,7 @@ import { HelpTip } from '../../ui/HelpTip';
 import { JobFixButton } from '../JobFailure';
 import { Failed, Loading } from '../../ui/LoadState';
 import { useWaysAct } from './useWays';
+import { Beside } from './WayText';
 
 /** Why a training paused, in plain words. */
 const pausedWords = (
@@ -144,7 +145,7 @@ export function TrainingStep({
         <>
           <p className="brain-ways-fact">
             <span role="status">{reading}</span>
-            {tip}
+            <Beside>{tip}</Beside>
           </p>
           <p className="muted small">What it finds waits for you in step 2.</p>
           <div className="brain-ways-line">{stop}</div>
@@ -154,7 +155,7 @@ export function TrainingStep({
         <>
           <p className="brain-ways-fact">
             <span role="status">{`Paused at task ${at} of ${of}.`}</span>
-            {tip}
+            <Beside>{tip}</Beside>
           </p>
           {reason && (
             <p className="small">
@@ -188,7 +189,9 @@ export function TrainingStep({
                 ? `Read ${s.alreadyRead} of your ${s.alreadyRead === 1 ? 'task' : 'tasks'}`
                 : 'No tasks read yet'}
             </span>
-            <CountedTip survey={s} />
+            <Beside>
+              <CountedTip survey={s} />
+            </Beside>
           </p>
           {s.work > 0 ? (
             <>
@@ -260,35 +263,30 @@ export function OlderSessions({
   first,
 }: {
   training: Training;
-  /** The first step has the button already. */
+  /** Nothing was learned yet: the first step says it, with the button. */
   first: boolean;
 }) {
   const s = t.survey;
   if (!s) return null;
   return (
     <>
-      {s.work > 0 && (
+      {s.work > 0 && !first && (
         <p className="muted">
-          {olderWords(s, first)}
-          <CountedTip survey={s} />
-          {!first && (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="link"
-                aria-disabled={t.busy || undefined}
-                onClick={() => {
-                  if (t.busy) return;
-                  // Its progress, or why it did not start, shows there.
-                  t.title.current?.focus();
-                  t.train();
-                }}
-              >
-                Read older tasks
-              </button>
-            </>
-          )}
+          {olderWords(s)}
+          <CountedTip survey={s} />{' '}
+          <button
+            type="button"
+            className="link"
+            aria-disabled={t.busy || undefined}
+            onClick={() => {
+              if (t.busy) return;
+              // Its progress, or why it did not start, shows there.
+              t.title.current?.focus();
+              t.train();
+            }}
+          >
+            Read older tasks
+          </button>
         </p>
       )}
       <Folders
@@ -330,11 +328,11 @@ const dayMonth = (day: string): string => {
   });
 };
 
-const olderWords = (s: TrainingSurvey, first: boolean): string => {
+const olderWords = (s: TrainingSurvey): string => {
   const sessions = plural(s.sessions.claude + s.sessions.opencode, 'session');
   const from = s.from ? `, back to ${dayMonth(s.from)}` : '';
   const tasks = `the ${plural(s.work, 'older task')} on this computer, in ${sessions}${from}`;
-  return `Shellie can ${first ? '' : 'also '}read ${tasks}. It shows you what it found before anything goes into the brain. ${keepsWords(s)}`;
+  return `Shellie can also read ${tasks}. It shows you what it found before anything goes into the brain. ${keepsWords(s)}`;
 };
 
 /** The folders Shellie could not place, and those a person placed here, in one order: a row stays where it is. */

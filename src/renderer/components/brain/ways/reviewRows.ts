@@ -160,6 +160,10 @@ export type RowState =
   | 'waited'
   | 'late';
 
+/** Whether a person can change the words of a row before it goes in, as it stands now. */
+export const hasWords = (r: ReviewRow, state: RowState): boolean =>
+  !r.lost && state !== 'held' && (r.kind === 'new' || r.kind === 'change');
+
 export function rowStates(
   rows: ReviewRow[],
   opened: Ticks,

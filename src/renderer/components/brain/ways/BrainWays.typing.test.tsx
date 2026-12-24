@@ -7,7 +7,7 @@ import { BrainWays } from './BrainWays';
 import { resetLooks } from './lookStore';
 import { useWays } from './useWays';
 
-/** The first step of every body drawn. */
+/** The first step of every body drawn, and every text of a heading. */
 const drawn = vi.hoisted(() => [] as string[]);
 vi.mock('./WayText', async (original) => {
   const real = await original<typeof import('./WayText')>();
@@ -16,6 +16,10 @@ vi.mock('./WayText', async (original) => {
     WayText: (props: Parameters<typeof real.WayText>[0]) => {
       drawn.push(props.steps[0]?.do ?? '');
       return real.WayText(props);
+    },
+    Worded: (props: Parameters<typeof real.Worded>[0]) => {
+      drawn.push(props.text);
+      return real.Worded(props);
     },
   };
 });
@@ -96,7 +100,8 @@ describe('BrainWays: what is drawn again', () => {
       drawn.length = 0;
       await userEvent.type(box, 'abcdefghij');
       expect(box).toHaveValue('abcdefghij');
-      expect(drawn).toEqual([]);
+      // Only the heading of the one being changed.
+      expect(drawn.filter((text) => text !== name)).toEqual([]);
     },
   );
 

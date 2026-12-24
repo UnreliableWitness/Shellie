@@ -64,20 +64,24 @@ export function fromLine(r: ReviewRow): string {
   return said.join(' ');
 }
 
-/** What keeping it does. */
+/** What keeping it does, and what leaving it out does. */
 export const keepLine = (r: ReviewRow): string => {
   switch (r.kind) {
     case 'new':
-      return 'Keep it and agents get it as an idea for similar work.';
+      return 'Keep it and agents get it as an idea for similar work. Leave it out and Shellie does not propose it for this situation again.';
     case 'change':
-      return 'Keep it and the proposed words replace those the brain has.';
+      return 'Keep it and the proposed words replace those the brain has. Leave it out and the way stays as it is.';
     case 'again':
-      return 'Keep it and this counts for the way; its words stay as they are.';
+      return `Keep it and this counts for the way; its words stay as they are. Leave it out and ${
+        r.tasks.length + r.reviews.length > 1
+          ? 'these times do'
+          : 'this time does'
+      } not count.`;
     case 'merge':
       return `Keep it and ${
         r.drop.length === 1
           ? 'the other one is'
           : `the other ${r.drop.length} are`
-      } folded into the first.`;
+      } folded into the first. Leave it out and the ways stay apart.`;
   }
 };

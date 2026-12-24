@@ -7,12 +7,12 @@ import {
   type Ref,
 } from 'react';
 import { plural } from '../../../../shared/text';
-import type { WaysView, WayWords } from '../../../../shared/ways';
+import { whenOf, type WaysView, type WayWords } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
-import { END, lookNow, updateLook, useLook, type LookState } from './lookStore';
+import { END, updateLook, useLook, type LookState } from './lookStore';
 import { Proposal } from './Proposal';
-import { tickRow, type ReviewRow, type RowState } from './reviewRows';
+import { hasWords, tickRow, type ReviewRow, type RowState } from './reviewRows';
 import type { Proposals } from './useProposals';
 import { useWaysAct } from './useWays';
 import { Worded } from './WayText';
@@ -21,7 +21,7 @@ import { cleanWords, lacking, sameWords, whenLine } from './wayWords';
 /**
  * What waits for a person's look, one proposal at a time, then what they made of it. Nothing is written before they say
  * so there: only what they kept goes into the brain, in the words they made of it. One they said nothing about is
- * neither kept nor dropped.
+ * neither kept nor dropped, and words in a form that is still open are not sent.
  */
 export function Look({
   brainId,
@@ -101,13 +101,12 @@ export function Look({
   const accept = async () => {
     if (busy) return;
     setTried(true);
-    const now = lookNow(brainId);
-    if (unfinishedOf(kept, now)) return;
+    if (lackingOf(kept, words)) return;
     setWaits(undefined);
     setSending(true);
     const keep = kept.flatMap((r) =>
       r.ids.map((way) => {
-        const own = wordsOf(r, now);
+        const own = wordsOf(r, words);
         return way === r.key && !sameWords(own, r)
           ? { id: way, way: cleanWords(own) }
           : { id: way };
@@ -167,7 +166,7 @@ export function Look({
         title="Your look"
         beside={
           <>
-            <span className="muted">{`${index + 1} of ${rows.length}`}</span>
+            <span className="muted">{`Proposal ${index + 1} of ${rows.length}`}</span>
             {canSend && (
               <button type="button" className="link" onClick={() => go(END)}>
                 Finish here
@@ -238,7 +237,16 @@ export function Look({
             : `${held} changes wait for another of the same way. You are asked about them after.`}
         </p>
       )}
-      {tried && <Unfinished brainId={brainId} kept={kept} onOpen={go} />}
+      <Unfinished
+        brainId={brainId}
+        rows={rows.filter((r) => hasWords(r, states.get(r.key) ?? 'open'))}
+        whenIn={(r) =>
+          (r.kind === 'change' && ways.find((w) => w.page === r.page)?.when) ||
+          wordsOf(r, words).when
+        }
+        onOpen={go}
+      />
+      {tried && <Lacking kept={kept} words={words} onOpen={go} />}
       {problem}
       {said}
       <div className="brain-ways-choose">
@@ -283,35 +291,72 @@ function Card({
   );
 }
 
-type Worked = Pick<LookState, 'drafts' | 'words'>;
-/** The words that are sent: those of the open form, else those a person kept, else as they were found. */
-const wordsOf = (r: ReviewRow, { drafts, words }: Worked): WayWords =>
-  drafts.get(r.key) ?? words.get(r.key) ?? r;
-/** Whether a row has words a person can change before it goes in. */
-const hasWords = (r: ReviewRow): boolean =>
-  !r.lost && (r.kind === 'new' || r.kind === 'change');
-/** The first kept row that lacks words. */
-const unfinishedOf = (kept: ReviewRow[], look: Worked) =>
-  kept.find((r) => hasWords(r) && lacking(wordsOf(r, look)));
+type Words = LookState['words'];
+/** The words that are sent: those a person kept, else as they were found. Never those of an open form. */
+const wordsOf = (r: ReviewRow, words: Words): WayWords => words.get(r.key) ?? r;
+/** The first kept row that lacks words, and what it lacks. */
+function lackingOf(kept: ReviewRow[], words: Words) {
+  for (const row of kept) {
+    const lacks = hasWords(row, 'ticked') && lacking(wordsOf(row, words));
+    if (lacks) return { row, lacks };
+  }
+  return null;
+}
 
-/** Which kept row lacks words, and what. */
+/** The proposals whose form is still open: what is in it is not sent. */
 function Unfinished({
   brainId,
-  kept,
+  rows,
+  whenIn,
   onOpen,
 }: {
   brainId: string;
-  kept: ReviewRow[];
+  /** Those whose form can be shown. */
+  rows: ReviewRow[];
+  /** When it applies, as its heading says it. */
+  whenIn: (row: ReviewRow) => string;
   onOpen: (key: string) => void;
 }) {
   const drafts = useLook(brainId, (l) => l.drafts);
-  const words = useLook(brainId, (l) => l.words);
-  const row = unfinishedOf(kept, { drafts, words });
-  if (!row) return null;
+  const id = useId();
+  return rows
+    .filter((r) => drafts.has(r.key))
+    .map((r) => (
+      <p key={r.key}>
+        <span id={`${id}-${r.key}`}>
+          {'Your unfinished change to "'}
+          <Worded text={whenOf(whenIn(r))} />
+          {'" is not included.'}
+        </span>{' '}
+        <button
+          type="button"
+          className="link"
+          aria-describedby={`${id}-${r.key}`}
+          onClick={() => onOpen(r.key)}
+        >
+          Go to it
+        </button>
+      </p>
+    ));
+}
+
+/** Which kept row lacks words, and what. */
+function Lacking({
+  kept,
+  words,
+  onOpen,
+}: {
+  kept: ReviewRow[];
+  words: Words;
+  onOpen: (key: string) => void;
+}) {
+  const found = lackingOf(kept, words);
+  if (!found) return null;
+  const { row, lacks } = found;
   return (
     <p className="brain-error small" role="alert">
       <Worded text={whenLine(row)} />
-      {`: ${lacking(wordsOf(row, { drafts, words }))} Or leave it out. `}
+      {`: ${lacks} Or leave it out. `}
       <button type="button" className="link" onClick={() => onOpen(row.key)}>
         Go to it
       </button>
