@@ -5387,29 +5387,18 @@ button.brain-reads-row:hover {
   text-decoration: none;
 }
 
-/* Ways of working: the training on this computer's sessions, then the ways by how sure they are. */
+/* Ways of working: the three steps, the look one proposal at a time, then the ways as rows. */
 .brain-ways {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   outline: none;
 }
 .brain-view-ways p {
   margin: 0;
 }
-.brain-ways > .brain-card {
-  gap: 12px;
-  padding: 16px;
-  cursor: default;
-}
-.brain-ways > .brain-card:hover {
-  border-color: var(--line);
-}
-.brain-ways > .brain-card > h2:focus {
-  outline: none;
-}
 .brain-ways .helptip {
-  margin-left: 6px;
+  margin: 0 3px 0 6px;
 }
 .brain-view-ways .btn[aria-disabled='true'] {
   opacity: 0.6;
@@ -5426,54 +5415,225 @@ button.brain-reads-row:hover {
   margin: 0;
   padding: 0;
 }
-.brain-ways-fold {
-  display: inline-flex;
+.brain-ways h2,
+.brain-ways h3,
+.brain-ways h4,
+.brain-ways h5 {
+  margin: 0;
+  outline: none;
+}
+.brain-ways h3 {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.brain-ways-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain-ways-intro h2 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+/* Sentences to read: no longer than the eye follows, whatever the window. */
+.brain-ways-prose,
+.brain-ways-why > p {
+  max-width: 100ch;
+  line-height: 1.5;
+}
+.brain-ways-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.brain-ways-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  overflow-wrap: anywhere;
+}
+.brain-ways-stage.is-turn {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.brain-ways-stage > h3 {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.brain-ways-stage.is-turn > h3 {
+  font-weight: 600;
+  color: var(--link);
+}
+.brain-ways-stage > .brain-ways-line {
+  margin-top: 6px;
+}
+/* Its tip stays beside it when it takes two lines. */
+.brain-ways-fact {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.brain-ways-look {
+  gap: 14px;
+  padding: 20px;
+}
+.brain-ways-look-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.brain-ways-look-head > h3 {
+  margin-right: auto;
+}
+.brain-ways-why {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain-ways-kind {
+  font-weight: 600;
+  color: var(--link);
+}
+/* Nobody asked for it: said as plainly as the rest. */
+.brain-ways-kind.is-own {
+  color: var(--text);
+}
+.brain-ways-kind > .tag {
+  margin-left: 10px;
+  font-weight: 400;
+}
+.brain-ways-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+.brain-ways-proposal > h4 {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.brain-ways-choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.brain-ways-privacy {
+  flex: 1 1 280px;
+}
+.brain-ways-all {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.brain-ways-filters {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 0;
+}
+.brain-ways-filters button {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--bg-card);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.brain-ways-filters button:hover {
+  background: var(--btn-hover);
+}
+.brain-ways-filters button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.brain-ways-rows {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+}
+.brain-way + .brain-way {
+  border-top: 1px solid var(--line);
+}
+.brain-way-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.brain-ways-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
-  gap: 12px;
+.brain-way-line:hover {
+  background: var(--bg-hover);
 }
-.brain-way {
+.brain-way-when {
+  flex: 1 1 320px;
+  font-weight: 600;
+}
+.brain-way-state {
+  flex: 0 0 130px;
+}
+.brain-way-state.is-warn {
+  color: var(--warn);
+}
+.brain-way-record {
+  flex: 1 1 240px;
+}
+.brain-way-caret {
+  flex: 0 0 76px;
+  text-align: right;
+}
+.brain-way-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  gap: 10px;
+  padding: 4px 16px 16px;
   overflow-wrap: anywhere;
-  /* There can be hundreds: only those near the window are laid out and drawn. */
-  content-visibility: auto;
-  contain-intrinsic-height: auto 280px;
 }
-.brain-way:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+.brain-way-figures {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-/* The buttons of the cards of one row stand on one line. */
+/* A step's number and its buttons, in a form. */
 .brain-way-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
-  margin-top: auto;
 }
-.brain-way-seen,
-.brain-ways-from {
+.brain-way-seen {
   margin-right: auto;
-}
-.brain-ways-from {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 .brain-way-steps {
   display: flex;
@@ -5487,9 +5647,6 @@ button.brain-reads-row:hover {
 }
 .brain-way-followed {
   white-space: nowrap;
-}
-.brain-way-state {
-  display: inline-block;
 }
 .brain-ways code {
   padding: 1px 4px;
@@ -5540,39 +5697,7 @@ button.brain-reads-row:hover {
 .brain-ways-folders .mono {
   overflow-wrap: anywhere;
 }
-.brain-ways-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.brain-ways-review > li {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  content-visibility: auto;
-  contain-intrinsic-height: auto 180px;
-  /* The focus rings of what stands at its edge. */
-  overflow-clip-margin: 6px;
-}
-.brain-ways-review > li > label {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-/* Under the heading, not under its tick. */
-.brain-ways-found {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  margin: 6px 0 0 30px;
-  overflow-wrap: anywhere;
-}
 /* The ways a merge would fold into the one that stays. */
-.brain-ways-list h3 {
-  display: inline;
-}
 .brain-ways-others {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
@@ -5609,18 +5734,6 @@ button.brain-reads-row:hover {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.brain-ways-beside h4 {
-  margin: 0;
-}
-/* What was found can be long: the button stays in sight. */
-.brain-ways-accept {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  position: sticky;
-  /* At the window's edge: under the view's own 32px of padding. */
-  bottom: -32px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  background: var(--bg-card);
+.brain-ways-beside h5 {
+  font-weight: 600;
 }

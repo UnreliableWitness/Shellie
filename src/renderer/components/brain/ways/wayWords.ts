@@ -4,6 +4,7 @@ import {
   ratioWords,
   sameSteps,
   WAY_LIMITS,
+  WAY_RECORD,
   wayLine,
   whenOf,
   type RatioWords,
@@ -27,23 +28,53 @@ export const whenLine = (w: { when: string }): string => {
 export const endsOf = (s: string): string =>
   wayLine(s, WAY_LIMITS.ends).replace(/^(?:ends well )?when\s+/i, '');
 
-const STATE_WORDS: Record<Exclude<WayState, 'costly'>, string> = {
-  pinned: 'Pinned',
+/** What a row says of its way's state. */
+export const STATE_WORDS: Record<WayState, string> = {
+  pinned: 'Your rule',
   proven: 'Proven',
-  trying: 'Worth trying',
-  doubtful: 'Doubtful: not given to agents',
+  trying: 'Being tried',
+  costly: 'Works, but costly',
+  doubtful: 'Doubtful',
   removed: 'Removed',
 };
 
-/** What a card says of its way's state; of a costly one in what it is. */
-export function stateLine({
+/** What a way's state means for agents, and what a person can do when it goes badly. */
+export function aboutLine({
   state,
   figures: { dear, slow },
 }: Pick<WayRow, 'state' | 'figures'>): string {
-  if (state !== 'costly') return STATE_WORDS[state];
-  if (dear && slow) return 'Accepted, but dear and slow';
-  return slow ? 'Accepted, but slow' : 'Accepted, but dear';
+  switch (state) {
+    case 'pinned':
+      return 'This is a rule: agents follow these steps.';
+    case 'proven':
+      return 'Agents get it as an idea: they may take a better route and say why.';
+    case 'trying':
+      return `Agents get it as an idea. It becomes proven after ${WAY_RECORD.proven} accepted tasks that used it.`;
+    case 'costly':
+      return `The work was accepted, but it ${
+        dear && slow
+          ? 'costs clearly more and takes clearly longer than'
+          : slow
+            ? 'takes clearly longer than'
+            : 'costs clearly more than'
+      } similar work. Agents still get it, last. Change its steps, make it a rule to keep it as it is, or remove it.`;
+    case 'doubtful':
+      return `The last ${WAY_RECORD.doubt} tasks that used it were not accepted, so agents no longer get it. Change it, make it a rule to give it again, or remove it.`;
+    case 'removed':
+      return 'Agents do not get it. It is kept so Shellie does not propose it again.';
+  }
 }
+
+/** The four lists of ways a person can choose from. */
+export type WayGroup = 'given' | 'decide' | 'rules' | 'removed';
+export const groupOf = (state: WayState): WayGroup =>
+  state === 'pinned'
+    ? 'rules'
+    : state === 'removed'
+      ? 'removed'
+      : state === 'costly' || state === 'doubtful'
+        ? 'decide'
+        : 'given';
 
 const COSTS: Record<RatioWords, string> = {
   less: 'Costs less than similar work.',
@@ -101,25 +132,57 @@ export function recordLine(r: WayRecord): string {
   return `Used in ${plural(r.used, 'task')}: ${said.join(', ')}.`;
 }
 
-/** What changed in the last 7 days, in ways; what no way did is left out, and null is said of a week without any. */
+const COST_OF: Record<RatioWords, string> = {
+  less: 'Less than the cost',
+  'about the same': 'About the cost',
+  'about one and a half times': 'About one and a half times the cost',
+  'about twice': 'About twice the cost',
+  'more than twice': 'More than twice the cost',
+};
+
+/** A way's record in a few words, for its row; the whole of it stands under the row (`recordLine`, `figuresLine`). */
+export function shortRecord({
+  state,
+  record: { used, good, mixed, bad },
+  figures: { cost, time, dear, slow },
+}: Pick<WayRow, 'state' | 'record' | 'figures'>): string {
+  if (state === 'costly') {
+    const said = [
+      ...(dear && cost !== null
+        ? [`${COST_OF[ratioWords(cost)]} of similar work`]
+        : []),
+      ...(slow && time !== null
+        ? [`${TAKES[ratioWords(time)].join(' ')} similar work`]
+        : []),
+    ];
+    if (said.length === 2)
+      return `${said[0]}, and ${TAKES[ratioWords(time ?? 0)][0].toLowerCase()}`;
+    if (said.length) return said[0];
+  }
+  if (!used) return 'Not used yet';
+  if (state === 'doubtful' && bad)
+    return `${bad} of ${plural(used, 'task')} not accepted`;
+  const accepted = good + mixed;
+  const of = `Used in ${plural(used, 'task')}`;
+  if (!accepted) return `${of}, none accepted${bad ? '' : ' yet'}`;
+  if (accepted < used) return `${of}, ${accepted} accepted`;
+  return `${of}, ${used === 1 ? '' : 'all '}accepted`;
+}
+
+/** What changed in the last 7 days, counted in ways; what no way did is left out, and null is said of a week without any. */
 export function weekLine({
   proven,
   doubtful,
   cameBack,
 }: WaysWeek): string | null {
-  const ways = (n: number) => plural(n, 'way');
   const said = [
-    ...(proven.length ? [`${ways(proven.length)} became proven`] : []),
-    ...(doubtful.length
-      ? [
-          `${proven.length ? doubtful.length : ways(doubtful.length)} became doubtful`,
-        ]
-      : []),
+    ...(proven.length ? [`${proven.length} became proven`] : []),
+    ...(doubtful.length ? [`${doubtful.length} became doubtful`] : []),
     ...(cameBack.length
-      ? [`feedback came back on ${ways(cameBack.length)}`]
+      ? [`feedback came back on ${cameBack.length} of them`]
       : []),
   ];
-  return said.length ? `This week: ${said.join(', ')}.` : null;
+  return said.length ? `Last week: ${said.join(', ')}.` : null;
 }
 
 /** A step being changed: `key` tells it apart while it moves. */

@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
 import type { WayFigures, WayRecord, WayStep } from '../../../../shared/ways';
 import { HelpTip } from '../../ui/HelpTip';
@@ -141,37 +140,39 @@ export function Figures({ figures }: { figures: WayFigures }) {
   );
 }
 
-/** "Seen in N tasks" and what that counts. `named`: the tasks stand beside the figure, not behind the `?`. */
-export function SeenIn({
+/** What "in N tasks" counts, where a way was seen. */
+export const SeenTip = ({
   tasks,
-  named = false,
+  list = false,
 }: {
   tasks: { work: string; title: string }[];
-  named?: boolean;
-}) {
-  const seen = `Seen in ${plural(tasks.length, 'task')}`;
-  let list: ReactNode = null;
-  if (!named && tasks.length > 0)
-    list = (
+  /** The tasks are not named beside it. */
+  list?: boolean;
+}) => (
+  <HelpTip label={`Seen in ${plural(tasks.length, 'task')}`}>
+    <p>
+      How many different tasks showed this: a person asked their agent for it, a
+      reviewer asked for it, or an agent took it by itself in work that was
+      accepted. What a bot was asked is not counted.
+    </p>
+    {list && tasks.length > 0 && (
       <ul>
         {tasks.map((s) => (
           <li key={s.work}>{s.title}</li>
         ))}
       </ul>
-    );
-  return (
-    <span className="muted small brain-way-seen">
-      <span>
-        {named ? `${seen}: ${tasks.map((s) => s.title).join(', ')}` : seen}
-      </span>
-      <HelpTip label={seen}>
-        <p>
-          How many different tasks showed this: a person asked their agent for
-          it, a reviewer asked for it, or an agent took it by itself in work
-          that was accepted. What a bot was asked is not counted.
-        </p>
-        {list}
-      </HelpTip>
-    </span>
-  );
-}
+    )}
+  </HelpTip>
+);
+
+/** "Seen in N tasks" and what that counts, with the tasks. */
+export const SeenIn = ({
+  tasks,
+}: {
+  tasks: { work: string; title: string }[];
+}) => (
+  <p className="muted small">
+    <span>{`Seen in ${plural(tasks.length, 'task')}`}</span>
+    <SeenTip tasks={tasks} list />
+  </p>
+);

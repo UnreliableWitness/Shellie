@@ -1,0 +1,255 @@
+import { useId, type Ref } from 'react';
+import {
+  whenOf,
+  type WayRow,
+  type WaysView,
+  type WayWords,
+} from '../../../../shared/ways';
+import { HelpTip } from '../../ui/HelpTip';
+import { trackBrain } from '../brainActions';
+import { useWayDraft } from './lookStore';
+import { fromLine, keepLine, kindOf } from './lookWords';
+import type { ReviewRow, RowState } from './reviewRows';
+import { useOpener, WayForm } from './WayForm';
+import { SeenTip, UsedIn, Worded, WayText } from './WayText';
+import { stepMarks, whenLine } from './wayWords';
+
+/** A way that would be folded into another. */
+function Other({ way }: { way: WayRow }) {
+  const id = useId();
+  return (
+    <li aria-labelledby={id}>
+      <p id={id}>
+        <Worded text={whenLine(way)} />
+      </p>
+      <UsedIn record={way.record} />
+      <details className="brain-ways-steps">
+        <summary className="muted small">Show steps</summary>
+        <WayText steps={way.steps} ends={way.ends} />
+      </details>
+    </li>
+  );
+}
+
+/** One proposal of the look: what it is, why it is here, the way itself, and what a person can say to it. */
+export function Proposal({
+  brainId,
+  row,
+  ways,
+  words,
+  state,
+  heading,
+  onChoose,
+  onUndo,
+  onLater,
+  onBack,
+}: {
+  brainId: string;
+  row: ReviewRow;
+  ways: WaysView['ways'];
+  /** The words as they are, or as a person made them. */
+  words: WayWords;
+  state: RowState;
+  heading: Ref<HTMLHeadingElement>;
+  /** Kept, with these words when a person changed them, or left out. */
+  onChoose: (keep: boolean, words?: WayWords) => void;
+  /** Takes back what was said. */
+  onUndo: () => void;
+  /** On to the next without a word; null when there is none. */
+  onLater: (() => void) | null;
+  /** To the one before; null at the first. */
+  onBack: (() => void) | null;
+}) {
+  const [draft, onDraft] = useWayDraft(brainId, row.key, row);
+  const id = useId();
+  const opener = useOpener(draft !== null);
+  const { kind, lost, tasks } = row;
+  /** The way as the brain has it. */
+  const now = ways.find((w) => w.page === row.page) ?? null;
+  const others = row.drop.flatMap(
+    (page) => ways.find((w) => w.page === page) ?? [],
+  );
+  const change = kind === 'change' ? now : null;
+  const held = state === 'held';
+  const canKeep = !lost && !held;
+  const editable = canKeep && (kind === 'new' || kind === 'change');
+  const otherWhen = change && whenOf(change.when) !== whenOf(words.when);
+  const marks = change && stepMarks(change.steps, (draft ?? words).steps);
+  const own = draft ? (
+    <WayForm
+      draft={draft}
+      labelledBy={id}
+      onDraft={onDraft}
+      save="Keep it with these words"
+      onSave={(w) => {
+        onDraft(null);
+        onChoose(true, w);
+      }}
+      onCancel={() => onDraft(null)}
+    />
+  ) : (
+    <>
+      {otherWhen && (
+        <p>
+          <Worded text={whenLine(words)} />
+        </p>
+      )}
+      <WayText steps={words.steps} ends={words.ends} marks={marks?.changed} />
+      {marks?.moved && (
+        <p className="muted">The same steps, in another order.</p>
+      )}
+      {change?.ends && !words.ends && (
+        <p className="muted">It no longer says how it ends well.</p>
+      )}
+    </>
+  );
+  const tag =
+    state === 'late'
+      ? 'New since you opened this'
+      : state === 'waited'
+        ? 'Waited for the change before it'
+        : null;
+  return (
+    <>
+      <div id={`${id}-why`} className="brain-ways-why">
+        <p className={`brain-ways-kind${row.own ? ' is-own' : ''}`}>
+          {kindOf(row)}
+          {kind === 'merge' && (
+            <HelpTip label={kindOf(row)}>
+              <p>
+                The other ways are kept as removed pages. What was seen and used
+                of them counts for the way that stays. You can put one back from
+                Removed.
+              </p>
+            </HelpTip>
+          )}
+          {tag && <span className="tag tag-warn">{tag}</span>}
+        </p>
+        <p>
+          <span>{fromLine(row)}</span>
+          {tasks.length > 0 && <SeenTip tasks={tasks} />}
+          {canKeep && ` ${keepLine(row)}`}
+        </p>
+        {held && (
+          <p>
+            You kept another change of this way. Only one change of a way is
+            taken at a time: you are asked about this one after.
+          </p>
+        )}
+        {lost && (
+          <p>
+            {kind === 'merge'
+              ? 'This is no longer possible: one of these ways has changed since. You can only leave it out.'
+              : 'This change was for a way that has since been folded into another. You can only leave it out.'}
+          </p>
+        )}
+      </div>
+      <div className="brain-ways-proposal">
+        <h4 id={id} ref={heading} tabIndex={-1} aria-describedby={`${id}-why`}>
+          <Worded text={whenLine(change ?? words)} />
+        </h4>
+        {kind === 'new' && own}
+        {change &&
+          (lost ? (
+            <WayText steps={words.steps} ends={words.ends} />
+          ) : (
+            <div className="brain-ways-beside">
+              <div role="group" aria-label="As the brain has it">
+                <h5 className="muted small">As the brain has it</h5>
+                {otherWhen && (
+                  <p>
+                    <Worded text={whenLine(change)} />
+                  </p>
+                )}
+                <WayText
+                  steps={change.steps}
+                  ends={change.ends}
+                  marks={marks?.left}
+                />
+              </div>
+              <div role="group" aria-label="As proposed">
+                <h5 className="muted small">As proposed</h5>
+                {own}
+              </div>
+            </div>
+          ))}
+        {(kind === 'merge' || kind === 'again') && now && (
+          <>
+            <WayText steps={now.steps} ends={now.ends} />
+            <UsedIn record={now.record} />
+          </>
+        )}
+        {others.length > 0 && (
+          <>
+            <p id={`${id}-others`}>Would be folded into it:</p>
+            <ul className="brain-ways-others" aria-labelledby={`${id}-others`}>
+              {others.map((w) => (
+                <Other key={w.page} way={w} />
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+      {(state === 'ticked' || state === 'unticked') && (
+        <p>
+          {state === 'ticked' ? 'You kept this. ' : 'You left this out. '}
+          <button type="button" className="link" onClick={onUndo}>
+            Undo
+          </button>
+        </p>
+      )}
+      <div className="brain-ways-choose">
+        {!draft && (
+          <>
+            {canKeep && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                aria-describedby={id}
+                onClick={() => onChoose(true)}
+              >
+                Keep it
+              </button>
+            )}
+            {editable && (
+              <button
+                ref={opener}
+                type="button"
+                className="btn"
+                aria-describedby={id}
+                onClick={() => {
+                  trackBrain('ways-look-edit');
+                  onDraft({});
+                }}
+              >
+                Change the words first
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn"
+              aria-describedby={id}
+              onClick={() => onChoose(false)}
+            >
+              Leave it out
+            </button>
+            {!canKeep && onLater && (
+              <button type="button" className="btn" onClick={onLater}>
+                Decide later
+              </button>
+            )}
+          </>
+        )}
+        {onBack && (
+          <button type="button" className="btn btn-ghost" onClick={onBack}>
+            Back
+          </button>
+        )}
+        <p className="muted small brain-ways-privacy">
+          Check that no step names a customer, a person or a real record: what
+          you keep is shared with everyone on this brain.
+        </p>
+      </div>
+    </>
+  );
+}
