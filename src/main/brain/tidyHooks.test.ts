@@ -207,9 +207,25 @@ describe("findings on Shellie's own pages", () => {
   });
 
   it('a way of working is set aside too', async () => {
-    found = [finding(1), { ...finding(2), page: 'wiki/way-ask-the-api.md' }];
+    const page = async (name: string, type: string) => {
+      await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'wiki', name),
+        `---\ntype: ${type}\n---\nx\n`,
+      );
+    };
+    await page('way-ask-the-api.md', 'shellieWay');
+    await page('way-of-working.md', 'subject');
+    found = [
+      finding(1),
+      { ...finding(2), page: 'wiki/way-ask-the-api.md' },
+      { ...finding(3), page: 'wiki/way-of-working.md' },
+    ];
     const { fixable, setAside } = await make().sorted(brain, found);
-    expect(fixable.map((f) => f.page)).toEqual(['wiki/p01.md']);
+    expect(fixable.map((f) => f.page)).toEqual([
+      'wiki/p01.md',
+      'wiki/way-of-working.md',
+    ]);
     expect(setAside.map((f) => f.page)).toEqual(['wiki/way-ask-the-api.md']);
   });
 

@@ -130,7 +130,8 @@ describe('keepLearned', () => {
       work: 'item-1',
       title: 'Bug 1: totals',
       at: '2026-12-24T09:00:00.000Z',
-      install: LAPTOP,
+      // No more of the install id than the file's name has.
+      install: 'aaaaaaaa',
       from: 'finish',
       ways: [ASK, SMALL],
     });
@@ -175,6 +176,34 @@ describe('keepLearned', () => {
         { ...know('wiki/../README.md'), title: 'Other' },
       ]),
     ).toEqual([ASK, 'wiki/way-other.md']);
+  });
+
+  it("never writes over a brain's own page with a way's name, nor counts it as a way", async () => {
+    const own = '---\ntitle: Way of working\ntype: subject\n---\nOurs.\n';
+    const OWN = 'wiki/way-of-working.md';
+    await write(OWN, own);
+    await write('wiki/Way-Small-Talk.md', own);
+    await commitAll('own pages');
+    expect(
+      await learn([
+        { ...ask, title: 'Of working' },
+        { ...know(OWN), title: 'Of working' },
+        { ...ask, title: 'Small talk' },
+      ]),
+    ).toEqual([
+      'wiki/way-of-working-2.md',
+      'wiki/way-of-working-3.md',
+      'wiki/way-small-talk-2.md',
+    ]);
+    expect(await read(OWN)).toBe(own);
+    expect(await way(OWN)).toBeUndefined();
+    await expect(setWay(git, dir, OWN, 'pinned')).rejects.toThrow(
+      'no longer in the brain',
+    );
+    await expect(
+      saveWay(git, dir, OWN, { when: 'x', do: 'y' }),
+    ).rejects.toThrow('no longer in the brain');
+    expect(await read(OWN)).toBe(own);
   });
 
   it('gives two ways of one title each a page', async () => {
@@ -326,10 +355,21 @@ describe('wayEditOf', () => {
     expect(await wayEditOf(git, dir)).toBe(sentence);
     await git.run(dir, ['checkout', '--', '.']);
     expect(await wayEditOf(git, dir)).toBeNull();
-    await write(ASK, 'new\n');
+    await write(ASK, '---\ntype: shellieWay\n---\nNew.\n');
     expect(await wayEditOf(git, dir)).toBe(sentence);
     await fs.rm(abs(ASK));
     await write('sources/ways/x.json', '{}');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+  });
+
+  it("is null for a brain's own page with such a name, unless it becomes a way", async () => {
+    const own = '---\ntitle: Way of working\n---\n';
+    await write('wiki/way-of-working.md', `${own}Ours.\n`);
+    expect(await wayEditOf(git, dir)).toBeNull();
+    await commitAll('own page');
+    await write('wiki/way-of-working.md', `${own}Changed.\n`);
+    expect(await wayEditOf(git, dir)).toBeNull();
+    await write('wiki/way-of-working.md', '---\ntype: shellieWay\n---\n');
     expect(await wayEditOf(git, dir)).toBe(sentence);
   });
 

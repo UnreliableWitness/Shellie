@@ -151,7 +151,7 @@ export function renderIndex(
 ): string {
   const out = [`# ${title}`, ''];
   if (intro.length) out.push(...intro, '');
-  const allPages = brainPages.filter((p) => !isWayPage(p.path));
+  const allPages = brainPages.filter((p) => !isWayPage(p));
   const shellie = allPages.filter((p) => isShelliePageType(p.type));
   const pages = allPages.filter((p) => !isShelliePageType(p.type));
   const top = pages.filter((p) => !p.path.slice('wiki/'.length).includes('/'));

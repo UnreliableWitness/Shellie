@@ -529,7 +529,7 @@ describe('brain handlers', () => {
       await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
       await fs.writeFile(
         path.join(v.path, page),
-        '---\ntitle: Small steps\nwhen: A change is large.\n---\n\nSplit it.\n',
+        '---\ntitle: Small steps\ntype: shellieWay\nwhen: A change is large.\n---\n\nSplit it.\n',
       );
       sh(v.path, 'add', '-A');
       sh(v.path, 'commit', '-q', '-m', 'way');
@@ -5941,13 +5941,14 @@ describe('index rebuilds that overlap', () => {
   });
 
   it('takes no way of working for a page the index lists', async () => {
+    realGit();
     const dir = path.join(root, 'brain');
     await scaffoldBrain(git, dir, 'Acme');
-    const add = async (name: string) => {
+    const add = async (name: string, more = '') => {
       const rel = `wiki/${name}.md`;
       await fs.writeFile(
         path.join(dir, rel),
-        `---\ntitle: ${name}\nsummary: s\n---\n\nx\n`,
+        `---\ntitle: ${name}\nsummary: s\n${more}---\n\nx\n`,
       );
       return async () => {
         await git.run(dir, ['add', '--', rel]);
@@ -5961,14 +5962,15 @@ describe('index rebuilds that overlap', () => {
     await git.run(dir, ['commit', '-q', '-m', 'x', '--', 'index.md']);
     const refresh = () =>
       refreshIndex(git, dir, 'Acme', { onlyForPages: true });
-    const commitWay = await add('way-a');
+    const commitWay = await add('way-a', 'type: shellieWay\n');
     expect(await refresh()).toBe(false);
     await commitWay();
     expect(await refresh()).toBe(false);
-    await add('notes');
+    // The brain's own page, whatever its name.
+    await add('way-of-working');
     expect(await refresh()).toBe(true);
     const text = await fs.readFile(index, 'utf8');
-    expect(text).toContain('wiki/notes.md');
+    expect(text).toContain('wiki/way-of-working.md');
     expect(text).not.toContain('way-a');
   });
 });

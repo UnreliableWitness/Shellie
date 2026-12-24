@@ -3,6 +3,7 @@ import {
   SightingSchema,
   WAY_LIMITS,
   isWayPage,
+  isWayPath,
   isWaysFile,
   sightingFile,
   wayState,
@@ -39,10 +40,18 @@ describe('the files of ways of working', () => {
   });
 
   it('knows a way page by its name', () => {
-    expect(isWayPage('wiki/way-ask-the-api.md')).toBe(true);
-    expect(isWayPage('wiki/wayfinding.md')).toBe(false);
-    expect(isWayPage('wiki/digests/way-x.md')).toBe(false);
-    expect(isWayPage('sources/way-x.md')).toBe(false);
+    expect(isWayPath('wiki/way-ask-the-api.md')).toBe(true);
+    expect(isWayPath('wiki/wayfinding.md')).toBe(false);
+    expect(isWayPath('wiki/digests/way-x.md')).toBe(false);
+    expect(isWayPath('sources/way-x.md')).toBe(false);
+  });
+
+  it("is a way by its name and its type: a brain's own page may have either", () => {
+    const is = (path: string, type: string | null) => isWayPage({ path, type });
+    expect(is('wiki/way-ask.md', 'shellieWay')).toBe(true);
+    expect(is('wiki/way-of-working.md', null)).toBe(false);
+    expect(is('wiki/way-of-working.md', 'subject')).toBe(false);
+    expect(is('wiki/notes.md', 'shellieWay')).toBe(false);
   });
 
   it('names a sighting after the work and the install', () => {
@@ -123,6 +132,19 @@ describe('workKey', () => {
     expect(workKey({ ...task, workItem })).toBe('item-412');
     expect(workKey(task)).toBe('branch-feature-pay-now');
     expect(branchWork('feature/Pay now')).toBe(workKey(task));
+  });
+
+  it('names the project of a work item, for numbers count per repository on GitHub', () => {
+    const key = (project: string | null, id: string) =>
+      workKey({
+        ...task,
+        workItem: { id, type: 'Issue', title: 'Pay', url: null, project },
+      });
+    expect(key('Web Shop', '12')).toBe('item-web-shop-12');
+    expect(key('api', '12')).toBe('item-api-12');
+    // It becomes a file name: nothing but letters, digits and dashes.
+    expect(key('acme/web.shop', '../#12')).toBe('item-acme-web-shop-12');
+    expect(key(null, 'A/12')).toBe('item-a-12');
   });
 
   it("is the task's own name without a branch", () => {

@@ -151,7 +151,7 @@ relations:
       );
       fs.writeFileSync(
         path.join(brain, 'wiki', 'way-gone.md'),
-        '---\ntitle: Gone\nwhen: an export changes\nset: removed\n---\n\nNever.\n',
+        '---\ntitle: Gone\nwhen: an export changes\nset: removed\ntype: shellieWay\n---\n\nNever.\n',
       );
       const f = await prep();
       expect(f.hasPage('wiki/way-gone.md')).toBe(false);

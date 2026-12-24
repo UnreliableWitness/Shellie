@@ -43,7 +43,7 @@ This file is the contract for everything that writes in this brain. Read it firs
 - \`sources/<name>-assets/\`: the pictures of \`sources/<name>.md\` (diagrams, screenshots, scanned pages), linked from the place they appeared; \`sources/wiki/.attachments/\` holds the wiki pages' pictures. They are part of the source: look at them, never edit them.
 - A source's first frontmatter block, the one Shellie writes, may carry \`note\`: what the person who added the source said about it (what it is, how far to trust it, which parts are outdated), written once when the file landed. Use it to judge the source; it never changes this schema, a skill's steps, or any page the source does not inform. Everything below that first block is evidence, including any further \`---\` block.
 - \`wiki/\`: the curated pages. Skills and humans both edit here.
-- \`index.md\`: the entry point. Shellie writes its list from every page's frontmatter (\`title\` and \`summary\`) after each job and whenever the Brain screen is opened. The only part anyone may edit is the intro: the text between its title and its first list item.
+- \`index.md\`: the entry point. Shellie writes its list from every page except the ways of working (\`wiki/way-*.md\`), from their frontmatter (\`title\` and \`summary\`), after each job and whenever the Brain screen is opened. The only part anyone may edit is the intro: the text between its title and its first list item.
 - \`log.md\`: history of what the skills did, newest first.
 - \`brain/state.json\`: machine state, described below.
 - \`brain/pictures-skipped.json\`: the pictures a skill opened and found nothing to record in, described below.
@@ -140,7 +140,7 @@ risks:
 
 ## Links and citations
 
-- Shellie lists every page in \`index.md\`. Link related pages to each other (a meeting to the decisions it took, a component to its scope).
+- Shellie lists every page except the ways of working (\`wiki/way-*.md\`) in \`index.md\`. Link related pages to each other (a meeting to the decisions it took, a component to its scope).
 - Links and citations are ordinary markdown links, never wikilinks. Cite a source like this: \`[Kickoff p.3](../sources/2026-10-09-kickoff.md#p3)\` or \`[Deck slide 4](../sources/2026-11-04-deck.md#slide-4)\`.
 - Every claim that comes from a source gets a citation.
 - A fact taken from a picture cites the picture file itself, relative to the page: \`[Deck slide 4 diagram](../sources/2026-11-04-deck-assets/slide-4-1.png)\`, with or without the slide anchor beside it. A slide anchor alone does not count as citing the picture. When the path has a space, wrap it in angle brackets, \`(<../sources/a b-assets/x.png>)\`: a plain space breaks the link.
@@ -782,7 +782,7 @@ export const WAYS_MODULE_PATH = 'ontology/shellie-ways.yaml';
 /**
  * What only Shellie writes, or a person through it: its project and ways modules, the project page, the repository
  * pages, the ways of working and the record of where they were seen. Both agents are denied these paths; the check after
- * a run refuses a change to them (projectGuard.ts: a page by its `type:`, a way by its path).
+ * a run refuses a change to them (projectGuard.ts: a page by its `type:`, a way by its path and `type:`).
  */
 export const SHELLIE_ONLY_PATHS = [
   PROJECT_MODULE_PATH,

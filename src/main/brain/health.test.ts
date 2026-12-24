@@ -267,10 +267,16 @@ describe('brainHealth', () => {
   });
 
   it('a small finding on a way of working is set aside: no tidy may change the page', async () => {
-    await write('wiki/way-ask.md', '---\ntitle: Ask\n---\nAsk.\n');
+    await write(
+      'wiki/way-ask.md',
+      '---\ntitle: Ask\ntype: shellieWay\n---\nAsk.\n',
+    );
+    await write('wiki/way-of-working.md', '---\ntitle: Ours\n---\nOurs.\n');
     await commit('Brain: ways learned');
     const { tidy } = await brainHealth(dir, git, today, false);
     expect(tidy.fixable.map((f) => f.page)).not.toContain('wiki/way-ask.md');
+    // A brain's own page with such a name is tidied as any other.
+    expect(tidy.fixable.map((f) => f.page)).toContain('wiki/way-of-working.md');
     expect(tidy.setAside.map((f) => f.page)).toEqual(['wiki/way-ask.md']);
   });
 

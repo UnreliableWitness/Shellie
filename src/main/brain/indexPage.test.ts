@@ -92,6 +92,13 @@ describe('renderIndex', () => {
     expect(renderIndex('T', [], ways)).toBe('# T\n\n(no pages yet)\n');
   });
 
+  it("lists a brain's own page that only has a way's name", () => {
+    const own = page('way-of-working.md', 'title: Way of working\nsummary: s');
+    expect(renderIndex('T', [], [own])).toContain(
+      '- [Way of working](wiki/way-of-working.md): s',
+    );
+  });
+
   it('keeps an intro and says when there are no pages', () => {
     expect(renderIndex('T', ['Welcome.', '', 'Two lines.'], [])).toBe(
       '# T\n\nWelcome.\n\nTwo lines.\n\n(no pages yet)\n',

@@ -812,6 +812,10 @@ export function projectBrainOf<
 export const SHELLIE_PAGES_REFUSAL =
   "Shellie's project and repository pages are changed in the Project view.";
 
+/** What Shellie answers when a bot or a dream would change or add the page of a way of working. */
+export const WAYS_REFUSAL =
+  'Ways of working are changed on the Ways of working tab.';
+
 /** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [
   'shellieProject',

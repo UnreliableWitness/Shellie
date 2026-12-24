@@ -25,6 +25,7 @@ import {
 } from './project/health';
 import { PROJECT_PAGE, PROJECT_TYPE } from '../../shared/projectPages';
 import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
+import { isWayPage } from '../../shared/ways';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -259,11 +260,12 @@ export async function brainHealth(
       !isShelliePagePath(f.page),
   );
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
+  const ways = new Set(pages.filter(isWayPage).map((p) => p.path));
   return {
     state,
     stateError: error,
     // What a tidy takes care of is apart: `findings` holds what a person acts on.
-    tidy: { ...sortFindings(own, tidyFile), last },
+    tidy: { ...sortFindings(own, tidyFile, ways), last },
     findings: [
       ...own.filter((f) => !TIDY_KINDS.has(f.kind)),
       ...pictureFindings(pictures, now.toISOString()),

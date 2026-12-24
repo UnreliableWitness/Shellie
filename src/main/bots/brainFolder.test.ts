@@ -90,19 +90,27 @@ describe('placeBrain', () => {
     const way = (name: string, when: string, set = '') =>
       fs.writeFile(
         path.join(brainDir, 'wiki', `way-${name}.md`),
-        `---\ntitle: ${name}\nwhen: ${when}\n${set}---\n\nRun it once.\n`,
+        `---\ntitle: ${name}\ntype: shellieWay\nwhen: ${when}\n${set}---\n\nRun it once.\n`,
       );
     await way('given', 'the billing export changes', 'set: pinned\n');
     await way('new', 'the billing export changes');
     await way('removed', 'the billing export changes', 'set: removed\n');
     await way('other', 'a shed is painted', 'set: pinned\n');
+    // The brain's own page, which only has such a name.
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-of-working.md'),
+      '---\ntitle: Planning\n---\n\nOurs.\n',
+    );
     await placeBrain({
       brainDir,
       dest,
       texts: ['Fix the billing export'],
       prefix: 'brain/',
     });
-    expect(await fs.readdir(path.join(dest, 'wiki'))).toEqual(['way-given.md']);
+    expect(await fs.readdir(path.join(dest, 'wiki'))).toEqual([
+      'way-given.md',
+      'way-of-working.md',
+    ]);
     expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toMatch(
       /way-(new|removed|other)/,
     );

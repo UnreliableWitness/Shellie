@@ -11,6 +11,7 @@ import {
 } from '../../../shared/brainOntology';
 import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
 import { isWayPage } from '../../../shared/ways';
+import { readWays } from '../ways/store';
 import type { GitClient } from '../../services/GitClient';
 import {
   LINK_ANSWERED_MESSAGE,
@@ -118,8 +119,7 @@ function since(r: OntologyRecord): string | null {
 export async function taggablePages(dir: string): Promise<string[]> {
   return (await readPages(dir))
     .filter(
-      (p) =>
-        p.path !== 'wiki/index.md' && !isShelliePage(p) && !isWayPage(p.path),
+      (p) => p.path !== 'wiki/index.md' && !isShelliePage(p) && !isWayPage(p),
     )
     .map((p) => p.path);
 }
@@ -371,8 +371,9 @@ export function createOntologyPass(d: {
     if (!b.options.proposeOntology) return false;
     // Shellie's own pages and the ways of working are not the brain's knowledge: saving them never brings a proposal
     // nearer.
+    const ways = new Set((await readWays(b.path)).map((w) => w.page));
     const pages = (await wikiPages(b.path)).filter(
-      (p) => !isShelliePagePath(p) && !isWayPage(p),
+      (p) => !isShelliePagePath(p) && !ways.has(p),
     ).length;
     if (pages < FIRST_AT) return false;
     return shouldPropose({

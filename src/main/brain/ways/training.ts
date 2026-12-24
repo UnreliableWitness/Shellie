@@ -10,7 +10,7 @@ import { clip, oneLine } from '../../../shared/text';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
-  isWayPage,
+  isWayPath,
   WAY_LIMITS,
   type TrainingSurvey,
   type WaysView,
@@ -226,7 +226,7 @@ export function createWaysActions(
   };
 
   const wayPage = (page: unknown): string => {
-    if (typeof page !== 'string' || !isWayPage(page))
+    if (typeof page !== 'string' || !isWayPath(page))
       throw new Error(NOT_A_WAY);
     return page;
   };
@@ -369,7 +369,7 @@ export function createWaysActions(
             .map((w) => {
               const key = stagedKey(w.id);
               const page =
-                w.known !== null && (isWayPage(w.known) || keys.has(w.known))
+                w.known !== null && (isWayPath(w.known) || keys.has(w.known))
                   ? w.known
                   : null;
               const known = page ?? same.get(wordsOf(w)) ?? null;

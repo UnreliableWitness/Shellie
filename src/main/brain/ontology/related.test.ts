@@ -616,7 +616,10 @@ relations:
     await write('wiki/component-billing.md', pageFile('Billing'));
     await write(
       'wiki/way-billing.md',
-      pageFile('Billing first', 'when: billing changes\nset: pinned\n'),
+      pageFile(
+        'Billing first',
+        'when: billing changes\nset: pinned\ntype: shellieWay\n',
+      ),
     );
     const r = await relatedFor(dir, ['billing'], '');
     expect(r.pages).toBe(1);
@@ -631,11 +634,30 @@ relations:
     await write('wiki/component-billing.md', pageFile('Billing'));
     await write(
       'wiki/way-old.md',
-      pageFile('Old habit', 'set: removed\nabout: wiki/component-billing.md\n'),
+      pageFile(
+        'Old habit',
+        'type: shellieWay\nset: removed\nabout: wiki/component-billing.md\n',
+      ),
     );
     const r = await relatedFor(dir, ['billing'], '');
     expect(r.pages).toBe(1);
     expect(r.text).not.toMatch(/way-old|Old habit/);
+  });
+
+  it("offers a brain's own page that only has a way's name, as any page and as connected to one", async () => {
+    await fs.mkdir(path.join(dir, 'ontology'));
+    await write('ontology/core.yaml', CORE);
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-of-working.md',
+      pageFile('How we plan', 'about: wiki/component-billing.md\n'),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.text).toContain('← wiki/way-of-working.md');
+    expect((await relatedFor(dir, ['how we plan'], '')).text).toContain(
+      '- wiki/way-of-working.md',
+    );
+    expect(r.given).toEqual([]);
   });
 
   it('a module that is not YAML does not throw', async () => {

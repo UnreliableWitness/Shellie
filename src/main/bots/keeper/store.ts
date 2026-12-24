@@ -15,8 +15,8 @@ import {
   keeperAcceptedMessage,
   keeperDeclinedMessage,
 } from '../../brain/brainCommits';
-import { SHELLIE_PAGES_REFUSAL } from '../../../shared/brain';
-import { isShellieTarget } from '../../brain/projectGuard';
+import { SHELLIE_PAGES_REFUSAL, WAYS_REFUSAL } from '../../../shared/brain';
+import { isShellieTarget, isWayTarget } from '../../brain/projectGuard';
 import { commitMade, type BrainWriter } from '../pages';
 import { isWikiPage, KEEPER_LIMITS } from './report';
 
@@ -214,6 +214,8 @@ export function answerProposal(
     // Shellie's own pages, by path or by the type before or after the change: never applied, whoever proposed it.
     if (isShellieTarget(p.page, page.now, applied.text))
       throw new Error(SHELLIE_PAGES_REFUSAL);
+    if (isWayTarget(p.page, page.now, applied.text))
+      throw new Error(WAYS_REFUSAL);
     p.state = 'accepted';
     p.after = after;
     p.answered = answered;

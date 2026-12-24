@@ -1,7 +1,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ontologyFiles } from '../brain/ontology/modules';
-import { isWayPage } from '../../shared/ways';
+import { isWayPath } from '../../shared/ways';
+import { isWayTarget } from '../brain/projectGuard';
 import { relatedFor } from '../brain/ontology/related';
 import { waysText, type GivenWay } from '../brain/ways/offer';
 
@@ -12,7 +13,7 @@ import { waysText, type GivenWay } from '../brain/ways/offer';
 export async function copyMarkdown(
   from: string,
   to: string,
-  skip: (name: string) => boolean = () => false,
+  skip: (name: string) => boolean | Promise<boolean> = () => false,
 ): Promise<void> {
   const entries = await fsp
     .readdir(from, { withFileTypes: true })
@@ -24,7 +25,7 @@ export async function copyMarkdown(
     else if (
       e.isFile() &&
       e.name.toLowerCase().endsWith('.md') &&
-      !skip(e.name)
+      !(await skip(e.name))
     ) {
       await fsp.mkdir(to, { recursive: true });
       await fsp.copyFile(src, dest);
@@ -68,7 +69,15 @@ export async function placeBrain(o: {
   await copyMarkdown(
     path.join(o.brainDir, 'wiki'),
     path.join(o.dest, 'wiki'),
-    (name) => isWayPage(`wiki/${name}`) && !toGive.has(`wiki/${name}`),
+    async (name) => {
+      const page = `wiki/${name}`;
+      if (!isWayPath(page) || toGive.has(page)) return false;
+      const text = await fsp
+        .readFile(path.join(o.brainDir, 'wiki', name), 'utf8')
+        .catch(() => null);
+      // One that cannot be read now may be a way: it is left out.
+      return text === null || isWayTarget(page, text);
+    },
   );
 
   let ontology = false;

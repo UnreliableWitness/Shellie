@@ -12,9 +12,28 @@ export const WAYS_DIR = 'sources/ways/';
 /** Whether a brain-relative path is one of Shellie's records of where a way was seen. */
 export const isWaysFile = (rel: string): boolean => rel.startsWith(WAYS_DIR);
 
-/** Whether a brain-relative path is the page of a way of working. */
-export const isWayPage = (rel: string): boolean =>
+/** The `type:` of a way's page. */
+export const WAY_TYPE = 'shellieWay';
+
+/**
+ * Whether a brain-relative path has the name of a way's page, which the agents are denied. A brain's own page can have
+ * such a name too: whether it is a way is `isWayPage`.
+ */
+export const isWayPath = (rel: string): boolean =>
   /^wiki\/way-[^/]+\.md$/.test(rel);
+
+/** Whether a page is a way of working: by its name and by the `type:` it says. */
+export const isWayPage = (p: { path: string; type: string | null }): boolean =>
+  isWayPath(p.path) && p.type === WAY_TYPE;
+
+/**
+ * Text without what a reader does not see: control characters become spaces; zero-width, bidirectional and other
+ * format characters go.
+ */
+export const withoutHidden = (s: string): string =>
+  s
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 /** How many ways are learned from a session and given to a task, and how long their words may be. */
 export const WAY_LIMITS = {
@@ -37,12 +56,13 @@ export const whenOf = (s: string): string =>
 
 export type WayState = 'new' | 'trying' | 'pinned' | 'removed';
 
-/** A piece of work a way was seen in: `item-<id>` for a work item, else `branch-<slug>`. */
+/** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
 export const SightingSchema = z.object({
   format: z.literal(1),
   work: z.string(),
   title: z.string(),
   at: z.string(),
+  /** The first characters of the install id, as in the file's name (`installPart`): it tells computers apart, no more. */
   install: z.string(),
   from: z.enum(['finish', 'training']),
   /** The paths of the way pages seen in this work. */
@@ -54,13 +74,20 @@ export type Sighting = z.infer<typeof SightingSchema>;
 export const branchWork = (branch: string): string =>
   `branch-${slugify(branch, 100)}`;
 
-/** The key of a task's work: its work item's, else its branch's. */
+/**
+ * The key of a task's work, also part of a file name colleagues share: `item-<project>-<id>` for a work item (its Azure
+ * DevOps project or GitHub repository: numbers count per repository there), `item-<id>` when the project is not known,
+ * else its branch's.
+ */
 export const workKey = (
   task: Pick<Task, 'workItem' | 'branch' | 'slug'>,
-): string =>
-  task.workItem
-    ? `item-${task.workItem.id}`
-    : branchWork(task.branch || task.slug);
+): string => {
+  if (!task.workItem) return branchWork(task.branch || task.slug);
+  const { project, id } = task.workItem;
+  return ['item', ...(project ? [project] : []), id]
+    .map((part) => slugify(part, 100))
+    .join('-');
+};
 
 /** A way as a screen lists it. */
 export type WayRow = {
@@ -137,8 +164,11 @@ export const wayState = (
   works: number,
 ): WayState => set ?? (works >= 2 ? 'trying' : 'new');
 
+/** What a sighting keeps of the install id. */
+export const installPart = (install: string): string => install.slice(0, 8);
+
 export const sightingFile = (work: string, install: string): string =>
-  `${WAYS_DIR}${work}-${install.slice(0, 8)}.json`;
+  `${WAYS_DIR}${work}-${installPart(install)}.json`;
 
 const SLUG_MAX = 60;
 

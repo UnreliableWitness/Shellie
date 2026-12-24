@@ -1,5 +1,5 @@
 import type { BrainRun } from '../../shared/brainRuns';
-import { isWayPage } from '../../shared/ways';
+import { onlyWayPages } from './projectGuard';
 import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
 import {
   refreshConfluence,
@@ -737,8 +737,9 @@ async function pagesMoved(
     ])
     .catch(() => null);
   if (moved === null) return true;
-  // The index lists no way of working.
-  if (moved.split('\0').some((f) => f && !isWayPage(f))) return true;
+  // The index lists no way of working, but a brain's own page with such a name.
+  const changed = moved.split('\0').filter(Boolean);
+  if (!(await onlyWayPages(git, dir, at, changed))) return true;
   const added = await git.run(dir, [
     'ls-files',
     '-z',
@@ -748,7 +749,8 @@ async function pagesMoved(
     ...listed,
   ]);
   // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
-  return added.split('\0').some((f) => f.endsWith('.md') && !isWayPage(f));
+  const pages = added.split('\0').filter((f) => f.endsWith('.md'));
+  return !(await onlyWayPages(git, dir, at, pages));
 }
 
 /**

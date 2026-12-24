@@ -102,7 +102,7 @@ describe('refuseShellieEdits', () => {
       'wiki/way-ask.md',
       'sources/ways/item-1-aaaaaaaa.json',
     ]) {
-      await write(rel, 'x\n');
+      await write(rel, '---\ntype: shellieWay\n---\nx\n');
       await write('wiki/subject-billing.md', ordinary('Billing', 'Changed.\n'));
       await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
         'The job changed a way of working, which only a person or Shellie changes.',
@@ -112,6 +112,16 @@ describe('refuseShellieEdits', () => {
       expect(await status()).toBe('');
     }
     expect(await stashes()).toHaveLength(2);
+  });
+
+  it("keeps a run that changed a brain's own page with a way's name, or made one", async () => {
+    await write('wiki/way-of-working.md', ordinary('Way of working'));
+    await commitAll('own page');
+    await write('wiki/way-of-working.md', ordinary('Way of working', 'New.\n'));
+    await write('wiki/way-out.md', ordinary('Way out'));
+    await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
+    expect(await read('wiki/way-of-working.md')).toContain('New.');
+    expect(await stashes()).toEqual([]);
   });
 
   it('refuses a run that removed the project page', async () => {

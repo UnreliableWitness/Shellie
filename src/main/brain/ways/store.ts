@@ -10,12 +10,15 @@ import { split } from '../../../shared/projectPages';
 import { compareNames, oneLine } from '../../../shared/text';
 import { dayKey } from '../../../shared/time';
 import {
+  installPart,
   isWayPage,
+  isWayPath,
   sightingFile,
   SightingSchema,
   WAYS_DIR,
   waySlug,
   wayState,
+  WAY_TYPE,
   type Sighting,
   type WayRow,
 } from '../../../shared/ways';
@@ -39,10 +42,14 @@ const NO_WAY = 'This way of working is no longer in the brain.';
 const setOf = (data: Record<string, unknown>): 'pinned' | 'removed' | null =>
   data.set === 'pinned' || data.set === 'removed' ? data.set : null;
 
-/** `page` as the path of a way's page; null for any other path (it may come from a window or an agent's answer). */
+/** Whether the page with this front matter is a way: a brain's own page can have the name of one. */
+const isWay = (page: string, data: Record<string, unknown>): boolean =>
+  isWayPage({ path: page, type: str(data.type) });
+
+/** `page` as a path a way's page can have; null for any other path (it may come from a window or an agent's answer). */
 const wayPath = (page: string): string | null => {
   const rel = relUnder(page, 'wiki');
-  return rel !== null && isWayPage(rel) ? rel : null;
+  return rel !== null && isWayPath(rel) ? rel : null;
 };
 
 const readText = async (dir: string, rel: string): Promise<string | null> =>
@@ -55,8 +62,9 @@ const namesIn = (dir: string, rel: string): Promise<string[]> =>
     throw e;
   });
 
-const wayPages = async (dir: string): Promise<string[]> =>
-  (await namesIn(dir, 'wiki')).map((n) => `wiki/${n}`).filter(isWayPage);
+/** The paths named as ways' pages are. */
+const wayPaths = async (dir: string): Promise<string[]> =>
+  (await namesIn(dir, 'wiki')).map((n) => `wiki/${n}`).filter(isWayPath);
 
 /** The sighting in a file's text; null when it is none this Shellie can read. */
 function sightingOf(text: string | null): Sighting | null {
@@ -82,7 +90,7 @@ export async function readSightings(dir: string): Promise<Sighting[]> {
 /** The brain's ways, by path, each with the pieces of work it was seen in; a page that cannot be read is left out. */
 export async function readWays(dir: string): Promise<WayRow[]> {
   const [pages, sightings] = await Promise.all([
-    wayPages(dir).catch(() => []),
+    wayPaths(dir).catch(() => []),
     readSightings(dir),
   ]);
   // page -> work -> its title: one piece of work on two computers counts once.
@@ -97,7 +105,7 @@ export async function readWays(dir: string): Promise<WayRow[]> {
     const text = await readText(dir, page).catch(() => null);
     if (text === null) return null;
     const { data, body } = splitFrontmatter(text);
-    if (data === null) return null;
+    if (data === null || !isWay(page, data)) return null;
     const works = seen.get(page) ?? new Map<string, string>();
     return {
       page,
@@ -130,7 +138,7 @@ export function wayPageText(w: {
     sources: [],
     last_updated: w.today,
     confidence: 'medium',
-    type: 'shellieWay',
+    type: WAY_TYPE,
     when,
     ...(w.set ? { set: w.set } : {}),
     ...(w.setBy ? { setBy: w.setBy } : {}),
@@ -196,9 +204,10 @@ export async function keepLearnedMany(
 ): Promise<{ ways: string[]; pages: (string | null)[] }[]> {
   const written = new Map<string, string>();
   const sightings = new Map<string, Sighting>();
+  // Every file name there, a brain's own `Way-of-working.md` included: none is written over.
   const taken = new Set(
-    (await wayPages(dir)).map((p) =>
-      p.slice('wiki/'.length, -'.md'.length).toLowerCase(),
+    (await namesIn(dir, 'wiki')).map((n) =>
+      n.toLowerCase().replace(/\.md$/, ''),
     ),
   );
   const byKey = new Map<string, string | null>();
@@ -209,7 +218,9 @@ export async function keepLearnedMany(
     const text = known === null ? null : await readText(dir, known);
     if (known !== null && text !== null) {
       const { data } = splitFrontmatter(text);
-      return data !== null && setOf(data) !== 'removed' ? known : null;
+      if (data === null) return null;
+      // The brain's own page has the name now: the way's is gone.
+      if (isWay(known, data)) return setOf(data) !== 'removed' ? known : null;
     }
     const slug = waySlug(w.title, taken);
     taken.add(slug);
@@ -237,7 +248,7 @@ export async function keepLearnedMany(
         work,
         title,
         at: o.at,
-        install: o.install,
+        install: installPart(o.install),
         from: o.from,
         ways,
       });
@@ -278,7 +289,10 @@ async function changeWay(
 ): Promise<void> {
   const rel = wayPath(page);
   const text = rel === null ? null : await readText(dir, rel);
-  if (rel === null || text === null) throw new Error(NO_WAY);
+  const data = text === null ? null : splitFrontmatter(text).data;
+  // One whose top cannot be read is told apart below.
+  if (rel === null || text === null || (data && !isWay(rel, data)))
+    throw new Error(NO_WAY);
   const parts = split(text);
   const front = parts && parseDocument(parts.front);
   if (!front || front.errors.length || !isMap(front.contents))

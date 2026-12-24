@@ -1,7 +1,7 @@
 import { clip, oneLine as flat } from '../../../shared/text';
 import { rankDocs, relevantPages } from '../browse';
 import { rankWords } from '../rank';
-import { isWayPage } from '../../../shared/ways';
+import { isWayPage, isWayPath } from '../../../shared/ways';
 import { oneLine, pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { readPages, type WikiPage } from '../pages';
 import { waysFor, waysText, type GivenWay } from '../ways/offer';
@@ -283,8 +283,12 @@ export async function relatedFor(
     }
     // Ways are given apart: they take no place among the pages closest to the work, nor stand there as connected to
     // one, for a way that was removed is never told.
-    const known = pages.filter((p) => !isWayPage(p.path));
-    const ofWay = (address: string) => isWayPage(address.split('#')[0]);
+    const known = pages.filter((p) => !isWayPage(p));
+    const own = new Set(known.map((p) => p.path));
+    const ofWay = (address: string) => {
+      const page = address.split('#')[0];
+      return isWayPath(page) && !own.has(page);
+    };
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
     const given = waysFor(allWays, texts);

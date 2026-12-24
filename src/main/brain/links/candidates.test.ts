@@ -51,7 +51,11 @@ describe('which pages a pass asks about', () => {
     );
     await write('wiki/digests/2026-12-01-task.md', page('A digest'));
     await write('wiki/glossary.md', page('Glossary'));
-    await write('wiki/way-ask-the-api.md', page('Ask the API'));
+    await write(
+      'wiki/way-ask-the-api.md',
+      page('Ask the API', 'x', 'type: shellieWay'),
+    );
+    await write('wiki/way-of-working.md', page('Way of working'));
     await write(
       'wiki/linked.md',
       page('Linked', 'x', 'livesInRepository: [wiki/shellie-repo-api.md]'),
@@ -87,6 +91,7 @@ describe('which pages a pass asks about', () => {
       { page: 'wiki/component-cart.md', title: 'Cart', chars: 18 },
       { page: 'wiki/orders.md', title: 'Orders', chars: 6000 },
       { page: 'wiki/removed-one.md', title: 'Removed one', chars: 51 },
+      { page: 'wiki/way-of-working.md', title: 'Way of working', chars: 54 },
     ]);
   });
 

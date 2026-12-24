@@ -103,7 +103,7 @@ export function candidatesOf(
   const repos = read.repositories.map((r) => r.page);
   const out: LinkCandidate[] = [];
   for (const { parsed: p, text, body } of read.pages.values()) {
-    if (isShelliePage(p) || isWayPage(p.path)) continue;
+    if (isShelliePage(p) || isWayPage(p)) continue;
     const kind = pageType(p.path, p.type);
     if (kind === 'digest' || kind === 'glossary') continue;
     if (hasRelation(p) || answered.has(p.path)) continue;
