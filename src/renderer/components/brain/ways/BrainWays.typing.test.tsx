@@ -7,7 +7,7 @@ import { BrainWays } from './BrainWays';
 import { resetLooks } from './lookStore';
 import { useWays } from './useWays';
 
-/** The first step of every body drawn. */
+/** The first step of every body drawn, and every text of a heading. */
 const drawn = vi.hoisted(() => [] as string[]);
 vi.mock('./WayText', async (original) => {
   const real = await original<typeof import('./WayText')>();
@@ -16,6 +16,10 @@ vi.mock('./WayText', async (original) => {
     WayText: (props: Parameters<typeof real.WayText>[0]) => {
       drawn.push(props.steps[0]?.do ?? '');
       return real.WayText(props);
+    },
+    Worded: (props: Parameters<typeof real.Worded>[0]) => {
+      drawn.push(props.text);
+      return real.Worded(props);
     },
   };
 });
@@ -72,18 +76,22 @@ const Host = () => (
   />
 );
 
+const rowOf = (when: string) =>
+  screen.getByRole('button', { name: RegExp(`^When ${when}`) });
+
 beforeEach(resetLooks);
 
 describe('BrainWays: what is drawn again', () => {
   it.each([
-    ['a card', 'When it is a', 'Change'],
-    ['a row of the look', 'When it is x', 'Change the words'],
+    ['a row', 'When it is a', 'Change'],
+    ['the look', 'When it is x', 'Change the words first'],
   ])(
-    'typing in the form of %s draws no other card or row',
+    'typing in the form of %s draws no other row',
     async (_what, name, button) => {
       installFakeApi({ 'brain:ways:view': () => VIEW });
       render(<Host />);
       await screen.findByText(name);
+      fireEvent.click(rowOf('it is a'));
       fireEvent.click(
         screen.getAllByRole('button', { name: button })[0] as HTMLElement,
       );
@@ -92,7 +100,8 @@ describe('BrainWays: what is drawn again', () => {
       drawn.length = 0;
       await userEvent.type(box, 'abcdefghij');
       expect(box).toHaveValue('abcdefghij');
-      expect(drawn).toEqual([]);
+      // Only the heading of the one being changed.
+      expect(drawn.filter((text) => text !== name)).toEqual([]);
     },
   );
 
@@ -106,8 +115,9 @@ describe('BrainWays: what is drawn again', () => {
     const reads = () =>
       fake.calls.filter((c) => c.channel === 'brain:ways:view').length;
     expect(reads()).toBe(1);
+    fireEvent.click(rowOf('it is a'));
     await userEvent.click(
-      screen.getAllByRole('button', { name: 'Pin' })[0] as HTMLElement,
+      screen.getByRole('button', { name: 'Make it a rule' }),
     );
     // Longer than the wait after a reported change.
     await new Promise((r) => setTimeout(r, 400));

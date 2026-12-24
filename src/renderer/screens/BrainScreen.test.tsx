@@ -154,19 +154,18 @@ describe('BrainScreen', () => {
     await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
     expect(await screen.findByText('When it is a1')).toBeInTheDocument();
     expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
-    // A tick survives a look elsewhere.
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: /When it is a1/ }),
-    );
+    // What was kept survives a look elsewhere.
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByText('Proposal 2 of 3')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Sources' }));
     waits = 5;
     act(() => a.emit('brain:changed', { brainId: 'b1' }));
     await waitFor(() => expect(tab).toHaveTextContent('Ways of working5'));
     expect(reads()).toBe(1);
     await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
-    expect(
-      screen.getByRole('checkbox', { name: /When it is a1/ }),
-    ).toBeChecked();
+    expect(screen.getByText('Proposal 2 of 3')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText(/You kept this\./)).toBeInTheDocument();
     // What changed meanwhile is read once.
     await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
     expect(reads()).toBe(2);

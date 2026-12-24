@@ -1,0 +1,87 @@
+import { plural } from '../../../../shared/text';
+import type { ReviewRow } from './reviewRows';
+
+/** "A", "A" and "B", "A", "B" and "C": the titles of work, as names. */
+const named = (works: { title: string }[]): string => {
+  const all = works.map((w) => `"${w.title}"`);
+  const last = all.pop() ?? '';
+  return all.length ? `${all.join(', ')} and ${last}` : last;
+};
+
+const OWN = {
+  bot: [
+    "A bot's own route",
+    'Nobody asked for it; its pull request was merged without a change asked. Read each step.',
+  ],
+  person: [
+    "The agent's own route",
+    'You did not ask for it; its pull request was merged without a change asked. Read each step.',
+  ],
+} as const;
+
+const KINDS: Record<ReviewRow['kind'], string> = {
+  new: 'A new way',
+  change: 'A change to a way you have',
+  merge: 'Ways that say the same',
+  again: 'A way you have, seen again',
+};
+
+/** What a proposal is, in a few words. */
+export const kindOf = (r: ReviewRow): string =>
+  r.own
+    ? OWN[r.own][0]
+    : r.kind === 'new' && r.reviews.length && !r.tasks.length
+      ? 'From a review'
+      : KINDS[r.kind];
+
+/** Where a proposal comes from; what its number of tasks counts stands behind a `?` after it. Empty when not known. */
+export function fromLine(r: ReviewRow): string {
+  const { kind, own, tasks, reviews, weekly } = r;
+  const said: string[] = [];
+  if (kind === 'merge') {
+    const ways = `${weekly ? 'these' : 'These'} ${r.drop.length + 1} ways describe one situation.`;
+    return weekly ? `The weekly look at the ways found that ${ways}` : ways;
+  }
+  if (own) said.push(OWN[own][1]);
+  if (tasks.length) {
+    const where = `in ${plural(tasks.length, 'task')}, ${named(tasks)}.`;
+    said.push(
+      own
+        ? `It was taken ${where}`
+        : kind === 'new'
+          ? `Shellie saw you work like this ${where}`
+          : kind === 'again'
+            ? `Shellie saw you work like this again ${where}`
+            : `Shellie saw you do this differently ${where}`,
+    );
+  }
+  if (reviews.length)
+    said.push(
+      `A colleague asked for it in the review of ${named(reviews)}. The words come from what they wrote on the pull request.`,
+    );
+  if (weekly)
+    said.push('The weekly look at the ways proposes other words for it.');
+  return said.join(' ');
+}
+
+/** What keeping it does, and what leaving it out does. */
+export const keepLine = (r: ReviewRow): string => {
+  switch (r.kind) {
+    case 'new':
+      return 'Keep it and agents get it as an idea for similar work. Leave it out and Shellie does not propose it for this situation again.';
+    case 'change':
+      return 'Keep it and the proposed words replace those the brain has. Leave it out and the way stays as it is.';
+    case 'again':
+      return `Keep it and this counts for the way; its words stay as they are. Leave it out and ${
+        r.tasks.length + r.reviews.length > 1
+          ? 'these times do'
+          : 'this time does'
+      } not count.`;
+    case 'merge':
+      return `Keep it and ${
+        r.drop.length === 1
+          ? 'the other one is'
+          : `the other ${r.drop.length} are`
+      } folded into the first. Leave it out and the ways stay apart.`;
+  }
+};

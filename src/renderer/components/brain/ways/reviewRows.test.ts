@@ -201,7 +201,7 @@ describe('a proposal to make one way of several', () => {
       },
       { key: A, ids: ['0'], kind: 'again' },
     ]);
-    expect(states(rows)).toEqual(['open', 'ticked']);
+    expect(states(rows)).toEqual(['open', 'open']);
   });
 
   it.each([
