@@ -1100,6 +1100,33 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
     expect(JSON.stringify(work)).not.toContain('OUTPUT');
   });
 
+  it('keeps a fetch address and the paths inside the session’s folder, nothing else of an input', () => {
+    const { file, session, say, close } = makeDb();
+    session('ses_a', 100);
+    say('ses_a', 'assistant', 100, [
+      call('webfetch', {
+        url: 'https://example.test/orders?token=made-up#x',
+        format: 'text',
+      }),
+      call('read', { filePath: '/w/src/a.ts' }),
+      call('grep', { pattern: 'private', path: '/w/src' }),
+      call('glob', { pattern: 'private', path: 'docs' }),
+      call('read', { filePath: '/elsewhere/a.ts' }),
+      call('write', { filePath: '/w/src/a.ts', content: 'private' }),
+    ]);
+    close();
+    expect(
+      new OpenCodeReader(file).sessionWork(['ses_a'])[0].map((t) => t.text),
+    ).toEqual([
+      'WebFetch: https://example.test/orders',
+      'Read: src/a.ts',
+      'Grep: src',
+      'Glob: docs',
+      'read',
+      'write',
+    ]);
+  });
+
   it('reads more sessions than one query takes, and none without a database', () => {
     const { file, session, say, close } = makeDb();
     const ids = Array.from({ length: 1201 }, (_, i) => `ses_${i}`);

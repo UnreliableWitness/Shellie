@@ -1,10 +1,12 @@
 /**
  * The digest of a piece of work for learning ways of working: what was typed, what the agent answered and what it
- * ran (a tool's name, a shell call's command), never a tool's output. Masked, one line per turn, bounded in size.
+ * ran (a tool's name; a shell call's command, a fetch's address, a read's or search's path, see `ranText`), never a
+ * tool's output. Masked, one numbered line per turn, bounded in size.
  */
 
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { clip, oneLine, plural } from '../../shared/text';
 import { tick } from '../async';
@@ -30,6 +32,7 @@ const LINES_PER_TICK = 500;
 
 type Line = {
   type?: string;
+  cwd?: unknown;
   isMeta?: boolean;
   isCompactSummary?: boolean;
   isSidechain?: boolean;
@@ -39,14 +42,64 @@ type Line = {
 type ToolUse = {
   type?: unknown;
   name?: unknown;
-  input?: { command?: unknown };
+  input?: unknown;
 };
 
-/** How a tool call reads: a shell call with its command, any other by its name alone, never its input. */
-export const ranText = (tool: string, command: unknown): string =>
-  tool.toLowerCase() === 'bash' && typeof command === 'string'
-    ? `Bash: ${command}`
-    : tool;
+/** The tools that read or search files, with the names their path goes by (Claude Code's, then OpenCode's). */
+const PATH_TOOLS: Record<string, { label: string; keys: string[] }> = {
+  read: { label: 'Read', keys: ['file_path', 'filePath'] },
+  grep: { label: 'Grep', keys: ['path'] },
+  glob: { label: 'Glob', keys: ['path'] },
+};
+
+/** A web address without its query, fragment and sign-in; null for anything else. */
+function address(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:'
+      ? `${u.origin}${u.pathname}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `file` relative to `cwd`; null when it is not below it, or is written with `..` or `~`. */
+function inside(file: string, cwd: string): string | null {
+  if (file.startsWith('~') || file.split(/[\\/]/).includes('..')) return null;
+  const rel = path.relative(cwd, path.resolve(cwd, file));
+  if (!rel || rel.split(path.sep)[0] === '..' || path.isAbsolute(rel))
+    return null;
+  return rel.split(path.sep).join('/');
+}
+
+/**
+ * How a tool call reads: `Bash: <command>`; `WebFetch: <address without query and fragment>`; a read or search inside
+ * `cwd`: `Read: <path relative to cwd>`; anything else, a connected server's tool included: its name alone. Nothing
+ * else of an input is ever kept.
+ */
+export function ranText(
+  tool: string,
+  input: unknown,
+  cwd: string | null,
+): string {
+  if (!input || typeof input !== 'object') return tool;
+  const given = input as Record<string, unknown>;
+  const name = tool.toLowerCase();
+  if (name === 'bash')
+    return typeof given.command === 'string' ? `Bash: ${given.command}` : tool;
+  if (name === 'webfetch') {
+    const url = typeof given.url === 'string' ? address(given.url) : null;
+    return url ? `WebFetch: ${url}` : tool;
+  }
+  const reads = Object.hasOwn(PATH_TOOLS, name) ? PATH_TOOLS[name] : null;
+  if (!reads || cwd === null) return tool;
+  const file = reads.keys
+    .map((k) => given[k])
+    .find((v) => typeof v === 'string');
+  const rel = file ? inside(file, cwd) : null;
+  return rel ? `${reads.label}: ${rel}` : tool;
+}
 
 const timeOf = (timestamp: unknown): number | null => {
   const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
@@ -69,8 +122,19 @@ function longLine(raw: string): WorkTurn[] {
   }));
 }
 
-/** One line's turns: what was said, then what was called. */
-function lineWork(raw: string): WorkTurn[] {
+/** The folder a transcript line names, if it does. */
+function folderOf(raw: string): string | null {
+  if (raw.length > LINE_MAX || !raw.includes('"cwd":')) return null;
+  try {
+    const cwd = (JSON.parse(raw) as Line | null)?.cwd;
+    return typeof cwd === 'string' && cwd ? cwd : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One line's turns: what was said, then what was called. `cwd` is the session's folder. */
+function lineWork(raw: string, cwd: string | null): WorkTurn[] {
   if (raw.length > LINE_MAX) return longLine(raw);
   if (raw.includes(TOOL_RESULT)) return [];
   const said = lineTurn(raw);
@@ -88,7 +152,7 @@ function lineWork(raw: string): WorkTurn[] {
     if (p?.type === 'tool_use' && typeof p.name === 'string')
       out.push({
         who: 'Ran',
-        text: ranText(p.name, p.input?.command),
+        text: ranText(p.name, p.input, cwd),
         at: timeOf(l.timestamp),
       });
   return out;
@@ -105,8 +169,11 @@ export async function claudeWorkTurns(file: string): Promise<WorkTurn[]> {
       crlfDelay: Infinity,
     });
     let n = 0;
+    // Where the session began: a later line names where the agent's shell has moved to.
+    let cwd: string | null = null;
     for await (const line of lines) {
-      turns.push(...lineWork(line));
+      cwd ??= folderOf(line);
+      turns.push(...lineWork(line, cwd));
       if (++n % LINES_PER_TICK === 0) await tick();
     }
   } catch {
@@ -147,7 +214,7 @@ function fit(sessions: Entry[][], size: number): void {
 }
 
 /** A session's lines, each dropped stretch as one line saying how long it was. */
-function lines(entries: Entry[]): string[] {
+function shown(entries: Entry[]): string[] {
   const out: string[] = [];
   let gap = 0;
   const close = () => {
@@ -166,12 +233,21 @@ function lines(entries: Entry[]): string[] {
   return out;
 }
 
-/** Null when no session has 3 Developer turns. `mask` is applied to the whole text last. */
+/** A kept line of the digest; `text` as masked and clipped in it. */
+export type DigestLine = { n: number; who: WorkTurn['who']; text: string };
+
+const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
+
+/**
+ * Null when no session has 3 Developer turns. `mask` is applied to the whole text last. Each turn's line starts
+ * `[n] `, counted across sessions before any is left out for size.
+ */
 export function workDigest(
   title: string,
   sessions: readonly (readonly WorkTurn[])[],
   mask: (text: string) => string,
-): string | null {
+): { text: string; lines: DigestLine[] } | null {
+  let n = 0;
   const used = sessions
     .filter(
       (turns) => turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
@@ -187,7 +263,7 @@ export function workDigest(
         // Masked before it is cut or put on one line: half a key, or a value of two lines, would not be found after.
         return {
           who,
-          line: `**${who}:** ${clip(oneLine(mask(text)), max)}`,
+          line: `[${++n}] **${who}:** ${clip(oneLine(mask(text)), max)}`,
           dropped: false,
         };
       }),
@@ -201,9 +277,18 @@ export function workDigest(
     ...used.flatMap((s, i) => [...heading(i), ...s.map((e) => e.line)]),
   ].reduce((sum, line) => sum + line.length + 1, 0);
   fit(used, size);
-  return mask(
-    [head, ...used.flatMap((s, i) => [...heading(i), ...lines(s)])].join('\n'),
+  const text = mask(
+    [head, ...used.flatMap((s, i) => [...heading(i), ...shown(s)])].join('\n'),
   );
+  // Read back from the masked text, so a line never says more than the digest does.
+  return {
+    text,
+    lines: [...text.matchAll(DIGEST_LINE)].map((m) => ({
+      n: Number(m[1]),
+      who: m[2] as WorkTurn['who'],
+      text: m[3],
+    })),
+  };
 }
 
 /**
@@ -211,7 +296,7 @@ export function workDigest(
  * turn may have lost its END, up to the next turn's line.
  */
 const CUT_BLOCK =
-  /-----BEGIN ([^-\r\n]*)-----(?![\s\S]*?-----END \1-----)[\s\S]*?(?=\n(?:\*\*(?:Developer|Claude|Agent|Ran):\*\* |## Session |_\(left out)|$)/g;
+  /-----BEGIN ([^-\r\n]*)-----(?![\s\S]*?-----END \1-----)[\s\S]*?(?=\n(?:(?:\[\d+\] )?\*\*(?:Developer|Claude|Agent|Ran):\*\* |## Session |_\(left out)|$)/g;
 /**
  * Three or more lines of nothing but base64, and the shorter last one: the rest of a key that began in another turn.
  */

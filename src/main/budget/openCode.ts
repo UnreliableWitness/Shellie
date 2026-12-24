@@ -727,6 +727,8 @@ type WorkRow = {
   data: string | null;
   tool: string | null;
   input: string | null;
+  /** The session's folder. */
+  directory: string | null;
 };
 
 /** A field of a JSON column, null when the column holds no JSON. */
@@ -758,7 +760,7 @@ function workRows(db: DatabaseSync, ids: readonly string[]): WorkRow[] {
   const type = field('part.data', 'type');
   return db
     .prepare(
-      `SELECT part.session_id AS session_id, part.message_id AS message_id, message.time_created AS created, ${field('message.data', 'role')} AS role, CASE WHEN ${type} = 'text' THEN part.data END AS data, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'tool')} END AS tool, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'state.input')} END AS input FROM part JOIN message ON message.id = part.message_id WHERE part.session_id IN (${ids.map(() => '?').join(', ')}) AND (part.data LIKE '%"type":"text"%' OR part.data LIKE '%"type":"tool"%') AND ${type} IN ('text', 'tool') ORDER BY message.time_created, message.id, part.time_created, part.id`,
+      `SELECT part.session_id AS session_id, part.message_id AS message_id, message.time_created AS created, ${field('message.data', 'role')} AS role, CASE WHEN ${type} = 'text' THEN part.data END AS data, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'tool')} END AS tool, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'state.input')} END AS input, (SELECT directory FROM session WHERE session.id = part.session_id) AS directory FROM part JOIN message ON message.id = part.message_id WHERE part.session_id IN (${ids.map(() => '?').join(', ')}) AND (part.data LIKE '%"type":"text"%' OR part.data LIKE '%"type":"tool"%') AND ${type} IN ('text', 'tool') ORDER BY message.time_created, message.id, part.time_created, part.id`,
     )
     .all(...ids) as WorkRow[];
 }
@@ -774,7 +776,7 @@ function workTurns(rows: WorkRow[]): Map<string, WorkTurn[]> {
       if (r.role === 'assistant' && r.tool)
         turns.push({
           who: 'Ran',
-          text: ranText(r.tool, json(r.input ?? '').command),
+          text: ranText(r.tool, json(r.input ?? ''), r.directory || null),
           at: r.created,
         });
       continue;

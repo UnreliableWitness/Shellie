@@ -263,7 +263,7 @@ export function createWaysHooks(d: {
         },
       });
       return `/ways ${JSON.stringify(
-        { work: { title }, known, session: digest },
+        { work: { title }, known, session: digest.text },
         (_key, v: unknown) => (typeof v === 'string' ? asPlainWords(v) : v),
       )}`;
     },
