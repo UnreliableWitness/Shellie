@@ -49,6 +49,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  waysReady,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
@@ -88,6 +89,14 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
+import {
+  claudeKeepsDays,
+  gitTopOf,
+  type WaysDeps,
+} from './main/brain/ways/training';
+import { createWaysHooks } from './main/brain/ways/waysHooks';
+import { WaysQueue } from './main/brain/ways/WaysQueue';
+import { workTurnsOf } from './main/brain/ways/workTurns';
 import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -114,6 +123,12 @@ import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
+import { sessionsOf } from './main/bots/implement/steps';
+import {
+  listClaudeSessions,
+  ownRunsOf,
+  type SessionCache,
+} from './main/sessions/allSessions';
 import type { TaskServices } from './main/tasks/taskServices';
 import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
@@ -121,6 +136,7 @@ import {
   BUILDS_ON,
   botRunsFor,
   botsDirOf,
+  buildsDirOf,
   repoBusyFor,
   startBots,
   type Bots,
@@ -152,6 +168,7 @@ import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
 import { runWithInput } from './main/services/prSummary';
 import {
+  claudeConfigDir,
   claudeProjectsDir,
   claudeSessionExists,
 } from './main/services/claudeSessions';
@@ -171,6 +188,7 @@ import {
   opencodeAgents,
   projectConfigDisabled,
 } from './main/attention/opencodeAgents';
+import { LeakMatcher } from './main/secrets/LeakMatcher';
 import { RunHub } from './main/secrets/RunHub';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
@@ -1582,6 +1600,29 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
+    const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
+    const workTurns = workTurnsOf({
+      claudeFile: (id) => claudeSessionFile(id),
+      opencode: (ids) => openCodeSessions.sessionWork(ids),
+    });
+    const waysHooks = createWaysHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+      runner: () => brainRunner,
+      queue: waysQueue,
+      turns: (w) => workTurns(w.sessions),
+      matcher: (repoIds) => {
+        const stored = LeakMatcher.from(secrets.allValues(repoIds));
+        return stored.empty ? null : stored;
+      },
+      installId: async () => installIdHere,
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      canRun: (id) => {
+        const b = brains.get(id);
+        return !!b && !b.archived && waysReady(b);
+      },
+    });
     // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
     const mailDecisionsHooks = createMailDecisionsHooks({
       git,
@@ -1700,12 +1741,14 @@ async function boot(): Promise<void> {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'relate') return relateHooks.commit(job, message);
         if (job.kind === 'link') return linkHooks.commit(job, message);
+        if (job.kind === 'ways') return waysHooks.commit(job);
         // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
         if (job.kind === 'ontology') {
           await putBackSuggestions(git, brainOf(id).path);
           return ontologyHooks.commit(job, message);
         }
-        // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
+        // Shellie's own pages and module and the ways of working are a person's: a run that touched one is refused,
+        // what it wrote put back.
         await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
@@ -1725,6 +1768,7 @@ async function boot(): Promise<void> {
           ontologyHooks,
           relateHooks,
           linkHooks,
+          waysHooks,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -1732,8 +1776,9 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
-      // A relate job runs with its own rights (reading only), a link job with its own (no tools at all).
-      rights: (j) => relateHooks.rights(j) ?? linkHooks.rights(j),
+      // A relate job runs with its own rights (reading only), a link or a ways job with its own (no tools at all).
+      rights: (j) =>
+        relateHooks.rights(j) ?? linkHooks.rights(j) ?? waysHooks.rights(j),
       // A tidy, an ontology, a relate or a link job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
         j.kind === 'tidy' ||
@@ -1759,6 +1804,7 @@ async function boot(): Promise<void> {
         if (relateEvent) telemetry.event('brain.project', relateEvent);
         const linkEvent = linkHooks.afterJob(j);
         if (linkEvent) telemetry.event('brain.links', linkEvent);
+        waysHooks.afterJob(j);
         const ontologyEvent = ontologyJobProps(j);
         if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass
@@ -2273,6 +2319,66 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
+    // The training's: every agent session on this computer, and which of them Shellie ran itself.
+    const claudeSessionsSeen: SessionCache = new Map();
+    const sessionIdsIn = (xs: readonly { sessionId?: string | null }[]) =>
+      xs.flatMap((x) => x.sessionId ?? []);
+    const waysTraining: WaysDeps = {
+      queue: waysQueue,
+      hooks: waysHooks,
+      sessions: async () => [
+        ...(await listClaudeSessions(claudeProjectsDir(), claudeSessionsSeen)),
+        // In the worker: it reads much of the database. One that cannot be read never holds up Claude Code's.
+        ...(await openCodeRemote
+          .reader(openCodeDbPath())
+          .allSessions()
+          .catch((e: unknown) => {
+            console.error('[brain] OpenCode sessions not listed', e);
+            return [];
+          })),
+      ],
+      ownRuns: async () => {
+        const all = brains.list();
+        const logged = await Promise.all(all.map((b) => runLog.read(b.id)));
+        const builds = [
+          ...store.state.tasks.flatMap((t) => buildStore?.ofTask(t.id) ?? []),
+          // Also those whose task was discarded.
+          ...connections.list().flatMap((c) => buildStore?.all(c.id) ?? []),
+        ];
+        const asked = () => {
+          try {
+            return askThreads.list();
+          } catch {
+            // Safe to go on: a question runs in its brain's folder. No session there is ever read, and the folder of a
+            // brain Shellie no longer has cannot be given by hand.
+            console.error(
+              '[brain] the kept questions were left out of the runs',
+            );
+            return [];
+          }
+        };
+        return ownRunsOf(
+          [botsDirOf(userData), buildsDirOf(userData), dreamsDir],
+          [
+            store.state.tasks.flatMap((t) => t.botSessions ?? []),
+            builds.flatMap(sessionsOf),
+            sessionIdsIn(botStore.allRuns()),
+            sessionIdsIn(logged.flat()),
+            // Those that run now are not in the log yet.
+            sessionIdsIn(all.flatMap((b) => brainRunner.jobs(b.id))),
+            all.flatMap((b) => capturedSessionIds(b.path)),
+            sessionIdsIn(
+              asked().flatMap((t) => t.exchanges.map((e) => e.answer ?? {})),
+            ),
+          ],
+        );
+      },
+      tasks: () => store.state.tasks,
+      repos: () => store.state.repos,
+      topOf: gitTopOf(git),
+      claudeKeepsDays: () =>
+        claudeKeepsDays(path.join(claudeConfigDir(), 'settings.json')),
+    };
     const handlers = createHandlers({
       githubReposOf,
       editorsQuiet: () => launchQuiet,
@@ -2423,6 +2529,7 @@ async function boot(): Promise<void> {
         runs: brainRuns,
         runLog,
         ontology: ontologyPass,
+        ways: waysTraining,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -2472,6 +2579,13 @@ async function boot(): Promise<void> {
       },
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
+      learnWays: (work) => waysHooks.learn(work),
+      buildSessions: (taskId) =>
+        sessionsOf({
+          rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],
+        }),
+      opencodeSessionIds: (dirs, since) =>
+        openCodeSessions.sessionIds(dirs, since),
       brainAgentPlugin: (b) => {
         // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
         if (!claudeKnowsPluginDir) return null;
@@ -2887,6 +3001,13 @@ async function boot(): Promise<void> {
       sender.start();
       stopReader = readerSync.start();
       brainSyncing.start();
+      // Work an earlier run was still to learn from.
+      void waysQueue
+        .load()
+        .then(() => waysHooks.resume())
+        .catch((err) =>
+          console.error('[brain] the ways queue could not be read', err),
+        );
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
         refresh: (id) => handlers['brain:refresh'](id, true),

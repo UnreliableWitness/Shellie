@@ -1,4 +1,5 @@
 import type { BrainRun } from '../../shared/brainRuns';
+import { onlyWayPages } from './projectGuard';
 import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
 import {
   refreshConfluence,
@@ -21,6 +22,7 @@ import {
   picturesReady,
   tidyReady,
   linkReady,
+  waysReady,
   mailReady,
   TIDY_KINDS,
   findingKey,
@@ -83,7 +85,9 @@ import {
 import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
 import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
 import { createLinkActions } from './links/linkActions';
+import { createWaysActions, type WaysDeps } from './ways/training';
 import { SKILLS_NOT_READY } from '../../shared/pageLinks';
+import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
 import {
   leaveBrain,
   shareBrain,
@@ -103,7 +107,7 @@ import {
   takeOver,
   takeOverFolder,
 } from './share/keeper';
-import { SERVER, succeeds, unsentCount } from './share/gitUtil';
+import { SERVER, unsentCount } from './share/gitUtil';
 import { readOrigin } from './share/files';
 import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
@@ -184,6 +188,7 @@ import {
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
+import { putBackWays } from './projectGuard';
 import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
 import { isShellieModule } from '../../shared/brainOntology';
@@ -317,6 +322,14 @@ type BrainChannels =
   | 'brain:links:undo'
   | 'brain:links:remove'
   | 'brain:links:answer'
+  | 'brain:ways:view'
+  | 'brain:ways:set'
+  | 'brain:ways:save'
+  | 'brain:ways:survey'
+  | 'brain:ways:train'
+  | 'brain:ways:place'
+  | 'brain:ways:stop'
+  | 'brain:ways:accept'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -522,6 +535,8 @@ export type BrainHandlerDeps = {
     ReturnType<typeof createOntologyPass>,
     'queueBackfill' | 'queueTagging'
   >;
+  /** Learning ways of working from the sessions on this computer; absent: its channels are off. */
+  ways?: WaysDeps;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
   /**
@@ -621,6 +636,8 @@ export function commitJobOutput(
   o: { onlyForPages?: boolean } = {},
 ): Promise<void> {
   return withBrainGit(brainDir, async () => {
+    // A half-finished write of Shellie's own is not an outside edit.
+    if (message === OUTSIDE_EDIT_MESSAGE) await putBackWays(git, brainDir);
     if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
       await rebuildIndex(brainDir, brainName);
     const paths = await stageable(git, brainDir);
@@ -708,8 +725,21 @@ async function pagesMoved(
   );
   if (!at) return true;
   const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
-  if (!(await succeeds(git, dir, ['diff', '--quiet', at, '--', ...listed])))
-    return true;
+  const moved = await git
+    .run(dir, [
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      at,
+      '--',
+      ...listed,
+    ])
+    .catch(() => null);
+  if (moved === null) return true;
+  // The index lists no way of working, but a brain's own page with such a name.
+  const changed = moved.split('\0').filter(Boolean);
+  if (!(await onlyWayPages(git, dir, at, changed))) return true;
   const added = await git.run(dir, [
     'ls-files',
     '-z',
@@ -719,7 +749,8 @@ async function pagesMoved(
     ...listed,
   ]);
   // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
-  return added.split('\0').some((f) => f.endsWith('.md'));
+  const pages = added.split('\0').filter((f) => f.endsWith('.md'));
+  return !(await onlyWayPages(git, dir, at, pages));
 }
 
 /**
@@ -1216,11 +1247,41 @@ export function createBrainHandlers(
     ...(d.linkEuros && { euros: d.linkEuros }),
     installId: () => myInstall(),
   });
+  /** Ways of working: a person's look at them, and the training (`ways/training.ts`). */
+  const ways =
+    d.ways &&
+    createWaysActions({
+      ...d.ways,
+      git: d.git,
+      // A connection's repositories are its own project's: a brain of another project on it has none of them.
+      reposOf: (b) =>
+        projectOf(b.connectionId) === b.project
+          ? d
+              .repos()
+              .filter((r) => r.connectionId === b.connectionId)
+              .map((r) => r.id)
+          : [],
+      brains: () => d.brains.list(),
+      installId: () => myInstall(),
+      now,
+      event: d.event,
+    });
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
     if (b.archived) throw new Error(ARCHIVED);
     return b;
+  };
+  /** A person's action on the ways of a live brain whose skills know them; the window is told after. */
+  const onWays = async <T>(
+    id: string,
+    act: (w: NonNullable<typeof ways>, b: Brain) => Promise<T>,
+  ): Promise<T> => {
+    const b = live(id);
+    if (!ways || !waysReady(b)) throw new Error(WAYS_SKILLS_NOT_READY);
+    const r = await act(ways, b);
+    changed(id);
+    return r;
   };
   /** A live shared brain, for the actions only a shared one has. */
   const sharedBrain = (id: string, o: { live?: boolean } = {}) => {
@@ -2046,6 +2107,36 @@ export function createBrainHandlers(
       });
       if (done) changed(id);
     },
+    'brain:ways:view': async (id) => {
+      const b = brainOf(id);
+      return ways && waysReady(b)
+        ? ways.view(b)
+        : {
+            ready: false,
+            ways: [],
+            training: { state: 'idle', done: 0, of: 0, reason: null },
+            staged: [],
+          };
+    },
+    'brain:ways:set': (id, page, set) =>
+      onWays(id, (w, b) => w.set(b, page, set)),
+    'brain:ways:save': (id, page, way) =>
+      onWays(id, (w, b) => w.save(b, page, way)),
+    'brain:ways:survey': async (id) => {
+      const b = live(id);
+      if (!ways || !waysReady(b)) throw new Error(WAYS_SKILLS_NOT_READY);
+      return ways.survey(b);
+    },
+    'brain:ways:train': (id) => onWays(id, (w, b) => w.train(b)),
+    'brain:ways:place': (id, folder, mine) =>
+      onWays(id, (w, b) => w.place(b, folder, mine)),
+    // Also of a brain that takes no work any more.
+    'brain:ways:stop': async (id) => {
+      await ways?.stop(brainOf(id));
+      changed(id);
+    },
+    'brain:ways:accept': (id, keep, drop) =>
+      onWays(id, (w, b) => w.accept(b, keep, drop)),
     'brain:links:view': (id) => {
       const b = brainOf(id);
       return links.view(id, b.path, linkReady(b));
@@ -2106,6 +2197,9 @@ export function createBrainHandlers(
       // Connecting pages to the parts is asked for on Home (brain:links:start), which prepares its batches.
       if ((kind as string) === 'link')
         throw new Error('Ask for this on the brain’s Home');
+      // Ways of working are learned from work that was put in the queue for it.
+      if ((kind as string) === 'ways')
+        throw new Error('Shellie learns ways of working from finished work');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);
@@ -2908,6 +3002,10 @@ export const PROJECT_FAILED_PUBLIC =
 export const LINKS_FAILED_PUBLIC =
   'A call about connecting pages to the parts failed; its reason can name pages or repositories, so it is not sent.';
 
+/** What telemetry gets when a `brain:ways:*` call fails: its reason can name a page or a folder. */
+export const WAYS_FAILED_PUBLIC =
+  'A call about ways of working failed; its reason can name pages or folders, so it is not sent.';
+
 /** What telemetry gets when a join fails: its reason can name an organization, owner, project or keeper. */
 export const JOIN_FAILED_PUBLIC =
   'A join call failed; its reason can name an organization, owner, project or person, so it is not sent.';
@@ -2934,13 +3032,15 @@ function privateErrors<H extends object>(handlers: H): H {
         ? PROJECT_FAILED_PUBLIC
         : channel.startsWith('brain:links:')
           ? LINKS_FAILED_PUBLIC
-          : TEAMS_CHANNEL.test(channel)
-            ? TEAMS_FAILED_PUBLIC
-            : JOIN_CHANNEL.test(channel)
-              ? JOIN_FAILED_PUBLIC
-              : channel.startsWith('confluence:')
-                ? CONFLUENCE_FAILED_PUBLIC
-                : null;
+          : channel.startsWith('brain:ways:')
+            ? WAYS_FAILED_PUBLIC
+            : TEAMS_CHANNEL.test(channel)
+              ? TEAMS_FAILED_PUBLIC
+              : JOIN_CHANNEL.test(channel)
+                ? JOIN_FAILED_PUBLIC
+                : channel.startsWith('confluence:')
+                  ? CONFLUENCE_FAILED_PUBLIC
+                  : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

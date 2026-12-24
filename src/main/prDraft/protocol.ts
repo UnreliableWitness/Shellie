@@ -1,3 +1,4 @@
+import { PR_REQUEST_PREFIX } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
 import { PR_SHAPE } from '../services/prSummary';
 
@@ -6,13 +7,14 @@ import { PR_SHAPE } from '../services/prSummary';
  * request file, and a reply with the description between two marker lines.
  */
 
-const PR_REQUEST_PREFIX =
-  'Shellie: write the pull request description as asked in ';
 export const PR_MARK_OPEN = '<!-- shellie-pr -->';
 export const PR_MARK_CLOSE = '<!-- /shellie-pr -->';
 
-const isAgent = (t: Turn) => t.who !== 'Developer';
-const isPrRequest = (t: Turn): boolean =>
+/** What was said, or done, by whom; a digest of work has turns of its own kinds. */
+type AnyTurn = { who: string; text: string };
+
+const isAgent = (t: AnyTurn) => t.who !== 'Developer';
+const isPrRequest = (t: AnyTurn): boolean =>
   t.who === 'Developer' && t.text.startsWith(PR_REQUEST_PREFIX);
 
 /** The line Shellie types into the tab, for a request file at `requestPath` (relative to the tab's folder). */
@@ -23,7 +25,7 @@ export const prRequestLine = (requestPath: string): string =>
  * The turns without Shellie's own requests: each request line and the agent's answer to it (its turns up to the next
  * thing the developer typed), so they never show up in a lessons digest or a "what was done".
  */
-export function withoutPrRequests<T extends Turn>(turns: readonly T[]): T[] {
+export function withoutPrRequests<T extends AnyTurn>(turns: readonly T[]): T[] {
   const out: T[] = [];
   let skipping = false;
   for (const t of turns) {

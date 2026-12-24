@@ -6,6 +6,7 @@ import type {
   BrainSourceRow,
 } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
+import { isWaysFile } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
@@ -341,8 +342,9 @@ export function BrainPage({
             !row &&
             source &&
             !path.startsWith('sources/wiki/') &&
-            // Shellie's own read of Azure, not a person's source: the Azure section in Settings decides it.
-            !isAzureFile(path) && (
+            // Shellie's own read of Azure and its record of ways, not a person's sources.
+            !isAzureFile(path) &&
+            !isWaysFile(path) && (
               <SourceBar
                 path={path}
                 sharedWarning={sharedWarning}

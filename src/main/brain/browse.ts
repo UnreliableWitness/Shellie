@@ -17,6 +17,7 @@ import {
   REPOSITORY_TYPE,
   RELATIONS,
 } from '../../shared/shelliePages';
+import { isWayPage } from '../../shared/ways';
 import { citedSources, localTarget } from './check';
 import { pageOrder, pageSummaryOrEmpty, pageTitle } from './indexPage';
 import { parsePage, readPages, splitFrontmatter, type WikiPage } from './pages';
@@ -28,14 +29,15 @@ const DAY = /^\d{4}-\d{2}-\d{2}/;
 const CONFIDENCE = new Set(['high', 'medium', 'low']);
 
 /**
- * The type a page is: Shellie's own kinds by the `type:` its front matter declares (`declared`), the others by what
- * its file name says; a page under digests/ is a digest; the rest is other.
+ * The type a page is: Shellie's own kinds by the `type:` its front matter declares (`declared`), a way of working by
+ * that and its file name, the others by what the file name says; a page under digests/ is a digest; the rest is other.
  */
 export function pageType(
   pagePath: string,
   declared: string | null = null,
 ): BrainPageType {
   if (isShelliePageType(declared)) return declared;
+  if (isWayPage({ path: pagePath, type: declared })) return 'way';
   const rel = pagePath.replace(/^wiki\//, '');
   if (rel.startsWith('digests/')) return 'digest';
   const name = path.posix.basename(rel);

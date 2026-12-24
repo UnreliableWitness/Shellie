@@ -7,7 +7,12 @@ import type {
   WorkspaceCheck,
 } from '../../shared/types';
 import { UNSAVED_WORK } from '../../shared/workspaces';
-import { readPrChoice, readPushChoice, writePrChoice } from '../uiPrefs';
+import {
+  readPrChoice,
+  readPushChoice,
+  readWaysOff,
+  writePrChoice,
+} from '../uiPrefs';
 import { useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { emptyTime, emptyUsage, installFakeApi } from '../test-helpers/fakeApi';
@@ -305,6 +310,57 @@ describe('FinishScreen', () => {
     expect(
       JSON.stringify(calls.find((c) => c.channel === 'tasks:finish')?.args),
     ).not.toContain('captureTaskMd');
+  });
+
+  const LEARN = 'Learn from how I worked';
+  const withBrain = (templatesVersion: number) =>
+    installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'tasks:finish': () => undefined,
+      'brain:forTask': () => listedBrain({ templatesVersion }),
+    });
+  const finishArgs = async (calls: { channel: string; args: unknown[] }[]) => {
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Finish and clean up' }),
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'tasks:finish')).toBe(true),
+    );
+    return calls.find((c) => c.channel === 'tasks:finish')?.args[1];
+  };
+
+  it('learns from how you worked unless unticked, and says what it reads', async () => {
+    const { calls } = withBrain(23);
+    render(<FinishScreen taskId="a" />);
+    expect(await screen.findByLabelText(LEARN)).toBeChecked();
+    expect(
+      screen.getByText(
+        "The brain's agent reads what you asked your agent in this task and keeps the habits that helped, in general words. Your own words are not kept in the brain.",
+      ),
+    ).toBeInTheDocument();
+    expect(await finishArgs(calls)).toMatchObject({ learnWays: true });
+  });
+
+  it('stores an unticked box for the project when finishing, and keeps it unticked', async () => {
+    const { calls } = withBrain(23);
+    const { unmount } = render(<FinishScreen taskId="a" />);
+    await userEvent.click(await screen.findByLabelText(LEARN));
+    // Not before Finish is pressed.
+    expect(localStorage.length).toBe(0);
+    expect(await finishArgs(calls)).not.toHaveProperty('learnWays');
+    expect(readWaysOff(listedBrain().connectionId)).toBe(true);
+    unmount();
+    useStore.setState({ screen: { kind: 'finish', taskId: 'a' } });
+    render(<FinishScreen taskId="a" />);
+    expect(await screen.findByLabelText(LEARN)).not.toBeChecked();
+  });
+
+  it('offers no learning when the skills do not know ways of working', async () => {
+    const { calls } = withBrain(22);
+    render(<FinishScreen taskId="a" />);
+    await screen.findByLabelText('Capture task.md into the brain');
+    expect(screen.queryByLabelText(LEARN)).toBeNull();
+    expect(await finishArgs(calls)).not.toHaveProperty('learnWays');
   });
 
   it('hides the brain option when the task has no brain', async () => {

@@ -61,12 +61,13 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Sources, Ontology or Project view chosen; Home shown (chosen, or opened by a route). */
+  /** The Read, Add, Sources, Ontology, Project or Ways of working view chosen; Home shown (chosen, or opened by a route). */
   | 'view-read'
   | 'view-add'
   | 'view-sources'
   | 'view-ontology'
   | 'view-project'
+  | 'view-ways'
   | 'view-home'
   /**
    * Home: a star or a part chosen (with `what` and `from`: `sky`, `box`, `link`), a kind lit in the legend, a line of
@@ -136,6 +137,21 @@ export type BrainAction =
   | 'ontology-question'
   | 'ontology-open-page'
   | 'ontology-from-health'
+  /**
+   * Ways of working: one pinned, unpinned, removed, put back or changed; the training started or stopped, what it
+   * found looked at (Add to the brain) or the words of one of those opened to change, a folder said to be this
+   * project's or not. Never which way or folder.
+   */
+  | 'ways-pin'
+  | 'ways-unpin'
+  | 'ways-remove'
+  | 'ways-put-back'
+  | 'ways-change'
+  | 'ways-train'
+  | 'ways-stop'
+  | 'ways-accept'
+  | 'ways-look-edit'
+  | 'ways-place'
   /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
   | 'sources-refresh-all'
   | 'sources-action'

@@ -103,6 +103,20 @@ export const MAIL_DECISIONS_MESSAGE = 'Brain: mail decisions noted';
  */
 export const MAIL_ATTACHMENTS_MESSAGE = 'Brain: mail attachments noted';
 
+/**
+ * Ways of working (`wiki/way-*.md`, `sources/ways/`). None is a job subject `parseJobSubject` reads back, so a clash
+ * never runs a session's reading again. Where a way was seen is person-free; what a person set, changed or let in is
+ * not: it must not be lost in a clash.
+ */
+/** Shellie kept where ways the brain has were seen (`jobSubject` of a ways job). */
+export const WAYS_LEARNED_MESSAGE = 'Brain: ways learned';
+/** A person pinned or removed a way, or took that back. */
+export const WAY_SET_MESSAGE = 'Brain: way set';
+/** A person changed a way's words. */
+export const WAY_CHANGED_MESSAGE = 'Brain: way changed';
+/** A person let new ways in at the look, with where they were seen. */
+export const WAY_ADDED_MESSAGE = 'Brain: way added';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */
@@ -179,7 +193,8 @@ export const jobTargetOpts = (
 /**
  * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
  * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`), and a relate job's
- * (`RELATIONS_SUGGESTED_MESSAGE`), and a link job's (`LINKS_NOTED_MESSAGE`): never run again after a clash.
+ * (`RELATIONS_SUGGESTED_MESSAGE`), a link job's (`LINKS_NOTED_MESSAGE`) and a ways job's (`WAYS_LEARNED_MESSAGE`):
+ * never run again after a clash.
  */
 export const jobSubject = (
   j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,
@@ -190,6 +205,7 @@ export const jobSubject = (
       : ONTOLOGY_PROPOSAL_MESSAGE;
   if (j.kind === 'relate') return RELATIONS_SUGGESTED_MESSAGE;
   if (j.kind === 'link') return LINKS_NOTED_MESSAGE;
+  if (j.kind === 'ways') return WAYS_LEARNED_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;
 };
@@ -246,6 +262,8 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   // Read from Azure, and the choice of what to read: no person's text in either.
   AZURE_MESSAGE,
   AZURE_CONFIG_MESSAGE,
+  // Where ways were seen: Shellie's own record, no page.
+  WAYS_LEARNED_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||

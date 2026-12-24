@@ -7,6 +7,8 @@ type ClearWorld = ReportWorld & {
   /** The repositories the bot may change. */
   repos: string[];
   pageTitle: (page: string) => string;
+  /** The ways of working the agent was given. */
+  ways: ClearReport['ways'];
 };
 
 /** How many questions a verdict can have. An item that is too big has one: split it, or let a person do it. */
@@ -126,6 +128,15 @@ export function checkClearReport(
         : null;
     },
   );
+  // The agent names pages; when each applies is as Shellie gave it.
+  const ways = keep<ClearReport['ways'][number]>(
+    list(r.ways),
+    world.ways.length,
+    (x, kept) => {
+      const way = world.ways.find((w) => w.page === text(x));
+      return way && !kept.includes(way) ? way : null;
+    },
+  );
   const questions = keep<ClearReport['questions'][number]>(
     list(r.questions),
     QUESTIONS[verdict],
@@ -152,6 +163,7 @@ export function checkClearReport(
     repositories,
     approach: short(r.approach, CLEAR_LIMITS.approach),
     questions,
+    ways,
     dropped,
   };
 }

@@ -26,6 +26,8 @@ describe("pageType of Shellie's own pages", () => {
     expect(pageType('wiki/shellie-project.md')).toBe('other');
     expect(pageType('wiki/shellie-repo-api.md', 'repository')).toBe('other');
     expect(pageType('wiki/component-api.md', 'component')).toBe('component');
+    expect(pageType('wiki/way-ask.md', 'shellieWay')).toBe('way');
+    expect(pageType('wiki/way-of-working.md')).toBe('other');
   });
 });
 

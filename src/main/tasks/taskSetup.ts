@@ -171,6 +171,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
   const brainContext = async (
     b: NonNullable<SetupPlan['brain']>,
     taskFilePath: string,
+    bot: boolean,
   ): Promise<{ detail: string; warn: boolean }> => {
     let detail: string | null = null;
     let warn = false;
@@ -189,7 +190,9 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    detail = await appendBrainContext(b, taskFilePath, indexMd, detail);
+    detail = await appendBrainContext(b, taskFilePath, indexMd, detail, {
+      bot,
+    });
     return { detail, warn };
   };
 
@@ -338,7 +341,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
         },
         ...(plan.brain
           ? {
-              brainContext: () => brainContext(plan.brain!, plan.taskFilePath),
+              brainContext: () =>
+                brainContext(plan.brain!, plan.taskFilePath, !!task.botBuild),
             }
           : {}),
       });

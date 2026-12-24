@@ -21,7 +21,7 @@ import type { GitClient } from '../../services/GitClient';
 import type { runWithInput } from '../../services/prSummary';
 import type { TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
-import { placeBrain, type BrainFiles } from '../brainFolder';
+import { placeBrain } from '../brainFolder';
 import { withCeiling, type Room } from '../ceiling';
 import { BotLimitReached } from '../opencodeBot';
 import { repoFolder } from '../prepare';
@@ -304,13 +304,14 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     const brain = d.brainOf(b.project);
     if (!brain) return null;
     const prefix = `${dest}${path.sep}`;
-    const files: BrainFiles = await placeBrain({
+    const { ontology, related } = await placeBrain({
       brainDir: brain.dir,
       dest,
       texts: [b.item.title, ...details.texts.map((t) => t.text)],
       prefix,
     });
-    return { prefix, files };
+    // The builder's task.md has the ways already, and the reviewer judges the result only.
+    return { prefix, files: { ontology, related, ways: false } };
   };
 
   /** Keeps a session on the task before its process is there: what it uses is the task's from the first request. */

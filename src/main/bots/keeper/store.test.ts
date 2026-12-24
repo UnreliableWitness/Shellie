@@ -279,6 +279,26 @@ describe('answering a proposal', () => {
     ).toBe('ok');
   });
 
+  it('never applies a change to a way of working, or one that adds one', async () => {
+    const way = '---\ntype: shellieWay\n---\nReordering copies every line.\n';
+    commitFile(brain, 'wiki/way-ask.md', way);
+    for (const p of [
+      proposal({ id: 'p2', page: 'wiki/way-ask.md' }),
+      proposal({ id: 'p3', page: 'wiki/way-new.md', before: '', after: way }),
+    ]) {
+      await noteRun(d, brain, { itemId: 8, prs: [9], at: AT, proposal: p });
+      await expect(
+        answerProposal(d, brain, { id: p.id, accept: true, at: AT }),
+      ).rejects.toThrow(
+        'Ways of working are changed on the Ways of working tab.',
+      );
+    }
+    expect(fs.readFileSync(path.join(brain, 'wiki/way-ask.md'), 'utf8')).toBe(
+      way,
+    );
+    expect(fs.existsSync(path.join(brain, 'wiki/way-new.md'))).toBe(false);
+  });
+
   it("never applies a change at Shellie's page paths", async () => {
     commitFile(brain, 'wiki/shellie-project.md', PAGE);
     await noteRun(d, brain, {

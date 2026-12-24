@@ -1,4 +1,5 @@
 import { errorMessage } from '../../shared/errors';
+import type { FoundSession } from '../sessions/allSessions';
 import { OpenCodeReader } from './openCode';
 
 type ReaderOptions = { since?: number };
@@ -16,13 +17,19 @@ export type ReadRequest = {
   cursor: number;
   page?: ReadArgs[1];
 };
+/** Asks for `allSessions` in place of a read. */
+export type ListRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
+  list: 'sessions';
+};
+export type WorkerRequest = ReadRequest | ListRequest;
+type WorkerResult = OpenCodeReadResult | FoundSession[];
 export type ReadReply =
-  | { id: number; result: OpenCodeReadResult }
+  | { id: number; result: WorkerResult }
   | { id: number; error: string };
 
 /** The subset of a worker_threads Worker used here. */
 export type WorkerLike = {
-  postMessage(message: ReadRequest): void;
+  postMessage(message: WorkerRequest): void;
   on(event: 'message', listener: (reply: ReadReply) => void): unknown;
   on(event: 'error' | 'exit', listener: (arg: unknown) => void): unknown;
   terminate(): unknown;
@@ -32,14 +39,16 @@ export type WorkerLike = {
 export function createReadHandler(
   make: (file: string, options: ReaderOptions) => OpenCodeReader = (f, o) =>
     new OpenCodeReader(f, o),
-): (request: ReadRequest) => ReadReply {
+): (request: WorkerRequest) => ReadReply {
   const readers = new Map<string, OpenCodeReader>();
   return (m) => {
     try {
       const key = `${m.file}\0${m.options.since ?? ''}`;
       let reader = readers.get(key);
       if (!reader) readers.set(key, (reader = make(m.file, m.options)));
-      return { id: m.id, result: reader.read(m.cursor, m.page) };
+      const result =
+        'list' in m ? reader.allSessions() : reader.read(m.cursor, m.page);
+      return { id: m.id, result };
     } catch (e) {
       return { id: m.id, error: errorMessage(e) };
     }
@@ -58,7 +67,7 @@ export class OpenCodeRemote {
   private readonly waiting = new Map<
     number,
     {
-      resolve: (r: OpenCodeReadResult) => void;
+      resolve: (r: WorkerResult) => void;
       reject: (e: Error) => void;
     }
   >();
@@ -68,14 +77,35 @@ export class OpenCodeRemote {
   reader(file: string, options: ReaderOptions = {}) {
     return {
       read: (cursor: number, page?: ReadArgs[1]) =>
-        new Promise<OpenCodeReadResult>((resolve, reject) => {
-          if (this.stopped) throw new Error('The OpenCode worker has stopped');
-          const worker = this.current();
-          const id = ++this.nextId;
-          this.waiting.set(id, { resolve, reject });
-          worker.postMessage({ id, file, options, cursor, page });
-        }),
+        this.ask<OpenCodeReadResult>((id) => ({
+          id,
+          file,
+          options,
+          cursor,
+          page,
+        })),
+      /** `OpenCodeReader.allSessions`, which reads much of a large database. */
+      allSessions: () =>
+        this.ask<FoundSession[]>((id) => ({
+          id,
+          file,
+          options,
+          list: 'sessions',
+        })),
     };
+  }
+
+  /** The worker's answer to a request; `T` is the kind of answer that request gets. */
+  private ask<T extends WorkerResult>(
+    request: (id: number) => WorkerRequest,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (this.stopped) throw new Error('The OpenCode worker has stopped');
+      const worker = this.current();
+      const id = ++this.nextId;
+      this.waiting.set(id, { resolve: (r) => resolve(r as T), reject });
+      worker.postMessage(request(id));
+    });
   }
 
   stop(): void {

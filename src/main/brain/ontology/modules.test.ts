@@ -462,6 +462,7 @@ describe("Shellie's modules", () => {
     expect(ontology.modules.map((m) => m.name)).toEqual([
       'core',
       'shellie-project',
+      'shellie-ways',
     ]);
     expect(ontology.types.shellieRepository.module).toBe('shellie-project');
   });
@@ -506,6 +507,7 @@ describe("Shellie's modules", () => {
     expect(ontology.modules.map((m) => m.name)).toEqual([
       'core',
       'shellie-project',
+      'shellie-ways',
       'acme',
     ]);
     expect(ontology.types.shellieRepository.module).toBe('shellie-project');

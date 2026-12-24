@@ -1,8 +1,11 @@
 import { clip, oneLine as flat } from '../../../shared/text';
 import { rankDocs, relevantPages } from '../browse';
 import { rankWords } from '../rank';
+import { isWayPage, isWayPath } from '../../../shared/ways';
 import { oneLine, pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { readPages, type WikiPage } from '../pages';
+import { waysFor, waysText, type GivenWay } from '../ways/offer';
+import { readWays } from '../ways/store';
 import { loadOntology } from './modules';
 import { validateOntology, type OntologyCheck } from './validate';
 
@@ -235,14 +238,37 @@ export function relatedText(o: {
   return build(o).text;
 }
 
-/** The text for work described by `texts`; never throws. `pages` is how many starting pages it lists. */
+/** What an agent gets of the brain for its work. */
+export type Related = {
+  /** The pages closest to the work and what is connected to them. */
+  text: string;
+  /** How many starting pages `text` lists. */
+  pages: number;
+  /** The ways of working that fit (`waysText`), '' when none does. */
+  ways: string;
+  given: GivenWay[];
+};
+
+export const NOTHING_RELATED: Related = {
+  text: '',
+  pages: 0,
+  ways: '',
+  given: [],
+};
+
+/** What the brain has for work described by `texts`; never throws. */
 export async function relatedFor(
   brainDir: string,
   texts: string[],
   prefix: string,
-): Promise<{ text: string; pages: number }> {
+  /** `bot`: the text is for a bot (`waysText`). */
+  o: { bot?: boolean } = {},
+): Promise<Related> {
   try {
-    const pages = await readPages(brainDir);
+    const [pages, allWays] = await Promise.all([
+      readPages(brainDir),
+      readWays(brainDir),
+    ]);
     let modules = false;
     let nodes: Nodes = {};
     let edges: Edges = [];
@@ -257,10 +283,24 @@ export async function relatedFor(
     } catch {
       // A module that cannot be read counts as no modules and no connections.
     }
-    const starts = relevantPages(rankDocs(pages), rankWords(texts));
-    return build({ modules, nodes, edges, pages, starts, prefix });
+    // Ways are given apart: they take no place among the pages closest to the work, nor stand there as connected to
+    // one, for a way that was removed is never told.
+    const known = pages.filter((p) => !isWayPage(p));
+    const own = new Set(known.map((p) => p.path));
+    const ofWay = (address: string) => {
+      const page = address.split('#')[0];
+      return isWayPath(page) && !own.has(page);
+    };
+    edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
+    const starts = relevantPages(rankDocs(known), rankWords(texts));
+    const given = waysFor(allWays, texts, o);
+    return {
+      ...build({ modules, nodes, edges, pages: known, starts, prefix }),
+      ways: waysText(given, o),
+      given,
+    };
   } catch (e) {
     console.error('[brain] related pages not made', e);
-    return { text: '', pages: 0 };
+    return NOTHING_RELATED;
   }
 }

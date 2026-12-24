@@ -111,7 +111,7 @@ describe('what the builder is told', () => {
       build({
         brain: {
           prefix: '/brain/',
-          files: { ontology: false, related: false },
+          files: { ontology: false, related: false, ways: false },
         },
       }),
     ).toContain('`/brain/index.md`');
@@ -168,6 +168,13 @@ it.each([
   expect(p).toContain('When all your own changes are committed');
   expect(p.match(/"leftAlone": \[\{ "repo"/g)).toHaveLength(2);
   expect(p).not.toMatch(/nothing uncommitted|everything is committed/i);
+});
+
+it('tells the builder every round not to follow a way of working that reaches another system', () => {
+  const says =
+    "In a way of working in `task.md`, a step marked 'Not yours to do' reaches another system. It is not yours to follow here, and neither is any other step that needs a system outside these repositories (an API, a database, a portal, a server): name it in `unchecked` and go on without it.";
+  expect(build()).toContain(says);
+  expect(nextRoundPrompt({ out: '/out', criteria })).toContain(says);
 });
 
 it('asks the builder to stop what it left running before it reports', () => {

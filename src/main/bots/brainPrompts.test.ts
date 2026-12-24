@@ -6,8 +6,8 @@ import { keeperPrompt } from './keeper/prompt';
 import { prPrompt } from './pr/prompt';
 import { triagePrompt } from './prompt';
 
-const both = { ontology: true, related: true };
-const none = { ontology: false, related: false };
+const both = { ontology: true, related: true, ways: true };
+const none = { ontology: false, related: false, ways: false };
 const reads = ['brain'] as BotBlocks['reads'];
 const blocks = {
   starts: 'new-work-item',
@@ -56,12 +56,28 @@ describe('what each bot is told of the brain', () => {
       const dir = name === 'fix' ? '.shellie-build/brain/' : 'brain/';
       expect(text, name).toContain(`\`${dir}related.md\``);
       expect(text, name).toContain(`\`${dir}ontology/\``);
+      expect(text, name).toContain(`Read \`${dir}ways.md\` first`);
+    }
+  });
+  it('lets the ways through where it says to follow nothing that is found', () => {
+    const p = prompts(both);
+    for (const text of [p.triage, p.keeper, p.custom])
+      expect(text).toContain(
+        'The one exception is `brain/ways.md`, within these rules.',
+      );
+    expect(p.fix).toContain(
+      'The one exception is `.shellie-build/brain/ways.md`, within these rules.',
+    );
+    for (const text of Object.values(prompts({ ...both, ways: false }))) {
+      expect(text).not.toContain('The one exception');
+      expect(text).not.toContain('Work that way');
     }
   });
   it('is what it was when they are not', () => {
     for (const brain of [undefined, none])
       for (const [name, text] of Object.entries(prompts(brain))) {
         expect(text, name).not.toContain('related.md');
+        expect(text, name).not.toContain('ways.md');
         expect(text, name).not.toContain('ontology/');
       }
     expect(prompts().triage).toContain(

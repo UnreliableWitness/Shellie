@@ -707,6 +707,11 @@ const BRAIN_ACTIVITY_KINDS = [
   'ontologyTakenBack',
   /** A person saved the project and repository pages from the Project view. */
   'projectDescribed',
+  /** Ways of working: learned from a session; by a person: pinned or removed, their words changed, new ones let in. */
+  'waysLearned',
+  'waySet',
+  'wayChanged',
+  'wayAdded',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -775,6 +780,14 @@ export function activityText(e: BrainActivityEntry): string {
       return 'took the ontology back';
     case 'projectDescribed':
       return 'described the project';
+    case 'waysLearned':
+      return 'learned ways of working';
+    case 'waySet':
+      return 'pinned or removed a way';
+    case 'wayChanged':
+      return 'changed a way';
+    case 'wayAdded':
+      return 'added a way of working';
     case 'azure':
       // No lines at all: what the read changed could not be told.
       return e.lines && e.lines.length === 0

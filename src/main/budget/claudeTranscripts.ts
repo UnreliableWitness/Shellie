@@ -87,6 +87,30 @@ async function* jsonlFiles(dir: string): AsyncGenerator<string> {
 
 type Listed = { file: string; st: Stats };
 
+/**
+ * The transcripts directly under `<root>/<folder>/` with their size and time: a session each, without the subagents'
+ * files in the folders below. None when `root` is not there.
+ */
+export async function listProjectTranscripts(root: string): Promise<Listed[]> {
+  const entriesOf = (dir: string) =>
+    fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out: Listed[] = [];
+  for (const folder of await entriesOf(root)) {
+    if (!folder.isDirectory()) continue;
+    const dir = path.join(root, folder.name);
+    for (const e of await entriesOf(dir)) {
+      if (!e.isFile() || !e.name.endsWith('.jsonl')) continue;
+      const file = path.join(dir, e.name);
+      try {
+        out.push({ file, st: await fs.stat(file) });
+      } catch {
+        // Gone since its folder was read.
+      }
+    }
+  }
+  return out;
+}
+
 /** How long a running listing can be joined: the budget and the ledger start their passes in the same moment. */
 const JOIN_MS = 100;
 const listings = new Map<string, { at: number; files: Promise<Listed[]> }>();

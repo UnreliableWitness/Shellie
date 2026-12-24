@@ -201,6 +201,11 @@ export class BuildStore {
     return this.all(project).filter(isOpenBuild);
   }
 
+  /** The builds made in a task, newest first. */
+  ofTask(taskId: string): Build[] {
+    return this.builds().filter((b) => b.taskId === taskId);
+  }
+
   get(id: string): Build | null {
     return this.builds().find((b) => b.id === id) ?? null;
   }

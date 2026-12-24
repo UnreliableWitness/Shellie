@@ -15,9 +15,11 @@ import {
   SHARE_MESSAGE,
   SHARED_FACTS_MESSAGE,
   SQUASH_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { copyTemplate } from '../../test-helpers/gitTemplate';
+import { keepLearned, readSightings, readWays } from '../ways/store';
 import { mergeServer } from './merge';
 import {
   PROJECT_PAGE as PROJECT_PAGE_PATH,
@@ -665,6 +667,82 @@ describe('mergeServer', () => {
     await expect(
       read(a, 'sources/azure/prod/overview-local.md'),
     ).rejects.toThrow();
+    await expectCleanTree(a);
+  });
+
+  it.each([
+    ['ours has more ways', ['x', 'y'], ['z'], ['x', 'y']],
+    ['the server has more ways', ['x'], ['y', 'z'], ['y', 'z']],
+    ['a tie', ['x'], ['z'], ['z']],
+    ['ours cannot be read', null, ['z'], ['z']],
+    ['the server’s cannot be read', ['x'], null, ['x']],
+  ])(
+    'keeps one side of a clash on where a way was seen, with no local copy: %s',
+    async (_name, ours, theirs, kept) => {
+      const rel = 'sources/ways/item-1-aaaaaaaa.json';
+      const text = (ways: string[] | null) =>
+        ways ? `${JSON.stringify({ ways })}\n` : '{\n';
+      await write(a, rel, text(ours));
+      await commit(a, WAYS_LEARNED_MESSAGE);
+      await write(b, rel, text(theirs));
+      await commit(b, WAYS_LEARNED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+      expect((await json(a, rel)).ways).toEqual(kept);
+      expect(await fs.readdir(path.join(a, 'sources/ways'))).toEqual([
+        'item-1-aaaaaaaa.json',
+      ]);
+      await expectCleanTree(a);
+    },
+  );
+
+  it('two computers that accepted a way at one path: the server’s page, both sightings, ours as a note', async () => {
+    const learn = (dir: string, install: string, what: string) =>
+      keepLearned(git, dir, {
+        work: 'item-1',
+        title: 'Bug 1',
+        install,
+        from: 'finish',
+        today: '2026-12-24',
+        at: '2026-12-24T09:00:00.000Z',
+        ways: [
+          {
+            known: null,
+            when: 'Always.',
+            steps: [{ do: what, needs: '', outside: false }],
+            ends: '',
+          },
+        ],
+      });
+    await learn(a, 'aaaaaaaa', 'Ours.');
+    await learn(b, 'bbbbbbbb', 'Theirs.');
+    const { notes, ...r } = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [] });
+    expect(notes).toHaveLength(1);
+    expect(await read(a, notes[0])).toContain('Ours.');
+    const ways = await readWays(a);
+    expect(ways.map((w) => [w.page, w.steps.map((s) => s.do)])).toEqual([
+      ['wiki/way-always.md', ['Theirs.']],
+    ]);
+    expect((await readSightings(a)).map((s) => s.install)).toEqual([
+      'aaaaaaaa',
+      'bbbbbbbb',
+    ]);
+    await expectCleanTree(a);
+  });
+
+  it('keeps where a way was seen when one side removed the file', async () => {
+    const rel = 'sources/ways/item-1-aaaaaaaa.json';
+    await write(a, rel, '{"ways":["x"]}\n');
+    await commit(a, WAYS_LEARNED_MESSAGE);
+    await push(a);
+    await git.run(b, ['pull', '-q', 'origin', 'main']);
+    await write(a, rel, '{"ways":["x","y"]}\n');
+    await commit(a, WAYS_LEARNED_MESSAGE);
+    await fs.rm(path.join(b, rel));
+    await commit(b, 'Edited outside a capture');
+    await serverThenMerge();
+    expect((await json(a, rel)).ways).toEqual(['x', 'y']);
     await expectCleanTree(a);
   });
 

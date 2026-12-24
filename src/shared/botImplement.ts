@@ -109,12 +109,19 @@ export type ClearReport = {
   approach: string | null;
   /** `otherwise` is what the bot does when nobody minds. */
   questions: { question: string; why: string; otherwise: string }[];
+  /** The ways of working the approach follows: the way's page, and when it applies. */
+  ways: { page: string; when: string }[];
   /** The parts left out: they pointed at something that is not there, lacked a part, or were too many. */
   dropped: number;
 };
 
 /** What an Implementer's run came to on one item. */
-export type ImplementResult = Omit<ClearReport, 'verdict' | 'dropped'> & {
+export type ImplementResult = Omit<
+  ClearReport,
+  'verdict' | 'dropped' | 'ways'
+> & {
+  /** Runs from before 2026-12-24 have none. */
+  ways?: ClearReport['ways'];
   result: 'clear' | 'asked' | 'feature' | 'too-big' | 'person' | 'gave-up';
   /** Which round of questions this was, 1 to 3; 0 when it asked nothing. */
   round: number;

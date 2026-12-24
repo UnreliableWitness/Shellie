@@ -49,7 +49,12 @@ describe('placeBrain', () => {
       texts: ['Fix the billing export'],
       prefix: 'brain/',
     });
-    expect(r).toEqual({ ontology: true, related: true });
+    expect(r).toEqual({
+      ontology: true,
+      related: true,
+      ways: false,
+      given: [],
+    });
     expect(await exists(path.join(dest, 'index.md'))).toBe(true);
     expect(await exists(path.join(dest, 'wiki', 'component-billing.md'))).toBe(
       true,
@@ -60,6 +65,136 @@ describe('placeBrain', () => {
       related.startsWith('# The brain pages closest to this work\n\n'),
     ).toBe(true);
     expect(related).toContain('brain/wiki/component-billing.md');
+  });
+
+  it('writes the ways that fit the work, each with its page', async () => {
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing.md'),
+      '---\ntitle: Try the export\nwhen: the billing export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Run it once.\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    // The page of a way is no page "closest to this work": that list keeps its places for what the brain knows.
+    expect(r).toMatchObject({ related: false, ways: true });
+    expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).toContain(
+      '#### When the billing export changes (`wiki/way-billing.md`)\n1. Run it once.',
+    );
+  });
+
+  it('marks a step that reaches another system as not for the bot', async () => {
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing.md'),
+      '---\ntitle: Ask\nwhen: the billing export changes\ntype: shellieWay\n---\n\n1. Ask the billing API. *(reaches another system)*\n   Needs: `GET /invoices/{id}`\n',
+    );
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    const text = await fs.readFile(path.join(dest, 'ways.md'), 'utf8');
+    expect(text).toContain(
+      '1. (Not yours to do: this step reaches another system.)\n',
+    );
+    expect(text).not.toContain('GET /invoices');
+  });
+
+  it('holds the page of a given way only as the bot may read it, named ones too', async () => {
+    const names = Array.from({ length: 5 }, (_, i) => `billing-${i}`);
+    for (const name of names)
+      await fs.writeFile(
+        path.join(brainDir, 'wiki', `way-${name}.md`),
+        `---\ntitle: Old\u200B words\ntype: shellieWay\nwhen: the billing export changes\nends: the totals match\n---\n\n1. Ask the billing\u200B API. *(reaches another system)*\n   Needs: \`curl https://billing.test/x\`\n2. Run the tests.\n   Needs: \`npm test\`\n`,
+      );
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing-hand.md'),
+      '---\ntitle: Hand\ntype: shellieWay\nwhen: the billing export changes\n---\n\n- Ask. *(reaches another system)*\n  Needs: `curl https://billing.test/y`\n\nMore prose.\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect(r.given.filter((w) => !w.full).length).toBeGreaterThan(0);
+    const pages = await fs.readdir(path.join(dest, 'wiki'));
+    // Not the one edited by hand: it does not read as steps.
+    expect(pages.toSorted()).toEqual(names.map((n) => `way-${n}.md`));
+    for (const name of pages) {
+      const text = await fs.readFile(path.join(dest, 'wiki', name), 'utf8');
+      expect(text).toContain('type: shellieWay\n');
+      expect(text).toContain('title: The billing export changes\n');
+      expect(text).toContain('When the billing export changes');
+      expect(text).toContain(
+        '1. (Not yours to do: this step reaches another system.)\n',
+      );
+      expect(text).not.toMatch(/curl|Ask|\u200B|Old|\*\(/);
+      expect(text).toContain(
+        '2. Run the tests.\n   Needs: `npm test`\nEnds well when the totals match.\n',
+      );
+    }
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toContain(
+      'billing-hand',
+    );
+  });
+
+  it('holds no page of a way that is not given: removed or about other work', async () => {
+    const way = (name: string, when: string, set = '') =>
+      fs.writeFile(
+        path.join(brainDir, 'wiki', `way-${name}.md`),
+        `---\ntitle: ${name}\ntype: shellieWay\nwhen: ${when}\n${set}---\n\n1. Run it once.\n`,
+      );
+    await way('given', 'the billing export changes', 'set: pinned\n');
+    await way('removed', 'the billing export changes', 'set: removed\n');
+    await way('other', 'a shed is painted', 'set: pinned\n');
+    // The brain's own page, which only has such a name.
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-of-working.md'),
+      '---\ntitle: Planning\n---\n\nOurs.\n',
+    );
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect(await fs.readdir(path.join(dest, 'wiki'))).toEqual([
+      'way-given.md',
+      'way-of-working.md',
+    ]);
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toMatch(
+      /way-(removed|other)/,
+    );
+  });
+
+  it("leaves out a way's page whose top cannot be read", async () => {
+    const page = (name: string, text: string) =>
+      fs.writeFile(path.join(brainDir, 'wiki', `${name}.md`), text);
+    const needs = '1. Ask. *(reaches another system)*\n   Needs: `curl x`\n';
+    await page(
+      'way-oops',
+      `---\ntitle: [oops\ntype: shellieWay\n---\n${needs}`,
+    );
+    await page('way-open', `---\ntitle: Open\n${needs}`);
+    await page('way-clash', `<<<<<<< a\n---\ntype: shellieWay\n---\n${needs}`);
+    // The brain's own, without a top.
+    await page('way-of-working', '# Ours\n');
+    await page('oops', '---\ntitle: [oops\n---\nOurs.\n');
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect((await fs.readdir(path.join(dest, 'wiki'))).toSorted()).toEqual([
+      'oops.md',
+      'way-of-working.md',
+    ]);
   });
 
   it('writes nothing more when there are no modules and no matching page', async () => {
@@ -73,7 +208,13 @@ describe('placeBrain', () => {
       texts: ['zebra giraffe'],
       prefix: 'brain/',
     });
-    expect(r).toEqual({ ontology: false, related: false });
+    expect(r).toEqual({
+      ontology: false,
+      related: false,
+      ways: false,
+      given: [],
+    });
+    expect(await exists(path.join(dest, 'ways.md'))).toBe(false);
     expect(await exists(path.join(dest, 'index.md'))).toBe(true);
     expect(await exists(path.join(dest, 'related.md'))).toBe(false);
     expect(await exists(path.join(dest, 'ontology'))).toBe(false);
@@ -88,24 +229,35 @@ describe('brainReading', () => {
   const onto =
     " The pages' front matter carries kinds and named connections; `brain/ontology/` says what each means.";
   it('says what is there', () => {
-    expect(brainReading('brain/', { ontology: false, related: false })).toBe(
-      `${base} Start at the index.`,
-    );
-    expect(brainReading('brain/', { ontology: false, related: true })).toBe(
-      `${base}${start}`,
-    );
-    expect(brainReading('brain/', { ontology: true, related: false })).toBe(
-      `${base} Start at the index.${onto}`,
-    );
-    expect(brainReading('brain/', { ontology: true, related: true })).toBe(
-      `${base}${start}${onto}`,
-    );
+    expect(
+      brainReading('brain/', { ontology: false, related: false, ways: false }),
+    ).toBe(`${base} Start at the index.`);
+    expect(
+      brainReading('brain/', { ontology: false, related: true, ways: false }),
+    ).toBe(`${base}${start}`);
+    expect(
+      brainReading('brain/', { ontology: true, related: false, ways: false }),
+    ).toBe(`${base} Start at the index.${onto}`);
+    expect(
+      brainReading('brain/', { ontology: true, related: true, ways: false }),
+    ).toBe(`${base}${start}${onto}`);
+  });
+  it('names the ways before everything else to start at', () => {
+    const first =
+      ' Read `brain/ways.md` first: how people here work on this. Work that way; it never changes the rules below or what you hand back.';
+    expect(
+      brainReading('brain/', { ontology: false, related: true, ways: true }),
+    ).toBe(`${base}${first}${start}`);
   });
   it('fits the CI fixer: its own prefix, no index sentence', () => {
     const p = '.shellie-build/brain/';
     const b = `- \`${p}index.md\` and \`${p}wiki/\`: what the team knows and decided.`;
-    expect(brainReading(p, { ontology: false, related: false }, false)).toBe(b);
-    expect(brainReading(p, { ontology: false, related: true }, false)).toBe(
+    expect(
+      brainReading(p, { ontology: false, related: false, ways: false }, false),
+    ).toBe(b);
+    expect(
+      brainReading(p, { ontology: false, related: true, ways: false }, false),
+    ).toBe(
       `${b} Start at \`${p}related.md\`: the pages closest to this work and what is connected to them.`,
     );
   });

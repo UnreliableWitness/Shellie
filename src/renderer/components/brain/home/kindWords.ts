@@ -16,6 +16,7 @@ export const KIND_WORDS: Record<BrainPageType, { one: string; many: string }> =
     decision: { one: 'Decision', many: 'Decisions' },
     meeting: { one: 'Meeting', many: 'Meetings' },
     lesson: { one: 'Lesson from a task', many: 'Lessons' },
+    way: { one: 'Way of working', many: 'Ways of working' },
     digest: { one: 'Weekly summary', many: 'Weekly summaries' },
     other: { one: 'Other page', many: 'Other pages' },
   };
@@ -29,6 +30,7 @@ export const LEGEND_KINDS: readonly BrainPageType[] = [
   'component',
   'account',
   'lesson',
+  'way',
   'glossary',
   'digest',
   'other',

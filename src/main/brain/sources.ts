@@ -7,6 +7,7 @@ import type {
   SourceType,
 } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
+import { isWaysFile } from '../../shared/ways';
 import { errorMessage } from '../../shared/errors';
 import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
@@ -573,12 +574,14 @@ export async function listSources(
 
 const AZURE_NOT_REMOVED =
   "A file of Shellie's Azure read cannot be removed here; the Azure section of the brain's settings decides what is read";
+const WAYS_NOT_REMOVED =
+  'Shellie keeps this record of ways of working itself; it cannot be removed here';
 
 /**
  * Deletes a source with its original and its assets folder, forgets its capture, and commits only those paths as
  * `Brain: remove source <path>`. Not a wiki mirror page (the next refresh would bring it back), nor a file of the Azure
- * read (Shellie keeps those itself). The file stays in the brain's git history; the caller queues `/retract` to take
- * its claims out of the pages.
+ * read or the record of ways (Shellie keeps those itself). The file stays in the brain's git history; the caller queues
+ * `/retract` to take its claims out of the pages.
  */
 export async function removeSource(
   git: GitClient,
@@ -594,6 +597,7 @@ export async function removeSource(
     throw new Error('Only a source outside the wiki mirror can be removed');
   // Shellie writes and removes these by itself on each read; the environment is what a person removes.
   if (isAzureFile(rel)) throw new Error(AZURE_NOT_REMOVED);
+  if (isWaysFile(rel)) throw new Error(WAYS_NOT_REMOVED);
   if (!(await isFile(absPath(brainDir, rel))))
     throw new Error(`No source ${rel}`);
   const dir = path.posix.dirname(rel);

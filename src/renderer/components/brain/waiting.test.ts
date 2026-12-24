@@ -16,12 +16,13 @@ const job = (status: Parameters<typeof brainJob>[0] = {}) =>
   brainJob({ source: 'sources/a.md', ...status });
 
 describe('waitingSources', () => {
-  it('keeps uncaptured sources outside the wiki mirror and the Azure files', () => {
+  it('keeps uncaptured sources outside the wiki mirror, the Azure files and the record of ways', () => {
     const out = waitingSources([
       src('sources/a.md'),
       src('sources/b.md', true),
       src('sources/wiki/Home.md'),
       src('sources/azure/prod/notes.md'),
+      src('sources/ways/notes.md'),
     ]);
     expect(out.map((s) => s.path)).toEqual(['sources/a.md']);
   });

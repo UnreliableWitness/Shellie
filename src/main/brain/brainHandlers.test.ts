@@ -7,7 +7,9 @@ import { ASK_LEFT_BY_QUIT } from '../../shared/brainAsk';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
 import { updateConflicts } from './conflicts';
+import { WaysQueue } from './ways/WaysQueue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunInput } from './runRecorder';
 import type { BrainRun } from '../../shared/brainRuns';
@@ -41,6 +43,7 @@ import {
   refreshIndex,
   TEAMS_FAILED_PUBLIC,
   PROJECT_FAILED_PUBLIC,
+  WAYS_FAILED_PUBLIC,
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
@@ -479,6 +482,114 @@ describe('brain handlers', () => {
     });
   });
 
+  describe('ways of working', () => {
+    const page = 'wiki/way-small-steps.md';
+    /** A brain that learned one way, with a stand-in for main's part and one made-up session. */
+    const withWay = async () => {
+      const trained: string[][] = [];
+      h = createBrainHandlers({
+        ...deps,
+        ways: {
+          queue: new WaysQueue(path.join(userData, 'ways.json')),
+          hooks: {
+            train: async (_id, works) => {
+              trained.push(works.map((w) => w.work));
+              return works.length;
+            },
+            stopTraining: async () => 0,
+            paused: () => null,
+            takeBack: async () => undefined,
+          },
+          sessions: async () => [
+            {
+              agent: 'claude',
+              id: 's1',
+              folder: '/made-up/api',
+              branch: 'feature/basket',
+              first: 0,
+              last: 0,
+              typed: 3,
+              title: null,
+            },
+          ],
+          ownRuns: async () => ({
+            folders: [],
+            sessionIds: new Set(),
+            titles: [],
+          }),
+          tasks: () => [],
+          repos: () => [
+            { id: 'r1', connectionId: 'c1', path: '/made-up/api' } as Repo,
+          ],
+          topOf: async () => null,
+          claudeKeepsDays: async () => null,
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, page),
+        '---\ntitle: Small steps\ntype: shellieWay\nwhen: A change is large.\n---\n\nSplit it.\n',
+      );
+      sh(v.path, 'add', '-A');
+      sh(v.path, 'commit', '-q', '-m', 'way');
+      return { v, trained };
+    };
+
+    it('reads only repositories of the brain’s own project', async () => {
+      const { v, trained } = await withWay();
+      await brains.patch(v.id, { project: 'Default' });
+      broadcasts = [];
+      expect(await h['brain:ways:train'](v.id)).toEqual({ work: 1 });
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+      await brains.patch(v.id, { project: 'Another' });
+      expect(await h['brain:ways:train'](v.id)).toEqual({ work: 0 });
+      expect(trained).toEqual([['branch-feature-basket'], []]);
+      expect(events.at(-1)).toEqual([
+        'brain.ways',
+        { action: 'train', work: 0, ways: 0, changes: 0, dropped: 0 },
+      ]);
+    });
+
+    it('pins a way, and is off on older skills and for an archived brain', async () => {
+      const { v } = await withWay();
+      await h['brain:ways:set'](v.id, page, 'pinned');
+      expect(await h['brain:ways:view'](v.id)).toMatchObject({
+        ready: true,
+        ways: [{ page, state: 'pinned' }],
+      });
+      await brains.patch(v.id, { templatesVersion: 22 });
+      expect(await h['brain:ways:view'](v.id)).toEqual({
+        ready: false,
+        ways: [],
+        training: { state: 'idle', done: 0, of: 0, reason: null },
+        staged: [],
+      });
+      await expect(h['brain:ways:survey'](v.id)).rejects.toThrow(
+        WAYS_SKILLS_NOT_READY,
+      );
+      await expect(h['brain:ways:set'](v.id, page, null)).rejects.toThrow(
+        WAYS_SKILLS_NOT_READY,
+      );
+      await brains.patch(v.id, {
+        templatesVersion: TEMPLATES_VERSION,
+        archived: true,
+      });
+      await expect(h['brain:ways:train'](v.id)).rejects.toThrow('archived');
+    });
+
+    it('tells telemetry nothing of why a call failed', async () => {
+      const { v } = await withWay();
+      const e = await h['brain:ways:set'](
+        v.id,
+        'wiki/way-gone.md',
+        'pinned',
+      ).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({ publicMessage: WAYS_FAILED_PUBLIC });
+    });
+  });
+
   describe('connecting pages to the parts', () => {
     /** A brain with one repository page and one page to ask about, committed. */
     const withPages = async () => {
@@ -715,6 +826,13 @@ describe('brain handlers', () => {
       // Only from the Project view, with its repositories.
       await expect(h['brain:run'](v.id, 'relate' as never)).rejects.toThrow(
         'Ask for this on the Project view',
+      );
+    });
+
+    it('a run by hand never learns ways of working: it has no work to read', async () => {
+      const v = await h['brain:create'](NEW);
+      await expect(h['brain:run'](v.id, 'ways' as never)).rejects.toThrow(
+        'Shellie learns ways of working from finished work',
       );
     });
 
@@ -5820,6 +5938,40 @@ describe('index rebuilds that overlap', () => {
     const index = await fs.readFile(path.join(dir, 'index.md'), 'utf8');
     expect(index).toContain('- [R4](wiki/decision-2026-11-05-r.md): s');
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('takes no way of working for a page the index lists', async () => {
+    realGit();
+    const dir = path.join(root, 'brain');
+    await scaffoldBrain(git, dir, 'Acme');
+    const add = async (name: string, more = '') => {
+      const rel = `wiki/${name}.md`;
+      await fs.writeFile(
+        path.join(dir, rel),
+        `---\ntitle: ${name}\nsummary: s\n${more}---\n\nx\n`,
+      );
+      return async () => {
+        await git.run(dir, ['add', '--', rel]);
+        await git.run(dir, ['commit', '-q', '-m', 'x', '--', rel]);
+      };
+    };
+    await refreshIndex(git, dir, 'Acme');
+    // Listed as another version of Shellie would: only a page that moved is a reason to write it again.
+    const index = path.join(dir, 'index.md');
+    await fs.appendFile(index, '\nother words\n');
+    await git.run(dir, ['commit', '-q', '-m', 'x', '--', 'index.md']);
+    const refresh = () =>
+      refreshIndex(git, dir, 'Acme', { onlyForPages: true });
+    const commitWay = await add('way-a', 'type: shellieWay\n');
+    expect(await refresh()).toBe(false);
+    await commitWay();
+    expect(await refresh()).toBe(false);
+    // The brain's own page, whatever its name.
+    await add('way-of-working');
+    expect(await refresh()).toBe(true);
+    const text = await fs.readFile(index, 'utf8');
+    expect(text).toContain('wiki/way-of-working.md');
+    expect(text).not.toContain('way-a');
   });
 });
 

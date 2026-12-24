@@ -266,6 +266,32 @@ describe('brainHealth', () => {
     expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
   });
 
+  it('a small finding on a way of working is set aside: no tidy may change the page', async () => {
+    await write(
+      'wiki/way-ask.md',
+      '---\ntitle: Ask\ntype: shellieWay\n---\nAsk.\n',
+    );
+    await write('wiki/way-of-working.md', '---\ntitle: Ours\n---\nOurs.\n');
+    await commit('Brain: ways learned');
+    const { tidy } = await brainHealth(dir, git, today, false);
+    expect(tidy.fixable.map((f) => f.page)).not.toContain('wiki/way-ask.md');
+    // A brain's own page with such a name is tidied as any other.
+    expect(tidy.fixable.map((f) => f.page)).toContain('wiki/way-of-working.md');
+    expect(tidy.setAside.map((f) => f.page)).toEqual(['wiki/way-ask.md']);
+  });
+
+  it('never counts or lists a file under sources/ways/ as not captured', async () => {
+    await write('sources/ways/item-1-aaaaaaaa.json', '{"format":1}\n');
+    await write(
+      'sources/ways/notes.md',
+      '---\ntitle: Notes\nsource_url: notes\ningested_at: 2026-11-03T09:00:00.000Z\ncontent_type: note\nsha256: x\n---\n\nNotes\n',
+    );
+    await commit('Brain: ways learned');
+    const h = await brainHealth(dir, git, today, false);
+    expect(h.uncaptured).toBe(0);
+    expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
+  });
+
   it('a raised conflict shows in Health findings, once, until settled', async () => {
     const at = '2026-11-10T08:00:00.000Z';
     const conflict = {

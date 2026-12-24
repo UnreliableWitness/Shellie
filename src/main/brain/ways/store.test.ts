@@ -1,0 +1,499 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sightingFile, type WayRow, type WayStep } from '../../../shared/ways';
+import { GitClient } from '../../services/GitClient';
+import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
+import {
+  WAY_ADDED_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
+} from '../brainCommits';
+import { splitFrontmatter } from '../pages';
+import {
+  keepLearned,
+  readSightings,
+  readWays,
+  saveWay,
+  setWay,
+  wayEditOf,
+  wayPageState,
+  wayPageText,
+} from './store';
+
+// real git, many subprocesses per test: slow under load and on the Windows runner
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const git = new GitClient();
+const ASK = 'wiki/way-an-api-is-not-in-the-repository.md';
+const SMALL = 'wiki/way-small-steps.md';
+const TODAY = '2026-12-24';
+const LAPTOP = 'aaaaaaaa-1111';
+const DESKTOP = 'bbbbbbbb-2222';
+let dir: string;
+
+const abs = (rel: string) => path.join(dir, ...rel.split('/'));
+const write = async (rel: string, text: string) => {
+  await fs.mkdir(path.dirname(abs(rel)), { recursive: true });
+  await fs.writeFile(abs(rel), text);
+};
+const read = (rel: string) => fs.readFile(abs(rel), 'utf8');
+const commitAll = async (message: string) => {
+  await git.run(dir, ['add', '-A']);
+  await git.run(dir, ['commit', '-q', '-m', message]);
+};
+const lines = (out: string) => out.split('\n').filter(Boolean);
+const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+const subject = async () =>
+  (await git.run(dir, ['log', '-1', '--format=%s'])).trim();
+const filesOfHead = async () =>
+  lines(await git.run(dir, ['show', '--name-only', '--format=', 'HEAD']));
+const status = async () =>
+  lines(await git.run(dir, ['status', '--porcelain', '-uall']));
+
+const step = (what: string, over: Partial<WayStep> = {}): WayStep => ({
+  do: what,
+  needs: '',
+  outside: false,
+  ...over,
+});
+const ask = {
+  known: null,
+  when: 'An API is not in the repository.',
+  steps: [
+    step('Call it once', { needs: '`npm run ask`', outside: true }),
+    step('Write the code'),
+  ],
+  ends: 'The code reads a real answer.',
+};
+const know = (page: string) => ({ ...ask, known: page });
+const learn = (
+  ways: Parameters<typeof keepLearned>[2]['ways'],
+  over: Partial<Parameters<typeof keepLearned>[2]> = {},
+) =>
+  keepLearned(git, dir, {
+    work: 'item-1',
+    title: 'Bug 1: totals',
+    install: LAPTOP,
+    from: 'finish',
+    today: '2026-12-24',
+    at: '2026-12-24T09:00:00.000Z',
+    ways,
+    ...over,
+  });
+const way = async (page: string): Promise<WayRow | undefined> =>
+  (await readWays(dir)).find((w) => w.page === page);
+
+beforeEach(async () => {
+  dir = makeRepo('brain');
+  await write(
+    SMALL,
+    wayPageText({
+      when: 'A change is large.',
+      steps: [step('Commit each step.')],
+      ends: '',
+      today: '2026-12-01',
+    }),
+  );
+  await commitAll('Brain: pages');
+});
+afterEach(cleanupTempRepos);
+
+describe('wayPageText', () => {
+  it('is a page Health finds nothing missing on', () => {
+    const { data, body } = splitFrontmatter(
+      wayPageText({
+        when: 'when an API:\nis unknown.',
+        steps: [step(' Call\n it. '), step('Write it', { needs: 'a key' })],
+        ends: 'It\n works.',
+        today: '2026-12-24',
+        set: 'pinned',
+        setBy: 'person',
+      }),
+    );
+    expect(data).toEqual({
+      title: 'An API: is unknown',
+      summary: 'when an API: is unknown.',
+      sources: [],
+      last_updated: '2026-12-24',
+      confidence: 'medium',
+      type: 'shellieWay',
+      when: 'when an API: is unknown.',
+      ends: 'It works.',
+      set: 'pinned',
+      setBy: 'person',
+    });
+    expect(body.trim()).toBe('1. Call it.\n2. Write it\n   Needs: a key');
+  });
+
+  it('keeps every field short and without what a reader does not see, and no empty end', () => {
+    const long = 'w\u200B'.repeat(900);
+    const page = (ends: string) =>
+      splitFrontmatter(
+        wayPageText({
+          when: long,
+          steps: Array.from({ length: 10 }, () => step(long)),
+          ends,
+          today: '2026-12-24',
+        }),
+      );
+    const { data, body } = page(long);
+    expect(String(data?.title)).toHaveLength(80);
+    expect(String(data?.when)).toHaveLength(200);
+    expect(String(data?.ends)).toHaveLength(200);
+    expect(body).not.toContain('\u200B');
+    expect(body.trim().split('\n')).toHaveLength(8);
+    expect(page(' ').data).not.toHaveProperty('ends');
+  });
+});
+
+describe('keepLearned', () => {
+  it('writes a page for a new way and one sighting naming both, in one commit of only those paths', async () => {
+    await write('wiki/draft.md', 'A person is writing this.\n');
+    const small = await read(SMALL);
+    expect(await learn([ask, know(SMALL)])).toEqual([ASK, SMALL]);
+    const file = sightingFile('item-1', LAPTOP);
+    expect(await subject()).toBe(WAY_ADDED_MESSAGE);
+    expect((await filesOfHead()).sort()).toEqual([file, ASK].sort());
+    expect(await status()).toEqual(['?? wiki/draft.md']);
+    expect(await read(SMALL)).toBe(small);
+    expect(JSON.parse(await read(file))).toEqual({
+      format: 1,
+      work: 'item-1',
+      title: 'Bug 1: totals',
+      at: '2026-12-24T09:00:00.000Z',
+      // No more of the install id than the file's name has.
+      install: 'aaaaaaaa',
+      from: 'finish',
+      ways: [ASK, SMALL],
+    });
+    expect(await way(ASK)).toEqual({
+      page: ASK,
+      title: 'An API is not in the repository',
+      when: ask.when,
+      steps: ask.steps,
+      ends: ask.ends,
+      state: 'trying',
+      setByPerson: false,
+      seenIn: [{ work: 'item-1', title: 'Bug 1: totals' }],
+      loose: false,
+    });
+  });
+
+  it('counts pieces of work, not computers', async () => {
+    await learn([ask]);
+    // A person ticked the new page; that it was seen again is Shellie's own.
+    expect(await subject()).toBe(WAY_ADDED_MESSAGE);
+    await learn([know(ASK)], { install: DESKTOP });
+    expect(await subject()).toBe(WAYS_LEARNED_MESSAGE);
+    expect(await readSightings(dir)).toHaveLength(2);
+    expect(await way(ASK)).toMatchObject({
+      state: 'trying',
+      seenIn: [{ work: 'item-1' }],
+    });
+    await learn([know(ASK)], { work: 'item-2', title: 'Bug 2' });
+    expect(await way(ASK)).toMatchObject({
+      state: 'trying',
+      seenIn: [{ work: 'item-1' }, { work: 'item-2' }],
+    });
+  });
+
+  it('joins the ways of an earlier sighting of the same work on the same computer', async () => {
+    await learn([ask]);
+    expect(await learn([know(SMALL), know(SMALL)])).toEqual([ASK, SMALL]);
+    expect((await readSightings(dir)).map((s) => s.ways)).toEqual([
+      [ASK, SMALL],
+    ]);
+  });
+
+  it('writes no page for a way only seen again whose page is gone', async () => {
+    const before = await head();
+    expect(await learn([{ ...know('wiki/way-gone.md'), steps: [] }])).toEqual(
+      [],
+    );
+    expect(await head()).toBe(before);
+    expect(await status()).toEqual([]);
+  });
+
+  it('writes a new page for a known way whose page is gone, and for one that is no way page', async () => {
+    expect(
+      await learn([
+        know('wiki/way-gone.md'),
+        { ...know('wiki/../README.md'), when: 'Other' },
+      ]),
+    ).toEqual([ASK, 'wiki/way-other.md']);
+  });
+
+  it("never writes over a brain's own page with a way's name, nor counts it as a way", async () => {
+    const own = '---\ntitle: Way of working\ntype: subject\n---\nOurs.\n';
+    const OWN = 'wiki/way-of-working.md';
+    await write(OWN, own);
+    await write('wiki/Way-Small-Talk.md', own);
+    await commitAll('own pages');
+    expect(
+      await learn([
+        { ...ask, when: 'Of working' },
+        { ...know(OWN), when: 'Of working' },
+        { ...ask, when: 'Small talk' },
+      ]),
+    ).toEqual([
+      'wiki/way-of-working-2.md',
+      'wiki/way-of-working-3.md',
+      'wiki/way-small-talk-2.md',
+    ]);
+    expect(await read(OWN)).toBe(own);
+    expect(await way(OWN)).toBeUndefined();
+    await expect(setWay(git, dir, OWN, 'pinned')).rejects.toThrow(
+      'no longer in the brain',
+    );
+    await expect(
+      saveWay(
+        git,
+        dir,
+        OWN,
+        { when: 'x', steps: [step('y')], ends: '' },
+        TODAY,
+      ),
+    ).rejects.toThrow('no longer in the brain');
+    expect(await read(OWN)).toBe(own);
+  });
+
+  it('gives two ways with one when each a page', async () => {
+    expect(await learn([ask, ask])).toEqual([
+      ASK,
+      'wiki/way-an-api-is-not-in-the-repository-2.md',
+    ]);
+  });
+
+  it('drops a way a person removed, and commits nothing when none is left', async () => {
+    await setWay(git, dir, SMALL, 'removed');
+    const before = await head();
+    expect(await learn([know(SMALL)])).toEqual([]);
+    expect(await head()).toBe(before);
+    expect(await learn([know(SMALL), ask])).toEqual([ASK]);
+    expect((await way(SMALL))?.state).toBe('removed');
+  });
+
+  it('drops a known way whose page cannot be read, and leaves the page alone', async () => {
+    for (const text of ['---\ntitle: [oops\n---\nText.\n', 'No top.\n']) {
+      await write(ASK, text);
+      const before = await head();
+      expect(await learn([know(ASK)])).toEqual([]);
+      expect(await head()).toBe(before);
+      expect(await read(ASK)).toBe(text);
+      expect((await readWays(dir)).map((w) => w.page)).toEqual([SMALL]);
+    }
+  });
+
+  it('throws when the pages cannot be listed, so no page name is taken twice; no wiki folder is no pages', async () => {
+    const before = await head();
+    const list = vi
+      .spyOn(fs, 'readdir')
+      .mockRejectedValue(
+        Object.assign(new Error('denied'), { code: 'EACCES' }),
+      );
+    try {
+      await expect(learn([ask])).rejects.toThrow('denied');
+      expect(await readWays(dir)).toEqual([]);
+    } finally {
+      list.mockRestore();
+    }
+    expect(await head()).toBe(before);
+    await fs.rm(abs('wiki'), { recursive: true });
+    expect(await learn([ask])).toEqual([ASK]);
+  });
+
+  it('writes the sighting before the pages, so a write cut off can be told', async () => {
+    const write = vi.spyOn(fs, 'writeFile');
+    try {
+      await learn([ask]);
+      expect(write.mock.calls.map(([f]) => f)).toEqual([
+        abs(sightingFile('item-1', LAPTOP)),
+        abs(ASK),
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('leaves nothing behind when the commit fails', async () => {
+    const failing = {
+      run: ((cwd: string, args: string[], o?: never) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('no commit'))
+          : git.run(cwd, args, o)) as GitClient['run'],
+    };
+    await expect(
+      keepLearned(failing, dir, {
+        work: 'item-1',
+        title: 'Bug 1',
+        install: LAPTOP,
+        from: 'finish',
+        today: '2026-12-24',
+        at: '2026-12-24T09:00:00.000Z',
+        ways: [ask],
+      }),
+    ).rejects.toThrow('no commit');
+    expect(await status()).toEqual([]);
+  });
+});
+
+describe('what a person does with a way', () => {
+  it('pins it, and takes that back', async () => {
+    const before = await read(SMALL);
+    await setWay(git, dir, SMALL, 'pinned');
+    expect(await subject()).toBe(WAY_SET_MESSAGE);
+    expect(await filesOfHead()).toEqual([SMALL]);
+    expect((await way(SMALL))?.state).toBe('pinned');
+    await setWay(git, dir, SMALL, null);
+    expect((await way(SMALL))?.state).toBe('trying');
+    expect(await read(SMALL)).toBe(before);
+  });
+
+  it('changes its words, which learning then leaves alone', async () => {
+    await setWay(git, dir, SMALL, 'pinned');
+    const steps = [
+      step('Split it', { needs: '`git add -p`' }),
+      step('Send it', { outside: true }),
+    ];
+    await saveWay(
+      git,
+      dir,
+      SMALL,
+      {
+        when: 'A change: more\n than a day.',
+        steps: [...steps, step(' ')],
+        ends: 'Each part is in.',
+      },
+      TODAY,
+    );
+    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
+    const saved = await read(SMALL);
+    expect(splitFrontmatter(saved).data).toMatchObject({
+      title: 'A change: more than a day',
+      summary: 'A change: more than a day.',
+      last_updated: TODAY,
+      setBy: 'person',
+    });
+    await learn([know(SMALL)]);
+    expect(await read(SMALL)).toBe(saved);
+    expect(await way(SMALL)).toMatchObject({
+      when: 'A change: more than a day.',
+      steps,
+      ends: 'Each part is in.',
+      state: 'pinned',
+      setByPerson: true,
+    });
+    await saveWay(git, dir, SMALL, { when: 'x', steps, ends: '' }, TODAY);
+    expect(splitFrontmatter(await read(SMALL)).data).not.toHaveProperty('ends');
+  });
+
+  it('refuses empty words, a page that is gone and a path that is no way', async () => {
+    for (const words of [
+      { when: ' ', steps: [step('x')], ends: '' },
+      { when: 'When … ?!', steps: [step('x')], ends: '' },
+      { when: 'x', steps: [], ends: '' },
+      { when: 'x', steps: [step(' \u200B', { needs: 'a key' })], ends: '' },
+    ])
+      await expect(saveWay(git, dir, SMALL, words, TODAY)).rejects.toThrow(
+        'when it applies and what to do',
+      );
+    for (const page of [
+      'wiki/way-gone.md',
+      'README.md',
+      'wiki/way-x\\..\\..\\README.md',
+    ])
+      await expect(setWay(git, dir, page, 'pinned')).rejects.toThrow(
+        'no longer in the brain',
+      );
+  });
+});
+
+describe('reading', () => {
+  it('gives how it ends on one short line, without what a reader does not see', async () => {
+    const page = (ends: string) =>
+      `---\ntype: shellieWay\nwhen: x\nends: ${JSON.stringify(ends)}\n---\n\n1. Ask\n`;
+    await write(ASK, page('It\n wo\u200Brks.'));
+    expect((await way(ASK))?.ends).toBe('It works.');
+    await write(ASK, page('w'.repeat(900)));
+    expect((await way(ASK))?.ends).toHaveLength(200);
+  });
+
+  it('skips a sighting it cannot read, and is empty for a folder that is not there', async () => {
+    await learn([ask]);
+    await write('sources/ways/broken.json', '{');
+    await write('sources/ways/other.json', '{"format":2}');
+    expect(await readSightings(dir)).toHaveLength(1);
+    expect(await readWays(path.join(dir, 'nowhere'))).toEqual([]);
+    expect(await readSightings(path.join(dir, 'nowhere'))).toEqual([]);
+  });
+});
+
+describe('wayPageState', () => {
+  it('tells a page that is gone or removed from one that cannot be read now', async () => {
+    const own = 'wiki/way-of-working.md';
+    await write(own, '---\ntitle: Ours\n---\nOurs.\n');
+    await write(ASK, '---\ntitle: [oops\n---\nText.\n');
+    const states = async () =>
+      Promise.all(
+        [SMALL, ASK, own, 'wiki/way-gone.md', 'README.md'].map((p) =>
+          wayPageState(dir, p),
+        ),
+      );
+    expect(await states()).toEqual([
+      'live',
+      'unreadable',
+      'gone',
+      'gone',
+      'gone',
+    ]);
+    await setWay(git, dir, SMALL, 'removed');
+    expect((await states())[0]).toBe('removed');
+    const locked = vi
+      .spyOn(fs, 'readFile')
+      .mockRejectedValue(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    try {
+      expect(await wayPageState(dir, SMALL)).toBe('unreadable');
+    } finally {
+      locked.mockRestore();
+    }
+  });
+});
+
+describe('wayEditOf', () => {
+  const sentence =
+    'The job changed a way of working, which only a person or Shellie changes.';
+
+  it('names a changed, a new and a removed way page, and a sighting', async () => {
+    await write(SMALL, 'changed\n');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+    await fs.rm(abs(SMALL));
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+    await git.run(dir, ['checkout', '--', '.']);
+    expect(await wayEditOf(git, dir)).toBeNull();
+    await write(ASK, '---\ntype: shellieWay\n---\nNew.\n');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+    await fs.rm(abs(ASK));
+    await write('sources/ways/x.json', '{}');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+  });
+
+  it("is null for a brain's own page with such a name, unless it becomes a way", async () => {
+    const own = '---\ntitle: Way of working\n---\n';
+    await write('wiki/way-of-working.md', `${own}Ours.\n`);
+    expect(await wayEditOf(git, dir)).toBeNull();
+    await commitAll('own page');
+    await write('wiki/way-of-working.md', `${own}Changed.\n`);
+    expect(await wayEditOf(git, dir)).toBeNull();
+    await write('wiki/way-of-working.md', '---\ntype: shellieWay\n---\n');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+  });
+
+  it('is null for another page, and goes by the paths it is given', async () => {
+    await write('wiki/wayfinding.md', 'x\n');
+    expect(await wayEditOf(git, dir)).toBeNull();
+    expect(await wayEditOf(git, dir, [SMALL])).toBe(sentence);
+    expect(await wayEditOf(git, dir, ['wiki/a.md'])).toBeNull();
+  });
+});

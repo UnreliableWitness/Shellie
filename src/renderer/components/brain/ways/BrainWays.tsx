@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { BrainAgent } from '../../../../shared/brain';
+import type { WayRow, WayState } from '../../../../shared/ways';
+import { Failed, Loading, Stale } from '../../ui/LoadState';
+import { Look } from './Look';
+import { useLookState } from './lookStore';
+import { Training } from './Training';
+import type { Ways } from './useWays';
+import { WayCard } from './WayCard';
+import { changeDraft } from './wayWords';
+
+const SECTIONS: readonly [WayState, string][] = [
+  ['pinned', 'Pinned'],
+  ['trying', 'Worth trying'],
+  ['removed', 'Removed'],
+];
+
+/**
+ * The Ways of working tab: what waits for a look, the training on past sessions, then the ways the brain knows, by
+ * how sure they are.
+ */
+export function BrainWays({
+  brainId,
+  ways,
+  agent,
+  shown,
+  onUpdateSkills,
+}: {
+  brainId: string;
+  ways: Ways;
+  agent: BrainAgent;
+  /** The tab is in front: only then are the sessions on this computer looked at. */
+  shown: boolean;
+  onUpdateSkills: () => void;
+}) {
+  const { value: view, error, reload, reread } = ways;
+  const look = useLookState(brainId);
+  /** The words being changed, by page: a card that moves to another section takes them along. */
+  const { drafts } = look.state;
+  const [removedOpen, setRemovedOpen] = useState(false);
+  // When the ways shown were read: a failed read again says from when.
+  const [readAt, setReadAt] = useState(() => new Date());
+  useEffect(() => {
+    if (view && !error) setReadAt(new Date());
+  }, [view, error]);
+  const body = useRef<HTMLElement>(null);
+  const toBody = useCallback(() => body.current?.focus(), []);
+  const lists = useRef(new Map<WayState, HTMLUListElement>());
+  /** The card that was acted on and its place, until it has left its section. */
+  const leaving = useRef<{ page: string; state: WayState; at: number } | null>(
+    null,
+  );
+  // A card that left takes the keyboard with it: it goes to the next card of the section, or to the view.
+  useEffect(() => {
+    const was = leaving.current;
+    if (!was || !view) return;
+    const left = view.ways.filter((w) => w.state === was.state);
+    if (left.some((w) => w.page === was.page)) return;
+    leaving.current = null;
+    const next = lists.current.get(was.state)?.children[
+      Math.min(was.at, left.length - 1)
+    ] as HTMLElement | undefined;
+    if (document.activeElement === document.body)
+      (next ?? body.current)?.focus();
+  }, [view]);
+
+  if (!view)
+    return error ? (
+      <Failed what="The ways of working could not be read." onRetry={reload} />
+    ) : (
+      <Loading />
+    );
+  if (!view.ready)
+    return (
+      <div className="brain-ways-line">
+        <p>Update this brain&apos;s skills to learn ways of working.</p>
+        <button type="button" className="btn" onClick={onUpdateSkills}>
+          Update skills
+        </button>
+      </div>
+    );
+
+  const section = (state: WayState, name: string, rows: WayRow[]) => {
+    const heading = `${name} · ${rows.length}`;
+    const closed =
+      state === 'removed' &&
+      !removedOpen &&
+      !rows.some((w) => drafts.has(w.page));
+    return (
+      <section key={state} className="brain-card" aria-label={heading}>
+        <h2>
+          {state === 'removed' ? (
+            <button
+              type="button"
+              className="brain-ways-fold"
+              aria-expanded={!closed}
+              onClick={() => setRemovedOpen(closed)}
+            >
+              <span aria-hidden="true">{closed ? '▸' : '▾'}</span>
+              {heading}
+            </button>
+          ) : (
+            heading
+          )}
+        </h2>
+        {!closed && (
+          <ul
+            className="brain-ways-cards"
+            ref={(el) => {
+              if (el) lists.current.set(state, el);
+              else lists.current.delete(state);
+            }}
+          >
+            {rows.map((w, at) => (
+              <WayCard
+                key={w.page}
+                brainId={brainId}
+                way={w}
+                draft={drafts.get(w.page) ?? null}
+                onDraft={(patch) =>
+                  look.update((was) => ({
+                    ...was,
+                    drafts: changeDraft(was.drafts, w.page, w, patch),
+                  }))
+                }
+                reread={reread}
+                onLeave={(leaves) => {
+                  if (leaves) leaving.current = { page: w.page, state, at };
+                  else if (leaving.current?.page === w.page)
+                    leaving.current = null;
+                }}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <section
+      ref={body}
+      className="brain-ways"
+      aria-label="Ways of working"
+      tabIndex={-1}
+    >
+      {error && (
+        <Stale what="the ways of working" at={readAt} onRetry={reload} />
+      )}
+      {view.ways.length === 0 && (
+        <p>
+          A way of working is how a kind of work goes well here: when it
+          applies, the steps to take, and what each step needs. The brain learns
+          them from what people ask their agents for, and gives the ones that
+          fit to the next task.
+        </p>
+      )}
+      <Look
+        brainId={brainId}
+        view={view}
+        look={look}
+        shown={shown}
+        reread={reread}
+        onDone={toBody}
+      />
+      <Training
+        brainId={brainId}
+        view={view}
+        agent={agent}
+        shown={shown}
+        reread={reread}
+      />
+      {SECTIONS.map(([state, name]) => {
+        const rows = view.ways.filter((w) => w.state === state);
+        return rows.length > 0 && section(state, name, rows);
+      })}
+    </section>
+  );
+}

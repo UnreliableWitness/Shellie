@@ -19,6 +19,10 @@ import {
   LINKS_ENDED_MESSAGE,
   LINKS_NOTED_MESSAGE,
   LINKS_TAKEN_BACK_MESSAGE,
+  WAY_ADDED_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { UNSAFE_REASON } from './hooks';
@@ -227,6 +231,10 @@ describe('pagesChangedByJobs', () => {
       LINK_ANSWERED_MESSAGE,
       LINKS_ASKED_MESSAGE,
       LINKS_ENDED_MESSAGE,
+      WAYS_LEARNED_MESSAGE,
+      WAY_SET_MESSAGE,
+      WAY_ADDED_MESSAGE,
+      WAY_CHANGED_MESSAGE,
     ].entries()) {
       await write(
         pageName(i + 5),
@@ -258,7 +266,7 @@ describe('the ontology pass', () => {
     expect(jobs).toHaveLength(1);
   });
 
-  it("starts no proposal for a save of Shellie's project and repository pages", async () => {
+  it("starts no proposal for a save of Shellie's project and repository pages, or for ways learned", async () => {
     await pages(0, FIRST_AT - 1, 'Brain: capture sources/a.md');
     await write('wiki/shellie-project.md', '---\ntype: shellieProject\n---\n');
     await write(
@@ -266,6 +274,8 @@ describe('the ontology pass', () => {
       '---\ntype: shellieRepository\n---\n',
     );
     await commitAll('Brain: project pages');
+    await write('wiki/way-ask.md', '---\ntype: shellieWay\n---\n');
+    await commitAll(WAYS_LEARNED_MESSAGE);
     expect(await pagesChangedByJobs(git, dir, null)).toBe(FIRST_AT - 1);
     const p = make();
     await p.ontologyPass('b1');
@@ -687,14 +697,27 @@ describe("Shellie's own pages in the tagging", () => {
     await write('wiki/component-web.md', repo('web'));
     // At Shellie's page path without the type: left out too (the agents are denied it).
     await write('wiki/shellie-repo-old.md', '---\ntitle: Old\n---\n# Old\n');
+    // A way of working is Shellie's to write.
+    await write(
+      'wiki/way-ask.md',
+      '---\ntitle: Ask\ntype: shellieWay\n---\nAsk.\n',
+    );
+    // A brain's own page may have the name of one.
+    await write('wiki/way-out.md', '---\ntitle: Way out\n---\nOut.\n');
     // A brain's own page named repo-something is an ordinary page: tagged like any.
     await write('wiki/repo-legacy.md', '---\ntitle: Legacy\n---\n# Legacy\n');
     await ownModule();
     await commitAll('Brain: ontology edited');
     const p = make();
-    expect(await p.queueTagging('b1', 'all')).toBe(4);
+    expect(await p.queueTagging('b1', 'all')).toBe(5);
     expect(inputOf(jobs[0]).sort()).toEqual(
-      [pageName(0), pageName(1), pageName(2), 'wiki/repo-legacy.md'].sort(),
+      [
+        pageName(0),
+        pageName(1),
+        pageName(2),
+        'wiki/repo-legacy.md',
+        'wiki/way-out.md',
+      ].sort(),
     );
     // The batch is done: nothing is left, and the back-fill ends instead of offering Shellie's pages.
     await end(p, jobs[0], 'done');

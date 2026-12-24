@@ -9,6 +9,10 @@ import {
   jobTarget,
   jobTargetOpts,
   parseJobSubject,
+  WAY_ADDED_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from './brainCommits';
 
 const job = (o: Partial<BrainJob>) =>
@@ -59,6 +63,19 @@ describe('dream commits', () => {
     expect(isPersonFree(AZURE_MESSAGE)).toBe(true);
     expect(isPersonFree(AZURE_CONFIG_MESSAGE)).toBe(true);
     expect(parseJobSubject(AZURE_MESSAGE)).toBeNull();
+  });
+
+  it('ways of working are no job to run again; only what a person changed of them is a person’s text', () => {
+    expect(jobSubject(job({ kind: 'ways' }))).toBe(WAYS_LEARNED_MESSAGE);
+    for (const s of [
+      WAYS_LEARNED_MESSAGE,
+      WAY_SET_MESSAGE,
+      WAY_ADDED_MESSAGE,
+      WAY_CHANGED_MESSAGE,
+    ]) {
+      expect(parseJobSubject(s)).toBeNull();
+      expect(isPersonFree(s)).toBe(s === WAYS_LEARNED_MESSAGE);
+    }
   });
 
   it('a tidy taken back is no hand edit: a clash on sync makes no note of it', () => {

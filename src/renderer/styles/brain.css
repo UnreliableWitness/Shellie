@@ -2051,6 +2051,9 @@ button.brain-front-chapter:hover {
 .brain-graph [data-type='lesson'] {
   --type-color: var(--green);
 }
+.brain-graph [data-type='way'] {
+  --type-color: color-mix(in srgb, var(--repo-5) 50%, var(--amber));
+}
 .brain-graph [data-type='digest'] {
   --type-color: var(--amber);
 }
@@ -2768,6 +2771,7 @@ button.brain-reads-row:hover {
 
 /* Sources and Ontology scroll inside their view. */
 .brain-view-sources,
+.brain-view-ways,
 .brain-view-ontology {
   overflow: auto;
   padding: 16px 32px 32px;
@@ -5381,4 +5385,199 @@ button.brain-reads-row:hover {
   color: var(--muted);
   cursor: default;
   text-decoration: none;
+}
+
+/* Ways of working: the training on this computer's sessions, then the ways by how sure they are. */
+.brain-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  outline: none;
+}
+.brain-view-ways p {
+  margin: 0;
+}
+.brain-ways > .brain-card {
+  gap: 12px;
+  padding: 16px;
+  cursor: default;
+}
+.brain-ways > .brain-card:hover {
+  border-color: var(--line);
+}
+.brain-ways > .brain-card > h2:focus {
+  outline: none;
+}
+.brain-ways .helptip {
+  margin-left: 6px;
+}
+.brain-view-ways .btn[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+.brain-ways-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.brain-ways ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.brain-ways-fold {
+  display: inline-flex;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.brain-ways-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
+  gap: 12px;
+}
+.brain-way {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.brain-way:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* The buttons of the cards of one row stand on one line. */
+.brain-way-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: auto;
+}
+.brain-way-seen {
+  margin-right: auto;
+}
+.brain-way-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
+}
+.brain-way-outside {
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.brain-ways code {
+  padding: 1px 4px;
+  border-radius: var(--radius);
+  background: var(--bg-selected);
+  font-family: var(--font-code);
+  font-size: 0.92em;
+}
+.brain-way-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.brain-way-words,
+.brain-way-words label:not(.checkbox) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain-way-words {
+  gap: 10px;
+}
+.brain-way-words textarea.field {
+  height: auto;
+  padding: 6px 8px;
+  font: inherit;
+  resize: vertical;
+}
+.brain-ways-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain-ways-folders > ul {
+  max-height: 220px;
+  overflow: auto;
+}
+.brain-ways-folders li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 3px 0;
+}
+.brain-ways-folders .mono {
+  overflow-wrap: anywhere;
+}
+.brain-ways-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brain-ways-review > li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.brain-ways-review > li > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+/* Under the heading, not under its tick. */
+.brain-ways-found {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 6px 0 0 30px;
+  overflow-wrap: anywhere;
+}
+/* The way as the brain has it and as proposed. */
+.brain-ways-beside {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+}
+.brain-ways-beside > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.brain-ways-beside h4 {
+  margin: 0;
+}
+/* What was found can be long: the button stays in sight. */
+.brain-ways-accept {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  /* At the window's edge: under the view's own 32px of padding. */
+  bottom: -32px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg-card);
 }

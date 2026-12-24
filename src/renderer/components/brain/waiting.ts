@@ -1,6 +1,7 @@
 import { jobReasonWords } from '../../../shared/brainJobReason';
 import type { BrainJob, BrainSourceRow } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
+import { isWaysFile } from '../../../shared/ways';
 
 export type WaitReason = {
   kind: 'queued' | 'running' | 'failed' | 'paused' | 'stopped' | 'none';
@@ -9,13 +10,17 @@ export type WaitReason = {
 
 const CAP_TEXT = 'paused: daily token cap';
 
-/** The sources the Add view lists as waiting: not captured yet, not a DevOps wiki mirror page, not read from Azure. */
+/**
+ * The sources the Add view lists as waiting: not captured yet, not a DevOps wiki mirror page, not read from Azure, not
+ * the record of ways.
+ */
 export function waitingSources(sources: BrainSourceRow[]): BrainSourceRow[] {
   return sources.filter(
     (s) =>
       !s.captured &&
       !s.path.startsWith('sources/wiki/') &&
-      !isAzureFile(s.path),
+      !isAzureFile(s.path) &&
+      !isWaysFile(s.path),
   );
 }
 

@@ -612,6 +612,54 @@ relations:
     expect(r.text).not.toContain('How the brain');
   });
 
+  it('gives the ways that fit apart from the pages closest to the work', async () => {
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-billing.md',
+      pageFile(
+        'Billing first',
+        'when: billing changes\nset: pinned\ntype: shellieWay\n',
+      ),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.pages).toBe(1);
+    expect(r.text).not.toContain('way-billing');
+    expect(r.ways).toContain('#### When billing changes\n1. Body\n');
+    expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
+  });
+
+  it('never names a way as connected to a page', async () => {
+    await fs.mkdir(path.join(dir, 'ontology'));
+    await write('ontology/core.yaml', CORE);
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-old.md',
+      pageFile(
+        'Old habit',
+        'type: shellieWay\nset: removed\nabout: wiki/component-billing.md\n',
+      ),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.pages).toBe(1);
+    expect(r.text).not.toMatch(/way-old|Old habit/);
+  });
+
+  it("offers a brain's own page that only has a way's name, as any page and as connected to one", async () => {
+    await fs.mkdir(path.join(dir, 'ontology'));
+    await write('ontology/core.yaml', CORE);
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-of-working.md',
+      pageFile('How we plan', 'about: wiki/component-billing.md\n'),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.text).toContain('← wiki/way-of-working.md');
+    expect((await relatedFor(dir, ['how we plan'], '')).text).toContain(
+      '- wiki/way-of-working.md',
+    );
+    expect(r.given).toEqual([]);
+  });
+
   it('a module that is not YAML does not throw', async () => {
     await fs.mkdir(path.join(dir, 'ontology'));
     await write('ontology/own.yaml', ': : [not yaml\n\t{');
@@ -630,6 +678,8 @@ relations:
     expect(await relatedFor(path.join(dir, 'nope'), ['billing'], '')).toEqual({
       text: '',
       pages: 0,
+      ways: '',
+      given: [],
     });
     err.mockRestore();
   });
@@ -639,6 +689,8 @@ relations:
     expect(await relatedFor(dir, ['zebra giraffe'], '')).toEqual({
       text: '',
       pages: 0,
+      ways: '',
+      given: [],
     });
   });
 });

@@ -560,6 +560,30 @@ describe('addToBrain', () => {
     }
   });
 
+  it('refuses the whole add when a page proposal changes or adds a way of working, never for a page that only has such a name', async () => {
+    const way = '---\ntitle: Ask\ntype: shellieWay\n---\nAsk.\n';
+    for (const [seed, file, text] of [
+      [{ 'wiki/way-ask.md': way }, 'wiki/way-ask.md', 'Changed by a dream\n'],
+      [{}, 'wiki/way-new.md', way],
+    ] as const) {
+      rmSync(root, { recursive: true, force: true });
+      await makeBrain(brainDir, seed);
+      const head = git(brainDir, 'rev-parse', 'HEAD').trim();
+      const r = await result([{ id: 'p1', title: 'Ask', file, text }]);
+      await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
+        'Ways of working are changed on the Ways of working tab.',
+      );
+      expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
+      expect(status()).toBe('');
+    }
+    rmSync(root, { recursive: true, force: true });
+    await makeBrain(brainDir);
+    const file = 'wiki/way-of-working.md';
+    const r = await result([{ id: 'p1', title: 'Ours', file, text: 'O\n' }]);
+    await addToBrain(deps(), r, 'Portal');
+    expect(existsSync(path.join(brainDir, file))).toBe(true);
+  });
+
   it('refuses the whole add when the note holds a secret', async () => {
     await makeBrain(brainDir);
     const head = git(brainDir, 'rev-parse', 'HEAD').trim();

@@ -194,6 +194,7 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) => (
 export function ImplementFound({ run }: { run: BotRunDetail }) {
   const said = run.implement;
   if (!said) return null;
+  const ways = said.ways ?? [];
   return (
     <>
       {run.comment !== null && (
@@ -221,9 +222,16 @@ export function ImplementFound({ run }: { run: BotRunDetail }) {
           </ul>
         </Part>
       )}
-      {said.approach && (
+      {(said.approach || ways.length > 0) && (
         <Part title="How it would do it">
-          <p className="card bot-failed">{said.approach}</p>
+          <div className="card bot-failed">
+            {said.approach && <span>{said.approach}</span>}
+            {ways.length > 0 && (
+              <span className="muted small">
+                Works as: {ways.map((w) => w.when).join('; ')}
+              </span>
+            )}
+          </div>
         </Part>
       )}
     </>

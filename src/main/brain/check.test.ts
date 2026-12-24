@@ -186,12 +186,13 @@ describe('checkBrain', () => {
     expect(out.every((f) => f.kind === 'frontmatter')).toBe(true);
   });
 
-  it('reports uncaptured sources outside the wiki mirror and the Azure files', async () => {
+  it('reports uncaptured sources outside the wiki mirror, the Azure files and the record of ways', async () => {
     const out = await run(
       [
         row('sources/a.md', '2026-11-01T00:00:00Z', false),
         row('sources/wiki/Page.md', '2026-11-01T00:00:00Z', false),
         row('sources/azure/prod/overview.md', '2026-11-01T00:00:00Z', false),
+        row('sources/ways/item-1-aaaaaaaa.md', '2026-11-01T00:00:00Z', false),
         row('sources/b.md', '2026-11-01T00:00:00Z', true),
       ],
       null,

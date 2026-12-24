@@ -348,6 +348,7 @@ export async function brainServices() {
     wiki?: BrainWiki;
     confluence?: Brain['confluence'];
     options?: Partial<Brain['options']>;
+    templatesVersion?: number;
   }): Promise<Brain> => {
     const name = b.name ?? 'Acme';
     const dir = path.join(userData, name);
@@ -363,6 +364,7 @@ export async function brainServices() {
       wiki: b.wiki ?? null,
       confluence: b.confluence ?? null,
       options: b.options ?? {},
+      templatesVersion: b.templatesVersion,
       createdAt: '2026-11-03T09:00:00.000Z',
     });
     await store.add(brain);

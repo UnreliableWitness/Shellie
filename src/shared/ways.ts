@@ -1,0 +1,321 @@
+import { z } from 'zod';
+import { slugify } from './naming';
+import { clip, oneLine } from './text';
+import type { Task } from './types';
+
+/**
+ * Ways of working: the habits a brain learns help work go well. One way is a page, `wiki/way-<slug>.md`; where it was
+ * seen is Shellie's record under `sources/ways/`, one file per piece of work and install.
+ */
+export const WAYS_DIR = 'sources/ways/';
+
+/** Whether a brain-relative path is one of Shellie's records of where a way was seen. */
+export const isWaysFile = (rel: string): boolean => rel.startsWith(WAYS_DIR);
+
+/** The `type:` of a way's page. */
+export const WAY_TYPE = 'shellieWay';
+
+/**
+ * Whether a brain-relative path has the name of a way's page, which the agents are denied. A brain's own page can have
+ * such a name too: whether it is a way is `isWayPage`.
+ */
+export const isWayPath = (rel: string): boolean =>
+  /^wiki\/way-[^/]+\.md$/.test(rel);
+
+/** Whether a page is a way of working: by its name and by the `type:` it says. */
+export const isWayPage = (p: { path: string; type: string | null }): boolean =>
+  isWayPath(p.path) && p.type === WAY_TYPE;
+
+/**
+ * Text without what a reader does not see: control characters become spaces; zero-width, bidirectional and other
+ * format characters go.
+ */
+export const withoutHidden = (s: string): string =>
+  s
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
+
+/**
+ * How many ways are learned from a session, how many a task is given in `full` and how many only `named`, how many
+ * steps a way has, and how long its words may be.
+ */
+export const WAY_LIMITS = {
+  learned: 3,
+  full: 3,
+  named: 5,
+  steps: 8,
+  when: 200,
+  step: 200,
+  needs: 300,
+  ends: 200,
+  title: 80,
+  quoteMin: 12,
+} as const;
+
+/** A way's `when` as it stands after the word "When". */
+export const whenOf = (s: string): string =>
+  clip(
+    oneLine(s)
+      .replace(/^when\s+/i, '')
+      .replace(/[\s.:;,]+$/, ''),
+    WAY_LIMITS.when,
+  );
+
+/** Whether a `when` says anything: punctuation alone would give a way without a name. */
+export const saysWhen = (when: string): boolean =>
+  /[\p{L}\p{N}]/u.test(whenOf(withoutHidden(when)));
+
+/** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
+export const wayLine = (s: string, max: number): string =>
+  clip(oneLine(withoutHidden(s)), max);
+
+/**
+ * The title of a way's page, always made from its `when`: a person reads and corrects that, never an agent's title,
+ * which would go to colleagues unseen.
+ */
+export const wayTitle = (when: string): string =>
+  clip(whenOf(withoutHidden(when)), WAY_LIMITS.title).replace(/^\p{Ll}/u, (c) =>
+    c.toUpperCase(),
+  );
+
+/** One step of a way: what to do, what it needs ('' for nothing), and whether it reaches a system outside the repositories. */
+export type WayStep = { do: string; needs: string; outside: boolean };
+export const WayStepSchema: z.ZodType<WayStep> = z.object({
+  do: z.string(),
+  needs: z.string(),
+  outside: z.boolean(),
+});
+
+const OUTSIDE = '*(reaches another system)*';
+/** The mark wherever it stands in a step, also as a person may write it. */
+const MARKS = /\s*([*_]+)\(reaches another system\)\1(?:\.$)?/gi;
+
+/**
+ * The mark anywhere in a step, with its emphasis or without. A step that holds it reaches another system, wherever it
+ * stands: a person edits pages by hand.
+ */
+const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
+
+/** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
+export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
+  steps
+    .map((s) => {
+      const [what, needs] = [s.do, s.needs].map((t) =>
+        oneLine(withoutHidden(t)),
+      );
+      // The mark is no word of the step: it would be read back as one.
+      const unmarked = (t: string) => t.replace(MARKS, '').trim();
+      return {
+        do: clip(unmarked(what), WAY_LIMITS.step),
+        needs: clip(unmarked(needs), WAY_LIMITS.needs),
+        // Judged on the whole text: clipping may take the mark with it.
+        outside:
+          s.outside || OUTSIDE_MARK.test(what) || OUTSIDE_MARK.test(needs),
+      };
+    })
+    .filter((s) => s.do)
+    .slice(0, WAY_LIMITS.steps);
+
+/** The steps as the text of a way's page; `stepsOf` reads it back. */
+export const stepsText = (steps: readonly WayStep[]): string =>
+  cleanSteps(steps)
+    .map(
+      (s, i) =>
+        `${i + 1}. ${s.do}${s.outside ? ` ${OUTSIDE}` : ''}${s.needs ? `\n   Needs: ${s.needs}` : ''}`,
+    )
+    .join('\n');
+
+/**
+ * The steps in the text of a way's page, within the limits. A person may have edited it: `1)` counts as `1.`, `Needs:`
+ * may stand at any indentation, and an indented line goes on with the text above it. Any other text is one step, on
+ * one line.
+ */
+function parseSteps(text: string): { steps: WayStep[]; read: boolean } {
+  const steps: WayStep[] = [];
+  /** What an indented line goes on with. */
+  let at: 'do' | 'needs' = 'do';
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const what = /^\d+[.)]\s+(.+)$/s.exec(line)?.[1];
+    const needs = /^\s*Needs:(.*)$/s.exec(line)?.[1];
+    const last = steps.at(-1);
+    if (what !== undefined) {
+      steps.push({ do: what, needs: '', outside: false });
+      at = 'do';
+    } else if (needs !== undefined && last && at === 'do') {
+      last.needs = needs;
+      at = 'needs';
+    } else if (needs === undefined && last && /^\s/.test(line))
+      last[at] += ` ${line}`;
+    else
+      return {
+        steps: cleanSteps([{ do: text, needs: '', outside: false }]),
+        read: false,
+      };
+  }
+  return { steps: cleanSteps(steps), read: true };
+}
+
+/** The steps of a way's page, as `parseSteps` reads them. */
+export const stepsOf = (text: string): WayStep[] => parseSteps(text).steps;
+
+/** Whether the text was read as steps; false when `stepsOf` gives it as one step, which may hold anything. */
+export const readsAsSteps = (text: string): boolean => parseSteps(text).read;
+
+/** Text as steps are compared: whatever its case, spacing and end marks. */
+const sameWords = (s: string): string =>
+  oneLine(s)
+    .toLowerCase()
+    .replace(/[\s.:;,!?\u2026]+$/, '');
+
+/** Whether two ways have the same steps in the same order. */
+export const sameSteps = (
+  a: readonly WayStep[],
+  b: readonly WayStep[],
+): boolean =>
+  a.length === b.length &&
+  a.every(
+    (s, i) =>
+      sameWords(s.do) === sameWords(b[i].do) &&
+      sameWords(s.needs) === sameWords(b[i].needs) &&
+      s.outside === b[i].outside,
+  );
+
+export type WayState = 'trying' | 'pinned' | 'removed';
+
+/** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
+export const SightingSchema = z.object({
+  format: z.literal(1),
+  work: z.string(),
+  title: z.string(),
+  at: z.string(),
+  /** The first characters of the install id, as in the file's name (`installPart`): it tells computers apart, no more. */
+  install: z.string(),
+  from: z.enum(['finish', 'training']),
+  /** The paths of the way pages seen in this work. */
+  ways: z.array(z.string()),
+});
+export type Sighting = z.infer<typeof SightingSchema>;
+
+/** The key of the work done on a branch. */
+export const branchWork = (branch: string): string =>
+  `branch-${slugify(branch, 100)}`;
+
+/**
+ * The key of a task's work, also part of a file name colleagues share: `item-<project>-<id>` for a work item (its Azure
+ * DevOps project or GitHub repository: numbers count per repository there), `item-<id>` when the project is not known,
+ * else its branch's.
+ */
+export const workKey = (
+  task: Pick<Task, 'workItem' | 'branch' | 'slug'>,
+): string => {
+  if (!task.workItem) return branchWork(task.branch || task.slug);
+  const { project, id } = task.workItem;
+  return ['item', ...(project ? [project] : []), id]
+    .map((part) => slugify(part, 100))
+    .join('-');
+};
+
+/** A way as a screen lists it. */
+export type WayRow = {
+  page: string;
+  title: string;
+  when: string;
+  steps: WayStep[];
+  /** How it ends well; '' when the page does not say. */
+  ends: string;
+  state: WayState;
+  setByPerson: boolean;
+  seenIn: { work: string; title: string }[];
+  /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
+  loose: boolean;
+};
+
+const StagedWaySchema = z.object({
+  id: z.string(),
+  /**
+   * Null for a new way; a page for a proposed change of it, or, without steps, for one more task it was seen in;
+   * `staged:<id>` for a way that waits here too and was seen again.
+   */
+  known: z.string().nullable(),
+  when: z.string(),
+  /** Empty for a way that was only seen again. */
+  steps: z.array(WayStepSchema),
+  ends: z.string(),
+});
+export type StagedWay = z.infer<typeof StagedWaySchema>;
+/** A way's words as a person sends them. */
+export type WayWords = { when: string; steps: WayStep[]; ends: string };
+export const StagedSchema = z.object({
+  id: z.string(),
+  work: z.string(),
+  title: z.string(),
+  from: z.enum(['finish', 'training']),
+  ways: z.array(StagedWaySchema),
+});
+/** What one piece of work showed that waits for a person's look. */
+export type Staged = z.infer<typeof StagedSchema>;
+
+/** What the training would read on this computer for a brain. Work is counted, not sessions, unless it says so. */
+export type TrainingSurvey = {
+  /** Work with something to read, and the sessions in it that were not read. */
+  work: number;
+  sessions: { claude: number; opencode: number };
+  /** The day (`YYYY-MM-DD`) the oldest of those sessions began. */
+  from: string | null;
+  /**
+   * Folders whose sessions could not be placed. `assignable`: a person can say whose it is; false for one in a
+   * repository or a task's folder Shellie knows, where git did not say so.
+   */
+  notPlaced: { folder: string; sessions: number; assignable: boolean }[];
+  /** The folders a person said are this brain's project's, each without the folders below it. */
+  byHand: string[];
+  /** Work with nothing left to read: read before, or given up. Work that waits to be read is in neither count. */
+  alreadyRead: number;
+  /** For how many days Claude Code keeps sessions; null when its settings do not say (about 30). */
+  claudeKeepsDays: number | null;
+};
+
+/** The ways of working of a brain and how its training goes. */
+export type WaysView = {
+  /** Whether the brain's skills know ways of working; everything else is empty when not. */
+  ready: boolean;
+  ways: WayRow[];
+  /**
+   * `running` while work of the training has a job; `paused` when work is left and none has one (`train` goes on with
+   * it). `reason`: why the last job failed, when paused; null when none did.
+   */
+  training: {
+    state: 'idle' | 'running' | 'paused';
+    done: number;
+    of: number;
+    reason: 'sign-in' | 'usage' | 'other' | null;
+  };
+  /** What waits for a person's look, whatever the training does. */
+  staged: Staged[];
+};
+
+export const WAYS_SKILLS_NOT_READY =
+  'Update skills to learn ways of working in this brain.';
+
+/** What a person set; else a way is being tried. */
+export const wayState = (set: 'pinned' | 'removed' | null): WayState =>
+  set ?? 'trying';
+
+/** What a sighting keeps of the install id. */
+export const installPart = (install: string): string => install.slice(0, 8);
+
+export const sightingFile = (work: string, install: string): string =>
+  `${WAYS_DIR}${work}-${installPart(install)}.json`;
+
+const SLUG_MAX = 60;
+
+/** A way page's file name without folder and `.md`: `way-<title>`, numbered when `taken` holds it. */
+export const waySlug = (title: string, taken: ReadonlySet<string>): string => {
+  const words = /[a-z0-9]/i.test(title.normalize('NFKD')) ? title : 'habit';
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? '' : `-${n}`;
+    const slug = `way-${slugify(words, SLUG_MAX - 'way-'.length - end.length)}${end}`;
+    if (!taken.has(slug)) return slug;
+  }
+};

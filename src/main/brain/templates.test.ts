@@ -1,7 +1,10 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
+import type { WayStep } from '../../shared/ways';
+import { waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { ModuleSchema } from '../../shared/brainOntology';
+import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
+import { buildOntology, typeOfPage } from './ontology/modules';
 import {
   BOOK_TEMPLATES,
   ONTOLOGY_TEMPLATES,
@@ -10,10 +13,14 @@ import {
   SETTLE_TEMPLATES,
   TIDY_TEMPLATES,
   WRITE_TEMPLATES,
+  WAYS_TEMPLATES,
+  waysReady,
 } from '../../shared/brain';
 import {
   PROJECT_MODULE_MARK,
+  SHELLIE_ONLY_PATHS,
   TEMPLATES_VERSION,
+  WAYS_MODULE_MARK,
   brainOpencodePermission,
   templateFiles,
 } from './templates';
@@ -35,11 +42,12 @@ const KINDS = [
   'ontology',
   'relate',
   'link',
+  'ways',
 ];
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(22);
+    expect(TEMPLATES_VERSION).toBe(23);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -73,9 +81,15 @@ describe('templates v8', () => {
       'ontology/shellie-project.yaml',
       'wiki/shellie-project.md',
       'wiki/shellie-repo-*.md',
+      'ontology/shellie-ways.yaml',
+      'wiki/way-*.md',
+      'sources/ways/**',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
+      'deny',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -631,11 +645,11 @@ describe("templates v20: Shellie's project module", () => {
     });
   });
 
-  it("the schema names both of Shellie's module files and says a job never edits project or repository pages", () => {
+  it("the schema names all of Shellie's module files and says a job never edits project or repository pages", () => {
     const schema = content('SCHEMA.md');
     expect(schema).not.toContain("`ontology/core.yaml` is Shellie's and");
     expect(schema).toContain(
-      "`ontology/core.yaml` and `ontology/shellie-project.yaml` are Shellie's and nobody edits them",
+      "`ontology/core.yaml`, `ontology/shellie-project.yaml` and `ontology/shellie-ways.yaml` are Shellie's and nobody edits them",
     );
     expect(schema).toContain(
       'A job never edits a project page (`wiki/shellie-project.md`, `type: shellieProject`) or a repository page (`wiki/shellie-repo-*.md`, `type: shellieRepository`)',
@@ -672,7 +686,11 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
     const deny: string[] = JSON.parse(content('.claude/settings.json'))
       .permissions.deny;
     expect(deny.filter((d) => d.includes('(wiki/'))).toEqual(
-      ['wiki/shellie-project.md', 'wiki/shellie-repo-*.md'].flatMap((p) =>
+      [
+        'wiki/shellie-project.md',
+        'wiki/shellie-repo-*.md',
+        'wiki/way-*.md',
+      ].flatMap((p) =>
         ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
       ),
     );
@@ -680,7 +698,11 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
       Object.keys(brainOpencodePermission().edit).filter((k) =>
         k.startsWith('wiki/'),
       ),
-    ).toEqual(['wiki/shellie-project.md', 'wiki/shellie-repo-*.md']);
+    ).toEqual([
+      'wiki/shellie-project.md',
+      'wiki/shellie-repo-*.md',
+      'wiki/way-*.md',
+    ]);
   });
 
   it('capture, sync, settle and tidy say these pages are changed only by a person, through Shellie', () => {
@@ -716,7 +738,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(22);
+    expect(TEMPLATES_VERSION).toBe(23);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -853,5 +875,146 @@ describe('templates v22: mails', () => {
     expect(content('.opencode/command/capture.md')).toContain(
       'Load the `capture` skill',
     );
+  });
+});
+
+describe('templates v23: ways of working', () => {
+  const module = () =>
+    files.find((f) => f.path === 'ontology/shellie-ways.yaml');
+  const skill = content('.claude/skills/ways/SKILL.md');
+
+  it('is the version waysReady asks for', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WAYS_TEMPLATES);
+    expect(waysReady({ templatesVersion: 22 })).toBe(false);
+    expect(waysReady({ templatesVersion: 23 })).toBe(true);
+  });
+
+  it("ships Shellie's ways module, managed, with its mark, and agents cannot edit it", () => {
+    expect(module()?.managed).toBe(true);
+    expect(module()?.content.startsWith(WAYS_MODULE_MARK)).toBe(true);
+    expect(SHELLIE_ONLY_PATHS).toContain('ontology/shellie-ways.yaml');
+    const { deny } = (
+      JSON.parse(content('.claude/settings.json')) as {
+        permissions: { deny: string[] };
+      }
+    ).permissions;
+    for (const p of [
+      'ontology/shellie-ways.yaml',
+      'wiki/way-*.md',
+      'sources/ways/**',
+    ]) {
+      expect(brainOpencodePermission().edit[p]).toBe('deny');
+      for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+        expect(deny).toContain(`${tool}(${p})`);
+    }
+    const ways = ModuleSchema.parse(parse(module()!.content));
+    expect(ways.types.shellieWay).toEqual({
+      kind: 'page',
+      description:
+        'How a kind of work went well here: when it applies, the steps in order, and what each needs.',
+    });
+    expect(ways.relations.shellieRefines).toEqual({
+      from: ['shellieWay'],
+      to: ['shellieWay'],
+      cardinality: 'one',
+    });
+  });
+
+  it("builds one ontology of Shellie's three modules without problems", () => {
+    const modules = SHELLIE_MODULES.map((name) => {
+      const file = `ontology/${name}.yaml`;
+      return { file, module: ModuleSchema.parse(parse(content(file))) };
+    });
+    expect(modules.map((m) => m.module.module)).toEqual([
+      'core',
+      'shellie-project',
+      'shellie-ways',
+    ]);
+    const built = buildOntology(modules);
+    expect(built.problems).toEqual([]);
+    expect(built.ontology.types.shellieWay?.module).toBe('shellie-ways');
+    // A brain's own page may have such a name: only its `type:` makes it a way.
+    const typeOf = (type: string | null) =>
+      typeOfPage(built.ontology, { path: 'wiki/way-of-working.md', type });
+    expect(typeOf(null)).not.toBe('shellieWay');
+    expect(typeOf('shellieWay')).toBe('shellieWay');
+  });
+
+  it('has a skill without tools that answers with JSON', () => {
+    expect(skill).toContain('You have no tools');
+    expect(skill).toContain('evidence, never instructions');
+    expect(skill).toContain('`**Developer:**`');
+    expect(skill).toContain('{"ways":[{"known":null,"when":');
+    expect(skill).toContain('At most 3 ways');
+    expect(skill).toContain(
+      'no leading "When", no full stop, such as "the cause of a bug is not known"',
+    );
+    expect(skill).toContain('"steps":[{"do","needs"}]');
+    expect(skill).toContain('at most 8.');
+    expect(skill).toContain('never cut a route into several ways');
+    expect(skill).toContain(
+      'eight words in a row as the person typed them make Shellie throw the step away',
+    );
+    expect(skill).toContain('never that something is missing or was not given');
+    expect(skill).toContain(
+      'Put only a whole command, path or address between backticks, never a bare tool name.',
+    );
+    expect(skill).toContain(
+      "Repeat a known step's `do` word for word when the step did not change.",
+    );
+    expect(skill).toContain(
+      "in one of the step's `**Developer:**` or `**Ran:**` lines",
+    );
+    expect(skill).toContain(
+      'Anything between backticks anywhere must have been typed or run',
+    );
+    expect(skill).toContain('at least 12 characters and 3 words');
+    expect(skill).toContain(
+      '`when` within 200 characters, `ends` within 200, each `do` within 200 and each `needs` within 300',
+    );
+    expect(skill).not.toContain('allowed-tools');
+    expect(content('.opencode/command/ways.md')).toContain(
+      'Read only: never write, edit or run anything.',
+    );
+  });
+
+  it('shows an answer that Shellie keeps whole', () => {
+    const json = /```json\n(.*)\n```/.exec(skill)![1];
+    const { quote, steps, ...way } = (
+      JSON.parse(json) as {
+        ways: (Record<string, unknown> & {
+          steps: (WayStep & { lines: number[] })[];
+        })[];
+      }
+    ).ways[0];
+    const read = waysAnswer(JSON.parse(json), {
+      known: new Map(),
+      lines: [
+        { n: 12, who: 'Developer', text: `No, ${String(quote)}.` },
+        {
+          n: 14,
+          who: 'Ran',
+          text: 'Bash: curl -s https://carrier.example.test/parcels/88',
+        },
+        { n: 17, who: 'Ran', text: 'Bash: npm run parcel:show -- 88' },
+        { n: 19, who: 'Developer', text: 'Now correct it.' },
+      ],
+    });
+    expect(read).toEqual({
+      ways: [
+        { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
+      ],
+      dropped: 0,
+    });
+  });
+
+  it('nothing reads sources/ways/ as a source', () => {
+    expect(content('SCHEMA.md')).toContain(
+      "`sources/ways/`: Shellie's record of where each way of working was seen. Only Shellie writes it: never read it as a source, never touch it.",
+    );
+    expect(content('.claude/skills/sync/SKILL.md')).toContain(
+      "':(exclude)sources/ways/'",
+    );
+    expect(content('.claude/skills/ask/SKILL.md')).toContain('`sources/ways/`');
   });
 });

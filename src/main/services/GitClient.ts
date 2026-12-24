@@ -294,8 +294,13 @@ export class GitClient {
   }
 
   /** The shared .git directory, also from inside a linked worktree. */
-  async commonDir(cwd: string): Promise<string> {
-    const out = (await this.run(cwd, ['rev-parse', '--git-common-dir'])).trim();
+  async commonDir(
+    cwd: string,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<string> {
+    const out = (
+      await this.run(cwd, ['rev-parse', '--git-common-dir'], opts)
+    ).trim();
     return nativePath(path.resolve(cwd, out));
   }
 
@@ -719,13 +724,19 @@ export class GitClient {
     await this.run(cwd, ['branch', '-D', branch]);
   }
 
-  /** The URL of a remote, or null when there is no such remote. */
-  async remoteUrl(cwd: string, remote: string): Promise<string | null> {
+  /** The URL of a remote, or null when there is no such remote. A git past `timeoutMs` throws (`GitTimeoutError`). */
+  async remoteUrl(
+    cwd: string,
+    remote: string,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<string | null> {
     try {
       return (
-        (await this.run(cwd, ['remote', 'get-url', remote])).trim() || null
+        (await this.run(cwd, ['remote', 'get-url', remote], opts)).trim() ||
+        null
       );
-    } catch {
+    } catch (e) {
+      if (e instanceof GitTimeoutError) throw e;
       return null;
     }
   }

@@ -1,5 +1,5 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
-import { isShellieTarget } from '../../brain/projectGuard';
+import { isShellieTarget, isWayTarget } from '../../brain/projectGuard';
 import { obj } from '../report';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
@@ -135,6 +135,11 @@ export function checkKeeperReport(
   // Shellie's project and repository pages are a person's, in the Project view: a keeper never proposes for one.
   if (isShellieTarget(page, now, before === '' ? after : null))
     return { failed: "one of Shellie's project or repository pages" };
+  // A way of working tells every agent how to work: a person or Shellie writes it, never a bot from what it read.
+  const then =
+    before === '' ? after : (now?.replace(before, () => after) ?? null);
+  if (isWayTarget(page, now, then))
+    return { failed: 'the page of a way of working' };
   if (before === '') {
     if (now !== null) return { failed: 'a new page that is already there' };
   } else {

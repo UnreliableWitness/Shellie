@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { BrainFinding, BrainSourceRow } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
+import { isWaysFile } from '../../shared/ways';
 import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import type { OntologyCheck } from './ontology/validate';
@@ -186,12 +187,13 @@ export async function checkBrain(
 
   const busy = new Set(inFlight);
   for (const s of sources)
-    // The wiki mirror and the Azure files are Shellie's own copies: read in place, never captured.
+    // The wiki mirror, the Azure files and the record of ways are Shellie's own: never captured.
     if (
       !s.captured &&
       !busy.has(s.path) &&
       !s.path.startsWith('sources/wiki/') &&
-      !isAzureFile(s.path)
+      !isAzureFile(s.path) &&
+      !isWaysFile(s.path)
     )
       add('uncaptured', s.path, 'not captured yet');
 

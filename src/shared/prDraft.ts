@@ -6,6 +6,10 @@
 /** The title of Shellie's headless OpenCode run, so its session is left out of the task's own sessions. */
 export const PR_JOB_TITLE = 'Shellie PR description';
 
+/** How the line starts that Shellie types into a task's agent tab to ask for the description. */
+export const PR_REQUEST_PREFIX =
+  'Shellie: write the pull request description as asked in ';
+
 /** The models the headless Claude Code writer may use (Settings › Agents and terminals). */
 export const PR_SUMMARY_MODELS = ['sonnet', 'haiku'] as const;
 export type PrSummaryModel = (typeof PR_SUMMARY_MODELS)[number];

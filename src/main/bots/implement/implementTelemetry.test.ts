@@ -103,6 +103,20 @@ describe('checkProps', () => {
     expect(checkProps(run(over)).mode).toBe(mode);
   });
 
+  it('counts the ways of working the approach follows, and names none', () => {
+    const page = 'wiki/way-SECRET.md';
+    const ways = [
+      { page, when: 'SECRET when' },
+      { page: 'wiki/way-SECRET-2.md', when: 'SECRET too' },
+    ];
+    const props = checkProps(run({ implement: { ...said('clear', 0), ways } }));
+    expect(props).toMatchObject({ outcome: 'clear', ways: 2 });
+    expect(JSON.stringify(props)).not.toContain('SECRET');
+    expect(
+      checkProps(run({ implement: { ...said('clear', 0), ways: [] } })),
+    ).toMatchObject({ ways: 0 });
+  });
+
   it('sends no tokens and no time that are not known', () => {
     expect(
       checkProps(

@@ -1,0 +1,262 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { stagedKey, WaysQueue, type WorkToLearn } from './WaysQueue';
+
+let dir: string;
+let file: string;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-ways-'));
+  file = path.join(dir, 'ways.json');
+});
+afterEach(() => fs.rm(dir, { recursive: true, force: true }));
+
+const work = (over: Partial<WorkToLearn> = {}): WorkToLearn => ({
+  brainId: 'b1',
+  work: 'item-7',
+  title: 'Fix the import',
+  from: 'training',
+  sessions: [{ agent: 'claude', id: 's1' }],
+  repoIds: ['r1'],
+  ...over,
+});
+const way = {
+  known: null,
+  when: 'A change is large.',
+  steps: [{ do: 'Split it.', needs: '', outside: false }],
+  ends: '',
+};
+
+describe('WaysQueue', () => {
+  it('joins the sessions of the same work, and a finished task stays finished', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.add(
+      work({
+        title: 'Fix the CSV import',
+        from: 'finish',
+        sessions: [
+          { agent: 'claude', id: 's1' },
+          { agent: 'opencode', id: 's2' },
+        ],
+        repoIds: ['r2'],
+      }),
+    );
+    await q.add(work({ sessions: [] }));
+    await q.add(work({ brainId: 'b2' }));
+    expect(q.pending('b1')).toEqual([
+      work({
+        from: 'finish',
+        sessions: [
+          { agent: 'claude', id: 's1' },
+          { agent: 'opencode', id: 's2' },
+        ],
+        repoIds: ['r1', 'r2'],
+      }),
+    ]);
+    expect(q.pending()).toHaveLength(2);
+  });
+
+  it('survives a new instance on the same file, also when that one writes first', async () => {
+    const q = new WaysQueue(file);
+    await Promise.all([q.add(work()), q.add(work({ work: 'item-8' }))]);
+    const next = new WaysQueue(file);
+    await next.add(work({ work: 'item-9' }));
+    expect(next.pending('b1').map((w) => w.work)).toEqual([
+      'item-7',
+      'item-8',
+      'item-9',
+    ]);
+    const read = new WaysQueue(file);
+    await read.load();
+    expect(read.pending('b1')).toHaveLength(3);
+  });
+
+  it('done takes out the sessions that were read and keeps one added meanwhile', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.add(work({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await q.done('b1', 'item-7', ['s1']);
+    expect(q.pending('b1')[0].sessions).toEqual([
+      { agent: 'claude', id: 's2' },
+    ]);
+    await q.done('b1', 'item-7', ['s2']);
+    expect(q.pending('b1')).toEqual([]);
+    expect(q.wasRead('b1', 's1')).toBe(true);
+    expect(q.wasRead('b1', 's2')).toBe(true);
+    expect(q.wasRead('b1', 's3')).toBe(false);
+    expect(q.wasRead('b2', 's1')).toBe(false);
+  });
+
+  it('gives each waiting way an id of its own, and takes out the ones that were judged', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.stageDone(
+      'b1',
+      { work: 'item-7', title: 'One', from: 'training', ways: [way, way] },
+      ['s1'],
+    );
+    // One write: it never waits for a look and to be read again at once.
+    expect(q.pending('b1')).toEqual([]);
+    expect(q.wasRead('b1', 's1')).toBe(true);
+    await q.stageDone(
+      'b1',
+      { work: 'item-8', title: 'Two', from: 'training', ways: [way] },
+      [],
+    );
+    await q.stageDone(
+      'b1',
+      { work: 'item-9', title: 'None', from: 'training', ways: [] },
+      [],
+    );
+    expect(q.staged('b1')).toHaveLength(2);
+    const [one, two] = q.staged('b1');
+    const ids = [...one.ways, ...two.ways].map((w) => w.id);
+    expect(new Set([...ids, one.id, two.id]).size).toBe(5);
+    expect(q.staged('b2')).toEqual([]);
+    await q.clearStaged('b1', [ids[0], two.id]);
+    expect(q.staged('b1')).toEqual([{ ...one, ways: [one.ways[1]] }]);
+    await q.clearStaged('b1', [ids[1]]);
+    expect(q.staged('b1')).toEqual([]);
+  });
+
+  it('gives work up after two failures, unread, until it is asked for again', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.failed('b1', 'item-7');
+    expect(q.pending('b1')).toEqual([work()]);
+    // Asked for again as it is: the count stays, also over a restart.
+    await q.add(work());
+    const next = new WaysQueue(file);
+    await next.failed('b1', 'item-7');
+    expect(next.pending()).toEqual([]);
+    expect(next.givenUp('b1')).toEqual([work()]);
+    expect(next.givenUp('b2')).toEqual([]);
+    expect(next.wasRead('b1', 's1')).toBe(false);
+    await next.failed('b1', 'item-7');
+    await next.add(work());
+    expect(next.givenUp('b1')).toEqual([]);
+    await next.failed('b1', 'item-7');
+    expect(next.pending('b1')).toHaveLength(1);
+    // A session it had not tried yet gets its own two tries.
+    await next.add(work({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await next.failed('b1', 'item-7');
+    expect(next.pending('b1')).toHaveLength(1);
+  });
+
+  it('given-up work that is finished later keeps its earlier sessions and gets two new tries', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.failed('b1', 'item-7');
+    await q.failed('b1', 'item-7');
+    await q.add(
+      work({
+        from: 'finish',
+        sessions: [{ agent: 'claude', id: 's2' }],
+        repoIds: ['r2'],
+      }),
+    );
+    expect(q.givenUp('b1')).toEqual([]);
+    expect(q.pending('b1')).toEqual([
+      work({
+        from: 'finish',
+        sessions: [
+          { agent: 'claude', id: 's1' },
+          { agent: 'claude', id: 's2' },
+        ],
+        repoIds: ['r1', 'r2'],
+      }),
+    ]);
+    await q.failed('b1', 'item-7');
+    expect(q.pending('b1')).toHaveLength(1);
+  });
+
+  it('reads staged ways of another shape as none, and keeps the rest of the file', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.done('b1', 'item-1', ['s9']);
+    const saved = JSON.parse(await fs.readFile(file, 'utf8')) as object;
+    const old = { id: 'w', known: null, when: 'W', do: 'D' };
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        ...saved,
+        staged: {
+          b1: [{ id: 's', work: 'item-1', title: 'One', ways: [old] }],
+        },
+      }),
+    );
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.staged('b1')).toEqual([]);
+    expect(next.pending('b1')).toEqual([work()]);
+    expect(next.wasRead('b1', 's9')).toBe(true);
+    expect(await fs.readdir(dir)).toEqual(['ways.json']);
+  });
+
+  it('reads a staged way that still has a title of its own, without it', async () => {
+    const saved = { id: 'w', ...way, title: 'Small steps' };
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [],
+        givenUp: [],
+        read: {},
+        staged: {
+          b1: [
+            {
+              id: 's',
+              work: 'item-1',
+              title: 'One',
+              from: 'finish',
+              ways: [saved],
+            },
+          ],
+        },
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.staged('b1')[0].ways).toEqual([{ id: 'w', ...way }]);
+  });
+
+  it('takes out what only repeats a way that was left out, and points the rest at the page', async () => {
+    const q = new WaysQueue(file);
+    const stage = async (known: string | null) => {
+      await q.stageDone(
+        'b1',
+        {
+          work: 'item-7',
+          title: 'One',
+          from: 'finish',
+          ways: [{ ...way, known, steps: known === null ? way.steps : [] }],
+        },
+        [],
+      );
+      return q.staged('b1').at(-1)!.ways[0].id;
+    };
+    const kept = await stage(null);
+    const left = await stage(null);
+    const again = await stage(stagedKey(kept));
+    await stage(stagedKey(await stage(stagedKey(left))));
+    const page = 'wiki/way-small-steps.md';
+    await q.clearStaged('b1', [kept, left], new Map([[stagedKey(kept), page]]));
+    expect(q.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { id: again, known: page },
+    ]);
+    expect(q.becamePage(stagedKey(kept))).toBe(page);
+    expect(q.becamePage(stagedKey(left))).toBeUndefined();
+  });
+
+  it('moves a file it cannot read aside and starts empty', async () => {
+    await fs.writeFile(file, '{"nope');
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.pending()).toEqual([]);
+    expect((await fs.readdir(dir))[0]).toMatch(/^ways\.json\.corrupt-/);
+    await q.add(work());
+    expect(q.pending()).toHaveLength(1);
+  });
+});

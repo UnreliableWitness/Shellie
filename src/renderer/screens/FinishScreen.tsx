@@ -28,6 +28,7 @@ import { blankPrDraft, prDraftBusy, type PrDraft } from '../../shared/prDraft';
 import { eur, plural } from '../format';
 import { useTaskUsage } from '../hooks/useTaskUsage';
 import { useTaskBrain } from '../hooks/useBrains';
+import { waysReady, type BrainView } from '../../shared/brain';
 import { trackBrain } from '../components/brain/brainActions';
 import { TimeSpentSection } from '../components/TimeSpentSection';
 import { useEstimateHours } from '../hooks/useEstimateHours';
@@ -39,6 +40,8 @@ import { useEscape } from '../hooks/useEscape';
 import { useStore, useTaskConnectionId } from '../store';
 import {
   readPrChoice,
+  readWaysOff,
+  writeWaysOff,
   readPushChoice,
   writePrChoice,
   writePushChoice,
@@ -180,18 +183,41 @@ function CloseTerminalsOption({
   );
 }
 
-/** The two brain captures a Finish can run, each tracked the first time it is ticked; `help` adds a line under each. */
+/**
+ * "Learn from how I worked": ticked unless this project's last Finish left it unticked; never ticked, and not offered,
+ * when the brain's skills do not know ways of working. `save` keeps the choice, when Finish is pressed.
+ */
+function useLearnWays(brain: BrainView | null) {
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const offered = brain !== null && waysReady(brain);
+  const learn = offered && (choice ?? !readWaysOff(brain.connectionId));
+  return {
+    offered,
+    learn,
+    setLearn: setChoice,
+    save: () => {
+      if (offered) writeWaysOff(brain.connectionId, !learn);
+    },
+  };
+}
+
+/**
+ * What a Finish can give the brain: two captures, each tracked the first time it is ticked (`help` adds a line under
+ * each), and learning from how the task went.
+ */
 function BrainCaptureOptions({
   taskMd,
   lessons,
   onTaskMd,
   onLessons,
+  ways,
   help = false,
 }: {
   taskMd: boolean;
   lessons: boolean;
   onTaskMd: (checked: boolean) => void;
   onLessons: (checked: boolean) => void;
+  ways: ReturnType<typeof useLearnWays>;
   help?: boolean;
 }) {
   return (
@@ -229,6 +255,23 @@ function BrainCaptureOptions({
           brain writes lesson pages from it.
         </div>
       )}
+      {ways.offered && (
+        <>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={ways.learn}
+              onChange={(e) => ways.setLearn(e.target.checked)}
+            />
+            Learn from how I worked
+          </label>
+          <div className="muted small">
+            The brain&apos;s agent reads what you asked your agent in this task
+            and keeps the habits that helped, in general words. Your own words
+            are not kept in the brain.
+          </div>
+        </>
+      )}
     </>
   );
 }
@@ -247,6 +290,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const [removeFolder, setRemoveFolder] = useState(false);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const [captureLessons, setCaptureLessons] = useState(false);
+  const ways = useLearnWays(brain);
   const [busy, setBusy] = useState(false);
   useEscape(back);
   if (!task) return null;
@@ -256,12 +300,14 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const finish = async () => {
     setBusy(true);
     const ok = await tryInvoke(async () => {
+      ways.save();
       await api().invoke('tasks:finish', taskId, {
         closeTerminals: closeTerminals && nTerm > 0,
         removeWorktree: removeFolder,
         deleteBranch: false,
         ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
         ...(brain && captureLessons ? { captureLessons: true } : {}),
+        ...(ways.learn ? { learnWays: true } : {}),
       });
       return true;
     }, notify);
@@ -303,6 +349,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
               lessons={captureLessons}
               onTaskMd={setCaptureTaskMd}
               onLessons={setCaptureLessons}
+              ways={ways}
             />
           )}
         </div>
@@ -338,6 +385,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const brain = useTaskBrain(taskId);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const [captureLessons, setCaptureLessons] = useState(false);
+  const ways = useLearnWays(brain);
   const [busy, setBusy] = useState(false);
   const [checksFailed, setChecksFailed] = useState<string | null>(null);
   const [pr, setPr] = useState<{
@@ -653,6 +701,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     let failed = false;
     // Only while the refusal is on the page: a confirm never carries over to a Finish that has not been refused.
     const confirmed = singleLeak !== null && confirmLeak;
+    ways.save();
     const ok = await tryInvoke(async () => {
       try {
         const done = await api().invoke('tasks:finish', taskId, {
@@ -664,6 +713,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           ...options,
           ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
           ...(brain && captureLessons ? { captureLessons: true } : {}),
+          ...(ways.learn ? { learnWays: true } : {}),
           ...(Object.keys(prSummaries).length > 0 ? { prSummaries } : {}),
           ...(!withoutTime && time && bookValue !== null
             ? { bookedSeconds: bookValue }
@@ -1185,6 +1235,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
               lessons={captureLessons}
               onTaskMd={setCaptureTaskMd}
               onLessons={setCaptureLessons}
+              ways={ways}
               help
             />
           )}

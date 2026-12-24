@@ -235,7 +235,8 @@ export type Screen =
       brainId: string;
       /**
        * Where the page opens: `ask` Home's answers with the cursor in their box, `wiki` Read, `drop` Add, `explore`
-       * and `home` Home, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view.
+       * and `home` Home, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view,
+       * `ways` its Ways of working.
        */
       focus?:
         | 'ask'
@@ -245,6 +246,7 @@ export type Screen =
         | 'sources'
         | 'ontology'
         | 'project'
+        | 'ways'
         | 'home';
       /** With `focus: 'sources'`: the source selected on open. */
       source?: SourceId;

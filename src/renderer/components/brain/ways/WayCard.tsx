@@ -1,0 +1,129 @@
+import { useEffect, useId, useRef, type Ref } from 'react';
+import type { WayRow } from '../../../../shared/ways';
+import { api } from '../../../api';
+import { useWaysAct } from './useWays';
+import { useOpener, WayForm } from './WayForm';
+import { SeenIn, Worded, WayText } from './WayText';
+import { whenLine, type WayDraft } from './wayWords';
+
+/** One way of working: when it applies, its steps, how it ends well, where it was seen, and what a person can do with it. */
+export function WayCard({
+  brainId,
+  way,
+  draft,
+  onDraft,
+  reread,
+  onLeave,
+}: {
+  brainId: string;
+  way: WayRow;
+  /** The words being changed; null when they are not. */
+  draft: WayDraft | null;
+  /** Changes the draft, or starts one; null ends it. */
+  onDraft: (patch: Partial<WayDraft> | null) => void;
+  reread: () => Promise<void>;
+  /** The card is about to leave its section (`true`), or stays after all. */
+  onLeave: (leaves: boolean) => void;
+}) {
+  const { busy, error, run, clear } = useWaysAct(reread);
+  const id = useId();
+  const change = useOpener(draft !== null);
+  // The ways were read again and the card is still here: it does not leave. (One that left is unmounted by now.)
+  const was = useRef(busy);
+  useEffect(() => {
+    if (was.current && !busy) onLeave(false);
+    was.current = busy;
+  }, [busy, onLeave]);
+
+  const set = (
+    action: 'ways-pin' | 'ways-unpin' | 'ways-remove' | 'ways-put-back',
+    to: 'pinned' | 'removed' | null,
+  ) => {
+    if (busy) return;
+    onLeave(true);
+    void run(action, () =>
+      api().invoke('brain:ways:set', brainId, way.page, to),
+    );
+  };
+  const button = (
+    label: string,
+    onClick: () => void,
+    {
+      quiet = false,
+      ref,
+    }: { quiet?: boolean; ref?: Ref<HTMLButtonElement> } = {},
+  ) => (
+    <button
+      ref={ref}
+      type="button"
+      aria-describedby={id}
+      className={`btn btn-sm${quiet ? ' btn-ghost' : ''}`}
+      // Not `disabled`: that would take the keyboard off the card.
+      aria-disabled={busy !== null || undefined}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <li className="brain-way" aria-labelledby={id} tabIndex={-1}>
+      <h3 id={id}>
+        <Worded text={whenLine(way)} />
+      </h3>
+      {draft ? (
+        <WayForm
+          draft={draft}
+          labelledBy={id}
+          onDraft={onDraft}
+          busy={busy !== null}
+          onCancel={() => {
+            clear();
+            onDraft(null);
+          }}
+          onSave={(words) =>
+            void run('ways-change', () =>
+              api().invoke('brain:ways:save', brainId, way.page, words),
+            ).then((ok) => {
+              if (ok) onDraft(null);
+            })
+          }
+        />
+      ) : (
+        <>
+          <WayText steps={way.steps} ends={way.ends} />
+          {way.loose && (
+            <p className="muted small">
+              This page is not written as numbered steps, so bots do not get it.
+              Open Change and save it to put that right.
+            </p>
+          )}
+          <div className="brain-way-foot">
+            <SeenIn tasks={way.seenIn} />
+            {way.state === 'removed' ? (
+              button('Put back', () => set('ways-put-back', null))
+            ) : (
+              <>
+                {way.state === 'pinned'
+                  ? button('Unpin', () => set('ways-unpin', null))
+                  : button('Pin', () => set('ways-pin', 'pinned'))}
+                {button('Change', () => !busy && onDraft({}), {
+                  quiet: true,
+                  ref: change,
+                })}
+                {button('Remove', () => set('ways-remove', 'removed'), {
+                  quiet: true,
+                })}
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="brain-error small" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}

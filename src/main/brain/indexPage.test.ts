@@ -74,6 +74,31 @@ describe('renderIndex', () => {
     expect(out).toContain(`- [Multi line t](wiki/c.md): ${'x'.repeat(159)}…`);
   });
 
+  it('lists no way of working, whatever its state', () => {
+    const way = (name: string, more = '') =>
+      page(
+        `way-${name}.md`,
+        `title: Habit ${name}\nsummary: s\ntype: shellieWay${more}`,
+      );
+    const ways = [
+      way('a'),
+      way('b', '\nset: pinned'),
+      way('c', '\nset: removed'),
+    ];
+    const notes = page('notes.md', 'title: Notes\nsummary: Loose.');
+    expect(renderIndex('T', [], [notes, ...ways])).toBe(
+      renderIndex('T', [], [notes]),
+    );
+    expect(renderIndex('T', [], ways)).toBe('# T\n\n(no pages yet)\n');
+  });
+
+  it("lists a brain's own page that only has a way's name", () => {
+    const own = page('way-of-working.md', 'title: Way of working\nsummary: s');
+    expect(renderIndex('T', [], [own])).toContain(
+      '- [Way of working](wiki/way-of-working.md): s',
+    );
+  });
+
   it('keeps an intro and says when there are no pages', () => {
     expect(renderIndex('T', ['Welcome.', '', 'Two lines.'], [])).toBe(
       '# T\n\nWelcome.\n\nTwo lines.\n\n(no pages yet)\n',

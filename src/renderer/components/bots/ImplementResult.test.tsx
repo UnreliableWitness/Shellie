@@ -84,6 +84,22 @@ const nothing = { questions: [], round: 0, asked: false };
 const practisingBot = { ...implementerCard().bot, shadow: true };
 
 describe('a run of the Implementer', () => {
+  it('says which ways of working its approach follows, when there are any', async () => {
+    const { unmount } = await open(implementRun());
+    expect(screen.queryByText(/^Works as:/)).toBeNull();
+    unmount();
+    const ways = [
+      { page: 'wiki/way-a.md', when: 'a total changes' },
+      { page: 'wiki/way-b.md', when: 'a screen is new' },
+    ];
+    await open(implementRun({ ways }));
+    expect(
+      within(
+        screen.getByRole('region', { name: 'How it would do it' }),
+      ).getByText('Works as: a total changes; a screen is new'),
+    ).toBeVisible();
+  });
+
   it('that asked leads with it, then the comment, what done means, how, and the side', async () => {
     const { container } = await open(implementRun());
     says(

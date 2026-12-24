@@ -2,7 +2,8 @@
  * The check after a brain job's run: Shellie's own pages (front matter `type: shellieProject` or
  * `type: shellieRepository`) and its project module are changed only by a person, through Shellie. The agents'
  * permission rules deny them by path during the run; this check is the second line, by type: a run that changed,
- * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back.
+ * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back. So is a run that
+ * touched a way of working: its page, or Shellie's record of where it was seen.
  */
 import fs from 'node:fs/promises';
 import {
@@ -12,9 +13,16 @@ import {
   type ShelliePageType,
 } from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
+import {
+  isWayPage,
+  isWayPath,
+  isWaysFile,
+  SightingSchema,
+  WAYS_DIR,
+} from '../../shared/ways';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
-import { splitFrontmatter } from './pages';
+import { splitFrontmatter, str } from './pages';
 import { absPath, JOB_OUTPUT } from './paths';
 import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from './templates';
 
@@ -37,13 +45,33 @@ export const isShellieTarget = (
 ): boolean =>
   isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
 
+/** Whether the text at a path makes it the page of a way of working. */
+const isWayText = (p: string, text: string | null): boolean =>
+  text !== null &&
+  isWayPage({ path: p, type: str(splitFrontmatter(text).data?.type) });
+
+/**
+ * Whether a write to the brain path `p` reaches the page of a way of working, by any of the page's texts given (as it
+ * is now, as the change leaves it). The path in any case: some disks do not tell `Way-` from `way-`.
+ */
+export const isWayTarget = (p: string, ...texts: (string | null)[]): boolean =>
+  texts.some((t) => isWayText(p.toLowerCase(), t));
+
+/** A file's text on disk; null when it is not there. */
+const diskText = (dir: string, p: string): Promise<string | null> =>
+  fs.readFile(absPath(dir, p), 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+
 /** A path's text in the last commit; null when the commit does not have it (or there is no commit). */
 export async function headText(
   git: Git,
   dir: string,
   p: string,
+  rev = 'HEAD',
 ): Promise<string | null> {
-  return git.run(dir, ['--literal-pathspecs', 'show', `HEAD:${p}`]).then(
+  return git.run(dir, ['--literal-pathspecs', 'show', `${rev}:${p}`]).then(
     (t) => t,
     () => null,
   );
@@ -74,21 +102,22 @@ async function changedUnder(
 }
 
 /**
- * The texts of `paths` in the last commit, by path (null: the commit does not have it, or there is no commit), read by
- * one git for all of them (`cat-file --batch`) instead of one `git show` each. A path the batch cannot name (one with a
- * line break) is read on its own.
+ * The texts of `paths` in the last commit (or `rev`), by path (null: the commit does not have it, or there is no
+ * commit), read by one git for all of them (`cat-file --batch`) instead of one `git show` each. A path the batch cannot
+ * name (one with a line break) is read on its own.
  */
 async function headTexts(
   git: Git,
   dir: string,
   paths: string[],
+  rev = 'HEAD',
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   const batched = paths.filter((p) => !/[\r\n]/.test(p));
   if (batched.length) {
     // Byte for byte: a blob's size is in bytes, and a path or a page may hold any character.
     const input = Buffer.from(
-      batched.map((p) => `HEAD:${p}\n`).join(''),
+      batched.map((p) => `${rev}:${p}\n`).join(''),
       'utf8',
     ).toString('latin1');
     const raw = await git
@@ -118,13 +147,36 @@ async function headTexts(
     }
   }
   for (const p of paths)
-    if (!out.has(p)) out.set(p, await headText(git, dir, p));
+    if (!out.has(p)) out.set(p, await headText(git, dir, p, rev));
   return out;
 }
 
-/** The paths Shellie guards that differ from the last commit: the wiki, its project module and the suggestions file. */
+/** Whether each of the changed `paths` is a way's page and nothing else, in the commit `rev` and on disk. */
+export async function onlyWayPages(
+  git: Git,
+  dir: string,
+  rev: string,
+  paths: string[],
+): Promise<boolean> {
+  if (!paths.every(isWayPath)) return false;
+  const befores = await headTexts(git, dir, paths, rev);
+  for (const p of paths)
+    for (const text of [befores.get(p) ?? null, await diskText(dir, p)])
+      if (text !== null && !isWayText(p, text)) return false;
+  return true;
+}
+
+/**
+ * The paths Shellie guards that differ from the last commit: the wiki, its project module, the suggestions file and
+ * the record of where ways were seen.
+ */
 const guarded = (git: Git, dir: string) =>
-  changedUnder(git, dir, ['wiki', PROJECT_MODULE_PATH, RELATIONS_FILE]);
+  changedUnder(git, dir, [
+    'wiki',
+    PROJECT_MODULE_PATH,
+    RELATIONS_FILE,
+    WAYS_DIR,
+  ]);
 
 /**
  * Why the run may not be kept: the first of Shellie's pages or its module it touched, as a sentence; null when it
@@ -145,12 +197,7 @@ export async function shellieEditOf(
   const befores = await headTexts(git, dir, looked);
   for (const p of looked) {
     const before = befores.get(p) ?? null;
-    const now = await fs
-      .readFile(absPath(dir, p), 'utf8')
-      .catch((e: NodeJS.ErrnoException) => {
-        if (e.code === 'ENOENT') return null;
-        throw e;
-      });
+    const now = await diskText(dir, p);
     if (p === PROJECT_MODULE_PATH) {
       const own =
         before !== null &&
@@ -166,6 +213,34 @@ export async function shellieEditOf(
       return `The job changed ${SHELLIE_KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
   }
   return null;
+}
+
+/**
+ * Why the run may not be kept: it changed, added or removed a way of working's page or anything in Shellie's record of
+ * where ways were seen; null when it did not. A page is a way when the last commit or the file now says so: a brain's
+ * own page with such a name is not guarded. `changed`: the paths that differ from the last commit (read when not
+ * given).
+ */
+export async function wayEditOf(
+  git: Git,
+  dir: string,
+  changed?: string[],
+): Promise<string | null> {
+  const looked = changed ?? (await changedUnder(git, dir, ['wiki', WAYS_DIR]));
+  const pages = looked.filter((p) => isWayPath(p.toLowerCase()));
+  let touched = looked.some(isWaysFile);
+  if (!touched) {
+    const befores = await headTexts(git, dir, pages);
+    for (const p of pages)
+      touched ||= isWayTarget(
+        p,
+        befores.get(p) ?? null,
+        await diskText(dir, p),
+      );
+  }
+  return touched
+    ? 'The job changed a way of working, which only a person or Shellie changes.'
+    : null;
 }
 
 /**
@@ -203,25 +278,70 @@ export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
   withBrainGit(dir, () => putBackSuggestionsHeld(git, dir));
 
 /**
- * The runner's check before a job's commit: when the run touched one of Shellie's pages or its module, everything the
- * run wrote (the job's output paths and the module) is set aside in the brain's git (a stash, as a stopped job's
- * output is, so a hand edit made meanwhile can be got back) and the job fails with one sentence. Runs under the brain's
- * git lock.
+ * A change under `sources/ways/` that is not committed is no one's to keep: only Shellie writes there, and commits at
+ * once, so it is a write cut off (Shellie was closed) or a stray one. It is set aside in the brain's git (a stash), with
+ * the new way pages such a sighting names (`keepLearned` writes the sighting first): they are not a person's edit. Run
+ * before outside edits are committed, so the guard after a job judges only the job. Call under the brain's git lock.
+ */
+export async function putBackWays(git: Git, dir: string): Promise<void> {
+  const stray = await changedUnder(git, dir, [WAYS_DIR]);
+  if (!stray.length) return;
+  const named = new Set<string>();
+  for (const p of stray) {
+    const text = await fs.readFile(absPath(dir, p), 'utf8').catch(() => '');
+    try {
+      for (const w of SightingSchema.parse(JSON.parse(text)).ways) named.add(w);
+    } catch {
+      /* cut off itself: no page was written after it */
+    }
+  }
+  const pages = (await changedUnder(git, dir, ['wiki'])).filter(
+    (p) => isWayPath(p) && named.has(p),
+  );
+  const heads = await headTexts(git, dir, pages);
+  const aside = [...stray, ...pages.filter((p) => heads.get(p) === null)];
+  // Unstaged first: a stash refuses a path whose deletion is staged, and one staged as new that is gone from disk.
+  await git.run(dir, ['--literal-pathspecs', 'reset', '-q', '--', ...aside]);
+  const own = new Set(aside);
+  const left = (await changedUnder(git, dir, ['wiki', WAYS_DIR])).filter((p) =>
+    own.has(p),
+  );
+  if (!left.length) return;
+  await git.run(dir, [
+    '-c',
+    'core.autocrlf=false',
+    '--literal-pathspecs',
+    'stash',
+    'push',
+    '--include-untracked',
+    '-q',
+    '-m',
+    'Shellie: a record of ways that was not finished',
+    '--',
+    ...left,
+  ]);
+}
+
+/**
+ * The runner's check before a job's commit: when the run touched one of Shellie's pages, its module or a way of
+ * working, everything the run wrote (the job's output paths, the module and the record of ways) is set aside in the
+ * brain's git (a stash, as a stopped job's output is, so a hand edit made meanwhile can be got back) and the job fails
+ * with one sentence. Runs under the brain's git lock.
  */
 export function refuseShellieEdits(git: Git, dir: string): Promise<void> {
   return withBrainGit(dir, async () => {
-    // One status for both checks: the suggestions file, and the wiki with the module.
+    // One status for every check: the suggestions file, the wiki with the module, and the ways.
     const guardedNow = await guarded(git, dir);
     await putBackSuggestionsHeld(git, dir, guardedNow);
-    const offence = await shellieEditOf(
-      git,
-      dir,
-      guardedNow.filter((p) => p !== RELATIONS_FILE),
-    );
+    const rest = guardedNow.filter((p) => p !== RELATIONS_FILE);
+    const offence =
+      (await shellieEditOf(git, dir, rest)) ??
+      (await wayEditOf(git, dir, rest));
     if (!offence) return;
     const changed = await changedUnder(git, dir, [
       ...JOB_OUTPUT,
       PROJECT_MODULE_PATH,
+      WAYS_DIR,
     ]);
     if (changed.length)
       await git.run(dir, [

@@ -112,6 +112,60 @@ describe('BrainScreen', () => {
     expect(screen.getByText(/12 pages/)).toBeInTheDocument();
   });
 
+  it('has a tab for the ways of working, which counts what waits for a look', async () => {
+    const staged = (id: string) => ({
+      id,
+      work: `item-${id}`,
+      title: 'Login page',
+      from: 'finish' as const,
+      ways: ['1', '2'].map((n) => ({
+        id: id + n,
+        known: id === 'b' && n === '2' ? 'staged:a2' : null,
+        when: `it is ${id}${n}`,
+        steps: [{ do: 'Do it.', needs: '', outside: false }],
+        ends: '',
+      })),
+    });
+    const a = setup(brainView({ templatesVersion: 23 }), {
+      'brain:ways:view': () => ({
+        ready: true,
+        ways: [],
+        training: { state: 'idle', done: 2, of: 2, reason: null },
+        staged: [staged('a'), staged('b')],
+      }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    const tab = await screen.findByRole('tab', {
+      name: 'Ways of working, 3 to look at',
+    });
+    expect(tab).toHaveTextContent('Ways of working3');
+    await userEvent.click(tab);
+    expect(await screen.findByText('When it is a1')).toBeInTheDocument();
+    expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
+    // A tick survives a look elsewhere.
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: /When it is a1/ }),
+    );
+    await userEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
+    expect(
+      screen.getByRole('checkbox', { name: /When it is a1/ }),
+    ).toBeChecked();
+  });
+
+  it('opens on the ways of working when the route asks', async () => {
+    setup();
+    render(<BrainScreen brainId="b1" focus="ways" />);
+    expect(
+      await screen.findByText(
+        "Update this brain's skills to learn ways of working.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: 'Ways of working' }),
+    ).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('says the project beside the name only when it is another name', async () => {
     setup();
     const { unmount } = render(<BrainScreen brainId="b1" />);
@@ -649,7 +703,7 @@ describe('BrainScreen', () => {
       }).textContent;
     const sky = () => screen.findByRole('region', { name: 'The brain' });
 
-    it('has six tabs, Home first, and opens a brain not opened before on Home', async () => {
+    it('has seven tabs, Home first, and opens a brain not opened before on Home', async () => {
       const a = withPages();
       render(<BrainScreen brainId="b1" />);
       await sky();
@@ -657,7 +711,15 @@ describe('BrainScreen', () => {
         within(screen.getByRole('tablist', { name: 'View' }))
           .getAllByRole('tab')
           .map((t) => t.firstChild?.textContent),
-      ).toEqual(['Home', 'Project', 'Read', 'Add', 'Sources', 'Ontology']);
+      ).toEqual([
+        'Home',
+        'Project',
+        'Read',
+        'Add',
+        'Sources',
+        'Ontology',
+        'Ways of working',
+      ]);
       expect(selected()).toBe('Home');
       expect(a.tracked).toContainEqual(
         expect.objectContaining({

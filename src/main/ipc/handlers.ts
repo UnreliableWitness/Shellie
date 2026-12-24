@@ -141,6 +141,7 @@ import {
   parseDocsTarget,
   UNSAVED_WORK,
 } from '../../shared/workspaces';
+import { workKey } from '../../shared/ways';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
@@ -314,7 +315,8 @@ import {
   claudeSessionTurns as claudeTaskTurns,
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
-import { claudeSessionIds } from '../sessions/taskTabs';
+import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
+import type { WorkToLearn } from '../brain/ways/WaysQueue';
 import { claudeBrainUse } from '../brain/taskUse';
 import { useTokens } from '../../shared/brainUse';
 import { askTab } from '../prDraft/askTab';
@@ -334,7 +336,7 @@ import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { TabActivity } from '../attention/TabActivity';
 import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
-import { type Brain, type BrainJobKind } from '../../shared/brain';
+import { type Brain, type BrainJobKind, waysReady } from '../../shared/brain';
 import { limiter, withTimeout } from '../async';
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
 import {
@@ -421,6 +423,12 @@ export type Services = {
   repoPageIdentity?: (repo: Repo) => Promise<string | null>;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
+  /** Queues a finished task's sessions to learn ways of working from (main); absent in most tests. */
+  learnWays?: (work: WorkToLearn) => Promise<void>;
+  /** The sessions of the Implementer's builds in a task, never learned from; absent: none. */
+  buildSessions?: (taskId: string) => string[];
+  /** OpenCode's session ids in these folders since a time, Shellie's own runs left out; absent in most tests. */
+  opencodeSessionIds?: (dirs: readonly string[], since: number) => string[];
   /** The brain's own Claude terminal (main); absent in most tests. */
   brainTerminals?: ReturnType<typeof createBrainTerminals>;
   /**
@@ -450,6 +458,7 @@ export type Services = {
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
+    ways?: BrainHandlerDeps['ways'];
     /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
     projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
@@ -1392,6 +1401,7 @@ export function createHandlers(s: Services): Handlers {
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,
+    ways: brain.ways,
     remoteUrl: 'remoteUrl' in brain ? brain.remoteUrl : undefined,
     // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
     // and save, and one it made is removed again when the join fails after.
@@ -2218,6 +2228,50 @@ export function createHandlers(s: Services): Handlers {
   const USE_COUNT_TIMEOUT_MS = 4_000;
 
   /**
+   * The task's own sessions, queued for the brain to learn ways of working from: those of its tabs, not the bots'.
+   * Only their ids are looked up here; the job reads them later.
+   */
+  const learnAtFinish = async (task: Task, b: Brain) => {
+    if (!s.learnWays) return;
+    const bots = new Set([
+      ...(task.botSessions ?? []),
+      ...(s.buildSessions?.(task.id) ?? []),
+    ]);
+    let opencode: string[] = [];
+    if (s.opencodeSessionIds && hasTab(task, 'opencode'))
+      try {
+        opencode = s.opencodeSessionIds(
+          opencodeDirs(task),
+          Date.parse(task.createdAt) || 0,
+        );
+      } catch (e) {
+        // OpenCode may be writing its database: the other sessions are still learned from.
+        console.error(
+          '[brain] OpenCode sessions not read for ways of working:',
+          e instanceof Error ? e.message : e,
+        );
+      }
+    const sessions = [
+      ...claudeSessionIds(task).map((id) => ({
+        agent: 'claude' as const,
+        id,
+      })),
+      ...opencode.map((id) => ({ agent: 'opencode' as const, id })),
+    ].filter(({ id }) => !bots.has(id));
+    if (!sessions.length) return;
+    await s.learnWays({
+      brainId: b.id,
+      work: workKey(task),
+      title: task.workItem?.title ?? task.name,
+      from: 'finish',
+      sessions,
+      repoIds: [
+        ...new Set(taskWorkspaces(task).flatMap((w) => w.repoId || [])),
+      ],
+    });
+  };
+
+  /**
    * Finish, before the worktrees go: the task's close line in its brain's log.md and, when asked, its task.md
    * added as a source and captured. A brain that fails is logged; it never fails the finish.
    */
@@ -2294,6 +2348,17 @@ export function createHandlers(s: Services): Handlers {
         }
       } catch (e) {
         console.error('[brain] lessons not captured at finish', e);
+      }
+    }
+    if (options.learnWays && waysReady(b)) {
+      try {
+        await learnAtFinish(task, b);
+      } catch (e) {
+        // The reason only: nothing of what was said in the sessions.
+        console.error(
+          '[brain] ways of working not queued at finish:',
+          errorMessage(e),
+        );
       }
     }
     if (options.captureTaskMd && (await pathExists(taskMd))) {

@@ -53,6 +53,9 @@ import {
 } from '../components/brain/project/ProjectOffer';
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
+import { BrainWays } from '../components/brain/ways/BrainWays';
+import { reviewRows } from '../components/brain/ways/reviewRows';
+import { useWays } from '../components/brain/ways/useWays';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
@@ -66,7 +69,14 @@ import { brainAskKey } from '../../shared/askProgress';
 import { askOwner } from '../../shared/brainAsk';
 import { useStore, type Screen } from '../store';
 
-type View = 'home' | 'project' | 'read' | 'add' | 'sources' | 'ontology';
+type View =
+  | 'home'
+  | 'project'
+  | 'read'
+  | 'add'
+  | 'sources'
+  | 'ontology'
+  | 'ways';
 type Focus =
   | 'ask'
   | 'wiki'
@@ -75,6 +85,7 @@ type Focus =
   | 'sources'
   | 'ontology'
   | 'project'
+  | 'ways'
   | 'home';
 
 const LAST_OPENED = (brainId: string) => `brain-last-opened:${brainId}`;
@@ -105,6 +116,7 @@ const FOCUS_VIEW: Record<Focus, View> = {
   sources: 'sources',
   ontology: 'ontology',
   project: 'project',
+  ways: 'ways',
 };
 
 /**
@@ -121,7 +133,7 @@ function initialView(brainId: string, focus?: Focus): View {
   }
 }
 
-/** One brain: Home, Project, Read, Add, Sources and Ontology over its pages, and its terminal below. */
+/** One brain: Home, Project, Read, Add, Sources, Ontology and Ways of working over its pages, and its terminal below. */
 export function BrainScreen({
   brainId,
   focus,
@@ -184,6 +196,14 @@ export function BrainScreen({
   const [projectOpened, setProjectOpened] = useState<string | null>(null);
   if (view === 'project' && projectOpened !== brainId)
     setProjectOpened(brainId);
+  // And Ways of working: the ticks of a look at what was learned, and words being changed. Read whatever view is in
+  // front: its tab counts what waits for that look.
+  const [waysOpened, setWaysOpened] = useState<string | null>(null);
+  if (view === 'ways' && waysOpened !== brainId) setWaysOpened(brainId);
+  const ways = useWays(brainId, !!brain);
+  const waysWaiting = ways.value
+    ? reviewRows(ways.value.staged, ways.value.ways).rows.length
+    : 0;
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');
   if (view === 'home' && !homeOpened) setHomeOpened(true);
@@ -316,7 +336,7 @@ export function BrainScreen({
     // Home is counted where it shows (above).
     if (next !== 'home') trackBrain(`view-${next}`);
     setView(next);
-    // Sources, Ontology and Project are never the remembered view.
+    // Sources, Ontology, Project and Ways of working are never the remembered view.
     if (next !== 'home' && next !== 'read' && next !== 'add') return;
     try {
       local()?.setItem(VIEW(brain.id), next);
@@ -542,6 +562,18 @@ export function BrainScreen({
                   )}
                 </>,
                 proposalWaits ? 'Ontology, a proposal waits' : 'Ontology',
+              )}
+              {tab(
+                'ways',
+                <>
+                  Ways of working
+                  {waysWaiting > 0 && (
+                    <span className="brain-switch-badge">{waysWaiting}</span>
+                  )}
+                </>,
+                waysWaiting > 0
+                  ? `Ways of working, ${waysWaiting} to look at`
+                  : 'Ways of working',
               )}
             </div>
           </div>
@@ -787,6 +819,18 @@ export function BrainScreen({
               hidden={view !== 'project'}
               showRepoId={repoId}
               pageRows={pages.rows}
+            />
+          </div>
+        )}
+        {(view === 'ways' || waysOpened === brain.id) && (
+          <div className="brain-view brain-view-ways" hidden={view !== 'ways'}>
+            <BrainWays
+              key={brain.id}
+              brainId={brain.id}
+              ways={ways}
+              agent={brain.options.agent}
+              shown={view === 'ways'}
+              onUpdateSkills={openBrainSettings}
             />
           </div>
         )}

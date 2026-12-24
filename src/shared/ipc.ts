@@ -44,6 +44,7 @@ import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
+import type { TrainingSurvey, WaysView, WayWords } from './ways';
 import type {
   AccessGiven,
   AccessList,
@@ -1373,6 +1374,46 @@ export type Channels = {
   'brain:links:answer': {
     args: [brainId: string, page: string, repository: string, yes: boolean];
     result: void;
+  };
+  /** The brain's ways of working, how its training goes, and the ways that wait for a person's look. */
+  'brain:ways:view': { args: [brainId: string]; result: WaysView };
+  /** Pins or removes a way, or takes that back (null). */
+  'brain:ways:set': {
+    args: [brainId: string, page: string, set: 'pinned' | 'removed' | null];
+    result: void;
+  };
+  /** Changes a way's words, each within its limit (`WAY_LIMITS`); Shellie never rewrites them after. */
+  'brain:ways:save': {
+    args: [brainId: string, page: string, way: WayWords];
+    result: void;
+  };
+  /** What the training would read of the sessions on this computer. Nothing is read of what was said. */
+  'brain:ways:survey': { args: [brainId: string]; result: TrainingSurvey };
+  /** Starts the training, or goes on with a paused one: a background job per piece of work; how many were queued. */
+  'brain:ways:train': { args: [brainId: string]; result: { work: number } };
+  /**
+   * Says that a folder the last survey listed as `assignable` is this brain's project's, or takes that back: its work
+   * that waits is not read then.
+   */
+  'brain:ways:place': {
+    args: [brainId: string, folder: string, mine: boolean];
+    result: void;
+  };
+  /** Stops the training; what waits for a look stays. */
+  'brain:ways:stop': { args: [brainId: string]; result: void };
+  /**
+   * The person's look, whatever the training does: the staged ways (by their own ids, not their work's) to put in the
+   * brain, `way` with the words the person made of one (of the way itself, not of one that repeats it), and those to
+   * drop. How many pages were made or seen again, and how many were changed; `left`: how many of
+   * those to keep still wait (a page that cannot be read now, a second change of one page, a repeat of a way that waits).
+   */
+  'brain:ways:accept': {
+    args: [
+      brainId: string,
+      keep: { id: string; way?: WayWords }[],
+      drop: string[],
+    ];
+    result: { ways: number; changes: number; left: number };
   };
   /**
    * Fetches the connection's repositories, by identity, into its project's folder

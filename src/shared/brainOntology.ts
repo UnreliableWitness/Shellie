@@ -12,7 +12,11 @@ export const OWNED_KEYS = [
 ] as const;
 
 /** The modules that ship with Shellie, in the order they are read: before any module of the brain's own. */
-export const SHELLIE_MODULES = ['core', 'shellie-project'] as const;
+export const SHELLIE_MODULES = [
+  'core',
+  'shellie-project',
+  'shellie-ways',
+] as const;
 
 /** Whether a module name is one of Shellie's: nobody edits those, and a brain never has one as its own. */
 export const isShellieModule = (name: string): boolean =>

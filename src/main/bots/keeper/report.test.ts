@@ -116,6 +116,39 @@ describe('what the keeper hands back, checked', () => {
     );
   });
 
+  it('refuses the page of a way of working, there or new, and no other page with such a name', () => {
+    const way =
+      '---\ntype: shellieWay\n---\ncopies every line of the past order\n';
+    const own = way.replace('type: shellieWay', 'title: Way of working');
+    const at = (page: string, text: string | null, over: object = {}) =>
+      checkKeeperReport(
+        { ...good, page, ...over },
+        { ...world, page: (p) => (p === page ? text : null) },
+      );
+    const refused = { failed: 'the page of a way of working' };
+    expect(at('wiki/way-ask.md', way)).toEqual(refused);
+    expect(at('wiki/Way-ask.md', way)).toEqual(refused);
+    expect(
+      at('wiki/way-new.md', null, {
+        before: '',
+        after: way.replace('---\ncopies', 'set: pinned\n---\ncopies'),
+      }),
+    ).toEqual(refused);
+    // The brain's own page, made a way.
+    expect(
+      at('wiki/way-of-working.md', own, {
+        before: 'title: Way of working',
+        after: 'type: shellieWay',
+      }),
+    ).toEqual(refused);
+    expect(at('wiki/way-of-working.md', own)).toMatchObject({
+      result: 'proposal',
+    });
+    expect(
+      at('wiki/way-new.md', null, { before: '', after: own }),
+    ).toMatchObject({ result: 'proposal' });
+  });
+
   it('refuses text that is not in the page, or is there twice', () => {
     expect(failed({ before: 'copies some lines' })).toBe(
       'text that is not in the page',

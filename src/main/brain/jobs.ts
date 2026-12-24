@@ -66,7 +66,21 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   ];
 }
 
-/** A job that brings its own rights (a relate or link job's), and the hook that gives them was not wired: it never runs. */
+/** The kinds that never run without rights of their own; their input is their skill's whole argument. */
+const OWN_RIGHTS: ReadonlySet<BrainJobKind> = new Set([
+  'relate',
+  'link',
+  'ways',
+]);
+/**
+ * The kinds whose run is never put back when it stopped or failed: the agent has no tools, so whatever changed in the
+ * brain meanwhile is a person's.
+ */
+const NOTHING_TO_PUT_BACK: ReadonlySet<BrainJobKind> = new Set(['ways']);
+/** What a ways job says when its agent failed: the agent's own words can hold the person's. */
+export const WAYS_RUN_FAILED =
+  'The agent stopped before it had an answer. Nothing was kept.';
+/** The hook that gives such a job its rights was not wired. */
 const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
 /** A headless job's own variables on top of the telemetry env: the brain's pseudo task id, as a brain terminal has. */
@@ -306,7 +320,7 @@ const prompt = (j: BrainJob) =>
     ? '/sync book'
     : j.kind === 'ontology'
       ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
-      : j.kind === 'relate' || j.kind === 'link'
+      : OWN_RIGHTS.has(j.kind)
         ? `/${j.kind} ${j.input ?? ''}`.trim()
         : j.source
           ? `/${j.kind} ${j.source}`
@@ -754,23 +768,31 @@ export class BrainJobRunner {
         // Stopped by the person: not a failure, and nothing it wrote is kept.
         job.status = 'stopped';
         job.error = null;
-        await d
-          .discard?.(brainId)
-          .catch((err: unknown) =>
-            console.error(
-              '[brain] a stopped job’s output could not be put back',
-              err,
-            ),
-          );
+        if (!NOTHING_TO_PUT_BACK.has(job.kind))
+          await d
+            .discard?.(brainId)
+            .catch((err: unknown) =>
+              console.error(
+                '[brain] a stopped job’s output could not be put back',
+                err,
+              ),
+            );
       } else {
         job.status = 'failed';
-        job.error = errorMessage(e);
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
+        job.error =
+          job.kind === 'ways' && job.failedIn === 'agent'
+            ? WAYS_RUN_FAILED
+            : errorMessage(e);
         // Only the agent's run can say why the agent failed: anything before or after it is Shellie's own.
         job.reason = job.failedIn === 'agent' ? brainJobReason(e) : 'other';
         // An unattended job's changes can be taken back: half of one would instead be committed by the next job as a
         // hand edit, with no Take back.
-        if (agentRan && d.unattended?.(job))
+        if (
+          agentRan &&
+          d.unattended?.(job) &&
+          !NOTHING_TO_PUT_BACK.has(job.kind)
+        )
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>
@@ -822,8 +844,7 @@ export class BrainJobRunner {
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
     const ownRights = d.rights?.(job);
-    if ((job.kind === 'relate' || job.kind === 'link') && !ownRights)
-      throw new Error(NO_RIGHTS);
+    if (OWN_RIGHTS.has(job.kind) && !ownRights) throw new Error(NO_RIGHTS);
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;

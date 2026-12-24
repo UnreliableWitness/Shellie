@@ -180,6 +180,29 @@ describe('BotStore', () => {
       });
     },
   );
+  it('keeps the ways a check followed; an older run has none', async () => {
+    const implement = {
+      result: 'clear' as const,
+      criteria: [],
+      repositories: ['web'],
+      approach: null,
+      questions: [],
+      round: 0,
+      asked: false,
+    };
+    const ways = [{ page: 'wiki/way-vat.md', when: 'a total changes' }];
+    const s = await open();
+    for (const id of ['r1', 'r2'])
+      await s.start(
+        'p1',
+        run(id, { botId: 'implementer', kind: 'implementer' }),
+      );
+    await s.finish('p1', 'r1', { implement });
+    await s.finish('p1', 'r2', { implement: { ...implement, ways } });
+    const again = await open();
+    expect(again.run('p1', 'r1')?.implement).toEqual(implement);
+    expect(again.run('p1', 'r2')?.implement?.ways).toEqual(ways);
+  });
   it('tells its listeners', async () => {
     const s = await open();
     let n = 0;

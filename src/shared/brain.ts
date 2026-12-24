@@ -304,6 +304,11 @@ export const MAIL_TEMPLATES = 22;
 /** Whether the brain's skills capture mails as they should (templates v22 or later). */
 export const mailReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= MAIL_TEMPLATES;
+/** The skills version that knows ways of working: `ontology/shellie-ways.yaml` and `/ways` (v23). */
+export const WAYS_TEMPLATES = 23;
+/** Whether the brain's skills know ways of working (templates v23 or later). */
+export const waysReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= WAYS_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -542,6 +547,11 @@ export const BRAIN_JOB_KINDS = [
    * stdin): the agent has no tools and answers with JSON; Shellie writes only `livesInRepository` itself.
    */
   'link',
+  /**
+   * Which ways of working a session shows (`/ways`, the work, the known ways and a digest over stdin): the agent has
+   * no tools and answers with JSON; Shellie writes the way pages and `sources/ways/` itself.
+   */
+  'ways',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([
@@ -738,7 +748,10 @@ export type BrainHealth = {
 export type BrainTidy = {
   /** Waiting for a tidy, or being fixed by the one that runs. */
   fixable: BrainFinding[];
-  /** Left as they are: two tidies did not fix them, or the person took their fix back. */
+  /**
+   * Left as they are: two tidies did not fix them, the person took their fix back, or they are on a way of working,
+   * which no job may change.
+   */
   setAside: BrainFinding[];
   /** The newest tidy of the last day that was not taken back; null when there is none. */
   last: { commit: string; at: string } | null;
@@ -799,6 +812,10 @@ export function projectBrainOf<
 export const SHELLIE_PAGES_REFUSAL =
   "Shellie's project and repository pages are changed in the Project view.";
 
+/** What Shellie answers when a bot or a dream would change or add the page of a way of working. */
+export const WAYS_REFUSAL =
+  'Ways of working are changed on the Ways of working tab.';
+
 /** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [
   'shellieProject',
@@ -811,6 +828,7 @@ export const BRAIN_PAGE_TYPES = [
   'decision',
   'meeting',
   'lesson',
+  'way',
   'digest',
   'other',
 ] as const;
@@ -823,6 +841,7 @@ export const BACK_OF_BOOK_TYPES: ReadonlySet<BrainPageType> = new Set([
   'meeting',
   'digest',
   'lesson',
+  'way',
   'glossary',
 ]);
 

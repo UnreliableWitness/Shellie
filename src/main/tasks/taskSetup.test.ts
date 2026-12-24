@@ -942,6 +942,38 @@ describe('the task of a build', () => {
     expect(x.setup.taskOfBuild('b2')).toBeNull();
   });
 
+  it("gets the ways as a bot gets them, a person's task as they are", async () => {
+    const x = await make();
+    const brain = path.join(x.deps.userData, 'brain');
+    mkdirSync(path.join(brain, 'wiki'), { recursive: true });
+    writeFileSync(path.join(brain, 'index.md'), '- index\n');
+    writeFileSync(
+      path.join(brain, 'wiki', 'way-coupon.md'),
+      '---\ntitle: Ask\nwhen: a coupon is refused\ntype: shellieWay\n---\n\n1. Ask the shop API. *(reaches another system)*\n',
+    );
+    x.deps.brainFor = () =>
+      ({
+        id: 'b1',
+        name: 'Shop',
+        path: brain,
+        options: { contextInTaskMd: true },
+      }) as ReturnType<TaskSetupDeps['brainFor']>;
+    const setup = createTaskSetup(x.deps);
+    const built = await setup.create(x.input(), {
+      startItem: 'after',
+      build: 'b1',
+    });
+    await setup.setupDone(built.id, x.never);
+    const own = await setup.create(
+      x.input({ workItem: null, name: 'Coupon refused', branch: 'coupon' }),
+    );
+    await setup.setupDone(own.id, x.never);
+    expect(x.taskMd(built.id)).toContain(
+      '1. (Not yours to do: this step reaches another system.)',
+    );
+    expect(x.taskMd(own.id)).toContain('1. Ask the shop API.');
+  });
+
   const settings = (assignToMe: boolean) => ({
     connection: {
       workItemOnStart: {

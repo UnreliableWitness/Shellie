@@ -389,6 +389,7 @@ function clearPath(
         hasItem: folder.hasItem,
         repos: folder.repos,
         pageTitle: folder.pageTitle,
+        ways: folder.ways,
       });
       if ('failed' in report)
         throw new ItemFailure(`The bot handed back ${report.failed}`);

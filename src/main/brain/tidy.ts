@@ -72,16 +72,20 @@ const isSetAside = (rec: TidyFile['findings'][string] | undefined) =>
  */
 const unsafe = (f: BrainFinding) => /[`@]/.test(`${f.page}\n${f.detail}`);
 
-/** The findings a tidy fixes, apart: those still to try, and those set aside (tried twice, or taken back). */
+/**
+ * The findings a tidy fixes, apart: those still to try, and those set aside (tried twice, taken back, or on a page of
+ * `ways`: the ways of working, which no job may change).
+ */
 export function sortFindings(
   findings: BrainFinding[],
   file: TidyFile,
+  ways: ReadonlySet<string> = new Set(),
 ): { fixable: BrainFinding[]; setAside: BrainFinding[] } {
   const fixable: BrainFinding[] = [];
   const setAside: BrainFinding[] = [];
   for (const f of findings) {
     if (!TIDY_KINDS.has(f.kind)) continue;
-    (unsafe(f) || isSetAside(file.findings[findingKey(f)])
+    (unsafe(f) || ways.has(f.page) || isSetAside(file.findings[findingKey(f)])
       ? setAside
       : fixable
     ).push(f);

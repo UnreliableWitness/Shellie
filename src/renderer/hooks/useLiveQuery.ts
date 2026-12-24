@@ -9,16 +9,22 @@ export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
  * `subscribe` returns its unsubscribe. With `throttleMs`, refetches within that window run once, at its end.
  * `error` is true when the last load failed (the value keeps its last reading); `reload` loads again, keeping the
  * value it has until the new one comes. An answer to a request older than the latest one is ignored.
+ * `reread` is `reload` for who waits for it: it resolves once no read is left to answer, whether or not it failed.
  */
 export function useLiveQuery<T>(
   load: (() => Promise<T>) | null,
   subscribe: (refetch: () => void) => () => void,
   deps: unknown[],
   opts: { throttleMs?: number } = {},
-): { value: T | null; error: boolean; reload: () => void } {
+): {
+  value: T | null;
+  error: boolean;
+  reload: () => void;
+  reread: () => Promise<void>;
+} {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState(false);
-  const runRef = useRef<(() => void) | null>(null);
+  const runRef = useRef<(() => Promise<void>) | null>(null);
   const { throttleMs } = opts;
   useEffect(() => {
     setValue(null);
@@ -29,12 +35,13 @@ export function useLiveQuery<T>(
     // Only the latest request's answer counts: an older read that lands after a newer one is ignored.
     let latest = 0;
     let running = 0;
+    let last = Promise.resolve();
     // A change during a read: one more read follows it, however many changes there were.
     let again = false;
     const run = () => {
       const n = ++latest;
       running++;
-      return load()
+      last = load()
         .then((v) => {
           if (!live || n !== latest) return;
           setValue(v);
@@ -49,6 +56,7 @@ export function useLiveQuery<T>(
           again = false;
           void run();
         });
+      return last;
     };
     const changed = () => {
       if (running > 0) again = true;
@@ -63,7 +71,14 @@ export function useLiveQuery<T>(
         }
       : changed;
     void run();
-    runRef.current = () => void run();
+    runRef.current = async () => {
+      void run();
+      let read;
+      do {
+        read = last;
+        await read;
+      } while (read !== last);
+    };
     const off = subscribe(refetch);
     return () => {
       live = false;
@@ -73,6 +88,7 @@ export function useLiveQuery<T>(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `deps` names what `load` and `subscribe` read
   }, [...deps, throttleMs]);
-  const reload = useCallback(() => runRef.current?.(), []);
-  return { value, error, reload };
+  const reload = useCallback(() => void runRef.current?.(), []);
+  const reread = useCallback(async () => runRef.current?.(), []);
+  return { value, error, reload, reread };
 }
