@@ -1,100 +1,247 @@
 /**
  * Which work stays on this computer, in the repositories: all that a bot's own route may rest on (`waysAnswer.ts`).
- * Nobody asked for such a route, so what is not known to be local is taken as reaching out.
+ * Nobody asked for such a route, so what is not known to be local is taken as reaching out: a command, a flag, an
+ * argument or a character that is not named here refuses the whole line. A route that is refused costs one lost idea.
  */
 import type { DigestLine } from '../../sessions/workDigest';
 
-/** Any arguments. */
-const ANY = (): boolean => true;
-const oneOf =
-  (...names: string[]) =>
-  (args: readonly string[]): boolean =>
-    names.includes(args[0]);
+/** A word as it is after its quotes went. */
+type Check = (word: string) => boolean;
+
+const isNumber: Check = (w) => /^\d{1,6}$/.test(w);
+/** Words between quotes: a message, a name, a pattern. Never an address. */
+const isText: Check = (w) =>
+  /^[A-Za-z0-9_][A-Za-z0-9 _.,:/=-]*$/.test(w) && !w.includes('://');
+/**
+ * A path in the working folder, a branch, a name. Not one that leaves the folder, begins at a root or a drive, or has a
+ * part that begins with a dot: git's own folder and files with secrets do.
+ */
+const isPlain: Check = (w) =>
+  /^[A-Za-z0-9_][A-Za-z0-9_.@/:=,-]*$/.test(w) &&
+  !/\.\.|\/\/|:\/\/|@latest|^[A-Za-z]:|[:=,]\/|[/:=,]\./.test(w);
+const isGlob: Check = (w) =>
+  /^[A-Za-z0-9_.*/-]+$/.test(w) && !/^[-/]|\.\.|\/\/|^\.[A-Za-z]|\/\./.test(w);
+const isOneOf =
+  (...words: string[]): Check =>
+  (w) =>
+    words.includes(w);
+/** An argument that may name a package or a host to these tools: none that looks like a domain. */
+const isNoHost: Check = (w) =>
+  isPlain(w) && !/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(w);
+
+/** What a script's or target's name may not have anywhere behind the word that says it checks. */
+const REACHING =
+  /deploy|push|publish|release|upload|sync|send|migrate|prod|ship|install|exec|run|sh/;
 /** The names of scripts and targets that say they check or build; what any other does cannot be told. */
-const isCheck = (name = ''): boolean =>
-  /^(test|lint|build|typecheck|check|format|fmt|compile|unit|e2e)([:-]|$)/.test(
-    name,
-  );
+const isCheck: Check = (name) => {
+  const suffix =
+    /^(?:test|lint|build|typecheck|check|format|fmt|compile|unit|e2e)(?:[:-]([a-z0-9:-]+))?$/.exec(
+      name,
+    );
+  return suffix !== null && !REACHING.test(suffix[1] ?? '');
+};
+/** An argument of such a script: a script may do what a word tells it to. */
+const isScriptArg: Check = (w) =>
+  isNoHost(w) &&
+  !w
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((x) => new RegExp(`^(?:${REACHING.source})$`).test(x));
+
+/** The flags a command may have, each with what its value must be; `null` for one without a value. */
+type Flags = Readonly<Record<string, Check | null>>;
+type Rule = {
+  flags?: Flags;
+  /** Letters that may stand together behind one dash, as `-rn`. */
+  letters?: string;
+  /** `-20` for a number of lines. */
+  lines?: true;
+  /** What every other argument must be; `isPlain` when absent. */
+  arg?: Check;
+  /** How many of those there may be. */
+  min?: number;
+  max?: number;
+};
+
+/** Whether the arguments are what the rule names, and nothing else. */
+function fits(args: readonly string[], rule: Rule): boolean {
+  const { flags = {}, letters, lines, arg = isPlain, min = 0 } = rule;
+  let others = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('-')) {
+      if (!arg(a)) return false;
+      others += 1;
+    } else if (Object.hasOwn(flags, a)) {
+      const value = flags[a];
+      if (value !== null && !(++i < args.length && value(args[i])))
+        return false;
+    } else if (
+      !(lines && /^-\d{1,6}$/.test(a)) &&
+      !(
+        letters &&
+        a.length > 1 &&
+        Array.from(a.slice(1)).every((c) => letters.includes(c))
+      )
+    )
+      return false;
+  }
+  return others >= min && others <= (rule.max ?? Infinity);
+}
+
+const FORMATTER: Rule = {
+  flags: { '--check': null, '--fix': null, '--write': null },
+  arg: isNoHost,
+};
+/** Tools of the project itself, by name or through its package manager. */
+const TOOLS: Readonly<Record<string, Rule>> = {
+  // `init` installs.
+  vitest: {
+    flags: { '--run': null, '-t': isText },
+    arg: (w) => isNoHost(w) && w !== 'init',
+  },
+  jest: { flags: { '-t': isText }, arg: isNoHost },
+  tsc: { flags: { '--noEmit': null, '-p': isPlain }, arg: isNoHost },
+  eslint: FORMATTER,
+  oxlint: FORMATTER,
+  oxfmt: FORMATTER,
+  prettier: FORMATTER,
+};
+const isTool = ([name = '', ...args]: readonly string[]): boolean =>
+  name === 'playwright'
+    ? args[0] === 'test' && fits(args.slice(1), { arg: isNoHost })
+    : Object.hasOwn(TOOLS, name) && fits(args, TOOLS[name]);
+
 /** The project's own tests and such scripts, never a package of the registry. */
-const SCRIPTS = (args: readonly string[]): boolean =>
-  args[0] === 'test' || (args[0] === 'run' && isCheck(args[1]));
+const isScript = ([what, ...rest]: readonly string[]): boolean =>
+  what === 'test'
+    ? fits(rest, { arg: isScriptArg })
+    : what === 'run' &&
+      isCheck(rest[0] ?? '') &&
+      fits(rest.slice(1), { arg: isScriptArg });
+
+/** A command whose first argument says what it does. */
+const byFirst =
+  (rules: Readonly<Record<string, Rule>>) =>
+  ([what = '', ...rest]: readonly string[]): boolean =>
+    Object.hasOwn(rules, what) && fits(rest, rules[what]);
+const by =
+  (rule: Rule) =>
+  (args: readonly string[]): boolean =>
+    fits(args, rule);
+
+const PYTEST: Rule = {
+  flags: { '-x': null, '-q': null, '-v': null, '-k': isText },
+};
+const DOTNET: Flags = {
+  '--no-build': null,
+  '--no-restore': null,
+  '-c': isOneOf('Release', 'Debug'),
+};
+const CARGO: Rule = {
+  flags: {
+    '--release': null,
+    '--all': null,
+    '--workspace': null,
+    '-p': isNoHost,
+  },
+  arg: isNoHost,
+};
+const GO: Rule = {
+  flags: { '-v': null, '-race': null, '-run': isPlain },
+  // Packages of this folder; any other name is one to fetch.
+  arg: (w) =>
+    /^\.\/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*(?:\.\.\.|[A-Za-z0-9_-][A-Za-z0-9_.-]*)?$/.test(
+      w,
+    ) && !w.replace(/\/\.\.\.$/, '').includes('..'),
+};
+const SHOWS: Flags = { '--stat': null, '--name-only': null, '-p': null };
 
 /**
  * The commands that are local work, each with what its arguments must be. Deliberately short: it is a list of what may
- * pass, as a list of what may not always leaks. A route that needs another command is lost, which costs little; add one
- * only when it can neither reach another system nor run what its arguments say.
+ * pass, as a list of what may not always leaks. Add a command or a flag only when it can neither reach another system
+ * nor run or load what its arguments say.
  */
 export const LOCAL_WORK: Readonly<
   Record<string, (args: readonly string[]) => boolean>
 > = {
-  npm: SCRIPTS,
-  pnpm: SCRIPTS,
-  yarn: SCRIPTS,
-  npx: (args) =>
-    oneOf(
-      'vitest',
-      'jest',
-      'tsc',
-      'eslint',
-      'oxlint',
-      'oxfmt',
-      'prettier',
-    )(args) ||
-    (args[0] === 'playwright' && args[1] === 'test'),
-  // A file of the project or its tests; not code in an argument, nor what is piped in.
-  node: (args) => args[0] === '--test' || /^[^-]/.test(args[0] ?? ''),
-  tsc: ANY,
-  vitest: ANY,
-  jest: ANY,
-  pytest: ANY,
-  python: (args) => args[0] === '-m' && args[1] === 'pytest',
-  dotnet: oneOf('build', 'test'),
-  cargo: oneOf('build', 'test', 'check'),
-  go: oneOf('build', 'test', 'vet'),
+  npm: isScript,
+  pnpm: (args) =>
+    isScript(args) || (args[0] === 'exec' && isTool(args.slice(1))),
+  yarn: (args) => isScript(args) || isTool(args),
+  npx: isTool,
+  tsc: by(TOOLS.tsc),
+  vitest: by(TOOLS.vitest),
+  jest: by(TOOLS.jest),
+  pytest: by(PYTEST),
+  python: ([m, what, ...args]) =>
+    m === '-m' && what === 'pytest' && fits(args, PYTEST),
+  dotnet: byFirst({
+    build: { flags: DOTNET, arg: isNoHost },
+    test: { flags: { ...DOTNET, '--filter': isPlain }, arg: isNoHost },
+  }),
+  cargo: byFirst({ build: CARGO, test: CARGO, check: CARGO }),
+  go: byFirst({ build: GO, test: GO, vet: GO }),
   // Its targets alone: without one it makes whatever comes first, and a variable may name a program.
-  make: (args) => args.length > 0 && args.every(isCheck),
+  make: by({ arg: isCheck, min: 1 }),
+  git: byFirst({
+    status: { flags: { '--short': null } },
+    diff: { flags: { ...SHOWS, '--cached': null, '--staged': null } },
+    log: {
+      flags: { ...SHOWS, '--oneline': null, '-n': isNumber },
+      lines: true,
+    },
+    show: { flags: { ...SHOWS, '--oneline': null } },
+    add: { flags: { '-A': null, '-u': null, '-p': null } },
+    commit: { flags: { '-a': null, '-m': isText } },
+    checkout: { flags: { '-b': isPlain } },
+    switch: {},
+    branch: { flags: { '-a': null } },
+    restore: { flags: { '--staged': null } },
+    blame: {},
+    grep: { letters: 'nilwFE', flags: { '-e': isText } },
+    'ls-files': {},
+    'rev-parse': {},
+  }),
   // To a folder in the working folder, named in full.
-  cd: (args) =>
-    args.length === 1 && staysInside(args[0]) && !args[0].includes('~'),
-  // Some of these can open or run another program.
-  git: (args) =>
-    !args.some((a) => /^(-O|--(open|output|ext-diff))/.test(a)) &&
-    (oneOf(
-      'status',
-      'diff',
-      'log',
-      'show',
-      'add',
-      'commit',
-      'checkout',
-      'switch',
-      'branch',
-      'restore',
-      'blame',
-      'grep',
-      'ls-files',
-      'rev-parse',
-    )(args) ||
-      (args[0] === 'stash' && args[1] === 'list')),
-  ls: ANY,
-  cat: ANY,
-  head: ANY,
-  tail: ANY,
-  grep: ANY,
-  // `--pre` runs a program.
-  rg: (args) => !args.some((a) => a.startsWith('--pre')),
-  find: (args) => !args.some((a) => /^-(exec|ok|delete|fprint|fls)/.test(a)),
+  cd: by({ min: 1, max: 1 }),
+  ls: by({ letters: 'la' }),
+  cat: by({}),
+  head: by({ flags: { '-n': isNumber }, lines: true }),
+  tail: by({ flags: { '-n': isNumber }, lines: true }),
+  grep: by({ letters: 'nilwrFEcv', flags: { '-e': isText } }),
+  rg: by({ letters: 'nilwFc', flags: { '-g': isGlob, '-t': isPlain } }),
+  find: by({
+    flags: {
+      '-name': isGlob,
+      '-type': isOneOf('f', 'd'),
+      '-maxdepth': isNumber,
+    },
+  }),
   // Only to print lines: a script of sed can write files and run commands.
   sed: ([flag, script = '', ...files]) =>
-    flag === '-n' &&
-    /^(\d+|\$)?(,(\d+|\$))?p$|^\/[^/]+\/p$/.test(script) &&
-    !files.some((a) => a.startsWith('-')),
-  wc: ANY,
-  sort: (args) => !args.some((a) => /^(-\w*o|--(output|compress))/.test(a)),
-  uniq: ANY,
-  diff: ANY,
-  echo: ANY,
+    flag === '-n' && /^\d+(,\d+)?p$/.test(script) && fits(files, {}),
+  wc: by({ letters: 'lcw' }),
+  sort: by({ letters: 'unr' }),
+  // A second file is one it writes.
+  uniq: by({ letters: 'c', max: 1 }),
+  diff: by({ letters: 'u' }),
+  echo: by({ arg: isText }),
+  mkdir: ([flag, ...args]) => flag === '-p' && fits(args, { min: 1 }),
 };
+
+/** What may stand behind a pipe: these only read what they are given. */
+const FILTERS: ReadonlySet<string> = new Set([
+  'cat',
+  'grep',
+  'rg',
+  'head',
+  'tail',
+  'sort',
+  'uniq',
+  'wc',
+  'sed',
+]);
 
 /** The tools of Claude Code and OpenCode that read, search or change files, as the digest names them. */
 const FILE_TOOLS: ReadonlySet<string> = new Set([
@@ -105,89 +252,47 @@ const FILE_TOOLS: ReadonlySet<string> = new Set([
   'glob',
 ]);
 
-/** What runs or hides a command in any of its places: a substitution, an escaped quote, a cut. */
-const HIDES = /`|\$\(|\\["']|:\/\/|(…|\[…\])\s*$/;
+/**
+ * All a line may consist of, one piece at a time: a redirection to nowhere, what joins two commands, or a word, bare or
+ * between quotes. A word is not glued to another piece: what a shell makes of that is not read here.
+ */
+const PIECE =
+  /(?:(2>&1|2?>\/dev\/null)|(&&|\|\||;|\|)|"([A-Za-z0-9 _.,:/=*-]*)"|'([A-Za-z0-9 _.,:/=*-]*)'|([A-Za-z0-9_.@/:=,-]+))(?= |;|$)/y;
 
-type Part = { words: string[]; redirects: string[] };
-
-/** The commands of a line with their words and the targets of their redirections; null for what this does not read. */
-function partsOf(command: string): Part[] | null {
-  const parts: Part[] = [{ words: [], redirects: [] }];
-  let word: string | null = null;
-  let isTarget = false;
-  const endWord = () => {
-    if (word === null) return;
-    const part = parts[parts.length - 1];
-    (isTarget ? part.redirects : part.words).push(word);
-    word = null;
-    isTarget = false;
-  };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    const rest = command.slice(i);
-    if (c === '"' || c === "'") {
-      const end = command.indexOf(c, i + 1);
-      if (end < 0) return null;
-      word = (word ?? '') + command.slice(i + 1, end);
-      i = end;
-    } else if (/\s/.test(c)) endWord();
-    else if (c === '(' || c === ')' || c === '<') return null;
-    else if (c === '{') {
-      // One short name, never a block of commands.
-      const block = /^\{[^{}\s;|&<>()"']*\}/.exec(rest)?.[0];
-      if (!block) return null;
-      word = (word ?? '') + block;
-      i += block.length - 1;
-    } else if (c === '}') return null;
-    else if (c === '>' || rest.startsWith('&>')) {
-      // The number of a stream belongs to the redirection.
-      if (word !== null && /^\d$/.test(word)) word = null;
-      endWord();
-      if (isTarget) return null;
-      const [mark] = /^&?>{1,2}(&\d)?/.exec(rest)!;
-      i += mark.length - 1;
-      // Into another stream of the same command.
-      if (mark.includes('>&')) parts[parts.length - 1].redirects.push('&');
-      else isTarget = true;
-    } else if (/[;|&]/.test(c)) {
-      endWord();
-      if (isTarget) return null;
-      if (command[i + 1] === c) i++;
-      parts.push({ words: [], redirects: [] });
-    } else word = (word ?? '') + c;
+/** The commands of a line, each with its words and whether a pipe leads to it; null for what this does not read. */
+function partsOf(
+  command: string,
+): { words: string[]; piped: boolean }[] | null {
+  const parts = [{ words: [] as string[], piped: false }];
+  let at = 0;
+  while (at < command.length) {
+    if (command[at] === ' ') {
+      at += 1;
+      continue;
+    }
+    PIECE.lastIndex = at;
+    const found = PIECE.exec(command);
+    if (!found) return null;
+    at = PIECE.lastIndex;
+    const [, redirect, joint, double, single, bare] = found;
+    if (joint) parts.push({ words: [], piped: joint === '|' });
+    else if (!redirect)
+      parts[parts.length - 1].words.push(double ?? single ?? bare);
   }
-  endWord();
-  if (isTarget) return null;
-  // After a last `;` or `&` stands nothing.
-  if (parts.length > 1 && !parts[parts.length - 1].words.length) parts.pop();
   return parts;
 }
 
-/** Whether a path stays in the working folder. */
-const staysInside = (target: string): boolean =>
-  /^[^/\\~$%&-]/.test(target) &&
-  !target.includes(':') &&
-  !target.includes('$') &&
-  !target.split(/[\\/]/).includes('..');
-
-/** Whether a redirection stays in the working folder, goes into another stream or goes nowhere. */
-const isRedirectInside = (target: string): boolean =>
-  target === '&' || target === '/dev/null' || staysInside(target);
-
 /** Whether a shell command is local work whole: every command in it is of `LOCAL_WORK`. */
 export function isLocalCommand(command: string): boolean {
-  if (HIDES.test(command)) return false;
   const parts = partsOf(command);
   return (
     parts !== null &&
-    parts.every(({ words, redirects }) => {
-      // A variable set for the command alone, of one plain word: another value may name a program or an address.
-      const at = words.findIndex((w) => !/^\w+=\w*$/.test(w));
-      const [name, ...args] = at < 0 ? [] : words.slice(at);
-      if (name === undefined || !Object.hasOwn(LOCAL_WORK, name)) return false;
-      if (name === 'echo' && redirects.length) return false;
-      return LOCAL_WORK[name](args) && redirects.every(isRedirectInside);
-    })
+    parts.every(
+      ({ words: [name = '', ...args], piped }) =>
+        Object.hasOwn(LOCAL_WORK, name) &&
+        (!piped || FILTERS.has(name)) &&
+        LOCAL_WORK[name](args),
+    )
   );
 }
 
