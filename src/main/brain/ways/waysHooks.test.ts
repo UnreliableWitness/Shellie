@@ -1961,6 +1961,7 @@ describe('what a job tells, from skills 26 on', () => {
     notWanted: 0,
     staged: 0,
     seenAgain: 0,
+    own: 0,
     ...over,
   });
 
@@ -2058,5 +2059,231 @@ describe('what a job tells, from skills 26 on', () => {
     await t.hooks.learn(work());
     await t.done(1);
     expect(t.ended[0].status).toBe('done');
+  });
+});
+
+describe("an agent's own route, from skills 27 on", () => {
+  const GIVEN = [{ page: ASK, steps: 1, full: true as const }];
+  const SLOW = 'the orders come in slowly';
+  const own = (over: Record<string, unknown> = {}) => {
+    const { quote: _quote, ...words } = way(over);
+    return { ...words, own: true };
+  };
+  /** One a bot may take: it stays in the repositories. */
+  const inside = (over: Record<string, unknown> = {}) =>
+    own({
+      when: SLOW,
+      ends: '',
+      steps: [
+        {
+          do: 'Time one import on its own.',
+          needs: '`npm run import -- --time`',
+          outside: false,
+          lines: [2],
+        },
+      ],
+      ...over,
+    });
+  const BOT: WorkTurn[] = [
+    dev('Build the item.'),
+    { who: 'Ran', text: 'Bash: npm run import -- --time', at: null },
+    { who: 'Ran', text: 'Bash: curl https://example.test/orders', at: null },
+  ];
+  const says = (ways: unknown[], used: unknown[] = []) =>
+    JSON.stringify({ ways, used });
+  const mine = (over: Partial<WorkToLearn> = {}) =>
+    work({ taskId: 't1', ...over });
+  const bots = (over: Partial<WorkToLearn> = {}) =>
+    mine({
+      by: 'bot',
+      buildId: 'b9',
+      sessions: [{ agent: 'claude', id: 'bot1' }],
+      ...over,
+    });
+  const learning = (
+    agent: Parameters<typeof setup>[0],
+    o: { ready?: boolean; session?: WorkTurn[] } = {},
+  ) => {
+    const events: unknown[][] = [];
+    const t = setup(agent, {
+      ...(o.session && { session: o.session }),
+      hooks: {
+        signalsReady: () => true,
+        ownReady: () => o.ready ?? true,
+        event: (...e) => events.push(e),
+      },
+    });
+    return { ...t, events };
+  };
+  const asked = (input: string) => given(input) as { own?: boolean };
+  const heldIn = async () =>
+    (
+      JSON.parse(await fs.readFile(path.join(data, 'ways.json'), 'utf8')) as {
+        held: { by: string; ways: { when: string; known: string | null }[] }[];
+      }
+    ).held;
+
+  it('is asked for and held on this computer, beside what the person asked for, which waits for a look', async () => {
+    const t = learning(() => says([way(), own({ when: SLOW })]));
+    await t.hooks.learn(mine());
+    await t.done(1);
+    expect(asked(t.calls[0].input).own).toBe(true);
+    expect(t.queue.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { when: NO_API },
+    ]);
+    expect(await heldIn()).toMatchObject([
+      { by: 'person', taskId: 't1', ways: [{ when: SLOW, own: true }] },
+    ]);
+    // Given no ways, it was watched by nobody.
+    expect(t.queue.watched()).toEqual([
+      {
+        brainId: 'b1',
+        work: 'item-7',
+        taskId: 't1',
+        buildId: null,
+        since: NOW.toISOString(),
+      },
+    ]);
+    expect(await status()).toBe('');
+    expect(await readUses(dir)).toEqual([]);
+    expect(t.ended[0].result).toBe(
+      "1 waits for your look on the Ways of working tab. 1 of the agent's own is kept aside until the work is accepted.",
+    );
+    expect(t.events).toEqual([
+      [
+        'brain.ways.job',
+        { mode: 'session' },
+        expect.objectContaining({ held: 2, staged: 1, own: 1 }),
+      ],
+    ]);
+    // Its words are in no event, result or prompt after it.
+    expect(JSON.stringify([t.ended, t.seen, t.events])).not.toContain(SLOW);
+    await t.hooks.learn(mine({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await t.done(2);
+    expect(t.calls[1].input).not.toContain(SLOW);
+  });
+
+  it("is learned of a bot's session too, beside what it followed, and nothing else is", async () => {
+    await have(NO_API);
+    const t = learning(
+      () => says([way({ when: 'It looks odd' }), inside({ known: ASK })]),
+      { session: BOT },
+    );
+    await t.hooks.learn(bots({ given: GIVEN }));
+    await t.done(1);
+    expect(given(t.calls[0].input)).toMatchObject({
+      only: 'used',
+      own: true,
+      given: [{ page: ASK }],
+      known: [{ page: ASK, steps: '(given above)' }],
+    });
+    expect(await heldIn()).toMatchObject([
+      { by: 'bot', ways: [{ known: ASK, own: true }] },
+    ]);
+    expect(t.queue.staged('b1')).toEqual([]);
+    expect(await readUses(dir)).toMatchObject([
+      { by: 'bot', ways: [], given: [ASK], looked: true },
+    ]);
+    expect((await readSightings(dir)).map((s) => s.work)).toEqual(['item-0']);
+    // One watch, that of the use.
+    expect(t.queue.watched()).toHaveLength(1);
+  });
+
+  it('of a bot is left out when a step reaches another system, and is learned when it was given no ways', async () => {
+    const t = learning(
+      () =>
+        JSON.stringify({
+          ways: [
+            inside(),
+            own({
+              steps: [
+                { do: 'Ask it once.', needs: '', outside: false, lines: [3] },
+              ],
+            }),
+          ],
+        }),
+      { session: BOT },
+    );
+    await t.hooks.learn(bots());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect((await heldIn()).flatMap((h) => h.ways)).toMatchObject([
+      { when: SLOW },
+    ]);
+  });
+
+  it('is neither asked for nor taken below 27, nor of work whose end nobody can tell', async () => {
+    await have(NO_API);
+    const old = learning(() => says([own({ when: SLOW })]), { ready: false });
+    await old.hooks.learn(mine());
+    await old.done(1);
+    // Of the training: no task.
+    const past = learning(() => says([own({ when: SLOW })]));
+    await past.hooks.learn(work({ work: 'item-8', from: 'training' }));
+    await past.done(1);
+    for (const t of [old, past]) {
+      expect(t.calls[0].input).not.toContain('"own"');
+      expect(t.queue.watched()).toEqual([]);
+      expect(t.queue.staged('b1')).toEqual([]);
+    }
+    const bot = learning(() => says([inside()]), {
+      ready: false,
+      session: BOT,
+    });
+    await bot.hooks.learn(bots({ work: 'item-9', given: GIVEN }));
+    await bot.done(1);
+    expect(given(bot.calls[0].input)).toMatchObject({
+      only: 'used',
+      known: [],
+    });
+    expect(bot.calls[0].input).not.toContain('"own"');
+    expect(await heldIn()).toEqual([]);
+  });
+
+  it("is not asked for of a bot's session when the person said not to learn from the work", async () => {
+    await have(NO_API);
+    const t = learning(() => says([inside()]), { session: BOT });
+    await t.queue.dontLearn('b1', 'item-7', 't1');
+    await t.hooks.learn(bots({ given: GIVEN }));
+    await t.done(1);
+    expect(t.calls[0].input).not.toContain('"own"');
+    expect(await heldIn()).toEqual([]);
+    // Without given ways there is nothing to ask at all.
+    await t.hooks.learn(bots());
+    await t.done(2);
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('is gone when the person says so while the job runs', async () => {
+    let queue: WaysQueue;
+    const t = learning(async () => {
+      await queue.dontLearn('b1', 'item-7', 't1');
+      return says([own({ when: SLOW })]);
+    });
+    queue = t.queue;
+    await t.hooks.learn(mine());
+    await t.done(1);
+    expect(t.ended[0].result).toBe('Nothing to learn from this task.');
+    expect(await heldIn()).toEqual([]);
+    expect(t.queue.watched()).toEqual([]);
+  });
+
+  it('that changes a way is not kept of one that is gone or was removed meanwhile', async () => {
+    await have(NO_API);
+    const t = learning(async () => {
+      await setWay(git, dir, ASK, 'removed');
+      return says([
+        own({
+          known: ASK,
+          steps: [
+            { do: 'Fetch one order.', needs: '', outside: true, lines: [2] },
+          ],
+        }),
+      ]);
+    });
+    await t.hooks.learn(mine());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect(await heldIn()).toEqual([]);
   });
 });

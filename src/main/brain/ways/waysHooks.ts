@@ -7,7 +7,11 @@
  *
  * Of work that was given ways it also asks which of their steps were followed, and keeps that in the brain (`keepUse`):
  * page paths and step numbers, nothing of the session. From skills 26 on it also keeps which were given, when none was
- * followed too. Of a bot's work that is all it asks: a bot teaches no way.
+ * followed too. Of a bot's work that is all it asks before skills 27.
+ *
+ * From skills 27 on it also asks which route the agent took unasked (`own`), of a bot's work too. What it finds is held on
+ * this computer until the work ended good (`ends.ts`), and only then waits for a look; so it is asked only of work whose
+ * end can be asked, and not when a person said not to learn from it.
  *
  * Of work whose reviewers asked for a change it is run once more, on their comments alone (`only: 'review'`): what they
  * asked becomes a way that waits for a look. The comments are fetched when the job is prepared.
@@ -96,6 +100,14 @@ import {
   type WorkBy,
   type WorkToLearn,
 } from './WaysQueue';
+
+/** What is asked of a work's end (`Watched`), without since when. */
+const watchable = (w: WorkToLearn): Omit<Watched, 'since'> => ({
+  brainId: w.brainId,
+  work: w.work,
+  taskId: w.taskId ?? null,
+  buildId: w.buildId ?? null,
+});
 
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
 
@@ -186,8 +198,11 @@ const keyOf = (
   return about?.only === only ? about.work : null;
 };
 
-/** What came of an answer: `used` ways it was given, `again` ways the brain has, and `look` that wait for a person. */
-const sentence = (used: number, again: number, look: number): string =>
+/**
+ * What came of an answer: `used` ways it was given, `again` ways the brain has, `look` that wait for a person, and `own`
+ * routes of the agent that are held.
+ */
+const sentence = (used: number, again: number, look: number, own = 0): string =>
   [
     ...(used
       ? [
@@ -198,6 +213,11 @@ const sentence = (used: number, again: number, look: number): string =>
     ...(look
       ? [
           `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Ways of working tab.`,
+        ]
+      : []),
+    ...(own
+      ? [
+          `${own} of the agent's own ${own === 1 ? 'is' : 'are'} kept aside until the work is accepted.`,
         ]
       : []),
   ].join(' ') || 'Nothing to learn from this task.';
@@ -221,6 +241,8 @@ type SessionRun = Prepared & {
   work: WorkToLearn;
   /** The ways the work was given that are still there: how many steps each had then, and as the agent was shown it. */
   given: Map<string, { then: number; shown: number }>;
+  /** The agent was asked for its own routes too. */
+  own: boolean;
 };
 /** A run on what its reviewers wrote. */
 type ReviewRun = Prepared & { mode: 'review'; work: ReviewWork };
@@ -250,6 +272,8 @@ export function createWaysHooks(d: {
    * say (`signalsReady`); absent: not so.
    */
   signalsReady?: (brainId: string) => boolean;
+  /** Whether the brain's skills give a route the agent took unasked (`ownReady`); absent: not so. */
+  ownReady?: (brainId: string) => boolean;
   /** What the reviewers of the work wrote (`workComments`); throws when a tracker does. */
   comments: (w: ReviewWork) => Promise<WorkComments>;
   /** Whether a review may be read for this brain now, or its ways looked at (it is there, awake, and its skills know it). */
@@ -293,6 +317,7 @@ export function createWaysHooks(d: {
     kept: number,
     dropped: Dropped,
     { staged, seenAgain }: Omit<Kept, 'said'>,
+    own = 0,
   ): void => {
     if (!d.signalsReady?.(brainId)) return;
     const held = Object.values(dropped).reduce((sum, n) => sum + n, kept);
@@ -300,7 +325,7 @@ export function createWaysHooks(d: {
       d.event?.(
         'brain.ways.job',
         { mode },
-        { held, ...dropped, staged, seenAgain },
+        { held, ...dropped, staged, seenAgain, own },
       ),
     );
   };
@@ -417,9 +442,25 @@ export function createWaysHooks(d: {
     return { again: again.size, look };
   };
 
+  /** The agent's own routes that can be held: a change only of a page that is there as it was given. */
+  const ownToHold = async (
+    { work }: SessionRun,
+    ways: LearnedWay[],
+  ): Promise<LearnedWay[]> => {
+    if (!ways.length || !d.queue.mayHold(watchable(work))) return [];
+    const dir = d.brainDir(work.brainId);
+    const out: LearnedWay[] = [];
+    for (const w of ways) {
+      const state = w.known === null ? null : await wayPageState(dir, w.known);
+      if (state !== 'gone' && state !== 'removed') out.push(w);
+    }
+    return out;
+  };
+
   /**
    * Keeps what a piece of work showed: which given ways it followed and one more sighting of a way the brain has go in
-   * at once, anything with words of its own waits for a person's look. Marks the work read, and says in one sentence
+   * at once, anything with words of its own waits for a person's look, and what the agent did by itself for the end of the
+   * work first. Marks the work read, and says in one sentence
    * what came of it. With the brain's git held, so ways are not accepted halfway.
    */
   const keep = (
@@ -436,22 +477,50 @@ export function createWaysHooks(d: {
         // It may have been finished while the training read it.
         from: pendingWork(brainId, b.work)?.from ?? b.work.from,
       };
-      const { again, look } = await keepSeen(brainId, of, ways, install);
-      const { followed, watch } = await keepUsed(b, used, install);
+      const { again, look } = await keepSeen(
+        brainId,
+        of,
+        ways.filter((w) => !w.own),
+        install,
+      );
+      const { followed, watch: ofUse } = await keepUsed(b, used, install);
+      const own = await ownToHold(
+        b,
+        ways.filter((w) => w.own),
+      );
+      // Work without a use, or whose use has an end, is watched for what is held of it alone.
+      const watch =
+        ofUse ??
+        (own.length
+          ? { ...watchable(b.work), since: now().toISOString() }
+          : null);
+      const hold = own.length
+        ? { title: of.title, from: of.from, ways: own }
+        : null;
       if (look.length)
         await d.queue.stageDone(
           brainId,
           { ...of, ways: look },
           idsOf(b.work),
           watch,
+          hold,
         );
-      // What there was to keep is in the brain: work that stays in the queue is only read once more.
-      else
-        await d.queue
-          .done(brainId, work, idsOf(b.work), workBy(b.work), watch)
-          .catch((e: unknown) => console.error('[brain] ways queue', e));
+      else {
+        const done = d.queue.done(
+          brainId,
+          work,
+          idsOf(b.work),
+          workBy(b.work),
+          watch,
+          hold,
+        );
+        // What there was to keep is in the brain: work that stays in the queue is only read once more. Not what is held.
+        await (hold
+          ? done
+          : done.catch((e: unknown) => console.error('[brain] ways queue', e)));
+      }
       return {
-        said: sentence(followed, again, look.length),
+        said: sentence(followed, again, look.length, own.length),
         staged: look.length,
         seenAgain: again,
       };
@@ -597,6 +666,14 @@ export function createWaysHooks(d: {
     ]);
     return { pages, merged, all };
   };
+  /**
+   * Whether the agent is asked for its own routes in this work: only when its end can be asked, for until that is good
+   * nothing of them is shown, and not when a person said not to learn from it.
+   */
+  const asksOwn = (work: WorkToLearn): boolean =>
+    (d.ownReady?.(work.brainId) ?? false) &&
+    (work.taskId !== undefined || work.buildId !== undefined) &&
+    d.queue.mayHold(watchable(work));
   /** What a person left out of the look on this computer; none for skills that are not told what to do with it. */
   const notWantedOf = (brainId: string): string[] =>
     d.signalsReady?.(brainId) ? d.queue.notWanted(brainId) : [];
@@ -688,6 +765,7 @@ export function createWaysHooks(d: {
       uses,
       weekOf(work),
       d.signalsReady?.(job.brainId),
+      d.ownReady?.(job.brainId),
     );
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
@@ -735,8 +813,9 @@ export function createWaysHooks(d: {
         const row = pages.get(page) ?? merged.get(page);
         return row ? [{ row, then }] : [];
       });
-      if (bot && !givenNow.length) return skip(NONE_GIVEN);
-      const known: typeof all = bot ? new Map() : all;
+      const own = asksOwn(work);
+      if (bot && !givenNow.length && !own) return skip(NONE_GIVEN);
+      const known: typeof all = bot && !own ? new Map() : all;
       const given = givenNow.map(({ row }) => ({
         page: row.page,
         when: withoutHidden(row.when),
@@ -760,6 +839,7 @@ export function createWaysHooks(d: {
             { then, shown: row.steps.length },
           ]),
         ),
+        own,
         lines: digest.lines,
         rights,
       });
@@ -768,8 +848,10 @@ export function createWaysHooks(d: {
         // Before the known ways, which point to them.
         ...(given.length ? { given } : {}),
         ...told.text,
-        // A bot's work teaches no way.
-        ...(bot ? { only: 'used' } : notWantedText(job.brainId)),
+        // A bot's work teaches no way but its own route.
+        ...(bot ? { only: 'used' } : {}),
+        ...(own ? { own } : {}),
+        ...(bot && !own ? {} : notWantedText(job.brainId)),
         session: digest.text,
       });
     },
@@ -824,11 +906,22 @@ export function createWaysHooks(d: {
         read = found && { ...found, used: [] };
       } else {
         const given = new Map([...b.given].map(([page, g]) => [page, g.shown]));
+        const { own } = b;
         if (b.work.by === 'bot') {
-          // Ways it names all the same are not even read.
+          // Of the ways it names only its own routes are read, and only when it was asked for them.
           const used = usedAnswer(raw, { given, lines });
-          read = used && { ways: [], used, dropped: noneDropped() };
-        } else read = waysAnswer(raw, { known, lines, given, notWanted });
+          const found = own
+            ? waysAnswer(raw, { known, lines, notWanted, own, bot: true })
+            : null;
+          const isRead = used ?? (given.size === 0 && found !== null);
+          read = isRead
+            ? {
+                ways: found?.ways ?? [],
+                used: used ?? [],
+                dropped: found?.dropped ?? noneDropped(),
+              }
+            : null;
+        } else read = waysAnswer(raw, { known, lines, given, notWanted, own });
       }
       if (!read) throw new Error(WAYS_NO_ANSWER);
       // What the answer does not say of a known way is as it was.
@@ -851,7 +944,14 @@ export function createWaysHooks(d: {
         throw new Error(NOT_KEPT, { cause: e });
       }
       job.result = kept.said;
-      tellJob(job.brainId, b.mode, ways.length, read.dropped, kept);
+      tellJob(
+        job.brainId,
+        b.mode,
+        ways.length,
+        read.dropped,
+        kept,
+        ways.filter((w) => w.own).length,
+      );
       changed(job.brainId);
     },
 

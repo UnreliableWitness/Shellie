@@ -16,6 +16,8 @@ import {
   WRITE_TEMPLATES,
   REVIEW_TEMPLATES,
   reviewReady,
+  OWN_TEMPLATES,
+  ownReady,
   SIGNALS_TEMPLATES,
   USES_TEMPLATES,
   WAYS_TEMPLATES,
@@ -52,7 +54,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(26);
+    expect(TEMPLATES_VERSION).toBe(27);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -745,7 +747,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(26);
+    expect(TEMPLATES_VERSION).toBe(27);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1120,13 +1122,45 @@ describe('templates v23: ways of working', () => {
   it('tells the weekly look what the figures of a way mean, at version 26', () => {
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SIGNALS_TEMPLATES);
     expect(skill).toContain(
-      '"figures":{"cost","time","rounds","given","followed"}',
+      '"figures":{"cost","time","rounds","given","followed","otherWay"}',
     );
     for (const word of [0.5, 1, 1.5, 2, 3].map(ratioWords))
       expect(skill).toContain(`\`${word}\``);
     expect(skill).toContain('`costly`');
     expect(skill).toContain('`given` is 5 or more and `followed` is 0');
     expect(skill).toContain('keep the cheaper and faster');
+  });
+
+  it("gives the agent's own route when asked for it, a bot's too, at version 27", () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(OWN_TEMPLATES);
+    expect(ownReady({ templatesVersion: 26 })).toBe(false);
+    expect(ownReady({ templatesVersion: 27 })).toBe(true);
+    expect(skill).not.toContain('never one the agent walked unasked');
+    expect(skill).toContain(
+      'without `"own":true` in the argument there is no such way',
+    );
+    expect(skill).toContain('at least one `**Ran:**` line');
+    expect(skill).toContain('give it as a change of it: `known` is its page');
+    expect(skill).toContain(
+      'a route with a step that reaches a system outside the repositories is left out whole',
+    );
+    expect(skill).toContain('{"known":null,"own":true,"when":');
+    // Each step it speaks of is there.
+    for (const [, n] of skill.matchAll(/steps? (\d+)/gi))
+      expect(skill).toMatch(new RegExp(`^${n}\\. `, 'm'));
+  });
+
+  it('says what a way is whose steps are not in `known`', () => {
+    expect(skill).toContain('`(given above)`');
+    expect(skill).toContain('`knownByName`');
+    expect(skill).toContain('propose no change to it');
+  });
+
+  it('tells the weekly look what work that went another way says of a way', () => {
+    expect(skill).toContain('`otherWay`');
+    expect(skill).toContain(
+      'a candidate for a change to its steps, not only for a sharper `when`',
+    );
   });
 
   it('is told what a person did not want', () => {

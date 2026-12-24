@@ -7,6 +7,10 @@
  * From skills 26 on (`signalsReady`) work is watched from the moment its task was given ways: when it ends and nobody
  * looked back at it, its use is written here, and every end comes with what the work cost (`figures.ts`). Not when a
  * person unticked learning from it at Finish (`Watched.unasked`).
+ *
+ * What an agent did by itself in the work is held in the queue until then (`WaysQueue`, skills 27 on): it waits for a
+ * person's look once the work ended good, and is gone after any other end, or when the work is let go of. Work that was
+ * given no ways is watched for that alone, and nothing is written of it.
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
@@ -134,6 +138,8 @@ type Found = {
   task: Task | undefined;
   how: HowMerged;
   fresh?: FreshUse;
+  /** There is no use to write it in: it only says what becomes of the own routes held for the work. */
+  isForHeld: boolean;
 };
 
 export function createEndsPass(d: {
@@ -178,6 +184,8 @@ export function createEndsPass(d: {
   canReview: (brainId: string) => boolean;
   /** Queues the jobs for the reviews that wait; after every pass, so one that could not be read is tried again. */
   startReviews: () => void;
+  /** Own routes that were held for a work of the brain wait for a look now. */
+  staged?: (brainId: string) => void;
   /** What a brain that is `ready` for it also gets; absent: none is. */
   signals?: {
     ready: (brainId: string) => boolean;
@@ -311,9 +319,18 @@ export function createEndsPass(d: {
     // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
     const kept = await useNow(round, w.brainId, w.work);
     if (kept === 'unreadable') return orOver(w);
-    let use: FreshUse;
+    let use: Pick<FreshUse, 'by' | 'title'>;
     let fresh: FreshUse | undefined;
-    if (kept !== 'gone') {
+    const heldBy = d.queue.heldBy(w);
+    const wasGiven =
+      w.taskId !== null && givenInFull(d.task(w.taskId)?.ways).length > 0;
+    // An end that was written stays; what was done since is judged by its own pull requests.
+    const isForHeld =
+      heldBy !== null && (kept === 'gone' ? !wasGiven : kept.end !== null);
+    if (isForHeld) {
+      if (isOver(w.since)) return 'stop';
+      use = { by: heldBy, title: '' };
+    } else if (kept !== 'gone') {
       if (kept.end !== null) return 'stop';
       const going = w.taskId === null ? undefined : d.task(w.taskId);
       // A look back sets the watch at the time of its use: a newer one is from the setup of one more task on the work.
@@ -328,7 +345,7 @@ export function createEndsPass(d: {
       const made = signals ? await freshUse(w, signals, round) : 'stop';
       if (typeof made === 'string') return made;
       use = fresh = made.use;
-      w = { ...w, buildId: made.buildId, since: use.at };
+      w = { ...w, buildId: made.buildId, since: fresh.at };
     }
     const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
@@ -336,14 +353,15 @@ export function createEndsPass(d: {
     const { brainId, work, buildId, since } = w;
     const { title, by } = use;
     // Work nobody asked to learn from teaches nothing by its review either.
-    const review = fresh
-      ? null
-      : { brainId, work, title, taskId, buildId, by, since };
+    const review =
+      fresh || isForHeld
+        ? null
+        : { brainId, work, title, taskId, buildId, by, since };
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
     // Read anew each time: a pull request may have been opened since.
     const task = taskId === null ? undefined : d.task(taskId);
-    const found = { review, task, ...(fresh ? { fresh } : {}) };
+    const found = { review, task, isForHeld, ...(fresh ? { fresh } : {}) };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
@@ -423,7 +441,7 @@ export function createEndsPass(d: {
         const still = () => !signal?.aborted && d.queue.isWatched(w);
         if (found === 'wait' || !still()) continue;
         let answer: EndAnswer | 'stop' = 'stop';
-        if (found !== 'stop') {
+        if (found !== 'stop' && !found.isForHeld) {
           const { end, task, how, fresh } = found;
           const more: EndMore | undefined =
             figures && d.signals?.ready(w.brainId)
@@ -435,10 +453,20 @@ export function createEndsPass(d: {
         if (answer === 'ended') ended += 1;
         const isAsked =
           found !== 'stop' && answer === 'ended' && found.end !== 'good';
-        await d.queue.unwatch(
+        const isGood =
+          found !== 'stop' &&
+          found.end === 'good' &&
+          (found.isForHeld ||
+            answer === 'ended' ||
+            answer === 'done-already') &&
+          // Another task on the work says nothing of the route this one took.
+          (w.taskId === null || found.task?.id === w.taskId);
+        const isStaged = await d.queue.unwatch(
           w,
           isAsked && d.canReview(w.brainId) ? found.review : null,
+          isGood,
         );
+        if (isStaged) d.staged?.(w.brainId);
       } catch (e) {
         console.error(
           '[brain] how work ended is asked again later:',

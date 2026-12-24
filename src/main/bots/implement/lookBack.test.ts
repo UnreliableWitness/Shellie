@@ -99,6 +99,27 @@ describe('looking back at a build', () => {
     }
   });
 
+  it('looks back at a build that was given no ways once the skills learn from its own route', () => {
+    const t = setup({
+      task: { ways: undefined },
+      brain: { templatesVersion: 27 },
+    });
+    t.to('opened');
+    expect(t.learn.mock.calls[0][0]).toMatchObject({ by: 'bot', taskId: 't1' });
+    expect(t.learn.mock.calls[0][0]).not.toHaveProperty('given');
+    for (const o of [
+      { task: { ways: undefined }, brain: { templatesVersion: 26 } },
+      {
+        task: { ways: undefined, botSessions: undefined },
+        brain: { templatesVersion: 27 },
+      },
+    ]) {
+      const none = setup(o);
+      none.to('opened');
+      expect(none.learn).not.toHaveBeenCalled();
+    }
+  });
+
   it('never fails the build', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const t = setup();

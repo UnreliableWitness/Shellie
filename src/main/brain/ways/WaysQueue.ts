@@ -1,6 +1,7 @@
 /**
  * Which work still waits to be learned from, which sessions were read, and the ways that wait for a person's
- * look, the work whose end is still to come, and the work whose review is still to be read: one file in Shellie's data folder, so a quit loses nothing. It names
+ * look, the agents' own routes that are held until their work ended good, the work whose end is still to come, and the
+ * work whose review is still to be read: one file in Shellie's data folder, so a quit loses nothing. It names
  * sessions by id and never holds what was said in them, nor what a reviewer wrote.
  */
 import { randomUUID } from 'node:crypto';
@@ -82,6 +83,27 @@ const ReviewSchema = z.object({
 /** Work that ended after a change was asked, or not accepted: what its reviewers wrote is still to be read. */
 export type ReviewWork = z.infer<typeof ReviewSchema>;
 
+const HeldSchema = z.object({
+  brainId: z.string(),
+  work: z.string(),
+  /** That of its `Watched`: the end of another task on the same work says nothing of it. */
+  taskId: z.string().nullable(),
+  by: z.enum(['person', 'bot']),
+  title: z.string(),
+  from: StagedSchema.shape.from,
+  ways: z.array(StagedSchema.shape.ways.element.omit({ id: true })),
+});
+type Held = z.infer<typeof HeldSchema>;
+/** The agent's own routes that a look back found, to be held until the work ended good. */
+export type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
+
+/** Work a person said at Finish not to learn from. */
+const NotAskedSchema = z.object({
+  brainId: z.string(),
+  work: z.string(),
+  taskId: z.string(),
+});
+
 const FileSchema = z.object({
   format: z.literal(1),
   /** `failures`: how often its job failed since it was put here or got a new session. */
@@ -112,6 +134,10 @@ const FileSchema = z.object({
    * which stays on this computer.
    */
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /** What agents did by themselves in work that is watched: in no look, prompt or brain until that work ended good. */
+  held: z.array(HeldSchema).default([]).catch([]),
+  /** The newest last. A bot's sessions are looked back at all the same, but nothing of them is held. */
+  notAsked: z.array(NotAskedSchema).default([]).catch([]),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -122,6 +148,9 @@ const MAX_UNREAD = 3;
 
 /** So many left out proposals are remembered per brain. */
 const MAX_LEFT_OUT = 200;
+
+/** So much work that was not to be learned from is remembered. */
+const MAX_NOT_ASKED = 200;
 
 /** Whose sessions a piece of work is about. */
 export type WorkBy = NonNullable<WorkToLearn['by']>;
@@ -225,6 +254,54 @@ function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
   });
 }
 
+type TaskWork = Pick<Watched, 'brainId' | 'work' | 'taskId'>;
+/** Whether it is the same work, or the same task: a branch may have been renamed since. */
+const isTaskWork =
+  (w: TaskWork) =>
+  (x: TaskWork): boolean =>
+    x.brainId === w.brainId &&
+    (x.work === w.work || (x.taskId !== null && x.taskId === w.taskId));
+
+const isHeldFor =
+  (w: TaskWork) =>
+  (h: Held): boolean =>
+    isWatch(w)(h) && h.taskId === w.taskId;
+
+/** Holds own routes for the end of the work that `watch` waits for, each situation once. */
+function hold(
+  f: File,
+  watch: Watched | null,
+  by: WorkBy,
+  { title, from, ways }: ToHold,
+): void {
+  if (!watch || f.notAsked.some(isTaskWork(watch))) return;
+  const keyOf = (w: ToHold['ways'][number]) =>
+    JSON.stringify([w.known, whenKey(w.when)]);
+  const had = new Set(
+    f.held.filter(isHeldFor(watch)).flatMap((h) => h.ways.map(keyOf)),
+  );
+  const fresh = ways.filter((w) => !had.has(keyOf(w)));
+  if (!fresh.length) return;
+  const { brainId, work, taskId } = watch;
+  f.held.push({ brainId, work, taskId, by, title, from, ways: fresh });
+}
+
+/** The work is let go of: what is held for it waits for a look when it ended `good`, and is gone otherwise; whether any waits. */
+function letGo(f: File, w: Watched, good: boolean): boolean {
+  const mine = good ? f.held.filter(isHeldFor(w)) : [];
+  f.held = f.held.filter((h) => !isWatch(w)(h));
+  const no = new Set((f.notWanted[w.brainId] ?? []).map(whenKey));
+  let any = false;
+  for (const { work, title, from, ways } of mine) {
+    const left = ways.filter(
+      (x) => x.known !== null || !no.has(whenKey(x.when)),
+    );
+    any ||= left.length > 0;
+    stage(f, w.brainId, { work, title, from, ways: left });
+  }
+  return any;
+}
+
 /** Remembers the new ways among these, which a person left out, each `when` once. */
 function rememberNotWanted(
   f: File,
@@ -272,6 +349,8 @@ export class WaysQueue {
       reviews: [],
       leftOut: {},
       notWanted: {},
+      held: [],
+      notAsked: [],
     }));
   }
 
@@ -310,6 +389,11 @@ export class WaysQueue {
       if (w.from === 'finish') {
         had.from = 'finish';
         for (const x of f.watched.filter(isWatch(w))) delete x.unasked;
+        // A bot's sessions come by themselves: nobody said yes by them.
+        if (workBy(w) === 'person') {
+          const it = isTaskWork({ ...w, taskId: w.taskId ?? null });
+          f.notAsked = f.notAsked.filter((x) => !it(x));
+        }
       }
       const sessions = joined(had.sessions, w.sessions);
       if (sessions.length > had.sessions.length) had.failures = 0;
@@ -447,17 +531,22 @@ export class WaysQueue {
     });
   }
 
-  /** These sessions of the work were read, and there is nothing to keep for a look. `watch`: a use of it was kept. */
+  /**
+   * These sessions of the work were read, and there is nothing to keep for a look. `watch`: a use of it was kept, or own
+   * routes of it are to be held (`own`).
+   */
   done(
     brainId: string,
     work: string,
     sessions: string[],
     by: WorkBy = 'person',
     watch: Watched | null = null,
+    own: ToHold | null = null,
   ): Promise<void> {
     return this.change((f) => {
       markRead(f, brainId, work, sessions, by);
       startWatch(f, watch);
+      if (own) hold(f, watch, by, own);
     });
   }
 
@@ -480,20 +569,36 @@ export class WaysQueue {
 
   /**
    * A person said at Finish not to learn from this work: when it is watched, no use is written of it any more
-   * (`Watched.unasked`). Also found by its task: its branch may have been renamed since.
+   * (`Watched.unasked`). What is held of it is gone, and nothing more is held. Also found by its task: its branch may have
+   * been renamed since.
    */
   async dontLearn(
     brainId: string,
     work: string,
     taskId: string,
   ): Promise<void> {
-    await this.load();
-    const it = (w: Watched) =>
-      w.brainId === brainId && (w.work === work || w.taskId === taskId);
-    if (!this.watched().some(it)) return;
+    const said = { brainId, work, taskId };
+    const it = isTaskWork(said);
     await this.change((f) => {
       for (const w of f.watched.filter(it)) w.unasked = true;
+      f.held = f.held.filter((h) => !it(h));
+      f.notAsked = [
+        ...f.notAsked.filter((x) => !isDeepStrictEqual(x, said)),
+        said,
+      ].slice(-MAX_NOT_ASKED);
     });
+  }
+
+  /** Whether own routes of the work may be held: not when a person said not to learn from it. */
+  mayHold(w: TaskWork): boolean {
+    return !this.store.value.notAsked.some(isTaskWork(w));
+  }
+
+  /** Whose own routes are held for the end of this work, a bot's when any is; null when none are. */
+  heldBy(w: TaskWork): WorkBy | null {
+    const held = this.store.value.held.filter(isHeldFor(w));
+    if (!held.length) return null;
+    return held.some((h) => h.by === 'bot') ? 'bot' : 'person';
   }
 
   /** The work whose end is still to come. */
@@ -509,24 +614,44 @@ export class WaysQueue {
   /**
    * Stops watching; work that is watched anew since `w` was read stays watched. `review`: its review is to be read,
    * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
-   * this loses it: that work is not looked at again.
+   * this loses it: that work is not looked at again. `good`: it ended good, so what is held for it waits for a look now;
+   * else that is gone. Gives whether any waits.
    */
-  unwatch(w: Watched, review: ReviewWork | null = null): Promise<void> {
-    return this.change((f) => {
-      f.watched = f.watched.filter((x) => !isDeepStrictEqual(x, w));
+  async unwatch(
+    w: Watched,
+    review: ReviewWork | null = null,
+    good = false,
+  ): Promise<boolean> {
+    let any = false;
+    await this.change((f) => {
+      const left = f.watched.filter((x) => !isDeepStrictEqual(x, w));
+      if (left.length < f.watched.length) any = letGo(f, w, good);
+      f.watched = left;
       if (review && !f.reviews.some(isWatch(review)))
         f.reviews.push({ ...review, unread: 0, failures: 0 });
     });
+    return any;
   }
 
-  /** Drops the reviews and the watched work of brains that are not here any more; writes only when there are any. */
+  /**
+   * Drops the reviews and the watched work of brains that are not here any more, and what is held for work that is no
+   * longer watched in its task; writes only when there are any.
+   */
   async dropUnknown(knows: (brainId: string) => boolean): Promise<void> {
     await this.load();
     const isHere = (w: { brainId: string }) => knows(w.brainId);
-    const { reviews, watched } = this.store.value;
-    if (reviews.every(isHere) && watched.every(isHere)) return;
+    const { reviews, watched, held } = this.store.value;
+    const isKeptIn = (of: readonly Watched[]) => (h: Held) =>
+      isHere(h) && of.some((w) => isHeldFor(w)(h));
+    if (
+      reviews.every(isHere) &&
+      watched.every(isHere) &&
+      held.every(isKeptIn(watched))
+    )
+      return;
     await this.change((f) => {
       f.reviews = f.reviews.filter(isHere);
+      f.held = f.held.filter(isKeptIn(f.watched));
       f.watched = f.watched.filter(isHere);
     });
   }
@@ -582,17 +707,20 @@ export class WaysQueue {
 
   /**
    * Keeps the ways these sessions of a person's work showed for a person's look (the entry and each way get an id), and
-   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch` as in `done`.
+   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch` and `own` as in
+   * `done`.
    */
   async stageDone(
     brainId: string,
     s: ToStage,
     sessions: string[],
     watch: Watched | null = null,
+    own: ToHold | null = null,
   ): Promise<void> {
     await this.change((f) => {
       markRead(f, brainId, s.work, sessions, 'person');
       startWatch(f, watch);
+      if (own) hold(f, watch, 'person', own);
       stage(f, brainId, s);
     });
   }

@@ -369,6 +369,18 @@ export const ratioWords = (ratio: number): RatioWords => {
   return ratio <= 2.5 ? 'about twice' : 'more than twice';
 };
 
+/**
+ * How work that was given a way and went another way ended, for a way's card and the weekly look; `work`: what that many
+ * of it are called there. Null when it is too little to say so (`WAY_FIGURES.otherWay`).
+ */
+export const otherWayWords = (
+  { n, good }: WayFigures['otherWay'],
+  work: (n: number) => string,
+): string | null =>
+  n < WAY_FIGURES.otherWay
+    ? null
+    : `${work(n)} went another way; ${good || 'none'} of them ended well.`;
+
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
 
@@ -501,6 +513,8 @@ const StagedWaySchema = z.object({
    * sighting.
    */
   merge: z.object({ keep: z.string(), drop: z.array(z.string()) }).optional(),
+  /** The agent took this route unasked, in work that was accepted since. */
+  own: z.literal(true).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** A way's words as a person sends them. */

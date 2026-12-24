@@ -143,7 +143,7 @@ const FOR_A_BOT =
   'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
 
 /** Whether a step reaches another system to a bot: one with an address does, though nobody marked it. */
-const isOutside = (s: WayStep): boolean =>
+export const isOutside = (s: WayStep): boolean =>
   s.outside || `${s.do} ${s.needs}`.includes('://');
 
 /** A step's lines; for a bot, one that reaches another system says only that: any word of it may be a command. */

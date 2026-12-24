@@ -53,6 +53,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  ownReady,
   usesReady,
   waysReady,
 } from './shared/brain';
@@ -1716,6 +1717,10 @@ async function boot(): Promise<void> {
         return !!b && usesReady(b);
       },
       signalsReady: wayEnds.isSignals,
+      ownReady: (id) => {
+        const b = brains.get(id);
+        return !!b && ownReady(b);
+      },
       comments: workComments({
         task: taskOf,
         build: buildOf,
@@ -3152,6 +3157,7 @@ async function boot(): Promise<void> {
             return pulls.ended(repo, pull, opts);
           },
           startReviews: () => waysHooks.startReviews(),
+          staged: (brainId) => broadcast('brain:changed', { brainId }),
           signals: {
             ready: wayEnds.isSignals,
             tasks: () => store.state.tasks,

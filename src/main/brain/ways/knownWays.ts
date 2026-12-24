@@ -18,7 +18,7 @@ export const KNOWN_MAX = 24_000;
 
 /** Stands for the steps of a way that is in `given`, which comes first in the prompt. */
 const GIVEN_ABOVE = '(given above)';
-/** What the agent is told of the ways it gets by name; the skills know nothing of them. */
+/** What the agent is told of the ways it gets by name; skills from before 27 know nothing of them. */
 const BY_NAME =
   'More ways this brain has, by name: there are too many to show their steps. When this work fits one of them, give its page as known, with no steps. Propose no change to one of them, and no new way for the same situation.';
 

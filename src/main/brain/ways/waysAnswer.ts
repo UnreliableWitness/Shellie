@@ -4,6 +4,8 @@
  * numbered lines of the digest the agent was given. The quote shows that the person asked for it. It is used here only
  * and is in nothing this returns.
  *
+ * A route the agent took unasked says `"own":true` and has no quote: what ran shows it (`o.own`).
+ *
  * Of a review it is the same without the quote: what a reviewer wrote is what was asked for (`reviewAnswer`).
  *
  * Beside them, `"used":[{page,steps:[{n,lines}]}]`: the steps of the ways the work was given that were followed.
@@ -20,6 +22,7 @@ import {
 } from '../../../shared/ways';
 import { quoteWho } from '../../dreams/evidence';
 import type { DigestLine } from '../../sessions/workDigest';
+import { isOutside } from './offer';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
 export type LearnedWay = {
@@ -29,6 +32,8 @@ export type LearnedWay = {
   ends: string;
   /** Empty for a known way walked as the brain has it. */
   steps: WayStep[];
+  /** The agent took it unasked: it is held until its work was accepted. */
+  own?: true;
 };
 
 /**
@@ -436,6 +441,36 @@ function judgeOf(o: {
   };
 }
 
+/** A tool of a connected server, or one that searches the web: what it reached is not in its line. */
+const REACHES = /^(?:mcp__|web)/i;
+/**
+ * Whether an entry has a step that reaches another system, as answered: by its mark, by an address in its words, or by a
+ * line it names. Before the steps are checked, as one that does not hold up would leave a hole in the route.
+ */
+const hasOutside = (entry: unknown, lines: readonly DigestLine[]): boolean => {
+  const ran = new Map(
+    lines.filter((l) => l.who === 'Ran').map((l) => [l.n, l.text]),
+  );
+  const { when, ends, steps } = fieldsOf(entry);
+  return (
+    `${plain(when)} ${plain(ends)}`.includes('://') ||
+    listOf(steps).some((step) => {
+      const s = fieldsOf(step);
+      return (
+        isOutside({
+          do: plain(s.do),
+          needs: plain(s.needs),
+          outside: s.outside === true,
+        }) ||
+        listOf(s.lines).some((n) => {
+          const text = ran.get(wholeNumber(n) ?? 0) ?? '';
+          return text.includes('://') || REACHES.test(text);
+        })
+      );
+    })
+  );
+};
+
 /** What a situation is told apart by; the agent was given it as plain words. */
 const keyOf = (when: string): string => whenKey(comparable(when));
 
@@ -497,6 +532,11 @@ function firstOf(
  * is when no step of it is new or changed. A new way with a `when` of `o.notWanted`, what a person left out before, is
  * dropped too. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
  * the form's object.
+ *
+ * `own`: the agent was asked for its own routes too. One that says so needs no quote; each step rests on a line of what
+ * ran instead, and so does what stands between backticks. It is a new way or a change: that the agent did by itself what
+ * the brain has is no reason to count that way as seen. `bot`: the session is a bot's, of which no other way is read, and
+ * none with a step that reaches another system.
  */
 export function waysAnswer(
   raw: unknown,
@@ -505,14 +545,19 @@ export function waysAnswer(
     lines: readonly DigestLine[];
     given?: ReadonlyMap<string, number>;
     notWanted?: readonly string[];
+    own?: boolean;
+    bot?: boolean;
   },
 ): {
   ways: LearnedWay[];
   dropped: Dropped;
   used: UsedWay[];
 } | null {
-  const entries = (raw as { ways?: unknown } | null)?.ways;
-  if (!Array.isArray(entries)) return null;
+  const { ways } = fieldsOf(raw);
+  if (!Array.isArray(ways)) return null;
+  const isOwn = (entry: unknown): boolean =>
+    o.own === true && fieldsOf(entry).own === true;
+  const entries = o.bot ? ways.filter(isOwn) : ways;
   const typed = o.lines.filter((l) => l.who === 'Developer');
   const said = [
     typed.map((l) => ({
@@ -534,9 +579,27 @@ export function waysAnswer(
     // Its commands were typed or ran: all but what is between backticks counts as words.
     counted: outsideBackticks,
   });
+  const judgeOwn = judgeOf({
+    known: o.known,
+    backing: o.lines.filter((l) => l.who === 'Ran'),
+    written: typed,
+    counted: outsideBackticks,
+  });
+  const ownWay = (entry: unknown): LearnedWay | DropReason => {
+    if (o.bot && hasOutside(entry, o.lines)) return 'noBacking';
+    const found = judgeOwn(entry);
+    if (typeof found === 'string') return found;
+    // Without steps it says only that a known way was seen; a step it keeps of that way's page may reach out too.
+    return !found.steps.length || (o.bot && found.steps.some(isOutside))
+      ? 'noBacking'
+      : { ...found, own: true };
+  };
   const found = firstOf(
     entries,
-    (entry) => (isAsked(entry) ? judge(entry) : 'noBacking'),
+    (entry) => {
+      if (isOwn(entry)) return ownWay(entry);
+      return isAsked(entry) ? judge(entry) : 'noBacking';
+    },
     WAY_LIMITS.learned,
     o.notWanted,
   );
