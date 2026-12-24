@@ -134,21 +134,30 @@ describe('waysFor', () => {
     ]);
   });
 
-  it('gives a costly way as one that goes well only in full, and says nothing of its cost', () => {
-    const costly = way('z', { state: 'costly' });
-    const [alone] = waysFor([costly], ['Fix the billing export']);
-    expect(alone).toMatchObject({ as: 'how', full: true });
-    const given = waysFor(
-      [way('a'), way('b'), way('c'), costly],
-      ['Fix the billing export'],
-    );
-    expect(given.at(-1)).toMatchObject({
+  it('gives a costly way as one worth trying, last of those, and says nothing of its cost', () => {
+    const costly = way('z', { when: 'billing is dull', state: 'costly' });
+    const work = ['Fix the billing export'];
+    const inFull = waysFor([costly, way('a')], work);
+    const named = waysFor([costly, way('a'), way('b'), way('c')], work);
+    expect(inFull.at(-1)).toMatchObject({
+      page: 'wiki/way-z.md',
+      as: 'try',
+      full: true,
+    });
+    expect(named.at(-1)).toMatchObject({
       page: 'wiki/way-z.md',
       as: 'try',
       full: false,
     });
-    for (const text of [waysText([alone]), waysText(given)])
+    for (const given of [inFull, named]) {
+      const text = waysText(given);
+      expect(text).toContain('#### Worth trying');
+      expect(text).not.toContain('#### How work goes well here');
+      expect(text.indexOf('billing is dull')).toBeGreaterThan(
+        text.lastIndexOf('the billing export changes'),
+      );
       expect(text).not.toMatch(/cost|dear|slow/i);
+    }
   });
 
   it('gives a doubtful way to nobody', () => {

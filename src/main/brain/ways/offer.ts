@@ -15,8 +15,8 @@ import {
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /**
- * A way as an agent gets it: `how` work goes well here (pinned, proven, or costly in full), or one to `try`; in
- * `full` with its steps, else only named, with its page to open.
+ * A way as an agent gets it: `how` work goes well here (pinned or proven), or one to `try` (a costly one too); in `full`
+ * with its steps, else only named, with its page to open.
  */
 export type GivenWay = {
   page: string;
@@ -66,7 +66,7 @@ function fitting(
       when,
       steps,
       ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
-      as: state === 'trying' ? 'try' : 'how',
+      as: state === 'trying' || state === 'costly' ? 'try' : 'how',
       loose: w.loose,
     });
     figures.set(w.page, w.figures);
@@ -92,9 +92,9 @@ function fitting(
  * The ways that fit the work described by `texts`: pinned ways first, then proven ones, then those being tried, costly
  * ones last; a doubtful or removed one is not given. Each state is ranked by title, `when` and steps; the proven that
  * fit best then go by the cost of their work beside like work, and by its time where that is the same. The first
- * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named; a costly one that is only named does not
- * stand as how work goes well. The states are ranked apart, so a strong match never cuts a weaker one of an earlier
- * state. A bot gets no way whose page was not read as steps: what such a text reaches cannot be told.
+ * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong
+ * match never cuts a weaker one of an earlier state. A bot gets no way whose page was not read as steps: what such a
+ * text reaches cannot be told.
  */
 export function waysFor(
   ways: WayRow[],
@@ -103,14 +103,9 @@ export function waysFor(
 ): GivenWay[] {
   const words = rankWords(texts);
   const read = o.bot ? ways.filter((w) => !w.loose) : ways;
-  return ORDER.flatMap((state) =>
-    fitting(read, words, state).map((w) => ({ w, state })),
-  )
+  return ORDER.flatMap((state) => fitting(read, words, state))
     .slice(0, GIVEN)
-    .map(({ w, state }, i) => {
-      const full = i < WAY_LIMITS.full;
-      return { ...w, as: state === 'costly' && !full ? 'try' : w.as, full };
-    });
+    .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
 
 const INTRO = `### Ways of working that fit this work
