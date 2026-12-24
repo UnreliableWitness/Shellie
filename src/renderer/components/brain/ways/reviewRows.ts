@@ -124,9 +124,15 @@ export function reviewRows(
  */
 export type Ticks = ReadonlyMap<string, boolean | 'open' | 'waited'>;
 
-/** The ticks a look opens with: only what was seen again. What has words of its own is for a person to read first. */
+/** The look opens with nothing said: every row is for a person to read first. */
 export const firstTicks = (rows: ReviewRow[]): Ticks =>
-  new Map(rows.map((r) => [r.key, r.kind === 'again' ? true : 'open']));
+  new Map(rows.map((r) => [r.key, 'open']));
+
+const ORDER: readonly ReviewRow['kind'][] = ['new', 'change', 'merge', 'again'];
+
+/** The rows as a person walks through them: what is new first, what the brain has already last. */
+export const lookOrder = (rows: ReviewRow[]): ReviewRow[] =>
+  ORDER.flatMap((kind) => rows.filter((r) => r.kind === kind));
 
 /**
  * Whether only one of two rows can be ticked: they change the same page, or one merge takes away a page the other
