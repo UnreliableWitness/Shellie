@@ -237,7 +237,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     };
     const order = [
       at(/billing\.example/),
-      at(/compar/i),
+      at(/export/i),
       at(/npm test/),
       at(/\bold\b|before and after|both totals/i),
     ];
