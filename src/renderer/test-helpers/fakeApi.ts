@@ -89,7 +89,7 @@ const defaults: FakeHandlers = {
   'brain:ways:view': () => ({
     ready: false,
     ways: [],
-    training: { state: 'idle', done: 0, of: 0 },
+    training: { state: 'idle', done: 0, of: 0, reason: null },
     staged: [],
   }),
   'brain:ways:survey': () => ({
@@ -97,6 +97,7 @@ const defaults: FakeHandlers = {
     sessions: { claude: 0, opencode: 0 },
     from: null,
     notPlaced: [],
+    byHand: [],
     alreadyRead: 0,
     claudeKeepsDays: null,
   }),

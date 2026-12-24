@@ -497,6 +497,8 @@ describe('brain handlers', () => {
               return works.length;
             },
             stopTraining: async () => 0,
+            paused: () => null,
+            takeBack: async () => undefined,
           },
           sessions: async () => [
             {
@@ -560,7 +562,7 @@ describe('brain handlers', () => {
       expect(await h['brain:ways:view'](v.id)).toEqual({
         ready: false,
         ways: [],
-        training: { state: 'idle', done: 0, of: 0 },
+        training: { state: 'idle', done: 0, of: 0, reason: null },
         staged: [],
       });
       await expect(h['brain:ways:survey'](v.id)).rejects.toThrow(

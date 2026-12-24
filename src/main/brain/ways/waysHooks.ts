@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
+import type { WaysView } from '../../../shared/ways';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
@@ -53,7 +54,20 @@ const NOT_THE_WORK: ReadonlySet<BrainJob['reason']> = new Set([
   'model-not-offered',
 ] as const);
 
+type PausedBy = WaysView['training']['reason'];
+const pausedBy = (reason: BrainJob['reason']): PausedBy =>
+  reason === 'not-signed-in'
+    ? 'sign-in'
+    : reason === 'out-of-usage'
+      ? 'usage'
+      : 'other';
+
 const InputSchema = z.object({ work: z.string().min(1) });
+const ENDED: ReadonlySet<BrainJob['status']> = new Set([
+  'done',
+  'failed',
+  'stopped',
+] as const);
 const inputOf = (work: string): string => JSON.stringify({ work });
 /** The work a `ways` job is about; null when its input cannot be read. */
 function workOf(job: Pick<BrainJob, 'input'>): string | null {
@@ -172,23 +186,26 @@ export function createWaysHooks(d: {
   const pendingWork = (brainId: string, name: string | null) =>
     d.queue.pending(brainId).find((w) => w.work === name);
 
+  /** The jobs of this work that have not ended. One the daily budget paused goes on by itself. */
+  const jobsOf = (brainId: string, work: string) =>
+    d
+      .runner()
+      .jobs(brainId)
+      .filter(
+        (j) => j.kind === 'ways' && !ENDED.has(j.status) && workOf(j) === work,
+      );
   /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
   const enqueue = (w: WorkToLearn): void => {
-    const runner = d.runner();
-    const waiting = runner
-      .jobs(w.brainId)
-      .some(
-        (j) =>
-          j.kind === 'ways' &&
-          (j.status === 'queued' || j.status === 'paused') &&
-          workOf(j) === w.work,
-      );
-    if (!waiting)
-      runner.enqueue(w.brainId, 'ways', null, {
+    if (jobsOf(w.brainId, w.work).every((j) => j.status === 'running'))
+      d.runner().enqueue(w.brainId, 'ways', null, {
         input: inputOf(w.work),
         background: true,
       });
   };
+  const trainingWork = (brainId: string) =>
+    d.queue.pending(brainId).filter((w) => w.from === 'training');
+  /** Brain id -> why the last job of its training failed since it was started. */
+  const lastFailure = new Map<string, PausedBy>();
 
   return {
     /** Reads a ways job's sessions now (they are never kept) and prepares its rights; returns the prompt. */
@@ -286,11 +303,12 @@ export function createWaysHooks(d: {
       if (job.kind !== 'ways') return;
       if (prepared(job)) before.delete(job.brainId);
       const work = workOf(job);
-      if (
-        job.status === 'failed' &&
-        work !== null &&
-        !NOT_THE_WORK.has(job.reason)
-      )
+      if (job.status !== 'failed' || work === null) return;
+      if (pendingWork(job.brainId, work)?.from === 'training')
+        lastFailure.set(job.brainId, pausedBy(job.reason));
+      // Not tried again by itself: it would fail as fast. The training may be paused now.
+      if (NOT_THE_WORK.has(job.reason)) changed(job.brainId);
+      else
         d.queue
           .failed(job.brainId, work)
           .then(() => {
@@ -307,11 +325,38 @@ export function createWaysHooks(d: {
       enqueue(w);
     },
 
-    /** Learns from past work, in this order, but what `WaysQueue.unread` leaves out; how much was queued. */
+    /**
+     * Learns from past work, in this order, but what `WaysQueue.unread` leaves out, after the training's work that
+     * waits without a job; how much was queued.
+     */
     train: async (brainId: string, works: WorkToLearn[]): Promise<number> => {
-      const queued = await d.queue.train(brainId, works);
+      const added = await d.queue.train(brainId, works);
+      lastFailure.delete(brainId);
+      const fresh = new Set(added.map((w) => w.work));
+      // A job that still runs for new work is one that was stopped.
+      const queued = trainingWork(brainId).filter(
+        (w) => fresh.has(w.work) || !jobsOf(brainId, w.work).length,
+      );
       for (const w of queued) enqueue(w);
       return queued.length;
+    },
+
+    /** Whether work of the training waits and none of it has a job, and why the last one failed; null when not so. */
+    paused: (brainId: string): { reason: PausedBy } | null => {
+      const works = trainingWork(brainId);
+      return works.length && works.every((w) => !jobsOf(brainId, w.work).length)
+        ? { reason: lastFailure.get(brainId) ?? null }
+        : null;
+    },
+
+    /** Takes a folder given by hand back (`WaysQueue.takeBack`); a job that reads it stops, what is left gets a new one. */
+    takeBack: async (brainId: string, folder: string): Promise<void> => {
+      for (const work of await d.queue.takeBack(brainId, folder)) {
+        for (const j of jobsOf(brainId, work))
+          d.runner().stopJob(brainId, j.id);
+        const left = pendingWork(brainId, work);
+        if (left) enqueue(left);
+      }
     },
 
     /** Stops the training: its work that is not read yet, and the job that reads one; how much was left. */

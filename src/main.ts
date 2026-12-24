@@ -89,7 +89,11 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
-import { claudeKeepsDays, type WaysDeps } from './main/brain/ways/training';
+import {
+  claudeKeepsDays,
+  gitTopOf,
+  type WaysDeps,
+} from './main/brain/ways/training';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -2345,6 +2349,10 @@ async function boot(): Promise<void> {
           try {
             return askThreads.list();
           } catch {
+            // Safe to go on: a question runs in its brain's folder, and no session there is ever read.
+            console.error(
+              '[brain] the kept questions were left out of the runs',
+            );
             return [];
           }
         };
@@ -2366,10 +2374,7 @@ async function boot(): Promise<void> {
       },
       tasks: () => store.state.tasks,
       repos: () => store.state.repos,
-      topOf: async (folder) => ({
-        commonDir: await git.commonDir(folder),
-        remote: await git.remoteUrl(folder, 'origin'),
-      }),
+      topOf: gitTopOf(git),
       claudeKeepsDays: () =>
         claudeKeepsDays(path.join(claudeConfigDir(), 'settings.json')),
     };

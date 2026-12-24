@@ -1259,7 +1259,7 @@ export function createBrainHandlers(
               .filter((r) => r.connectionId === b.connectionId)
               .map((r) => r.id)
           : [],
-      brainIds: () => d.brains.list().map((b) => b.id),
+      brains: () => d.brains.list(),
       installId: () => myInstall(),
       now,
       event: d.event,
@@ -2112,7 +2112,7 @@ export function createBrainHandlers(
         : {
             ready: false,
             ways: [],
-            training: { state: 'idle', done: 0, of: 0 },
+            training: { state: 'idle', done: 0, of: 0, reason: null },
             staged: [],
           };
     },

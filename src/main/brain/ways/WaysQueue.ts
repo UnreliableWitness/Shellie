@@ -19,7 +19,12 @@ const WorkSchema = z.object({
   title: z.string(),
   from: z.enum(['finish', 'training']),
   sessions: z.array(
-    z.object({ agent: z.enum(['claude', 'opencode']), id: z.string() }),
+    z.object({
+      agent: z.enum(['claude', 'opencode']),
+      id: z.string(),
+      /** Set when it is here only because a person gave this folder to the brain (`byHand`, spelled as there). */
+      folder: z.string().optional(),
+    }),
   ),
   repoIds: z.array(z.string()),
 });
@@ -59,7 +64,10 @@ const joined = (
   ...b.filter((s) => !a.some((x) => x.agent === s.agent && x.id === s.id)),
 ];
 
-/** The work with sessions that were not read, without what waits already or was given up. */
+/**
+ * The work with sessions that were not read, without what waits already or was given up, and without the sessions of a
+ * folder that was taken back since it was found.
+ */
 function unreadOf(
   f: File,
   brainId: string,
@@ -71,8 +79,11 @@ function unreadOf(
       w.brainId === brainId ? [w.work] : [],
     ),
   );
+  const given = new Set(f.byHand[brainId]);
   return works.flatMap((w) => {
-    const sessions = w.sessions.filter((s) => !read.has(s.id));
+    const sessions = w.sessions.filter(
+      (s) => !read.has(s.id) && (s.folder === undefined || given.has(s.folder)),
+    );
     return sessions.length && !known.has(w.work) ? [{ ...w, sessions }] : [];
   });
 }
@@ -177,7 +188,10 @@ export class WaysQueue {
       f.pending.push(
         ...structuredClone(queued).map((w) => ({ ...w, failures: 0 })),
       );
-      f.trained[brainId] = f.pending.filter(isTraining(brainId)).length;
+      // Of a training that has not ended, the work already read still counts.
+      const goesOn = f.pending.some(isTraining(brainId));
+      f.trained[brainId] =
+        (goesOn ? (f.trained[brainId] ?? 0) : 0) + queued.length;
     });
     return queued;
   }
@@ -214,14 +228,41 @@ export class WaysQueue {
     );
   }
 
-  /** A person says a folder is this brain's project's (then it is no other brain's), or takes that back. */
-  place(brainId: string, folder: string, mine: boolean): Promise<void> {
+  /** A person says a folder is this brain's project's; then it is no other brain's. */
+  place(brainId: string, folder: string): Promise<void> {
     return this.change((f) => {
       for (const [id, folders] of Object.entries(f.byHand))
-        if (mine || id === brainId)
-          f.byHand[id] = folders.filter((x) => !samePath(x, folder));
-      if (mine) (f.byHand[brainId] ??= []).push(folder);
+        f.byHand[id] = folders.filter((x) => !samePath(x, folder));
+      (f.byHand[brainId] ??= []).push(folder);
     });
+  }
+
+  /**
+   * Takes a folder back, spelled as in `placedByHand`, and its sessions that were not read out of the work that waits
+   * or was given up. Returns the waiting work it had sessions of.
+   */
+  async takeBack(brainId: string, folder: string): Promise<string[]> {
+    let had: string[] = [];
+    await this.change((f) => {
+      f.byHand[brainId] = (f.byHand[brainId] ?? []).filter((x) => x !== folder);
+      const without = <W extends WorkToLearn>(works: W[]): W[] =>
+        works.flatMap((w) => {
+          if (w.brainId !== brainId) return [w];
+          const sessions = w.sessions.filter((s) => s.folder !== folder);
+          return sessions.length ? [{ ...w, sessions }] : [];
+        });
+      had = f.pending.flatMap((w) =>
+        w.brainId === brainId && w.sessions.some((s) => s.folder === folder)
+          ? [w.work]
+          : [],
+      );
+      const before = f.pending.filter(isTraining(brainId)).length;
+      f.pending = without(f.pending);
+      f.givenUp = without(f.givenUp);
+      const gone = before - f.pending.filter(isTraining(brainId)).length;
+      f.trained[brainId] = Math.max(0, (f.trained[brainId] ?? 0) - gone);
+    });
+    return had;
   }
 
   /** The work that waits, without what was given up. */

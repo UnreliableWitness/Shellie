@@ -18,9 +18,11 @@ export type Placed = {
   /** `item-<work item>` or `branch-<slug>`, as in a `Sighting`. */
   work: string;
   title: string;
-  /** Set only for a session placed by hand: the brain its folder was given to. */
+  /** Set only for a session placed by hand: the brain its folder was given to, and the folder as it was given. */
   byHandBrainId?: string;
+  byHandFolder?: string;
 };
+type ByHand = { folder: string; brainId: string };
 
 type Top = { commonDir: string; remote: string | null };
 type Worktree = { task: Task; repoId: string; folder: string };
@@ -31,7 +33,9 @@ type Place = {
   /** The tasks whose worktree it is, or is in, oldest first. */
   worktrees: Worktree[];
   repoId: string | null;
-  byHandBrainId: string | null;
+  /** In a repository or a task's folder Shellie knows, so never given by hand. */
+  ours: boolean;
+  byHand: ByHand | null;
 };
 
 /**
@@ -66,8 +70,9 @@ const madeAt = (w: Worktree) => Date.parse(w.task.createdAt) || 0;
  * repository's own, or a task's worktree at or above it. When that worktree is still there, git is asked about what is
  * left above the folder, and has to name the task's repository too.
  *
- * `byHand` never reaches into a repository or a task's worktree Shellie knows: what the rules do not place there stays
- * not placed, or a git that fails would hand it to another brain.
+ * `byHand` is for exactly the folders it names, never one below: that may be another customer's. It never reaches into
+ * a repository or a task's worktree Shellie knows: what the rules do not place there stays not placed (and is not
+ * `assignable`), or a git that fails would hand it to another brain.
  *
  * `found` is without Shellie's own runs (`isOwnRun`), so their folders are not in `notPlaced` either.
  */
@@ -81,13 +86,15 @@ export async function placeSessions(
      * folder, so it has to have a timeout: a git that hangs would hold up the whole listing.
      */
     topOf: (folder: string) => Promise<Top | null>;
-    byHand?: { folder: string; brainId: string }[];
+    byHand?: ByHand[];
+    /** Sessions in these folders or below are left out of both lists (the brains' own). */
+    leaveOut?: string[];
     /** For tests: the path rules of another platform. */
     path?: typeof nodePath;
   },
 ): Promise<{
   placed: Placed[];
-  notPlaced: { folder: string; sessions: number }[];
+  notPlaced: { folder: string; sessions: number; assignable: boolean }[];
 }> {
   const p = d.path ?? nodePath;
   const real = realFolders(p);
@@ -136,6 +143,7 @@ export async function placeSessions(
   );
   const repoFolders = await byKey(d.repos, (r) => r.path);
   const byHand = await byKey(d.byHand ?? [], (h) => h.folder);
+  const leaveOut = await byKey(d.leaveOut ?? [], (folder) => folder);
   /** Every task's folder, one whose repository Shellie no longer has too: never given by hand. */
   const taskFolders = await byKey(
     d.tasks.flatMap((t) => taskWorkspaces(t).map((w) => w.worktreePath)),
@@ -229,25 +237,30 @@ export async function placeSessions(
   const looks = await mapLimit(folders, FOLDERS_AT_ONCE, async (folder) => {
     if (++looked % PER_TICK === 0) await tick();
     const { key } = await look(folder);
+    if (above(leaveOut, key).length) return [folder, null] as const;
     const { worktrees: tasks, repo } = await belongs(folder);
     const ours =
       above(repoFolders, key).length > 0 || above(taskFolders, key).length > 0;
     const place: Place = {
       worktrees: tasks.toSorted((a, b) => madeAt(a) - madeAt(b)),
       repoId: repo?.id ?? null,
-      byHandBrainId: ours
-        ? null
-        : (above(byHand, key)[0]?.items[0].brainId ?? null),
+      ours,
+      byHand: ours ? null : (byHand.get(key)?.[0] ?? null),
     };
     return [folder, { key, place }] as const;
   });
   const places = new Map(looks);
 
   const placed: Placed[] = [];
-  const notPlaced = new Map<string, { folder: string; sessions: number }>();
+  const notPlaced = new Map<
+    string,
+    { folder: string; sessions: number; assignable: boolean }
+  >();
   for (const [i, session] of found.entries()) {
     if ((i + 1) % PER_TICK === 0) await tick();
-    const { key, place } = places.get(session.folder)!;
+    const at = places.get(session.folder);
+    if (!at) continue;
+    const { key, place } = at;
     const [oldest] = place.worktrees;
     if (oldest) {
       // Of several tasks that had the path, the last one made before the session ended.
@@ -265,15 +278,20 @@ export async function placeSessions(
       });
     } else if (place.repoId !== null)
       placed.push({ session, repoId: place.repoId, ...byBranchOrDay(session) });
-    else if (place.byHandBrainId !== null)
+    else if (place.byHand)
       placed.push({
         session,
         repoId: '',
-        byHandBrainId: place.byHandBrainId,
+        byHandBrainId: place.byHand.brainId,
+        byHandFolder: place.byHand.folder,
         ...byBranch(session, p),
       });
     else {
-      const row = notPlaced.get(key) ?? { folder: session.folder, sessions: 0 };
+      const row = notPlaced.get(key) ?? {
+        folder: session.folder,
+        sessions: 0,
+        assignable: !place.ours,
+      };
       row.sessions++;
       notPlaced.set(key, row);
     }

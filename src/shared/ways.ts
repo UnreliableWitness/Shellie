@@ -87,8 +87,13 @@ export type TrainingSurvey = {
   sessions: { claude: number; opencode: number };
   /** The day (`YYYY-MM-DD`) the oldest of those sessions began. */
   from: string | null;
-  /** Folders with sessions that are in no repository Shellie knows, for a person to say whose they are. */
-  notPlaced: { folder: string; sessions: number }[];
+  /**
+   * Folders whose sessions could not be placed. `assignable`: a person can say whose it is; false for one in a
+   * repository or a task's folder Shellie knows, where git did not say so.
+   */
+  notPlaced: { folder: string; sessions: number; assignable: boolean }[];
+  /** The folders a person said are this brain's project's, each without the folders below it. */
+  byHand: string[];
   /** Work with nothing left to read: read before, or given up. Work that waits to be read is in neither count. */
   alreadyRead: number;
   /** For how many days Claude Code keeps sessions; null when its settings do not say (about 30). */
@@ -100,8 +105,16 @@ export type WaysView = {
   /** Whether the brain's skills know ways of working; everything else is empty when not. */
   ready: boolean;
   ways: WayRow[];
-  /** `running` while work of the training waits or is read; `review` when only a person's look is left. */
-  training: { state: 'idle' | 'running' | 'review'; done: number; of: number };
+  /**
+   * `running` while work of the training has a job; `paused` when work is left and none has one (`train` goes on with
+   * it); `review` when only a person's look is left. `reason`: why the last job failed, when paused; null when none did.
+   */
+  training: {
+    state: 'idle' | 'running' | 'paused' | 'review';
+    done: number;
+    of: number;
+    reason: 'sign-in' | 'usage' | 'other' | null;
+  };
   staged: Staged[];
 };
 

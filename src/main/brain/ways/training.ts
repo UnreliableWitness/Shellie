@@ -15,14 +15,15 @@ import {
   type WaysView,
 } from '../../../shared/ways';
 import { readJson } from '../../fsRetry';
-import { samePath } from '../../paths';
-import type { GitClient } from '../../services/GitClient';
+import { isInside, pathKey } from '../../paths';
+import { GitError, type GitClient } from '../../services/GitClient';
 import {
   isOwnRun,
   type FoundSession,
   type OwnRuns,
 } from '../../sessions/allSessions';
 import { placeSessions } from '../../sessions/placeSessions';
+import { realFolders } from '../../sessions/realFolders';
 import { MIN_TYPED } from '../../sessions/workDigest';
 import { withBrainGit } from '../gitMutex';
 import { keepLearnedMany, readWays, saveWay, setWay } from './store';
@@ -33,14 +34,26 @@ const NOT_A_WAY = 'That page is not a way of working.';
 const NOT_OFFERED =
   'That folder is not one of the folders that wait for a project. Look at the sessions again.';
 const TAKEN = 'That folder was already given to another brain.';
+const NOT_BY_HAND =
+  'This folder belongs to a repository Shellie knows; it cannot be given by hand.';
+const NOT_YET = 'Wait until the training has finished, or stop it first.';
 const UNREADABLE = 'What to do with the ways of working could not be read.';
 
+/** How long git may take in one folder: one on a drive that is gone would hold up the survey for good. */
+const GIT_MS = 5_000;
+/** How long git's answer on a folder is kept. */
+const TOP_KEPT_MS = 10 * 60_000;
+
+type TopOf = Parameters<typeof placeSessions>[1]['topOf'];
 type AboutBrain = Pick<Brain, 'id' | 'path' | 'connectionId' | 'project'>;
 
 /** What main gives: the queue and the job, and where the sessions of this computer are found. */
 export type WaysDeps = {
   queue: WaysQueue;
-  hooks: Pick<ReturnType<typeof createWaysHooks>, 'train' | 'stopTraining'>;
+  hooks: Pick<
+    ReturnType<typeof createWaysHooks>,
+    'train' | 'stopTraining' | 'paused' | 'takeBack'
+  >;
   /** Every agent session on this computer. */
   sessions: () => Promise<FoundSession[]>;
   /** How Shellie's own runs are told apart. */
@@ -48,7 +61,7 @@ export type WaysDeps = {
   tasks: () => Task[];
   /** Every registered repository, of all projects. */
   repos: () => Repo[];
-  topOf: Parameters<typeof placeSessions>[1]['topOf'];
+  topOf: TopOf;
   claudeKeepsDays: () => Promise<number | null>;
 };
 
@@ -57,6 +70,41 @@ export async function claudeKeepsDays(file: string): Promise<number | null> {
   const days = (await readJson<{ cleanupPeriodDays?: unknown }>(file))
     ?.cleanupPeriodDays;
   return typeof days === 'number' && Number.isFinite(days) ? days : null;
+}
+
+/** Asks git about a folder for `placeSessions`; null when it is in no repository. Throws when git does not say. */
+export const gitTopOf =
+  (
+    git: Pick<GitClient, 'commonDir' | 'remoteUrl'>,
+    timeoutMs = GIT_MS,
+  ): TopOf =>
+  async (folder) => {
+    let commonDir: string;
+    try {
+      commonDir = await git.commonDir(folder, { timeoutMs });
+    } catch (e) {
+      if (e instanceof GitError && /not a git repository/i.test(e.stderr))
+        return null;
+      throw e;
+    }
+    const remote = await git.remoteUrl(folder, 'origin', { timeoutMs });
+    return { commonDir, remote };
+  };
+
+/** Keeps each folder's answer for `TOP_KEPT_MS`; a failure is not kept. */
+function keptTops(topOf: TopOf, now: () => Date): TopOf {
+  const kept = new Map<string, { at: number; top: ReturnType<TopOf> }>();
+  return (folder) => {
+    const at = now().getTime();
+    const known = kept.get(folder);
+    if (known && at - known.at < TOP_KEPT_MS) return known.top;
+    const top = topOf(folder);
+    kept.set(folder, { at, top });
+    top.catch(() => {
+      if (kept.get(folder)?.top === top) kept.delete(folder);
+    });
+    return top;
+  };
 }
 
 /** A way's words, to tell whether two say the same. */
@@ -71,7 +119,8 @@ export function createWaysActions(
     git: Pick<GitClient, 'run'>;
     /** The ids of the repositories of the brain's project. */
     reposOf: (b: AboutBrain) => string[];
-    brainIds: () => string[];
+    /** Every brain on this computer. */
+    brains: () => Pick<Brain, 'id' | 'path'>[];
     installId: () => Promise<string>;
     now: () => Date;
     event: (name: string, props: TelemetryProps) => void;
@@ -83,7 +132,8 @@ export function createWaysActions(
   ) => d.event('brain.ways', { action, work: 0, ways: 0, dropped: 0, ...n });
 
   /** The folders the last survey of each brain listed: only those can be given to it. */
-  const offered = new Map<string, string[]>();
+  const offered = new Map<string, TrainingSurvey['notPlaced']>();
+  const topOf = keptTops(d.topOf, d.now);
   let listing: Promise<FoundSession[]> | null = null;
   /** People's sessions with enough in them; one listing at a time, which every question meanwhile shares. */
   const peoples = (): Promise<FoundSession[]> =>
@@ -100,13 +150,17 @@ export function createWaysActions(
   const gather = async (b: AboutBrain) => {
     await d.queue.load();
     const found = await peoples();
-    const brains = new Set(d.brainIds());
+    const brains = d.brains();
     const { placed, notPlaced } = await placeSessions(found, {
       tasks: d.tasks(),
       // All of them: what is another project's is placed there, not offered here.
       repos: d.repos(),
-      topOf: d.topOf,
-      byHand: d.queue.byHand().filter((h) => brains.has(h.brainId)),
+      topOf,
+      byHand: d.queue
+        .byHand()
+        .filter((h) => brains.some((x) => x.id === h.brainId)),
+      // What runs in a brain is about the brain: Shellie's own runs, and a person's in its terminal.
+      leaveOut: brains.map((x) => x.path),
     });
     const repos = new Set(d.reposOf(b));
     const works = new Map<string, { title: string; of: typeof placed }>();
@@ -137,6 +191,7 @@ export function createWaysActions(
         sessions: of.map((p) => ({
           agent: p.session.agent,
           id: p.session.id,
+          ...(p.byHandFolder !== undefined && { folder: p.byHandFolder }),
         })),
         repoIds: [...new Set(of.flatMap((p) => p.repoId || []))],
       })),
@@ -155,8 +210,21 @@ export function createWaysActions(
       const ways = await readWays(b.path);
       const staged = d.queue.staged(b.id);
       const { waiting, done, of } = d.queue.training(b.id);
-      const state = waiting ? 'running' : staged.length ? 'review' : 'idle';
-      return { ready: true, ways, training: { state, done, of }, staged };
+      const paused = waiting ? d.hooks.paused(b.id) : null;
+      const state = paused
+        ? 'paused'
+        : waiting
+          ? 'running'
+          : staged.length
+            ? 'review'
+            : 'idle';
+      const training = {
+        state,
+        done,
+        of,
+        reason: paused?.reason ?? null,
+      } as const;
+      return { ready: true, ways, training, staged };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
@@ -164,10 +232,7 @@ export function createWaysActions(
         gather(b),
         d.claudeKeepsDays(),
       ]);
-      offered.set(
-        b.id,
-        notPlaced.map((f) => f.folder),
-      );
+      offered.set(b.id, notPlaced);
       const unread = d.queue.unread(b.id, works);
       const waiting = new Set(d.queue.pending(b.id).map((w) => w.work));
       const sessions = unread.flatMap((w) =>
@@ -186,6 +251,7 @@ export function createWaysActions(
             )
           : null,
         notPlaced,
+        byHand: [...d.queue.placedByHand(b.id)],
         alreadyRead:
           works.filter((w) => !waiting.has(w.work)).length - unread.length,
         claudeKeepsDays: keeps,
@@ -193,7 +259,9 @@ export function createWaysActions(
     },
 
     train: async (b: AboutBrain): Promise<{ work: number }> => {
-      const work = await d.hooks.train(b.id, (await gather(b)).works);
+      const { works } = await gather(b);
+      // Never while ways are being accepted: a job would be told of waiting ways that are pages a moment later.
+      const work = await withBrainGit(b.path, () => d.hooks.train(b.id, works));
       event('train', { work });
       return { work };
     },
@@ -210,16 +278,32 @@ export function createWaysActions(
       if (typeof folder !== 'string' || typeof mine !== 'boolean')
         throw new Error(NOT_OFFERED);
       await d.queue.load();
-      const has = (folders: string[] = []) =>
-        folders.some((f) => samePath(f, folder));
-      if (mine) {
-        const others = d.brainIds().filter((id) => id !== b.id);
-        if (others.some((id) => has(d.queue.placedByHand(id))))
+      // Exactly that folder, however it is spelled: as `placeSessions` compares them.
+      const real = realFolders();
+      const keyOf = async (f: string) => pathKey((await real(f)).real);
+      const key = await keyOf(folder);
+      const find = async (folders: string[]) => {
+        for (const f of folders) if ((await keyOf(f)) === key) return f;
+        return undefined;
+      };
+      const own = await find(d.queue.placedByHand(b.id));
+      if (!mine) {
+        if (own === undefined) return;
+        await d.hooks.takeBack(b.id, own);
+      } else if (own === undefined) {
+        const brains = d.brains();
+        for (const { path } of brains)
+          if (isInside(await keyOf(path), key)) throw new Error(NOT_BY_HAND);
+        const others = brains.filter((x) => x.id !== b.id);
+        if (await find(others.flatMap((x) => d.queue.placedByHand(x.id))))
           throw new Error(TAKEN);
-        if (!has(offered.get(b.id)) && !has(d.queue.placedByHand(b.id)))
-          throw new Error(NOT_OFFERED);
+        const listed = offered.get(b.id) ?? [];
+        const at = await find(listed.map((f) => f.folder));
+        const row = listed.find((f) => f.folder === at);
+        if (!row) throw new Error(NOT_OFFERED);
+        if (!row.assignable) throw new Error(NOT_BY_HAND);
+        await d.queue.place(b.id, folder);
       }
-      await d.queue.place(b.id, folder, mine);
       event('placed');
     },
 
@@ -234,6 +318,8 @@ export function createWaysActions(
       const install = await d.installId();
       const at = d.now();
       const done = await withBrainGit(b.path, async () => {
+        // A job that still reads may name a waiting way as known: it would come after as a second page.
+        if (d.queue.training(b.id).waiting) throw new Error(NOT_YET);
         const staged = d.queue.staged(b.id);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
         const kept = new Set(keep);

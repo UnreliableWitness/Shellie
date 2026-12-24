@@ -235,7 +235,7 @@ describe('placeSessions', () => {
     });
     expect(r).toEqual({
       placed: [],
-      notPlaced: [{ folder: gone, sessions: 1 }],
+      notPlaced: [{ folder: gone, sessions: 1, assignable: false }],
     });
     expect(topOf).not.toHaveBeenCalledWith(gone);
   });
@@ -291,7 +291,7 @@ describe('placeSessions', () => {
       ['api', worktree],
     ]);
     expect(r.notPlaced).toEqual([
-      { folder: path.join(stranger, 'src'), sessions: 1 },
+      { folder: path.join(stranger, 'src'), sessions: 1, assignable: false },
     ]);
   });
 
@@ -481,15 +481,55 @@ describe('placeSessions', () => {
         repos: repos(),
         topOf: noGit,
         byHand: [
-          { folder: root, brainId: 'b1' },
+          { folder: free, brainId: 'b1' },
           { folder: inShop, brainId: 'b1' },
+          { folder: worktreePath, brainId: 'b1' },
         ],
       },
     );
     expect(r.placed.map((p) => [p.session.folder, p.byHandBrainId])).toEqual([
       [free, 'b1'],
     ]);
-    expect(r.notPlaced).toHaveLength(3);
+    expect(r.notPlaced.map((f) => f.assignable)).toEqual([false, false, false]);
+  });
+
+  it('gives by hand exactly the folder, never one below it', async () => {
+    const work = path.join(root, 'work');
+    const customer = path.join(work, 'other-customer');
+    mkdirSync(customer, { recursive: true });
+    const link = path.join(root, 'work-link');
+    symlinkSync(work, link, 'junction');
+    const r = await placeSessions([session(work), session(customer)], {
+      tasks: [],
+      repos: repos(),
+      topOf: noGit,
+      byHand: [
+        { folder: root, brainId: 'b2' },
+        { folder: link, brainId: 'b1' },
+      ],
+    });
+    expect(
+      r.placed.map((p) => [p.session.folder, p.byHandBrainId, p.byHandFolder]),
+    ).toEqual([[work, 'b1', link]]);
+    expect(r.notPlaced).toEqual([
+      { folder: customer, sessions: 1, assignable: true },
+    ]);
+  });
+
+  it('leaves out what is in a brain, and asks git nothing about it', async () => {
+    const brain = path.join(root, 'brain');
+    mkdirSync(path.join(brain, 'wiki'), { recursive: true });
+    topOf.mockClear();
+    expect(
+      await placeSessions([session(brain), session(path.join(brain, 'wiki'))], {
+        tasks: [],
+        repos: repos(),
+        topOf,
+        byHand: [{ folder: brain, brainId: 'b1' }],
+        leaveOut: [brain],
+      }),
+    ).toEqual({ placed: [], notPlaced: [] });
+    expect(topOf).not.toHaveBeenCalled();
   });
 
   it('places a folder it cannot look at only by hand', async () => {
@@ -515,7 +555,7 @@ describe('placeSessions', () => {
         tasks: [],
         repos: repos(),
         topOf,
-        byHand: [{ folder: root, brainId: 'b1' }],
+        byHand: [{ folder: other, brainId: 'b1' }],
       });
       expect(byHand.placed.map((p) => p.byHandBrainId)).toEqual(['b1']);
       expect(topOf).not.toHaveBeenCalled();
@@ -532,7 +572,10 @@ describe('placeSessions', () => {
         repos: repos(),
         topOf: failing,
       });
-      expect(r).toEqual({ placed: [], notPlaced: [{ folder, sessions: 1 }] });
+      expect(r).toEqual({
+        placed: [],
+        notPlaced: [{ folder, sessions: 1, assignable: false }],
+      });
     }
   });
 
@@ -549,8 +592,8 @@ describe('placeSessions', () => {
         repos: repos(),
         topOf,
         byHand: [
-          { folder: root, brainId: 'wide' },
-          { folder: old, brainId: 'b1' },
+          { folder: path.join(old, 'shop'), brainId: 'b1' },
+          { folder: path.join(old, 'My App'), brainId: 'b1' },
         ],
       },
     );
@@ -574,8 +617,8 @@ describe('placeSessions', () => {
     ].filter((s) => !isOwnRun(s, own));
     const r = await placeSessions(found, { tasks: [], repos: [], topOf });
     expect(r.notPlaced).toEqual([
-      { folder: '/gone/b', sessions: 2 },
-      { folder: '/gone/a', sessions: 1 },
+      { folder: '/gone/b', sessions: 2, assignable: true },
+      { folder: '/gone/a', sessions: 1, assignable: true },
     ]);
   });
 
@@ -607,7 +650,7 @@ describe('placeSessions', () => {
       'branch-x',
     ]);
     expect(r.notPlaced).toEqual([
-      { folder: 'C:\\Src\\Shop\\gone', sessions: 1 },
+      { folder: 'C:\\Src\\Shop\\gone', sessions: 1, assignable: false },
     ]);
   });
 

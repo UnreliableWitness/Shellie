@@ -1389,16 +1389,19 @@ export type Channels = {
   };
   /** What the training would read of the sessions on this computer. Nothing is read of what was said. */
   'brain:ways:survey': { args: [brainId: string]; result: TrainingSurvey };
-  /** Starts the training: a background job per piece of work that was not read; how many. */
+  /** Starts the training, or goes on with a paused one: a background job per piece of work; how many were queued. */
   'brain:ways:train': { args: [brainId: string]; result: { work: number } };
-  /** Says that a folder the last survey listed (`notPlaced`) is this brain's project's, or takes that back. */
+  /**
+   * Says that a folder the last survey listed as `assignable` is this brain's project's, or takes that back: its work
+   * that waits is not read then.
+   */
   'brain:ways:place': {
     args: [brainId: string, folder: string, mine: boolean];
     result: void;
   };
   /** Stops the training; what waits for a look stays. */
   'brain:ways:stop': { args: [brainId: string]; result: void };
-  /** The person's look: ids of staged ways (not of their work) to put in the brain and to drop; how many pages. */
+  /** The person's look: ids of staged ways (not of their work) to put in the brain and to drop; how many pages. Refused while the training runs or is paused. */
   'brain:ways:accept': {
     args: [brainId: string, keep: string[], drop: string[]];
     result: { ways: number };

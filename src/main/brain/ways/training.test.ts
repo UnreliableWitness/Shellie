@@ -4,11 +4,11 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../../shared/brain';
 import type { Repo, Task } from '../../../shared/types';
-import { GitClient } from '../../services/GitClient';
+import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { readSightings, readWays, setWay } from './store';
-import { claudeKeepsDays, createWaysActions } from './training';
+import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
 import { createWaysHooks } from './waysHooks';
 import { stagedKey, WaysQueue } from './WaysQueue';
 
@@ -90,10 +90,8 @@ function setup(sessions: FoundSession[]) {
     sessionIds: new Set(['bot-1']),
     titles: [],
   };
-  const topOf = async (folder: string) => ({
-    commonDir: await git.commonDir(folder),
-    remote: null,
-  });
+  const topOf = vi.fn(gitTopOf(git));
+  const clock = { now: NOW };
   const actions = createWaysActions({
     git,
     queue,
@@ -108,14 +106,22 @@ function setup(sessions: FoundSession[]) {
       ] as Repo[],
     // Brain b1 is of the shop, b2 of the other project.
     reposOf: (b) => (b.id === 'b1' ? ['r1'] : ['r2']),
-    brainIds: () => ['b1', 'b2'],
+    brains: () => [
+      { id: 'b1', path: brainDir },
+      { id: 'b2', path: path.join(data, 'brain-2') },
+    ],
     topOf,
     claudeKeepsDays: async () => 30,
     installId: async () => 'aaaaaaaa-1111',
-    now: () => new Date(NOW),
+    now: () => new Date(clock.now),
     event: (name, props) => events.push([name, props]),
   });
-  return { queue, hooks, jobs, events, actions, sessions };
+  /** As the runner ends a job. */
+  const fail = (job: BrainJob, reason: BrainJob['reason']) => {
+    Object.assign(job, { status: 'failed', failedIn: 'agent', reason });
+    hooks.afterJob(job);
+  };
+  return { queue, hooks, jobs, events, actions, sessions, topOf, clock, fail };
 }
 const commits = async () =>
   Number((await git.run(brainDir, ['rev-list', '--count', 'HEAD'])).trim());
@@ -138,7 +144,8 @@ describe('the training', () => {
       work: 2,
       sessions: { claude: 2, opencode: 1 },
       from: '2026-12-15',
-      notPlaced: [{ folder: loose, sessions: 1 }],
+      notPlaced: [{ folder: loose, sessions: 1, assignable: true }],
+      byHand: [],
       alreadyRead: 0,
       claudeKeepsDays: 30,
     });
@@ -160,6 +167,7 @@ describe('the training', () => {
     expect(await t.actions.survey(one)).toMatchObject({
       work: 1,
       notPlaced: [],
+      byHand: [loose],
     });
     // Offered to the other brain before: it may not take it now.
     await expect(t.actions.place(two, loose, true)).rejects.toThrow(
@@ -175,7 +183,149 @@ describe('the training', () => {
     ]);
     await t.actions.place(one, loose, false);
     expect(t.queue.placedByHand('b1')).toEqual([]);
+    // Its work is not read any more.
+    expect(t.queue.pending('b1')).toEqual([]);
+    expect(t.jobs.map((j) => j.status)).toEqual(['stopped']);
     expect((await t.actions.survey(two)).notPlaced).toHaveLength(1);
+  });
+
+  it('takes back only the folder’s own sessions of work it shares, and keeps what waits for a look', async () => {
+    const loose = path.join(data, 'loose');
+    await fs.mkdir(loose);
+    const t = setup([
+      session({ id: 'l', folder: loose, branch: 'x' }),
+      session({ id: 'r', branch: 'x' }),
+    ]);
+    const one = brain('b1');
+    await t.actions.survey(one);
+    await t.actions.place(one, loose, true);
+    await t.actions.train(one);
+    await t.queue.stageDone(
+      'b1',
+      { work: 'w', title: 'w', ways: [way('a')] },
+      [],
+    );
+    await t.actions.place(one, loose, false);
+    expect(t.queue.pending('b1').map((w) => w.sessions)).toEqual([
+      [{ agent: 'claude', id: 'r' }],
+    ]);
+    // The job that was told of both is stopped, another reads what is left.
+    expect(t.jobs.map((j) => j.status)).toEqual(['stopped', 'queued']);
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.queue.training('b1')).toEqual({ waiting: 1, done: 0, of: 1 });
+  });
+
+  it('gives by hand neither a folder in a repository it knows nor a brain’s', async () => {
+    const gone = path.join(shop, 'gone');
+    const inBrain = path.join(brainDir, 'wiki');
+    await fs.mkdir(inBrain);
+    const t = setup([session({ folder: gone }), session({ folder: inBrain })]);
+    const s = await t.actions.survey(brain('b1'));
+    expect(s.notPlaced).toEqual([
+      { folder: gone, sessions: 1, assignable: false },
+    ]);
+    for (const folder of [gone, inBrain, brainDir])
+      await expect(t.actions.place(brain('b1'), folder, true)).rejects.toThrow(
+        'it cannot be given by hand',
+      );
+    expect(t.queue.byHand()).toEqual([]);
+  });
+
+  it('a folder below one given by hand stays free for another brain', async () => {
+    const work = path.join(data, 'work');
+    const customer = path.join(work, 'other-customer');
+    await fs.mkdir(customer, { recursive: true });
+    const t = setup([
+      session({ folder: work, branch: null }),
+      session({ folder: customer, branch: null }),
+    ]);
+    const [one, two] = [brain('b1'), brain('b2')];
+    await t.actions.survey(one);
+    await t.actions.survey(two);
+    await t.actions.place(one, work, true);
+    expect(await t.actions.survey(one)).toMatchObject({
+      work: 1,
+      notPlaced: [{ folder: customer }],
+    });
+    await t.actions.place(two, customer, true);
+    expect((await t.actions.survey(one)).work).toBe(1);
+    expect((await t.actions.survey(two)).work).toBe(1);
+  });
+
+  it('is paused after a usage limit, says why, and goes on where it was', async () => {
+    const t = setup(
+      ['a', 'b', 'c'].map((branch, i) =>
+        session({ id: branch, branch, last: NOW - i * DAY }),
+      ),
+    );
+    const one = brain('b1');
+    await t.actions.train(one);
+    await t.queue.stageDone(
+      'b1',
+      { work: 'branch-a', title: 'a', ways: [way('one')] },
+      ['a'],
+    );
+    t.jobs[0].status = 'done';
+    t.fail(t.jobs[1], 'out-of-usage');
+    expect((await t.actions.view(one)).training).toEqual({
+      state: 'running',
+      done: 1,
+      of: 3,
+      reason: null,
+    });
+    t.fail(t.jobs[2], 'not-signed-in');
+    expect((await t.actions.view(one)).training).toEqual({
+      state: 'paused',
+      done: 1,
+      of: 3,
+      reason: 'sign-in',
+    });
+    const [staged] = t.queue.staged('b1')[0].ways;
+    await expect(t.actions.accept(one, [staged.id], [])).rejects.toThrow(
+      'Wait until the training has finished, or stop it first.',
+    );
+    t.sessions.push(session({ id: 'd', branch: 'd' }));
+    expect(await t.actions.train(one)).toEqual({ work: 3 });
+    expect(t.jobs.slice(3).map((j) => j.input)).toEqual([
+      '{"work":"branch-b"}',
+      '{"work":"branch-c"}',
+      '{"work":"branch-d"}',
+    ]);
+    expect((await t.actions.view(one)).training).toEqual({
+      state: 'running',
+      done: 1,
+      of: 4,
+      reason: null,
+    });
+    expect(await t.actions.train(one)).toEqual({ work: 0 });
+    await expect(t.actions.accept(one, [staged.id], [])).rejects.toThrow();
+    t.fail(t.jobs[3], 'out-of-usage');
+    t.fail(t.jobs[4], 'out-of-usage');
+    t.fail(t.jobs[5], 'out-of-usage');
+    expect((await t.actions.view(one)).training.reason).toBe('usage');
+  });
+
+  it('asks git about a folder once in ten minutes, but again after a failure', async () => {
+    const loose = path.join(data, 'loose');
+    await fs.mkdir(loose);
+    const t = setup([session({ folder: loose }), session({})]);
+    const real = gitTopOf(git);
+    let failed = false;
+    t.topOf.mockImplementation(async (folder) => {
+      if (folder !== loose || failed) return real(folder);
+      failed = true;
+      throw new GitTimeoutError('git timed out');
+    });
+    await t.actions.survey(brain('b1'));
+    const asked = t.topOf.mock.calls.length;
+    await t.actions.survey(brain('b1'));
+    // Only the one that failed.
+    expect(t.topOf.mock.calls.length).toBe(asked + 1);
+    await t.actions.survey(brain('b2'));
+    expect(t.topOf.mock.calls.length).toBe(asked + 1);
+    t.clock.now += 11 * 60_000;
+    await t.actions.survey(brain('b1'));
+    expect(t.topOf.mock.calls.length).toBeGreaterThan(asked + 1);
   });
 
   it('queues only this project’s unread work, newest first, once', async () => {
@@ -206,7 +356,7 @@ describe('the training', () => {
       t.actions.train(brain('b1')),
       t.actions.train(brain('b1')),
     ]);
-    expect(both).toEqual([{ work: 2 }, { work: 0 }]);
+    expect(both.map((r) => r.work).toSorted()).toEqual([0, 2]);
     expect(t.jobs.map((j) => j.input)).toEqual([
       '{"work":"branch-c"}',
       '{"work":"branch-a"}',
@@ -375,6 +525,39 @@ describe('the training', () => {
     await expect(
       t.actions.set(brain('b1'), 'wiki/way-a.md', 'gone' as never),
     ).rejects.toThrow();
+  });
+});
+
+describe('gitTopOf', () => {
+  it('gives git a time limit, and tells no repository from no answer', async () => {
+    const commonDir = vi.fn(async () => '/made-up/.git');
+    const remoteUrl = vi.fn(async () => 'https://example.test/x.git');
+    const topOf = gitTopOf({ commonDir, remoteUrl });
+    expect(await topOf('/made-up')).toEqual({
+      commonDir: '/made-up/.git',
+      remote: 'https://example.test/x.git',
+    });
+    expect(commonDir).toHaveBeenCalledWith('/made-up', { timeoutMs: 5000 });
+    expect(remoteUrl).toHaveBeenCalledWith('/made-up', 'origin', {
+      timeoutMs: 5000,
+    });
+    commonDir.mockRejectedValueOnce(
+      new GitError([], 'fatal: not a git repository', 128),
+    );
+    expect(await topOf('/made-up')).toBeNull();
+    remoteUrl.mockRejectedValueOnce(new GitTimeoutError('late'));
+    await expect(topOf('/made-up')).rejects.toThrow('late');
+  });
+
+  it('a git past its time limit throws in both calls', async () => {
+    const client = new GitClient();
+    const run = vi
+      .spyOn(client, 'run')
+      .mockRejectedValue(new GitTimeoutError('late'));
+    const o = { timeoutMs: 50 };
+    await expect(client.commonDir(data, o)).rejects.toThrow('late');
+    await expect(client.remoteUrl(data, 'origin', o)).rejects.toThrow('late');
+    expect(run.mock.calls.map((c) => c[2])).toEqual([o, o]);
   });
 });
 
