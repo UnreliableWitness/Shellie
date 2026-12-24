@@ -68,19 +68,18 @@ describe('reviewRows', () => {
         page: PAGE,
         when: 'it is 1',
         steps,
-        contested: false,
       },
     ]);
   });
 
-  it('gives each change of one page a row, and says so', () => {
+  it('gives each change of one page a row', () => {
     const s = staged(PAGE, PAGE, null);
     for (const i of [0, 1])
       s[i].ways[0].steps = [{ do: `Do ${i}.`, needs: '', outside: false }];
-    expect(rowsOf(s).map((r) => [r.key, r.contested])).toEqual([
-      ['0', true],
-      ['1', true],
-      ['2', false],
+    expect(rowsOf(s).map((r) => [r.key, r.page])).toEqual([
+      ['0', PAGE],
+      ['1', PAGE],
+      ['2', null],
     ]);
   });
 

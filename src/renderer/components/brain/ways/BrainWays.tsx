@@ -155,6 +155,7 @@ export function BrainWays({
         view={view}
         drafts={words}
         words={looked}
+        shown={shown}
         onWords={(id, w) => setLooked((was) => new Map(was).set(id, w))}
         reread={reread}
         onDone={toBody}

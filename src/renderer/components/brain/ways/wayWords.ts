@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   cleanSteps,
+  sameSteps,
   WAY_LIMITS,
   wayLine,
   whenOf,
@@ -53,6 +54,32 @@ export const cleanWords = (w: WayWords): WayWords => ({
 
 export const sameWords = (a: WayWords, b: WayWords): boolean =>
   JSON.stringify(cleanWords(a)) === JSON.stringify(cleanWords(b));
+
+const sameStep = (a: WayStep, b: WayStep) => sameSteps([a], [b]);
+const sameDo = (a: WayStep, b: WayStep) =>
+  sameStep(
+    { ...a, needs: '', outside: false },
+    { ...b, needs: '', outside: false },
+  );
+
+/** What differs between a way's steps and those proposed: a mark per step, null for one that stays. */
+export function stepMarks(now: WayStep[], proposed: WayStep[]) {
+  const left = now.map((s) =>
+    proposed.some((p) => sameDo(s, p)) ? null : 'Left out',
+  );
+  const changed = proposed.map((p) =>
+    now.some((s) => sameStep(s, p))
+      ? null
+      : now.some((s) => sameDo(s, p))
+        ? 'Changed'
+        : 'New',
+  );
+  const moved =
+    now.length === proposed.length &&
+    ![...left, ...changed].some(Boolean) &&
+    !sameSteps(now, proposed);
+  return { left, changed, moved };
+}
 
 /** What the words still lack, in plain words; null when they can be kept. */
 export function lacking(w: WayWords): string | null {

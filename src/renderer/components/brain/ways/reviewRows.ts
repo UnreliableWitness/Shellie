@@ -20,8 +20,6 @@ export type ReviewRow = {
   ends: string;
   /** The tasks it was found in. */
   tasks: { work: string; title: string }[];
-  /** Another row proposes a change of the same page: only the first ticked one is taken. */
-  contested: boolean;
 };
 
 /** `known` of a way that repeats another staged one (`stagedKey` in main). */
@@ -71,16 +69,63 @@ export function reviewRows(
         steps: root.steps,
         ends: root.ends,
         tasks: [],
-        contested: false,
       };
       rows.set(key, row);
       row.ids.push(w.id);
       if (!row.tasks.some((t) => t.work === work))
         row.tasks.push({ work, title });
     }
-  const all = [...rows.values()];
-  const changes = all.filter((r) => r.kind === 'change');
-  for (const r of changes)
-    r.contested = changes.some((o) => o !== r && o.page === r.page);
-  return { rows: all, removed };
+  return { rows: [...rows.values()], removed };
+}
+
+/** What a person ticked and unticked, by row. */
+export type Ticks = ReadonlyMap<string, boolean>;
+
+/** The ticks a look opens with: all of it, but of the changes of one page only the first. */
+export function firstTicks(rows: ReviewRow[]): Ticks {
+  const asked = new Set<string>();
+  return new Map(
+    rows.map((r) => {
+      const later = r.kind === 'change' && asked.has(r.page ?? '');
+      if (r.kind === 'change') asked.add(r.page ?? '');
+      return [r.key, !later];
+    }),
+  );
+}
+
+/**
+ * How a row stands. `held`: an earlier change of its page is ticked, and main takes one at a time; `late`: it came in
+ * after the look was opened and a person did nothing with it yet. Neither is sent.
+ */
+export type RowState = 'ticked' | 'unticked' | 'held' | 'late';
+
+export function rowStates(
+  rows: ReviewRow[],
+  opened: Ticks,
+  ticks: Ticks,
+): Map<string, RowState> {
+  const taken = new Set<string>();
+  return new Map(
+    rows.map((r): [string, RowState] => {
+      const page = r.kind === 'change' ? r.page : null;
+      if (page !== null && taken.has(page)) return [r.key, 'held'];
+      const on = ticks.get(r.key) ?? opened.get(r.key);
+      if (on && page !== null) taken.add(page);
+      return [r.key, on ? 'ticked' : on === false ? 'unticked' : 'late'];
+    }),
+  );
+}
+
+/** The ticks after a person set one: ticking a change unticks the others of its page. */
+export function tickRow(
+  rows: ReviewRow[],
+  ticks: Ticks,
+  row: ReviewRow,
+  on: boolean,
+): Ticks {
+  const next = new Map(ticks);
+  if (on && row.kind === 'change')
+    for (const r of rows)
+      if (r.kind === 'change' && r.page === row.page) next.set(r.key, false);
+  return next.set(row.key, on);
 }

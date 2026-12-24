@@ -12,14 +12,27 @@ export const Worded = ({ text }: { text: string }) =>
 
 const OUTSIDE = 'Reaches another system';
 
-/** What a way says to do and how it ends well. */
-export function WayText({ steps, ends }: { steps: WayStep[]; ends: string }) {
+/** What a way says to do and how it ends well. `marks`: what to say of a step beside it. */
+export function WayText({
+  steps,
+  ends,
+  marks,
+}: {
+  steps: WayStep[];
+  ends: string;
+  marks?: (string | null)[];
+}) {
   const end = endsOf(ends);
   return (
     <>
       <ol className="brain-way-steps">
         {steps.map((s, i) => (
           <li key={i}>
+            {marks?.[i] && (
+              <>
+                <span className="tag tag-warn">{marks[i]}</span>{' '}
+              </>
+            )}
             <Worded text={s.do} />{' '}
             {s.outside && (
               <span className="brain-way-outside">

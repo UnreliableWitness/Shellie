@@ -35,6 +35,7 @@ export function useOpener(
 export function WayForm({
   draft,
   onDraft,
+  labelledBy,
   busy = false,
   save = 'Save',
   onSave,
@@ -42,6 +43,8 @@ export function WayForm({
 }: {
   draft: WayDraft;
   onDraft: (patch: Partial<WayDraft>) => void;
+  /** The id of the heading of the way it changes. */
+  labelledBy: string;
   busy?: boolean;
   /** What the button that keeps the words says. */
   save?: string;
@@ -138,6 +141,7 @@ export function WayForm({
     <form
       ref={form}
       className="brain-way-words"
+      aria-labelledby={labelledBy}
       onSubmit={(e) => {
         e.preventDefault();
         if (!lacks) onSave(cleanWords(draft));

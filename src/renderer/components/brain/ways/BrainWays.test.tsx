@@ -928,6 +928,23 @@ describe('BrainWays: a way as steps', () => {
     );
   });
 
+  it('leaves a backtick without its pair as it is', async () => {
+    setup(view({ ways: [way('x', { ...steps('Run `one` and `two.') })] }));
+    const li = (await card('When it is x')).querySelector('ol > li')!;
+    expect(li).toHaveTextContent('Run one and `two.');
+    expect(li.querySelectorAll('code')).toHaveLength(1);
+  });
+
+  it('says of a way that does not read as steps that bots do not get it', async () => {
+    setup(view({ ways: [way('x', { loose: true }), way('y')] }));
+    const said =
+      'This page is not written as numbered steps, so bots do not get it. Open Change and save it to put that right.';
+    expect(
+      within(await card('When it is x')).getByText(said),
+    ).toBeInTheDocument();
+    expect(within(await card('When it is y')).queryByText(said)).toBeNull();
+  });
+
   it('never shows the title of a way', async () => {
     setup(view({ ways: [way('x', { when: '', title: 'Secret title' })] }));
     await card('A way that does not say when it applies');
@@ -1082,6 +1099,30 @@ describe('BrainWays: the look', () => {
       },
     ],
   });
+  const HELD =
+    'Only one change of a way is taken at a time. You are asked about this one after.';
+  /** What waits once more ways came in: the new one first, as main may list it. */
+  const LATE: WaysView = {
+    ...LOOK,
+    staged: [
+      {
+        id: 's0',
+        work: 'item-9',
+        title: 'Late task',
+        from: 'training',
+        ways: [
+          {
+            id: 'late',
+            known: null,
+            title: '',
+            when: 'it came in late',
+            ...steps('Late.'),
+          },
+        ],
+      },
+      ...LOOK.staged,
+    ],
+  };
   const row = async (list: string, at = 0) =>
     within(
       (await screen.findByRole('list', { name: list })).children[
@@ -1122,12 +1163,11 @@ describe('BrainWays: the look', () => {
     expect(
       second.getByRole('group', { name: 'As proposed' }),
     ).toHaveTextContent('When a total is wrong');
-    for (const r of [first, second])
-      expect(
-        r.getByText(
-          'Another change for this way waits too; they are taken one at a time.',
-        ),
-      ).toBeInTheDocument();
+    expect(first.queryByText(HELD)).toBeNull();
+    expect(second.getByText(HELD)).toBeInTheDocument();
+    expect(second.getByRole('checkbox')).toBeDisabled();
+    expect(second.getByRole('checkbox')).not.toBeChecked();
+    expect(second.getByRole('checkbox')).toHaveAccessibleDescription(HELD);
   });
 
   it("sends the words a person made of it, with the way's own id", async () => {
@@ -1157,7 +1197,6 @@ describe('BrainWays: the look', () => {
         },
         { id: 'n2' },
         { id: 'p' },
-        { id: 'q' },
       ],
       [],
     ]);
@@ -1186,7 +1225,6 @@ describe('BrainWays: the look', () => {
       { id: 'n', way: { when: 'an export is late' } },
       { id: 'n2' },
       { id: 'p' },
-      { id: 'q' },
     ]);
   });
 
@@ -1204,23 +1242,27 @@ describe('BrainWays: the look', () => {
     expect(screen.getByText('Look at the queue.')).toBeInTheDocument();
   });
 
-  it('says what still waits, in rows', async () => {
+  it('says what still waits, in rows, until none of it is listed', async () => {
+    const [first, second] = LOOK.staged;
     const s = setup(LOOK, {
       'brain:ways:accept': () => {
         s.now.view = {
           ...LOOK,
-          staged: [{ ...LOOK.staged[1], ways: [LOOK.staged[1].ways[1]] }],
+          staged: [{ ...first, ways: [first.ways[0]] }, second],
         };
-        return { ways: 1, changes: 1, left: 1 };
+        // The new way and the one that repeats it.
+        return { ways: 0, changes: 1, left: 2 };
       },
     });
-    await screen.findByText('3 of 3 ticked');
+    await screen.findByText('2 of 2 ticked');
     await click('Add to the brain');
     expect(
       await screen.findByText('1 way still waits: try again.'),
     ).toBeInTheDocument();
-    expect(screen.getByText('1 of 1 ticked')).toBeInTheDocument();
-    expect(screen.queryByText(/^Another change/)).toBeNull();
+    s.now.view = { ...LOOK, staged: [{ ...second, ways: [second.ways[1]] }] };
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(screen.queryByText(/still wait/)).toBeNull());
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
   });
 
   it('says so too when main does not list what waits, and lets go of the keyboard', async () => {
@@ -1230,7 +1272,7 @@ describe('BrainWays: the look', () => {
         return { ways: 1, changes: 0, left: 2 };
       },
     });
-    await screen.findByText('3 of 3 ticked');
+    await screen.findByText('2 of 2 ticked');
     await click('Add to the brain');
     expect(
       await screen.findByText(/^2 ways still wait: the page in the brain/),
@@ -1240,6 +1282,239 @@ describe('BrainWays: the look', () => {
       expect(
         screen.getByRole('region', { name: 'Ways of working' }),
       ).toHaveFocus(),
+    );
+  });
+
+  it('takes one change of a way at a time, and never the next by itself', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => {
+        s.now.view = {
+          ...LOOK,
+          staged: [{ ...LOOK.staged[1], ways: [LOOK.staged[1].ways[1]] }],
+        };
+        return { ways: 1, changes: 1, left: 0 };
+      },
+    });
+    await screen.findByText('2 of 2 ticked');
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'n' }, { id: 'n2' }, { id: 'p' }],
+      [],
+    ]);
+    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
+    const next = (await row('Proposed changes')).getByRole('checkbox');
+    expect(next).toBeEnabled();
+    expect(next).not.toBeChecked();
+    expect(screen.queryByText(HELD)).toBeNull();
+    expect(screen.queryByText(/still wait/)).toBeNull();
+    // Pressed again it keeps nothing.
+    await click('Leave all of them out');
+    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
+    expect(calls[1].args).toEqual(['b1', [], ['q']]);
+  });
+
+  it('lets a person take the second change instead of the first', async () => {
+    const { args } = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
+    });
+    const first = (await row('Proposed changes')).getByRole('checkbox');
+    const second = (await row('Proposed changes', 1)).getByRole('checkbox');
+    await userEvent.click(first);
+    expect(second).toBeEnabled();
+    expect(second).not.toBeChecked();
+    await userEvent.click(second);
+    // The first one again: the second waits for its turn, and is not ticked when it comes.
+    await userEvent.click(first);
+    expect(second).toBeDisabled();
+    await userEvent.click(first);
+    expect(second).not.toBeChecked();
+    await userEvent.click(second);
+    await click('Add to the brain');
+    expect(args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'n' }, { id: 'n2' }, { id: 'q' }],
+      ['p'],
+    ]);
+  });
+
+  it('neither sends nor drops a way that came in during the look', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
+    });
+    await screen.findByText('2 of 2 ticked');
+    s.now.view = LATE;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    expect(await screen.findByText('2 of 3 ticked')).toBeInTheDocument();
+    const late = await row('New');
+    expect(late.getByRole('checkbox')).not.toBeChecked();
+    expect(late.getByText('New since you opened this')).toBeInTheDocument();
+    expect(screen.getAllByText('New since you opened this')).toHaveLength(1);
+    expect(
+      screen.getByText(
+        '1 way came in since you opened this. It stays here unless you tick it.',
+      ),
+    ).toBeInTheDocument();
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'n' }, { id: 'n2' }, { id: 'p' }],
+      [],
+    ]);
+  });
+
+  it('takes a way that came in once it was ticked, without its mark', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
+    });
+    await screen.findByText('2 of 2 ticked');
+    s.now.view = LATE;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await screen.findByText('New since you opened this');
+    const box = (await row('New')).getByRole('checkbox');
+    await userEvent.click(box);
+    expect(screen.queryByText('New since you opened this')).toBeNull();
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')?.[1]).toContainEqual({ id: 'late' });
+    // Touched and left unticked, it is dropped like any other.
+    await userEvent.click(box);
+    await click('Add to the brain');
+    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
+    expect(calls[1].args[2]).toEqual(['late']);
+  });
+
+  it('ticks what came in before the tab was first shown', async () => {
+    const s = setup(view());
+    await section('Pinned · 1');
+    s.rerender(<Host shown={false} />);
+    s.now.view = LOOK;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await screen.findByRole('checkbox', { name: /late/, hidden: true });
+    s.rerender(<Host shown />);
+    expect(await screen.findByText('2 of 2 ticked')).toBeInTheDocument();
+    expect(screen.queryByText('New since you opened this')).toBeNull();
+  });
+
+  /** One proposed change of the invoice way, to these steps. */
+  const proposing = (to: WayRow['steps']): WaysView => ({
+    ...LOOK,
+    staged: [
+      {
+        ...LOOK.staged[0],
+        ways: [{ ...LOOK.staged[0].ways[1], steps: to, ends: INVOICE.ends }],
+      },
+    ],
+  });
+  const columns = async () => {
+    const r = await row('Proposed changes');
+    return ['As the brain has it', 'As proposed'].map((name) =>
+      within(within(r.getByRole('group', { name })).getByRole('list'))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    );
+  };
+
+  it('marks what differs in a proposed change', async () => {
+    setup(
+      view(
+        proposing([
+          { ...INVOICE.steps[0], needs: 'Another sign-in.' },
+          INVOICE.steps[1],
+          { do: 'Tell the reporter.', needs: '', outside: false },
+        ]),
+      ),
+    );
+    const [now, then] = await columns();
+    expect(now.map((t) => /Left out/.test(t))).toEqual([false, false, true]);
+    expect(then.map((t) => /Changed|New/.exec(t)?.[0])).toEqual([
+      'Changed',
+      undefined,
+      'New',
+    ]);
+    expect(screen.queryByText(/another order/)).toBeNull();
+  });
+
+  it('says so when only the order of the steps differs', async () => {
+    setup(view(proposing(INVOICE.steps.toReversed())));
+    const all = (await columns()).flat().join();
+    expect(all).not.toMatch(/Left out|Changed|New/);
+    expect(
+      screen.getByText('The same steps, in another order.'),
+    ).toBeInTheDocument();
+  });
+
+  it('sends a proposed change as edited, and drops an edited one that is unticked', async () => {
+    const { args, count, emit } = setup(LOOK, {
+      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
+    });
+    const edit = async (list: string, what: string) => {
+      const r = await row(list);
+      await userEvent.click(
+        r.getByRole('button', { name: 'Change the words' }),
+      );
+      fireEvent.change(box('Step 1: what to do'), { target: { value: what } });
+      await click('Done');
+    };
+    await edit('New', 'Look twice.');
+    await edit('Proposed changes', 'Ask the team.');
+    // What was made of them stands when the brain changes.
+    const reads = count('brain:ways:view');
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(count('brain:ways:view')).toBe(reads + 1));
+    expect(screen.getByText('Look twice.')).toBeInTheDocument();
+    expect(screen.getByText('Ask the team.')).toBeInTheDocument();
+    await userEvent.click((await row('New')).getByRole('checkbox'));
+    await click('Add to the brain');
+    expect(args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: 'p', way: { when: INVOICE.when, ...steps('Ask the team.') } }],
+      ['n', 'n2'],
+    ]);
+  });
+
+  it('names a form by the way it changes', async () => {
+    setup(LOOK);
+    await userEvent.click(
+      (await row('New')).getByRole('button', { name: 'Change the words' }),
+    );
+    expect(
+      screen.getByRole('form', { name: 'When the export of Acme is late' }),
+    ).toBeInTheDocument();
+    await press('When a total on an invoice is wrong', 'Change');
+    expect(
+      screen.getByRole('form', {
+        name: 'When a total on an invoice is wrong',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows code in the line that says what a way lacks', async () => {
+    const [first] = LOOK.staged;
+    setup({
+      ...LOOK,
+      staged: [
+        { ...first, ways: [{ ...first.ways[0], when: 'run `npm test`' }] },
+      ],
+    });
+    await userEvent.click(
+      (await row('New')).getByRole('button', { name: 'Change the words' }),
+    );
+    await click('Remove step 1');
+    await click('Add to the brain');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'When run npm test: A way needs at least one step. Or untick it.',
+    );
+    expect(within(alert).getByText('npm test').tagName).toBe('CODE');
+  });
+
+  it('says what the ticked figure counts', async () => {
+    setup(LOOK);
+    await userEvent.hover(
+      await screen.findByRole('button', { name: 'Help: What is ticked' }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.',
     );
   });
 });

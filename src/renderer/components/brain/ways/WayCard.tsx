@@ -67,15 +67,14 @@ export function WayCard({
   );
 
   return (
-    <li
-      className="brain-way"
-      aria-labelledby={draft ? undefined : id}
-      aria-label={draft ? whenLine(way) : undefined}
-      tabIndex={-1}
-    >
+    <li className="brain-way" aria-labelledby={id} tabIndex={-1}>
+      <h3 id={id}>
+        <Worded text={whenLine(way)} />
+      </h3>
       {draft ? (
         <WayForm
           draft={draft}
+          labelledBy={id}
           onDraft={onDraft}
           busy={busy !== null}
           onCancel={() => {
@@ -92,10 +91,13 @@ export function WayCard({
         />
       ) : (
         <>
-          <h3 id={id}>
-            <Worded text={whenLine(way)} />
-          </h3>
           <WayText steps={way.steps} ends={way.ends} />
+          {way.loose && (
+            <p className="muted small">
+              This page is not written as numbered steps, so bots do not get it.
+              Open Change and save it to put that right.
+            </p>
+          )}
           <div className="brain-way-foot">
             <SeenIn tasks={way.seenIn} />
             {way.state === 'removed' ? (
