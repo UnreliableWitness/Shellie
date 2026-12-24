@@ -1,8 +1,9 @@
-import type {
-  Staged,
-  StagedWay,
-  WayRow,
-  WayStep,
+import {
+  canMerge,
+  type Staged,
+  type StagedWay,
+  type WayRow,
+  type WayStep,
 } from '../../../../shared/ways';
 
 /** One way to look at: a staged way with those that repeat it. */
@@ -24,8 +25,8 @@ export type ReviewRow = {
   /** The pages a merge folds into `page`; none for any other row. */
   drop: string[];
   /**
-   * It can only be left out: a change of a way that was folded into another, or a merge whose ways are no longer as
-   * they were proposed. Main itself refuses fewer merges.
+   * It can only be left out: a change of a way that was folded into another, or a merge that main would refuse
+   * (`canMerge`).
    */
   lost: boolean;
   /** The tasks it was found in. */
@@ -65,14 +66,6 @@ export function reviewRows(
       at = next;
     }
   };
-  /** Whether each of these can still go: no page that went, and none whose words or place a person chose. */
-  const canGo = (drop: string[]): boolean =>
-    drop.every((p) => {
-      const w = pages.get(p);
-      return (
-        w && w.state !== 'removed' && w.state !== 'pinned' && !w.setByPerson
-      );
-    });
   const rows = new Map<string, ReviewRow>();
   const removed: string[] = [];
   for (const { work, title, from, ways: found } of staged)
@@ -106,9 +99,7 @@ export function reviewRows(
         steps: root.steps,
         ends: root.ends,
         drop: merge?.drop ?? [],
-        lost: merge
-          ? !own || own.state === 'removed' || !canGo(merge.drop)
-          : kind === 'change' && !!into,
+        lost: merge ? !canMerge(merge, pages) : kind === 'change' && !!into,
         tasks: [],
         reviews: [],
         weekly: false,

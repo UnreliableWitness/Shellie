@@ -1307,6 +1307,24 @@ describe('the look', () => {
       expect(t.queue.staged('b1')[0].ways).toMatchObject([{ known: C }]);
     });
 
+    it('of the weekly look, left out when it was no longer possible, may be proposed again', async () => {
+      const t = await withThree();
+      const week = {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [merge(PAGE, B), merge(PAGE, C)],
+      };
+      await t.queue.stageReflect('b1', week);
+      await t.actions.set(one(), B, 'pinned');
+      await t.actions.accept(one(), [], waiting(t));
+      expect(waiting(t)).toEqual([]);
+      await t.actions.set(one(), B, null);
+      expect(await t.queue.stageReflect('b1', week)).toBe(1);
+      expect(t.queue.staged('b1')[0].ways).toMatchObject([
+        { merge: { keep: PAGE, drop: [B] } },
+      ]);
+    });
+
     it('left out, it changes nothing', async () => {
       const t = await withThree();
       const [m] = await stage(t, 'merges', [merge(PAGE, B)]);

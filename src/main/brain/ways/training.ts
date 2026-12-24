@@ -10,6 +10,7 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
+  canMerge,
   isLive,
   isWayPath,
   saysWhen,
@@ -581,8 +582,11 @@ export function createWaysActions(
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length) return { counts: null, left: left.size };
         // What is about a page that went is dropped by the look itself: nobody said no to it.
+        // Nor to a merge that could not be done any more.
+        const rows = new Map(all.map((w) => [w.page, w]));
         const leftOut = dropped.filter((id) => {
-          const known = byId.get(id)?.known ?? null;
+          const { known = null, merge } = byId.get(id) ?? {};
+          if (merge && !canMerge(merge, rows)) return false;
           const state = known === null ? undefined : states.get(known);
           return state !== 'removed' && state !== 'gone';
         });

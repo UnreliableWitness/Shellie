@@ -10,6 +10,7 @@ import type { ZodType } from 'zod';
 import { split } from '../../../shared/projectPages';
 import { compareNames } from '../../../shared/text';
 import {
+  canFold,
   installPart,
   isWayPage,
   isWayPath,
@@ -620,8 +621,8 @@ export async function saveWay(
 /**
  * Makes one way of several, as a person said: `keep` stays as it is; the pages in `drop` keep their words, but are
  * removed and say they went `into` it, so what is seen and used of them counts for it. One commit; none when all of it
- * is so already. False, and nothing written, when `keep` is not a live way, or `drop` is empty or holds `keep`, a way that
- * is pinned or whose words a person chose, or a page that is gone or cannot be read. Run with the brain's git held.
+ * is so already. False, and nothing written, when `keep` is not a live way, or `drop` is empty or holds a way that cannot
+ * be folded into it (`canFold`), or a page that is gone or cannot be read. Run with the brain's git held.
  */
 export async function mergeWays(
   git: Git,
@@ -633,19 +634,26 @@ export async function mergeWays(
   const into = wayPath(keep);
   if (into === null || !drop.length) return false;
   if ((await wayPageState(dir, into)) !== 'live') return false;
+  const intoOfMerged = liveIntoOf(dir);
   const files = new Map<string, string>();
   for (const page of new Set(drop)) {
     const rel = wayPath(page);
-    if (rel === null || rel === into) return false;
+    if (rel === null) return false;
     const text = await readText(dir, rel).catch(() => null);
     if (text === null) return false;
     const { data } = splitFrontmatter(text);
     const open = openPage(text);
-    if (!data || !open || !isWay(rel, data) || setOf(data) === 'pinned')
-      return false;
-    if (intoOf(data) === into) continue;
-    // After that: a merge says `person` too.
-    if (data.setBy === 'person') return false;
+    if (!data || !open || !isWay(rel, data)) return false;
+    const state = setOf(data);
+    const way = {
+      page: rel,
+      state,
+      setByPerson: data.setBy === 'person',
+      into: state === 'removed' ? await intoOfMerged(rel) : null,
+    };
+    if (!canFold(way, { page: into, state: null })) return false;
+    // It counts for `keep` already.
+    if (state === 'removed') continue;
     const { front, body } = open;
     front.set('set', 'removed');
     front.set('setBy', 'person');

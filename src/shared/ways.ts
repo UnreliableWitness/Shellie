@@ -340,8 +340,44 @@ export type WayRow = {
 };
 
 /** Whether a way is one the brain works with: not removed, nor folded into another. */
-export const isLive = (w: Pick<WayRow, 'state'>): boolean =>
+export const isLive = (w: { state: WayState | null }): boolean =>
   w.state !== 'removed';
+
+/** What tells whether a way may be folded into another; `state` null: a person set nothing, the rest is not known. */
+type Foldable = Pick<WayRow, 'page' | 'setByPerson' | 'into'> & {
+  state: WayState | null;
+};
+
+/** A person's own words, or a way they pinned: it can take others in, but is never folded into one. */
+export const stays = (w: Pick<Foldable, 'state' | 'setByPerson'>): boolean =>
+  w.state === 'pinned' || w.setByPerson;
+
+/**
+ * Whether the way `drop` may be folded into `keep`, which must be live: not one that `stays`, that a person removed or
+ * that went into another. One that counts for `keep` already may: there is nothing left to do then.
+ */
+export const canFold = (
+  drop: Foldable,
+  keep: Pick<Foldable, 'page' | 'state'>,
+): boolean =>
+  isLive(keep) &&
+  drop.page !== keep.page &&
+  (isLive(drop) ? !stays(drop) : drop.into === keep.page);
+
+/** Whether a proposed merge can still be done with the ways as they are now: `canFold` for each that goes. */
+export const canMerge = (
+  merge: { keep: string; drop: readonly string[] },
+  ways: ReadonlyMap<string, Foldable>,
+): boolean => {
+  const keep = ways.get(merge.keep);
+  return (
+    keep !== undefined &&
+    merge.drop.every((page) => {
+      const drop = ways.get(page);
+      return drop !== undefined && canFold(drop, keep);
+    })
+  );
+};
 
 const StagedWaySchema = z.object({
   id: z.string(),

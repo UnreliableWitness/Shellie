@@ -215,6 +215,16 @@ describe('a proposal to make one way of several', () => {
     expect(states(rows, new Map([['m0', false]]))).toEqual(['unticked']);
   });
 
+  it('is still possible when another computer made it already', () => {
+    const { rows } = reviewRows(merging([A, B, C]), [
+      way(A),
+      way(B, { state: 'removed', into: A, setByPerson: true }),
+      way(C),
+    ]);
+    expect(rows).toMatchObject([{ kind: 'merge', page: A, lost: false }]);
+    expect(states(rows, new Map([['m0', true]]))).toEqual(['ticked']);
+  });
+
   it('may keep a way a person pinned or changed', () => {
     const { rows } = reviewRows(merging([A, B]), [
       way(A, { state: 'pinned', setByPerson: true }),

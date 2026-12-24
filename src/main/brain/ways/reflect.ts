@@ -5,7 +5,9 @@
  */
 import { compareNames } from '../../../shared/text';
 import {
+  canFold,
   isLive,
+  stays,
   WAY_LIMITS,
   withoutHidden,
   usesSince,
@@ -43,10 +45,6 @@ export function reflectWork(at: Date): string {
 /** The week number of such a key. */
 export const weekOf = (work: string): number =>
   Number(/-w(\d+)$/.exec(work)?.[1] ?? 0);
-
-/** A person's own words, or a way they pinned: it can take others in, but is never merged away. */
-const stays = (w: Pick<WayRow, 'state' | 'setByPerson'>): boolean =>
-  w.state === 'pinned' || w.setByPerson;
 
 /** So many titles are shown of each end, the newest. */
 const TITLES = 5;
@@ -154,7 +152,7 @@ export type Reflected = {
 
 /**
  * The proposals that hold, `WAY_LIMITS.reflected` in all, merges first. A merge is dropped whole when one of its pages is
- * no live way or is in an earlier merge, when it would take away a way that `stays`, or `keep` itself. A sharper `when`
+ * no live way or is in an earlier merge, when one of them cannot be folded into `keep` (`canFold`). A sharper `when`
  * is dropped for a page that is merged away or had one already, and by the rules of `sharperWhen`; the way a merge
  * keeps may get one. Null when it is not the form's object.
  */
@@ -173,9 +171,7 @@ export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
     const into = wayOf(keep);
     const gone = [...new Set(listOf(drop))].map(wayOf);
     if (!into || !gone.length || inMerge.has(into.page)) continue;
-    if (
-      !gone.every((w) => w && w !== into && !stays(w) && !inMerge.has(w.page))
-    )
+    if (!gone.every((w) => w && canFold(w, into) && !inMerge.has(w.page)))
       continue;
     const pages = gone.flatMap((w) => w?.page ?? []);
     for (const page of [into.page, ...pages]) inMerge.add(page);

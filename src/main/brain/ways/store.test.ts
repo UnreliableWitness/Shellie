@@ -810,6 +810,8 @@ describe('one way out of two', () => {
       [gone, [A]],
       [A, [D, A]],
       [A, [D, B]],
+      // One a person removed stays removed, and is nobody's.
+      [A, [D, C]],
       [A, [D, gone]],
       [A, [D, 'README.md']],
       [A, []],
@@ -821,6 +823,18 @@ describe('one way out of two', () => {
     expect(await head()).toBe(at);
     // A pinned way may be the one that stays.
     expect(await merge(B, [A])).toBe(true);
+  });
+
+  it('has nothing to do for a page that counts for the kept way already, and refuses one that went elsewhere', async () => {
+    await merge(B, [A]);
+    await merge(C, [B]);
+    const at = await head();
+    // Through another too, as the ways are listed.
+    expect(await way(A)).toMatchObject({ into: C });
+    expect(await merge(C, [A, B])).toBe(true);
+    expect(await merge(D, [A])).toBe(false);
+    expect(await merge(D, [B])).toBe(false);
+    expect(await head()).toBe(at);
   });
 
   it('takes no way away whose words a person chose, but may keep it', async () => {
