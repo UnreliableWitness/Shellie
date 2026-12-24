@@ -78,27 +78,28 @@ export function reviewRows(
   return { rows: [...rows.values()], removed };
 }
 
-/** What a person ticked and unticked, by row; `waited`: a change that they are asked about after another. */
-export type Ticks = ReadonlyMap<string, boolean | 'waited'>;
+/**
+ * What a person ticked and unticked, by row; `open`: nobody said yet; `waited`: a change that they are asked about
+ * after another.
+ */
+export type Ticks = ReadonlyMap<string, boolean | 'open' | 'waited'>;
 
-/** The ticks a look opens with: all of it, but of the changes of one page only the first. */
-export function firstTicks(rows: ReviewRow[]): Ticks {
-  const asked = new Set<string>();
-  return new Map(
-    rows.map((r) => {
-      const later = r.kind === 'change' && asked.has(r.page ?? '');
-      if (r.kind === 'change') asked.add(r.page ?? '');
-      return [r.key, later ? 'waited' : true];
-    }),
-  );
-}
+/** The ticks a look opens with: only what was seen again. What has words of its own is for a person to read first. */
+export const firstTicks = (rows: ReviewRow[]): Ticks =>
+  new Map(rows.map((r) => [r.key, r.kind === 'again' ? true : 'open']));
 
 /**
- * How a row stands. `held`: an earlier change of its page is ticked, and main takes one at a time; `waited`: it was held
- * and is not any more; `late`: it came in after the look was opened. A person neither ticked nor unticked these three
- * since, and none is sent: a button pressed twice must not decide about them.
+ * How a row stands. `open`: it was there when the look opened; `held`: another change of its page is ticked, and main
+ * takes one at a time; `waited`: it was held and is not any more; `late`: it came in after the look was opened. A person
+ * neither ticked nor unticked these four since, and none is sent, to keep or to drop.
  */
-export type RowState = 'ticked' | 'unticked' | 'held' | 'waited' | 'late';
+export type RowState =
+  | 'ticked'
+  | 'unticked'
+  | 'open'
+  | 'held'
+  | 'waited'
+  | 'late';
 
 export function rowStates(
   rows: ReviewRow[],

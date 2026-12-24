@@ -6,7 +6,7 @@ import type { WayDraft } from './wayWords';
 
 /** What a person did on a brain's Ways of working tab and did not send yet. */
 export type LookState = {
-  /** The rows the look opened with and their ticks; null until a person can see any, and once the list is empty. */
+  /** The rows the look opened with and their ticks; null until a person can see any, and once all of them were sent. */
   opened: Ticks | null;
   /** What a person ticked and unticked since. */
   ticks: Ticks;
@@ -14,12 +14,15 @@ export type LookState = {
   drafts: ReadonlyMap<string, WayDraft>;
   /** What was made of the words of ways that wait, by staged way. */
   words: ReadonlyMap<string, WayWords>;
+  /** The rows that were sent, to keep or to drop, and may still be listed. */
+  sent: ReadonlySet<string>;
 };
 const EMPTY: LookState = {
   opened: null,
   ticks: new Map(),
   drafts: new Map(),
   words: new Map(),
+  sent: new Set(),
 };
 
 /**
@@ -58,8 +61,9 @@ function only<V>(
 }
 
 /**
- * The state for the list as it is now: opened when `shown` with something to look at, closed when the list is empty,
- * without what waits no more. The words typed on a way's own card stay.
+ * The state for the list as it is now: opened when `shown` with something to look at, without the rows that were sent
+ * and are listed no more. A row that is only not listed keeps what a person said of it: a page that cannot be read for
+ * a moment takes its rows off the list. The words typed on a way's own card stay.
  */
 export function settled(
   was: LookState,
@@ -67,24 +71,23 @@ export function settled(
   shown: boolean,
 ): LookState {
   const keys = new Set(rows.map((r) => r.key));
-  const listed = (key: string) => keys.has(key);
-  const opened = !rows.length
-    ? null
-    : was.opened
-      ? only(was.opened, listed)
-      : shown
-        ? firstTicks(rows)
-        : null;
+  const stays = (key: string) => keys.has(key) || !was.sent.has(key);
+  let opened = was.opened && only(was.opened, stays);
+  if (!rows.length && !opened?.size) opened = null;
+  else if (!opened && rows.length && shown) opened = firstTicks(rows);
+  const sent = [...was.sent].filter(stays);
   const next: LookState = {
     opened,
-    ticks: only(was.ticks, listed),
-    drafts: only(was.drafts, (key) => isWayPath(key) || listed(key)),
-    words: only(was.words, listed),
+    ticks: only(was.ticks, stays),
+    drafts: only(was.drafts, (key) => isWayPath(key) || stays(key)),
+    words: only(was.words, stays),
+    sent: sent.length === was.sent.size ? was.sent : new Set(sent),
   };
   return next.opened === was.opened &&
     next.ticks === was.ticks &&
     next.drafts === was.drafts &&
-    next.words === was.words
+    next.words === was.words &&
+    next.sent === was.sent
     ? was
     : next;
 }

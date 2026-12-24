@@ -45,8 +45,8 @@ const LISTS: readonly [ReviewRow['kind'], string, string | null][] = [
 ];
 
 /**
- * What waits for a person's look, a row per way: what was there when it opened is ticked, and only what stays
- * ticked goes into the brain, in the words the person made of it.
+ * What waits for a person's look, a row per way: only what was seen again starts ticked, and only what is ticked goes
+ * into the brain, in the words the person made of it. A row they never touched is neither kept nor dropped.
  */
 export function Look({
   brainId,
@@ -93,9 +93,12 @@ export function Look({
   const kept = inState('ticked');
   const late = inState('late');
   const waited = inState('waited');
-  // One that came in late or waited is neither kept nor dropped until a person ticks or unticks it.
+  // Any other is neither kept nor dropped until a person ticks or unticks it.
   const dropped = inState('unticked');
-  const canSend = kept.length + dropped.length + removed.length > 0;
+  // Ways that were removed go along with the rest, or by themselves when they are all there is.
+  const canSend =
+    kept.length + dropped.length > 0 ||
+    (rows.length === 0 && removed.length > 0);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef(false);
   // The button can go with what it sent: the keyboard goes to the heading, or on when the whole look went.
@@ -131,6 +134,8 @@ export function Look({
       ({ left } = await api().invoke('brain:ways:accept', brainId, keep, drop));
     });
     if (!ok) return;
+    const sent = [...kept, ...dropped].map((r) => r.key);
+    update((was) => ({ ...was, sent: new Set([...was.sent, ...sent]) }));
     setTried(false);
     if (left > 0) setAsked({ kept, left });
   };
@@ -144,7 +149,7 @@ export function Look({
       </h2>
       <p>
         {rows.length > 0
-          ? 'Check that no step names a customer, a person or a real record. What you tick is shared with everyone who uses this brain.'
+          ? 'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain.'
           : 'The sessions showed only ways that were removed from the brain.'}
       </p>
       {LISTS.map(([kind, name, note]) => {
@@ -180,8 +185,8 @@ export function Look({
                       update((was) => ({
                         ...was,
                         words: new Map(was.words).set(r.key, w),
-                        // Who read and changed one that came in or waited wants it.
-                        ticks: ['late', 'waited'].includes(
+                        // Who read and changed one nobody had ticked or unticked wants it.
+                        ticks: ['open', 'late', 'waited'].includes(
                           states.get(r.key) ?? '',
                         )
                           ? tickRow(rows, was.ticks, r, true)
@@ -241,11 +246,11 @@ export function Look({
             >
               {kept.length > 0
                 ? 'Add to the brain'
-                : late.length + waited.length > 0
-                  ? 'Leave the others out'
-                  : rows.length > 0
-                    ? 'Leave all of them out'
-                    : 'Leave them out'}
+                : rows.length === 0
+                  ? 'Leave them out'
+                  : dropped.length < rows.length
+                    ? 'Leave out what you unticked'
+                    : 'Leave all of them out'}
             </button>
           )}
           {rows.length > 0 && (
@@ -258,8 +263,8 @@ export function Look({
                   asked about after another is not counted.
                 </p>
                 <p>
-                  A way you untick is left out for good. A way marked new since
-                  you opened this stays until you tick or untick it.
+                  A way you did not touch stays here. To leave one out for good,
+                  tick it, untick it and press the button.
                 </p>
               </HelpTip>
             </span>

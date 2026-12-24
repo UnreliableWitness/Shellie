@@ -121,7 +121,6 @@ describe('BrainScreen', () => {
       ways: ['1', '2'].map((n) => ({
         id: id + n,
         known: id === 'b' && n === '2' ? 'staged:a2' : null,
-        title: 'A',
         when: `it is ${id}${n}`,
         steps: [{ do: 'Do it.', needs: '', outside: false }],
         ends: '',
@@ -143,7 +142,7 @@ describe('BrainScreen', () => {
     await userEvent.click(tab);
     expect(await screen.findByText('When it is a1')).toBeInTheDocument();
     expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
-    // A tick taken out survives a look elsewhere.
+    // A tick survives a look elsewhere.
     await userEvent.click(
       screen.getByRole('checkbox', { name: /When it is a1/ }),
     );
@@ -151,7 +150,7 @@ describe('BrainScreen', () => {
     await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
     expect(
       screen.getByRole('checkbox', { name: /When it is a1/ }),
-    ).not.toBeChecked();
+    ).toBeChecked();
   });
 
   it('opens on the ways of working when the route asks', async () => {

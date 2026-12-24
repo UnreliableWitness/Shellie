@@ -12,7 +12,6 @@ const staged = (...known: (string | null)[]): Staged[] =>
       {
         id: `${i}`,
         known: k,
-        title: '',
         when: `it is ${i}`,
         steps: [],
         ends: '',
