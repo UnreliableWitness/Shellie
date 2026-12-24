@@ -99,4 +99,49 @@ describe('useLiveQuery', () => {
       vi.useRealTimers();
     }
   });
+
+  it('a read that took the place of a waiting one and fails is followed by one more', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let failing = 0;
+      let changed: () => void = () => undefined;
+      const { result } = renderHook(() =>
+        useLiveQuery(
+          async () => {
+            reads++;
+            if (failing > 0) {
+              failing--;
+              throw new Error('x');
+            }
+            return reads;
+          },
+          (r) => {
+            changed = r;
+            return () => undefined;
+          },
+          [],
+          { throttleMs: 200 },
+        ),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      failing = 1;
+      changed();
+      await act(() => result.current.reread());
+      expect(result.current).toMatchObject({ value: 1, error: true });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(result.current).toMatchObject({ value: 3, error: false });
+      // One more, not one after each that fails; and none when no change was waiting.
+      failing = 5;
+      changed();
+      await act(() => result.current.reread());
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(reads).toBe(5);
+      await act(() => result.current.reread());
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(reads).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

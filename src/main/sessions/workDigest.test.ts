@@ -221,6 +221,27 @@ describe('the size of a digest', () => {
     ]);
   });
 
+  it('keeps every typed line when leaving out the rest makes it fit', async () => {
+    // Without the `Ran` lines it fits, though each leaves a line that says so.
+    const turns = Array.from({ length: 900 }, (_, i) => [
+      dev(`ask-${i} ${'d'.repeat(15)}`),
+      ran(`Bash: ${'r'.repeat(20)}`),
+    ]).flat();
+    const { text, lines } = (await workDigest('t', [turns], same))!;
+    expect(text.length).toBeLessThanOrEqual(WORK_DIGEST.max);
+    expect(text.length).toBeGreaterThan(WORK_DIGEST.max - 100);
+    expect(lines.filter((l) => l.who === 'Developer')).toHaveLength(900);
+  });
+
+  it('leaves out nothing of one that is as long as it may be', async () => {
+    const turns = typed(1000, 10);
+    const { text } = (await workDigest('', [turns], same))!;
+    const title = 'T'.repeat(WORK_DIGEST.max - text.length);
+    const full = (await workDigest(title, [turns], same))!;
+    expect(full.text).toHaveLength(WORK_DIGEST.max);
+    expect(full.lines).toHaveLength(1000);
+  });
+
   it('holds for many sessions: the first ones go whole, in one line', async () => {
     const sessions = Array.from({ length: 1500 }, (_, i) =>
       typed(3, 100, `s${i}`),

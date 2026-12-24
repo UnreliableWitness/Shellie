@@ -9,6 +9,7 @@ export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
  * `subscribe` returns its unsubscribe. With `throttleMs`, refetches within that window run once, at its end.
  * `error` is true when the last load failed (the value keeps its last reading); `reload` loads again, keeping the
  * value it has until the new one comes. An answer to a request older than the latest one is ignored.
+ * A read that took the place of one waiting for a change, and failed, is followed by one more.
  * `reread` is `reload` for who waits for it: it resolves once no read is left to answer, whether or not it failed.
  */
 export function useLiveQuery<T>(
@@ -38,8 +39,11 @@ export function useLiveQuery<T>(
     let last = Promise.resolve();
     // A change during a read: one more read follows it, however many changes there were.
     let again = false;
+    // A change whose own read was called off for another one, which did not succeed yet.
+    let owed = false;
     const run = () => {
-      // This read sees every change reported so far: they need no read of their own any more.
+      // This read sees every change reported so far: they need no read of their own any more, unless it fails.
+      if (timer || again) owed = true;
       if (timer) clearTimeout(timer);
       timer = null;
       again = false;
@@ -48,11 +52,16 @@ export function useLiveQuery<T>(
       last = load()
         .then((v) => {
           if (!live || n !== latest) return;
+          owed = false;
           setValue(v);
           setError(false);
         })
         .catch(() => {
-          if (live && n === latest) setError(true);
+          if (!live || n !== latest) return;
+          setError(true);
+          if (!owed) return;
+          owed = false;
+          refetch();
         })
         .finally(() => {
           running--;

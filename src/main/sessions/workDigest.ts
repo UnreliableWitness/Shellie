@@ -203,31 +203,42 @@ export const WORK_DIGEST = {
 
 /** A session with fewer typed turns than this says too little about how somebody works. */
 export const MIN_TYPED = 3;
-/** Room a "left out" line takes, at most. */
-const GAP = 40;
+/** The least that is kept of a line that is cut. */
+const CUT_MIN = 40;
 
-type Entry = { who: WorkTurn['who']; line: string; dropped: boolean };
+/** `gap`: 0 for a line that is kept; else, at both ends of a dropped stretch, how many lines the stretch has. */
+type Entry = { who: WorkTurn['who']; line: string; gap: number };
 
 /** How many turns are masked before the rest of the app gets a turn. */
 const TURNS_PER_TICK = 200;
 /** Stands where a line was cut to keep the digest within its size. */
 const CUT = ' […]';
 
+const leftOut = (n: number, what: 'turn' | 'session') =>
+  `_(left out: ${plural(n, what)})_`;
+/** What that line takes with its line break; nothing when none were left out. */
+const leftOutSize = (n: number, what: 'turn' | 'session') =>
+  n > 0 ? leftOut(n, what).length + 1 : 0;
+
 const headingOf = (session: number) => `## Session ${session + 1}`;
 
 /**
  * Marks entries dropped, oldest first, until the whole fits: the agent's, then the `Ran` lines, and last what was
  * typed, but the newest line. Of the sessions with nothing left then, the first ones go whole; returns how many.
+ * `size` is the whole's exact length, and is kept so: nothing goes from a digest that fits already.
  */
 function fit(sessions: Entry[][], size: number): number {
   const drop = (entries: Entry[], i: number) => {
-    entries[i].dropped = true;
-    size -= entries[i].line.length + 1;
-    // A new stretch adds its "left out" line; one that joins two stretches saves one.
-    const before = entries[i - 1]?.dropped;
-    const after = entries[i + 1]?.dropped;
-    if (!before && !after) size += GAP;
-    else if (before && after) size -= GAP;
+    // It joins the stretches beside it, each of which has a line of its own.
+    const before = entries[i - 1]?.gap ?? 0;
+    const after = entries[i + 1]?.gap ?? 0;
+    const gap = before + 1 + after;
+    for (const at of [i - before, i, i + after]) entries[at].gap = gap;
+    size +=
+      leftOutSize(gap, 'turn') -
+      leftOutSize(before, 'turn') -
+      leftOutSize(after, 'turn') -
+      (entries[i].line.length + 1);
   };
   for (const kind of [['Claude', 'Agent'], ['Ran']])
     for (const entries of sessions)
@@ -237,14 +248,18 @@ function fit(sessions: Entry[][], size: number): number {
       }
   for (const [n, entries] of sessions.entries()) {
     const isLast = n === sessions.length - 1;
-    const newest = isLast ? entries.findLastIndex((e) => !e.dropped) : -1;
+    const newest = isLast ? entries.findLastIndex((e) => !e.gap) : -1;
     for (const [i, e] of entries.entries()) {
       if (size <= WORK_DIGEST.max) return n;
-      if (!e.dropped && i !== newest) drop(entries, i);
+      if (!e.gap && i !== newest) drop(entries, i);
     }
     if (isLast || size <= WORK_DIGEST.max) return n;
     // One line says how many sessions went, in place of a heading and a line for each.
-    size -= headingOf(n).length + 1 + (n > 0 ? GAP : 0);
+    size +=
+      leftOutSize(n + 1, 'session') -
+      leftOutSize(n, 'session') -
+      leftOutSize(entries.length, 'turn') -
+      (headingOf(n).length + 1);
   }
   return 0;
 }
@@ -260,7 +275,7 @@ function cutToFit(text: string): string {
       0,
     );
     const line = lines[at];
-    const room = Math.max(line.length - over - CUT.length, GAP);
+    const room = Math.max(line.length - over - CUT.length, CUT_MIN);
     // Nothing but short lines.
     if (room + CUT.length >= line.length) break;
     lines[at] = `${clip(line, room).replace(/…$/, '').trimEnd()}${CUT}`;
@@ -274,11 +289,11 @@ function shown(entries: Entry[]): string[] {
   const out: string[] = [];
   let gap = 0;
   const close = () => {
-    if (gap) out.push(`_(left out: ${plural(gap, 'turn')})_`);
+    if (gap) out.push(leftOut(gap, 'turn'));
     gap = 0;
   };
   for (const e of entries) {
-    if (e.dropped) {
+    if (e.gap) {
       gap++;
       continue;
     }
@@ -327,7 +342,7 @@ export async function workDigest(
       entries.push({
         who,
         line: `[${++n}] **${who}:** ${clip(oneLine(mask(text)), max)}`,
-        dropped: false,
+        gap: 0,
       });
       if (n % TURNS_PER_TICK === 0) await tick();
     }
@@ -339,13 +354,13 @@ export async function workDigest(
   const size = [
     head,
     ...used.flatMap((s, i) => [...heading(i), ...s.map((e) => e.line)]),
-  ].reduce((sum, line) => sum + line.length + 1, 0);
+  ].reduce((sum, line) => sum + line.length + 1, -1);
   const gone = fit(used, size);
   const text = cutToFit(
     mask(
       [
         head,
-        ...(gone ? [`_(left out: ${plural(gone, 'session')})_`] : []),
+        ...(gone ? [leftOut(gone, 'session')] : []),
         ...used.flatMap((s, i) =>
           i < gone ? [] : [...heading(i), ...shown(s)],
         ),

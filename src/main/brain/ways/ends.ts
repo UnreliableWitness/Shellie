@@ -36,7 +36,6 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import { safeEvent } from '../../telemetry/helpers';
 import { COMMENTS_MAX } from '../../trackers/changeAsked';
 import type { PullEnd } from '../../trackers/Tracker';
-import { TrackerError } from '../../trackers/TrackerError';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
 import type { HowMerged } from './figures';
@@ -155,8 +154,8 @@ export function createEndsPass(d: {
     brainId: string,
   ) => Promise<((work: string) => boolean) | 'unreadable'>;
   /**
-   * The connection a pull request is asked through. With it the answer on one that ended is kept while the app runs, and
-   * a tracker that did not answer is not asked again in the same pass. Absent, or null: neither.
+   * The connection a pull request is asked through. With it the answer on one that ended is kept while the app runs.
+   * Absent, or null: it is not.
    */
   connection?: (task: Task, pull: PullRequestRef) => string | null;
   /** How a pull request of the task ended, asked of its tracker (`PullsPart.ended`). */
@@ -199,10 +198,9 @@ export function createEndsPass(d: {
   /** For a brain that cannot be asked: its work is not watched for ever, though its task may still be open. */
   const orOver = (w: Watched) => (isOver(w.since) ? 'stop' : 'wait');
 
-  /** What one pass knows already: the uses of each brain, and the connections that did not answer. */
+  /** What one pass knows already: the uses of each brain. */
   type Round = {
     kept: Map<string, ReturnType<NonNullable<typeof d.kept>>>;
-    silent: Set<string>;
   };
   const useNow = async (round: Round, brainId: string, work: string) => {
     if (!d.kept) return d.use(brainId, work);
@@ -217,7 +215,6 @@ export function createEndsPass(d: {
   const known = new Map<string, PullEnd>();
   /** How a pull request ended. `isKnown`: by an earlier answer, which `anew` does not take. */
   const endOf = async (
-    round: Round,
     task: Task,
     pull: PullRequestRef,
     opts: { authorCounts: boolean },
@@ -235,23 +232,15 @@ export function createEndsPass(d: {
     ]);
     const had = anew ? undefined : known.get(key);
     if (had) return { end: had, isKnown: true };
-    if (round.silent.has(at))
-      throw new Error('its tracker did not answer in this pass');
-    try {
-      const end = await d.ended(task, pull, opts);
-      // Without its rounds a part of the answer could not be read: that is asked again.
-      if (
-        end.status === 'abandoned' ||
-        (end.status === 'completed' && end.rounds !== null)
-      )
-        known.set(key, end);
-      else known.delete(key);
-      return { end, isKnown: false };
-    } catch (e) {
-      if (e instanceof TrackerError && e.kind === 'unreachable')
-        round.silent.add(at);
-      throw e;
-    }
+    const end = await d.ended(task, pull, opts);
+    // Without its rounds a part of the answer could not be read: that is asked again.
+    if (
+      end.status === 'abandoned' ||
+      (end.status === 'completed' && end.rounds !== null)
+    )
+      known.set(key, end);
+    else known.delete(key);
+    return { end, isKnown: false };
   };
 
   /** The build of the watched work, whether a bot did it, and when it was done (`doneAt`). */
@@ -388,7 +377,7 @@ export function createEndsPass(d: {
     const opts = { authorCounts: isBots };
     const ends: { p: PullRequestRef; end: PullEnd; isKnown: boolean }[] = [];
     for (const p of pulls) {
-      const e = await endOf(round, task, p, opts);
+      const e = await endOf(task, p, opts);
       if (e.end.status === 'active') return 'wait';
       ends.push({ p, ...e });
     }
@@ -396,7 +385,7 @@ export function createEndsPass(d: {
       // One that was closed may have been opened again since it was asked.
       const e =
         isKnown && was.status === 'abandoned'
-          ? (await endOf(round, task, p, opts, true)).end
+          ? (await endOf(task, p, opts, true)).end
           : was;
       if (e.status === 'active') return 'wait';
       if (e.status === 'abandoned') end = 'bad';
@@ -425,7 +414,7 @@ export function createEndsPass(d: {
     await d.queue.load();
     let ended = 0;
     const figures = d.signals?.figures();
-    const round: Round = { kept: new Map(), silent: new Set() };
+    const round: Round = { kept: new Map() };
     for (const w of d.queue.watched()) {
       if (signal?.aborted) break;
       try {

@@ -250,21 +250,18 @@ describe('what a pass asks', () => {
     expect(t.ended.mock.calls.map(([, p]) => p.id)).toEqual([1, 2, 1, 2]);
   });
 
-  it('leaves a tracker that did not answer alone for the rest of the pass', async () => {
+  it('asks for the other work of a connection when one pull request does not answer', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const far = done({ id: 't3', pullRequest: pull(3) });
     const t = setup({
-      others: [done({ id: 't2', pullRequest: pull(2) }), far],
+      others: [2, 3].map((n) => done({ id: `t${n}`, pullRequest: pull(n) })),
       pulls: { 1: offline, 2: merged, 3: merged },
-      connection: (task) => (task.id === 't3' ? 'c2' : 'c1'),
+      connection: () => 'c1',
     });
     await t.watch();
     await t.watch({ work: 'item-8', taskId: 't2' });
     await t.watch({ work: 'item-9', taskId: 't3' });
-    expect(await t.pass.run()).toEqual({ ended: 1, left: 2 });
-    expect(t.ended.mock.calls.map(([, p]) => p.id)).toEqual([1, 3]);
-    t.now.pulls[1] = merged;
-    expect(await t.pass.run()).toEqual({ ended: 2, left: 0 });
+    expect(await t.pass.run()).toEqual({ ended: 2, left: 1 });
+    expect(t.end.mock.calls.map((c) => c[1])).toEqual(['item-8', 'item-9']);
   });
 
   it('looks once in a pass which work has a use, and reads only those', async () => {
