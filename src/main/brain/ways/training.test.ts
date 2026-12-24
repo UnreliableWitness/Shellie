@@ -104,6 +104,8 @@ function setup(
     turns: async () => [],
     matcher: () => null,
     usesReady: () => true,
+    comments: async () => ({ comments: [], repoIds: [] }),
+    canReview: () => true,
     installId: async () => 'aaaaaaaa-1111',
   });
   const own = {
@@ -173,7 +175,14 @@ describe('the training', () => {
     expect(t.events).toEqual([
       [
         'brain.ways',
-        { action: 'survey', work: 2, ways: 0, changes: 0, dropped: 0 },
+        {
+          action: 'survey',
+          work: 2,
+          ways: 0,
+          changes: 0,
+          dropped: 0,
+          fromReviews: 0,
+        },
       ],
     ]);
   });
@@ -513,7 +522,14 @@ describe('the training', () => {
     ]);
     expect(t.events.at(-1)).toEqual([
       'brain.ways',
-      { action: 'accepted', work: 2, ways: 1, changes: 0, dropped: 2 },
+      {
+        action: 'accepted',
+        work: 2,
+        ways: 1,
+        changes: 0,
+        dropped: 2,
+        fromReviews: 0,
+      },
     ]);
     // What still waits names the page now.
     expect(t.queue.staged('b1')).toMatchObject([
@@ -773,7 +789,44 @@ describe('the look', () => {
     expect(row.seenIn.map((s) => s.work)).toEqual(['w0', 'w1']);
     expect(t.events.at(-1)).toEqual([
       'brain.ways',
-      { action: 'accepted', work: 1, ways: 0, changes: 1, dropped: 0 },
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 0,
+        changes: 1,
+        dropped: 0,
+        fromReviews: 0,
+      },
+    ]);
+  });
+
+  it('counts what is kept from a review, its sighting beside the work’s own', async () => {
+    const t = await withA();
+    await t.queue.reviewDone('b1', 'w0', {
+      title: 'w0',
+      ways: [way('r'), way('s'), way('t')],
+    });
+    const [r, s, no] = t.queue
+      .staged('b1')
+      .at(-1)!
+      .ways.map((w) => w.id);
+    await t.actions.accept(one(), as(r, s), [no]);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways',
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 2,
+        changes: 0,
+        dropped: 1,
+        fromReviews: 2,
+      },
+    ]);
+    expect(
+      (await readSightings(brainDir)).map((x) => [x.work, x.from, x.ways]),
+    ).toEqual([
+      ['w0', 'finish', [PAGE]],
+      ['w0', 'review', ['wiki/way-r.md', 'wiki/way-s.md']],
     ]);
   });
 
@@ -1083,7 +1136,14 @@ describe('the look', () => {
       expect(waiting(again)).toEqual([]);
       expect(again.events.at(-1)).toEqual([
         'brain.ways',
-        { action: 'accepted', work: 0, ways: 0, changes: 1, dropped: 0 },
+        {
+          action: 'accepted',
+          work: 0,
+          ways: 0,
+          changes: 1,
+          dropped: 0,
+          fromReviews: 0,
+        },
       ]);
     });
 

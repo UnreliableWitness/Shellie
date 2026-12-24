@@ -1,10 +1,11 @@
 /**
  * How work in which ways were followed ended. The computer that kept the use (`waysHooks.ts`) watches the work
  * (`WaysQueue.watched`) and asks the tracker now and then how its pull requests ended; the answer goes into the use's
- * file. Work without an answer in `WAY_RECORD.watchDays` stays a use without an end.
+ * file. Work that ended after a change was asked, or not accepted, has its review read then (`waysHooks.ts`), once. Work
+ * without an answer in `WAY_RECORD.watchDays` stays a use without an end.
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
-import { usesReady, type Brain } from '../../../shared/brain';
+import { reviewReady, usesReady, type Brain } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { WAY_RECORD, type WayEnd, type WayUse } from '../../../shared/ways';
 import type { PullRequestRef, Task } from '../../../shared/types';
@@ -15,7 +16,7 @@ import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
 import { endUse, findUse } from './store';
-import type { Watched, WaysQueue } from './WaysQueue';
+import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
 
@@ -38,6 +39,47 @@ const pullsOf = (
     ].map((p) => [`${p.repositoryId}#${p.id}`, p]),
   ).values(),
 ];
+
+/** What a review is read with: at most this many comments of all the work's pull requests. */
+const COMMENTS_MAX = 30;
+/** The reviewers' comments, for use on this computer only: never kept, logged or sent. */
+export type WorkComments = {
+  comments: { text: string; file: string | null }[];
+  /** The task's repositories: their secrets are taken out of the comments. */
+  repoIds: string[];
+};
+
+/**
+ * Reads what reviewers wrote on the work's pull requests that led to a change (`PullsPart.reviewed`), the oldest pull
+ * request first; none when its task is gone. Throws when a tracker does.
+ */
+export const workComments =
+  (d: {
+    task: (id: string) => Task | undefined;
+    build: (id: string) => Build | undefined;
+    reviewed: (
+      task: Task,
+      pull: PullRequestRef,
+      opts: { authorCounts: boolean },
+    ) => Promise<WorkComments['comments']>;
+  }) =>
+  async (w: ReviewWork): Promise<WorkComments> => {
+    const task = w.taskId === null ? undefined : d.task(w.taskId);
+    if (!task) return { comments: [], repoIds: [] };
+    const build = w.buildId === null ? undefined : d.build(w.buildId);
+    const comments: WorkComments['comments'] = [];
+    // They come without their time: a tracker numbers its pull requests as they are opened.
+    for (const p of pullsOf(task, build).sort((a, b) => a.id - b.id)) {
+      if (comments.length >= COMMENTS_MAX) break;
+      comments.push(
+        ...(await d.reviewed(task, p, { authorCounts: w.by === 'bot' })),
+      );
+    }
+    return {
+      comments: comments.slice(0, COMMENTS_MAX),
+      repoIds: taskWorkspaces(task).flatMap((x) => x.repoId || []),
+    };
+  };
 
 /**
  * What came of writing an end. `done-already`: the use has one, which stays. `gone`: there is no such use any more.
@@ -70,9 +112,18 @@ export function createEndsPass(d: {
   ) => Promise<EndAnswer>;
   /** Whether an end can be written into the brain now; until then nothing is asked for it. Absent: always. */
   canEnd?: (brainId: string) => boolean;
+  /** Whether the brain's skills learn from a review (`reviewReady`); without that none is put in the queue. */
+  canReview: (brainId: string) => boolean;
+  /** Queues the jobs for the reviews that wait; after every pass, so one that could not be read is tried again. */
+  startReviews: () => void;
 }) {
-  /** How the work ended; `wait` while that is not known, `stop` when it never will be. Throws when a tracker does. */
-  const look = async (w: Watched): Promise<WayEnd | 'wait' | 'stop'> => {
+  /**
+   * How the work ended, and the review to read should it not have ended well; `wait` while that is not known, `stop`
+   * when it never will be. Throws when a tracker does.
+   */
+  const look = async (
+    w: Watched,
+  ): Promise<{ end: WayEnd; review: ReviewWork } | 'wait' | 'stop'> => {
     const age = d.now().getTime() - Date.parse(w.since);
     // A date that cannot be read counts as long ago.
     if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
@@ -83,14 +134,15 @@ export function createEndsPass(d: {
     if (use === 'gone' || use.end !== null) return 'stop';
     const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
+    const taskId = w.taskId ?? build?.taskId ?? null;
+    const review = { ...w, taskId, title: use.title, by: use.by };
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
-      return 'bad';
+      return { end: 'bad', review };
     // Read anew each time: a pull request may have been opened since.
-    const taskId = w.taskId ?? build?.taskId ?? null;
     const task = taskId === null ? undefined : d.task(taskId);
     if (!task) return 'stop';
     // The build of a finished task ends soon, and only then says whether it was ready.
@@ -108,7 +160,7 @@ export function createEndsPass(d: {
       if (e.status === 'abandoned') end = 'bad';
       else if (e.asked && end === 'good') end = 'mixed';
     }
-    return end;
+    return { end, review };
   };
 
   const pass = async (signal?: AbortSignal) => {
@@ -117,15 +169,22 @@ export function createEndsPass(d: {
     for (const w of d.queue.watched()) {
       if (signal?.aborted) break;
       try {
-        const end = await look(w);
+        const found = await look(w);
         // The work may be finished once more while the tracker is asked: that is looked at the next time.
         const still = () => !signal?.aborted && d.queue.isWatched(w);
-        if (end === 'wait' || !still()) continue;
+        if (found === 'wait' || !still()) continue;
         const answer =
-          end === 'stop' ? end : await d.end(w.brainId, w.work, end, still);
+          found === 'stop'
+            ? found
+            : await d.end(w.brainId, w.work, found.end, still);
         if (answer === 'later') continue;
         if (answer === 'ended') ended += 1;
-        await d.queue.unwatch(w);
+        const isAsked =
+          found !== 'stop' && answer === 'ended' && found.end !== 'good';
+        await d.queue.unwatch(
+          w,
+          isAsked && d.canReview(w.brainId) ? found.review : null,
+        );
       } catch (e) {
         console.error(
           '[brain] how work ended is asked again later:',
@@ -133,6 +192,7 @@ export function createEndsPass(d: {
         );
       }
     }
+    if (!signal?.aborted) d.startReviews();
     return { ended, left: d.queue.watched().length };
   };
 
@@ -167,7 +227,7 @@ export function startEndsPass(
   };
 }
 
-/** `use`, `end` and `canEnd` of the pass, on this computer's brains. */
+/** `use`, `end`, `canEnd` and `canReview` of the pass, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
   brain: (id: string) => Brain | undefined;
@@ -181,6 +241,11 @@ export function createUseEnds(d: {
     canEnd: (brainId: string): boolean => {
       const b = d.brain(brainId);
       return !b || (!b.archived && !shellieOutdated(b) && usesReady(b));
+    },
+    /** Only a brain that is here: there is no other to teach. */
+    canReview: (brainId: string): boolean => {
+      const b = d.brain(brainId);
+      return !!b && !b.archived && !shellieOutdated(b) && reviewReady(b);
     },
     use: async (
       brainId: string,

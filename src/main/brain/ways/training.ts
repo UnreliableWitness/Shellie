@@ -219,6 +219,7 @@ export function createWaysActions(
       ways?: number;
       changes?: number;
       dropped?: number;
+      fromReviews?: number;
     } = {},
   ) =>
     d.event('brain.ways', {
@@ -227,6 +228,7 @@ export function createWaysActions(
       ways: 0,
       changes: 0,
       dropped: 0,
+      fromReviews: 0,
       ...n,
     });
 
@@ -575,6 +577,10 @@ export function createWaysActions(
             .size,
           changes: new Set([...changes.keys(), ...merged]).size,
           dropped: dropped.length,
+          fromReviews: staged
+            .filter((s) => s.from === 'review')
+            .flatMap((s) => s.ways)
+            .filter((w) => kept.has(w.id) && cleared.includes(w.id)).length,
         };
         return { counts, left: left.size };
       });

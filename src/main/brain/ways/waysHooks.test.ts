@@ -20,7 +20,7 @@ import {
   setWay,
 } from './store';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
-import { WaysQueue, type WorkToLearn } from './WaysQueue';
+import { WaysQueue, type ReviewWork, type WorkToLearn } from './WaysQueue';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -137,6 +137,8 @@ function setup(
     turns: async () => [o.session ?? SESSION],
     matcher: () => null,
     usesReady: () => true,
+    comments: async () => ({ comments: [], repoIds: [] }),
+    canReview: () => true,
     installId: async () => 'aaaaaaaa-1111',
     now: () => NOW,
     changed: (id) => changed.push(id),
@@ -220,6 +222,7 @@ const given = (input: string) =>
     }[];
     only?: string;
     session: string;
+    review?: string;
   };
 
 describe('the ways job', () => {
@@ -1058,6 +1061,224 @@ describe('which steps of the given ways were followed', () => {
     expect(await readUses(dir)).toEqual([{ ...USE, by: 'bot' }]);
     // Only the person's showed one.
     expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.queue.pending()).toEqual([]);
+  });
+});
+
+describe('the look at a review', () => {
+  const COMMENT =
+    'Please put the new column at the end, or the import of the shop breaks';
+  const REVIEW: ReviewWork = {
+    brainId: 'b1',
+    work: 'item-7',
+    title: 'Orders import',
+    taskId: 't1',
+    buildId: null,
+    by: 'bot',
+    since: '2026-12-20T09:00:00.000Z',
+  };
+  const said = (text: string, file: string | null = null) => ({ text, file });
+  const reviewWay = (over: Record<string, unknown> = {}) => ({
+    known: null,
+    when: 'an export gets another column',
+    ends: '',
+    steps: [
+      {
+        do: 'Add it after the existing ones.',
+        needs: '',
+        outside: false,
+        lines: [1],
+      },
+    ],
+    ...over,
+  });
+  const reviewing = async (
+    agent: Parameters<typeof setup>[0],
+    comments: Parameters<typeof createWaysHooks>[0]['comments'] = async () => ({
+      comments: [said(COMMENT, 'src/export.ts'), said('A typo\nhere, @bob.')],
+      repoIds: ['r1'],
+    }),
+    o: Parameters<typeof setup>[1] = {},
+  ) => {
+    const turns = vi.fn(async () => [SESSION]);
+    const t = setup(agent, { ...o, hooks: { comments, turns, ...o.hooks } });
+    await t.queue.unwatch({ ...REVIEW }, REVIEW);
+    return { ...t, turns };
+  };
+
+  it('stages a new way with the title of the work, and no word of a comment anywhere', async () => {
+    const t = await reviewing(() => answer([reviewWay()]));
+    const before = await count();
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      background: true,
+      input: '{"work":"item-7","only":"review"}',
+      result: '1 waits for your look on the Ways of working tab.',
+    });
+    const asked = given(t.calls[0].input);
+    expect(asked).toMatchObject({
+      work: { title: 'Orders import' },
+      only: 'review',
+      known: [],
+    });
+    expect(asked.review).toBe(
+      `[1] **Reviewer:** ${COMMENT} (on src/export.ts)\n[2] **Reviewer:** A typo here, @\u200Bbob.`,
+    );
+    expect(asked).not.toHaveProperty('session');
+    expect(asked).not.toHaveProperty('given');
+    expect(t.turns).not.toHaveBeenCalled();
+    expect(await count()).toBe(before);
+    expect(t.queue.staged('b1')).toMatchObject([
+      {
+        work: 'item-7',
+        title: 'Orders import',
+        from: 'review',
+        ways: [{ known: null, when: 'an export gets another column' }],
+      },
+    ]);
+    expect(t.queue.reviews()).toEqual([]);
+    const all = [await kept(), JSON.stringify(t.ended), ...t.seen].join('\n');
+    expect(all).not.toContain('import of the shop');
+    expect(all).not.toContain('src/export.ts');
+    expect(t.changed).toEqual(['b1']);
+  });
+
+  it('commits at once that a known way was asked for again, beside what the work showed before', async () => {
+    await have(NO_API);
+    const t = await reviewing((input) =>
+      answer(given(input).only ? [{ known: ASK, steps: [] }] : [again()]),
+    );
+    await t.hooks.learn(work());
+    await t.done(1);
+    const before = await count();
+    t.hooks.startReviews();
+    await t.done(2);
+    expect(t.ended[1].result).toBe('1 way seen again.');
+    expect(await count()).toBe(before + 1);
+    expect(
+      (await readSightings(dir))
+        .filter((s) => s.work === 'item-7')
+        .map((s) => [s.from, s.title, s.ways])
+        .sort(),
+    ).toEqual([
+      ['finish', 'Orders import', [ASK]],
+      ['review', 'Orders import', [ASK]],
+    ]);
+    // One piece of work still counts once.
+    expect((await readWays(dir))[0].seenIn).toHaveLength(2);
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('stages a proposed change of a known way', async () => {
+    await have(NO_API);
+    const t = await reviewing(() => answer([reviewWay({ known: ASK })]));
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.queue.staged('b1')).toMatchObject([
+      { from: 'review', ways: [{ known: ASK }] },
+    ]);
+  });
+
+  it('hides a stored secret in a comment', async () => {
+    const secret = 'hunter2-hunter2-hunter2';
+    const t = await reviewing(
+      () => answer([]),
+      async () => ({ comments: [said(`Use ${secret} here`)], repoIds: ['r9'] }),
+      {
+        hooks: {
+          matcher: (ids) =>
+            ids.includes('r9')
+              ? LeakMatcher.from([{ name: 'KEY', value: secret }] as never)
+              : null,
+        },
+      },
+    );
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.calls[0].input).toContain('**Reviewer:** Use ');
+    expect(t.calls[0].input).not.toContain(secret);
+  });
+
+  it('runs no agent and lets go of it when there is no comment', async () => {
+    const t = await reviewing(
+      () => answer([]),
+      async () => ({ comments: [said('  ')], repoIds: [] }),
+    );
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.calls).toHaveLength(0);
+    expect(t.ended[0].status).toBe('done');
+    expect(t.queue.reviews()).toEqual([]);
+  });
+
+  it('asks for the comments again at the next pass, three times in all', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const comments = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const t = await reviewing(() => answer([]), comments);
+    for (const n of [1, 2, 3]) {
+      expect(t.queue.reviews()).toHaveLength(1);
+      t.hooks.startReviews();
+      await t.done(n);
+    }
+    expect(t.queue.reviews()).toEqual([]);
+    t.hooks.startReviews();
+    expect(comments).toHaveBeenCalledTimes(3);
+    expect(t.calls).toHaveLength(0);
+    log.mockRestore();
+  });
+
+  it('is queued once while its job waits, and not in a brain that cannot', async () => {
+    const t = await reviewing(() => answer([]));
+    t.hooks.startReviews();
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.runner.jobs('b1')).toHaveLength(1);
+    const u = await reviewing(() => answer([]), undefined, {
+      hooks: { canReview: () => false },
+    });
+    u.hooks.startReviews();
+    expect(u.runner.jobs('b1')).toHaveLength(0);
+  });
+
+  it('a failed job is not tried again before a restart, and twice in all', async () => {
+    const t = await reviewing(() => 'no json');
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'failed',
+      error: WAYS_NO_ANSWER,
+    });
+    t.hooks.startReviews();
+    expect(t.runner.jobs('b1')).toHaveLength(1);
+    expect(t.queue.reviews()).toHaveLength(1);
+    const next = setup(() => 'no json', {
+      hooks: {
+        comments: async () => ({ comments: [said(COMMENT)], repoIds: [] }),
+      },
+    });
+    await next.queue.load();
+    next.hooks.startReviews();
+    await next.done(1);
+    await vi.waitFor(() => expect(next.queue.reviews()).toEqual([]));
+  });
+
+  it('leaves the sessions of the same work alone', async () => {
+    const t = await reviewing((input) =>
+      answer(given(input).only ? [reviewWay()] : [way()]),
+    );
+    t.hooks.startReviews();
+    await t.hooks.learn(work());
+    await t.done(2);
+    expect(
+      t.queue
+        .staged('b1')
+        .map((s) => s.from)
+        .sort(),
+    ).toEqual(['finish', 'review']);
     expect(t.queue.pending()).toEqual([]);
   });
 });

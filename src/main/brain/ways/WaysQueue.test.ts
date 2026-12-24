@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   stagedKey,
   WaysQueue,
+  type ReviewWork,
   type Watched,
   type WorkToLearn,
 } from './WaysQueue';
@@ -396,5 +397,103 @@ describe('WaysQueue', () => {
     expect((await fs.readdir(dir))[0]).toMatch(/^ways\.json\.corrupt-/);
     await q.add(work());
     expect(q.pending()).toHaveLength(1);
+  });
+});
+
+describe('the reviews that wait', () => {
+  const review = (over: Partial<ReviewWork> = {}): ReviewWork => ({
+    brainId: 'b1',
+    work: 'item-7',
+    title: 'Fix the import',
+    taskId: 't1',
+    buildId: null,
+    by: 'person',
+    since: '2026-12-24T12:00:00.000Z',
+    ...over,
+  });
+  const watched: Watched = {
+    brainId: 'b1',
+    work: 'item-7',
+    taskId: 't1',
+    buildId: null,
+    since: '2026-12-24T12:00:00.000Z',
+  };
+  const withOne = async () => {
+    const q = new WaysQueue(file);
+    await q.unwatch(watched, review());
+    return q;
+  };
+
+  it('are put there in the write that ends the watch, once per work, over a restart', async () => {
+    const q = new WaysQueue(file);
+    await q.done('b1', 'item-7', [], 'person', watched);
+    await q.unwatch(watched, review());
+    await q.unwatch(watched, review({ title: 'Again' }));
+    await q.unwatch({ ...watched, brainId: 'b2' }, review({ brainId: 'b2' }));
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.watched()).toEqual([]);
+    expect(next.reviews('b1')).toEqual([review()]);
+    expect(next.reviews()).toHaveLength(2);
+  });
+
+  it('are let go of after three failed reads, or two failed jobs', async () => {
+    const q = await withOne();
+    await q.reviewUnread('b1', 'item-7');
+    await q.reviewUnread('b1', 'item-7');
+    expect(q.reviews()).toEqual([review()]);
+    await q.reviewUnread('b1', 'item-7');
+    expect(q.reviews()).toEqual([]);
+    await q.unwatch(watched, review());
+    await q.reviewUnread('b1', 'item-7');
+    await q.reviewFailed('b1', 'item-7');
+    expect(q.reviews()).toHaveLength(1);
+    await q.reviewFailed('b1', 'item-7');
+    expect(q.reviews()).toEqual([]);
+  });
+
+  it('leave with what they showed in one write, and leave the work’s sessions alone', async () => {
+    const q = await withOne();
+    await q.add(work());
+    await q.reviewDone('b1', 'item-7', {
+      title: 'Fix the import',
+      ways: [way],
+    });
+    expect(q.reviews()).toEqual([]);
+    expect(q.pending()).toEqual([work()]);
+    expect(q.staged('b1')).toMatchObject([
+      { work: 'item-7', title: 'Fix the import', from: 'review', ways: [way] },
+    ]);
+    await q.reviewDone('b1', 'item-7');
+    expect(q.staged('b1')).toHaveLength(1);
+  });
+
+  it('are none in a file from before, whose other parts stay', async () => {
+    const staged = [
+      {
+        id: 's',
+        work: 'w',
+        title: 'One',
+        from: 'finish',
+        ways: [{ id: 'w', ...way }],
+      },
+    ];
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [{ ...work(), failures: 0 }],
+        givenUp: [],
+        read: {},
+        staged: { b1: staged },
+        watched: [watched],
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.reviews()).toEqual([]);
+    expect(q.pending()).toEqual([work()]);
+    expect(q.staged('b1')).toEqual(staged);
+    expect(q.watched()).toEqual([watched]);
   });
 });
