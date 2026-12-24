@@ -522,14 +522,90 @@ export const outranks = (a: WayUse, b: WayUse): boolean =>
     ? timeOf(a.at) > timeOf(b.at)
     : a.end !== null;
 
-/** One use per piece of work, though two computers did it: the one that outranks the others, the first of equals. */
-export function onePerWork(uses: readonly WayUse[]): WayUse[] {
-  const byWork = new Map<string, WayUse>();
-  for (const u of uses) {
-    const had = byWork.get(u.work);
-    if (!had || outranks(u, had)) byWork.set(u.work, u);
+/** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
+export function joinUsed(
+  had: WayUse['ways'],
+  now: WayUse['ways'],
+): WayUse['ways'] {
+  const ways = new Map(had.map((w) => [w.page, w]));
+  for (const w of now) {
+    const before = ways.get(w.page);
+    ways.set(
+      w.page,
+      !before || (w.of > 0 && w.of !== before.of)
+        ? w
+        : w.of === 0
+          ? before
+          : {
+              ...w,
+              steps: [...new Set([...before.steps, ...w.steps])].sort(
+                (a, b) => a - b,
+              ),
+            },
+    );
   }
-  return [...byWork.values()];
+  return [...ways.values()];
+}
+
+/**
+ * Whether somebody looked back at what was followed. A use without the field is from a Shellie that kept only work in
+ * which a step was followed.
+ */
+const wasLooked = (u: WayUse): boolean => u.looked !== false;
+
+const isKnown = <T>(v: T): v is NonNullable<T> => v !== null && v !== undefined;
+
+/** The uses several computers kept of one piece of work as one; `sides`: the one that outranks the others first. */
+function joinSides(sides: readonly WayUse[]): WayUse {
+  const [first] = sides;
+  if (sides.length === 1) return first;
+  /** What is known of a figure, by side; null when a side says it is not known, and none when no side has the field. */
+  const figure = <K extends keyof WorkFigures>(
+    key: K,
+    of: (known: NonNullable<WayUse[K]>[]) => WayUse[K],
+  ): Pick<WayUse, K> | undefined => {
+    if (sides.every((u) => u[key] === undefined)) return undefined;
+    const known = sides.map((u) => u[key]).filter(isKnown);
+    return { [key]: known.length ? of(known) : null } as Pick<WayUse, K>;
+  };
+  const given = [...new Set(sides.flatMap((u) => u.given ?? []))];
+  return {
+    ...first,
+    // The first last: where both know how many steps a way had, it is the one that is believed.
+    ways: sides.reduceRight<WayUse['ways']>(
+      (ways, u) => joinUsed(ways, u.ways),
+      [],
+    ),
+    ...(given.length ? { given } : {}),
+    ...(sides.some((u) => u.looked !== undefined)
+      ? { looked: sides.some(wasLooked) }
+      : {}),
+    ...figure('size', ([size]) => size),
+    ...figure('cost', (costs) => ({
+      tokens: costs.reduce((sum, c) => sum + c.tokens, 0),
+      eur: costs.reduce((sum, c) => sum + c.eur, 0),
+    })),
+    ...figure('days', (days) => Math.max(...days)),
+    ...figure('rounds', (rounds) => Math.max(...rounds)),
+  };
+}
+
+/**
+ * One use per piece of work, though several computers did parts of it: how it ended is what the one that outranks the
+ * others says (the first of equals); the ways followed and given are those of all, and what each spent is added.
+ */
+export function onePerWork(uses: readonly WayUse[]): WayUse[] {
+  const byWork = new Map<string, WayUse[]>();
+  for (const u of uses) {
+    const sides = byWork.get(u.work);
+    if (sides) sides.push(u);
+    else byWork.set(u.work, [u]);
+  }
+  return [...byWork.values()].map((sides) =>
+    joinSides(
+      sides.sort((a, b) => Number(outranks(b, a)) - Number(outranks(a, b))),
+    ),
+  );
 }
 
 /** Whether a way on one of these pages was followed in the work. */

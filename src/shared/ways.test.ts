@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   givenInFull,
   joinGiven,
+  onePerWork,
   SightingSchema,
   StagedSchema,
   WAY_LIMITS,
@@ -229,6 +230,122 @@ describe('wayRecord', () => {
       ...all,
       steps: [{ followed: 0, of: 0 }],
     });
+  });
+});
+
+describe('onePerWork', () => {
+  const OTHER = 'wiki/way-other.md';
+  const [open, done] = ended(null, 'good').map((u) => ({
+    ...u,
+    work: 'item-1',
+  }));
+  const there = { ...open, install: 'bbbbbbbb', at: day(9) };
+  /** The one use of these, which must not depend on their order. */
+  const one = (...uses: WayUse[]): WayUse => {
+    const joined = onePerWork(uses);
+    expect(joined).toHaveLength(1);
+    expect(onePerWork([...uses].reverse())).toEqual(joined);
+    expect(onePerWork(joined)).toEqual(joined);
+    return joined[0];
+  };
+
+  it('leaves work of one computer as it is', () => {
+    const uses = ended('good', null);
+    expect(onePerWork(uses)).toEqual(uses);
+  });
+
+  it('keeps the ways another computer followed, whichever side ended', () => {
+    const given = { ways: [], given: [OTHER], looked: false };
+    const joined = one({ ...done, ...given }, there);
+    expect(joined).toMatchObject({
+      install: 'aaaaaaaa',
+      end: 'good',
+      endAt: done.endAt,
+      ways: there.ways,
+      given: [OTHER],
+      // The other followed steps, so somebody looked back.
+      looked: true,
+    });
+    expect(wayRecord(PAGE, 0, [{ ...done, ...given }, there], null)).toEqual(
+      wayRecord(PAGE, 0, [done], null),
+    );
+  });
+
+  it('joins the steps and the ways given', () => {
+    const joined = one(
+      {
+        ...done,
+        ways: [{ page: PAGE, steps: [3, 1], of: 3 }],
+        given: [PAGE],
+        looked: true,
+      },
+      {
+        ...there,
+        ways: [
+          { page: PAGE, steps: [2], of: 3 },
+          { page: OTHER, steps: [], of: 0 },
+        ],
+        given: [OTHER, PAGE],
+      },
+    );
+    expect(joined.ways).toHaveLength(2);
+    expect(joined.ways).toContainEqual({ page: PAGE, steps: [1, 2, 3], of: 3 });
+    expect(joined.ways).toContainEqual({ page: OTHER, steps: [], of: 0 });
+    expect([...(joined.given ?? [])].sort()).toEqual([PAGE, OTHER].sort());
+  });
+
+  it('takes the number of steps of the side that wins', () => {
+    const of = (n: number) => [{ page: PAGE, steps: [1], of: n }];
+    expect(
+      one({ ...done, ways: of(2) }, { ...there, ways: of(3) }).ways,
+    ).toEqual(of(2));
+  });
+
+  it('was not looked back at only when no side was', () => {
+    const not = { ways: [], given: [PAGE], looked: false };
+    expect(one({ ...done, ...not }, { ...there, ...not }).looked).toBe(false);
+    expect(one(done, there)).not.toHaveProperty('looked');
+  });
+
+  it('adds what each computer spent and takes the longest time and most rounds', () => {
+    expect(
+      one(
+        {
+          ...done,
+          by: 'bot',
+          size: null,
+          cost: { tokens: 100, eur: 2 },
+          days: 1.5,
+          rounds: 0,
+        },
+        {
+          ...there,
+          end: 'mixed',
+          endAt: day(1),
+          at: day(1),
+          size: 'm',
+          cost: { tokens: 50, eur: 1 },
+          days: 3,
+          rounds: 2,
+        },
+        { ...there, install: 'cccccccc', at: day(8), cost: null, days: null },
+      ),
+    ).toMatchObject({
+      by: 'bot',
+      end: 'good',
+      size: 'm',
+      cost: { tokens: 150, eur: 3 },
+      days: 3,
+      rounds: 2,
+    });
+  });
+
+  it('keeps unknown as unknown', () => {
+    const unknown = { size: null, cost: null, days: null, rounds: null };
+    expect(one({ ...done, ...unknown }, there)).toMatchObject(unknown);
+    const bare = one(done, there);
+    for (const key of ['given', 'size', 'cost', 'days', 'rounds'])
+      expect(bare).not.toHaveProperty(key);
   });
 });
 

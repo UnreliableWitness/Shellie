@@ -14,6 +14,7 @@ import {
   installPart,
   isWayPage,
   isWayPath,
+  joinUsed,
   onePerWork,
   sightingFile,
   SightingSchema,
@@ -471,31 +472,6 @@ async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
   if (now && text(now) === next) return false;
   await writeAndCommit(git, dir, new Map([[file, next]]), WAYS_USED_MESSAGE);
   return true;
-}
-
-/** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
-export function joinUsed(
-  had: WayUse['ways'],
-  now: WayUse['ways'],
-): WayUse['ways'] {
-  const ways = new Map(had.map((w) => [w.page, w]));
-  for (const w of now) {
-    const before = ways.get(w.page);
-    ways.set(
-      w.page,
-      !before || (w.of > 0 && w.of !== before.of)
-        ? w
-        : w.of === 0
-          ? before
-          : {
-              ...w,
-              steps: [...new Set([...before.steps, ...w.steps])].sort(
-                (a, b) => a - b,
-              ),
-            },
-    );
-  }
-  return [...ways.values()];
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   givenInFull,
   isLive,
   isWayPath,
+  joinUsed,
   withoutHidden,
   type WayRow,
   type WaysView,
@@ -60,7 +61,6 @@ import {
 } from './reflect';
 import {
   countLive,
-  joinUsed,
   keepLearned,
   keepUse,
   liveIntoOf,
