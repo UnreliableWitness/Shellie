@@ -107,7 +107,7 @@ function setup(
     };
     return queue.done(w.brainId, w.work, [], 'person', w);
   };
-  return { now, ended, end, pass, watch };
+  return { now, build, ended, end, pass, watch };
 }
 
 /** One run over one watched work: the end written, or whether it is still watched. */
@@ -127,7 +127,9 @@ describe('how work ended', () => {
     ['all merged, none asked', [merged, merged], 'good'],
     ['all merged, one asked', [asked, merged], 'mixed'],
     ['one closed', [asked, abandoned], 'bad'],
-    ['one closed, one open', [active, abandoned], 'bad'],
+    ['one closed, one open', [abandoned, active], 'waits'],
+    ['one open, one closed', [active, abandoned], 'waits'],
+    ['one closed, one asked', [abandoned, asked], 'bad'],
     ['one still open', [asked, active], 'waits'],
     ['the tracker fails', [merged, new Error('offline')], 'waits'],
   ] as const)('%s', async (_name, [a, b], expected) => {
@@ -136,12 +138,38 @@ describe('how work ended', () => {
   });
 
   const none = done();
+  const USED = { state: 'taken-over', usedReady: true } as const;
   it.each([
     ['taken over', { build: { state: 'taken-over' } }, 'bad'],
     [
       'taken over, its task gone',
       { build: { state: 'taken-over' }, task: null },
       'bad',
+    ],
+    [
+      'ready when a person finished its task, then merged',
+      { build: USED },
+      'good',
+    ],
+    [
+      'ready when a person finished its task, then closed',
+      { build: USED, pulls: { 1: abandoned } },
+      'bad',
+    ],
+    [
+      'ready when a person finished its task, nothing opened yet',
+      { build: USED, task: none, days: 6 },
+      'waits',
+    ],
+    [
+      'ready when a person finished its task, nothing opened for 7 days',
+      { build: USED, task: none, days: 7 },
+      'stopped',
+    ],
+    [
+      'ready when a person finished its task, that is gone',
+      { build: USED, task: null },
+      'stopped',
     ],
     [
       'opened, by its own pull requests',
@@ -174,6 +202,16 @@ describe('how work ended', () => {
       expect(await outcome(o)).toBe(expected);
     },
   );
+
+  it('waits for the end of a build whose task was finished first', async () => {
+    const t = setup({ build: { state: 'ready' } });
+    await t.watch();
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.ended).not.toHaveBeenCalled();
+    Object.assign(t.build!, USED);
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(t.end.mock.calls[0][2]).toBe('good');
+  });
 
   it('asks a pull request that task and build both name once', async () => {
     const t = setup({ build: { state: 'opened', pulls: [pull(1)] } });

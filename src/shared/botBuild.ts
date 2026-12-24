@@ -422,6 +422,11 @@ export const BuildSchema = z.object({
     .object({ reason: z.string(), question: z.string().nullable() })
     .nullable(),
   pulls: z.array(PullRequestRefSchema),
+  /**
+   * With `taken-over`: it was ready when a person finished its task, so they used what it made. Absent when they took
+   * it over themselves, or finished one that was not ready.
+   */
+  usedReady: z.literal(true).optional(),
   /** A person discards its task, or did: kept before the task goes, for what is then still to be said on the item. */
   discarded: z.boolean().optional(),
   /**

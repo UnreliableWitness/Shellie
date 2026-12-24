@@ -1048,7 +1048,31 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     s.k.tasks[0].status = 'done';
     await s.later();
     expect(s.state()).toBe('taken-over');
+    expect(s.builds.get('b1')?.usedReady).toBe(true);
     expect(isMine()).toBe(false);
+  });
+
+  it('only a ready build counts as used when it is over', async () => {
+    const s = await shellie();
+    s.flags.build = async () => ({
+      end: 'report',
+      text: JSON.stringify({ result: 'stuck', reason: 'No API.' }),
+    });
+    await s.give();
+    await until(() => s.state() === 'stuck' && !s.lane.busy());
+    s.k.tasks[0].status = 'done';
+    await s.later();
+    expect(s.state()).toBe('taken-over');
+    expect(s.builds.get('b1')).not.toHaveProperty('usedReady');
+  });
+
+  it('a ready build a person takes over does not count as used', async () => {
+    const s = await shellie();
+    await s.give();
+    await until(() => s.state() === 'ready' && !s.lane.busy());
+    expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+    expect(s.state()).toBe('taken-over');
+    expect(s.builds.get('b1')).not.toHaveProperty('usedReady');
   });
 
   it('says that it uses a repository, by its task or before that by its project', async () => {

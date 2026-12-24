@@ -220,7 +220,7 @@ export const WAY_RECORD = { proven: 3, doubt: 3, watchDays: 60 } as const;
 
 /**
  * How the work ended: its pull requests merged as they were (`good`) or after a change was asked (`mixed`), or one
- * closed without merging or a bot's work taken over (`bad`).
+ * closed without merging or a bot's work taken over instead of used (`bad`).
  */
 export type WayEnd = 'good' | 'mixed' | 'bad';
 

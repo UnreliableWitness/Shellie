@@ -3,7 +3,7 @@
  * (`WaysQueue.watched`) and asks the tracker now and then how its pull requests ended; the answer goes into the use's
  * file. Work without an answer in `WAY_RECORD.watchDays` stays a use without an end.
  */
-import type { Build } from '../../../shared/botBuild';
+import { isEnded, type Build } from '../../../shared/botBuild';
 import { usesReady, type Brain } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { WAY_RECORD, type WayEnd } from '../../../shared/ways';
@@ -58,30 +58,25 @@ export function createEndsPass(d: {
     if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
     if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
-    // Whatever its pull requests say, and also when its task is gone.
-    if (build?.state === 'taken-over') return 'bad';
+    // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
+    // task was used: it goes by its pull requests, as a person's task.
+    if (build?.state === 'taken-over' && !build.usedReady) return 'bad';
     // Read anew each time: a pull request may have been opened since.
     const taskId = w.taskId ?? build?.taskId ?? null;
     const task = taskId === null ? undefined : d.task(taskId);
     if (!task) return 'stop';
-    // A person who finishes the task of a build that has not ended takes it over: the build says so soon.
-    if (
-      build &&
-      build.state !== 'opened' &&
-      build.state !== 'let-go' &&
-      build.state !== 'failed'
-    )
-      return 'wait';
+    // The build of a finished task ends soon, and only then says whether it was ready.
+    if (build && !isEnded(build) && build.state !== 'failed') return 'wait';
     const pulls = pullsOf(task, build);
     if (!pulls.length)
       return build?.state === 'let-go' || age >= NO_PULL_DAYS * DAY_MS
         ? 'stop'
         : 'wait';
-    let end: WayEnd | 'wait' = 'good';
+    let end: WayEnd = 'good';
     for (const p of pulls) {
       const e = await d.ended(task, p);
-      if (e.status === 'abandoned') return 'bad';
-      if (e.status === 'active') end = 'wait';
+      if (e.status === 'active') return 'wait';
+      if (e.status === 'abandoned') end = 'bad';
       else if (e.asked && end === 'good') end = 'mixed';
     }
     return end;
