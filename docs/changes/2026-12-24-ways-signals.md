@@ -29,11 +29,12 @@ The owner, 2026-12-24: "Can we riddle the process with telemetry so that the fee
 
 ## Verified
 
-- `npm test` on the final code: 16,871 passed, 60 skipped, 0 failed; `npm run typecheck` clean; `npm run lint` without errors.
+- `npm test` on the final code: 16,875 passed, 60 skipped, 0 failed; `npm run typecheck` clean; `npm run lint` without errors.
 - **A real model on the weekly look with figures** (`realWays.test.ts`, Haiku on the Claude subscription, made-up content), 3 runs, all five cases passed each time: shown four ways, one costly and one never followed, it proposed each time exactly one thing, a sharper `when` for the never-followed way, and nothing for the costly one (under 5 s, about 11,400 tokens in and 700 out).
 - The fairness of the comparison was attacked by a reviewer with scripts: one task of 100 times the cost among five does not make a way costly; work nobody looked back at makes no way "never followed"; a pin wins; two computers' costs add up; a brain without sizes works. The same reviewer reproduced, and the fix closed: trivial un-looked work making a good way costly, and partly unpriced work getting a too low cost.
 - The tab was looked at as screenshots in light and dark (the components on a made-up API, not the running app).
 - Each task was reviewed by a separate agent, the whole branch once more at the end, and the fixes after that once.
+- A `/simplify` pass at the end: an unknown price is stored as no value (`eur: null`) and no longer as 0 euro with tokens; the brain is read once per written end instead of twice; the ledger is grouped once per pass.
 
 ## Not verified
 
