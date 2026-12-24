@@ -748,7 +748,10 @@ export type BrainHealth = {
 export type BrainTidy = {
   /** Waiting for a tidy, or being fixed by the one that runs. */
   fixable: BrainFinding[];
-  /** Left as they are: two tidies did not fix them, or the person took their fix back. */
+  /**
+   * Left as they are: two tidies did not fix them, the person took their fix back, or they are on a way of working,
+   * which no job may change.
+   */
   setAside: BrainFinding[];
   /** The newest tidy of the last day that was not taken back; null when there is none. */
   last: { commit: string; at: string } | null;

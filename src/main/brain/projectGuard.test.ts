@@ -245,6 +245,42 @@ describe('a record of ways left uncommitted before a job', () => {
     expect(await read(rel)).toBe(text);
   });
 
+  it('puts back a record whose deletion is staged, and one staged as new and then removed, with every other stray one', async () => {
+    const text = sighting(['wiki/way-ask.md']);
+    const other = sightingFile('item-2', 'aaaaaaaa-1111');
+    const third = sightingFile('item-3', 'aaaaaaaa-1111');
+    await write(rel, text);
+    await commitAll('Brain: ways learned');
+    await git.run(dir, ['rm', '-q', '--', rel]);
+    // Nothing else is stray: putting it back leaves nothing to set aside but the deletion.
+    await beforeJob();
+    expect(await read(rel)).toBe(text);
+    expect(await status()).toBe('');
+
+    await git.run(dir, ['rm', '-q', '--', rel]);
+    await write(other, sighting([]));
+    await git.run(dir, ['add', '--', other]);
+    await fs.rm(path.join(dir, ...other.split('/')));
+    await write(third, sighting(['wiki/way-new.md']));
+    await write('wiki/way-new.md', ordinary('New'));
+    await git.run(dir, ['add', '--', 'wiki/way-new.md']);
+    await fs.rm(path.join(dir, 'wiki', 'way-new.md'));
+    await beforeJob();
+    expect(await read(rel)).toBe(text);
+    expect(await exists(other)).toBe(false);
+    expect(await exists(third)).toBe(false);
+    expect(await status()).toBe('');
+  });
+
+  it('only a record staged as new and then removed leaves nothing to set aside', async () => {
+    await write(rel, sighting([]));
+    await git.run(dir, ['add', '--', rel]);
+    await fs.rm(path.join(dir, ...rel.split('/')));
+    await beforeJob();
+    expect(await status()).toBe('');
+    expect(await stashes()).toEqual([]);
+  });
+
   it('sets aside the new page a half-finished write left with it, staged or not, never a page a person made or changed', async () => {
     await write('wiki/way-known.md', ordinary('Known'));
     await commitAll('Brain: ways learned');

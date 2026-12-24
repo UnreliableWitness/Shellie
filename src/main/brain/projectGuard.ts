@@ -255,6 +255,14 @@ export async function putBackWays(git: Git, dir: string): Promise<void> {
     (p) => isWayPage(p) && named.has(p),
   );
   const heads = await headTexts(git, dir, pages);
+  const aside = [...stray, ...pages.filter((p) => heads.get(p) === null)];
+  // Unstaged first: a stash refuses a path whose deletion is staged, and one staged as new that is gone from disk.
+  await git.run(dir, ['--literal-pathspecs', 'reset', '-q', '--', ...aside]);
+  const own = new Set(aside);
+  const left = (await changedUnder(git, dir, ['wiki', WAYS_DIR])).filter((p) =>
+    own.has(p),
+  );
+  if (!left.length) return;
   await git.run(dir, [
     '-c',
     'core.autocrlf=false',
@@ -266,8 +274,7 @@ export async function putBackWays(git: Git, dir: string): Promise<void> {
     '-m',
     'Shellie: a record of ways that was not finished',
     '--',
-    ...stray,
-    ...pages.filter((p) => heads.get(p) === null),
+    ...left,
   ]);
 }
 
