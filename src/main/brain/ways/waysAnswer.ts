@@ -58,6 +58,8 @@ const plain = (v: unknown): string =>
 /** What stands between backticks: a command, path or address. */
 const FRAGMENT = /`+([^`]+)`+/g;
 const outsideBackticks = (s: string): string => s.replace(FRAGMENT, ' ');
+/** Whether every backtick has its pair; without that, none tells what stands between them. */
+const isPaired = (s: string): boolean => !outsideBackticks(s).includes('`');
 
 /** What stands for one value: one short name in braces. Any other braces are text. */
 const PLACEHOLDER = /\{[\p{L}\p{N}_-]{1,30}\}/gu;
@@ -135,7 +137,7 @@ const isBacked = (
 ): boolean =>
   !text.includes('`') ||
   (text.length <= max &&
-    !outsideBackticks(text).includes('`') &&
+    isPaired(text) &&
     fragmentsOf(text).every((f) =>
       lines.some((l) => holds(comparable(l.text), f)),
     ));
@@ -167,10 +169,12 @@ function runsOf(text: string): string[] {
 const outsideCommands = (needs: string): string => outsideBackticks(needs);
 /**
  * The same of a review, where nothing ran: only what the reviewer put between backticks is a command. Their sentence
- * is one no less when the answer puts it between them.
+ * is one no less when the answer puts it between them, or when a stray backtick of theirs seems to.
  */
 const outsideQuoted = (needs: string, lines: readonly DigestLine[]): string => {
-  const quoted = lines.flatMap((l) => fragmentsOf(l.text));
+  const quoted = lines.flatMap((l) =>
+    isPaired(l.text) ? fragmentsOf(l.text) : [],
+  );
   return needs.replace(FRAGMENT, (_, fragment: string) =>
     quoted.some((q) => holds(q, comparable(fragment.trim())))
       ? ' '

@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../../shared/brain';
 import { GitClient } from '../../services/GitClient';
@@ -5,7 +7,7 @@ import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { scaffoldBrain } from '../scaffold';
 import { TEMPLATES_VERSION } from '../templates';
 import { createWaysDigestHook } from './digest';
-import { keepLearned } from './store';
+import { keepLearned, keepUse, wayPageText } from './store';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -63,6 +65,45 @@ describe('the weekly digest and the ways of working', () => {
     await learned('item-3', 1, 'review');
     expect(await prompt()).toBe(
       '/digest ## Ways of working this week\n\n- Feedback came back on: When a screen changes (2 times)',
+    );
+  });
+
+  it('says what became proven and doubtful, without what a reader does not see, and one time as one', async () => {
+    const page = (name: string, when: string) =>
+      fs.writeFile(
+        path.join(brainDir, `wiki/way-${name}.md`),
+        wayPageText({ ...WAY, when: 'PLACE', today: '2026-12-01' }).replace(
+          'when: PLACE',
+          `when: ${JSON.stringify(when)}`,
+        ),
+      );
+    await page('good', 'an ex\u200Bport runs.');
+    await page('bad', 'When a but\u202Eton moves');
+    for (const [name, end] of [
+      ['good', 'good'],
+      ['bad', 'bad'],
+    ] as const)
+      for (const n of [1, 2, 3])
+        await keepUse(git, brainDir, {
+          format: 1,
+          work: `${name}-${n}`,
+          title: `Secret title of ${name}`,
+          at: new Date(NOW - 9 * DAY).toISOString(),
+          install: 'aaaaaaaa',
+          by: 'person',
+          ways: [{ page: `wiki/way-${name}.md`, steps: [1], of: 1 }],
+          end,
+          endAt: new Date(NOW - DAY).toISOString(),
+        });
+    await learned('item-1', 10, 'finish');
+    await learned('item-2', 2, 'review');
+    expect(await prompt()).toBe(
+      [
+        '/digest ## Ways of working this week\n',
+        '- Became proven: When an export runs',
+        '- Became doubtful: When a button moves',
+        '- Feedback came back on: When a screen changes (1 time)',
+      ].join('\n'),
     );
   });
 

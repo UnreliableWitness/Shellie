@@ -468,6 +468,19 @@ describe('the reviews that wait', () => {
     expect(q.staged('b1')).toHaveLength(1);
   });
 
+  it('are dropped with the watched work of a brain that is gone', async () => {
+    const q = await withOne();
+    await q.done('b1', 'item-8', [], 'person', { ...watched, work: 'item-8' });
+    const gone = { ...watched, brainId: 'gone' };
+    await q.unwatch(gone, review({ brainId: 'gone' }));
+    await q.done('gone', 'item-8', [], 'person', { ...gone, work: 'item-8' });
+    await q.dropUnknown((id) => id === 'b1');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.reviews()).toEqual([review()]);
+    expect(next.watched()).toEqual([{ ...watched, work: 'item-8' }]);
+  });
+
   it('are none in a file from before, whose other parts stay', async () => {
     const staged = [
       {

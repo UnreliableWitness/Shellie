@@ -1670,6 +1670,7 @@ async function boot(): Promise<void> {
         },
       }),
       canReview: wayEnds.canReview,
+      knows: (id) => brains.get(id) !== undefined,
       reflectedAt: (id, at) =>
         brains.patch(id, { lastReflectAt: at.toISOString() }),
       event: (name, props) => telemetry.event(name, props),

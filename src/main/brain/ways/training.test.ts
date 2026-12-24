@@ -106,6 +106,7 @@ function setup(
     usesReady: () => true,
     comments: async () => ({ comments: [], repoIds: [] }),
     canReview: () => true,
+    knows: () => true,
     installId: async () => 'aaaaaaaa-1111',
   });
   const own = {

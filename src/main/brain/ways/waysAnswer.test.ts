@@ -823,6 +823,10 @@ describe('reviewAnswer', () => {
     expect(
       stepsOf(`\`${sentence}\``, `Use \`npm test\`. ${sentence}.`),
     ).toBeUndefined();
+    // A stray backtick pairs with the next one: the sentence only seems to stand between two.
+    expect(
+      stepsOf(`\`${sentence}\``, `It\`s wrong. ${sentence}. Run \`npm test\`.`),
+    ).toBeUndefined();
     for (const needs of [command, command.replace('north', '{shop}')])
       expect(
         stepsOf(`\`${needs}\``, `Run \`${command}\` first.`)?.[0].needs,

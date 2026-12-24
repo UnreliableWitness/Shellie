@@ -241,6 +241,8 @@ export function createWaysHooks(d: {
   comments: (w: ReviewWork) => Promise<WorkComments>;
   /** Whether a review may be read for this brain now, or its ways looked at (it is there, awake, and its skills know it). */
   canReview: (brainId: string) => boolean;
+  /** Whether this computer has the brain, also one that is archived. */
+  knows: (brainId: string) => boolean;
   /** Keeps on the brain's record when its weekly look was queued (`Brain.lastReflectAt`). */
   reflectedAt?: (brainId: string, at: Date) => Promise<unknown>;
   event?: (name: string, props: TelemetryProps) => void;
@@ -808,10 +810,14 @@ export function createWaysHooks(d: {
 
     /**
      * Queues a job for every review that waits and has none; after each pass of the ends (`ends.ts`), so one whose
-     * comments could not be fetched is tried again then.
+     * comments could not be fetched is tried again then. What waits for a brain that is gone is dropped.
      */
     startReviews: (): void => {
+      d.queue
+        .dropUnknown(d.knows)
+        .catch((e: unknown) => console.error('[brain] ways queue', e));
       for (const { brainId, work } of d.queue.reviews()) {
+        if (!d.knows(brainId)) continue;
         const hasJob = d
           .runner()
           .jobs(brainId)

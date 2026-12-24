@@ -3,7 +3,7 @@
  * section for the digest. Ways are named by their `when` alone: no page path and no title of a piece of work.
  */
 import { reviewReady, type Brain, type BrainJob } from '../../../shared/brain';
-import { whenOf, waysWeek } from '../../../shared/ways';
+import { whenOf, waysWeek, withoutHidden } from '../../../shared/ways';
 import type { JobPrompt } from '../jobs';
 import { readSightings, readUses, readWays } from './store';
 
@@ -23,7 +23,9 @@ export function createWaysDigestHook(d: {
       ]);
       const week = waysWeek(ways, uses, sightings, d.now());
       const line = (label: string, page: string, after = '') => {
-        const when = whenOf(ways.find((w) => w.page === page)?.when ?? '');
+        const when = whenOf(
+          withoutHidden(ways.find((w) => w.page === page)?.when ?? ''),
+        );
         return when ? [`- ${label}: When ${when}${after}`] : [];
       };
       const lines = [

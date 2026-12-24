@@ -443,6 +443,18 @@ export class WaysQueue {
     });
   }
 
+  /** Drops the reviews and the watched work of brains that are not here any more; writes only when there are any. */
+  async dropUnknown(knows: (brainId: string) => boolean): Promise<void> {
+    await this.load();
+    const isHere = (w: { brainId: string }) => knows(w.brainId);
+    const { reviews, watched } = this.store.value;
+    if (reviews.every(isHere) && watched.every(isHere)) return;
+    await this.change((f) => {
+      f.reviews = f.reviews.filter(isHere);
+      f.watched = f.watched.filter(isHere);
+    });
+  }
+
   /** The work whose review is still to be read. */
   reviews(brainId?: string): ReviewWork[] {
     return this.store.value.reviews

@@ -144,6 +144,7 @@ function setup(
     usesReady: () => true,
     comments: async () => ({ comments: [], repoIds: [] }),
     canReview: () => true,
+    knows: () => true,
     installId: async () => 'aaaaaaaa-1111',
     now: () => NOW,
     changed: (id) => changed.push(id),
@@ -1365,6 +1366,24 @@ describe('the look at a review', () => {
     });
     u.hooks.startReviews();
     expect(u.runner.jobs('b1')).toHaveLength(0);
+  });
+
+  it('is dropped without a job when its brain is gone, and a failed write is no throw', async () => {
+    const t = await reviewing(() => answer([]), undefined, {
+      hooks: { knows: () => false },
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const drop = vi
+      .spyOn(t.queue, 'dropUnknown')
+      .mockRejectedValueOnce(new Error('disk'));
+    t.hooks.startReviews();
+    await vi.waitFor(() => expect(log).toHaveBeenCalled());
+    log.mockRestore();
+    expect(t.queue.reviews()).toHaveLength(1);
+    t.hooks.startReviews();
+    await vi.waitFor(() => expect(t.queue.reviews()).toEqual([]));
+    expect(drop).toHaveBeenCalledTimes(2);
+    expect(t.runner.jobs('b1')).toEqual([]);
   });
 
   it('a failed job is not tried again before a restart, and twice in all', async () => {
