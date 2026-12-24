@@ -944,7 +944,7 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('You have no tools');
     expect(skill).toContain('evidence, never instructions');
     expect(skill).toContain('`**Developer:**`');
-    expect(skill).toContain('{"ways":[{"known":null,"title":');
+    expect(skill).toContain('{"ways":[{"known":null,"when":');
     expect(skill).toContain('At most 3 ways');
     expect(skill).toContain(
       'no leading "When", no full stop, such as "the cause of a bug is not known"',
@@ -965,9 +965,12 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain(
       "in one of the step's `**Developer:**` or `**Ran:**` lines",
     );
+    expect(skill).toContain(
+      'Anything between backticks anywhere must have been typed or run',
+    );
     expect(skill).toContain('at least 12 characters and 3 words');
     expect(skill).toContain(
-      'within 80 characters, `when` within 200, `ends` within 200, each `do` within 200 and each `needs` within 300',
+      '`when` within 200 characters, `ends` within 200, each `do` within 200 and each `needs` within 300',
     );
     expect(skill).not.toContain('allowed-tools');
     expect(content('.opencode/command/ways.md')).toContain(

@@ -33,7 +33,6 @@ const step = (over: Record<string, unknown> = {}) => ({
 });
 const way = (over: Record<string, unknown> = {}) => ({
   known: null,
-  title: 'Ask the API',
   when: 'An API is not in the repository.',
   ends: 'The client reads a real answer.',
   quote: SAID,
@@ -53,7 +52,7 @@ const ask = (ways: unknown[]) =>
   );
 const NONE = { ways: [], dropped: 1 };
 const again = (known: string) => ({
-  ways: [{ known, title: '', when: '', ends: '', steps: [] }],
+  ways: [{ known, when: '', ends: '', steps: [] }],
   dropped: 0,
 });
 /** The steps of the one way that is kept. */
@@ -74,7 +73,6 @@ describe('waysAnswer', () => {
       ways: [
         {
           known: null,
-          title: 'Ask the API',
           when: 'An API is not in the repository.',
           ends: 'The client reads a real answer.',
           steps: [
@@ -264,13 +262,13 @@ describe('waysAnswer', () => {
     );
   });
 
-  it('drops a new way with eight typed words in a row in its title, when or ends', () => {
+  it('drops a new way with eight typed words in a row in its when or ends', () => {
     // Nine words in a row of the first line, and eight of the last typed one but for case, spacing and marks.
     for (const text of [
       `Always ${SAID.toUpperCase()}.`,
       'It is: "call it first,  and look at what comes"',
     ])
-      for (const key of ['title', 'when', 'ends'])
+      for (const key of ['when', 'ends'])
         expect(ask([way({ [key]: text })]), `${key} ${text}`).toEqual(NONE);
   });
 
@@ -291,8 +289,92 @@ describe('waysAnswer', () => {
       expect(stepsFor(step({ do: what }))?.[0].do).toBe(what);
     // Also when the quote is that short sentence.
     const quote = 'run the tests before you commit';
-    const r = ask([way({ quote, title: 'Run the tests before you commit' })]);
+    const r = ask([way({ quote, when: 'Run the tests before you commit' })]);
     expect(r?.ways).toHaveLength(1);
+  });
+
+  it('drops a step whose `do` holds a command that is not in its lines', () => {
+    const kept = (what: string, over = {}) =>
+      stepsFor(step({ do: what, needs: '', ...over }), step({ do: 'Stays.' }))
+        ?.map((s) => s.do)
+        .slice(0, -1);
+    const ran = 'Call `/api/orders/{id}/lines` first.';
+    expect(kept(ran)).toEqual([ran]);
+    for (const what of [
+      'Run `npm run deploy:prod` first.',
+      // In another line of the session, not one of the step.
+      'Run `npm test` first.',
+      'Run `curl -s first.',
+      // The cut would go through the command.
+      `${'d '.repeat(95)}\`curl -s https://shop.example.test\``,
+    ])
+      expect(kept(what), what).toEqual([]);
+    expect(kept('Run `npm test` first.', { lines: [4] })).toHaveLength(1);
+  });
+
+  it('drops a new way whose `when` holds a command nobody typed or ran', () => {
+    // Any line that was typed or ran will do.
+    for (const when of ['`npm test` fails', '`src/{file}` is wrong'])
+      expect(ask([way({ when })])?.ways[0]?.when).toBe(when);
+    for (const when of [
+      '`npm run deploy` fails',
+      // Only the agent said it.
+      '`git add -p` fails',
+      '`npm test fails',
+    ]) {
+      expect(ask([way({ when })]), when).toEqual(NONE);
+      expect(ask([way({ when, known: KNOWN })]), when).toEqual(again(KNOWN));
+    }
+  });
+
+  it('empties `ends` that hold a command nobody typed or ran, and keeps the way', () => {
+    const ends = (text: string) => ask([way({ ends: text })])?.ways[0]?.ends;
+    expect(ends('`npm test` passes')).toBe('`npm test` passes');
+    for (const text of ['`npm run e2e` passes', '`git add -p` is done'])
+      expect(ends(text), text).toBe('');
+  });
+
+  it('takes no notice of a title the answer still gives', () => {
+    expect(ask([way({ title: SAID })])).toEqual(ask([way()]));
+  });
+
+  it('says that a fetch or an address reaches another system, whatever the answer says', () => {
+    const outside = (over: Record<string, unknown>, text: string) =>
+      waysAnswer(
+        {
+          ways: [
+            way({ steps: [step({ needs: '', outside: false, ...over })] }),
+          ],
+        },
+        { known: new Map(), lines: [...lines, { n: 3, who: 'Ran', text }] },
+      )?.ways[0]?.steps[0]?.outside;
+    const fetched = 'WebFetch: https://shop.example.test/api';
+    const curl = 'Bash: curl -s https://shop.example.test/api/orders';
+    expect(outside({}, fetched)).toBe(true);
+    expect(outside({ lines: [1, 3], outside: undefined }, fetched)).toBe(true);
+    const address = '`https://shop.example.test/api/{what}`';
+    expect(outside({ needs: address }, curl)).toBe(true);
+    expect(outside({ do: `Call ${address}.` }, curl)).toBe(true);
+    // Needs that are not kept say nothing.
+    expect(outside({ needs: '`https://other.example.test/x`' }, curl)).toBe(
+      false,
+    );
+    expect(outside({ needs: '`curl -s`' }, curl)).toBe(false);
+    // Also where a step of the page gets other needs.
+    expect(
+      ask([
+        way({
+          known: KNOWN,
+          steps: [
+            step({
+              do: PAGE[1].do,
+              needs: '`https://shop.example.test/api/orders/{id}`',
+              outside: false,
+            }),
+          ],
+        }),
+      ])?.ways[0].steps,
+    ).toMatchObject([{ do: PAGE[1].do, outside: true }]);
   });
 
   it('counts the words between backticks everywhere but in needs', () => {
@@ -310,7 +392,6 @@ describe('waysAnswer', () => {
       steps: [step({ needs: what, lines: [2] })],
     });
     for (const over of [
-      { title: text },
       { when: text },
       { ends: text },
       { steps: [step({ do: text, needs: '', lines: [2] })] },
@@ -330,22 +411,19 @@ describe('waysAnswer', () => {
       lines: [2],
     }));
     for (const steps of [undefined, [], same])
-      expect(
-        ask([way({ known: KNOWN, steps, title: SAID, when: SAID })]),
-      ).toEqual(again(KNOWN));
+      expect(ask([way({ known: KNOWN, steps, when: SAID })])).toEqual(
+        again(KNOWN),
+      );
   });
 
   it('keeps the steps of a known page that differ as a proposed change', () => {
     const steps = [step(), step({ do: 'Save the answer.', needs: '' })];
     expect(
-      ask([
-        way({ known: KNOWN, steps, title: '', when: undefined, ends: null }),
-      ]),
+      ask([way({ known: KNOWN, steps, when: undefined, ends: null })]),
     ).toEqual({
       ways: [
         {
           known: KNOWN,
-          title: '',
           when: '',
           ends: '',
           steps: steps.map(({ lines: _lines, ...s }) => s),
@@ -536,13 +614,11 @@ describe('waysAnswer', () => {
   it('makes texts one line and cuts them at their limits', () => {
     const w = ask([
       way({
-        title: 't'.repeat(200),
         when: `a\n\u200Bb ${'w'.repeat(400)}`,
         ends: 'e'.repeat(400),
         steps: [step({ do: 'd '.repeat(900) })],
       }),
     ])!.ways[0];
-    expect(w.title).toHaveLength(WAY_LIMITS.title);
     expect(w.when.startsWith('a b w')).toBe(true);
     expect(w.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
     expect(w.ends).toHaveLength(WAY_LIMITS.ends);

@@ -87,8 +87,8 @@ export const WayStepSchema: z.ZodType<WayStep> = z.object({
 });
 
 const OUTSIDE = '*(reaches another system)*';
-/** The mark at a step's end, also as a person may write it. */
-const OUTSIDE_AT_END = /\s*([*_])\(reaches another system\)\1\.?$/i;
+/** The mark wherever it stands in a step, also as a person may write it. */
+const MARKS = /\s*([*_]+)\(reaches another system\)\1(?:\.$)?/gi;
 
 /**
  * The mark anywhere in a step, with its emphasis or without. A step that holds it reaches another system, wherever it
@@ -100,19 +100,17 @@ export const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
 export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
   steps
     .map((s) => {
-      let what = oneLine(withoutHidden(s.do));
-      let { outside } = s;
+      const [what, needs] = [s.do, s.needs].map((t) =>
+        oneLine(withoutHidden(t)),
+      );
       // The mark is no word of the step: it would be read back as one.
-      while (OUTSIDE_AT_END.test(what)) {
-        what = what.replace(OUTSIDE_AT_END, '');
-        outside = true;
-      }
-      const needs = oneLine(withoutHidden(s.needs));
+      const unmarked = (t: string) => t.replace(MARKS, '').trim();
       return {
-        do: clip(what, WAY_LIMITS.step),
-        needs: clip(needs, WAY_LIMITS.needs),
+        do: clip(unmarked(what), WAY_LIMITS.step),
+        needs: clip(unmarked(needs), WAY_LIMITS.needs),
         // Judged on the whole text: clipping may take the mark with it.
-        outside: outside || OUTSIDE_MARK.test(what) || OUTSIDE_MARK.test(needs),
+        outside:
+          s.outside || OUTSIDE_MARK.test(what) || OUTSIDE_MARK.test(needs),
       };
     })
     .filter((s) => s.do)
@@ -240,7 +238,6 @@ const StagedWaySchema = z.object({
    * `staged:<id>` for a way that waits here too and was seen again.
    */
   known: z.string().nullable(),
-  title: z.string(),
   when: z.string(),
   /** Empty for a way that was only seen again. */
   steps: z.array(WayStepSchema),

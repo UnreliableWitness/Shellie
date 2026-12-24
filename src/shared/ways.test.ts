@@ -123,6 +123,16 @@ describe('the steps of a way', () => {
     ]);
   });
 
+  it('leave the mark out of their words wherever a person put it', () => {
+    const read = stepsOf(
+      '1. Send *(reaches another system)* the *(reaches another system)* form. *(reaches another system)*.\n   Needs: a key _(reaches another system)_ of ours',
+    );
+    expect(read).toEqual([
+      step('Send the form.', { needs: 'a key of ours', outside: true }),
+    ]);
+    expect(stepsOf(stepsText(read))).toEqual(read);
+  });
+
   it('are one step when the text is no list of steps', () => {
     for (const text of [
       '- Ask\n- Write',

@@ -248,6 +248,12 @@ describe('ranText', () => {
       'Bash: npm test',
     );
     expect(ranText('bash', { command: 'ls' }, cwd)).toBe('Bash: ls');
+    for (const tool of ['PowerShell', 'powershell', 'pwsh', 'PWSH']) {
+      expect(ranText(tool, { command: 'npm test' }, null)).toBe(
+        'PowerShell: npm test',
+      );
+      expect(ranText(tool, { command: 7 }, null)).toBe(tool);
+    }
   });
 
   it('keeps a fetch address without query, fragment and sign-in', () => {

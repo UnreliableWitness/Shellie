@@ -161,11 +161,15 @@ function inAnyBrain(): (folder: string) => Promise<boolean> {
 const wordsOf = (w: Pick<WayWords, 'when' | 'steps'>): string =>
   `${wayLine(w.when, WAY_LIMITS.when)}\n${stepsText(w.steps)}`;
 
+/** Whether words are enough for a way's page, as `saveWay` writes it. */
+const saysEnough = (w: WayWords): boolean =>
+  saysWhen(wayLine(w.when, WAY_LIMITS.when)) && stepsText(w.steps) !== '';
+
 /** Words a person sent, as a window gives them; throws when they are none, or say too little to keep. */
 function sentWords(v: unknown): WayWords {
   const w = WordsSchema.safeParse(v).data;
   if (!w) throw new Error(UNREADABLE);
-  if (!saysWhen(w.when) || !stepsText(w.steps)) throw new Error(TOO_LITTLE);
+  if (!saysEnough(w)) throw new Error(TOO_LITTLE);
   return w;
 }
 
@@ -412,8 +416,8 @@ export function createWaysActions(
      * Puts the kept ways into the brain and takes them and the dropped ones off the list: a proposed change on its
      * page, then the new ways and where all of them were seen in one commit. When it fails nothing leaves the list,
      * and accepting again finds what was written by its words. `left`: how many to keep still wait, untouched: what is
-     * about a page that cannot be read now, every change of a page but the first given, and what repeats a way that
-     * waits on.
+     * about a page that cannot be read now, a change that says too little, every change of a page but the first given,
+     * and what repeats a way that waits on.
      */
     accept: async (
       b: AboutBrain,
@@ -435,10 +439,11 @@ export function createWaysActions(
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
         const byId = new Map([...byKey.values()].map((w) => [w.id, w]));
-        // A way that waits, as it was found: one only seen again has no words.
+        // A way that waits, as it was found: one only seen again has no words. A new one that says too little is
+        // refused, a change that does waits on.
         for (const [id, sent] of kept) {
           const w = byId.get(id);
-          if (w?.steps.length && !sent && !saysWhen(w.when))
+          if (w?.known === null && !sent && !saysEnough(w))
             throw new Error(TOO_LITTLE);
         }
         const live = (await readWays(b.path)).filter(
@@ -470,8 +475,10 @@ export function createWaysActions(
             if (sent && row && ends && ends !== row.ends)
               change(row.page, sent, id);
           } else if (states.get(w.known) === 'unreadable') left.add(id);
-          else if (states.get(w.known) === 'live' && (sent || w.steps.length))
-            change(w.known, sent ?? w, id);
+          else if (states.get(w.known) === 'live' && (sent || w.steps.length)) {
+            if (saysEnough(sent ?? w)) change(w.known, sent ?? w, id);
+            else left.add(id);
+          }
         }
         for (const id of kept.keys()) {
           const w = byId.get(id);

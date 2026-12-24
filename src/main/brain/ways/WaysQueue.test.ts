@@ -23,7 +23,6 @@ const work = (over: Partial<WorkToLearn> = {}): WorkToLearn => ({
 });
 const way = {
   known: null,
-  title: 'Small steps',
   when: 'A change is large.',
   steps: [{ do: 'Split it.', needs: '', outside: false }],
   ends: '',
@@ -178,7 +177,7 @@ describe('WaysQueue', () => {
     await q.add(work());
     await q.done('b1', 'item-1', ['s9']);
     const saved = JSON.parse(await fs.readFile(file, 'utf8')) as object;
-    const old = { id: 'w', known: null, title: 'T', when: 'W', do: 'D' };
+    const old = { id: 'w', known: null, when: 'W', do: 'D' };
     await fs.writeFile(
       file,
       JSON.stringify({
@@ -194,6 +193,33 @@ describe('WaysQueue', () => {
     expect(next.pending('b1')).toEqual([work()]);
     expect(next.wasRead('b1', 's9')).toBe(true);
     expect(await fs.readdir(dir)).toEqual(['ways.json']);
+  });
+
+  it('reads a staged way that still has a title of its own, without it', async () => {
+    const saved = { id: 'w', ...way, title: 'Small steps' };
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [],
+        givenUp: [],
+        read: {},
+        staged: {
+          b1: [
+            {
+              id: 's',
+              work: 'item-1',
+              title: 'One',
+              from: 'finish',
+              ways: [saved],
+            },
+          ],
+        },
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.staged('b1')[0].ways).toEqual([{ id: 'w', ...way }]);
   });
 
   it('takes out what only repeats a way that was left out, and points the rest at the page', async () => {

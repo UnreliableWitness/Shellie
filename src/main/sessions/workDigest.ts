@@ -45,6 +45,13 @@ type ToolUse = {
   input?: unknown;
 };
 
+/** The tools that run a command in a shell. */
+const SHELLS: Record<string, string> = {
+  bash: 'Bash',
+  powershell: 'PowerShell',
+  pwsh: 'PowerShell',
+};
+
 /** The tools that read or search files, with the names their path goes by (Claude Code's, then OpenCode's). */
 const PATH_TOOLS: Record<string, { label: string; keys: string[] }> = {
   read: { label: 'Read', keys: ['file_path', 'filePath'] },
@@ -77,7 +84,7 @@ function inside(file: string, cwd: string): string | null {
 }
 
 /**
- * How a tool call reads: `Bash: <command>`; `WebFetch: <address without query and fragment>`; a read or search inside
+ * How a tool call reads: `Bash: <command>` or `PowerShell: <command>`; `WebFetch: <address without query and fragment>`; a read or search inside
  * `cwd`: `Read: <path relative to cwd>`; anything else, a connected server's tool included: its name alone. Nothing
  * else of an input is ever kept.
  */
@@ -89,8 +96,10 @@ export function ranText(
   if (!input || typeof input !== 'object') return tool;
   const given = input as Record<string, unknown>;
   const name = tool.toLowerCase();
-  if (name === 'bash')
-    return typeof given.command === 'string' ? `Bash: ${given.command}` : tool;
+  if (Object.hasOwn(SHELLS, name))
+    return typeof given.command === 'string'
+      ? `${SHELLS[name]}: ${given.command}`
+      : tool;
   if (name === 'webfetch') {
     const url = typeof given.url === 'string' ? address(given.url) : null;
     return url ? `WebFetch: ${url}` : tool;

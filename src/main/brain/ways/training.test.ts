@@ -59,14 +59,12 @@ const as = (...ids: string[]) => ids.map((id) => ({ id }));
 /** A way that waits, seen again. */
 const seen = (known: string) => ({
   known,
-  title: '',
   when: '',
   steps: [],
   ends: '',
 });
 const way = (title: string, known: string | null = null) => ({
   known,
-  title,
   when: `When ${title}.`,
   steps: [{ do: `Do ${title}.`, needs: '', outside: false }],
   ends: '',
@@ -728,6 +726,26 @@ describe('the look', () => {
     expect(await readWays(brainDir)).toHaveLength(1);
   });
 
+  it('leaves a change that says too little waiting, and does the rest', async () => {
+    const t = await withA();
+    const [bad, b, change] = await stage(t, 'w1', [
+      { ...way('c', PAGE), when: '' },
+      way('b'),
+      way('d', PAGE),
+    ]);
+    const [repeat] = await stage(t, 'w2', [seen(stagedKey(bad))]);
+    expect(
+      await t.actions.accept(one(), as(bad, b, change, repeat), []),
+    ).toEqual({ ways: 1, changes: 1, left: 2 });
+    expect(await readWays(brainDir)).toMatchObject([
+      { page: PAGE, when: 'When d.', seenIn: [{ work: 'w0' }, { work: 'w1' }] },
+      { page: 'wiki/way-b.md' },
+    ]);
+    expect(
+      t.queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id)),
+    ).toEqual([bad, repeat]);
+  });
+
   it('puts a proposed change on its page, over what a person made of it meanwhile, and counts its work', async () => {
     const t = await withA();
     const change = { ...way('b', PAGE), ends: 'New end' };
@@ -776,9 +794,7 @@ describe('the look', () => {
 
   it('writes the title from the when as it is kept: nothing a person took out of it is in the brain', async () => {
     const t = setup([]);
-    const [a] = await stage(t, 'w1', [
-      { ...way('x'), title: 'Zorgcorp invoices', when: 'Zorgcorp calls' },
-    ]);
+    const [a] = await stage(t, 'w1', [{ ...way('x'), when: 'Zorgcorp calls' }]);
     await t.actions.accept(
       one(),
       [{ id: a, way: { ...words('x'), when: 'when a customer calls.' } }],
@@ -790,9 +806,7 @@ describe('the look', () => {
       title: 'A customer calls',
     });
     // Nor by a change, whose page keeps its name.
-    const [b] = await stage(t, 'w2', [
-      { ...way('y', row.page), title: 'Zorgcorp again' },
-    ]);
+    const [b] = await stage(t, 'w2', [way('y', row.page)]);
     await t.actions.accept(one(), as(b), []);
     expect(await readWays(brainDir)).toMatchObject([
       { page: row.page, title: 'Y' },

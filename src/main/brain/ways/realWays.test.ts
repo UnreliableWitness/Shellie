@@ -226,9 +226,15 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     ]);
     const [way] = staged[0].ways;
 
-    // Its steps, in the order of the session.
-    const at = (what: RegExp) =>
-      way.steps.findIndex((s) => what.test(`${s.do} ${s.needs}`));
+    // Four steps, each its own, in the order of the session: each is looked for after the one before it.
+    let next = 0;
+    const at = (what: RegExp) => {
+      const found = way.steps.findIndex(
+        (s, i) => i >= next && what.test(`${s.do} ${s.needs}`),
+      );
+      if (found >= 0) next = found + 1;
+      return found;
+    };
     const order = [
       at(/billing\.example/),
       at(/compar/i),
@@ -236,7 +242,6 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       at(/\bold\b|before and after|both totals/i),
     ];
     expect(order).not.toContain(-1);
-    expect(order).toEqual(order.toSorted((a, b) => a - b));
     // The call as it ran, with a name for the invoice; the command that ran the test.
     expect(way.steps[order[0]].needs).toMatch(
       /`[^`]*https:\/\/billing\.example\/invoices\/\{[\w-]+\}[^`]*`/,

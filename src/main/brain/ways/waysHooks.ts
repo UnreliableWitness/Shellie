@@ -99,7 +99,7 @@ const sentence = (again: number, look: number): string =>
   ].join(' ') || 'Nothing to learn from this task.';
 
 /** A page of the brain, or a way that still waits for a look. */
-type KnownWay = Pick<WayRow, 'title' | 'when' | 'steps' | 'ends'>;
+type KnownWay = Pick<WayRow, 'when' | 'steps' | 'ends'>;
 
 /** A prepared run: the work as it was read, and what its answer is checked against. */
 type Before = {
@@ -325,7 +325,6 @@ export function createWaysHooks(d: {
         const had = w.known === null ? undefined : b.known.get(w.known);
         return {
           ...w,
-          title: w.title || (had?.title ?? ''),
           when: w.when || (had?.when ?? ''),
           ends: w.ends || (had?.ends ?? ''),
         };

@@ -44,7 +44,6 @@ const SESSION: WorkTurn[] = [
 ];
 const way = (over: Record<string, unknown> = {}) => ({
   known: null,
-  title: 'Ask the API',
   when: 'An API is not in the repository.',
   ends: 'The client works on a real answer.',
   steps: [
@@ -272,7 +271,7 @@ describe('the ways job', () => {
         ],
       });
       const t = setup(() =>
-        answer([again(), way({ title: 'Look twice' }), change]),
+        answer([again(), way({ when: 'It looks odd' }), change]),
       );
       await t.hooks.learn(work({ from }));
       await t.done(1);
@@ -298,7 +297,7 @@ describe('the ways job', () => {
         {
           from,
           ways: [
-            { known: null, title: 'Look twice' },
+            { known: null, when: 'It looks odd' },
             { known: ASK, steps: [{ do: 'Fetch one order.' }] },
           ],
         },
@@ -333,7 +332,6 @@ describe('the ways job', () => {
           ways: [
             {
               known: null,
-              title: 'T',
               when: 'W',
               steps: [{ do: 'D', needs: '', outside: false }],
               ends: '',
@@ -422,7 +420,7 @@ describe('the ways job', () => {
     await have(NO_API);
     await have('Old habit');
     await setWay(git, dir, 'wiki/way-old-habit.md', 'removed');
-    let next = [way({ title: 'Look twice' })];
+    let next = [way({ when: 'It looks odd' })];
     const t = setup(() => answer(next));
     await t.hooks.learn(work({ from: 'training' }));
     await t.done(1);
@@ -464,7 +462,7 @@ describe('the ways job', () => {
     // Seen again: in the words it had, not in those of this answer.
     expect(t.queue.staged('b1')[1].ways[0]).toMatchObject({
       known: staged,
-      title: 'Look twice',
+      when: 'It looks odd',
       steps: [],
     });
   });
@@ -643,7 +641,7 @@ describe('the ways job', () => {
 
   it('masks the title of the work in the brain and in what waits for a look', async () => {
     await have(NO_API);
-    const t = setup(() => answer([again(), way({ title: 'Other' })]), {
+    const t = setup(() => answer([again(), way({ when: 'It is other' })]), {
       hooks: {
         matcher: () =>
           LeakMatcher.from([
