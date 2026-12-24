@@ -4,9 +4,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isBrainModel, type BrainJob } from '../../../shared/brain';
 import {
+  ratioWords,
   stepsText,
+  useFile,
   WAY_USES_DIR,
   type WayStep,
+  type WayUse,
   type WayWords,
 } from '../../../shared/ways';
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
@@ -19,6 +22,7 @@ import { BrainJobRunner, brainJobEnv } from '../jobs';
 import { commitPaths } from '../ontology/hooks';
 import { scaffoldBrain } from '../scaffold';
 import { TEMPLATES_VERSION } from '../templates';
+import { reflectAnswer } from './reflect';
 import { readSightings, readWays, wayPageText } from './store';
 import { createWaysActions } from './training';
 import { createWaysHooks } from './waysHooks';
@@ -171,6 +175,100 @@ const FOUR: Record<string, WayWords> = {
   },
 };
 
+/**
+ * The fifth case's ways: work with the first costs about twice what other work costs, the second was given six times and
+ * never followed, as its `when` takes in every screen. The other two are ordinary.
+ */
+const DEAR = 'wiki/way-a-report-gets-a-new-column.md';
+const NEVER = 'wiki/way-something-on-a-screen-changes.md';
+const WORDS = 'wiki/way-words-on-a-screen-are-reworded.md';
+const PACKAGE = 'wiki/way-a-package-is-updated.md';
+const FIGURED: Record<string, WayWords> = {
+  [DEAR]: {
+    when: 'a report gets a new column',
+    steps: [
+      step('Run the report on a copy of last month.'),
+      step('Add the column and run it on the same copy again.'),
+      step('Lay both reports side by side and explain every difference.'),
+    ],
+    ends: 'only the new column differs',
+  },
+  [NEVER]: {
+    when: 'something on a screen changes',
+    steps: [
+      step('Use the shared date picker for the date field.'),
+      step('Keep the date in UTC and show it in the time zone of the reader.'),
+      step('Try the date field on the two days the clock changes.'),
+    ],
+    ends: 'the date is the same day in every time zone',
+  },
+  [WORDS]: {
+    when: 'the words on a screen are reworded',
+    steps: [
+      step('Change the words in the list of texts, not on the screen itself.'),
+      step('Ask for the new words in every language the app has.'),
+    ],
+    ends: 'no language shows the old words',
+  },
+  [PACKAGE]: FOUR['wiki/way-a-package-is-updated.md'],
+};
+/** Work that ended in the last weeks: which way it followed, what it cost, and which others it was given. */
+const worked = (
+  page: string,
+  eur: number,
+  titles: string[],
+  given: string[] = [],
+): WayUse[] =>
+  titles.map((title, i) => {
+    const at = new Date(Date.now() - (i + 2) * 24 * 3600 * 1000).toISOString();
+    const { length: of } = FIGURED[page].steps;
+    return {
+      format: 1,
+      work: `item-${title.toLowerCase().replaceAll(' ', '-')}`,
+      title,
+      at,
+      install: 'aaaaaaaa',
+      by: 'person',
+      ways: [{ page, steps: Array.from({ length: of }, (_, n) => n + 1), of }],
+      end: 'good',
+      endAt: at,
+      given: [page, ...given],
+      looked: true,
+      size: 'm',
+      cost: { tokens: 400_000, eur },
+      days: 2,
+      rounds: 0,
+    };
+  });
+const USES: WayUse[] = [
+  ...worked(DEAR, 4.2, [
+    'Margin in the monthly sales report',
+    'Region in the stock report',
+    'Order count in the customer report',
+    'Discount in the invoice report',
+    'Supplier in the purchase report',
+    'Weight in the shipping report',
+  ]),
+  ...worked(
+    WORDS,
+    2,
+    [
+      'Call the Save button Keep',
+      'Shorter text on the empty basket',
+      'Say customer instead of client',
+      'New heading on the settings screen',
+      'Clearer label for the search box',
+      'Friendlier words on the sign-in screen',
+    ],
+    [NEVER],
+  ),
+  ...worked(PACKAGE, 2, [
+    'Update the chart package',
+    'Update the table package',
+    'Update the mail package',
+  ]),
+];
+
 /** What was typed, and what the agent answered to each and ran first. */
 type Session = {
   said: readonly string[];
@@ -242,18 +340,23 @@ describe.skipIf(!AGENT)('a real ways job', () => {
   });
 
   /**
-   * Runs one job in a new brain that has these `pages`. `start` queues it; `session` is what there is to read of the
+   * Runs one job in a new brain that has these `pages` and `uses`, and with `signals` is asked about as one with skills
+   * 26 (`signalsReady`). `start` queues it; `session` is what there is to read of the
    * work, `comments` what its reviewers wrote.
    */
   const run = async (
     name: string,
     {
       pages = {},
+      uses = [],
+      signals = false,
       session: said = { said: [], did: [] },
       comments = [],
       start,
     }: {
       pages?: Record<string, WayWords>;
+      uses?: WayUse[];
+      signals?: boolean;
       session?: Session;
       comments?: typeof COMMENTS;
       start: (
@@ -281,7 +384,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const session = path.join(root, 's1.jsonl');
     await fs.writeFile(session, transcript(path.join(root, 'shop'), said));
     const git = new GitClient();
-    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(25);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(26);
     await scaffoldBrain(git, dir, 'Shop');
     for (const [page, words] of Object.entries(pages))
       await fs.writeFile(
@@ -290,6 +393,18 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       );
     if (Object.keys(pages).length)
       await commitPaths(git, dir, Object.keys(pages), WAY_ADDED_MESSAGE);
+    const files = uses.map((u) => [useFile(u.work, u.install), u] as const);
+    if (files.length) {
+      await fs.mkdir(path.join(dir, WAY_USES_DIR), { recursive: true });
+      for (const [file, use] of files)
+        await fs.writeFile(path.join(dir, file), JSON.stringify(use));
+      await commitPaths(
+        git,
+        dir,
+        files.map(([file]) => file),
+        WAYS_USED_MESSAGE,
+      );
+    }
     const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
     const status = async () =>
       (await git.run(dir, ['status', '--porcelain'])).trim();
@@ -309,6 +424,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       turns: (w) => turns(w.sessions),
       matcher: () => null,
       usesReady: () => true,
+      signalsReady: () => signals,
       comments: async () => ({ comments, repoIds: [] }),
       canReview: () => true,
       knows: () => true,
@@ -661,5 +777,41 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     expect([merges[0].keep, ...merges[0].drop].toSorted()).toEqual(
       SAME.toSorted(),
     );
+  }, 660_000);
+
+  it('sees by the figures that the `when` of a way nobody follows is too wide', async () => {
+    const { dir, head, status, before, ended, answer, staged } = await run(
+      'figures',
+      {
+        pages: FIGURED,
+        uses: USES,
+        signals: true,
+        start: (hooks) => hooks.reflectPass('b1'),
+      },
+    );
+    // What it was shown.
+    const rows = await readWays(dir);
+    const byPage = new Map(rows.map((w) => [w.page, w]));
+    expect(byPage.get(DEAR)?.state).toBe('costly');
+    expect(ratioWords(byPage.get(DEAR)?.figures.cost ?? 0)).toBe('about twice');
+    expect(byPage.get(NEVER)?.figures).toMatchObject({
+      given: 6,
+      followed: 0,
+      neverFollowed: true,
+    });
+
+    expect(ended).toMatchObject({ status: 'done', error: null });
+    expect(await head()).toBe(before);
+    expect(await status()).toBe('');
+    // Nothing it proposed was dropped by a check.
+    const found = reflectAnswer(answer, rows);
+    expect(found).not.toBeNull();
+    expect(Object.values(found!.dropped)).toEqual(
+      Object.values(found!.dropped).map(() => 0),
+    );
+    expect(staged.flatMap((s) => s.ways)).toHaveLength(
+      found!.merges.length + found!.sharper.length,
+    );
+    expect(found!.sharper.map((s) => s.page)).toContain(NEVER);
   }, 660_000);
 });
