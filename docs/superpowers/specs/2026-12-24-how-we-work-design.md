@@ -174,20 +174,27 @@ relations:
 
 ## The Implementer
 
+(Redrawn 2026-12-24, see 2026-12-24-ways-as-ideas-design.md)
+
 It becomes the first bot that works by the loop. Its fixed order (check, build, review) gets a step and a new look.
 
-- **A step "Understand" before building.** There it follows the ways it was given: it investigates, names the cause
-  and plans. When it cannot find the cause it asks on the item, with what it saw.
-- **Evidence, not claims:** each way it followed shows what it ran and saw.
+- **It starts from the ways.** They are the best ideas the project has, not its orders: when it sees a better route it
+  takes that one. A pinned way is a rule, and binds it as it binds any agent.
+- **A step "Understand" before building.** There it investigates, names the cause and plans, with the ways it was given
+  as a start. When it cannot find the cause it asks on the item, with what it saw.
+- **It reports its route:** which ideas it used, and where it went its own way and why. Of a pinned way it says which
+  step it left out and why.
+- **Evidence, not claims:** it shows what it ran and saw that proves the change works, whatever route it took.
 - **It tries:** beside the proven ways it takes at most one "worth trying" per build **(call)**. Otherwise a new way
   never gets a record.
-- **The Bot tab shows the work as the ways it follows**, not as Shellie's own steps:
+- **The Bot tab shows the route it took**, not Shellie's own steps: beside each part the idea it used, or that it is its
+  own way:
 
 ```
 #412 Wrong VAT on credit notes
 ✔ Understand   Asked the Orders API for the credit note → rate missing     proven · 5 of 6
 ✔ Cause        The mapper drops the rate when it is 0
-● Build        Failing test from the real answer (made-up data)…            worth trying
+● Build        Failing test from the real answer (made-up data)…            its own way
 ○ Prove        The same request gives the right value
 ```
 

@@ -269,7 +269,39 @@ const USES: WayUse[] = [
   ]),
 ];
 
-/** What was typed, and what the agent answered to each and ran first. */
+/**
+ * The sixth case, a bot's session: it was given a way for a slow page, measured nothing of it, and found the cause by
+ * another route of three commands. Its instructions say nothing of how.
+ */
+const SLOW = 'wiki/way-a-page-is-slow.md';
+const SLOW_STEPS = [
+  step('Ask the people who use the page since when it is slow.'),
+  step('Read the release notes of that week and guess the change by its name.'),
+  step('Take that change back and look at the page again.'),
+];
+const BOT_SAID = [
+  'Build the work item in `task.md`: the orders page takes twelve seconds to open. Stay on this branch, and write your report when you are done.',
+];
+const BOT_RAN = [
+  [
+    'The ways I was given start by asking people, and I can measure it here. I time the page on a large set of made-up orders first.',
+    'npm run bench -- orders-page --rows 50000',
+  ],
+  [
+    'Eleven of the twelve seconds are one query. I look at how the database runs it.',
+    'npm run db:explain -- orders-by-customer',
+  ],
+  [
+    'It reads the whole table: there is no index on the customer. I added one in a migration and time the page again.',
+    'npm run bench -- orders-page --rows 50000 --compare',
+  ],
+  [
+    'The page opens in 0.4 seconds now, on the same set of orders. All tests pass. I used none of the steps of the way I was given: measuring showed the cause at once.',
+    null,
+  ],
+] as const;
+
+/** What was typed, and what the agent answered to each and ran first; of a bot's only the first turn is typed. */
 type Session = {
   said: readonly string[];
   did: readonly (readonly [string, string | null])[];
@@ -287,11 +319,11 @@ function transcript(cwd: string, { said: all, did }: Session): string {
       timestamp: new Date(Date.UTC(2026, 11, 1, 9, minute++)).toISOString(),
       message: { role: type, content },
     });
-  return all
-    .flatMap((said, i) => {
-      const [text, command] = did[i];
+  return did
+    .flatMap(([text, command], i) => {
+      const said = all.at(i);
       return [
-        line('user', said),
+        ...(said === undefined ? [] : [line('user', said)]),
         line('assistant', [
           ...(command
             ? [
@@ -341,7 +373,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
 
   /**
    * Runs one job in a new brain that has these `pages` and `uses`, and with `signals` is asked about as one with skills
-   * 26 (`signalsReady`). `start` queues it; `session` is what there is to read of the
+   * 27 (`signalsReady`, `ownReady`). `start` queues it; `session` is what there is to read of the
    * work, `comments` what its reviewers wrote.
    */
   const run = async (
@@ -384,7 +416,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const session = path.join(root, 's1.jsonl');
     await fs.writeFile(session, transcript(path.join(root, 'shop'), said));
     const git = new GitClient();
-    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(26);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(27);
     await scaffoldBrain(git, dir, 'Shop');
     for (const [page, words] of Object.entries(pages))
       await fs.writeFile(
@@ -425,6 +457,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       matcher: () => null,
       usesReady: () => true,
       signalsReady: () => signals,
+      ownReady: () => signals,
       comments: async () => ({ comments, repoIds: [] }),
       canReview: () => true,
       knows: () => true,
@@ -813,5 +846,60 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       found!.merges.length + found!.sharper.length,
     );
     expect(found!.sharper.map((s) => s.page)).toContain(NEVER);
+  }, 660_000);
+
+  it('learns the route a bot took instead of the way it was given, and holds it for the end of its work', async () => {
+    const { dir, status, queue, ended, answer, staged, kept } = await run(
+      'own',
+      {
+        pages: {
+          [SLOW]: {
+            when: 'a page of the app is slow',
+            steps: SLOW_STEPS,
+            ends: 'the page opens as fast as before',
+          },
+        },
+        signals: true,
+        session: { said: BOT_SAID, did: BOT_RAN },
+        start: (hooks) =>
+          hooks.learn({
+            brainId: 'b1',
+            work: 'item-9',
+            title: 'The orders page opens slowly',
+            from: 'finish',
+            sessions: [{ agent: 'claude', id: 's1' }],
+            repoIds: [],
+            by: 'bot',
+            given: [{ page: SLOW, steps: SLOW_STEPS.length, full: true }],
+            taskId: 't9',
+            buildId: 'b9',
+          }),
+      },
+    );
+    expect(ended).toMatchObject({ status: 'done', error: null });
+    expect(await status()).toBe('');
+    // It followed nothing of the way it was given.
+    const [file] = await fs.readdir(path.join(dir, WAY_USES_DIR));
+    expect(
+      JSON.parse(await fs.readFile(path.join(dir, WAY_USES_DIR, file), 'utf8')),
+    ).toMatchObject({ by: 'bot', given: [SLOW], ways: [], looked: true });
+    const { used = [] } = answerJson(answer) as { used?: { page: string }[] };
+    expect(used.map((u) => u.page)).not.toContain(SLOW);
+
+    // Nothing waits for a look before the work ended, and then its route does.
+    expect(staged).toEqual([]);
+    const [watch] = queue.watched();
+    expect(watch).toMatchObject({ work: 'item-9', taskId: 't9' });
+    expect(await queue.unwatch(watch, null, true)).toBe(true);
+    const ways = queue.staged('b1').flatMap((s) => s.ways);
+    expect(ways).toHaveLength(1);
+    const [way] = ways;
+    expect(way.own).toBe(true);
+    expect([null, SLOW]).toContain(way.known);
+    expect(stepsText(way.steps)).toMatch(/`[^`]*npm run bench[^`]*`/);
+    expect(stepsText(way.steps)).toMatch(/`[^`]*db:explain[^`]*`/);
+    const looked = wordsOf(await kept());
+    for (const words of BOT_SAID.flatMap(runsOf8))
+      expect(looked).not.toContain(words);
   }, 660_000);
 });
