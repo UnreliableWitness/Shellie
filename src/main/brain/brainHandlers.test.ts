@@ -718,6 +718,13 @@ describe('brain handlers', () => {
       );
     });
 
+    it('a run by hand never learns ways of working: it has no work to read', async () => {
+      const v = await h['brain:create'](NEW);
+      await expect(h['brain:run'](v.id, 'ways' as never)).rejects.toThrow(
+        'Shellie learns ways of working from finished work',
+      );
+    });
+
     it('gives the waiting suggestions, no figure without a pass, and dismisses them', async () => {
       const v = await h['brain:create'](NEW);
       expect(await h['brain:project:suggestions'](v.id)).toEqual({

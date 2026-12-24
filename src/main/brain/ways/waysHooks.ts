@@ -1,0 +1,257 @@
+/**
+ * The `ways` job's hooks: what a piece of work showed of how it goes well. The agent is given a masked digest of the
+ * work's sessions and the ways already known, has no tools at all (Claude Code) or every permission denied (OpenCode),
+ * and answers with JSON. Shellie checks each way against what the person typed; what a finished task showed goes into
+ * the brain, what the training found waits for a person's look. Modelled on the `link` job (`links/linkHooks.ts`).
+ *
+ * The person's words stay out of the brain, the queue, the job's result, errors and logs. Shellie writes only new pages
+ * and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and a stopped
+ * run has nothing to put back.
+ */
+import { z } from 'zod';
+import type { BrainJob } from '../../../shared/brain';
+import { NO_ANSWER, secretSentence } from '../../../shared/projectRelations';
+import { dayKey } from '../../../shared/time';
+import type { LeakMatcher } from '../../secrets/LeakMatcher';
+import type { GitClient } from '../../services/GitClient';
+import { maskFor, workDigest, type WorkTurn } from '../../sessions/workDigest';
+import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
+import { withBrainGit } from '../gitMutex';
+import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
+import { linkOpencodePermission } from '../links/linkHooks';
+import { answerJson } from '../project/relate';
+import { findSecrets } from '../secrets';
+import { keepLearned, readWays } from './store';
+import { asPlainWords, waysAnswer, type LearnedWay } from './waysAnswer';
+import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
+
+type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue'>;
+
+const GONE = 'There is nothing left to learn from in this work.';
+const TOO_SHORT =
+  'The sessions of this work are gone, or too short to learn from.';
+
+const InputSchema = z.object({ work: z.string().min(1) });
+const inputOf = (work: string): string => JSON.stringify({ work });
+/** The work a `ways` job is about; null when its input cannot be read. */
+function workOf(job: Pick<BrainJob, 'input'>): string | null {
+  try {
+    return (
+      InputSchema.safeParse(JSON.parse(job.input ?? '')).data?.work ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** What an answer gave, in one sentence. */
+function sentence(from: WorkToLearn['from'], ways: number, fresh: number) {
+  const did = from === 'finish' ? 'Learned' : 'Found';
+  if (ways === 0) return 'No way of working was found in this work.';
+  if (ways === 1)
+    return fresh
+      ? `${did} 1 new way of working.`
+      : 'Saw 1 known way of working again.';
+  return `${did} ${ways} ways of working, ${fresh || 'none'} of them new.`;
+}
+
+/** A prepared run: the work as it was read, and what its answer is checked against. */
+type Before = {
+  jobId: string;
+  work: WorkToLearn;
+  known: Set<string>;
+  /** What the person typed, masked as the agent was given it. */
+  typed: { who: string; text: string }[][];
+  rights: JobRights;
+};
+
+export function createWaysHooks(d: {
+  git: Pick<GitClient, 'run'>;
+  brainDir: (brainId: string) => string;
+  runner: () => Runner;
+  queue: WaysQueue;
+  /** The turns of the work's sessions, those that can no longer be found left out. */
+  turns: (w: WorkToLearn) => Promise<WorkTurn[][]>;
+  /** The stored secrets of these repositories; null when there are none. */
+  matcher: (repoIds: string[]) => LeakMatcher | null;
+  installId: () => Promise<string>;
+  now?: () => Date;
+  /** Something was kept, in the brain or for a look: main broadcasts `brain:changed`. */
+  changed?: (brainId: string) => void;
+  /** Whether a brain's waiting work may go on at launch (it is there, awake, and its skills know the job). */
+  canRun?: (brainId: string) => boolean;
+  /** The OpenCode configs whose rule patterns a run's rules name (`opencodeConfigFiles`); tests give none. */
+  opencodeConfigs?: (brainDir: string) => string[];
+}) {
+  const now = d.now ?? (() => new Date());
+  const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
+  // Per brain: it runs one job at a time.
+  const before = new Map<string, Before>();
+  const prepared = (job: BrainJob): Before | undefined => {
+    const b = before.get(job.brainId);
+    return b?.jobId === job.id ? b : undefined;
+  };
+
+  const doneWith = (w: WorkToLearn) =>
+    d.queue.done(
+      w.brainId,
+      w.work,
+      w.sessions.map((s) => s.id),
+    );
+
+  /** Writes what a finished task showed into the brain; the sentence says how much of it is new. */
+  const keep = async (w: WorkToLearn, ways: LearnedWay[]): Promise<string> => {
+    const dir = d.brainDir(w.brainId);
+    const install = await d.installId();
+    const at = now();
+    return withBrainGit(dir, async () => {
+      const had = new Map((await readWays(dir)).map((r) => [r.page, r.state]));
+      const again = new Set(
+        ways.flatMap(({ known }) => {
+          const state = known === null ? undefined : had.get(known);
+          return known !== null && state && state !== 'removed' ? [known] : [];
+        }),
+      );
+      await keepLearned(d.git, dir, {
+        work: w.work,
+        title: w.title,
+        install,
+        from: w.from,
+        today: dayKey(at),
+        at: at.toISOString(),
+        ways,
+      });
+      const fresh = (await readWays(dir)).filter((r) => !had.has(r.page));
+      return sentence(w.from, again.size + fresh.length, fresh.length);
+    });
+  };
+
+  /** Puts what the training found aside for a person's look. */
+  const stage = async (w: WorkToLearn, ways: LearnedWay[]): Promise<string> => {
+    if (ways.length)
+      await d.queue.stage(w.brainId, { work: w.work, title: w.title, ways });
+    return sentence(
+      w.from,
+      ways.length,
+      ways.filter((x) => x.known === null).length,
+    );
+  };
+
+  /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
+  const enqueue = (w: WorkToLearn): void => {
+    const runner = d.runner();
+    const waiting = runner
+      .jobs(w.brainId)
+      .some(
+        (j) =>
+          j.kind === 'ways' &&
+          (j.status === 'queued' || j.status === 'paused') &&
+          workOf(j) === w.work,
+      );
+    if (!waiting)
+      runner.enqueue(w.brainId, 'ways', null, {
+        input: inputOf(w.work),
+        background: true,
+      });
+  };
+
+  return {
+    /** Reads a ways job's sessions now (they are never kept) and prepares its rights; returns the prompt. */
+    promptFor: async (job: BrainJob): Promise<JobPrompt> => {
+      if (job.kind !== 'ways') return undefined;
+      const name = workOf(job);
+      await d.queue.load();
+      const work = d.queue.pending(job.brainId).find((w) => w.work === name);
+      if (!work) return { skip: GONE };
+      const dir = d.brainDir(job.brainId);
+      const mask = maskFor(d.matcher(work.repoIds));
+      const sessions = await d.turns(work);
+      const digest = workDigest(work.title, sessions, mask);
+      if (digest === null) {
+        await doneWith(work);
+        return { skip: TOO_SHORT };
+      }
+      const own = await opencodeRulePatterns(configs(dir));
+      const known = [
+        ...(await readWays(dir)).filter((w) => w.state !== 'removed'),
+        ...d.queue
+          .staged(job.brainId)
+          .flatMap((s) => s.ways)
+          .map((w) => ({ ...w, page: stagedKey(w.id) })),
+      ].map((w) => ({ page: w.page, when: w.when, do: w.do }));
+      before.set(job.brainId, {
+        jobId: job.id,
+        work,
+        known: new Set(known.map((w) => w.page)),
+        typed: sessions.map((turns) =>
+          turns
+            .filter((t) => t.who === 'Developer')
+            .map((t) => ({ who: t.who, text: mask(t.text) })),
+        ),
+        rights: {
+          // As a link job: no tools at all. On the brain's own model: what is a habit takes judgement.
+          claudeTools: '',
+          claudeFlags: [],
+          opencodePermission: linkOpencodePermission(own),
+        },
+      });
+      return `/ways ${JSON.stringify(
+        { work: { title: mask(work.title) }, known, session: digest },
+        (_key, v: unknown) => (typeof v === 'string' ? asPlainWords(v) : v),
+      )}`;
+    },
+
+    /** The rights of a prepared ways job: no tools. Undefined for any other job. */
+    rights: (job: BrainJob): JobRights | undefined =>
+      job.kind === 'ways' ? prepared(job)?.rights : undefined,
+
+    /**
+     * Instead of the runner's commit: checks the answer, keeps its ways and takes the work out of the queue. A throw
+     * fails the job, and the work stays in the queue for a later try.
+     */
+    commit: async (job: BrainJob): Promise<void> => {
+      // It quotes the person: out of the job before anything else can show it.
+      const answer = job.result;
+      job.result = null;
+      const b = prepared(job);
+      if (!b) throw new Error('This job was not prepared.');
+      // The whole answer first: nothing of one that holds a secret is read further, kept or shown.
+      const secret = findSecrets(answer ?? '')[0];
+      if (secret) throw new Error(secretSentence(secret.kind));
+      const read = waysAnswer(answerJson(answer), {
+        known: b.known,
+        sessions: b.typed,
+      });
+      if (!read) throw new Error(NO_ANSWER);
+      const told =
+        b.work.from === 'finish'
+          ? await keep(b.work, read.ways)
+          : await stage(b.work, read.ways);
+      await doneWith(b.work);
+      job.result = told;
+      d.changed?.(job.brainId);
+    },
+
+    /** Forgets the run the brain was preparing or doing (it was stopped or failed): it wrote nothing. */
+    discard: async (brainId: string): Promise<void> => {
+      before.delete(brainId);
+    },
+
+    /** Forgets the job. */
+    afterJob: (job: BrainJob): void => {
+      if (prepared(job)) before.delete(job.brainId);
+    },
+
+    /** Learns from a piece of work: puts it in the queue, then queues its job. */
+    learn: async (w: WorkToLearn): Promise<void> => {
+      await d.queue.add(w);
+      enqueue(w);
+    },
+
+    /** Queues a job for all work an earlier run of Shellie left waiting; once the queue's file is read. */
+    resume: (): void => {
+      for (const w of d.queue.pending())
+        if (d.canRun?.(w.brainId) ?? true) enqueue(w);
+    },
+  };
+}

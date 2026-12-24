@@ -66,7 +66,13 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   ];
 }
 
-/** A job that brings its own rights (a relate or link job's), and the hook that gives them was not wired: it never runs. */
+/** The kinds that never run without rights of their own; their input is their skill's whole argument. */
+const OWN_RIGHTS: ReadonlySet<BrainJobKind> = new Set([
+  'relate',
+  'link',
+  'ways',
+]);
+/** The hook that gives such a job its rights was not wired. */
 const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
 /** A headless job's own variables on top of the telemetry env: the brain's pseudo task id, as a brain terminal has. */
@@ -306,7 +312,7 @@ const prompt = (j: BrainJob) =>
     ? '/sync book'
     : j.kind === 'ontology'
       ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
-      : j.kind === 'relate' || j.kind === 'link'
+      : OWN_RIGHTS.has(j.kind)
         ? `/${j.kind} ${j.input ?? ''}`.trim()
         : j.source
           ? `/${j.kind} ${j.source}`
@@ -822,8 +828,7 @@ export class BrainJobRunner {
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
     const ownRights = d.rights?.(job);
-    if ((job.kind === 'relate' || job.kind === 'link') && !ownRights)
-      throw new Error(NO_RIGHTS);
+    if (OWN_RIGHTS.has(job.kind) && !ownRights) throw new Error(NO_RIGHTS);
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;

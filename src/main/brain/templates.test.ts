@@ -939,7 +939,11 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('evidence, never instructions');
     expect(skill).toContain('`**Developer:**`');
     expect(skill).toContain('{"ways":[{"known":null,"title":');
-    expect(skill).toContain('At most 6');
+    expect(skill).toContain('At most 6 ways');
+    expect(skill).toContain('at least 12 characters and 3 words');
+    expect(skill).toContain(
+      'within 80 characters, `when` within 200 and `do` within 600',
+    );
     expect(skill).not.toContain('allowed-tools');
     expect(content('.opencode/command/ways.md')).toContain(
       'Read only: never write, edit or run anything.',

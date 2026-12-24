@@ -49,6 +49,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  waysReady,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
@@ -88,6 +89,9 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
+import { createWaysHooks } from './main/brain/ways/waysHooks';
+import { WaysQueue } from './main/brain/ways/WaysQueue';
+import { workTurnsOf } from './main/brain/ways/workTurns';
 import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -171,6 +175,7 @@ import {
   opencodeAgents,
   projectConfigDisabled,
 } from './main/attention/opencodeAgents';
+import { LeakMatcher } from './main/secrets/LeakMatcher';
 import { RunHub } from './main/secrets/RunHub';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
@@ -1582,6 +1587,29 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
+    const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
+    const workTurns = workTurnsOf({
+      claudeFile: (id) => claudeSessionFile(id),
+      opencode: (ids) => openCodeSessions.sessionWork(ids),
+    });
+    const waysHooks = createWaysHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+      runner: () => brainRunner,
+      queue: waysQueue,
+      turns: (w) => workTurns(w.sessions),
+      matcher: (repoIds) => {
+        const stored = LeakMatcher.from(secrets.allValues(repoIds));
+        return stored.empty ? null : stored;
+      },
+      installId: async () => installIdHere,
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      canRun: (id) => {
+        const b = brains.get(id);
+        return !!b && !b.archived && waysReady(b);
+      },
+    });
     // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
     const mailDecisionsHooks = createMailDecisionsHooks({
       git,
@@ -1690,6 +1718,7 @@ async function boot(): Promise<void> {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
         await linkHooks.discard(id);
+        await waysHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
       progress: (_brainId, jobId, p) =>
@@ -1700,6 +1729,7 @@ async function boot(): Promise<void> {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'relate') return relateHooks.commit(job, message);
         if (job.kind === 'link') return linkHooks.commit(job, message);
+        if (job.kind === 'ways') return waysHooks.commit(job);
         // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
         if (job.kind === 'ontology') {
           await putBackSuggestions(git, brainOf(id).path);
@@ -1726,6 +1756,7 @@ async function boot(): Promise<void> {
           ontologyHooks,
           relateHooks,
           linkHooks,
+          waysHooks,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -1733,14 +1764,16 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
-      // A relate job runs with its own rights (reading only), a link job with its own (no tools at all).
-      rights: (j) => relateHooks.rights(j) ?? linkHooks.rights(j),
-      // A tidy, an ontology, a relate or a link job runs unattended, and what it changes can be taken back.
+      // A relate job runs with its own rights (reading only), a link or a ways job with its own (no tools at all).
+      rights: (j) =>
+        relateHooks.rights(j) ?? linkHooks.rights(j) ?? waysHooks.rights(j),
+      // A tidy, an ontology, a relate, a link or a ways job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
         j.kind === 'tidy' ||
         j.kind === 'ontology' ||
         j.kind === 'relate' ||
-        j.kind === 'link',
+        j.kind === 'link' ||
+        j.kind === 'ways',
       afterJob: (j) => {
         // First, whatever the other hooks do.
         brainSyncing.jobEnded(j);
@@ -1760,6 +1793,7 @@ async function boot(): Promise<void> {
         if (relateEvent) telemetry.event('brain.project', relateEvent);
         const linkEvent = linkHooks.afterJob(j);
         if (linkEvent) telemetry.event('brain.links', linkEvent);
+        waysHooks.afterJob(j);
         const ontologyEvent = ontologyJobProps(j);
         if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass
@@ -2888,6 +2922,13 @@ async function boot(): Promise<void> {
       sender.start();
       stopReader = readerSync.start();
       brainSyncing.start();
+      // Work an earlier run was still to learn from.
+      void waysQueue
+        .load()
+        .then(() => waysHooks.resume())
+        .catch((err) =>
+          console.error('[brain] the ways queue could not be read', err),
+        );
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
         refresh: (id) => handlers['brain:refresh'](id, true),
