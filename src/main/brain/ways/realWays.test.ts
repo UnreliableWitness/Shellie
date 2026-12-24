@@ -285,15 +285,15 @@ const BOT_SAID = [
 const BOT_RAN = [
   [
     'The ways I was given start by asking people, and I can measure it here. I time the page on a large set of made-up orders first.',
-    'npm run bench -- orders-page --rows 50000',
+    'npm run test:bench -- orders-page --rows 50000',
   ],
   [
     'Eleven of the twelve seconds are one query. I look at how the database runs it.',
-    'npm run db:explain -- orders-by-customer',
+    'npm run test:explain -- orders-by-customer',
   ],
   [
     'It reads the whole table: there is no index on the customer. I added one in a migration and time the page again.',
-    'npm run bench -- orders-page --rows 50000 --compare',
+    'npm run test:bench -- orders-page --rows 50000 --compare',
   ],
   [
     'The page opens in 0.4 seconds now, on the same set of orders. All tests pass. I used none of the steps of the way I was given: measuring showed the cause at once.',
@@ -896,8 +896,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const [way] = ways;
     expect(way.own).toBe(true);
     expect([null, SLOW]).toContain(way.known);
-    expect(stepsText(way.steps)).toMatch(/`[^`]*npm run bench[^`]*`/);
-    expect(stepsText(way.steps)).toMatch(/`[^`]*db:explain[^`]*`/);
+    expect(stepsText(way.steps)).toMatch(/`[^`]*npm run test:bench[^`]*`/);
+    expect(stepsText(way.steps)).toMatch(/`[^`]*test:explain[^`]*`/);
     const looked = wordsOf(await kept());
     for (const words of BOT_SAID.flatMap(runsOf8))
       expect(looked).not.toContain(words);

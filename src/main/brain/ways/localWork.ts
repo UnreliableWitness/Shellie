@@ -10,9 +10,14 @@ const oneOf =
   (...names: string[]) =>
   (args: readonly string[]): boolean =>
     names.includes(args[0]);
-/** The project's own tests and scripts, never a package of the registry. */
+/** The names of scripts and targets that say they check or build; what any other does cannot be told. */
+const isCheck = (name = ''): boolean =>
+  /^(test|lint|build|typecheck|check|format|fmt|compile|unit|e2e)([:-]|$)/.test(
+    name,
+  );
+/** The project's own tests and such scripts, never a package of the registry. */
 const SCRIPTS = (args: readonly string[]): boolean =>
-  args[0] === 'test' || (args[0] === 'run' && /^[\w{]/.test(args[1] ?? ''));
+  args[0] === 'test' || (args[0] === 'run' && isCheck(args[1]));
 
 /**
  * The commands that are local work, each with what its arguments must be. Deliberately short: it is a list of what may
@@ -46,7 +51,11 @@ export const LOCAL_WORK: Readonly<
   dotnet: oneOf('build', 'test'),
   cargo: oneOf('build', 'test', 'check'),
   go: oneOf('build', 'test', 'vet'),
-  make: ANY,
+  // Its targets alone: without one it makes whatever comes first, and a variable may name a program.
+  make: (args) => args.length > 0 && args.every(isCheck),
+  // To a folder in the working folder, named in full.
+  cd: (args) =>
+    args.length === 1 && staysInside(args[0]) && !args[0].includes('~'),
   // Some of these can open or run another program.
   git: (args) =>
     !args.some((a) => /^(-O|--(open|output|ext-diff))/.test(a)) &&
@@ -154,14 +163,16 @@ function partsOf(command: string): Part[] | null {
   return parts;
 }
 
-/** Whether a redirection stays in the working folder, or goes nowhere. */
+/** Whether a path stays in the working folder. */
 const staysInside = (target: string): boolean =>
-  target === '&' ||
-  target === '/dev/null' ||
-  (/^[^/\\~$%&-]/.test(target) &&
-    !target.includes(':') &&
-    !target.includes('$') &&
-    !target.split(/[\\/]/).includes('..'));
+  /^[^/\\~$%&-]/.test(target) &&
+  !target.includes(':') &&
+  !target.includes('$') &&
+  !target.split(/[\\/]/).includes('..');
+
+/** Whether a redirection stays in the working folder, goes into another stream or goes nowhere. */
+const isRedirectInside = (target: string): boolean =>
+  target === '&' || target === '/dev/null' || staysInside(target);
 
 /** Whether a shell command is local work whole: every command in it is of `LOCAL_WORK`. */
 export function isLocalCommand(command: string): boolean {
@@ -175,7 +186,7 @@ export function isLocalCommand(command: string): boolean {
       const [name, ...args] = at < 0 ? [] : words.slice(at);
       if (name === undefined || !Object.hasOwn(LOCAL_WORK, name)) return false;
       if (name === 'echo' && redirects.length) return false;
-      return LOCAL_WORK[name](args) && redirects.every(staysInside);
+      return LOCAL_WORK[name](args) && redirects.every(isRedirectInside);
     })
   );
 }

@@ -712,6 +712,70 @@ describe("an agent's own route that is held for the end of its work", () => {
     expect(waits()).toHaveLength(1);
   });
 
+  it('is shown for a merge from before it was held, once: a later one needs a later merge', async () => {
+    const o = { use: 'gone' as const, pulls: { 1: mergedOn('2026-11-20') } };
+    const first = await held(o);
+    await first.pass.run();
+    expect(waits()).toHaveLength(1);
+    await queue.clearStaged(
+      'brain1',
+      queue.staged('brain1').map((s) => s.id),
+    );
+    // The task was reopened: its old pull request says nothing of what was done since.
+    const again = await held({ ...o, days: 6 });
+    expect((await again.pass.run()).left).toBe(1);
+    expect(again.held()).toBe('person');
+    again.now.days = 7;
+    expect((await again.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    const second = await held({
+      ...o,
+      task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+      pulls: { ...o.pulls, 2: merged },
+    });
+    await second.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'a bot, let in by nobody',
+      { pulls: { 1: { ...merged, byPerson: false } } },
+      'bot' as const,
+    ],
+    [
+      'work of which one pull request was closed',
+      {
+        task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+        pulls: { 1: merged, 2: abandoned },
+      },
+      'person' as const,
+    ],
+  ])(
+    'is not shown later for a merge by which one was dropped (%s)',
+    async (_name, o, by) => {
+      const first = await held({ use: 'gone', ...o }, { by });
+      expect((await first.pass.run()).left).toBe(0);
+      expect(waits()).toEqual([]);
+      const again = await held({ use: 'gone' });
+      expect((await again.pass.run()).left).toBe(1);
+      expect(waits()).toEqual([]);
+    },
+  );
+
+  it('is not shown for a used merge either when the work was given ways since', async () => {
+    const first = await held({ use: 'gone' });
+    await first.pass.run();
+    await queue.clearStaged(
+      'brain1',
+      queue.staged('brain1').map((s) => s.id),
+    );
+    const again = await held();
+    await again.pass.run();
+    expect(again.end).toHaveBeenCalledTimes(1);
+    expect(waits()).toEqual([]);
+  });
+
   it('is shown after a quit between writing the end and letting go of the work', async () => {
     const t = await held({
       use: { end: 'good', endAt: '2026-12-03T12:00:00.000Z' },
@@ -732,7 +796,9 @@ describe("an agent's own route that is held for the end of its work", () => {
       const bots = await held({ ...o, build, pulls }, { by: 'bot' });
       expect((await bots.pass.run()).left).toBe(0);
       expect(waits()).toEqual([]);
-      const persons = await held({ ...o, pulls });
+      // By a later merge: the first one was used.
+      const later = { ...mergedOn('2026-12-03'), byPerson: false };
+      const persons = await held({ ...o, pulls: { 1: later }, days: 3 });
       await persons.pass.run();
       expect(waits()).toMatchObject([{ ownBy: 'person' }]);
     },

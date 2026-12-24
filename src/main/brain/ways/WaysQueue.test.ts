@@ -880,6 +880,27 @@ describe("an agent's own routes", () => {
     expect(q.heldBy(WATCH)).toBeNull();
   });
 
+  it('keeps the newest merge that said what became of them, by the task, over a restart', async () => {
+    const q = new WaysQueue(file);
+    const M1 = '2026-12-02T12:00:00.000Z';
+    // Nothing was held: no merge was used.
+    await q.done('b1', 'item-7', ['s1'], 'person', WATCH);
+    await q.unwatch(WATCH, null, ANYBODY, M1);
+    expect(q.usedMerge(WATCH)).toBeNull();
+    await hold(q);
+    await q.unwatch(WATCH, null, ANYBODY, M1);
+    await hold(q);
+    // Dropped, by an older one.
+    await q.unwatch(WATCH, null, [], '2026-12-01T12:00:00.000Z');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.usedMerge(WATCH)).toBe(M1);
+    // Its branch was renamed since.
+    expect(next.usedMerge({ ...WATCH, work: 'branch-new' })).toBe(M1);
+    expect(next.usedMerge({ ...WATCH, taskId: 't2' })).toBeNull();
+    expect(next.usedMerge({ ...WATCH, brainId: 'b2' })).toBeNull();
+  });
+
   it('is not shown for a situation a person left out meanwhile', async () => {
     const q = new WaysQueue(file);
     await hold(q);

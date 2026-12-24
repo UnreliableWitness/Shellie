@@ -11,8 +11,9 @@
  * What an agent did by itself in the work is held in the queue until then (`WaysQueue`, skills 27 on): it waits for a
  * person's look once the work ended good, and is gone after any other end, or when the work is let go of. A bot's waits
  * only when a person let the work in: approved or completed its pull requests. When the work had an end already and was
- * looked back at after it, only a merge after that end counts. Work that was given no ways is watched for that alone, and
- * nothing is written of it.
+ * looked back at after it, only a merge after that end counts. No merge counts twice (`WaysQueue.usedMerge`): a look back
+ * may well come after the merge, so the time a route was held does not tell an old one. Work that was given no ways is
+ * watched for that alone, and nothing is written of it.
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
@@ -141,6 +142,10 @@ type Found = {
   how: HowMerged;
   /** A person approved or completed every pull request that was merged. */
   byPerson: boolean;
+  /** The newest merge of its pull requests, also when it did not end well. */
+  lastMerge: string | null;
+  /** That merge is later than any that own routes of the work were shown or dropped by. */
+  isNewMerge: boolean;
   fresh?: FreshUse;
   /** There is no use to write it in: it only says what becomes of the own routes held for the work. */
   isForHeld: boolean;
@@ -370,6 +375,8 @@ export function createEndsPass(d: {
       task,
       isForHeld,
       byPerson: false,
+      lastMerge: null,
+      isNewMerge: false,
       ...(fresh ? { fresh } : {}),
     };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
@@ -430,16 +437,20 @@ export function createEndsPass(d: {
     // Looked back at after the end that was written: an old merge says nothing of what was done since, for which a pull
     // request may still come. What was held before that end is only left from a quit.
     const endAt = isForHeld && kept !== 'gone' ? kept.endAt : null;
-    if (
-      end === 'good' &&
+    const isAfter = (at: string | null) =>
+      at === null || Date.parse(mergedAt ?? '') > Date.parse(at);
+    const isNewMerge = isAfter(d.queue.usedMerge(watched));
+    const isOldEnd =
       endAt !== null &&
       Date.parse(w.since) > Date.parse(endAt) &&
-      !(Date.parse(mergedAt ?? '') > Date.parse(endAt))
-    )
+      !isAfter(endAt);
+    if (isForHeld && end === 'good' && (isOldEnd || !isNewMerge))
       return ageOf(w.since) >= NO_PULL_DAYS * DAY_MS ? 'stop' : 'wait';
     return {
       ...found,
       byPerson,
+      lastMerge: mergedAt,
+      isNewMerge,
       end,
       how: {
         mergedAt: end === 'bad' ? null : mergedAt,
@@ -479,6 +490,7 @@ export function createEndsPass(d: {
         const isGood =
           found !== 'stop' &&
           found.end === 'good' &&
+          found.isNewMerge &&
           (found.isForHeld ||
             answer === 'ended' ||
             answer === 'done-already') &&
@@ -488,6 +500,7 @@ export function createEndsPass(d: {
           w,
           isAsked && d.canReview(w.brainId) ? found.review : null,
           !isGood ? [] : found.byPerson ? ['person', 'bot'] : ['person'],
+          found === 'stop' ? null : found.lastMerge,
         );
         if (isStaged) d.staged?.(w.brainId);
       } catch (e) {

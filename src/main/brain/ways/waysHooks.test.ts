@@ -2077,7 +2077,7 @@ describe("an agent's own route, from skills 27 on", () => {
       steps: [
         {
           do: 'Time one import on its own.',
-          needs: '`npm run import -- --time`',
+          needs: '`npm run test:import -- --time`',
           outside: false,
           lines: [2],
         },
@@ -2086,7 +2086,7 @@ describe("an agent's own route, from skills 27 on", () => {
     });
   const BOT: WorkTurn[] = [
     dev('Build the item.'),
-    { who: 'Ran', text: 'Bash: npm run import -- --time', at: null },
+    { who: 'Ran', text: 'Bash: npm run test:import -- --time', at: null },
     { who: 'Ran', text: 'Bash: curl https://example.test/orders', at: null },
   ];
   const says = (ways: unknown[], used: unknown[] = []) =>

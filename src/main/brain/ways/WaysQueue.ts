@@ -98,6 +98,14 @@ type Held = z.infer<typeof HeldSchema>;
 /** The agent's own routes that a look back found, to be held until the work ended good. */
 export type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
 
+/** The newest merge that said what became of own routes held for a work: no later route is shown for it. */
+const UsedMergeSchema = z.object({
+  brainId: z.string(),
+  work: z.string(),
+  taskId: z.string().nullable(),
+  mergedAt: z.string(),
+});
+
 /** Work a person said at Finish not to learn from. */
 const NotAskedSchema = z.object({
   brainId: z.string(),
@@ -137,6 +145,8 @@ const FileSchema = z.object({
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
   /** What agents did by themselves in work that is watched: in no look, prompt or brain until that work ended good. */
   held: z.array(HeldSchema).default([]).catch([]),
+  /** One per work and task, the newest last. */
+  usedMerges: z.array(UsedMergeSchema).default([]).catch([]),
   /** The newest last. A bot's sessions are looked back at all the same, but nothing of them is held. */
   notAsked: z.array(NotAskedSchema).default([]).catch([]),
 });
@@ -152,6 +162,9 @@ const MAX_LEFT_OUT = 200;
 
 /** So much work that was not to be learned from is remembered. */
 const MAX_NOT_ASKED = 200;
+
+/** Of so much work the merge that was used is remembered. */
+const MAX_USED_MERGES = 200;
 
 /** Whose sessions a piece of work is about. */
 export type WorkBy = NonNullable<WorkToLearn['by']>;
@@ -268,6 +281,27 @@ const isHeldFor =
   (h: Held): boolean =>
     isWatch(w)(h) && h.taskId === w.taskId;
 
+/** Whether it is the same task, whose branch may have been renamed since; without a task, the same work. */
+const isSameTask =
+  (w: TaskWork) =>
+  (x: TaskWork): boolean =>
+    x.taskId === w.taskId && isTaskWork(w)(x);
+
+/** Remembers that this merge said what became of the own routes held for the work, unless a later one did. */
+function rememberMerge(
+  f: File,
+  { brainId, work, taskId }: TaskWork,
+  mergedAt: string,
+): void {
+  const it = isSameTask({ brainId, work, taskId });
+  const had = f.usedMerges.find(it);
+  if (had && Date.parse(had.mergedAt) >= Date.parse(mergedAt)) return;
+  f.usedMerges = [
+    ...f.usedMerges.filter((x) => !it(x)),
+    { brainId, work, taskId, mergedAt },
+  ].slice(-MAX_USED_MERGES);
+}
+
 /** Holds own routes for the end of the work that `watch` waits for, each situation once. */
 function hold(
   f: File,
@@ -359,6 +393,7 @@ export class WaysQueue {
       leftOut: {},
       notWanted: {},
       held: [],
+      usedMerges: [],
       notAsked: [],
     }));
   }
@@ -610,6 +645,11 @@ export class WaysQueue {
     return held.some((h) => h.by === 'bot') ? 'bot' : 'person';
   }
 
+  /** The newest merge that said what became of own routes held for this work; null when none did. */
+  usedMerge(w: TaskWork): string | null {
+    return this.store.value.usedMerges.find(isSameTask(w))?.mergedAt ?? null;
+  }
+
   /** The work whose end is still to come. */
   watched(): Watched[] {
     return this.store.value.watched;
@@ -624,17 +664,23 @@ export class WaysQueue {
    * Stops watching; work that is watched anew since `w` was read stays watched. `review`: its review is to be read,
    * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
    * this loses it: that work is not looked at again. `show`: whose own routes that are held for it wait for a look now,
-   * as it ended good; the others are gone. Gives whether any waits.
+   * as it ended good; the others are gone. `mergedAt`: the newest merge of the work, kept when any was held (`usedMerge`).
+   * Gives whether any waits.
    */
   async unwatch(
     w: Watched,
     review: ReviewWork | null = null,
     show: readonly WorkBy[] = [],
+    mergedAt: string | null = null,
   ): Promise<boolean> {
     let any = false;
     await this.change((f) => {
       const left = f.watched.filter((x) => !isDeepStrictEqual(x, w));
-      if (left.length < f.watched.length) any = letGo(f, w, show);
+      if (left.length < f.watched.length) {
+        if (mergedAt !== null && f.held.some(isHeldFor(w)))
+          rememberMerge(f, w, mergedAt);
+        any = letGo(f, w, show);
+      }
       f.watched = left;
       if (review && !f.reviews.some(isWatch(review)))
         f.reviews.push({ ...review, unread: 0, failures: 0 });
