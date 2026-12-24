@@ -92,7 +92,8 @@ export function Look({
     rows.filter((r) => states.get(r.key) === state);
   const kept = inState('ticked');
   const late = inState('late');
-  // One that came in during the look and was not touched is neither kept nor dropped: maybe nobody saw it.
+  const waited = inState('waited');
+  // One that came in late or waited is neither kept nor dropped until a person ticks or unticks it.
   const dropped = inState('unticked');
   const canSend = kept.length + dropped.length + removed.length > 0;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -179,11 +180,12 @@ export function Look({
                       update((was) => ({
                         ...was,
                         words: new Map(was.words).set(r.key, w),
-                        // Who read and changed one that came in wants it.
-                        ticks:
-                          states.get(r.key) === 'late'
-                            ? tickRow(rows, was.ticks, r, true)
-                            : was.ticks,
+                        // Who read and changed one that came in or waited wants it.
+                        ticks: ['late', 'waited'].includes(
+                          states.get(r.key) ?? '',
+                        )
+                          ? tickRow(rows, was.ticks, r, true)
+                          : was.ticks,
                       }))
                     }
                     state={states.get(r.key) ?? 'unticked'}
@@ -222,6 +224,13 @@ export function Look({
               : `${late.length} ways came in since you opened this. They stay here until you tick or untick them.`}
           </p>
         )}
+        {waited.length > 0 && (
+          <p className="muted small" role="status">
+            {waited.length === 1
+              ? '1 change waited for the one before it. It stays here until you tick or untick it.'
+              : `${waited.length} changes waited for the one before them. They stay here until you tick or untick them.`}
+          </p>
+        )}
         <div className="brain-ways-line">
           {canSend && (
             <button
@@ -232,7 +241,7 @@ export function Look({
             >
               {kept.length > 0
                 ? 'Add to the brain'
-                : late.length > 0
+                : late.length + waited.length > 0
                   ? 'Leave the others out'
                   : rows.length > 0
                     ? 'Leave all of them out'
@@ -358,7 +367,11 @@ function LookRow({
           type="checkbox"
           checked={state === 'ticked'}
           disabled={state === 'held'}
-          aria-describedby={state === 'held' || late ? `${id}-note` : undefined}
+          aria-describedby={
+            state === 'held' || state === 'waited' || late
+              ? `${id}-note`
+              : undefined
+          }
           onChange={(e) => onTick(e.target.checked)}
         />
         <strong id={id}>
@@ -366,10 +379,15 @@ function LookRow({
         </strong>
       </label>
       <div className="brain-ways-found">
-        {(state === 'held' || late) && (
+        {(state === 'held' || state === 'waited' || late) && (
           <p id={`${id}-note`} className="small">
             {late && (
               <span className="tag tag-warn">New since you opened this</span>
+            )}
+            {state === 'waited' && (
+              <span className="tag tag-warn">
+                Waited for the change before it
+              </span>
             )}
             {late && state === 'held' && ' '}
             {state === 'held' &&

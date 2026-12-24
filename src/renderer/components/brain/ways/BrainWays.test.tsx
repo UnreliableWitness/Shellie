@@ -1101,6 +1101,7 @@ describe('BrainWays: the look', () => {
   });
   const HELD =
     'Only one change of a way is taken at a time. You are asked about this one after.';
+  const WAITED = 'Waited for the change before it';
   /** What waits once more ways came in: the new one first, as main may list it. */
   const LATE: WaysView = {
     ...LOOK,
@@ -1308,10 +1309,45 @@ describe('BrainWays: the look', () => {
     expect(next).not.toBeChecked();
     expect(screen.queryByText(HELD)).toBeNull();
     expect(screen.queryByText(/still wait/)).toBeNull();
-    // Pressed again it keeps nothing.
+    expect(screen.getByText(WAITED)).toBeInTheDocument();
+    // There is nothing to press again: only a tick or an untick decides about it.
+    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
+    await userEvent.click(next);
+    expect(screen.queryByText(WAITED)).toBeNull();
+    await userEvent.click(next);
     await click('Leave all of them out');
     const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
     expect(calls[1].args).toEqual(['b1', [], ['q']]);
+  });
+
+  it('neither keeps nor drops a change that waited when Add is pressed again', async () => {
+    const [first, second] = LOOK.staged;
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => {
+        // The new way could not be added, so there is something to press again for.
+        s.now.view = {
+          ...LOOK,
+          staged: [{ ...first, ways: [first.ways[0]] }, second],
+        };
+        return { ways: 0, changes: 1, left: 2 };
+      },
+    });
+    await screen.findByText('2 of 2 ticked');
+    // Ticked again by hand: the second change waits just the same.
+    const change = (await row('Proposed changes')).getByRole('checkbox');
+    await userEvent.click(change);
+    await userEvent.click(change);
+    await click('Add to the brain');
+    await screen.findByText(WAITED);
+    await click('Add to the brain');
+    // Also when the rest is left out.
+    await userEvent.click((await row('New')).getByRole('checkbox'));
+    await click('Leave the others out');
+    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
+    expect(calls.slice(1).map((c) => c.args)).toEqual([
+      ['b1', [{ id: 'n' }, { id: 'n2' }], []],
+      ['b1', [], ['n', 'n2']],
+    ]);
   });
 
   it('lets a person take the second change instead of the first', async () => {
