@@ -106,6 +106,8 @@ function setup(
     canReview?: boolean;
     use?: Partial<WayUse> | 'gone' | 'unreadable';
     signals?: boolean;
+    /** More tasks in the store than the watched one. */
+    others?: Task[];
   } = {},
 ) {
   const now = {
@@ -146,10 +148,11 @@ function setup(
       rounds: how.rounds,
     }),
   );
+  const tasks = () => [...(now.task ? [now.task] : []), ...(o.others ?? [])];
   const pass = createEndsPass({
     queue,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
-    task: (id) => (now.task?.id === id ? now.task : undefined),
+    task: (id) => tasks().find((t) => t.id === id),
     build: (id) => (build?.id === id ? build : undefined),
     use,
     ended,
@@ -161,6 +164,7 @@ function setup(
       ? {
           signals: {
             ready: () => true,
+            tasks,
             title: (t: Task) => `masked ${t.name}`,
             figures: () => figures,
           },
@@ -594,18 +598,91 @@ describe('from skills 26 on', () => {
     expect(t.figures.mock.calls[0][1].rounds).toBeNull();
   });
 
-  it('waits for a second task on work that has a use, and counts its days from its Finish', async () => {
+  describe('with a use of an earlier task', () => {
+    const LATER = '2026-12-02T12:00:00.000Z';
+    const first = given();
+    const second = (over: Partial<Task> = {}) =>
+      done({ id: 't2', ways: WAYS, finishedAt: null, ...over });
+    /** The second task has the watch since its setup, a day after the use was kept. */
+    const watched = async (o: Parameters<typeof setup>[0]) => {
+      const t = setup26({ use: { by: 'person' }, ...o });
+      await t.watch({ work, taskId: 't2', since: LATER });
+      return t;
+    };
+
+    it('waits for the second task, and counts its days from its Finish', async () => {
+      const t = await watched({ task: second(), days: 50 });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.task = second({
+        pullRequest: pull(1),
+        finishedAt: new Date(Date.parse(SINCE) + 59 * DAY).toISOString(),
+      });
+      t.now.days = 90;
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    });
+
+    it('waits 60 days for it', async () => {
+      const t = await watched({ task: second(), days: 60.5 });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.days = 61;
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+    });
+
+    it('goes by the pull requests of the first when the second is discarded', async () => {
+      const t = await watched({
+        task: null,
+        others: [second({ id: 't3' }), first],
+        pulls: { 1: asked },
+      });
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+      expect(t.ended.mock.calls[0][0].id).toBe('t1');
+      expect(t.end.mock.calls[0].slice(0, 3)).toEqual([
+        'brain1',
+        work,
+        'mixed',
+      ]);
+      expect(queue.reviews()).toMatchObject([{ taskId: 't1' }]);
+    });
+
+    it.each([
+      ['no other task', []],
+      ['no other task with a pull request', [done({ ways: WAYS })]],
+      ['only other work', [given({ branch: 'feature/other' })]],
+    ])('stops when it is discarded and there is %s', async (_name, others) => {
+      const t = await watched({ task: null, others });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['a task that was reopened', undefined],
+    ['a build that failed', { state: 'failed' }],
+  ] as [string, Partial<Build> | undefined][])(
+    'ends the use of %s by its pull request, without another Finish',
+    async (_name, build) => {
+      const t = setup26({
+        use: { by: 'person' },
+        task: given({ finishedAt: null }),
+        build,
+        pulls: { 1: active },
+      });
+      await t.watch({ work });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.pulls = { 1: merged };
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    },
+  );
+
+  it('still lets go of the use of a reopened task after 60 days', async () => {
     const t = setup26({
       use: { by: 'person' },
-      task: done({ ways: WAYS, finishedAt: null }),
-      days: 90,
+      task: given({ finishedAt: null }),
+      pulls: { 1: active },
+      days: 60,
     });
     await t.watch({ work });
-    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
-    t.now.task = given({
-      finishedAt: new Date(Date.parse(SINCE) + 89 * DAY).toISOString(),
-    });
-    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
   });
 
   describe('is watched from the setup of its task', () => {
@@ -614,6 +691,8 @@ describe('from skills 26 on', () => {
         queue,
         ready: () => ready,
         task: (id) => tasks.find((t) => t.id === id),
+        build: (id) =>
+          id === 'b1' ? aBuild({ id, pulls: [pull(4)] }) : undefined,
         now: () => new Date(SINCE),
       });
     const second = given({ id: 't2', finishedAt: null });
@@ -621,9 +700,15 @@ describe('from skills 26 on', () => {
 
     it.each([
       ['is still open', given({ finishedAt: null }), 't1'],
-      ['is finished', given(), 't2'],
+      ['is finished without a pull request', done({ ways: WAYS }), 't2'],
+      ['is finished with a pull request', given(), 't1'],
+      [
+        'is finished and its build has one',
+        done({ ways: WAYS, botBuild: 'b1' }),
+        't1',
+      ],
     ])(
-      'and stays on a first task only while that %s',
+      'and stays on a first task or not when that %s',
       async (_name, first, expected) => {
         const watch = watchOf([first, second]);
         await watch(first, 'brain1');
@@ -632,7 +717,7 @@ describe('from skills 26 on', () => {
             brainId: 'brain1',
             work,
             taskId: 't1',
-            buildId: null,
+            buildId: first.botBuild ?? null,
             since: SINCE,
           },
         ]);

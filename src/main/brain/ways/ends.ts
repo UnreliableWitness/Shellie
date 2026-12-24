@@ -149,6 +149,8 @@ export function createEndsPass(d: {
   /** What a brain that is `ready` for it also gets; absent: none is. */
   signals?: {
     ready: (brainId: string) => boolean;
+    /** Every task there is: another one on the same work may tell how it ends. */
+    tasks: () => Task[];
     /** The title of the task's work without secrets: it goes into the brain. */
     title: (task: Task) => string;
     /** Gathers what work cost, for one pass (`createFigures`). */
@@ -227,10 +229,10 @@ export function createEndsPass(d: {
     if (kept !== 'gone') {
       if (kept.end !== null) return 'stop';
       const going = w.taskId === null ? undefined : d.task(w.taskId);
-      if (signals && going) {
-        // Watched from the setup of one more task on the work, which has a use of an earlier one.
+      // A look back sets the watch at the time of its use: a newer one is from the setup of one more task on the work.
+      if (signals && going && Date.parse(w.since) > Date.parse(kept.at)) {
         const { at } = doneOf(w, going);
-        if (at === null) return 'wait';
+        if (at === null) return isOver(w.since) ? 'stop' : 'wait';
         if (Date.parse(at) > Date.parse(w.since)) w = { ...w, since: at };
       }
       if (isOver(w.since)) return 'stop';
@@ -257,7 +259,16 @@ export function createEndsPass(d: {
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
       return { ...found, end: 'bad', how: { mergedAt: null, rounds: null } };
-    if (!task) return 'stop';
+    if (!task) {
+      // Discarded, while an earlier task on the work has the pull requests its use goes by.
+      const other = signals?.tasks().find((t) => {
+        const own = t.botBuild === undefined ? undefined : d.build(t.botBuild);
+        return workKey(t) === w.work && pullsOf(t, own).length > 0;
+      });
+      return other
+        ? look({ ...w, taskId: other.id, buildId: other.botBuild ?? null })
+        : 'stop';
+    }
     // The build of a finished task ends soon, and only then says whether it was ready.
     if (build && !isEnded(build) && build.state !== 'failed') return 'wait';
     const pulls = pullsOf(task, build);
@@ -347,13 +358,14 @@ export function createEndsPass(d: {
 
 /**
  * Watches the work of a task that was just given ways of a brain that is `ready` (`signalsReady`). A first task on the
- * same work keeps the watch only while it is open: once finished, it is the second that tells how the work ends.
+ * same work keeps the watch while it is open or has pull requests: only one finished without any hands it over.
  */
 export const createGivenWatch =
   (d: {
     queue: Pick<WaysQueue, 'watchGiven'>;
     ready: (brainId: string) => boolean;
     task: (id: string) => Task | undefined;
+    build: (id: string) => Build | undefined;
     now: () => Date;
   }) =>
   async (task: Task, brainId: string): Promise<void> => {
@@ -366,7 +378,13 @@ export const createGivenWatch =
         buildId: task.botBuild ?? null,
         since: d.now().toISOString(),
       },
-      ({ taskId }) => taskId !== null && d.task(taskId)?.finishedAt === null,
+      (had) => {
+        const first = had.taskId === null ? undefined : d.task(had.taskId);
+        if (!first) return false;
+        const buildId = had.buildId ?? first.botBuild;
+        const build = buildId === undefined ? undefined : d.build(buildId);
+        return first.finishedAt === null || pullsOf(first, build).length > 0;
+      },
     );
   };
 

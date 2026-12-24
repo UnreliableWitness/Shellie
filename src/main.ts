@@ -2703,6 +2703,7 @@ async function boot(): Promise<void> {
         queue: waysQueue,
         ready: wayEnds.isSignals,
         task: taskOf,
+        build: buildOf,
         now: () => new Date(),
       }),
       buildSessions: (taskId) =>
@@ -3147,6 +3148,7 @@ async function boot(): Promise<void> {
           startReviews: () => waysHooks.startReviews(),
           signals: {
             ready: wayEnds.isSignals,
+            tasks: () => store.state.tasks,
             title: (task) => {
               const { title, repoIds } = taskWork(task, {
                 brainId: '',
