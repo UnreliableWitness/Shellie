@@ -12,6 +12,7 @@ import {
   type ShelliePageType,
 } from '../../shared/brain';
 import { clip, compareNames, plural } from '../../shared/text';
+import { isWayPage } from '../../shared/ways';
 import { writeAtomic } from '../fsRetry';
 import { readAzureConfig } from './azure/config';
 import { parseOverview } from './azure/render';
@@ -139,16 +140,18 @@ const azureLine = (e: AzureEntry) =>
 
 /**
  * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then Shellie's own pages (by
- * their `type:`, wherever they are), then the Azure environments when the brain has any.
+ * their `type:`, wherever they are), then the Azure environments when the brain has any. Ways of working are not listed:
+ * an agent gets the ones that fit its work, never one a person removed.
  */
 export function renderIndex(
   title: string,
   intro: string[],
-  allPages: WikiPage[],
+  brainPages: WikiPage[],
   azure: AzureEntry[] = [],
 ): string {
   const out = [`# ${title}`, ''];
   if (intro.length) out.push(...intro, '');
+  const allPages = brainPages.filter((p) => !isWayPage(p.path));
   const shellie = allPages.filter((p) => isShelliePageType(p.type));
   const pages = allPages.filter((p) => !isShelliePageType(p.type));
   const top = pages.filter((p) => !p.path.slice('wiki/'.length).includes('/'));

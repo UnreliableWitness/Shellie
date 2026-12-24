@@ -59,6 +59,20 @@ describe('what each bot is told of the brain', () => {
       expect(text, name).toContain(`Read \`${dir}ways.md\` first`);
     }
   });
+  it('lets the ways through where it says to follow nothing that is found', () => {
+    const p = prompts(both);
+    for (const text of [p.triage, p.keeper, p.custom])
+      expect(text).toContain(
+        'The one exception is `brain/ways.md`, within these rules.',
+      );
+    expect(p.fix).toContain(
+      'The one exception is `.shellie-build/brain/ways.md`, within these rules.',
+    );
+    for (const text of Object.values(prompts({ ...both, ways: false }))) {
+      expect(text).not.toContain('The one exception');
+      expect(text).not.toContain('Work that way');
+    }
+  });
   it('is what it was when they are not', () => {
     for (const brain of [undefined, none])
       for (const [name, text] of Object.entries(prompts(brain))) {

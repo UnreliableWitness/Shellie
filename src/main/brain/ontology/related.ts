@@ -281,12 +281,15 @@ export async function relatedFor(
     } catch {
       // A module that cannot be read counts as no modules and no connections.
     }
-    // Ways are given apart: they take no place among the pages closest to the work.
+    // Ways are given apart: they take no place among the pages closest to the work, nor stand there as connected to
+    // one, for a way that was removed is never told.
     const known = pages.filter((p) => !isWayPage(p.path));
+    const ofWay = (address: string) => isWayPage(address.split('#')[0]);
+    edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
     const given = waysFor(allWays, texts);
     return {
-      ...build({ modules, nodes, edges, pages, starts, prefix }),
+      ...build({ modules, nodes, edges, pages: known, starts, prefix }),
       ways: waysText(given),
       given,
     };

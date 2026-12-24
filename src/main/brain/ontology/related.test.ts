@@ -625,6 +625,19 @@ relations:
     expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
   });
 
+  it('never names a way as connected to a page', async () => {
+    await fs.mkdir(path.join(dir, 'ontology'));
+    await write('ontology/core.yaml', CORE);
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-old.md',
+      pageFile('Old habit', 'set: removed\nabout: wiki/component-billing.md\n'),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.pages).toBe(1);
+    expect(r.text).not.toMatch(/way-old|Old habit/);
+  });
+
   it('a module that is not YAML does not throw', async () => {
     await fs.mkdir(path.join(dir, 'ontology'));
     await write('ontology/own.yaml', ': : [not yaml\n\t{');

@@ -149,7 +149,12 @@ relations:
         path.join(brain, 'wiki', 'way-exports.md'),
         '---\ntitle: Try the export\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
       );
+      fs.writeFileSync(
+        path.join(brain, 'wiki', 'way-gone.md'),
+        '---\ntitle: Gone\nwhen: an export changes\nset: removed\n---\n\nNever.\n',
+      );
       const f = await prep();
+      expect(f.hasPage('wiki/way-gone.md')).toBe(false);
       expect(read(f.work, 'brain', 'ways.md')).toContain('Run it once.');
       expect(f.brain.ways).toBe(true);
       expect(f.ways).toEqual([

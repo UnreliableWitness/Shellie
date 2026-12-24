@@ -5828,6 +5828,38 @@ describe('index rebuilds that overlap', () => {
     expect(index).toContain('- [R4](wiki/decision-2026-11-05-r.md): s');
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
   });
+
+  it('takes no way of working for a page the index lists', async () => {
+    const dir = path.join(root, 'brain');
+    await scaffoldBrain(git, dir, 'Acme');
+    const add = async (name: string) => {
+      const rel = `wiki/${name}.md`;
+      await fs.writeFile(
+        path.join(dir, rel),
+        `---\ntitle: ${name}\nsummary: s\n---\n\nx\n`,
+      );
+      return async () => {
+        await git.run(dir, ['add', '--', rel]);
+        await git.run(dir, ['commit', '-q', '-m', 'x', '--', rel]);
+      };
+    };
+    await refreshIndex(git, dir, 'Acme');
+    // Listed as another version of Shellie would: only a page that moved is a reason to write it again.
+    const index = path.join(dir, 'index.md');
+    await fs.appendFile(index, '\nother words\n');
+    await git.run(dir, ['commit', '-q', '-m', 'x', '--', 'index.md']);
+    const refresh = () =>
+      refreshIndex(git, dir, 'Acme', { onlyForPages: true });
+    const commitWay = await add('way-a');
+    expect(await refresh()).toBe(false);
+    await commitWay();
+    expect(await refresh()).toBe(false);
+    await add('notes');
+    expect(await refresh()).toBe(true);
+    const text = await fs.readFile(index, 'utf8');
+    expect(text).toContain('wiki/notes.md');
+    expect(text).not.toContain('way-a');
+  });
 });
 
 describe('verifyPage', () => {

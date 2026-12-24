@@ -28,7 +28,7 @@ export function pullRequestTexts(
  *   <root>/work/change.diff       what the version changes, against where it left the target branch
  *   <root>/work/since.diff        on a later review: what changed since the version the bot read last
  *   <root>/work/repos/<name>/     the repository at the version's commit (when the bot reads the code)
- *   <root>/work/brain/            index.md, wiki/**.md, ontology/*.yaml and related.md (when the bot reads the brain)
+ *   <root>/work/brain/            index.md, wiki/**.md, ontology/*.yaml, related.md and ways.md (when the bot reads the brain)
  *   <root>/work/items/<id>.md     the linked work items (when the bot reads work items)
  *   <root>/out/                   empty; the only place the agent may write
  */

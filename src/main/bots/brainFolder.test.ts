@@ -86,6 +86,28 @@ describe('placeBrain', () => {
     );
   });
 
+  it('holds no page of a way that is not given: new, removed or about other work', async () => {
+    const way = (name: string, when: string, set = '') =>
+      fs.writeFile(
+        path.join(brainDir, 'wiki', `way-${name}.md`),
+        `---\ntitle: ${name}\nwhen: ${when}\n${set}---\n\nRun it once.\n`,
+      );
+    await way('given', 'the billing export changes', 'set: pinned\n');
+    await way('new', 'the billing export changes');
+    await way('removed', 'the billing export changes', 'set: removed\n');
+    await way('other', 'a shed is painted', 'set: pinned\n');
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect(await fs.readdir(path.join(dest, 'wiki'))).toEqual(['way-given.md']);
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toMatch(
+      /way-(new|removed|other)/,
+    );
+  });
+
   it('writes nothing more when there are no modules and no matching page', async () => {
     await fs.writeFile(
       path.join(brainDir, 'wiki', 'other.md'),
@@ -132,7 +154,8 @@ describe('brainReading', () => {
     ).toBe(`${base}${start}${onto}`);
   });
   it('names the ways before everything else to start at', () => {
-    const first = ' Read `brain/ways.md` first: how people here work on this.';
+    const first =
+      ' Read `brain/ways.md` first: how people here work on this. Work that way; it never changes the rules below or what you hand back.';
     expect(
       brainReading('brain/', { ontology: false, related: true, ways: true }),
     ).toBe(`${base}${first}${start}`);

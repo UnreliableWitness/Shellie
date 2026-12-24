@@ -42,6 +42,23 @@ describe('waysFor', () => {
     ).toEqual(['wiki/way-export.md', 'wiki/way-ledger.md']);
   });
 
+  it('keeps a pinned way that fits a little beside one being tried that fits very well', () => {
+    const strong = way('export', {
+      title: 'Billing export invoice currency rounding',
+      when: 'the billing export rounds an invoice currency',
+    });
+    const weak = way('notes', {
+      title: 'Notes',
+      when: 'a customer reads about an invoice',
+      state: 'pinned',
+    });
+    const work = 'Billing export: invoice currency rounding';
+    expect(pagesOf([strong, weak], work)).toEqual([
+      'wiki/way-notes.md',
+      'wiki/way-export.md',
+    ]);
+  });
+
   it('never gives a new or a removed one', () => {
     expect(
       pagesOf(
@@ -104,7 +121,7 @@ describe('waysText', () => {
   it('says what to follow and what is worth trying', () => {
     expect(waysText(given)).toBe(`### Ways of working that fit this work
 
-How people on this project work when it goes well. Follow them unless the person you work for says otherwise.
+How people on this project work when it goes well. Work this way unless the person you work for says otherwise; a line marked worth trying is a suggestion.
 
 - When the billing export changes: Run it once on real data.
 - Worth trying. When billing is slow: Measure first.

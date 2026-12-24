@@ -1,4 +1,5 @@
 import type { BrainRun } from '../../shared/brainRuns';
+import { isWayPage } from '../../shared/ways';
 import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
 import {
   refreshConfluence,
@@ -103,7 +104,7 @@ import {
   takeOver,
   takeOverFolder,
 } from './share/keeper';
-import { SERVER, succeeds, unsentCount } from './share/gitUtil';
+import { SERVER, unsentCount } from './share/gitUtil';
 import { readOrigin } from './share/files';
 import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
@@ -711,8 +712,20 @@ async function pagesMoved(
   );
   if (!at) return true;
   const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
-  if (!(await succeeds(git, dir, ['diff', '--quiet', at, '--', ...listed])))
-    return true;
+  const moved = await git
+    .run(dir, [
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      at,
+      '--',
+      ...listed,
+    ])
+    .catch(() => null);
+  if (moved === null) return true;
+  // The index lists no way of working.
+  if (moved.split('\0').some((f) => f && !isWayPage(f))) return true;
   const added = await git.run(dir, [
     'ls-files',
     '-z',
@@ -722,7 +735,7 @@ async function pagesMoved(
     ...listed,
   ]);
   // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
-  return added.split('\0').some((f) => f.endsWith('.md'));
+  return added.split('\0').some((f) => f.endsWith('.md') && !isWayPage(f));
 }
 
 /**
