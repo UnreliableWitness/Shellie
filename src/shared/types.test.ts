@@ -267,6 +267,11 @@ describe('task folders fields', () => {
     expect(t.taskFolder).toBeNull();
     expect(t.repoCommits).toEqual({});
   });
+  it('loads a task from before the ways it was given, and keeps them', () => {
+    expect(TaskSchema.parse(old)).not.toHaveProperty('ways');
+    const ways = [{ page: 'wiki/way-export.md', steps: 2 }];
+    expect(TaskSchema.parse({ ...old, ways }).ways).toEqual(ways);
+  });
   it('keeps them when set', () => {
     const t = TaskSchema.parse({
       ...old,

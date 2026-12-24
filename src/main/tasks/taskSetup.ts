@@ -167,9 +167,13 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       for (const w of t.extraWorkspaces) w.reopen = null;
     });
 
-  /** The brain's index appended to task.md, after refreshing its wiki mirror (a failed or slow refresh only warns). */
+  /**
+   * The brain's index appended to task.md, after refreshing its wiki mirror (a failed or slow refresh only warns); the
+   * task remembers the ways of working written with it.
+   */
   const brainContext = async (
     b: NonNullable<SetupPlan['brain']>,
+    taskId: string,
     taskFilePath: string,
     bot: boolean,
   ): Promise<{ detail: string; warn: boolean }> => {
@@ -190,10 +194,12 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    detail = await appendBrainContext(b, taskFilePath, indexMd, detail, {
+    const made = await appendBrainContext(b, taskFilePath, indexMd, detail, {
       bot,
     });
-    return { detail, warn };
+    // None leaves what an earlier setup stored: the brain may only have been too slow this time.
+    if (made.ways.length) await patchTask(taskId, { ways: made.ways });
+    return { detail: made.detail, warn };
   };
 
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
@@ -342,7 +348,12 @@ export function createTaskSetup(deps: TaskSetupDeps) {
         ...(plan.brain
           ? {
               brainContext: () =>
-                brainContext(plan.brain!, plan.taskFilePath, !!task.botBuild),
+                brainContext(
+                  plan.brain!,
+                  taskId,
+                  plan.taskFilePath,
+                  !!task.botBuild,
+                ),
             }
           : {}),
       });

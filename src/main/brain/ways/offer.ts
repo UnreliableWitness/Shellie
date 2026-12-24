@@ -130,18 +130,27 @@ export const botWayPage = (w: GivenWay): string =>
   `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[whenLine(w), ...wayLines(w, true)].join('\n')}\n`;
 
 /**
+ * The given ways that `waysText` writes down, in full or by name. A bot gets no loose one, and one that is only named
+ * only with `pages`: the brain's own pages hold what it is not to read.
+ */
+export function toldWays(
+  given: GivenWay[],
+  o: { pages?: boolean; bot?: boolean } = {},
+): GivenWay[] {
+  return o.bot ? given.filter((w) => !w.loose && (w.full || o.pages)) : given;
+}
+
+/**
  * The ways as an agent reads them, '' when there are none. `pages` names the page of each way given in full too, for a
- * bot to cite. `bot`: a step that reaches another system is marked as not its to do, without a word of it. The ways
- * that are only named are left out for a bot without `pages`: the brain's own pages hold what it is not to read.
+ * bot to cite. `bot`: a step that reaches another system is marked as not its to do, without a word of it. Which of
+ * the given ways are written: `toldWays`.
  */
 export function waysText(
   given: GivenWay[],
   o: { pages?: boolean; bot?: boolean } = {},
 ): string {
   const bot = o.bot ?? false;
-  const ways = bot
-    ? given.filter((w) => !w.loose && (w.full || o.pages))
-    : given;
+  const ways = toldWays(given, o);
   if (!ways.length) return '';
   const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
   for (const w of ways.filter((g) => g.full))
