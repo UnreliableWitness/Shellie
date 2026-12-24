@@ -6,10 +6,10 @@ import { dayKey } from '../../shared/time';
 import type { Repo, Task } from '../../shared/types';
 import { branchWork, workKey } from '../../shared/ways';
 import { taskWorkspaces } from '../../shared/workspaces';
-import { mapLimit } from '../async';
-import { pathExists } from '../fsRetry';
-import { folderPaths, isInside, pathKey, sameFolder } from '../paths';
+import { mapLimit, tick } from '../async';
+import { pathKey } from '../paths';
 import type { FoundSession } from './allSessions';
+import { realFolders } from './realFolders';
 
 export type Placed = {
   session: FoundSession;
@@ -23,24 +23,34 @@ export type Placed = {
 };
 
 type Top = { commonDir: string; remote: string | null };
-type Rooted<T> = { root: string; of: T };
+type Worktree = { task: Task; repoId: string; folder: string };
+/** What is known of one folder, however many sessions it had. */
+type Place = {
+  /** The tasks that had it as a worktree, or a folder it is in, oldest first. */
+  worktrees: Worktree[];
+  repoId: string | null;
+  byHandBrainId: string | null;
+};
 
-/** How many folders are asked about at once. */
-const FOLDERS_AT_ONCE = 4;
+/**
+ * How many folders are asked about at once; fewer than Node's four file threads, so that a slow drive leaves some to
+ * the rest of the app.
+ */
+const FOLDERS_AT_ONCE = 2;
+/** How many sessions or folders are gone through before the rest of the app gets a turn. */
+const PER_TICK = 200;
 
-/** Each item with its folder as given and as its real path (OpenCode stores the real one). */
-const rooted = <T>(items: readonly T[], folder: (item: T) => string) =>
-  items.flatMap((of) =>
-    folderPaths(folder(of)).map((root): Rooted<T> => ({ root, of })),
-  );
+const madeAt = (w: Worktree) => Date.parse(w.task.createdAt) || 0;
 
 /**
  * Places each session by the first rule that matches: a task's stored worktree path (kept after the worktree is
- * gone), a repository's path, its git folder (a worktree no task made), its remote (another clone), then a folder a
- * person gave to a brain (`byHand`).
+ * gone), the repository whose git folder it has (its checkout, or a worktree no task made), the one whose remote it
+ * has (another clone), then a folder a person gave to a brain (`byHand`).
  *
- * A folder that is gone is placed only by a path that was stored for it: a task's worktree, or exactly a
- * repository's own path. It may have been another project's, so it is never given to the repository it lies under.
+ * Lying under a repository's path is not enough: another repository can be inside it (a clone, a submodule), and that
+ * may be another customer's. So git is asked of a folder that exists, and when it does not answer, the folder is not
+ * placed. A folder that is gone is placed only by a path that was stored for it: a task's worktree, or exactly a
+ * repository's own path.
  *
  * `found` is without Shellie's own runs (`isOwnRun`), so their folders are not in `notPlaced` either.
  */
@@ -60,22 +70,40 @@ export async function placeSessions(
   notPlaced: { folder: string; sessions: number }[];
 }> {
   const p = d.path ?? nodePath;
-  const key = (folder: string) => pathKey(p.resolve(folder), p.sep);
-  /** Those whose folder holds `folder`, the closest folders only. */
-  const closest = <T>(of: readonly Rooted<T>[], folder: string): T[] => {
-    const holding = of.filter((r) => isInside(r.root, folder, p));
-    const longest = Math.max(...holding.map((r) => key(r.root).length));
-    return holding
-      .filter((r) => key(r.root).length === longest)
-      .map((r) => r.of);
+  const real = realFolders(p);
+  /** One key for every spelling of a folder: through links, and in any case on Windows. */
+  const look = async (folder: string) => {
+    const r = await real(folder);
+    return { key: pathKey(r.real, p.sep), exists: r.exists };
+  };
+
+  /** Items by their folder's key, the ones with the same folder together. */
+  const byKey = async <T>(items: readonly T[], folder: (item: T) => string) => {
+    const keys = await mapLimit(items, FOLDERS_AT_ONCE, (item) =>
+      look(folder(item)),
+    );
+    const out = new Map<string, T[]>();
+    for (const [i, { key }] of keys.entries()) {
+      const same = out.get(key);
+      if (same) same.push(items[i]);
+      else out.set(key, [items[i]]);
+    }
+    return out;
+  };
+  /** The items of the closest folder that is `key` or holds it: from the folder up, so the longest path wins. */
+  const closest = <T>(items: ReadonlyMap<string, T[]>, key: string): T[] => {
+    for (let at = key; ; at = p.dirname(at)) {
+      const here = items.get(at);
+      if (here || p.dirname(at) === at) return here ?? [];
+    }
   };
 
   const known = new Set(d.repos.map((r) => r.id));
-  const worktrees = rooted(
+  const worktrees = await byKey(
     d.tasks.flatMap((task) => {
       // A task without a repository of its own counts for the first one it joined.
       const home = task.repoId ?? task.extraWorkspaces[0]?.repoId;
-      return taskWorkspaces(task).flatMap((w) => {
+      return taskWorkspaces(task).flatMap((w): Worktree[] => {
         const repoId = w.repoId || home;
         return repoId && known.has(repoId)
           ? [{ task, repoId, folder: w.worktreePath }]
@@ -84,112 +112,101 @@ export async function placeSessions(
     }),
     (w) => w.folder,
   );
-  const repoRoots = rooted(d.repos, (r) => r.path);
-  const byHand = rooted(d.byHand ?? [], (h) => h.folder);
+  const repoFolders = await byKey(d.repos, (r) => r.path);
+  const byHand = await byKey(d.byHand ?? [], (h) => h.folder);
 
-  const topOf = async (folder: string): Promise<Top | null> => {
+  /** What git says of a folder that exists: its git folder's key and its remote's identity. */
+  const topOf = async (folder: string) => {
     try {
-      return await d.topOf(folder);
+      const top = await d.topOf(folder);
+      if (!top) return null;
+      return {
+        git: (await look(top.commonDir)).key,
+        remote: top.remote && remoteIdentity(top.remote),
+      };
     } catch {
       return null;
     }
   };
-  /** Asked once, and only when a folder is in no path Shellie knows. */
-  let repoTops: Promise<{ repo: Repo; top: Top }[]> | null = null;
+  type Known = { repo: Repo; git: string; remote: string | null };
+  /** Asked once, and only when a folder that exists is in no task's worktree. */
+  let repoTops: Promise<Known[]> | null = null;
   const topsOfRepos = () =>
     (repoTops ??= mapLimit(d.repos, FOLDERS_AT_ONCE, async (repo) => {
-      const top = (await pathExists(repo.path)) ? await topOf(repo.path) : null;
-      return top ? [{ repo, top }] : [];
+      const { exists } = await look(repo.path);
+      const top = exists ? await topOf(repo.path) : null;
+      return top ? [{ repo, ...top }] : [];
     }).then((tops) => tops.flat()));
 
-  /** The repository a folder is in, and what a session there without a branch is named after; null: none. */
   const repoOf = async (
     folder: string,
-  ): Promise<{ repoId: string; noBranch: 'day' | 'folder' } | null> => {
-    const exists = await pathExists(folder);
-    const under = closest(
-      exists ? repoRoots : repoRoots.filter((r) => key(r.root) === key(folder)),
-      folder,
-    )[0];
-    if (under) return { repoId: under.id, noBranch: 'day' };
-    // Never asked of a folder that is gone.
-    const top = exists ? await topOf(folder) : null;
+    key: string,
+    exists: boolean,
+  ): Promise<Repo | null> => {
+    // Never by the folders above one that is gone.
+    if (!exists) return repoFolders.get(key)?.[0] ?? null;
+    const top = await topOf(folder);
     if (!top) return null;
     const tops = await topsOfRepos();
-    const linked = tops.find((t) => sameFolder(t.top.commonDir, top.commonDir));
-    if (linked) return { repoId: linked.repo.id, noBranch: 'folder' };
-    const remote = top.remote && remoteIdentity(top.remote);
-    const clone =
-      remote &&
-      tops.find((t) => t.top.remote && remoteIdentity(t.top.remote) === remote);
-    return clone ? { repoId: clone.repo.id, noBranch: 'day' } : null;
+    const linked = tops.filter((t) => t.git === top.git).map((t) => t.repo);
+    // Of repositories that share a git folder (a worktree added on its own), the one the folder is in.
+    const under = closest(repoFolders, key).find((r) => linked.includes(r));
+    const clone = tops.find((t) => t.remote && t.remote === top.remote);
+    return under ?? linked[0] ?? clone?.repo ?? null;
   };
 
-  /** The task a session was in: of several that had the worktree path, the last one made before the session ended. */
-  const worktreeOf = (s: FoundSession) => {
-    const made = (w: { task: Task }) => Date.parse(w.task.createdAt) || 0;
-    const all = closest(worktrees, s.folder).sort((a, b) => made(a) - made(b));
-    return all.findLast((w) => made(w) <= s.last) ?? all[0];
-  };
-
-  const byBranch = (branch: string) => ({
-    work: branchWork(branch),
-    title: branch,
+  const folders = [...new Set(found.map((s) => s.folder))];
+  let looked = 0;
+  const looks = await mapLimit(folders, FOLDERS_AT_ONCE, async (folder) => {
+    if (++looked % PER_TICK === 0) await tick();
+    const { key, exists } = await look(folder);
+    const tasks = closest(worktrees, key).toSorted(
+      (a, b) => madeAt(a) - madeAt(b),
+    );
+    const repo = tasks.length ? null : await repoOf(folder, key, exists);
+    const place: Place = {
+      worktrees: tasks,
+      repoId: repo?.id ?? null,
+      byHandBrainId: closest(byHand, key)[0]?.brainId ?? null,
+    };
+    return [folder, { key, place }] as const;
   });
-  const byFolder = (s: FoundSession) =>
-    byBranch(s.branch ?? p.basename(p.resolve(s.folder)));
-  const byDay = (s: FoundSession) => {
-    if (s.branch) return byBranch(s.branch);
-    const day = dayKey(new Date(s.first));
-    return { work: branchWork(`main-${day}`), title: `main on ${day}` };
-  };
-
-  const inTask = new Map(found.map((s) => [s, worktreeOf(s)]));
-  // Each folder is looked at once, however many sessions it had.
-  const folders = new Map(
-    found.filter((s) => !inTask.get(s)).map((s) => [key(s.folder), s.folder]),
-  );
-  const repoIn = new Map(
-    await mapLimit(
-      [...folders],
-      FOLDERS_AT_ONCE,
-      async ([k, folder]) => [k, await repoOf(folder)] as const,
-    ),
-  );
+  const places = new Map(looks);
 
   const placed: Placed[] = [];
   const notPlaced = new Map<string, { folder: string; sessions: number }>();
-  for (const session of found) {
-    const w = inTask.get(session);
-    if (w) {
+  for (const [i, session] of found.entries()) {
+    if ((i + 1) % PER_TICK === 0) await tick();
+    const { key, place } = places.get(session.folder)!;
+    const [oldest] = place.worktrees;
+    if (oldest) {
+      // Of several tasks that had the path, the last one made before the session ended.
+      const w = place.worktrees.findLast((t) => madeAt(t) <= session.last);
       placed.push({
         session,
-        repoId: w.repoId,
-        work: workKey(w.task),
-        title: w.task.workItem?.title ?? w.task.name,
+        repoId: (w ?? oldest).repoId,
+        // Older than every task there: the repository's, but none of these tasks' work.
+        ...(w
+          ? {
+              work: workKey(w.task),
+              title: w.task.workItem?.title ?? w.task.name,
+            }
+          : byBranch(session, p)),
       });
-      continue;
-    }
-    const k = key(session.folder);
-    const repo = repoIn.get(k);
-    if (repo) {
-      const named = repo.noBranch === 'day' ? byDay : byFolder;
-      placed.push({ session, repoId: repo.repoId, ...named(session) });
-      continue;
-    }
-    const hand = closest(byHand, session.folder)[0];
-    if (hand) {
+    } else if (place.repoId !== null)
+      placed.push({ session, repoId: place.repoId, ...byBranchOrDay(session) });
+    else if (place.byHandBrainId !== null)
       placed.push({
         session,
         repoId: '',
-        byHandBrainId: hand.brainId,
-        ...byFolder(session),
+        byHandBrainId: place.byHandBrainId,
+        ...byBranch(session, p),
       });
-      continue;
+    else {
+      const row = notPlaced.get(key) ?? { folder: session.folder, sessions: 0 };
+      row.sessions++;
+      notPlaced.set(key, row);
     }
-    const row = notPlaced.get(k) ?? { folder: session.folder, sessions: 0 };
-    row.sessions++;
-    notPlaced.set(k, row);
   }
   return {
     placed,
@@ -197,4 +214,21 @@ export async function placeSessions(
       (a, b) => b.sessions - a.sessions || a.folder.localeCompare(b.folder),
     ),
   };
+}
+
+type Named = Pick<Placed, 'work' | 'title'>;
+
+/** A session's work by its branch, else by its folder's name. */
+function byBranch(s: FoundSession, p: typeof nodePath): Named {
+  const name = s.branch ?? p.basename(p.resolve(s.folder));
+  return { work: branchWork(name), title: name };
+}
+
+/** A session's work in a repository by its branch; on `main` or `master`, or without a branch, a work per day. */
+function byBranchOrDay(s: FoundSession): Named {
+  const branch = s.branch ?? 'main';
+  if (branch !== 'main' && branch !== 'master')
+    return { work: branchWork(branch), title: branch };
+  const day = dayKey(new Date(s.first));
+  return { work: branchWork(`${branch}-${day}`), title: `${branch} on ${day}` };
 }

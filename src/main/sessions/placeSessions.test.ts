@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -102,7 +102,8 @@ describe('placeSessions', () => {
   };
 
   beforeAll(() => {
-    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'place-')));
+    // Not resolved: on macOS the temp folder is behind a link, and git answers with real paths.
+    root = mkdtempSync(path.join(os.tmpdir(), 'place-'));
     shop = makeRepo('shop', 'https://github.com/acme/shop.git');
     api = makeRepo('api', 'https://github.com/acme/api.git');
   });
@@ -194,13 +195,17 @@ describe('placeSessions', () => {
         session(path.join(shop, 'src'), { branch: 'Feature/Pay now' }),
         session(shop),
         session(inner, { branch: 'x' }),
+        session(shop, { branch: 'main' }),
+        session(shop, { branch: 'master' }),
       ],
-      { tasks: [], repos: [...repos(), repo('inner', inner)], topOf: noGit },
+      { tasks: [], repos: [...repos(), repo('inner', inner)], topOf },
     );
     expect(r.placed.map((p) => [p.repoId, p.work, p.title])).toEqual([
       ['shop', 'branch-feature-pay-now', 'Feature/Pay now'],
       ['shop', 'branch-main-2026-12-03', 'main on 2026-12-03'],
       ['inner', 'branch-x', 'x'],
+      ['shop', 'branch-main-2026-12-03', 'main on 2026-12-03'],
+      ['shop', 'branch-master-2026-12-03', 'master on 2026-12-03'],
     ]);
   });
 
@@ -250,21 +255,91 @@ describe('placeSessions', () => {
     });
     expect(r.placed.map((p) => [p.repoId, p.work])).toEqual([
       ['shop', 'branch-try-out'],
-      ['shop', 'branch-try-out'],
+      ['shop', 'branch-main-2026-12-03'],
       ['api', 'branch-fix'],
     ]);
     expect(r.notPlaced.map((n) => n.folder)).toEqual([plain, stranger]);
   });
 
+  it('never places another repository inside a registered one in the outer one', async () => {
+    const stranger = makeRepo(
+      path.join('shop', 'vendor', 'other'),
+      'https://github.com/customer/other.git',
+    );
+    const clone = makeRepo(
+      path.join('shop', 'vendor', 'api'),
+      'https://github.com/acme/api.git',
+    );
+    const worktree = path.join(shop, '.worktrees', 'api-fix');
+    run(api, 'worktree', 'add', '-b', 'api-fix', worktree);
+    const r = await placeSessions(
+      [
+        session(path.join(stranger, 'src'), { branch: 'x' }),
+        session(clone, { branch: 'x' }),
+        session(worktree, { branch: 'api-fix' }),
+      ],
+      { tasks: [], repos: repos(), topOf },
+    );
+    expect(r.placed.map((p) => [p.repoId, p.session.folder])).toEqual([
+      ['api', clone],
+      ['api', worktree],
+    ]);
+    expect(r.notPlaced).toEqual([
+      { folder: path.join(stranger, 'src'), sessions: 1 },
+    ]);
+  });
+
+  it("finds a deleted worktree's task through a link above it, either way round", async () => {
+    const real = path.join(root, 'disk');
+    const link = path.join(root, 'linked');
+    mkdirSync(real);
+    symlinkSync(real, link, 'junction');
+    const at = (dir: string, name: string) =>
+      path.join(dir, 'shop.worktrees', name);
+    const r = await placeSessions(
+      [session(path.join(at(real, 'a'), 'src')), session(at(link, 'b'))],
+      {
+        tasks: [
+          task({ worktreePath: at(link, 'a'), branch: 'a' }),
+          task({ worktreePath: at(real, 'b'), branch: 'b' }),
+        ],
+        repos: repos(),
+        topOf,
+      },
+    );
+    expect(r.placed.map((p) => p.work)).toEqual(['branch-a', 'branch-b']);
+  });
+
+  it('keeps the repository, not the work, of a session older than every task at its path', async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'older');
+    const last = Date.parse('2026-11-01T08:00:00.000Z');
+    const r = await placeSessions(
+      [
+        session(worktreePath, { last, branch: 'Old try' }),
+        session(worktreePath, { last }),
+      ],
+      {
+        tasks: [task({ worktreePath, workItem: item })],
+        repos: repos(),
+        topOf,
+      },
+    );
+    expect(r.placed.map((p) => [p.repoId, p.work, p.title])).toEqual([
+      ['shop', 'branch-old-try', 'Old try'],
+      ['shop', 'branch-older', 'older'],
+    ]);
+  });
+
   it('goes on when git fails in a folder', async () => {
-    const folder = path.join(root, 'broken');
-    mkdirSync(folder);
-    const r = await placeSessions([session(folder)], {
-      tasks: [],
-      repos: repos(),
-      topOf: () => Promise.reject(new Error('git')),
-    });
-    expect(r.notPlaced).toEqual([{ folder, sessions: 1 }]);
+    const folder = path.join(shop, 'src');
+    for (const failing of [noGit, () => Promise.reject(new Error('git'))]) {
+      const r = await placeSessions([session(folder)], {
+        tasks: [],
+        repos: repos(),
+        topOf: failing,
+      });
+      expect(r).toEqual({ placed: [], notPlaced: [{ folder, sessions: 1 }] });
+    }
   });
 
   it('places by hand only what no rule placed', async () => {
@@ -296,7 +371,7 @@ describe('placeSessions', () => {
   });
 
   it("counts what was not placed per folder, most first, without Shellie's own runs", async () => {
-    const own = ownRunsOf([path.join(root, 'bots')], []);
+    const own = await ownRunsOf([path.join(root, 'bots')], []);
     const found = [
       session('/gone/a'),
       session('/gone/b'),

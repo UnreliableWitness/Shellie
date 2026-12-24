@@ -8,11 +8,12 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { prRequestLine, withoutPrRequests } from '../prDraft/protocol';
 import {
   type FoundSession,
   isOwnRun,
+  type OwnRuns,
   listClaudeSessions,
   ownRunsOf,
   type SessionCache,
@@ -160,10 +161,13 @@ const found = (o: Partial<FoundSession> = {}): FoundSession => ({
 });
 
 describe('isOwnRun', () => {
-  const own = ownRunsOf(
-    ['/data/bots', '/data/builds', '/data/dreams'],
-    [['bot-1'], new Set(['ask-1'])],
-  );
+  let own: OwnRuns;
+  beforeAll(async () => {
+    own = await ownRunsOf(
+      ['/data/bots', '/data/builds', '/data/dreams'],
+      [['bot-1'], new Set(['ask-1'])],
+    );
+  });
 
   it('knows a run by its folder, its id or its title', () => {
     expect(isOwnRun(found({ folder: '/data/bots/shop/triage' }), own)).toBe(

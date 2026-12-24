@@ -13,9 +13,10 @@ import { PR_JOB_TITLE } from '../../shared/prDraft';
 import { tick } from '../async';
 import { lineTurn, type Turn } from '../brain/sessionDigest';
 import { listProjectTranscripts } from '../budget/claudeTranscripts';
-import { folderPaths, isInside } from '../paths';
+import { isInside } from '../paths';
 import { withoutPrRequests } from '../prDraft/protocol';
 import { LINE_MAX } from './claudeTranscript';
+import { realFolders } from './realFolders';
 
 export type FoundSession = {
   agent: 'claude' | 'opencode';
@@ -144,15 +145,21 @@ export type OwnRuns = {
  * `folders`: only those in which nobody but Shellie runs an agent (bots, builds, dreams). Never a brain's: its
  * terminal is a person's, so Shellie's runs there are told by their ids.
  */
-export const ownRunsOf = (
+export async function ownRunsOf(
   folders: readonly string[],
   sessionIds: readonly Iterable<string>[],
-): OwnRuns => ({
+): Promise<OwnRuns> {
+  const real = realFolders();
   // OpenCode stores a folder's real path.
-  folders: folders.flatMap(folderPaths),
-  sessionIds: new Set(sessionIds.flatMap((ids) => [...ids])),
-  titles: [BRAIN_JOB_TITLE, BOT_JOB_TITLE, DREAM_JOB_TITLE, PR_JOB_TITLE],
-});
+  const spellings = await Promise.all(
+    folders.map(async (f) => [f, (await real(f)).real]),
+  );
+  return {
+    folders: [...new Set(spellings.flat())],
+    sessionIds: new Set(sessionIds.flatMap((ids) => [...ids])),
+    titles: [BRAIN_JOB_TITLE, BOT_JOB_TITLE, DREAM_JOB_TITLE, PR_JOB_TITLE],
+  };
+}
 
 /** Whether Shellie ran this session itself, for a bot, a build, a dream or a brain. */
 export const isOwnRun = (
