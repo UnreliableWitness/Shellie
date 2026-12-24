@@ -1,12 +1,20 @@
 import { useEffect, useId, useRef, type Ref } from 'react';
-import type { WayRow } from '../../../../shared/ways';
+import type { WayRow, WayState } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
-import { SeenIn, Worded, WayText } from './WayText';
-import { whenLine, type WayDraft } from './wayWords';
+import { SeenIn, UsedIn, Worded, WayText } from './WayText';
+import { STATE_WORDS, whenLine, type WayDraft } from './wayWords';
 
-/** One way of working: when it applies, its steps, how it ends well, where it was seen, and what a person can do with it. */
+const STATE_TAG: Record<WayState, string> = {
+  pinned: 'tag-muted',
+  proven: 'tag-green',
+  trying: 'tag-muted',
+  doubtful: 'tag-warn',
+  removed: 'tag-muted',
+};
+
+/** One way of working: when it applies, how sure it is, its steps, how it ends well, where it was seen, and what a person can do with it. */
 export function WayCard({
   brainId,
   way,
@@ -71,6 +79,14 @@ export function WayCard({
       <h3 id={id}>
         <Worded text={whenLine(way)} />
       </h3>
+      <p>
+        <span className={`tag ${STATE_TAG[way.state]} brain-way-state`}>
+          {STATE_WORDS[way.state]}
+        </span>
+      </p>
+      {way.state === 'doubtful' && (
+        <p className="small">Change it or pin it to give it to agents again.</p>
+      )}
       {draft ? (
         <WayForm
           draft={draft}
@@ -91,7 +107,12 @@ export function WayCard({
         />
       ) : (
         <>
-          <WayText steps={way.steps} ends={way.ends} />
+          <WayText
+            steps={way.steps}
+            ends={way.ends}
+            record={way.record.steps}
+          />
+          <UsedIn record={way.record} />
           {way.loose && (
             <p className="muted small">
               This page is not written as numbered steps, so bots do not get it.

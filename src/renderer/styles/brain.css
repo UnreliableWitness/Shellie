@@ -5474,8 +5474,13 @@ button.brain-reads-row:hover {
   padding-left: 22px;
 }
 .brain-way-outside {
-  margin-left: 4px;
   white-space: nowrap;
+}
+.brain-way-followed {
+  white-space: nowrap;
+}
+.brain-way-state {
+  display: inline-block;
 }
 .brain-ways code {
   padding: 1px 4px;
