@@ -177,10 +177,13 @@ export interface PullsPart {
   /**
    * How a known pull request ended, and when it was merged, whether a change was asked on it: someone other than its
    * author, and no bot, commented or voted for changes and a push came after, or such a vote still stood at the merge.
+   * `authorCounts`: the author's own words and votes count too. A bot opens its pull requests as the person who runs
+   * it, so there the author is who reviews.
    */
   ended(
     repo: RepoRef,
     pull: { id: number; repositoryId: string },
+    opts?: { authorCounts?: boolean },
   ): Promise<PullEnd>;
   /** The branch's pull request and its CI, review and comments. `openedAt` picks among several, as `pickPr` does. */
   pulse(

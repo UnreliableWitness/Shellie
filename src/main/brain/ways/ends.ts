@@ -6,7 +6,7 @@
 import { isEnded, type Build } from '../../../shared/botBuild';
 import { usesReady, type Brain } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
-import { WAY_RECORD, type WayEnd } from '../../../shared/ways';
+import { WAY_RECORD, type WayEnd, type WayUse } from '../../../shared/ways';
 import type { PullRequestRef, Task } from '../../../shared/types';
 import { taskWorkspaces } from '../../../shared/workspaces';
 import type { GitClient } from '../../services/GitClient';
@@ -50,8 +50,17 @@ export function createEndsPass(d: {
   now: () => Date;
   task: (id: string) => Task | undefined;
   build: (id: string) => Build | undefined;
-  /** How a pull request of the task ended, asked of its tracker. */
-  ended: (task: Task, pull: PullRequestRef) => Promise<PullEnd>;
+  /** What this computer kept of the work; `unreadable` when that cannot be told now. */
+  use: (
+    brainId: string,
+    work: string,
+  ) => Promise<WayUse | 'gone' | 'unreadable'>;
+  /** How a pull request of the task ended, asked of its tracker (`PullsPart.ended`). */
+  ended: (
+    task: Task,
+    pull: PullRequestRef,
+    opts: { authorCounts: boolean },
+  ) => Promise<PullEnd>;
   /** Writes the end into the use, only if `still` says so when it is the brain's turn. */
   end: (
     brainId: string,
@@ -68,12 +77,18 @@ export function createEndsPass(d: {
     // A date that cannot be read counts as long ago.
     if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
     if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
+    // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
+    const use = await d.use(w.brainId, w.work);
+    if (use === 'unreadable') return 'wait';
+    if (use === 'gone' || use.end !== null) return 'stop';
+    const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
-    // task was used: it goes by its pull requests, as a person's task.
-    if (build?.state === 'taken-over' && !build.usedReady) return 'bad';
+    // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
+    if (isBots && build?.state === 'taken-over' && !build.usedReady)
+      return 'bad';
     // Read anew each time: a pull request may have been opened since.
     const taskId = w.taskId ?? build?.taskId ?? null;
     const task = taskId === null ? undefined : d.task(taskId);
@@ -87,7 +102,8 @@ export function createEndsPass(d: {
         : 'wait';
     let end: WayEnd = 'good';
     for (const p of pulls) {
-      const e = await d.ended(task, p);
+      // A bot's pull request is opened as the person, whose review of it is a colleague's.
+      const e = await d.ended(task, p, { authorCounts: isBots });
       if (e.status === 'active') return 'wait';
       if (e.status === 'abandoned') end = 'bad';
       else if (e.asked && end === 'good') end = 'mixed';
@@ -151,7 +167,7 @@ export function startEndsPass(
   };
 }
 
-/** `end` and `canEnd` of the pass, on this computer's brains. */
+/** `use`, `end` and `canEnd` of the pass, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
   brain: (id: string) => Brain | undefined;
@@ -165,6 +181,16 @@ export function createUseEnds(d: {
     canEnd: (brainId: string): boolean => {
       const b = d.brain(brainId);
       return !b || (!b.archived && !shellieOutdated(b) && usesReady(b));
+    },
+    use: async (
+      brainId: string,
+      work: string,
+    ): Promise<WayUse | 'gone' | 'unreadable'> => {
+      const dir = d.brain(brainId)?.path;
+      if (dir === undefined) return 'gone';
+      const install = await d.installId();
+      // Not while a sync or a job has its files half changed.
+      return withBrainGit(dir, () => findUse(dir, work, install));
     },
     end: async (
       brainId: string,

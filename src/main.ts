@@ -3036,7 +3036,7 @@ async function boot(): Promise<void> {
           now: () => new Date(),
           task: (id) => store.state.tasks.find((t) => t.id === id),
           build: (id) => buildStore?.get(id) ?? undefined,
-          ended: async (task, pull) => {
+          ended: async (task, pull, opts) => {
             // One that only the build knows is asked through the task's connection.
             const at = taskWorkspaces(task).find(
               ({ pullRequest: p }) =>
@@ -3046,7 +3046,11 @@ async function boot(): Promise<void> {
             if (!id) throw new Error('its project is no longer connected');
             return trackers
               .tracker(id)
-              .pulls.ended({ place: pull.project, name: pull.repo }, pull);
+              .pulls.ended(
+                { place: pull.project, name: pull.repo },
+                pull,
+                opts,
+              );
           },
           ...createUseEnds({
             git,

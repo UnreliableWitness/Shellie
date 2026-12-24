@@ -25,6 +25,17 @@ import { keepUse, readUses } from './store';
 import { WaysQueue } from './WaysQueue';
 
 const SINCE = '2026-12-01T12:00:00.000Z';
+const USE: WayUse = {
+  format: 1,
+  work: 'item-7',
+  title: 'Orders',
+  at: SINCE,
+  install: 'aaaaaaaa',
+  by: 'bot',
+  ways: [{ page: 'wiki/way-ask.md', steps: [1], of: 1 }],
+  end: null,
+  endAt: null,
+};
 const DAY = 24 * 3600 * 1000;
 let data: string;
 let queue: WaysQueue;
@@ -74,6 +85,7 @@ function setup(
     pulls?: Record<number, PullEnd | Error>;
     days?: number;
     canEnd?: boolean;
+    use?: Partial<WayUse> | 'gone' | 'unreadable';
   } = {},
 ) {
   const now = {
@@ -82,11 +94,20 @@ function setup(
     days: o.days ?? 1,
   };
   const build = o.build && aBuild({ id: 'b1', taskId: 't1', ...o.build });
-  const ended = vi.fn(async (_t: Task, p: PullRequestRef) => {
-    const e = now.pulls[p.id];
-    if (e instanceof Error) throw e;
-    return e;
-  });
+  const ended = vi.fn(
+    async (
+      _t: Task,
+      p: PullRequestRef,
+      _o: { authorCounts: boolean },
+    ): Promise<PullEnd> => {
+      const e = now.pulls[p.id];
+      if (e instanceof Error) throw e;
+      return e;
+    },
+  );
+  const use = vi.fn(async (_b: string, _w: string) =>
+    typeof o.use === 'string' ? o.use : { ...USE, ...o.use },
+  );
   const end = vi.fn(
     async (
       _b: string,
@@ -100,6 +121,7 @@ function setup(
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
     task: (id) => (now.task?.id === id ? now.task : undefined),
     build: (id) => (build?.id === id ? build : undefined),
+    use,
     ended,
     end,
     canEnd: () => o.canEnd ?? true,
@@ -115,7 +137,7 @@ function setup(
     };
     return queue.done(w.brainId, w.work, [], 'person', w);
   };
-  return { now, build, ended, end, pass, watch };
+  return { now, build, use, ended, end, pass, watch };
 }
 
 /** One run over one watched work: the end written, or whether it is still watched. */
@@ -153,6 +175,29 @@ describe('how work ended', () => {
       'taken over, its task gone',
       { build: { state: 'taken-over' }, task: null },
       'bad',
+    ],
+    [
+      "taken over, where only the person's session followed ways, then merged",
+      { build: { state: 'taken-over' }, use: { by: 'person' } },
+      'good',
+    ],
+    [
+      "taken over, where only the person's session followed ways, then closed",
+      {
+        build: { state: 'taken-over' },
+        use: { by: 'person' },
+        pulls: { 1: abandoned },
+      },
+      'bad',
+    ],
+    [
+      "taken over, where only the person's session followed ways, still open",
+      {
+        build: { state: 'taken-over' },
+        use: { by: 'person' },
+        pulls: { 1: active },
+      },
+      'waits',
     ],
     [
       'ready when a person finished its task, then merged',
@@ -238,6 +283,36 @@ describe('how work ended', () => {
     '%s',
     async (_name, o, expected) => {
       expect(await outcome(o)).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['bot', true],
+    ['person', false],
+  ] as const)(
+    "on a %s's pull request the words of its author count: %s",
+    async (by, authorCounts) => {
+      const t = setup({ use: { by } });
+      await t.watch();
+      await t.pass.run();
+      expect(t.use).toHaveBeenCalledWith('brain1', 'item-7');
+      expect(t.ended.mock.calls.map((c) => c[2])).toEqual([{ authorCounts }]);
+    },
+  );
+
+  it.each([
+    ['is gone', 'gone', 'stopped'],
+    ['cannot be read now', 'unreadable', 'waits'],
+    ['has its end', { end: 'good', endAt: SINCE }, 'stopped'],
+  ] as const)(
+    'asks no tracker for a use that %s',
+    async (_name, use, expected) => {
+      const t = setup({ use });
+      await t.watch();
+      const { left } = await t.pass.run();
+      expect(left ? 'waits' : 'stopped').toBe(expected);
+      expect(t.ended).not.toHaveBeenCalled();
+      expect(t.end).not.toHaveBeenCalled();
     },
   );
 
@@ -363,17 +438,6 @@ describe('when the ends are asked', () => {
 describe('writing an end into the brain', { timeout: 60_000 }, () => {
   const git = new GitClient();
   const INSTALL = 'aaaaaaaa-1111';
-  const USE: WayUse = {
-    format: 1,
-    work: 'item-7',
-    title: 'Orders',
-    at: SINCE,
-    install: 'aaaaaaaa',
-    by: 'bot',
-    ways: [{ page: 'wiki/way-ask.md', steps: [1], of: 1 }],
-    end: null,
-    endAt: null,
-  };
   const at = '2026-12-05T09:00:00.000Z';
 
   function ends(brain: Partial<Brain> | null) {
@@ -432,9 +496,28 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     expect(t.event).not.toHaveBeenCalled();
   });
 
+  it('reads the use of the work, when it is the brain’s turn', async () => {
+    const dir = await makeRepo();
+    await keepUse(git, dir, USE);
+    const t = ends({ path: dir });
+    let free = () => {};
+    const held = withBrainGit(dir, () => new Promise<void>((r) => (free = r)));
+    const seen = vi.fn();
+    const read = t.use('b1', 'item-7').then(seen);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(seen).not.toHaveBeenCalled();
+    free();
+    await held;
+    await read;
+    expect(seen).toHaveBeenCalledWith(USE);
+    expect(await t.use('b1', 'item-9')).toBe('gone');
+    expect(await ends(null).use('b1', 'item-7')).toBe('gone');
+  });
+
   it('comes back later for a brain whose folder is away, or a use it cannot read', async () => {
     const dir = await makeRepo();
     const away = ends({ path: path.join(dir, 'away') });
+    expect(await away.use('b1', 'item-7')).toBe('unreadable');
     expect(await away.end('b1', 'item-7', 'good', () => true)).toBe('later');
     await keepUse(git, dir, USE);
     const file = path.join(dir, useFile('item-7', INSTALL));

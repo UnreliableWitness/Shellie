@@ -330,7 +330,8 @@ describe('azurePulls', () => {
 
 describe('azurePulls.ended', () => {
   const repo = { place: 'P', name: 'web' };
-  const ended = () => pulls.ended(repo, { id: 9, repositoryId: 'r1' });
+  const ended = (o?: { authorCounts?: boolean }) =>
+    pulls.ended(repo, { id: 9, repositoryId: 'r1' }, o);
   const comment = (over: Partial<RawPrComment> = {}): RawPrComment => ({
     authorId: 'ann',
     publishedAt: at(11),
@@ -397,6 +398,27 @@ describe('azurePulls.ended', () => {
   ])('merged with %s', async (_name, vote, id, isContainer, asked) => {
     merged([{ id, vote, isContainer }]);
     expect(await ended()).toEqual({ status: 'completed', asked });
+  });
+
+  describe('when the author counts', () => {
+    const counted = () => ended({ authorCounts: true });
+    it.each([
+      ['their comment, then a push', {}, [9, 12], true],
+      ['their comment and no push after', {}, [9, 10], false],
+      ['a Shellie bot’s comment', { byShellie: true }, [9, 12], false],
+    ])('merged with %s', async (_name, over, pushes, asked) => {
+      merged();
+      client.pullRequestComments.mockResolvedValue([
+        comment({ authorId: 'author', ...over }),
+      ]);
+      pushedAt(...pushes);
+      expect(await counted()).toEqual({ status: 'completed', asked });
+    });
+
+    it('merged with their vote for changes', async () => {
+      merged([{ id: 'author', vote: -5, isContainer: false }]);
+      expect(await counted()).toEqual({ status: 'completed', asked: true });
+    });
   });
 
   it('needs the push times only when a comment counts', async () => {

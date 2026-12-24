@@ -157,20 +157,22 @@ export function azurePulls(
       );
       return { status: raw.status, isDraft: raw.isDraft };
     },
-    ended: async (repo, pull) => {
+    ended: async (repo, pull, { authorCounts = false } = {}) => {
       const at = [repo.place, pull.repositoryId, pull.id] as const;
       const pr = await client.pullRequestDetail(...at);
       if (pr.status !== 'completed') return { status: pr.status };
+      const counts = (id: string | null) =>
+        authorCounts || id !== pr.createdById;
       // A group's vote repeats the vote of a member, who is a reviewer too.
       const stands = pr.reviewers.some(
         (r) =>
           !r.isContainer &&
-          r.id !== pr.createdById &&
+          counts(r.id) &&
           ['changes-asked', 'rejected'].includes(voteOf(r.vote)),
       );
       if (stands) return { status: 'completed', asked: true };
       const asked = (await client.pullRequestComments(...at)).filter(
-        (c) => !c.byShellie && c.authorId !== pr.createdById,
+        (c) => !c.byShellie && counts(c.authorId),
       );
       return {
         status: 'completed',

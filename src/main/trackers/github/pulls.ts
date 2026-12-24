@@ -476,7 +476,7 @@ export function githubPulls(
       );
       return { status: statusOf(p), isDraft: p.draft === true };
     },
-    async ended(repo, pull) {
+    async ended(repo, pull, { authorCounts = false } = {}) {
       const path = repoPath(repo);
       const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
       const status = statusOf(p);
@@ -488,7 +488,7 @@ export function githubPulls(
       ]);
       const counts = (c: { user?: RestUser; body?: string | null }) =>
         c.user?.type !== 'Bot' &&
-        c.user?.login !== p.user?.login &&
+        (authorCounts || c.user?.login !== p.user?.login) &&
         !isAnyBotComment(c.body ?? '');
       const reviews = allReviews.filter(counts);
       if (changesStand(reviews, p.merged_at ?? ''))

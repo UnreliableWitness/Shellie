@@ -1056,7 +1056,8 @@ describe('githubPulls.ended', () => {
       async () => 'me',
     );
     return {
-      ended: () => pulls.ended(repo, { id: 7, repositoryId: 'web' }),
+      ended: (opts?: { authorCounts?: boolean }) =>
+        pulls.ended(repo, { id: 7, repositoryId: 'web' }, opts),
       calls: gh.calls,
     };
   }
@@ -1194,6 +1195,43 @@ describe('githubPulls.ended', () => {
   ])('merged with %s', async (_name, o, asked) => {
     expect(await setup(o).ended()).toEqual({ status: 'completed', asked });
   });
+
+  const own = by('ann');
+  it.each<[string, Parameters<typeof setup>[0], boolean]>([
+    ['their comment', { talk: [comment(own)] }, true],
+    ['their comment on a line', { inline: [comment(own)] }, true],
+    [
+      'their review that says something',
+      { reviews: [review('COMMENTED', { body: 'Made-up words', ...own })] },
+      true,
+    ],
+    [
+      'their review that asks for changes',
+      { reviews: [review('CHANGES_REQUESTED', own)] },
+      true,
+    ],
+    [
+      'a comment signed by a Shellie bot',
+      {
+        talk: [comment({ body: 'Looks fine\n\nReviewer, by Shellie', ...own })],
+      },
+      false,
+    ],
+    [
+      'a comment of an author that is a GitHub app',
+      { pull: by('ci[bot]', 'Bot'), talk: [comment(by('ci[bot]', 'Bot'))] },
+      false,
+    ],
+  ])(
+    'when the author counts, merged with %s, then a push',
+    async (_name, o, asked) => {
+      const { ended } = setup({ ...o, pushes: [11, 13] });
+      expect(await ended({ authorCounts: true })).toEqual({
+        status: 'completed',
+        asked,
+      });
+    },
+  );
 
   it('needs the push times only when a comment counts', async () => {
     expect(await setup({}).ended()).toEqual({
