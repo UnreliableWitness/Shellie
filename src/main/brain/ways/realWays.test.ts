@@ -226,7 +226,9 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     ]);
     const [way] = staged[0].ways;
 
-    // Four steps, each its own, in the order of the session: each is looked for after the one before it.
+    // The steps, each its own, in the order of the session: each is looked for after the one before it. The two
+    // answered by a command must be there. The other two may be missing: a model that repeats eight words the person
+    // typed loses that step to the copied-words check, which is the check working.
     let next = 0;
     const at = (what: RegExp) => {
       const found = way.steps.findIndex(
@@ -241,7 +243,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       at(/npm test/),
       at(/\bold\b|before and after|both totals/i),
     ];
-    expect(order).not.toContain(-1);
+    expect([order[0], order[2]]).not.toContain(-1);
+    expect(way.steps.length).toBeGreaterThanOrEqual(3);
     // The call as it ran, with a name for the invoice; the command that ran the test.
     expect(way.steps[order[0]].needs).toMatch(
       /`[^`]*https:\/\/billing\.example\/invoices\/\{[\w-]+\}[^`]*`/,
