@@ -14,6 +14,7 @@ import {
   saysWhen,
   stepsText,
   WAY_LIMITS,
+  waysWeek,
   wayLine,
   WayStepSchema,
   type Staged,
@@ -38,6 +39,8 @@ import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
   mergeWays,
+  readSightings,
+  readUses,
   readWays,
   saveWay,
   setWay,
@@ -291,7 +294,12 @@ export function createWaysActions(
   return {
     view: async (b: AboutBrain): Promise<WaysView> => {
       await d.queue.load();
-      const ways = await readWays(b.path);
+      const [ways, uses, sightings] = await Promise.all([
+        readWays(b.path),
+        readUses(b.path),
+        readSightings(b.path),
+      ]);
+      const week = waysWeek(ways, uses, sightings, d.now());
       const waits = d.queue.staged(b.id);
       const byKey = byStagedKey(waits);
       const pages = new Set(ways.map((w) => w.page));
@@ -316,7 +324,7 @@ export function createWaysActions(
         of,
         reason: paused?.reason ?? null,
       } as const;
-      return { ready: true, ways, training, staged };
+      return { ready: true, ways, training, staged, week };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {

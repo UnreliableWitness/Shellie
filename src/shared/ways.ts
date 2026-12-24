@@ -390,6 +390,15 @@ export type TrainingSurvey = {
   claudeKeepsDays: number | null;
 };
 
+/** What changed about the ways in the last 7 days; each list holds pages. */
+export type WaysWeek = {
+  /** Proven or doubtful now, and not so without the ends of those days. */
+  proven: string[];
+  doubtful: string[];
+  /** Reviews that spoke of a way the brain already had, in how many pieces of work. */
+  cameBack: { page: string; times: number }[];
+};
+
 /** The ways of working of a brain and how its training goes. */
 export type WaysView = {
   /** Whether the brain's skills know ways of working; everything else is empty when not. */
@@ -407,6 +416,7 @@ export type WaysView = {
   };
   /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
+  week: WaysWeek;
 };
 
 export const WAYS_SKILLS_NOT_READY =
@@ -493,6 +503,46 @@ export function wayState(
     (u) => u.end === 'good',
   ).length;
   return good >= WAY_RECORD.proven ? 'proven' : 'trying';
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * What changed in the 7 days before `now`: `ways` as `readWays` gives them, from these uses and sightings. A review
+ * speaks of a way the brain had when other work saw or used it before; else it is what brought the way in.
+ */
+export function waysWeek(
+  ways: readonly WayRow[],
+  uses: readonly WayUse[],
+  sightings: readonly Sighting[],
+  now: Date,
+): WaysWeek {
+  const since = now.getTime() - WEEK_MS;
+  const before = onePerWork(uses).map((u) =>
+    timeOf(u.endAt) > since ? { ...u, end: null, endAt: null } : u,
+  );
+  const week: WaysWeek = { proven: [], doubtful: [], cameBack: [] };
+  for (const w of ways) {
+    // A merged way is removed, and counts for the way it went into (`merged`).
+    if (w.state === 'removed') continue;
+    if (
+      (w.state === 'proven' || w.state === 'doubtful') &&
+      wayState(null, before, w.page, w.changed, w.merged) !== w.state
+    )
+      week[w.state].push(w.page);
+    const pages = [w.page, ...w.merged];
+    const of = sightings.filter((s) => s.ways.some((p) => pages.includes(p)));
+    const earlier = [...of, ...usesOf(pages, uses)];
+    const back = of.filter(
+      (s) =>
+        s.from === 'review' &&
+        timeOf(s.at) > since &&
+        earlier.some((e) => e.work !== s.work && timeOf(e.at) < timeOf(s.at)),
+    );
+    const times = new Set(back.map((s) => s.work)).size;
+    if (times) week.cameBack.push({ page: w.page, times });
+  }
+  return week;
 }
 
 /** What a sighting keeps of the install id. */

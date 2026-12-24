@@ -105,6 +105,7 @@ import {
   startEndsPass,
   workComments,
 } from './main/brain/ways/ends';
+import { createWaysDigestHook } from './main/brain/ways/digest';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -1679,6 +1680,11 @@ async function boot(): Promise<void> {
         return !!b && !b.archived && waysReady(b);
       },
     });
+    // What changed about the ways this week, in the weekly digest.
+    const waysDigestHook = createWaysDigestHook({
+      brain: (id) => brains.get(id),
+      now: () => new Date(),
+    });
     // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
     const mailDecisionsHooks = createMailDecisionsHooks({
       git,
@@ -1825,6 +1831,7 @@ async function boot(): Promise<void> {
           relateHooks,
           linkHooks,
           waysHooks,
+          waysDigestHook,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);

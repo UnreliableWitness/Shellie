@@ -571,6 +571,7 @@ describe('brain handlers', () => {
         ways: [],
         training: { state: 'idle', done: 0, of: 0, reason: null },
         staged: [],
+        week: { proven: [], doubtful: [], cameBack: [] },
       });
       await expect(h['brain:ways:survey'](v.id)).rejects.toThrow(
         WAYS_SKILLS_NOT_READY,

@@ -149,6 +149,30 @@ function setup(
 const commits = async () =>
   Number((await git.run(brainDir, ['rev-list', '--count', 'HEAD'])).trim());
 
+describe('the view', () => {
+  it('says what changed this week', async () => {
+    await scaffoldBrain(git, brainDir, 'b');
+    const learned = (work: string, on: number, from: 'finish' | 'review') =>
+      keepLearned(git, brainDir, {
+        work,
+        title: work,
+        from,
+        install: 'aaaaaaaa-1111',
+        today: '2026-12-01',
+        at: new Date(NOW - on * DAY).toISOString(),
+        ways: [way('one', from === 'review' ? 'wiki/way-one.md' : null)],
+      });
+    await learned('item-1', 10, 'finish');
+    await learned('item-2', 1, 'review');
+    const t = setup([]);
+    expect((await t.actions.view(brain('b1'))).week).toEqual({
+      proven: [],
+      doubtful: [],
+      cameBack: [{ page: 'wiki/way-one.md', times: 1 }],
+    });
+  });
+});
+
 describe('the training', () => {
   it('counts the work of this project, per agent, and lists what was not placed', async () => {
     const loose = path.join(data, 'loose');

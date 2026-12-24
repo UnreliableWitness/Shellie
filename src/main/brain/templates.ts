@@ -25,7 +25,8 @@ import { WAY_LIMITS, WAY_USES_DIR, WAYS_DIR } from '../../shared/ways';
  * that), and `sources/way-uses/`, Shellie's record of it and of how that work ended, which no skill reads or writes.
  * v25: ways from a review: `/ways` also learns from what reviewers asked on the pull requests of work that did not end
  * well at once (`"only":"review"`, numbered comments instead of a session), and once a week looks at all ways together
- * (`"only":"reflect"`): which are one, and which `when` could be sharper.
+ * (`"only":"reflect"`): which are one, and which `when` could be sharper. `/digest` puts what changed about the ways
+ * that week in the digest.
  */
 export const TEMPLATES_VERSION = 25;
 
@@ -598,6 +599,7 @@ Write the weekly digest.
 4. Write \`wiki/digests/<year>-w<nn>.md\` (ISO week) as a \`digest\` page with frontmatter, a summary at the top, and these sections: decisions, actions, open questions, changes to scope.
    - Cite the pages and sources with markdown links.
    - Follow the schema's rules on people, quotes and rates.
+   - If the input holds a section headed "Ways of working this week", put it in the digest as it is.
 5. If \`brain/book.json\` exists and is usable, review the book as a whole: rewrite chapter introductions, reorder or rename chapters when the project has moved on, and place any page that is not listed. Introductions carry no facts, as the schema says. Read the file first and write it back in one write. If it is missing or unusable, leave it alone.
 6. Do not edit \`index.md\`: Shellie lists the digest from its frontmatter.
 7. Insert one line into \`log.md\` right after the \`# Log\` heading (newest first), in the schema's format.

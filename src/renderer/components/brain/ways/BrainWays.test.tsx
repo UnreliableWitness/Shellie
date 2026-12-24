@@ -64,6 +64,7 @@ const view = (over: Partial<WaysView> = {}): WaysView => ({
   ways: WAYS,
   training: { state: 'idle', done: 0, of: 0, reason: null },
   staged: [],
+  week: { proven: [], doubtful: [], cameBack: [] },
   ...over,
 });
 const survey = (over: Partial<TrainingSurvey> = {}): TrainingSurvey => ({
