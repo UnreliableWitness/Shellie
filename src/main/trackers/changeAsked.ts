@@ -35,6 +35,17 @@ export async function askedRounds(
 }
 
 /**
+ * For a failed read of the rounds. When a request for changes `stands`, how the pull request ended is certain without
+ * them, so they are null, not known; else the caller asks again later.
+ */
+export const unlessStands =
+  (stands: boolean) =>
+  (e: unknown): null => {
+    if (stands) return null;
+    throw e;
+  };
+
+/**
  * The most comments given with their text, of a pull request and of all a work's pull requests together, and the most of
  * each.
  */

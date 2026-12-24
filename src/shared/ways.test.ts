@@ -797,15 +797,17 @@ describe('the steps of a way', () => {
 describe('the ways a task was given', () => {
   const a = { page: 'wiki/way-a.md', steps: 1 };
   const b = { page: 'wiki/way-b.md', steps: 2 };
-  it('are in full unless they say they were only named', () => {
-    expect(givenInFull([a, { ...b, named: true }, a])).toEqual([a.page]);
+  const full = { ...a, full: true as const };
+  it('are in full only when they say so: the released version did not tell', () => {
+    expect(givenInFull([full, b, full])).toEqual([a.page]);
+    expect(givenInFull([a, b])).toEqual([]);
     expect(givenInFull(undefined)).toEqual([]);
   });
   it('stay given in full when a later setup only names them', () => {
-    const named = { ...a, steps: 3, named: true as const };
-    expect(joinGiven([a, b], [named])).toEqual([{ ...a, steps: 3 }, b]);
-    expect(joinGiven([named], [a])).toEqual([a]);
-    expect(joinGiven([named], [named])).toEqual([named]);
+    const named = { ...a, steps: 3 };
+    expect(joinGiven([full, b], [named])).toEqual([{ ...full, steps: 3 }, b]);
+    expect(joinGiven([named], [full])).toEqual([full]);
+    expect(joinGiven([a], [named])).toEqual([named]);
   });
 });
 

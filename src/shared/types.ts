@@ -266,14 +266,15 @@ export const TaskSchema = z.object({
   botSessions: z.array(z.string()).optional(),
   /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
-   * was, and on older tasks. `named`: only its `when` and its page were written, not its steps; older tasks do not say.
+   * was, and on older tasks. `full`: its steps were written too, not only its `when` and page; a task from before that was
+   * kept says it of none, so what it was given in full is not known.
    */
   ways: z
     .array(
       z.object({
         page: z.string(),
         steps: z.number().int().min(0),
-        named: z.literal(true).optional(),
+        full: z.literal(true).optional(),
       }),
     )
     .optional(),

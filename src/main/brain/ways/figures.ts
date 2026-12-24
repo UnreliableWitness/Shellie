@@ -48,22 +48,31 @@ function* recordsOf(
   }
 }
 
-/** What the work used on this computer, in euros to the cent; null without a record, or when none of them has a price. */
-export function workCost(
+/** What the ledger holds of the work, in one walk. `first`: when its first request was made, so its first session began. */
+function tally(
   records: Iterable<CostRecord>,
   work: LedgerWork,
-): { tokens: number; eur: number } | null {
+): { cost: { tokens: number; eur: number } | null; first: string | null } {
   let tokens = 0;
   let eur: number | null = null;
-  let isKnown = false;
+  let first: string | null = null;
   for (const r of recordsOf(records, work)) {
-    isKnown = true;
+    if (first === null || r.at < first) first = r.at;
     tokens += tokensOf(r);
     if (r.costEur !== null) eur = (eur ?? 0) + r.costEur;
   }
-  if (!isKnown || (eur === null && tokens > 0)) return null;
-  return { tokens, eur: Math.round((eur ?? 0) * 100) / 100 };
+  const isKnown = first !== null && (eur !== null || tokens === 0);
+  return {
+    cost: isKnown ? { tokens, eur: Math.round((eur ?? 0) * 100) / 100 } : null,
+    first,
+  };
 }
+
+/** What the work used on this computer, in euros to the cent; null without a record, or when none of them has a price. */
+export const workCost = (
+  records: Iterable<CostRecord>,
+  work: LedgerWork,
+): { tokens: number; eur: number } | null => tally(records, work).cost;
 
 /** Calendar days to one decimal; null when one of the two is not known, or they are the wrong way round. */
 export function workDays(
@@ -76,17 +85,6 @@ export function workDays(
 
 export const sizeOfTags = (tags: readonly string[]): 's' | 'm' | 'l' | null =>
   sizeOf([...tags]);
-
-/** The first request of the work: its first session began then. */
-function firstRequest(
-  records: Iterable<CostRecord>,
-  work: LedgerWork,
-): string | null {
-  let first: string | null = null;
-  for (const r of recordsOf(records, work))
-    if (first === null || r.at < first) first = r.at;
-  return first;
-}
 
 /**
  * Gathers the figures of work that ended. For one pass over the watched work: the ledger is asked for once, when the
@@ -114,14 +112,12 @@ export function createFigures(d: {
     const work = d.item(task);
     const records =
       work && (await (read ??= orNull('the cost', () => d.records())));
+    const used = work && records && tally(records, work);
     const tags = work && (await orNull('the size', () => d.tags(task)));
     return {
       size: tags && sizeOfTags(tags),
-      cost: work && records && workCost(records, work),
-      days: workDays(
-        (work && records && firstRequest(records, work)) ?? task.createdAt,
-        mergedAt,
-      ),
+      cost: used && used.cost,
+      days: workDays(used?.first ?? task.createdAt, mergedAt),
       rounds,
     };
   };

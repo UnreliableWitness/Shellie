@@ -604,6 +604,16 @@ describe('how ways were used', () => {
     });
   });
 
+  it('a look back that cannot tell what was given leaves what is known of it', async () => {
+    await keepUse(git, dir, use({ ways: [], given: [ASK], looked: true }));
+    await keepUse(git, dir, use({ at: NOW.at }));
+    expect((await readUses(dir))[0]).toMatchObject({
+      ways: use().ways,
+      given: [ASK],
+      looked: true,
+    });
+  });
+
   it('writes what the work cost with its end, and only then', async () => {
     const figures = {
       size: 's',

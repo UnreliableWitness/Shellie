@@ -1014,8 +1014,8 @@ describe('the task of a build', () => {
       expect(x.task(id).ways).toHaveLength(2);
       expect(x.task(id).ways).toEqual(
         expect.arrayContaining([
-          { page: 'wiki/way-coupon.md', steps: 2 },
-          { page: 'wiki/way-refund.md', steps: 1 },
+          { page: 'wiki/way-coupon.md', steps: 2, full: true },
+          { page: 'wiki/way-refund.md', steps: 1, full: true },
         ]),
       );
     }
@@ -1045,7 +1045,7 @@ describe('the task of a build', () => {
     const t = await setup.create(x.input());
     await setup.setupDone(t.id, x.never);
     expect(x.task(t.id).ways).toEqual([
-      { page: 'wiki/way-coupon.md', steps: 2 },
+      { page: 'wiki/way-coupon.md', steps: 2, full: true },
       { page: 'wiki/way-refund.md', steps: 1 },
     ]);
   });
@@ -1073,7 +1073,7 @@ describe('the task of a build', () => {
     const t = await setup.create(x.input());
     expect(await setup.setupDone(t.id, x.never)).toMatchObject({ ok: true });
     expect(told).toEqual([
-      [t.id, 'b1', [{ page: 'wiki/way-coupon.md', steps: 1 }]],
+      [t.id, 'b1', [{ page: 'wiki/way-coupon.md', steps: 1, full: true }]],
     ]);
     log.mockRestore();
   });

@@ -1135,13 +1135,14 @@ describe('which steps of the given ways were followed', () => {
   });
 
   describe('from skills 26 on', () => {
+    const FULL = [{ ...GIVEN[0], full: true as const }];
     const signals = { hooks: { signalsReady: () => true } };
     const NOT_FOLLOWED = { ...USE, ways: [], given: [ASK], looked: true };
 
     it('keeps what was given when no step was followed, and watches it', async () => {
       await have(NO_API);
       const t = setup(() => says([]), signals);
-      await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+      await t.hooks.learn(work({ given: FULL, taskId: 't1' }));
       await t.done(1);
       expect(t.ended[0].result).toBe('Nothing to learn from this task.');
       expect(await readUses(dir)).toEqual([NOT_FOLLOWED]);
@@ -1153,7 +1154,7 @@ describe('which steps of the given ways were followed', () => {
     it("does so for a bot's work too", async () => {
       await have(NO_API);
       const t = setup(() => says([]), { ...signals, session: BOT_SESSION });
-      await t.hooks.learn(bots({ taskId: 't1', buildId: 'b9' }));
+      await t.hooks.learn(bots({ given: FULL, taskId: 't1', buildId: 'b9' }));
       await t.done(1);
       expect(await readUses(dir)).toEqual([{ ...NOT_FOLLOWED, by: 'bot' }]);
       expect(t.queue.watched()).toMatchObject([{ buildId: 'b9' }]);
@@ -1163,28 +1164,31 @@ describe('which steps of the given ways were followed', () => {
       await have(NO_API);
       await have('Old habit');
       const t = setup(() => says([{ ...followed, page: OLD }]), signals);
-      const named = { page: OLD, steps: 1, named: true as const };
-      await t.hooks.learn(work({ given: [...GIVEN, named] }));
+      const named = { page: OLD, steps: 1 };
+      await t.hooks.learn(work({ given: [...FULL, named] }));
       await t.done(1);
       expect(await readUses(dir)).toEqual([
         { ...NOT_FOLLOWED, ways: [{ page: OLD, steps: [1], of: 1 }] },
       ]);
     });
 
-    it('keeps nothing of work that was given ways by name only and followed none', async () => {
+    it('does not claim what a task from before was given: it keeps only what was followed', async () => {
       await have(NO_API);
-      const t = setup(() => says([]), signals);
-      await t.hooks.learn(
-        work({ given: [{ ...GIVEN[0], named: true }], taskId: 't1' }),
-      );
+      let next = says([]);
+      const t = setup(() => next, signals);
+      await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
       await t.done(1);
       expect(await readUses(dir)).toEqual([]);
       expect(t.queue.watched()).toEqual([]);
+      next = says([followed]);
+      await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+      await t.done(2);
+      expect(await readUses(dir)).toEqual([USE]);
     });
 
     it('does not say it looked when none of the ways could be asked about', async () => {
       const t = setup(() => says([]), signals);
-      await t.hooks.learn(work({ given: GIVEN }));
+      await t.hooks.learn(work({ given: FULL }));
       await t.done(1);
       expect(await readUses(dir)).toEqual([{ ...NOT_FOLLOWED, looked: false }]);
     });

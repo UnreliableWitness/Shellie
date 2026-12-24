@@ -106,6 +106,22 @@ describe('the figures of work that ended', () => {
     expect(d.records).toHaveBeenCalledOnce();
   });
 
+  it('walks the ledger once for each work', async () => {
+    let walks = 0;
+    const records = {
+      [Symbol.iterator]: () => {
+        walks += 1;
+        return [rec(1), rec(2, {}, '2026-12-01T12:00:00.000Z')].values();
+      },
+    };
+    const figures = createFigures(deps({ records: async () => records }));
+    expect(await figures(task, how)).toMatchObject({
+      cost: { tokens: 30, eur: 3 },
+      days: 2.9,
+    });
+    expect(walks).toBe(1);
+  });
+
   it('counts them from the task when the ledger holds nothing of it', async () => {
     const figures = createFigures(deps({ records: async () => [] }));
     expect(await figures(task, how)).toMatchObject({ cost: null, days: 3 });

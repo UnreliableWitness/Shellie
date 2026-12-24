@@ -39,7 +39,7 @@ const WorkSchema = z.object({
       z.object({
         page: z.string(),
         steps: z.number(),
-        named: z.literal(true).optional(),
+        full: z.literal(true).optional(),
       }),
     )
     .optional(),
@@ -430,15 +430,15 @@ export class WaysQueue {
 
   /**
    * Watches work from the setup of the task that was given ways. Work that is watched already stays as it is, unless it
-   * is watched for another task that `isHere` does not know any more.
+   * is watched for another task that is not `isGoing` on any more.
    */
   async watchGiven(
     w: Watched,
-    isHere: (had: Watched) => boolean,
+    isGoing: (had: Watched) => boolean,
   ): Promise<void> {
     await this.load();
     const stays = (had: Watched | undefined) =>
-      had !== undefined && (had.taskId === w.taskId || isHere(had));
+      had !== undefined && (had.taskId === w.taskId || isGoing(had));
     if (stays(this.watched().find(isWatch(w)))) return;
     await this.change((f) => {
       if (!stays(f.watched.find(isWatch(w)))) startWatch(f, w);

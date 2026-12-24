@@ -19,6 +19,7 @@ import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import {
   createEndsPass,
+  createGivenWatch,
   createUseEnds,
   FIRST_PASS_MS,
   PASS_EVERY_MS,
@@ -81,7 +82,10 @@ const extra = (id: number): Workspace => ({
 });
 const done = (over: Partial<Task> = {}): Task =>
   testTask({ status: 'done', finishedAt: SINCE, ...over });
-const mergedOn = (day: string, rounds = 0): PullEnd => ({
+const mergedOn = (
+  day: string,
+  rounds = 0,
+): Extract<PullEnd, { status: 'completed' }> => ({
   status: 'completed',
   asked: rounds > 0,
   rounds,
@@ -454,8 +458,8 @@ describe('how work ended', () => {
 
 describe('from skills 26 on', () => {
   const WAYS: Task['ways'] = [
-    { page: 'wiki/way-ask.md', steps: 1 },
-    { page: 'wiki/way-named.md', steps: 1, named: true },
+    { page: 'wiki/way-ask.md', steps: 1, full: true },
+    { page: 'wiki/way-named.md', steps: 1 },
   ];
   const given = (over: Partial<Task> = {}) =>
     done({ pullRequest: pull(1), ways: WAYS, ...over });
@@ -539,7 +543,7 @@ describe('from skills 26 on', () => {
     ],
     ['its task was discarded', { task: null }, 'stopped'],
     [
-      'its task was given ways by name only',
+      'its task does not say which ways were given in full',
       { task: given({ ways: WAYS.slice(1) }) },
       'stopped',
     ],
@@ -560,6 +564,96 @@ describe('from skills 26 on', () => {
       expect(t.end).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ['0', ['', '2026-12-03', '2026-12-02']],
+    ['1', ['2026-12-03', '', '2026-12-02']],
+    ['2', ['2026-12-02', '2026-12-03', 'soon']],
+  ])('leaves out a merge without a time, as number %s', async (_name, days) => {
+    const at = (day: string) =>
+      /^\d/.test(day) ? `${day}T12:00:00.000Z` : day;
+    const t = setup26({
+      task: given({ extraWorkspaces: [extra(2), extra(3)] }),
+      pulls: Object.fromEntries(
+        days.map((day, i) => [i + 1, { ...merged, mergedAt: at(day) }]),
+      ),
+    });
+    await t.watch({ work });
+    await t.pass.run();
+    expect(t.figures.mock.calls[0][1].mergedAt).toBe(at('2026-12-03'));
+  });
+
+  it('does not know the rounds when one pull request cannot say', async () => {
+    const t = setup26({
+      task: given({ extraWorkspaces: [extra(2), extra(3)] }),
+      pulls: { 1: asked, 2: { ...asked, rounds: null }, 3: asked },
+    });
+    await t.watch({ work });
+    await t.pass.run();
+    expect(t.end.mock.calls[0][2]).toBe('mixed');
+    expect(t.figures.mock.calls[0][1].rounds).toBeNull();
+  });
+
+  it('waits for a second task on work that has a use, and counts its days from its Finish', async () => {
+    const t = setup26({
+      use: { by: 'person' },
+      task: done({ ways: WAYS, finishedAt: null }),
+      days: 90,
+    });
+    await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    t.now.task = given({
+      finishedAt: new Date(Date.parse(SINCE) + 89 * DAY).toISOString(),
+    });
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+  });
+
+  describe('is watched from the setup of its task', () => {
+    const watchOf = (tasks: Task[], ready = true) =>
+      createGivenWatch({
+        queue,
+        ready: () => ready,
+        task: (id) => tasks.find((t) => t.id === id),
+        now: () => new Date(SINCE),
+      });
+    const second = given({ id: 't2', finishedAt: null });
+    const on = () => queue.watched().map((w) => w.taskId);
+
+    it.each([
+      ['is still open', given({ finishedAt: null }), 't1'],
+      ['is finished', given(), 't2'],
+    ])(
+      'and stays on a first task only while that %s',
+      async (_name, first, expected) => {
+        const watch = watchOf([first, second]);
+        await watch(first, 'brain1');
+        expect(queue.watched()).toEqual([
+          {
+            brainId: 'brain1',
+            work,
+            taskId: 't1',
+            buildId: null,
+            since: SINCE,
+          },
+        ]);
+        await watch(second, 'brain1');
+        expect(on()).toEqual([expected]);
+      },
+    );
+
+    it('and goes on in the second when the first is gone', async () => {
+      await watchOf([given()])(given(), 'brain1');
+      await watchOf([second])(second, 'brain1');
+      expect(on()).toEqual(['t2']);
+    });
+
+    it('not in a brain below 26, nor without a way in full', async () => {
+      await watchOf([second], false)(second, 'brain1');
+      const named = given({ ways: WAYS.slice(1) });
+      await watchOf([named])(named, 'brain1');
+      expect(on()).toEqual([]);
+    });
+  });
 
   it('waits for the look back that is still to come', async () => {
     const t = setup26();
@@ -623,7 +717,7 @@ describe('below skills 26', () => {
       use: 'gone',
       task: done({
         pullRequest: pull(1),
-        ways: [{ page: 'wiki/way-ask.md', steps: 1 }],
+        ways: [{ page: 'wiki/way-ask.md', steps: 1, full: true }],
       }),
     });
     await none.watch();

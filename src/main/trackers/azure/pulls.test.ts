@@ -478,6 +478,21 @@ describe('azurePulls.ended', () => {
     expect(await ended()).toMatchObject({ asked: true, rounds: 0 });
   });
 
+  it.each(['pullRequestComments', 'pullRequestVersions'] as const)(
+    'knows how it ended when a vote stands, though %s fails',
+    async (read) => {
+      merged([{ id: 'ann', vote: -5, isContainer: false }]);
+      client.pullRequestComments.mockResolvedValue([comment()]);
+      client[read].mockRejectedValue(new AdoError('http', '/x', 'no', 500));
+      expect(await ended()).toEqual({
+        status: 'completed',
+        asked: true,
+        rounds: null,
+        mergedAt: at(20),
+      });
+    },
+  );
+
   it('needs the push times only when a comment counts', async () => {
     merged();
     const e = new AdoError('http', '/x', 'no', 500);

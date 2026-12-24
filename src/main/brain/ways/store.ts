@@ -496,7 +496,7 @@ export async function keepUse(
   if (!had) return putUse(git, dir, now);
   if (had.end !== null) return false;
   const isBots = had.by === 'bot' || now.by === 'bot';
-  if (!isBots && !now.given) return putUse(git, dir, now);
+  if (!isBots && !now.given && !had.given) return putUse(git, dir, now);
   const given = [...new Set([...(had.given ?? []), ...(now.given ?? [])])];
   return putUse(git, dir, {
     ...now,
@@ -504,7 +504,7 @@ export async function keepUse(
     ways: joinUsed(had.ways, now.ways),
     ...(given.length ? { given } : {}),
     // One from before that was kept followed ways, so it was looked at.
-    ...(now.given && (had.looked || had.ways.length) ? { looked: true } : {}),
+    ...(had.looked || (now.given && had.ways.length) ? { looked: true } : {}),
   });
 }
 

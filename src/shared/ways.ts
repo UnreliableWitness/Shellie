@@ -352,20 +352,19 @@ export function joinGiven(
 ): GivenSteps[] {
   const ways = new Map<string, GivenSteps>();
   for (const w of [...earlier, ...later]) {
-    const had = ways.get(w.page);
-    ways.set(
-      w.page,
-      had && !had.named && w.named ? { page: w.page, steps: w.steps } : w,
-    );
+    ways.set(w.page, ways.get(w.page)?.full ? { ...w, full: true } : w);
   }
   return [...ways.values()];
 }
 
-/** The pages of the ways given in full: of one only named, the agent saw no step. */
+/**
+ * The pages of the ways given in full: of one only named, the agent saw no step. None for a task from before that was
+ * kept: what it was given is not known.
+ */
 export const givenInFull = (
   given: readonly GivenSteps[] | undefined,
 ): string[] => [
-  ...new Set((given ?? []).flatMap((w) => (w.named ? [] : [w.page]))),
+  ...new Set((given ?? []).flatMap((w) => (w.full ? [w.page] : []))),
 ];
 
 /** The key of the work done on a branch. */

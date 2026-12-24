@@ -278,7 +278,7 @@ export function createWaysHooks(d: {
    * step only when the way has as many steps as when it was given: else the numbers are of other steps. One that is
    * gone or was removed meanwhile is left out; one merged into another counts for that one, without steps: they were
    * not its own. A brain that `signalsReady` also keeps the ways given in full, and so a use when none was followed;
-   * `looked` is false when none of them could be asked about. With the brain's git held.
+   * a task that does not say which those were keeps its use as before. `looked` is false when none of them could be asked about. With the brain's git held.
    */
   const keepUsed = async (
     b: SessionRun,
@@ -320,7 +320,7 @@ export function createWaysHooks(d: {
       ways,
       end: null,
       endAt: null,
-      ...(signals ? { given: full, looked: b.given.size > 0 } : {}),
+      ...(full.length ? { given: full, looked: b.given.size > 0 } : {}),
     });
     // One that had its end stays as it was. Work queued by an older Shellie names nothing to ask.
     const isOpen =

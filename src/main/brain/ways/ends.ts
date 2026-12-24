@@ -162,6 +162,15 @@ export function createEndsPass(d: {
   // A date that cannot be read counts as long ago.
   const isOver = (at: string) => !(ageOf(at) < WAY_RECORD.watchDays * DAY_MS);
 
+  /** When the task's work was done, by its Finish or the end of its build; null while it goes on. */
+  const doneOf = (w: Watched, task: Task) => {
+    const buildId = w.buildId ?? task.botBuild ?? null;
+    const build = buildId === null ? undefined : d.build(buildId);
+    const isBots = build !== undefined && isEnded(build);
+    const at = task.finishedAt ?? (isBots ? build.endedAt : null);
+    return { buildId, isBots, at };
+  };
+
   /**
    * The use to write of work that has none, once it is done; `wait` while it goes on or is still to be looked back at,
    * `stop` when there is none to write. Its `at` is when the work was done.
@@ -179,10 +188,7 @@ export function createEndsPass(d: {
       const other = await d.use(w.brainId, key);
       if (other !== 'gone') return other === 'unreadable' ? 'wait' : 'stop';
     }
-    const buildId = w.buildId ?? task.botBuild ?? null;
-    const build = buildId === null ? undefined : d.build(buildId);
-    const isBots = build !== undefined && isEnded(build);
-    const at = task.finishedAt ?? (isBots ? build.endedAt : null);
+    const { buildId, isBots, at } = doneOf(w, task);
     if (at === null) return 'wait';
     if (isOver(at)) return 'stop';
     const isWaiting = d.queue
@@ -219,7 +225,15 @@ export function createEndsPass(d: {
     let use: FreshUse;
     let fresh: FreshUse | undefined;
     if (kept !== 'gone') {
-      if (kept.end !== null || isOver(w.since)) return 'stop';
+      if (kept.end !== null) return 'stop';
+      const going = w.taskId === null ? undefined : d.task(w.taskId);
+      if (signals && going) {
+        // Watched from the setup of one more task on the work, which has a use of an earlier one.
+        const { at } = doneOf(w, going);
+        if (at === null) return 'wait';
+        if (Date.parse(at) > Date.parse(w.since)) w = { ...w, since: at };
+      }
+      if (isOver(w.since)) return 'stop';
       use = kept;
     } else {
       const made = signals ? await freshUse(w, signals) : 'stop';
@@ -254,8 +268,8 @@ export function createEndsPass(d: {
         : 'wait';
     let end: WayEnd = 'good';
     let mergedAt: string | null = null;
-    // Of the pull requests that were merged: one closed without merging does not say.
-    let rounds: number | null = null;
+    // Of the pull requests that were merged: one closed without merging does not say. Not known when one of them is not.
+    const rounds: (number | null)[] = [];
     for (const p of pulls) {
       // A bot's pull request is opened as the person, whose review of it is a colleague's.
       const e = await d.ended(task, p, { authorCounts: isBots });
@@ -263,15 +277,22 @@ export function createEndsPass(d: {
       if (e.status === 'abandoned') end = 'bad';
       else {
         if (e.asked && end === 'good') end = 'mixed';
-        rounds = (rounds ?? 0) + e.rounds;
-        if (mergedAt === null || Date.parse(e.mergedAt) > Date.parse(mergedAt))
+        rounds.push(e.rounds);
+        const at = Date.parse(e.mergedAt);
+        if (at > (mergedAt === null ? -Infinity : Date.parse(mergedAt)))
           mergedAt = e.mergedAt;
       }
     }
     return {
       ...found,
       end,
-      how: { mergedAt: end === 'bad' ? null : mergedAt, rounds },
+      how: {
+        mergedAt: end === 'bad' ? null : mergedAt,
+        rounds:
+          rounds.length && !rounds.includes(null)
+            ? rounds.reduce<number>((sum, n) => sum + (n ?? 0), 0)
+            : null,
+      },
     };
   };
 
@@ -323,6 +344,31 @@ export function createEndsPass(d: {
       })),
   };
 }
+
+/**
+ * Watches the work of a task that was just given ways of a brain that is `ready` (`signalsReady`). A first task on the
+ * same work keeps the watch only while it is open: once finished, it is the second that tells how the work ends.
+ */
+export const createGivenWatch =
+  (d: {
+    queue: Pick<WaysQueue, 'watchGiven'>;
+    ready: (brainId: string) => boolean;
+    task: (id: string) => Task | undefined;
+    now: () => Date;
+  }) =>
+  async (task: Task, brainId: string): Promise<void> => {
+    if (!d.ready(brainId) || !givenInFull(task.ways).length) return;
+    await d.queue.watchGiven(
+      {
+        brainId,
+        work: workKey(task),
+        taskId: task.id,
+        buildId: task.botBuild ?? null,
+        since: d.now().toISOString(),
+      },
+      ({ taskId }) => taskId !== null && d.task(taskId)?.finishedAt === null,
+    );
+  };
 
 /** Runs the pass a few minutes after launch and then every hour; returns the stop function. */
 export function startEndsPass(

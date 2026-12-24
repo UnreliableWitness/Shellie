@@ -53,7 +53,6 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
-  signalsReady,
   usesReady,
   waysReady,
 } from './shared/brain';
@@ -102,6 +101,7 @@ import {
 } from './main/brain/ways/training';
 import {
   createEndsPass,
+  createGivenWatch,
   createUseEnds,
   startEndsPass,
   workComments,
@@ -109,7 +109,6 @@ import {
 import { createWaysDigestHook } from './main/brain/ways/digest';
 import { createFigures } from './main/brain/ways/figures';
 import { maskFor } from './main/sessions/workDigest';
-import { givenInFull, workKey } from './shared/ways';
 import { taskWork } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
@@ -2700,21 +2699,12 @@ async function boot(): Promise<void> {
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
-      gaveWays: async (task, brainId) => {
-        const brain = brains.get(brainId);
-        if (!brain || !signalsReady(brain) || !givenInFull(task.ways).length)
-          return;
-        await waysQueue.watchGiven(
-          {
-            brainId,
-            work: workKey(task),
-            taskId: task.id,
-            buildId: task.botBuild ?? null,
-            since: new Date().toISOString(),
-          },
-          (had) => had.taskId !== null && taskOf(had.taskId) !== undefined,
-        );
-      },
+      gaveWays: createGivenWatch({
+        queue: waysQueue,
+        ready: wayEnds.isSignals,
+        task: taskOf,
+        now: () => new Date(),
+      }),
       buildSessions: (taskId) =>
         sessionsOf({
           rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],

@@ -2,7 +2,7 @@ import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
 import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { isAnyBotComment } from '../../../shared/botImplement';
-import { askedRounds, reviewedOf } from '../changeAsked';
+import { askedRounds, reviewedOf, unlessStands } from '../changeAsked';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import { REPOS_PER_SEARCH, type GitHubScope } from './items';
@@ -538,10 +538,10 @@ export function githubPulls(
       const { standing, said } = await askedOn(path, p, authorCounts);
       const rounds = await askedRounds(said, () =>
         versions(repo.place, repo.name, pull.id),
-      );
+      ).catch(unlessStands(standing.length > 0));
       return {
         status,
-        asked: standing.length > 0 || rounds > 0,
+        asked: standing.length > 0 || rounds !== 0,
         rounds,
         mergedAt: p.merged_at ?? '',
       };

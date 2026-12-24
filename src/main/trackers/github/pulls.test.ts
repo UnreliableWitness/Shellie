@@ -1374,6 +1374,17 @@ describe('githubPulls.ended', () => {
     });
   });
 
+  it('knows how it ended when a request for changes stands, though the push times fail', async () => {
+    expect(
+      await setup({ reviews: [review('CHANGES_REQUESTED')] }).ended(),
+    ).toEqual({
+      status: 'completed',
+      asked: true,
+      rounds: null,
+      mergedAt: at(20),
+    });
+  });
+
   it('needs the push times only when a comment counts', async () => {
     expect(await setup({}).ended()).toEqual({
       status: 'completed',
