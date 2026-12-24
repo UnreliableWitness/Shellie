@@ -558,6 +558,14 @@ describe('brain handlers', () => {
       ]);
     });
 
+    it('proposes again what was left out, and tells the window', async () => {
+      const { v } = await withWay();
+      broadcasts = [];
+      await h['brain:ways:forget'](v.id);
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+      expect(events.at(-1)).toMatchObject(['brain.ways', { action: 'forget' }]);
+    });
+
     it('pins a way, and is off on older skills and for an archived brain', async () => {
       const { v } = await withWay();
       await h['brain:ways:set'](v.id, page, 'pinned');
@@ -572,7 +580,11 @@ describe('brain handlers', () => {
         training: { state: 'idle', done: 0, of: 0, reason: null },
         staged: [],
         week: { proven: [], doubtful: [], cameBack: [] },
+        notWanted: 0,
       });
+      await expect(h['brain:ways:forget'](v.id)).rejects.toThrow(
+        WAYS_SKILLS_NOT_READY,
+      );
       await expect(h['brain:ways:survey'](v.id)).rejects.toThrow(
         WAYS_SKILLS_NOT_READY,
       );

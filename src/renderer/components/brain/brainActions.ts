@@ -140,7 +140,7 @@ export type BrainAction =
   /**
    * Ways of working: one pinned, unpinned, removed, put back or changed; the training started or stopped, what it
    * found looked at (Add to the brain) or the words of one of those opened to change, a folder said to be this
-   * project's or not. Never which way or folder.
+   * project's or not, what was left out proposed again. Never which way or folder.
    */
   | 'ways-pin'
   | 'ways-unpin'
@@ -152,6 +152,7 @@ export type BrainAction =
   | 'ways-accept'
   | 'ways-look-edit'
   | 'ways-place'
+  | 'ways-forget'
   /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
   | 'sources-refresh-all'
   | 'sources-action'

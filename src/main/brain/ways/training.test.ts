@@ -1163,11 +1163,49 @@ describe('the look', () => {
     expect(JSON.stringify(t.events)).not.toContain('When');
     const said = await git.run(brainDir, ['log', '-p', '--format=%B']);
     for (const when of ['c happens', ...left]) expect(said).not.toContain(when);
-    // By hand, or from another computer, such a way still goes in.
+    // One that says the same and waits all the same can still be ticked; its situation is wanted again then.
     const [again] = await stage(t, 'w4', [way('c')]);
     expect(await t.actions.accept(one(), as(again), [])).toMatchObject({
       ways: 1,
     });
+    expect(t.queue.notWanted('b1')).toEqual(left.slice(1));
+  });
+
+  it('wants a situation again when a way for it is put in, in the same look or with words a person gave', async () => {
+    const t = setup([]);
+    const [a] = await stage(t, 'w1', [way('a')]);
+    const [twin, b, c] = await stage(t, 'w2', [way('A'), way('b'), way('c')]);
+    await t.actions.accept(one(), as(twin), [a, b]);
+    expect(t.queue.notWanted('b1')).toEqual(['When b.']);
+    const { known: _, ...words } = way('b');
+    await t.actions.accept(one(), [{ id: c, way: words }], []);
+    expect(t.queue.notWanted('b1')).toEqual([]);
+  });
+
+  it('counts what was left out for the window, and forgets it when asked', async () => {
+    const t = setup([]);
+    const now = { ...one(), templatesVersion: 26 };
+    const count = async (b = now) => (await t.actions.view(b)).notWanted;
+    expect(await count()).toBe(0);
+    const ids = await stage(t, 'w1', [way('a'), way('b')]);
+    await t.actions.accept(now, [], ids);
+    expect(await count()).toBe(2);
+    expect(JSON.stringify(await t.actions.view(now))).not.toContain('When a');
+    // Its jobs are not told.
+    expect(await count({ ...now, templatesVersion: 25 })).toBe(0);
+    await t.actions.forget(now);
+    expect(await count()).toBe(0);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways',
+      {
+        action: 'forget',
+        work: 0,
+        ways: 0,
+        changes: 0,
+        dropped: 0,
+        fromReviews: 0,
+      },
+    ]);
   });
 
   it('does nothing the second time', async () => {

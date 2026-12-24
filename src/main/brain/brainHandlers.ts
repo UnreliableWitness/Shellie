@@ -330,6 +330,7 @@ type BrainChannels =
   | 'brain:ways:place'
   | 'brain:ways:stop'
   | 'brain:ways:accept'
+  | 'brain:ways:forget'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -2117,6 +2118,7 @@ export function createBrainHandlers(
             training: { state: 'idle', done: 0, of: 0, reason: null },
             staged: [],
             week: { proven: [], doubtful: [], cameBack: [] },
+            notWanted: 0,
           };
     },
     'brain:ways:set': (id, page, set) =>
@@ -2138,6 +2140,7 @@ export function createBrainHandlers(
     },
     'brain:ways:accept': (id, keep, drop) =>
       onWays(id, (w, b) => w.accept(b, keep, drop)),
+    'brain:ways:forget': (id) => onWays(id, (w, b) => w.forget(b)),
     'brain:links:view': (id) => {
       const b = brainOf(id);
       return links.view(id, b.path, linkReady(b));

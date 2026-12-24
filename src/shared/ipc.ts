@@ -1416,6 +1416,8 @@ export type Channels = {
     ];
     result: { ways: number; changes: number; left: number };
   };
+  /** Ways may be proposed again for the situations whose way a person left out on this computer (`WaysView.notWanted`). */
+  'brain:ways:forget': { args: [brainId: string]; result: void };
   /**
    * Fetches the connection's repositories, by identity, into its project's folder
    * (`<data>/workspaces/<project>/repos/<repo>`), at most three at once over all projects, each registered as a

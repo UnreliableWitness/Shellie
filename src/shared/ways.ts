@@ -548,6 +548,8 @@ export type WaysView = {
   /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
   week: WaysWeek;
+  /** For how many situations no way is proposed again on this computer: a person left one out. Never which. */
+  notWanted: number;
 };
 
 export const WAYS_SKILLS_NOT_READY =

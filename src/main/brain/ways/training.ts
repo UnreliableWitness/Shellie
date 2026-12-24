@@ -362,7 +362,9 @@ export function createWaysActions(
         of,
         reason: paused?.reason ?? null,
       } as const;
-      return { ready: true, ways, training, staged, week };
+      // Only skills that know them are told.
+      const notWanted = signalsReady(b) ? d.queue.notWanted(b.id).length : 0;
+      return { ready: true, ways, training, staged, week, notWanted };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
@@ -610,7 +612,13 @@ export function createWaysActions(
           const state = known === null ? undefined : states.get(known);
           return state !== 'removed' && state !== 'gone';
         });
-        await d.queue.clearStaged(b.id, cleared, became, leftOut);
+        // As it was proposed, and as the person worded it.
+        const wanted = cleared.flatMap((id) => {
+          const w = byId.get(id);
+          if (!w || w.known !== null || !kept.has(id)) return [];
+          return [w.when, kept.get(id)?.when ?? []].flat();
+        });
+        await d.queue.clearStaged(b.id, cleared, became, leftOut, wanted);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
@@ -647,6 +655,12 @@ export function createWaysActions(
         for (const { source, n } of looks)
           safeEvent(() => d.event('brain.ways.look', { source }, n));
       return { ways: counts.ways, changes: counts.changes, left };
+    },
+
+    /** Lets ways be proposed again for the situations whose way a person left out on this computer. */
+    forget: async (b: AboutBrain): Promise<void> => {
+      await d.queue.forgetNotWanted(b.id);
+      event('forget');
     },
 
     set: async (

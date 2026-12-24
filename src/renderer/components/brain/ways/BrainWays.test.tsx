@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -78,6 +79,7 @@ const view = (over: Partial<WaysView> = {}): WaysView => ({
   training: { state: 'idle', done: 0, of: 0, reason: null },
   staged: [],
   week: { proven: [], doubtful: [], cameBack: [] },
+  notWanted: 0,
   ...over,
 });
 const survey = (over: Partial<TrainingSurvey> = {}): TrainingSurvey => ({
@@ -183,6 +185,57 @@ beforeEach(() => {
   useStore.setState({ notices: [] });
 });
 
+describe('BrainWays: what was left out', () => {
+  const none = /proposed again/;
+  it.each([
+    [1, '1 situation you left out is not proposed again.', 'Propose it again'],
+    [
+      3,
+      '3 situations you left out are not proposed again.',
+      'Propose them again',
+    ],
+  ])('says how many: %i, and proposes again', async (n, line, button) => {
+    const { now, args } = setup(view({ notWanted: n }), {
+      'brain:ways:forget': () => {
+        now.view = { ...now.view, notWanted: 0 };
+      },
+    });
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: `Help: ${line}` }),
+    );
+    expect(
+      screen.getByText(
+        'Shellie does not propose a way again for a situation whose way you left out, on this computer only. Finish, training and reviews follow this; the weekly look does not.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(screen.queryByText(none)).toBeNull());
+    expect(args('brain:ways:forget')).toEqual(['b1']);
+    expect(
+      screen.getByRole('region', { name: 'Ways of working' }),
+    ).toHaveFocus();
+  });
+
+  it('says nothing without any, and why it could not be done', async () => {
+    const { now } = setup(view(), {
+      'brain:ways:forget': () => {
+        throw new Error('The disk is full.');
+      },
+    });
+    await section('Pinned · 1');
+    expect(screen.queryByText(none)).toBeNull();
+    now.view = view({ notWanted: 2 });
+    cleanup();
+    render(<Host shown />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Propose them again' }),
+    );
+    expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+    expect(screen.getByText(none)).toBeInTheDocument();
+  });
+});
+
 describe('BrainWays: the ways', () => {
   it('shows the sections with their counts, Removed closed', async () => {
     setup();
@@ -285,7 +338,7 @@ describe('BrainWays: the ways', () => {
       expect(one.getByText(line)).toBeInTheDocument();
       await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
       expect(screen.getByRole('tooltip').textContent).toBe(
-        'Compared with tasks of the same size, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended; time is the days from its first session to the merge. Counted from 5 tasks on.',
+        'Compared with tasks of the same size that were looked back at, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended; time is the days from its first session to the merge. Counted from 5 tasks on. A way counts as costly only when at least three quarters of its tasks cost or took more than similar work.',
       );
     },
   );
@@ -2022,7 +2075,7 @@ describe('BrainWays: the look', () => {
       await screen.findByRole('button', { name: 'Help: What is ticked' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. One you have not touched stays here.',
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. Shellie will not propose a way for the same situation again on this computer. One you have not touched stays here.',
     );
   });
 

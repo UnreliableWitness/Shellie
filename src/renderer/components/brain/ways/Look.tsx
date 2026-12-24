@@ -285,8 +285,9 @@ export function Look({
                   no longer possible.
                 </p>
                 <p>
-                  A way you leave out is gone for good. One you have not touched
-                  stays here.
+                  A way you leave out is gone for good. Shellie will not propose
+                  a way for the same situation again on this computer. One you
+                  have not touched stays here.
                 </p>
               </HelpTip>
             </span>

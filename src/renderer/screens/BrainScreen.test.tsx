@@ -133,6 +133,7 @@ describe('BrainScreen', () => {
         training: { state: 'idle', done: 2, of: 2, reason: null },
         staged: [staged('a'), staged('b')],
         week: { proven: [], doubtful: [], cameBack: [] },
+        notWanted: 0,
       }),
     });
     render(<BrainScreen brainId="b1" />);
