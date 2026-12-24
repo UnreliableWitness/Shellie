@@ -41,6 +41,8 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   setByPerson: false,
   record: record(0),
   changed: null,
+  into: null,
+  merged: [],
   loose: false,
   seenIn: [
     { work: 'item-1', title: 'Login page' },
@@ -62,6 +64,7 @@ const view = (over: Partial<WaysView> = {}): WaysView => ({
   ways: WAYS,
   training: { state: 'idle', done: 0, of: 0, reason: null },
   staged: [],
+  week: { proven: [], doubtful: [], cameBack: [] },
   ...over,
 });
 const survey = (over: Partial<TrainingSurvey> = {}): TrainingSurvey => ({
@@ -525,10 +528,94 @@ describe('BrainWays: the ways', () => {
     await userEvent.hover(mockup.getByRole('button', { name: /^Help:/ }));
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent(
-      'How many different tasks a person asked their agent for this in. Tasks of bots are not counted.',
+      'How many different tasks a person asked their agent for this in, or a reviewer asked for it in. What a bot was asked is not counted.',
     );
     expect(tip).toHaveTextContent('Login page');
     expect(tip).toHaveTextContent('Export to Excel');
+  });
+
+  it('says on a card which ways were folded into it, and on theirs where they went', async () => {
+    const into = 'wiki/way-kept.md';
+    setup(
+      view({
+        ways: [
+          way('kept', { merged: ['wiki/way-x.md', 'wiki/way-y.md'] }),
+          way('one', { merged: ['wiki/way-z.md'] }),
+          way('x', { state: 'removed', into }),
+          way('y', { state: 'removed', into }),
+          way('z', { state: 'removed', into: 'wiki/way-one.md' }),
+          way('plain', { state: 'removed' }),
+          way('lost', { state: 'removed', intoGone: true }),
+        ],
+      }),
+    );
+    const kept = within(await card('When it is kept'));
+    const line = 'Also counts what was seen of 2 other ways';
+    expect(kept.getByText(line)).toBeInTheDocument();
+    await userEvent.hover(kept.getByRole('button', { name: `Help: ${line}` }));
+    const tip = await screen.findByRole('tooltip');
+    expect(
+      within(tip)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['When it is x', 'When it is y']);
+    expect(
+      within(await card('When it is one')).getByText(
+        'Also counts what was seen of 1 other way',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Removed · 5' }));
+    expect(await card('When it is x')).toHaveTextContent(
+      'Folded into: When it is kept',
+    );
+    expect(await card('When it is plain')).not.toHaveTextContent('Folded');
+    expect(await card('When it is lost')).toHaveTextContent(
+      'Folded into a way that was removed',
+    );
+  });
+
+  it.each([
+    [
+      [1, 1, 1],
+      'This week: 1 way became proven, 1 became doubtful, feedback came back on 1 way.',
+    ],
+    [
+      [2, 3, 2],
+      'This week: 2 ways became proven, 3 became doubtful, feedback came back on 2 ways.',
+    ],
+    [[1, 0, 0], 'This week: 1 way became proven.'],
+    [[0, 1, 0], 'This week: 1 way became doubtful.'],
+    [
+      [0, 2, 1],
+      'This week: 2 ways became doubtful, feedback came back on 1 way.',
+    ],
+    [[0, 0, 2], 'This week: feedback came back on 2 ways.'],
+  ])('says what changed this week (%j)', async ([p, d, c], line) => {
+    const pages = (n: number) =>
+      Array.from({ length: n }, (_, i) => `wiki/way-${i}.md`);
+    setup(
+      view({
+        week: {
+          proven: pages(p),
+          doubtful: pages(d),
+          // How often is not in the figure: it counts ways.
+          cameBack: pages(c).map((page) => ({ page, times: 4 })),
+        },
+      }),
+    );
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await userEvent.hover(
+      screen.getByRole('button', { name: `Help: ${line}` }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /^Proven and doubtful follow how tasks ended\. Feedback came back means a reviewer asked again for something a way already says\.$/,
+    );
+  });
+
+  it('says nothing of a week in which nothing changed', async () => {
+    setup();
+    await section('Pinned · 1');
+    expect(screen.queryByText(/This week/)).toBeNull();
   });
 
   it('asks only for newer skills when the brain does not know ways', async () => {
@@ -1404,7 +1491,7 @@ describe('BrainWays: the look', () => {
     await section('Waits for your look');
     expect(
       screen.getByText(
-        'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain.',
+        'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain. A way from a review comes from what a colleague wrote on a pull request.',
       ),
     ).toBeInTheDocument();
     const r = await row('New');
@@ -1822,7 +1909,7 @@ describe('BrainWays: the look', () => {
       await screen.findByRole('button', { name: 'Help: What is ticked' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.A way you leave out is gone for good. One you have not touched stays here.',
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. One you have not touched stays here.',
     );
   });
 
@@ -2001,5 +2088,226 @@ describe('BrainWays: the look', () => {
       id: 'late',
       way: { when: 'it came in late', ...steps('Mine.') },
     });
+  });
+
+  /** The weekly look proposes to make one way of the invoice way and two others. */
+  const MERGE = view({
+    ways: [
+      INVOICE,
+      way('dispute', { record: record(2, { good: 1, mixed: 1 }) }),
+      way('refund'),
+    ],
+    staged: [
+      {
+        id: 'w',
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        from: 'reflect',
+        ways: [
+          {
+            id: 'm',
+            known: INVOICE.page,
+            when: INVOICE.when,
+            steps: [],
+            ends: '',
+            merge: {
+              keep: INVOICE.page,
+              drop: ['wiki/way-dispute.md', 'wiki/way-refund.md'],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const again = (page: string) => ({
+    id: 's9',
+    work: 'item-9',
+    title: 'Nightly import',
+    from: 'finish' as const,
+    ways: [{ id: 'k', known: page, when: '', steps: [], ends: '' }],
+  });
+  const ONE_WAY = 'Make one way of these';
+
+  it('lists the groups in order, each with its rows', async () => {
+    setup({
+      ...LOOK,
+      ways: MERGE.ways,
+      staged: [again(INVOICE.page), ...MERGE.staged, ...LOOK.staged],
+    });
+    const look = within(await section('Waits for your look'));
+    expect(
+      look.getAllByRole('heading', { level: 3 }).map((h) => h.textContent),
+    ).toEqual([
+      'New',
+      'Proposed changes',
+      ONE_WAY,
+      'Already in the brain, seen again',
+    ]);
+  });
+
+  it('shows what one way would be made of', async () => {
+    setup(MERGE);
+    const r = await row(ONE_WAY);
+    expect(
+      r.getByRole('checkbox', { name: `When ${INVOICE.when}` }),
+    ).not.toBeChecked();
+    expect(r.getByText('Write a test.')).toBeInTheDocument();
+    expect(r.getByText('Would be folded into it:')).toBeInTheDocument();
+    const other = r.getByRole('listitem', { name: 'When it is dispute' });
+    expect(other).toHaveTextContent(
+      'Used in 2 tasks: 1 accepted as it was, 1 after changes.',
+    );
+    expect(
+      r.getByRole('listitem', { name: 'When it is refund' }),
+    ).toHaveTextContent('Not used in a task yet.');
+    const steps = within(other).getByText('Do what dispute asks.');
+    expect(steps).not.toBeVisible();
+    await userEvent.click(within(other).getByText('Show steps'));
+    expect(steps).toBeVisible();
+    expect(r.getByText('From the weekly look at the ways')).toBeInTheDocument();
+    expect(r.queryByText(/^Seen in/)).toBeNull();
+    expect(r.queryByRole('button', { name: 'Change the words' })).toBeNull();
+    await userEvent.hover(
+      screen.getByRole('button', { name: `Help: ${ONE_WAY}` }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /^The other ways are kept as removed pages\. What was seen and used of them counts for the way that stays\. You can put one back from Removed\.$/,
+    );
+  });
+
+  it('never merges what nobody ticked', async () => {
+    const s = setup(
+      { ...MERGE, staged: [...MERGE.staged, again(INVOICE.page)] },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
+    );
+    expect(await screen.findByText('1 of 2 ticked')).toBeInTheDocument();
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], []]);
+  });
+
+  it('merges what was ticked, and leaves out what was left out', async () => {
+    const s = setup(MERGE, {
+      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
+    });
+    await row(ONE_WAY);
+    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
+    await tick(ONE_WAY);
+    await click('Add to the brain');
+    expect(accepts(s).at(-1)).toEqual(['b1', [{ id: 'm' }], []]);
+    await userEvent.click(
+      (await row(ONE_WAY)).getByRole('button', { name: /^Leave out/ }),
+    );
+    await click('Leave all of them out');
+    expect(accepts(s).at(-1)).toEqual(['b1', [], ['m']]);
+  });
+
+  it('says that a merge is no longer possible, which can only be left out', async () => {
+    const s = setup(MERGE, {
+      'brain:ways:accept': () => ({ ways: 0, changes: 0, left: 0 }),
+    });
+    await row(ONE_WAY);
+    await tick(ONE_WAY);
+    s.now.view = {
+      ...MERGE,
+      ways: MERGE.ways.map((w) =>
+        w.page === 'wiki/way-refund.md' ? { ...w, state: 'removed' } : w,
+      ),
+    };
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await screen.findByText('No longer possible');
+    const r = await row(ONE_WAY);
+    expect(r.getByRole('checkbox')).toBeDisabled();
+    expect(r.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByText(/ticked$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
+    await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
+    await click('Leave all of them out');
+    expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['m']]);
+  });
+
+  it('does not come back ticked when a merge is possible once more', async () => {
+    const s = setup(MERGE);
+    await row(ONE_WAY);
+    await tick(ONE_WAY);
+    expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
+    const show = (now: WaysView) => {
+      s.now.view = now;
+      act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    };
+    show({
+      ...MERGE,
+      ways: MERGE.ways.map((w) =>
+        w.page === 'wiki/way-refund.md' ? { ...w, state: 'removed' } : w,
+      ),
+    });
+    await screen.findByText('No longer possible');
+    show(MERGE);
+    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
+    expect((await row(ONE_WAY)).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByText(/came in since/)).toBeNull();
+  });
+
+  it('says that a change was for a way that has since been folded, and shows a sighting under the way it went into', async () => {
+    const s = setup(
+      {
+        ...LOOK,
+        ways: [
+          { ...INVOICE, state: 'removed', into: 'wiki/way-kept.md' },
+          way('kept'),
+        ],
+        staged: [
+          {
+            ...LOOK.staged[0],
+            ways: LOOK.staged[0].ways.filter((w) => w.id === 'p'),
+          },
+          again(INVOICE.page),
+        ],
+      },
+      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
+    );
+    const seen = await row('Already in the brain, seen again');
+    expect(
+      seen.getByRole('checkbox', { name: 'When it is kept' }),
+    ).toBeChecked();
+    const r = await row('Proposed changes');
+    expect(
+      r.getByText(
+        'This change was for a way that has since been folded into another.',
+      ),
+    ).toBeInTheDocument();
+    expect(r.getByRole('checkbox')).toBeDisabled();
+    expect(r.queryByRole('button', { name: 'Change the words' })).toBeNull();
+    expect(r.queryByText('As proposed')).toBeNull();
+    expect(screen.getByText('1 of 1 ticked')).toBeInTheDocument();
+    await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], ['p']]);
+  });
+
+  it('says of a way from a review, and of a sharper one, where it comes from', async () => {
+    const [first] = LOOK.staged;
+    setup({
+      ...LOOK,
+      staged: [
+        { ...first, from: 'review', ways: [first.ways[0]] },
+        {
+          ...MERGE.staged[0],
+          ways: [{ ...first.ways[1], when: 'a total on an invoice is wrong' }],
+        },
+      ],
+    });
+    const fresh = await row('New');
+    expect(
+      fresh.getByText('From the review of: Login page'),
+    ).toBeInTheDocument();
+    expect(fresh.queryByText(/^Seen in/)).toBeNull();
+    const change = await row('Proposed changes');
+    expect(
+      change.getByText('From the weekly look at the ways'),
+    ).toBeInTheDocument();
+    expect(change.queryByText(/The weekly look at the ways/)).toBeNull();
+    expect(
+      change.getByRole('button', { name: 'Change the words' }),
+    ).toBeInTheDocument();
   });
 });

@@ -10,15 +10,19 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
+  canMerge,
+  isLive,
   isWayPath,
   saysWhen,
   stepsText,
   WAY_LIMITS,
+  waysWeek,
   wayLine,
   WayStepSchema,
   type Staged,
   type StagedWay,
   type TrainingSurvey,
+  type WayRow,
   type WaysView,
   type WayWords,
 } from '../../../shared/ways';
@@ -37,14 +41,16 @@ import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
+  mergeWays,
   readWays,
+  readWaysAndRecords,
   saveWay,
   setWay,
   TOO_LITTLE,
   wayPageState,
   type LearnedWork,
 } from './store';
-import type { createWaysHooks } from './waysHooks';
+import { waysProps, type createWaysHooks } from './waysHooks';
 import {
   stagedKey,
   workBy,
@@ -196,6 +202,27 @@ function rootOf(
 const byStagedKey = (staged: readonly Staged[]): Map<string, StagedWay> =>
   new Map(staged.flatMap((s) => s.ways.map((w) => [stagedKey(w.id), w])));
 
+/**
+ * What waits, with each other `when` of a weekly look beside the steps and the end its page has now: only the `when` was
+ * proposed, and the page may have changed since. One whose page has no steps to read stays as it was staged.
+ */
+function onPagesNow(staged: Staged[], ways: readonly WayRow[]): Staged[] {
+  const byPage = new Map(ways.map((w) => [w.page, w]));
+  return staged.map((s) =>
+    s.from !== 'reflect'
+      ? s
+      : {
+          ...s,
+          ways: s.ways.map((w) => {
+            const now = byPage.get(w.known ?? '');
+            return w.steps.length && now?.steps.length
+              ? { ...w, steps: now.steps, ends: now.ends }
+              : w;
+          }),
+        },
+  );
+}
+
 const isIds = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -211,23 +238,8 @@ export function createWaysActions(
     event: (name: string, props: TelemetryProps) => void;
   },
 ) {
-  const event = (
-    action: string,
-    n: {
-      work?: number;
-      ways?: number;
-      changes?: number;
-      dropped?: number;
-    } = {},
-  ) =>
-    d.event('brain.ways', {
-      action,
-      work: 0,
-      ways: 0,
-      changes: 0,
-      dropped: 0,
-      ...n,
-    });
+  const event = (action: string, n?: Parameters<typeof waysProps>[1]) =>
+    d.event('brain.ways', waysProps(action, n));
 
   /** The folders the last survey of each brain listed: only those can be given to it. */
   const offered = new Map<string, TrainingSurvey['notPlaced']>();
@@ -305,8 +317,9 @@ export function createWaysActions(
   return {
     view: async (b: AboutBrain): Promise<WaysView> => {
       await d.queue.load();
-      const ways = await readWays(b.path);
-      const waits = d.queue.staged(b.id);
+      const { ways, uses, sightings } = await readWaysAndRecords(b.path);
+      const week = waysWeek(ways, uses, sightings, d.now());
+      const waits = onPagesNow(d.queue.staged(b.id), ways);
       const byKey = byStagedKey(waits);
       const pages = new Set(ways.map((w) => w.page));
       const staged = waits
@@ -330,7 +343,7 @@ export function createWaysActions(
         of,
         reason: paused?.reason ?? null,
       } as const;
-      return { ready: true, ways, training, staged };
+      return { ready: true, ways, training, staged, week };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
@@ -423,10 +436,11 @@ export function createWaysActions(
 
     /**
      * Puts the kept ways into the brain and takes them and the dropped ones off the list: a proposed change on its
-     * page, then the new ways and where all of them were seen in one commit. When it fails nothing leaves the list,
-     * and accepting again finds what was written by its words. `left`: how many to keep still wait, untouched: what is
-     * about a page that cannot be read now, a change that says too little, every change of a page but the first given,
-     * and what repeats a way that waits on.
+     * page, then the new ways and where all of them were seen in one commit, then the merges. When it fails nothing
+     * leaves the list, and accepting again finds what was written by its words. `left`: how many to keep still wait,
+     * untouched: what is about a page that cannot be read now, a change that says too little, every change of a page
+     * but the first given, what repeats a way that waits on, and a merge `mergeWays` refuses. A merge counts as a
+     * change of the way it keeps.
      */
     accept: async (
       b: AboutBrain,
@@ -444,7 +458,9 @@ export function createWaysActions(
       const at = d.now();
       const today = dayKey(at);
       const done = await withBrainGit(b.path, async () => {
-        const staged = d.queue.staged(b.id);
+        const all = await readWays(b.path);
+        const live = all.filter(isLive);
+        const staged = onPagesNow(d.queue.staged(b.id), all);
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
         const byId = new Map([...byKey.values()].map((w) => [w.id, w]));
@@ -455,9 +471,6 @@ export function createWaysActions(
           if (w?.known === null && !sent && !saysEnough(w))
             throw new Error(TOO_LITTLE);
         }
-        const live = (await readWays(b.path)).filter(
-          (w) => w.state !== 'removed',
-        );
         const states = new Map<
           string,
           Awaited<ReturnType<typeof wayPageState>>
@@ -476,7 +489,7 @@ export function createWaysActions(
         };
         for (const [id, sent] of kept) {
           const w = byId.get(id);
-          if (!w) continue;
+          if (!w || w.merge) continue;
           if (w.known === null) {
             // The brain has these words, but a person says otherwise how it ends well.
             const ends = wayLine(sent?.ends ?? '', WAY_LIMITS.ends);
@@ -507,9 +520,12 @@ export function createWaysActions(
         // The page, or the way kept just now, that has these words already.
         const same = new Map(live.map((w) => [wordsOf(w), w.page]));
         const works = staged.flatMap(({ work, title, from, ways }) => {
+          // A weekly look is no work a way was seen in: its changes are made, and that is all.
+          if (from === 'reflect') return [];
           const chosen = ways.flatMap((w): LearnedWork['ways'] => {
             const sent = kept.get(w.id);
-            if (sent === undefined || left.has(w.id)) return [];
+            // A merge is no work a way was seen in.
+            if (sent === undefined || left.has(w.id) || w.merge) return [];
             const key = stagedKey(w.id);
             if (w.known !== null) {
               const root = rootOf(w, byKey);
@@ -548,13 +564,43 @@ export function createWaysActions(
             }),
           ),
         );
-        await d.queue.clearStaged(b.id, gone, became);
+        // Last: a page that goes takes no more sightings.
+        const merged = new Set<string>();
+        for (const id of kept.keys()) {
+          const merge = byId.get(id)?.merge;
+          if (!merge) continue;
+          const isDone = await mergeWays(
+            d.git,
+            b.path,
+            merge.keep,
+            merge.drop,
+            { today, at: at.toISOString() },
+          );
+          if (isDone) merged.add(merge.keep);
+          else left.add(id);
+        }
+        const cleared = gone.filter((id) => !left.has(id));
+        if (!cleared.length) return { counts: null, left: left.size };
+        // What is about a page that went is dropped by the look itself: nobody said no to it.
+        // Nor to a merge that could not be done any more.
+        const rows = new Map(all.map((w) => [w.page, w]));
+        const leftOut = dropped.filter((id) => {
+          const { known = null, merge } = byId.get(id) ?? {};
+          if (merge && !canMerge(merge, rows)) return false;
+          const state = known === null ? undefined : states.get(known);
+          return state !== 'removed' && state !== 'gone';
+        });
+        await d.queue.clearStaged(b.id, cleared, became, leftOut);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
-          changes: changes.size,
+          changes: new Set([...changes.keys(), ...merged]).size,
           dropped: dropped.length,
+          fromReviews: staged
+            .filter((s) => s.from === 'review')
+            .flatMap((s) => s.ways)
+            .filter((w) => kept.has(w.id) && cleared.includes(w.id)).length,
         };
         return { counts, left: left.size };
       });

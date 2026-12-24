@@ -2047,6 +2047,69 @@ describe('AdoClient pull request pulse reads', () => {
     ]);
   });
 
+  it('gives the comments with their text and the thread’s file when asked', async () => {
+    server.route('GET', `${PR}/9/threads`, {
+      body: {
+        value: [
+          {
+            threadContext: { filePath: '/src/made-up.ts' },
+            comments: [
+              {
+                author: { id: 'ann' },
+                publishedDate: '2026-12-16T11:00:00Z',
+                commentType: 'text',
+                content: 'Made-up words',
+              },
+              { isDeleted: true, content: 'Gone' },
+              { commentType: 'system', content: 'Voted' },
+            ],
+          },
+          { isDeleted: true, comments: [{ content: 'Gone' }] },
+        ],
+      },
+    });
+    expect(await client.pullRequestCommentTexts('Shellie', 'r1', 9)).toEqual([
+      {
+        authorId: 'ann',
+        publishedAt: '2026-12-16T11:00:00Z',
+        byShellie: false,
+        text: 'Made-up words',
+        file: '/src/made-up.ts',
+      },
+    ]);
+  });
+
+  it('tells a service from a person by its descriptor', async () => {
+    const by = (id: string, descriptor?: string) => ({ id, descriptor });
+    const who = [
+      by('build', 'svc.bWFkZS11cA'),
+      by('app', 'aadsp.bWFkZS11cA'),
+      by('ann', 'aad.bWFkZS11cA'),
+      by('bob'),
+    ];
+    server.route('GET', `${PR}/9/threads`, {
+      body: { value: [{ comments: who.map((author) => ({ author })) }] },
+    });
+    const services = [true, true, undefined, undefined];
+    expect(
+      (await client.pullRequestComments('Shellie', 'r1', 9)).map(
+        (c) => c.isService,
+      ),
+    ).toEqual(services);
+    server.route('GET', `${PR}/9`, {
+      body: {
+        pullRequestId: 9,
+        status: 'completed',
+        reviewers: who.map((w) => ({ ...w, vote: -5 })),
+      },
+    });
+    expect(
+      (await client.pullRequestDetail('Shellie', 'r1', 9)).reviewers.map(
+        (r) => r.isService,
+      ),
+    ).toEqual(services);
+  });
+
   it('names the Code scope when any of the four is denied', async () => {
     const reads: [string, () => Promise<unknown>][] = [
       [PR, () => client.pullRequestsForBranch('Shellie', 'r1', 'b')],

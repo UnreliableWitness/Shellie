@@ -50,6 +50,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'create',
     'state',
     'ended',
+    'reviewed',
     'pulse',
     'link',
     'get',

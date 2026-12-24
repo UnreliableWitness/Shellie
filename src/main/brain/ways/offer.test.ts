@@ -22,6 +22,8 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   setByPerson: false,
   record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
   changed: null,
+  into: null,
+  merged: [],
   seenIn: [],
   loose: false,
   ...over,

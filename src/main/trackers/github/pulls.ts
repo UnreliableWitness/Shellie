@@ -2,7 +2,7 @@ import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
 import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { isAnyBotComment } from '../../../shared/botImplement';
-import { pushedAfter } from '../changeAsked';
+import { followedByPush, reviewedOf } from '../changeAsked';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import { REPOS_PER_SEARCH, type GitHubScope } from './items';
@@ -53,18 +53,23 @@ type RestReview = {
   user?: RestUser;
 };
 
-/** Whether changes requested by anyone still stood at `mergedAt`: a person's later approval or a dismissal ends it. */
-function changesStand(reviews: RestReview[], mergedAt: string): boolean {
-  const last = new Map<string, { state: string; at: number }>();
+/** The requests for changes that still stood at `mergedAt`: a person's later approval or a dismissal ends theirs. */
+function standingChanges(
+  reviews: RestReview[],
+  mergedAt: string,
+): RestReview[] {
+  const last = new Map<string, { review: RestReview; at: number }>();
   for (const r of reviews) {
     const at = Date.parse(r.submitted_at ?? '');
     // A review that only comments leaves the vote as it was.
     if (r.state === 'COMMENTED' || !(at <= Date.parse(mergedAt))) continue;
     const who = r.user?.login ?? '';
     const had = last.get(who);
-    if (!had || at >= had.at) last.set(who, { state: r.state, at });
+    if (!had || at >= had.at) last.set(who, { review: r, at });
   }
-  return [...last.values()].some((r) => r.state === 'CHANGES_REQUESTED');
+  return [...last.values()]
+    .map((l) => l.review)
+    .filter((r) => r.state === 'CHANGES_REQUESTED');
 }
 
 /**
@@ -465,6 +470,55 @@ export function githubPulls(
     }));
   };
 
+  /**
+   * What counts for `ended` and `reviewed` on an ended pull request: the reviews, and what was asked with when its
+   * author could see it, never by a bot and by its author only with `authorCounts`. `standing`: the requests for
+   * changes that stood at the merge; they and their comments on lines count without a push.
+   */
+  const askedOn = async (path: string, p: RestPull, authorCounts: boolean) => {
+    const [allReviews, inline, talk] = await Promise.all([
+      client.restAll<RestReview>(`${path}/pulls/${p.number}/reviews`),
+      client.restAll<RestComment>(`${path}/pulls/${p.number}/comments`),
+      client.restAll<RestComment>(`${path}/issues/${p.number}/comments`),
+    ]);
+    const counts = (c: { user?: RestUser; body?: string | null }) =>
+      c.user?.type !== 'Bot' &&
+      (authorCounts || c.user?.login !== p.user?.login) &&
+      !isAnyBotComment(c.body ?? '');
+    const reviews = allReviews.filter(counts);
+    // A comment on a line is dated when it was written; the author sees it when its review is sent.
+    const sentAt = new Map(allReviews.map((r) => [r.id, r.submitted_at]));
+    const standing = standingChanges(reviews, p.merged_at ?? '');
+    const stood = new Set(standing.map((r) => r.id));
+    const said = [
+      ...reviews
+        .filter(
+          (r) =>
+            r.state === 'CHANGES_REQUESTED' ||
+            (r.state === 'COMMENTED' && r.body?.trim()),
+        )
+        .map((r) => ({
+          at: r.submitted_at,
+          text: r.body,
+          file: null,
+          stands: stood.has(r.id),
+        })),
+      ...inline.filter(counts).map((c) => ({
+        at: sentAt.get(c.pull_request_review_id ?? 0) ?? c.created_at,
+        text: c.body,
+        file: c.path ?? null,
+        stands: stood.has(c.pull_request_review_id ?? 0),
+      })),
+      ...talk.filter(counts).map((c) => ({
+        at: c.created_at,
+        text: c.body,
+        file: null,
+        stands: false,
+      })),
+    ].map((c) => ({ ...c, at: c.at ?? '', text: c.text ?? '' }));
+    return { standing, said };
+  };
+
   return {
     findOpen,
     create,
@@ -481,41 +535,22 @@ export function githubPulls(
       const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
       const status = statusOf(p);
       if (status !== 'completed') return { status };
-      const [allReviews, inline, talk] = await Promise.all([
-        client.restAll<RestReview>(`${path}/pulls/${pull.id}/reviews`),
-        client.restAll<RestComment>(`${path}/pulls/${pull.id}/comments`),
-        client.restAll<RestComment>(`${path}/issues/${pull.id}/comments`),
-      ]);
-      const counts = (c: { user?: RestUser; body?: string | null }) =>
-        c.user?.type !== 'Bot' &&
-        (authorCounts || c.user?.login !== p.user?.login) &&
-        !isAnyBotComment(c.body ?? '');
-      const reviews = allReviews.filter(counts);
-      if (changesStand(reviews, p.merged_at ?? ''))
-        return { status, asked: true };
-      // A comment on a line is dated when it was written; the author sees it when its review is sent.
-      const sentAt = new Map(allReviews.map((r) => [r.id, r.submitted_at]));
-      const askedAt = [
-        ...reviews
-          .filter(
-            (r) =>
-              r.state === 'CHANGES_REQUESTED' ||
-              (r.state === 'COMMENTED' && r.body?.trim()),
-          )
-          .map((r) => r.submitted_at),
-        ...inline
-          .filter(counts)
-          .map(
-            (c) => sentAt.get(c.pull_request_review_id ?? 0) ?? c.created_at,
-          ),
-        ...talk.filter(counts).map((c) => c.created_at),
-      ].map((t) => t ?? '');
-      return {
-        status,
-        asked: await pushedAfter(askedAt, () =>
-          versions(repo.place, repo.name, pull.id),
-        ),
-      };
+      const { standing, said } = await askedOn(path, p, authorCounts);
+      if (standing.length > 0) return { status, asked: true };
+      const asked = await followedByPush(said, () =>
+        versions(repo.place, repo.name, pull.id),
+      );
+      return { status, asked: asked.length > 0 };
+    },
+    async reviewed(repo, pull, { authorCounts = false } = {}) {
+      const path = repoPath(repo);
+      const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
+      const status = statusOf(p);
+      if (status === 'active') return [];
+      const { said } = await askedOn(path, p, authorCounts);
+      return reviewedOf(said, status === 'completed', () =>
+        versions(repo.place, repo.name, pull.id),
+      );
     },
     async pulse(repo, branch, openedAt, now): Promise<PullPulse> {
       const asked = gather(repo.name, branch);

@@ -1,6 +1,7 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
-import type { WayStep } from '../../shared/ways';
-import { waysAnswer } from './ways/waysAnswer';
+import type { WayRow, WayStep } from '../../shared/ways';
+import { reflectAnswer } from './ways/reflect';
+import { reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
@@ -13,6 +14,8 @@ import {
   SETTLE_TEMPLATES,
   TIDY_TEMPLATES,
   WRITE_TEMPLATES,
+  REVIEW_TEMPLATES,
+  reviewReady,
   USES_TEMPLATES,
   WAYS_TEMPLATES,
   waysReady,
@@ -48,7 +51,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(24);
+    expect(TEMPLATES_VERSION).toBe(25);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -741,7 +744,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(24);
+    expect(TEMPLATES_VERSION).toBe(25);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1024,6 +1027,82 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('Leave out a step that was only talked about');
     expect(skill).toContain('a `**Developer:**` line alone shows no step');
     expect(skill).toContain('answer with `used` alone');
+  });
+
+  it('learns from a review too, at version 25, with an answer that Shellie keeps whole', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(REVIEW_TEMPLATES);
+    expect(reviewReady({ templatesVersion: 24 })).toBe(false);
+    expect(reviewReady({ templatesVersion: 25 })).toBe(true);
+    expect(skill).toContain('`"only":"review"`');
+    expect(skill).toContain('`**Reviewer:**`');
+    expect(skill).toContain('At most 2 ways');
+    expect(skill).toContain('steps that would hold for other work');
+    const json = [...skill.matchAll(/```json\n(.*)\n```/g)][1][1];
+    const { ways } = JSON.parse(json) as {
+      ways: (Record<string, unknown> & {
+        steps: (WayStep & { lines: number[] })[];
+      })[];
+    };
+    const known = 'wiki/way-name-a-new-setting.md';
+    expect(
+      reviewAnswer(JSON.parse(json), {
+        known: new Map([[known, []]]),
+        lines: [
+          {
+            n: 2,
+            who: 'Reviewer',
+            text: 'These are euros again. Please add up in cents, as everywhere else. (on src/cart.ts)',
+          },
+          {
+            n: 5,
+            who: 'Reviewer',
+            text: 'Do not round here: `formatMoney(cents)` does that when it is shown.',
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        ...ways[0],
+        steps: ways[0].steps.map(({ lines: _lines, ...step }) => step),
+      },
+      { known, when: '', ends: '', steps: [] },
+    ]);
+  });
+
+  it('looks at all ways once a week, with an answer that Shellie keeps whole', () => {
+    expect(skill).toContain('`"only":"reflect"`');
+    expect(skill).toContain('At most 5 proposals');
+    expect(skill).toContain('only of work done since the way last changed');
+    expect(skill).toContain('a way with `"stays":true` is never in `drop`');
+    const json = [...skill.matchAll(/```json\n(.*)\n```/g)][2][1];
+    const { merge, sharper } = JSON.parse(json) as {
+      merge: { keep: string; drop: string[] }[];
+      sharper: { page: string; when: string }[];
+    };
+    expect(merge.length && sharper.length).toBeTruthy();
+    const pages = [
+      ...merge.flatMap((m) => [m.keep, ...m.drop]),
+      ...sharper.map((s) => s.page),
+    ];
+    const row = (page: string): WayRow => ({
+      page,
+      title: page,
+      when: 'something is wrong',
+      steps: [{ do: 'Look.', needs: '', outside: false }],
+      ends: '',
+      state: 'trying',
+      record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+      changed: null,
+      setByPerson: false,
+      seenIn: [],
+      into: null,
+      merged: [],
+      loose: false,
+    });
+    expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
+      merges: merge,
+      sharper: sharper.map((s) => ({ ...s, steps: null })),
+    });
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {

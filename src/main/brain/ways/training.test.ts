@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../../shared/brain';
 import type { Repo, Task } from '../../../shared/types';
+import type { StagedWay } from '../../../shared/ways';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
@@ -103,6 +104,9 @@ function setup(
     turns: async () => [],
     matcher: () => null,
     usesReady: () => true,
+    comments: async () => ({ comments: [], repoIds: [] }),
+    canReview: () => true,
+    knows: () => true,
     installId: async () => 'aaaaaaaa-1111',
   });
   const own = {
@@ -146,6 +150,30 @@ function setup(
 const commits = async () =>
   Number((await git.run(brainDir, ['rev-list', '--count', 'HEAD'])).trim());
 
+describe('the view', () => {
+  it('says what changed this week', async () => {
+    await scaffoldBrain(git, brainDir, 'b');
+    const learned = (work: string, on: number, from: 'finish' | 'review') =>
+      keepLearned(git, brainDir, {
+        work,
+        title: work,
+        from,
+        install: 'aaaaaaaa-1111',
+        today: '2026-12-01',
+        at: new Date(NOW - on * DAY).toISOString(),
+        ways: [way('one', from === 'review' ? 'wiki/way-one.md' : null)],
+      });
+    await learned('item-1', 10, 'finish');
+    await learned('item-2', 1, 'review');
+    const t = setup([]);
+    expect((await t.actions.view(brain('b1'))).week).toEqual({
+      proven: [],
+      doubtful: [],
+      cameBack: [{ page: 'wiki/way-one.md', times: 1 }],
+    });
+  });
+});
+
 describe('the training', () => {
   it('counts the work of this project, per agent, and lists what was not placed', async () => {
     const loose = path.join(data, 'loose');
@@ -172,7 +200,14 @@ describe('the training', () => {
     expect(t.events).toEqual([
       [
         'brain.ways',
-        { action: 'survey', work: 2, ways: 0, changes: 0, dropped: 0 },
+        {
+          action: 'survey',
+          work: 2,
+          ways: 0,
+          changes: 0,
+          dropped: 0,
+          fromReviews: 0,
+        },
       ],
     ]);
   });
@@ -512,7 +547,14 @@ describe('the training', () => {
     ]);
     expect(t.events.at(-1)).toEqual([
       'brain.ways',
-      { action: 'accepted', work: 2, ways: 1, changes: 0, dropped: 2 },
+      {
+        action: 'accepted',
+        work: 2,
+        ways: 1,
+        changes: 0,
+        dropped: 2,
+        fromReviews: 0,
+      },
     ]);
     // What still waits names the page now.
     expect(t.queue.staged('b1')).toMatchObject([
@@ -645,7 +687,7 @@ describe('the look', () => {
   const stage = async (
     t: T,
     work: string,
-    ways: LearnedWay[],
+    ways: Omit<StagedWay, 'id'>[],
     from: 'finish' | 'training' = 'finish',
   ) => {
     await t.queue.stageDone('b1', { work, title: work, from, ways }, []);
@@ -772,7 +814,74 @@ describe('the look', () => {
     expect(row.seenIn.map((s) => s.work)).toEqual(['w0', 'w1']);
     expect(t.events.at(-1)).toEqual([
       'brain.ways',
-      { action: 'accepted', work: 1, ways: 0, changes: 1, dropped: 0 },
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 0,
+        changes: 1,
+        dropped: 0,
+        fromReviews: 0,
+      },
+    ]);
+  });
+
+  it('a sharper when of the weekly look changes the when alone, whatever became of the page since', async () => {
+    const t = await withA();
+    const proposed = { ...way('a', PAGE), when: 'a sharper a' };
+    const propose = async (when: string) => {
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [{ ...proposed, when }],
+      });
+      return t.queue.staged('b1')[0].ways[0].id;
+    };
+    const id = await propose('a sharper a');
+    const now = { ...words('newer'), when: 'When a.', ends: 'It is newer' };
+    await t.actions.save(one(), PAGE, now);
+    const { steps, ends } = now;
+    expect((await t.actions.view(one())).staged[0].ways).toEqual([
+      { id, known: PAGE, when: 'a sharper a', steps, ends },
+    ]);
+    await t.actions.accept(one(), as(id), []);
+    expect((await readWays(brainDir))[0]).toMatchObject({
+      when: 'a sharper a',
+      steps,
+      ends,
+    });
+    // The words a person sends win.
+    const next = await propose('an even sharper a');
+    await t.actions.accept(one(), [{ id: next, way: words('mine') }], []);
+    expect((await readWays(brainDir))[0]).toMatchObject(words('mine'));
+  });
+
+  it('counts what is kept from a review, its sighting beside the work’s own', async () => {
+    const t = await withA();
+    await t.queue.reviewDone('b1', 'w0', {
+      title: 'w0',
+      ways: [way('r'), way('s'), way('t')],
+    });
+    const [r, s, no] = t.queue
+      .staged('b1')
+      .at(-1)!
+      .ways.map((w) => w.id);
+    await t.actions.accept(one(), as(r, s), [no]);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways',
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 2,
+        changes: 0,
+        dropped: 1,
+        fromReviews: 2,
+      },
+    ]);
+    expect(
+      (await readSightings(brainDir)).map((x) => [x.work, x.from, x.ways]),
+    ).toEqual([
+      ['w0', 'finish', [PAGE]],
+      ['w0', 'review', ['wiki/way-r.md', 'wiki/way-s.md']],
     ]);
   });
 
@@ -1038,6 +1147,192 @@ describe('the look', () => {
     );
     expect(await commits()).toBe(before);
     expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
+  });
+
+  describe('a merge', () => {
+    const B = 'wiki/way-b.md';
+    const C = 'wiki/way-c.md';
+    /** A brain with the ways a, b and c, each seen in a work of its own. */
+    const withThree = async (actionsGit: Pick<GitClient, 'run'> = git) => {
+      const t = setup([], actionsGit);
+      for (const x of ['a', 'b', 'c'])
+        await t.actions.accept(one(), as(...(await stage(t, x, [way(x)]))), []);
+      return t;
+    };
+    const merge = (keep: string, ...drop: string[]): Omit<StagedWay, 'id'> => ({
+      ...seen(keep),
+      when: 'When kept.',
+      merge: { keep, drop },
+    });
+    const worksOf = async (page: string) =>
+      (await readWays(brainDir))
+        .find((w) => w.page === page)
+        ?.seenIn.map((s) => s.work);
+    const waiting = (t: T) =>
+      t.queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id));
+
+    it('makes one way of them, and is no work a way was seen in', async () => {
+      const t = await withThree();
+      const [m] = await stage(t, 'merges', [merge(PAGE, B, C)]);
+      // A quit between loses nothing of it.
+      const again = setup([]);
+      expect((await again.actions.view(one())).staged[0].ways).toEqual([
+        { id: m, ...merge(PAGE, B, C) },
+      ]);
+      const before = await commits();
+      expect(await again.actions.accept(one(), as(m), [])).toEqual({
+        ways: 0,
+        changes: 1,
+        left: 0,
+      });
+      expect(await commits()).toBe(before + 1);
+      expect(await subjects(1)).toEqual([WAY_CHANGED_MESSAGE]);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b', 'c']);
+      expect(waiting(again)).toEqual([]);
+      expect(again.events.at(-1)).toEqual([
+        'brain.ways',
+        {
+          action: 'accepted',
+          work: 0,
+          ways: 0,
+          changes: 1,
+          dropped: 0,
+          fromReviews: 0,
+        },
+      ]);
+    });
+
+    it('waits on when its pages changed meanwhile, and the rest is done', async () => {
+      const t = await withThree();
+      const [m, n] = await stage(t, 'merges', [merge(PAGE, B), way('n')]);
+      await t.actions.set(one(), B, 'pinned');
+      expect(await t.actions.accept(one(), as(m, n), [])).toEqual({
+        ways: 1,
+        changes: 0,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([m]);
+      expect(await t.actions.accept(one(), as(m), [])).toEqual({
+        ways: 0,
+        changes: 0,
+        left: 1,
+      });
+      await t.actions.set(one(), B, null);
+      expect(await t.actions.accept(one(), as(m), [])).toMatchObject({
+        changes: 1,
+        left: 0,
+      });
+    });
+
+    it('comes after what else was ticked, so a sighting of the way that goes counts', async () => {
+      const t = await withThree();
+      const [m, back] = await stage(t, 'merges', [
+        merge(PAGE, B),
+        merge(B, PAGE),
+      ]);
+      const [s] = await stage(t, 'w9', [seen(B)]);
+      // Of two that undo each other the first one is done.
+      expect(await t.actions.accept(one(), as(m, back, s), [])).toMatchObject({
+        changes: 1,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([back]);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b', 'w9']);
+    });
+
+    it('of the weekly look goes with its sharper when, which is no work a way was seen in either', async () => {
+      const t = await withThree();
+      const { when: _when, ...page } = way('a', PAGE);
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [merge(PAGE, B), { ...page, when: 'a or b happens' }],
+      });
+      const before = await commits();
+      expect(await t.actions.accept(one(), as(...waiting(t)), [])).toEqual({
+        ways: 0,
+        changes: 1,
+        left: 0,
+      });
+      expect(await commits()).toBe(before + 2);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b']);
+      expect(
+        (await readWays(brainDir)).find((w) => w.page === PAGE),
+      ).toMatchObject({ when: 'a or b happens', steps: page.steps });
+      expect(waiting(t)).toEqual([]);
+      expect(t.events.at(-1)).toMatchObject([
+        'brain.ways',
+        { action: 'accepted', work: 0, ways: 0, changes: 1 },
+      ]);
+    });
+
+    it('is refused beside a change of the way that goes: a person took those words', async () => {
+      const t = await withThree();
+      const [c, m] = await stage(t, 'both', [
+        { ...way('b better', B), when: 'b happens' },
+        merge(PAGE, B),
+      ]);
+      expect(await t.actions.accept(one(), as(c, m), [])).toMatchObject({
+        changes: 1,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([m]);
+      expect(
+        (await readWays(brainDir)).find((w) => w.page === B),
+      ).toMatchObject({
+        when: 'b happens',
+        steps: way('b better').steps,
+        state: 'trying',
+        into: null,
+      });
+    });
+
+    it('of the weekly look, left out, is not proposed again; one whose page was removed may be', async () => {
+      const t = await withThree();
+      const week = {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [
+          merge(PAGE, B),
+          { ...way('a', PAGE), when: 'a happens' },
+          { ...way('c', C), when: 'c happens' },
+        ],
+      };
+      await t.queue.stageReflect('b1', week);
+      // The look drops what is about a removed page by itself: nobody said no to it.
+      await t.actions.set(one(), C, 'removed');
+      await t.actions.accept(one(), [], waiting(t));
+      expect(waiting(t)).toEqual([]);
+      expect(await t.queue.stageReflect('b1', week)).toBe(1);
+      expect(t.queue.staged('b1')[0].ways).toMatchObject([{ known: C }]);
+    });
+
+    it('of the weekly look, left out when it was no longer possible, may be proposed again', async () => {
+      const t = await withThree();
+      const week = {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [merge(PAGE, B), merge(PAGE, C)],
+      };
+      await t.queue.stageReflect('b1', week);
+      await t.actions.set(one(), B, 'pinned');
+      await t.actions.accept(one(), [], waiting(t));
+      expect(waiting(t)).toEqual([]);
+      await t.actions.set(one(), B, null);
+      expect(await t.queue.stageReflect('b1', week)).toBe(1);
+      expect(t.queue.staged('b1')[0].ways).toMatchObject([
+        { merge: { keep: PAGE, drop: [B] } },
+      ]);
+    });
+
+    it('left out, it changes nothing', async () => {
+      const t = await withThree();
+      const [m] = await stage(t, 'merges', [merge(PAGE, B)]);
+      const before = await commits();
+      expect(await t.actions.accept(one(), [], [m])).toMatchObject({ left: 0 });
+      expect(await commits()).toBe(before);
+      expect(waiting(t)).toEqual([]);
+    });
   });
 });
 

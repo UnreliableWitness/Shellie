@@ -91,6 +91,7 @@ const defaults: FakeHandlers = {
     ways: [],
     training: { state: 'idle', done: 0, of: 0, reason: null },
     staged: [],
+    week: { proven: [], doubtful: [], cameBack: [] },
   }),
   'brain:ways:survey': () => ({
     work: 0,

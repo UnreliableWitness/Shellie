@@ -10,6 +10,7 @@ import type { ZodType } from 'zod';
 import { split } from '../../../shared/projectPages';
 import { compareNames } from '../../../shared/text';
 import {
+  canFold,
   installPart,
   isWayPage,
   isWayPath,
@@ -66,6 +67,10 @@ const setOf = (data: Record<string, unknown>): 'pinned' | 'removed' | null =>
 /** Whether the page with this front matter is a way: a brain's own page can have the name of one. */
 const isWay = (page: string, data: Record<string, unknown>): boolean =>
   isWayPage({ path: page, type: str(data.type) });
+
+/** The page a removed way was merged into, as its front matter says; on any other page an `into` is a leftover. */
+const intoOf = (data: Record<string, unknown>): string | null =>
+  setOf(data) === 'removed' ? wayPath(str(data.into) ?? '') : null;
 
 /** `page` as a path a way's page can have; null for any other path (it may come from a window or an agent's answer). */
 const wayPath = (page: string): string | null => {
@@ -149,26 +154,92 @@ export async function findUse(
   );
 }
 
-/** The brain's ways, by path, each with the pieces of work it was seen in and its record; a page that cannot be read is left out. */
-export async function readWays(dir: string): Promise<WayRow[]> {
+type Front = Record<string, unknown>;
+
+/**
+ * The live way each merged page counts for. A page merged into one that was itself merged away goes on once more, no
+ * further; one that ends nowhere, or goes round, counts for nobody and is not in it.
+ */
+function mergedInto(
+  pages: readonly { page: string; data: Front }[],
+): Map<string, string> {
+  const ways = new Map(pages.map((w) => [w.page, w.data]));
+  const isLive = (page: string) => {
+    const data = ways.get(page);
+    return data !== undefined && setOf(data) !== 'removed';
+  };
+  const out = new Map<string, string>();
+  for (const [page, data] of ways) {
+    const first = intoOf(data);
+    if (first === null) continue;
+    const target = isLive(first) ? first : intoOf(ways.get(first) ?? {});
+    if (target !== null && isLive(target)) out.set(page, target);
+  }
+  return out;
+}
+
+/** The pages that are ways, by path; one that cannot be read is left out. */
+async function readPages(
+  dir: string,
+): Promise<{ page: string; data: Front; body: string }[]> {
+  const pages = await wayPaths(dir).catch(() => []);
+  const read = await mapAtOnce(pages, async (page) => {
+    const text = await readText(dir, page).catch(() => null);
+    if (text === null) return null;
+    const { data, body } = splitFrontmatter(text);
+    return data !== null && isWay(page, data) ? { page, data, body } : null;
+  });
+  return read
+    .filter((r) => r !== null)
+    .sort((a, b) => compareNames(a.page, b.page));
+}
+
+/**
+ * Asks for the live way a merged page counts for (`WayRow.into`); null for any other page. The pages are read once, at
+ * the first question: make one for each pass that writes nothing in between.
+ */
+export function liveIntoOf(
+  dir: string,
+): (page: string) => Promise<string | null> {
+  let into: Promise<Map<string, string>> | undefined;
+  return async (page) =>
+    (await (into ??= readPages(dir).then(mergedInto))).get(
+      wayPath(page) ?? '',
+    ) ?? null;
+}
+
+/** How many live ways the brain has, from their pages alone. */
+export const countLive = async (dir: string): Promise<number> =>
+  (await readPages(dir)).filter((w) => setOf(w.data) !== 'removed').length;
+
+/**
+ * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
+ * into it included; a page that cannot be read is left out. With them the uses and the sightings that were read for it.
+ */
+export async function readWaysAndRecords(
+  dir: string,
+): Promise<{ ways: WayRow[]; uses: WayUse[]; sightings: Sighting[] }> {
   const [pages, sightings, uses] = await Promise.all([
-    wayPaths(dir).catch(() => []),
+    readPages(dir),
     readSightings(dir),
     readUses(dir),
   ]);
-  // page -> work -> its title: one piece of work on two computers counts once.
+  const into = mergedInto(pages);
+  // page -> work -> its title: one piece of work on two computers, or seen in two ways that are one now, counts once.
   const seen = new Map<string, Map<string, string>>();
   for (const s of sightings)
-    for (const page of s.ways) {
+    for (const page of [
+      ...s.ways,
+      ...s.ways.flatMap((p) => into.get(p) ?? []),
+    ]) {
       const works = seen.get(page) ?? new Map<string, string>();
       works.set(s.work, s.title);
       seen.set(page, works);
     }
-  const rows = await mapAtOnce(pages, async (page): Promise<WayRow | null> => {
-    const text = await readText(dir, page).catch(() => null);
-    if (text === null) return null;
-    const { data, body } = splitFrontmatter(text);
-    if (data === null || !isWay(page, data)) return null;
+  const ways = pages.map(({ page, data, body }): WayRow => {
+    const merged = pages.flatMap((w) =>
+      into.get(w.page) === page ? [w.page] : [],
+    );
     const works = seen.get(page) ?? new Map<string, string>();
     const steps = stepsOf(body);
     const changed = str(data.changed);
@@ -178,18 +249,23 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       when: str(data.when) ?? '',
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), uses, page, changed),
-      record: wayRecord(page, steps.length, uses, changed),
+      state: wayState(setOf(data), uses, page, changed, merged),
+      record: wayRecord(page, steps.length, uses, changed, merged),
       changed,
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
+      into: into.get(page) ?? null,
+      ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
+      merged,
       loose: !readsAsSteps(body),
     };
   });
-  return rows
-    .filter((r) => r !== null)
-    .sort((a, b) => compareNames(a.page, b.page));
+  return { ways, uses, sightings };
 }
+
+/** The ways of `readWaysAndRecords` alone. */
+export const readWays = async (dir: string): Promise<WayRow[]> =>
+  (await readWaysAndRecords(dir)).ways;
 
 /**
  * How a way's page is now, by its path. `gone`: no such page, or no way any more; `unreadable`: it is there, but its file
@@ -290,9 +366,9 @@ type LearnedHow = {
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
  * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_ADDED_MESSAGE with a new page, which a person let in: a clash with a
  * colleague's page must not lose it. A page that is there is never rewritten. A known way whose page is gone is
- * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
- * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
- * was dropped). Run with the brain's git held.
+ * new when it has steps; one merged into another counts for that one; one a person removed, or whose page cannot be
+ * read, is dropped. An earlier sighting of the same work on this computer is replaced, its ways joined. Per work: the
+ * pages its sighting names, and the page of each way (null: it was dropped). What a review showed is a sighting of its own (`sightingFile`). Run with the brain's git held.
  */
 export async function keepLearnedMany(
   git: Git,
@@ -308,6 +384,7 @@ export async function keepLearnedMany(
     ),
   );
   const byKey = new Map<string, string | null>();
+  const intoOfMerged = liveIntoOf(dir);
   const pageOf = async (w: LearnedWork['ways'][number]) => {
     const earlier = w.known === null ? undefined : byKey.get(w.known);
     if (earlier !== undefined) return earlier;
@@ -317,7 +394,8 @@ export async function keepLearnedMany(
       const { data } = splitFrontmatter(text);
       if (data === null) return null;
       // The brain's own page has the name now: the way's is gone.
-      if (isWay(known, data)) return setOf(data) !== 'removed' ? known : null;
+      if (isWay(known, data))
+        return setOf(data) === 'removed' ? intoOfMerged(known) : known;
     }
     // Only seen again, and there is nothing left to have seen.
     if (!w.steps.length) return null;
@@ -335,7 +413,7 @@ export async function keepLearnedMany(
       if (w.key !== undefined) byKey.set(w.key, page);
       pages.push(page);
     }
-    const file = sightingFile(work, o.install);
+    const file = sightingFile(work, o.install, from);
     const before =
       (sightings.get(file) ?? sightingOf(await readText(dir, file)))?.ways ??
       [];
@@ -395,7 +473,10 @@ async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
 }
 
 /** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
-function joinUsed(had: WayUse['ways'], now: WayUse['ways']): WayUse['ways'] {
+export function joinUsed(
+  had: WayUse['ways'],
+  now: WayUse['ways'],
+): WayUse['ways'] {
   const ways = new Map(had.map((w) => [w.page, w]));
   for (const w of now) {
     const before = ways.get(w.page);
@@ -454,6 +535,17 @@ export async function endUse(
   return putUse(git, dir, { ...use, work, install, end, endAt: at });
 }
 
+/** The top of a page's text, to be changed, and what is under it; null when it cannot be read. */
+function openPage(text: string): { front: Document; body: string } | null {
+  const parts = split(text);
+  const front = parts && parseDocument(parts.front);
+  return front && !front.errors.length && isMap(front.contents)
+    ? { front, body: parts.body }
+    : null;
+}
+const pageText = (front: Document, body: string): string =>
+  `---\n${front.toString({ lineWidth: 0 })}---\n\n${body.trim()}\n`;
+
 /** Changes a way's page (its front matter, and its text when `change` returns one) and commits it alone. */
 async function changeWay(
   git: Git,
@@ -468,22 +560,22 @@ async function changeWay(
   // One whose top cannot be read is told apart below.
   if (rel === null || text === null || (data && !isWay(rel, data)))
     throw new Error(NO_WAY);
-  const parts = split(text);
-  const front = parts && parseDocument(parts.front);
-  if (!front || front.errors.length || !isMap(front.contents))
+  const open = openPage(text);
+  if (!open)
     throw new Error(`The top of ${rel} cannot be read; correct it by hand.`);
-  const body = change(front) ?? parts.body;
+  const body = change(open.front) ?? open.body;
   await writeAndCommit(
     git,
     dir,
-    new Map([
-      [rel, `---\n${front.toString({ lineWidth: 0 })}---\n\n${body.trim()}\n`],
-    ]),
+    new Map([[rel, pageText(open.front, body)]]),
     message,
   );
 }
 
-/** A person pins or removes a way, or takes that back (null). Run with the brain's git held. */
+/**
+ * A person pins or removes a way, or takes that back (null): then a merged one is a way of its own again. Run with the
+ * brain's git held.
+ */
 export const setWay = (
   git: Git,
   dir: string,
@@ -491,6 +583,9 @@ export const setWay = (
   set: 'pinned' | 'removed' | null,
 ): Promise<void> =>
   changeWay(git, dir, page, WAY_SET_MESSAGE, (front) => {
+    // Removed once more, a merged page stays merged.
+    if (set !== 'removed' || front.get('set') !== 'removed')
+      front.delete('into');
     if (set === null) front.delete('set');
     else front.set('set', set);
   });
@@ -521,4 +616,51 @@ export async function saveWay(
     front.set('setBy', 'person');
     return steps;
   });
+}
+
+/**
+ * Makes one way of several, as a person said: `keep` stays as it is; the pages in `drop` keep their words, but are
+ * removed and say they went `into` it, so what is seen and used of them counts for it. One commit; none when all of it
+ * is so already. False, and nothing written, when `keep` is not a live way, or `drop` is empty or holds a way that cannot
+ * be folded into it (`canFold`), or a page that is gone or cannot be read. Run with the brain's git held.
+ */
+export async function mergeWays(
+  git: Git,
+  dir: string,
+  keep: string,
+  drop: string[],
+  { today }: Pick<LearnedHow, 'today' | 'at'>,
+): Promise<boolean> {
+  const into = wayPath(keep);
+  if (into === null || !drop.length) return false;
+  if ((await wayPageState(dir, into)) !== 'live') return false;
+  const intoOfMerged = liveIntoOf(dir);
+  const files = new Map<string, string>();
+  for (const page of new Set(drop)) {
+    const rel = wayPath(page);
+    if (rel === null) return false;
+    const text = await readText(dir, rel).catch(() => null);
+    if (text === null) return false;
+    const { data } = splitFrontmatter(text);
+    const open = openPage(text);
+    if (!data || !open || !isWay(rel, data)) return false;
+    const state = setOf(data);
+    const way = {
+      page: rel,
+      state,
+      setByPerson: data.setBy === 'person',
+      into: state === 'removed' ? await intoOfMerged(rel) : null,
+    };
+    if (!canFold(way, { page: into, state: null })) return false;
+    // It counts for `keep` already.
+    if (state === 'removed') continue;
+    const { front, body } = open;
+    front.set('set', 'removed');
+    front.set('setBy', 'person');
+    front.set('into', into);
+    front.set('last_updated', today);
+    files.set(rel, pageText(front, body));
+  }
+  if (files.size) await writeAndCommit(git, dir, files, WAY_CHANGED_MESSAGE);
+  return true;
 }

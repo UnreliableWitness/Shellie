@@ -6,6 +6,7 @@ import {
   azureReady,
   ontologyReady,
   writeReady,
+  reviewReady,
   type Brain,
 } from '../../shared/brain';
 import { MAX_BOOK_ATTEMPTS } from './bookPass';
@@ -21,12 +22,16 @@ function lastMonday(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
 }
 
+/** Whether what a brain does once a week, from Monday on, was not done yet in `at`'s week. */
+const isWeekDue = (last: string | null, at: Date): boolean =>
+  !last || Date.parse(last) < lastMonday(at).getTime();
+
 /** One automatic pass of a brain, asked from the second check on for live brains this machine runs. */
 export type BrainPass = {
   /** For the log: `[brain] <name> pass failed`. */
   name: string;
   /** Whether the brain is due for the pass; absent: every brain. */
-  due?: (b: Brain) => boolean;
+  due?: (b: Brain, at: Date) => boolean;
   /** Starts the pass; settles once it is queued, skipped or saved. */
   run: (id: string) => Promise<unknown>;
   /** Whether the pass's job of the brain is queued, running or paused, or its result not saved yet. */
@@ -44,6 +49,8 @@ type PassHooks = Pick<BrainPass, 'run' | 'running'>;
  * - reads: a brain on templates v10 with `writeLongReads` on gets its next long read looked for.
  * - tidy: a brain on templates v11 with `tidyByItself` on gets a tidy queued when nothing runs for it.
  * - ontology: a brain on templates v18 gets its proposal or its next back-fill batch asked when nothing runs for it.
+ * - reflect: a brain on templates v25 has its ways of working looked at together once a week, on Monday or the next time
+ *   the app is open after one it missed, when nothing runs for it; the weekly digest's switch says nothing of it.
  */
 export function brainPasses(h: {
   /** Whether a job of the brain runs. */
@@ -54,6 +61,8 @@ export function brainPasses(h: {
   tidy: PassHooks;
   /** Absent: no ontology passes. */
   ontology?: PassHooks;
+  /** Absent: no weekly look at the ways. */
+  reflect?: PassHooks;
 }): BrainPass[] {
   return [
     {
@@ -83,6 +92,18 @@ export function brainPasses(h: {
             name: 'ontology',
             due: (b: Brain) => ontologyReady(b) && !h.running(b.id),
             ...h.ontology,
+          },
+        ]
+      : []),
+    ...(h.reflect
+      ? [
+          {
+            name: 'reflect',
+            due: (b: Brain, at: Date) =>
+              reviewReady(b) &&
+              isWeekDue(b.lastReflectAt, at) &&
+              !h.running(b.id),
+            ...h.reflect,
           },
         ]
       : []),
@@ -172,7 +193,7 @@ export function startBrainScheduler(d: {
       if (
         b.options.weeklyDigest &&
         digested.get(b.id) !== monday &&
-        (!b.lastDigestAt || Date.parse(b.lastDigestAt) < monday) &&
+        isWeekDue(b.lastDigestAt, at) &&
         !d.running(b.id)
       ) {
         digested.set(b.id, monday);
@@ -184,7 +205,7 @@ export function startBrainScheduler(d: {
       }
       for (const p of launch ? [] : d.passes) {
         const key = `${p.name}:${b.id}`;
-        if ((p.due && !p.due(b)) || passing.has(key) || p.running(b.id))
+        if ((p.due && !p.due(b, at)) || passing.has(key) || p.running(b.id))
           continue;
         passing.add(key);
         void p

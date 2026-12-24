@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   stagedKey,
   WaysQueue,
+  type ReviewWork,
   type Watched,
   type WorkToLearn,
 } from './WaysQueue';
@@ -396,5 +397,244 @@ describe('WaysQueue', () => {
     expect((await fs.readdir(dir))[0]).toMatch(/^ways\.json\.corrupt-/);
     await q.add(work());
     expect(q.pending()).toHaveLength(1);
+  });
+});
+
+describe('the reviews that wait', () => {
+  const review = (over: Partial<ReviewWork> = {}): ReviewWork => ({
+    brainId: 'b1',
+    work: 'item-7',
+    title: 'Fix the import',
+    taskId: 't1',
+    buildId: null,
+    by: 'person',
+    since: '2026-12-24T12:00:00.000Z',
+    ...over,
+  });
+  const watched: Watched = {
+    brainId: 'b1',
+    work: 'item-7',
+    taskId: 't1',
+    buildId: null,
+    since: '2026-12-24T12:00:00.000Z',
+  };
+  const withOne = async () => {
+    const q = new WaysQueue(file);
+    await q.unwatch(watched, review());
+    return q;
+  };
+
+  it('are put there in the write that ends the watch, once per work, over a restart', async () => {
+    const q = new WaysQueue(file);
+    await q.done('b1', 'item-7', [], 'person', watched);
+    await q.unwatch(watched, review());
+    await q.unwatch(watched, review({ title: 'Again' }));
+    await q.unwatch({ ...watched, brainId: 'b2' }, review({ brainId: 'b2' }));
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.watched()).toEqual([]);
+    expect(next.reviews('b1')).toEqual([review()]);
+    expect(next.reviews()).toHaveLength(2);
+  });
+
+  it('are let go of after three failed reads, or two failed jobs', async () => {
+    const q = await withOne();
+    await q.reviewUnread('b1', 'item-7');
+    await q.reviewUnread('b1', 'item-7');
+    expect(q.reviews()).toEqual([review()]);
+    await q.reviewUnread('b1', 'item-7');
+    expect(q.reviews()).toEqual([]);
+    await q.unwatch(watched, review());
+    await q.reviewUnread('b1', 'item-7');
+    await q.reviewFailed('b1', 'item-7');
+    expect(q.reviews()).toHaveLength(1);
+    await q.reviewFailed('b1', 'item-7');
+    expect(q.reviews()).toEqual([]);
+  });
+
+  it('leave with what they showed in one write, and leave the work’s sessions alone', async () => {
+    const q = await withOne();
+    await q.add(work());
+    await q.reviewDone('b1', 'item-7', {
+      title: 'Fix the import',
+      ways: [way],
+    });
+    expect(q.reviews()).toEqual([]);
+    expect(q.pending()).toEqual([work()]);
+    expect(q.staged('b1')).toMatchObject([
+      { work: 'item-7', title: 'Fix the import', from: 'review', ways: [way] },
+    ]);
+    await q.reviewDone('b1', 'item-7');
+    expect(q.staged('b1')).toHaveLength(1);
+  });
+
+  it('are dropped with the watched work of a brain that is gone', async () => {
+    const q = await withOne();
+    await q.done('b1', 'item-8', [], 'person', { ...watched, work: 'item-8' });
+    const gone = { ...watched, brainId: 'gone' };
+    await q.unwatch(gone, review({ brainId: 'gone' }));
+    await q.done('gone', 'item-8', [], 'person', { ...gone, work: 'item-8' });
+    await q.dropUnknown((id) => id === 'b1');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.reviews()).toEqual([review()]);
+    expect(next.watched()).toEqual([{ ...watched, work: 'item-8' }]);
+  });
+
+  it('are none in a file from before, whose other parts stay', async () => {
+    const staged = [
+      {
+        id: 's',
+        work: 'w',
+        title: 'One',
+        from: 'finish',
+        ways: [{ id: 'w', ...way }],
+      },
+    ];
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [{ ...work(), failures: 0 }],
+        givenUp: [],
+        read: {},
+        staged: { b1: staged },
+        watched: [watched],
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.reviews()).toEqual([]);
+    expect(q.pending()).toEqual([work()]);
+    expect(q.staged('b1')).toEqual(staged);
+    expect(q.watched()).toEqual([watched]);
+  });
+});
+
+describe('the proposals of the weekly look', () => {
+  const [A, B, C] = ['a', 'b', 'c'].map((x) => `wiki/way-${x}.md`);
+  const merge = (keep: string, ...drop: string[]) => ({
+    known: keep,
+    when: 'it is kept',
+    steps: [],
+    ends: '',
+    merge: { keep, drop },
+  });
+  const sharper = (page: string, when: string) => ({
+    ...way,
+    known: page,
+    when,
+  });
+  const WEEK = { work: 'reflect-2026-w52', title: 'The weekly look' };
+
+  it('wait under one entry per week, each once', async () => {
+    const q = new WaysQueue(file);
+    expect(
+      await q.stageReflect('b1', {
+        ...WEEK,
+        ways: [merge(A, B, C), sharper(A, 'It is late.')],
+      }),
+    ).toBe(2);
+    const first = structuredClone(q.staged('b1'));
+    expect(first).toMatchObject([{ ...WEEK, from: 'reflect' }]);
+    // The same again, said a little otherwise, and one more.
+    expect(
+      await q.stageReflect('b1', {
+        ...WEEK,
+        ways: [
+          merge(A, C, B),
+          sharper(A, 'it is  late'),
+          sharper(A, 'it is lost'),
+        ],
+      }),
+    ).toBe(1);
+    const [entry, ...others] = q.staged('b1');
+    expect(others).toEqual([]);
+    expect(entry.id).toBe(first[0].id);
+    expect(entry.ways.slice(0, 2)).toEqual(first[0].ways);
+    expect(entry.ways[2]).toMatchObject({ known: A, when: 'it is lost' });
+    // Over a restart, and in the next week.
+    const next = new WaysQueue(file);
+    const later = { ...WEEK, work: 'reflect-2026-w53' };
+    expect(
+      await next.stageReflect('b1', { ...later, ways: [merge(A, B, C)] }),
+    ).toBe(0);
+    expect(next.staged('b1')).toHaveLength(1);
+    expect(
+      await next.stageReflect('b1', { ...later, ways: [merge(A, B)] }),
+    ).toBe(1);
+    expect(next.staged('b1').map((s) => s.work)).toEqual([
+      WEEK.work,
+      later.work,
+    ]);
+  });
+
+  it('are never put aside again once a person left them out, over a restart too', async () => {
+    const q = new WaysQueue(file);
+    const all = [
+      merge(A, B, C),
+      merge(B, C),
+      sharper(A, 'it is late'),
+      sharper(B, 'it is late'),
+    ];
+    await q.stageReflect('b1', { ...WEEK, ways: all });
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    // The first and the third left out, the others taken.
+    await q.clearStaged('b1', ids, new Map(), [ids[0], ids[2]]);
+    const next = new WaysQueue(file);
+    const later = { ...WEEK, work: 'reflect-2026-w53' };
+    expect(
+      await next.stageReflect('b1', {
+        ...later,
+        ways: [merge(A, C, B), sharper(A, 'It is late.'), ...all],
+      }),
+    ).toBe(2);
+    expect(next.staged('b1')[0].ways).toMatchObject([all[1], all[3]]);
+    // Another brain's are its own.
+    expect(await next.stageReflect('b2', { ...later, ways: all })).toBe(4);
+  });
+
+  it('remembers the 200 newest that were left out', async () => {
+    const q = new WaysQueue(file);
+    const many = Array.from({ length: 201 }, (_, i) => sharper(A, `case ${i}`));
+    await q.stageReflect('b1', { ...WEEK, ways: many });
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    await q.clearStaged('b1', ids, new Map(), ids);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: many })).toBe(1);
+    expect(q.staged('b1')[0].ways).toMatchObject([{ when: 'case 0' }]);
+  });
+
+  it('remembers nothing of what sessions showed', async () => {
+    const q = new WaysQueue(file);
+    const change = sharper(A, 'it is late');
+    await q.stageDone(
+      'b1',
+      { work: 'w1', title: 'One', from: 'finish', ways: [change] },
+      [],
+    );
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    await q.clearStaged('b1', ids, new Map(), ids);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: [change] })).toBe(1);
+  });
+
+  it('are not the same as a way seen again, and leave what else waits alone', async () => {
+    const q = new WaysQueue(file);
+    await q.stageDone(
+      'b1',
+      {
+        work: 'w1',
+        title: 'One',
+        from: 'finish',
+        ways: [{ ...sharper(A, 'it is late'), steps: [] }],
+      },
+      [],
+    );
+    const before = structuredClone(q.staged('b1'));
+    expect(
+      await q.stageReflect('b1', { ...WEEK, ways: [sharper(A, 'it is late')] }),
+    ).toBe(1);
+    expect(q.staged('b1')[0]).toEqual(before[0]);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: [] })).toBe(0);
+    expect(q.staged('b1')).toHaveLength(2);
   });
 });

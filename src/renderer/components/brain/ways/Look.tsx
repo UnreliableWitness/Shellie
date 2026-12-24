@@ -19,7 +19,7 @@ import {
 import { settled, type useLookState } from './lookStore';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
-import { SeenIn, Worded, WayText } from './WayText';
+import { SeenIn, UsedIn, Worded, WayText } from './WayText';
 import {
   changeDraft,
   cleanWords,
@@ -30,12 +30,24 @@ import {
   type WayDraft,
 } from './wayWords';
 
-const LISTS: readonly [ReviewRow['kind'], string, string | null][] = [
+/** Each group with a line under its name, or a tip beside it. */
+const LISTS: readonly [
+  ReviewRow['kind'],
+  string,
+  string | null,
+  (string | null)?,
+][] = [
   ['new', 'New', null],
   [
     'change',
     'Proposed changes',
     'A tick replaces the way the brain has with the one proposed.',
+  ],
+  [
+    'merge',
+    'Make one way of these',
+    null,
+    'The other ways are kept as removed pages. What was seen and used of them counts for the way that stays. You can put one back from Removed.',
   ],
   [
     'again',
@@ -88,6 +100,9 @@ export function Look({
   const wordsOf = (r: ReviewRow): WayWords =>
     drafts.get(r.key) ?? words.get(r.key) ?? r;
   const states = rowStates(rows, opened ?? new Map(), ticks);
+  const byPage = new Map(view.ways.map((w) => [w.page, w]));
+  /** Those a person can tick now. */
+  const open = rows.filter((r) => !r.lost && states.get(r.key) !== 'held');
   const inState = (state: RowState) =>
     rows.filter((r) => states.get(r.key) === state);
   const kept = inState('ticked');
@@ -110,9 +125,7 @@ export function Look({
     }
     if (!canSend || !busy) pressed.current = false;
   }, [canSend, busy, onDone]);
-  const unfinished = kept.find(
-    (r) => r.kind !== 'again' && lacking(wordsOf(r)),
-  );
+  const unfinished = kept.find((r) => hasWords(r) && lacking(wordsOf(r)));
 
   const accept = async () => {
     if (busy) return;
@@ -149,15 +162,22 @@ export function Look({
       </h2>
       <p>
         {rows.length > 0
-          ? 'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain.'
+          ? 'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain. A way from a review comes from what a colleague wrote on a pull request.'
           : 'The sessions showed only ways that were removed from the brain.'}
       </p>
-      {LISTS.map(([kind, name, note]) => {
+      {LISTS.map(([kind, name, note, tip]) => {
         const of = rows.filter((r) => r.kind === kind);
         return (
           of.length > 0 && (
             <div key={kind} className="brain-ways-list">
-              <h3 id={`${id}-${kind}`}>{name}</h3>
+              <div>
+                <h3 id={`${id}-${kind}`}>{name}</h3>
+                {tip && (
+                  <HelpTip label={name}>
+                    <p>{tip}</p>
+                  </HelpTip>
+                )}
+              </div>
               {note && <p className="muted small">{note}</p>}
               <ul
                 className="brain-ways-review"
@@ -167,7 +187,8 @@ export function Look({
                   <LookRow
                     key={r.key}
                     row={r}
-                    now={view.ways.find((w) => w.page === r.page) ?? null}
+                    now={byPage.get(r.page ?? '') ?? null}
+                    others={r.drop.flatMap((page) => byPage.get(page) ?? [])}
                     words={words.get(r.key) ?? r}
                     draft={drafts.get(r.key) ?? null}
                     onDraft={(patch) =>
@@ -253,14 +274,15 @@ export function Look({
                     : 'Leave all of them out'}
             </button>
           )}
-          {rows.length > 0 && (
+          {open.length > 0 && (
             <span className="muted small">
-              {`${kept.length} of ${rows.length - inState('held').length} ticked`}
+              {`${kept.length} of ${open.length} ticked`}
               <HelpTip label="What is ticked">
                 <p>
                   How many of the ways listed here go into the brain. A way
                   found in more than one task counts once. A change that you are
-                  asked about after another is not counted.
+                  asked about after another is not counted, nor is a row that is
+                  no longer possible.
                 </p>
                 <p>
                   A way you leave out is gone for good. One you have not touched
@@ -309,9 +331,46 @@ function StillWaits({ waits, rows }: { waits: Waits; rows: ReviewRow[] }) {
   );
 }
 
+/** Whether a row has words a person can change before it goes in. */
+const hasWords = (r: ReviewRow): boolean =>
+  !r.lost && (r.kind === 'new' || r.kind === 'change');
+
+/** Where a row comes from: the tasks it was seen in, the reviews that asked for it, the weekly look. */
+const From = ({ row: { tasks, reviews, weekly } }: { row: ReviewRow }) => (
+  <div className="brain-ways-from">
+    {tasks.length > 0 && <SeenIn tasks={tasks} named />}
+    {reviews.length > 0 && (
+      <span className="muted small">
+        {`From the review of: ${reviews.map((r) => r.title).join(', ')}`}
+      </span>
+    )}
+    {weekly && (
+      <span className="muted small">From the weekly look at the ways</span>
+    )}
+  </div>
+);
+
+/** A way that would be folded into another. */
+function Other({ way }: { way: WayRow }) {
+  const id = useId();
+  return (
+    <li aria-labelledby={id}>
+      <p id={id}>
+        <Worded text={whenLine(way)} />
+      </p>
+      <UsedIn record={way.record} />
+      <details className="brain-ways-steps">
+        <summary className="muted small">Show steps</summary>
+        <WayText steps={way.steps} ends={way.ends} />
+      </details>
+    </li>
+  );
+}
+
 function LookRow({
   row,
   now,
+  others,
   words,
   draft,
   onDraft,
@@ -323,6 +382,8 @@ function LookRow({
   row: ReviewRow;
   /** The way as the brain has it. */
   now: WayRow | null;
+  /** The ways a merge would fold into it. */
+  others: WayRow[];
   words: WayWords;
   draft: WayDraft | null;
   onDraft: (patch: Partial<WayDraft> | null) => void;
@@ -335,7 +396,9 @@ function LookRow({
 }) {
   const id = useId();
   const opener = useOpener(draft !== null);
-  const change = row.kind === 'change' ? now : null;
+  const { kind, lost } = row;
+  const change = kind === 'change' ? now : null;
+  const noted = state === 'held' || state === 'waited' || late || lost;
   const otherWhen = change && whenOf(change.when) !== whenOf(words.when);
   const marks = change && stepMarks(change.steps, (draft ?? words).steps);
   const own = draft ? (
@@ -372,12 +435,8 @@ function LookRow({
         <input
           type="checkbox"
           checked={state === 'ticked'}
-          disabled={state === 'held'}
-          aria-describedby={
-            state === 'held' || state === 'waited' || late
-              ? `${id}-note`
-              : undefined
-          }
+          disabled={state === 'held' || lost}
+          aria-describedby={noted ? `${id}-note` : undefined}
           onChange={(e) => onTick(e.target.checked)}
         />
         <strong id={id}>
@@ -385,7 +444,7 @@ function LookRow({
         </strong>
       </label>
       <div className="brain-ways-found">
-        {(state === 'held' || state === 'waited' || late) && (
+        {noted && (
           <p id={`${id}-note`} className="small">
             {late && (
               <span className="tag tag-warn">New since you opened this</span>
@@ -398,9 +457,39 @@ function LookRow({
             {late && state === 'held' && ' '}
             {state === 'held' &&
               'Only one change of a way is taken at a time. You are asked about this one after.'}
+            {lost && (late || state === 'waited') && ' '}
+            {lost &&
+              (kind === 'merge' ? (
+                <span className="tag tag-warn">No longer possible</span>
+              ) : (
+                'This change was for a way that has since been folded into another.'
+              ))}
           </p>
         )}
-        {change ? (
+        {kind === 'merge' && (
+          <>
+            {now && (
+              <>
+                <WayText steps={now.steps} ends={now.ends} />
+                <UsedIn record={now.record} />
+              </>
+            )}
+            {others.length > 0 && (
+              <>
+                <p id={`${id}-others`}>Would be folded into it:</p>
+                <ul
+                  className="brain-ways-others"
+                  aria-labelledby={`${id}-others`}
+                >
+                  {others.map((w) => (
+                    <Other key={w.page} way={w} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        )}
+        {change && !lost && (
           <div className="brain-ways-beside">
             <div role="group" aria-label="As the brain has it">
               <h4 className="muted small">As the brain has it</h4>
@@ -420,12 +509,11 @@ function LookRow({
               {own}
             </div>
           </div>
-        ) : (
-          row.kind === 'new' && own
         )}
+        {kind === 'new' && own}
         <div className="brain-way-foot">
-          <SeenIn tasks={row.tasks} named />
-          {row.kind !== 'again' && !draft && (
+          <From row={row} />
+          {hasWords(row) && !draft && (
             <button
               ref={opener}
               type="button"
@@ -439,11 +527,11 @@ function LookRow({
               Change the words
             </button>
           )}
-          {row.kind !== 'again' && state === 'unticked' && (
+          {kind !== 'again' && state === 'unticked' && (
             <span className="muted small">Left out</span>
           )}
           {/* One button for both, so the keyboard stays on it. */}
-          {row.kind !== 'again' && (
+          {kind !== 'again' && (
             <button
               id={`${id}-out`}
               type="button"

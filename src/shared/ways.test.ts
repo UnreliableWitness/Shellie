@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SightingSchema,
+  StagedSchema,
   WAY_LIMITS,
   WayStepSchema,
   isWayPage,
@@ -18,10 +19,13 @@ import {
   wayState,
   waySlug,
   wayTitle,
+  waysWeek,
   whenOf,
   branchWork,
   workKey,
+  type Sighting,
   type WayEnd,
+  type WayRow,
   type WayStep,
   type WayUse,
   readsAsSteps,
@@ -96,6 +100,34 @@ describe('wayState', () => {
     expect(state(both, null, day(7))).toBe('proven');
   });
 
+  it('is proven with the good ends of a way merged into it, never doubtful by its bad ones', () => {
+    const other = 'wiki/way-other.md';
+    const of = (page: string, first: number, ...ends: WayEnd[]) =>
+      ended(...ends).map((u, i) => ({
+        ...u,
+        work: `item-${first + i}`,
+        at: day(first + i),
+        endAt: day(first + i),
+        ways: [{ page, steps: [], of: 0 }],
+      }));
+    const merged = (uses: WayUse[]) =>
+      wayState(null, uses, PAGE, null, [other]);
+    const bad = of(other, 10, 'bad', 'bad', 'bad');
+    expect(merged(bad)).toBe('trying');
+    expect(merged([...of(PAGE, 1, 'good', 'good', 'good'), ...bad])).toBe(
+      'proven',
+    );
+    expect(merged([...of(PAGE, 1, 'bad', 'bad'), ...bad])).toBe('trying');
+    expect(
+      merged([...of(PAGE, 1, 'good'), ...of(other, 10, 'good', 'good')]),
+    ).toBe('proven');
+    // Its own bad ends in a row count as before, whatever the other did since.
+    const own = of(PAGE, 1, 'bad', 'bad', 'bad');
+    expect(merged([...own, ...of(other, 10, 'good', 'good', 'good')])).toBe(
+      'doubtful',
+    );
+  });
+
   it("counts no other way's uses, and one work once", () => {
     const uses = ended('bad', 'bad', 'bad');
     expect(wayState(null, uses, 'wiki/way-other.md', null)).toBe('trying');
@@ -133,6 +165,30 @@ describe('wayRecord', () => {
       [open, older],
     ])
       expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
+  });
+
+  it('counts the uses of a way merged into it, each work once, but not by step', () => {
+    const other = 'wiki/way-other.md';
+    const uses = ended('good', 'bad', 'good', 'good').map((u, i) => ({
+      ...u,
+      ways: [
+        [{ page: PAGE, steps: [1], of: 1 }],
+        [{ page: other, steps: [1], of: 1 }],
+        [
+          { page: other, steps: [1], of: 1 },
+          { page: PAGE, steps: [], of: 1 },
+        ],
+        [{ page: other, steps: [1], of: 1 }],
+      ][i],
+    }));
+    expect(wayRecord(PAGE, 1, uses, null, [other])).toMatchObject({
+      used: 4,
+      good: 3,
+      bad: 1,
+      steps: [{ followed: 1, of: 2 }],
+    });
+    expect(wayState(null, uses, PAGE, null)).toBe('trying');
+    expect(wayState(null, uses, PAGE, null, [other])).toBe('proven');
   });
 
   it('counts steps only of uses of a way with as many steps', () => {
@@ -369,6 +425,10 @@ describe('the files of ways of working', () => {
     expect(sightingFile('item-412', 'abcdef0123456789')).toBe(
       'sources/ways/item-412-abcdef01.json',
     );
+    // What its review showed stands beside it.
+    expect(sightingFile('item-412', 'abcdef0123456789', 'review')).toBe(
+      'sources/ways/item-412-abcdef01.review.json',
+    );
   });
 });
 
@@ -420,6 +480,8 @@ describe('a sighting', () => {
   it('keeps the limits of a way', () => {
     expect(WAY_LIMITS).toEqual({
       learned: 3,
+      reviewed: 2,
+      reflected: 5,
       full: 3,
       named: 5,
       steps: 8,
@@ -483,5 +545,170 @@ describe('readsAsSteps', () => {
     expect(
       stepsOf('1. Ask.\n   Needs: `x` *(reaches another system)*')[0].outside,
     ).toBe(true);
+  });
+});
+
+describe('what a weekly look proposes', () => {
+  it('waits for a look, and is never a sighting', () => {
+    const work = { work: 'reflect-2026-w52', title: 'T', from: 'reflect' };
+    expect(StagedSchema.safeParse({ ...work, id: 'a', ways: [] }).success).toBe(
+      true,
+    );
+    const seen = { ...work, format: 1, at: 'x', install: 'y', ways: [] };
+    expect(SightingSchema.safeParse(seen).success).toBe(false);
+    expect(SightingSchema.safeParse({ ...seen, from: 'review' }).success).toBe(
+      true,
+    );
+  });
+});
+
+describe('waysWeek', () => {
+  const NOW = new Date(day(24));
+  const OTHER = 'wiki/way-other.md';
+  const row = (page: string, over: Partial<WayRow> = {}): WayRow => ({
+    page,
+    title: 'A screen changes',
+    when: 'a screen changes',
+    steps: [],
+    ends: '',
+    state: 'trying',
+    record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+    changed: null,
+    setByPerson: false,
+    seenIn: [],
+    into: null,
+    merged: [],
+    loose: false,
+    ...over,
+  });
+  /** Uses of `page`, one per day of December given, each its own work. */
+  const uses = (end: WayEnd, days: number[], page = PAGE): WayUse[] =>
+    days.map((d) => ({
+      ...ended(end)[0],
+      work: `item-${page}-${d}`,
+      at: day(d),
+      endAt: day(d),
+      ways: [{ page, steps: [], of: 0 }],
+    }));
+  const seen = (
+    work: string,
+    on: number,
+    from: Sighting['from'] = 'review',
+    ways: string[] = [PAGE],
+  ): Sighting => ({
+    format: 1,
+    work,
+    title: `Bug ${work}`,
+    at: day(on),
+    install: 'aaaaaaaa',
+    from,
+    ways,
+  });
+  const none = { proven: [], doubtful: [], cameBack: [] };
+
+  it('is empty for no ways and a quiet week', () => {
+    expect(waysWeek([], [], [], NOW)).toEqual(none);
+    expect(
+      waysWeek(
+        [row(PAGE, { state: 'proven' })],
+        uses('good', [1, 2, 3]),
+        [seen('a', 1, 'finish'), seen('b', 2)],
+        NOW,
+      ),
+    ).toEqual(none);
+  });
+
+  it('names what became proven or doubtful through the ends of the last 7 days', () => {
+    expect(
+      waysWeek(
+        [row(PAGE, { state: 'proven' }), row(OTHER, { state: 'doubtful' })],
+        [...uses('good', [1, 2, 20]), ...uses('bad', [1, 2, 18], OTHER)],
+        [],
+        NOW,
+      ),
+    ).toEqual({ proven: [PAGE], doubtful: [OTHER], cameBack: [] });
+  });
+
+  it('takes an end older than 7 days as known before', () => {
+    expect(
+      waysWeek(
+        [row(PAGE, { state: 'proven' })],
+        uses('good', [1, 2, 16]),
+        [],
+        NOW,
+      ),
+    ).toEqual(none);
+  });
+
+  it('counts the good ends of a way merged into it as readWays does', () => {
+    expect(
+      waysWeek(
+        [row(PAGE, { state: 'proven', merged: [OTHER] })],
+        [...uses('good', [1, 2]), ...uses('good', [20], OTHER)],
+        [],
+        NOW,
+      ).proven,
+    ).toEqual([PAGE]);
+  });
+
+  it('lists no pinned or removed way as proven or doubtful', () => {
+    expect(
+      waysWeek(
+        [row(PAGE, { state: 'pinned' }), row(OTHER, { state: 'removed' })],
+        [...uses('good', [20, 21, 22]), ...uses('bad', [20, 21, 22], OTHER)],
+        [],
+        NOW,
+      ),
+    ).toEqual(none);
+  });
+
+  it('counts feedback that came back, a piece of work once', () => {
+    expect(
+      waysWeek(
+        [row(PAGE)],
+        [],
+        [
+          seen('old', 1, 'finish'),
+          seen('a', 20),
+          { ...seen('a', 21), install: 'bbbbbbbb' },
+          seen('b', 22),
+          seen('c', 10),
+          seen('d', 22, 'finish'),
+        ],
+        NOW,
+      ).cameBack,
+    ).toEqual([{ page: PAGE, times: 2 }]);
+  });
+
+  it('does not count the review that brought the way into the brain', () => {
+    const back = (sightings: Sighting[], used: WayUse[] = []) =>
+      waysWeek([row(PAGE)], used, sightings, NOW).cameBack;
+    expect(back([seen('a', 20)])).toEqual([]);
+    // The same work's session does not show it was there before.
+    expect(back([seen('a', 19, 'finish'), seen('a', 20)])).toEqual([]);
+    // Nor does other work seen or done later.
+    expect(back([seen('a', 20), seen('b', 21, 'finish')])).toEqual([]);
+    // The one after it does count.
+    expect(back([seen('a', 20), seen('b', 21)])).toEqual([
+      { page: PAGE, times: 1 },
+    ]);
+    // Used by other work before: it was in the brain.
+    expect(back([seen('a', 20)], uses('good', [2]))).toEqual([
+      { page: PAGE, times: 1 },
+    ]);
+  });
+
+  it('counts a way merged away for the page it went into', () => {
+    expect(
+      waysWeek(
+        [
+          row(PAGE, { merged: [OTHER] }),
+          row(OTHER, { state: 'removed', into: PAGE }),
+        ],
+        [],
+        [seen('old', 1, 'finish'), seen('a', 20, 'review', [OTHER])],
+        NOW,
+      ).cameBack,
+    ).toEqual([{ page: PAGE, times: 1 }]);
   });
 });

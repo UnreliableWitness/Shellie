@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
 import type { WayRow, WayState } from '../../../../shared/ways';
+import { HelpTip } from '../../ui/HelpTip';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { Look } from './Look';
 import { useLookState } from './lookStore';
 import { Training } from './Training';
 import type { Ways } from './useWays';
 import { WayCard } from './WayCard';
-import { changeDraft } from './wayWords';
+import { changeDraft, weekLine } from './wayWords';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -82,6 +83,8 @@ export function BrainWays({
       </div>
     );
 
+  const byPage = new Map(view.ways.map((w) => [w.page, w]));
+  const week = weekLine(view.week);
   const section = (state: WayState, name: string, rows: WayRow[]) => {
     const heading = `${name} · ${rows.length}`;
     const closed =
@@ -118,6 +121,8 @@ export function BrainWays({
                 key={w.page}
                 brainId={brainId}
                 way={w}
+                into={byPage.get(w.into ?? '') ?? null}
+                merged={w.merged.flatMap((page) => byPage.get(page) ?? [])}
                 draft={drafts.get(w.page) ?? null}
                 onDraft={(patch) =>
                   look.update((was) => ({
@@ -172,6 +177,17 @@ export function BrainWays({
         shown={shown}
         reread={reread}
       />
+      {week && (
+        <p>
+          <span>{week}</span>
+          <HelpTip label={week}>
+            <p>
+              Proven and doubtful follow how tasks ended. Feedback came back
+              means a reviewer asked again for something a way already says.
+            </p>
+          </HelpTip>
+        </p>
+      )}
       {SECTIONS.map(([state, name]) => {
         const rows = view.ways.filter((w) => w.state === state);
         return rows.length > 0 && section(state, name, rows);

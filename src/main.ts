@@ -38,7 +38,7 @@ import {
   isJoinLink,
 } from './shared/brainShare';
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
-import type { Repo, Task } from './shared/types';
+import type { PullRequestRef, Repo, Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import {
   connectionIsGithub,
@@ -103,7 +103,9 @@ import {
   createEndsPass,
   createUseEnds,
   startEndsPass,
+  workComments,
 } from './main/brain/ways/ends';
+import { createWaysDigestHook } from './main/brain/ways/digest';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -1621,6 +1623,30 @@ async function boot(): Promise<void> {
       claudeFile: (id) => claudeSessionFile(id),
       opencode: (ids) => openCodeSessions.sessionWork(ids),
     });
+    const buildOf = (id: string) => buildStore?.get(id) ?? undefined;
+    const taskOf = (id: string) => store.state.tasks.find((t) => t.id === id);
+    /** The pull requests of the tracker a task's pull request is in, and its repository there. */
+    const pullsAt = (task: Task, pull: PullRequestRef) => {
+      // One that only the build knows is asked through the task's connection.
+      const at = taskWorkspaces(task).find(
+        ({ pullRequest: p }) =>
+          p?.id === pull.id && p.repositoryId === pull.repositoryId,
+      );
+      const id = pullConnectionId(task, at?.repoId, repos.list());
+      if (!id) throw new Error('its project is no longer connected');
+      return {
+        pulls: trackers.tracker(id).pulls,
+        repo: { place: pull.project, name: pull.repo },
+      };
+    };
+    const wayEnds = createUseEnds({
+      git,
+      brain: (id) => brains.get(id),
+      installId: async () => installIdHere,
+      now: () => new Date(),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      event: (name, props) => telemetry.event(name, props),
+    });
     const waysHooks = createWaysHooks({
       git,
       brainDir: (id) => brainOf(id).path,
@@ -1635,12 +1661,30 @@ async function boot(): Promise<void> {
         const b = brains.get(id);
         return !!b && usesReady(b);
       },
+      comments: workComments({
+        task: taskOf,
+        build: buildOf,
+        reviewed: async (task, pull, opts) => {
+          const { pulls, repo } = pullsAt(task, pull);
+          return pulls.reviewed(repo, pull, opts);
+        },
+      }),
+      canReview: wayEnds.canReview,
+      knows: (id) => brains.get(id) !== undefined,
+      reflectedAt: (id, at) =>
+        brains.patch(id, { lastReflectAt: at.toISOString() }),
+      event: (name, props) => telemetry.event(name, props),
       installId: async () => installIdHere,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       canRun: (id) => {
         const b = brains.get(id);
         return !!b && !b.archived && waysReady(b);
       },
+    });
+    // What changed about the ways this week, in the weekly digest.
+    const waysDigestHook = createWaysDigestHook({
+      brain: (id) => brains.get(id),
+      now: () => new Date(),
     });
     // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
     const mailDecisionsHooks = createMailDecisionsHooks({
@@ -1788,6 +1832,7 @@ async function boot(): Promise<void> {
           relateHooks,
           linkHooks,
           waysHooks,
+          waysDigestHook,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -3034,32 +3079,14 @@ async function boot(): Promise<void> {
         createEndsPass({
           queue: waysQueue,
           now: () => new Date(),
-          task: (id) => store.state.tasks.find((t) => t.id === id),
-          build: (id) => buildStore?.get(id) ?? undefined,
+          task: taskOf,
+          build: buildOf,
           ended: async (task, pull, opts) => {
-            // One that only the build knows is asked through the task's connection.
-            const at = taskWorkspaces(task).find(
-              ({ pullRequest: p }) =>
-                p?.id === pull.id && p.repositoryId === pull.repositoryId,
-            );
-            const id = pullConnectionId(task, at?.repoId, repos.list());
-            if (!id) throw new Error('its project is no longer connected');
-            return trackers
-              .tracker(id)
-              .pulls.ended(
-                { place: pull.project, name: pull.repo },
-                pull,
-                opts,
-              );
+            const { pulls, repo } = pullsAt(task, pull);
+            return pulls.ended(repo, pull, opts);
           },
-          ...createUseEnds({
-            git,
-            brain: (id) => brains.get(id),
-            installId: async () => installIdHere,
-            now: () => new Date(),
-            changed: (brainId) => broadcast('brain:changed', { brainId }),
-            event: (name, props) => telemetry.event(name, props),
-          }),
+          startReviews: () => waysHooks.startReviews(),
+          ...wayEnds,
         }),
       );
       stopBrainScheduler = startBrainScheduler({
@@ -3090,6 +3117,10 @@ async function boot(): Promise<void> {
           ontology: {
             run: ontologyPass.ontologyPass,
             running: ontologyPass.passRunning,
+          },
+          reflect: {
+            run: waysHooks.reflectPass,
+            running: waysHooks.reflectRunning,
           },
         }),
         azurePass: brainAzure.pass,

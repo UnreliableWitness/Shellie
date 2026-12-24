@@ -1058,6 +1058,8 @@ describe('githubPulls.ended', () => {
     return {
       ended: (opts?: { authorCounts?: boolean }) =>
         pulls.ended(repo, { id: 7, repositoryId: 'web' }, opts),
+      reviewed: (opts?: { authorCounts?: boolean }) =>
+        pulls.reviewed(repo, { id: 7, repositoryId: 'web' }, opts),
       calls: gh.calls,
     };
   }
@@ -1232,6 +1234,114 @@ describe('githubPulls.ended', () => {
       });
     },
   );
+
+  describe('reviewed', () => {
+    const line = (over: Row = {}) =>
+      comment({ path: 'src/made-up.ts', ...over });
+    const words = (text: string, file: string | null = null) => ({
+      text,
+      file,
+    });
+
+    it('gives the comments a push followed, oldest first, a line’s with its file', async () => {
+      const { reviewed } = setup({
+        reviews: [
+          review('CHANGES_REQUESTED', {
+            body: ' Whole review ',
+            submitted_at: at(14),
+          }),
+        ],
+        inline: [line({ body: 'On a line', created_at: at(11) })],
+        talk: [
+          comment({ body: 'In the talk' }),
+          comment({ body: 'Too late', created_at: at(16) }),
+          comment({ body: '   ' }),
+        ],
+        pushes: [11, 15],
+      });
+      expect(await reviewed()).toEqual([
+        words('On a line', 'src/made-up.ts'),
+        words('In the talk'),
+        words('Whole review'),
+      ]);
+    });
+
+    it('leaves out a comment no push followed, unless it was closed without merging', async () => {
+      const o = { talk: [comment()], pushes: [11] };
+      expect(await setup(o).reviewed()).toEqual([]);
+      const closed = setup({ talk: [comment()], pull: { merged_at: null } });
+      expect(await closed.reviewed()).toEqual([words('Made-up words')]);
+    });
+
+    it('gives a review asking for changes that stood at the merge, and its lines, without a push', async () => {
+      const { reviewed, ended } = setup({
+        reviews: [review('CHANGES_REQUESTED', { body: 'Whole review' })],
+        inline: [line({ body: 'On a line', pull_request_review_id: 1 })],
+        talk: [comment({ body: 'In the talk' })],
+        pushes: [11],
+      });
+      expect(await ended()).toEqual({ status: 'completed', asked: true });
+      expect(await reviewed()).toEqual([
+        words('Whole review'),
+        words('On a line', 'src/made-up.ts'),
+      ]);
+    });
+
+    it('leaves out changes asked for that were approved later without a push', async () => {
+      const { reviewed } = setup({
+        reviews: [
+          review('CHANGES_REQUESTED', { body: 'Whole review' }),
+          review('APPROVED', { id: 2, submitted_at: at(14) }),
+        ],
+        pushes: [11],
+      });
+      expect(await reviewed()).toEqual([]);
+    });
+
+    it('gives nothing of an open pull request, without reading comments', async () => {
+      const { reviewed, calls } = setup({
+        pull: { state: 'open', merged_at: null },
+      });
+      expect(await reviewed()).toEqual([]);
+      expect(calls).toHaveLength(1);
+    });
+
+    it('never gives a bot’s words, nor those of a review ended does not count', async () => {
+      const { reviewed } = setup({
+        pull: { merged_at: null },
+        reviews: [review('APPROVED', { body: 'Fine' })],
+        talk: [
+          comment({ body: 'Looks fine\n\nReviewer, by Shellie' }),
+          comment(by('ci[bot]', 'Bot')),
+        ],
+      });
+      expect(await reviewed({ authorCounts: true })).toEqual([]);
+    });
+
+    it('gives the author’s words only when they count', async () => {
+      const { reviewed } = setup({
+        talk: [comment(by('ann'))],
+        pushes: [11, 13],
+      });
+      expect(await reviewed()).toEqual([]);
+      expect(await reviewed({ authorCounts: true })).toEqual([
+        words('Made-up words'),
+      ]);
+    });
+
+    it('gives at most 30, each cut at 1,000 characters', async () => {
+      const { reviewed } = setup({
+        pull: { merged_at: null },
+        talk: [
+          comment({ body: 'x'.repeat(1200), created_at: at(11) }),
+          ...Array.from({ length: 30 }, () => comment()),
+        ],
+      });
+      const got = await reviewed();
+      expect(got).toHaveLength(30);
+      expect(got[0].text).toBe('x'.repeat(1000));
+    });
+  });
 
   it('needs the push times only when a comment counts', async () => {
     expect(await setup({}).ended()).toEqual({

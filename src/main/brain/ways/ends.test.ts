@@ -18,6 +18,7 @@ import {
   FIRST_PASS_MS,
   PASS_EVERY_MS,
   startEndsPass,
+  workComments,
   type EndAnswer,
   type Watched,
 } from './ends';
@@ -85,6 +86,7 @@ function setup(
     pulls?: Record<number, PullEnd | Error>;
     days?: number;
     canEnd?: boolean;
+    canReview?: boolean;
     use?: Partial<WayUse> | 'gone' | 'unreadable';
   } = {},
 ) {
@@ -116,6 +118,7 @@ function setup(
       _still: () => boolean,
     ): Promise<EndAnswer> => 'ended',
   );
+  const startReviews = vi.fn();
   const pass = createEndsPass({
     queue,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
@@ -125,6 +128,8 @@ function setup(
     ended,
     end,
     canEnd: () => o.canEnd ?? true,
+    canReview: () => o.canReview ?? true,
+    startReviews,
   });
   const watch = (over: Partial<Watched> = {}) => {
     const w: Watched = {
@@ -137,7 +142,7 @@ function setup(
     };
     return queue.done(w.brainId, w.work, [], 'person', w);
   };
-  return { now, build, use, ended, end, pass, watch };
+  return { now, build, use, ended, end, pass, watch, startReviews };
 }
 
 /** One run over one watched work: the end written, or whether it is still watched. */
@@ -415,6 +420,119 @@ describe('how work ended', () => {
   });
 });
 
+describe('the look at a review', () => {
+  const REVIEW = {
+    brainId: 'brain1',
+    work: 'item-7',
+    title: 'Orders',
+    taskId: 't1',
+    buildId: null,
+    by: 'bot',
+    since: SINCE,
+  };
+
+  it.each([
+    ['mixed', asked, [REVIEW]],
+    ['bad', abandoned, [REVIEW]],
+    ['good', merged, []],
+  ] as const)(
+    'is queued for work that ended %s: %#',
+    async (_n, e, expected) => {
+      const t = setup({ pulls: { 1: e } });
+      await t.watch();
+      t.startReviews.mockImplementation(() =>
+        expect(queue.reviews()).toEqual(expected),
+      );
+      await t.pass.run();
+      expect(queue.reviews()).toEqual(expected);
+      expect(t.startReviews).toHaveBeenCalledOnce();
+      // Once: neither the next pass nor a restart queues it again.
+      const again = new WaysQueue(path.join(data, 'ways.json'));
+      await again.load();
+      await t.pass.run();
+      expect(again.reviews()).toEqual(expected);
+      expect(queue.reviews()).toEqual(expected);
+    },
+  );
+
+  it('knows the task and the build of a bot’s work', async () => {
+    const t = setup({ build: { state: 'taken-over' } });
+    await t.watch({ taskId: null });
+    await t.pass.run();
+    expect(queue.reviews()).toEqual([{ ...REVIEW, buildId: 'b1' }]);
+  });
+
+  it.each(['done-already', 'gone', 'later'] as const)(
+    'is not queued when the end was not written: %s',
+    async (answer) => {
+      const t = setup({ pulls: { 1: asked } });
+      await t.watch();
+      t.end.mockResolvedValueOnce(answer);
+      await t.pass.run();
+      expect(queue.reviews()).toEqual([]);
+    },
+  );
+
+  it('is not queued below the skills that know it, and the end is still written', async () => {
+    const t = setup({ pulls: { 1: asked }, canReview: false });
+    await t.watch();
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(queue.reviews()).toEqual([]);
+  });
+
+  it('starts none once Shellie quits', async () => {
+    const t = setup();
+    const stop = new AbortController();
+    stop.abort();
+    await t.pass.run(stop.signal);
+    expect(t.startReviews).not.toHaveBeenCalled();
+  });
+
+  const said = (text: string) => ({ text, file: null });
+  it('reads the comments of all its pull requests, oldest first, 30 at most', async () => {
+    const reviewed = vi.fn(async (_t: Task, p: PullRequestRef, _o: object) =>
+      Array.from({ length: 20 }, (_, i) => said(`${p.id}.${i}`)),
+    );
+    const task = done({ pullRequest: pull(2), extraWorkspaces: [extra(1)] });
+    const read = workComments({
+      task: () => task,
+      build: () => aBuild({ id: 'b1', pulls: [pull(2)] }),
+      reviewed,
+    });
+    const found = await read({ ...REVIEW, by: 'bot', buildId: 'b1' });
+    expect(reviewed.mock.calls).toEqual([
+      [task, pull(1), { authorCounts: true }],
+      [task, pull(2), { authorCounts: true }],
+    ]);
+    expect(found.comments).toHaveLength(30);
+    expect(found.comments[0]).toEqual(said('1.0'));
+    expect(found.comments[20]).toEqual(said('2.0'));
+    expect(found.repoIds).toContain('r2');
+    await read({ ...REVIEW, by: 'person' });
+    expect(reviewed.mock.lastCall?.[2]).toEqual({ authorCounts: false });
+  });
+
+  it('finds none for a task that is gone, and throws when a tracker does', async () => {
+    const reviewed = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const o = { build: () => undefined, reviewed };
+    expect(
+      await workComments({ ...o, task: () => undefined })({
+        ...REVIEW,
+        by: 'person',
+      }),
+    ).toEqual({ comments: [], repoIds: [] });
+    expect(reviewed).not.toHaveBeenCalled();
+    await expect(
+      workComments({ ...o, task: () => done({ pullRequest: pull(1) }) })({
+        ...REVIEW,
+        by: 'person',
+      }),
+    ).rejects.toThrow('offline');
+  });
+});
+
 describe('when the ends are asked', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -536,5 +654,15 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     expect(ends({ archived: true }).canEnd('b1')).toBe(false);
     expect(ends({ templatesVersion: 23 }).canEnd('b1')).toBe(false);
     expect(ends({ templatesVersion: 999 }).canEnd('b1')).toBe(false);
+  });
+
+  it('reads reviews for a brain that is here, awake and at skills 25', () => {
+    expect(ends({ templatesVersion: 25 }).canReview('b1')).toBe(true);
+    expect(ends({ templatesVersion: 24 }).canReview('b1')).toBe(false);
+    expect(ends({ templatesVersion: 999 }).canReview('b1')).toBe(false);
+    expect(ends({ templatesVersion: 25, archived: true }).canReview('b1')).toBe(
+      false,
+    );
+    expect(ends(null).canReview('b1')).toBe(false);
   });
 });

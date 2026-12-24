@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { WAY_LIMITS, type WayStep } from '../../../shared/ways';
 import type { DigestLine } from '../../sessions/workDigest';
-import { asPlainWords, usedAnswer, waysAnswer } from './waysAnswer';
+import {
+  asPlainWords,
+  reviewAnswer,
+  usedAnswer,
+  waysAnswer,
+} from './waysAnswer';
 
 const SAID = 'call it first and look at what comes back';
 const TEXTS: [DigestLine['who'], string][] = [
@@ -711,5 +716,235 @@ describe('the steps of given ways that were followed', () => {
         both,
       ),
     ).toEqual({ ways: [], dropped: 0, used: [{ page: KNOWN, steps: [1] }] });
+  });
+});
+
+describe('reviewAnswer', () => {
+  const COMMENTS = [
+    'Please put a new column at the end of the export, or the import of the shop breaks. (on src/export.ts)',
+    'Run `npm run export:check -- 42` before you ask for a look.',
+    'This name has a typo.',
+  ].map((text, i): DigestLine => ({ n: i + 1, who: 'Reviewer', text }));
+  const step = (over: Record<string, unknown> = {}) => ({
+    do: 'Add the column after the existing ones.',
+    needs: '',
+    outside: false,
+    lines: [1],
+    ...over,
+  });
+  const way = (over: Record<string, unknown> = {}) => ({
+    known: null,
+    when: 'an export gets another column',
+    ends: 'the shop still reads the file',
+    steps: [step()],
+    ...over,
+  });
+  const read = (ways: unknown[], lines = COMMENTS) =>
+    reviewAnswer(
+      { ways },
+      {
+        known: new Map<string, WayStep[] | null>([
+          [KNOWN, PAGE],
+          [WAITING, null],
+        ]),
+        lines,
+      },
+    );
+  const seen = (known: string) => ({ known, when: '', ends: '', steps: [] });
+
+  it('keeps a way a comment backs, without a quote or line numbers', () => {
+    expect(read([way()])).toEqual([
+      {
+        known: null,
+        when: 'an export gets another column',
+        ends: 'the shop still reads the file',
+        steps: [
+          {
+            do: 'Add the column after the existing ones.',
+            needs: '',
+            outside: false,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('drops a step without a reviewer’s line, and a way without a step', () => {
+    for (const lines of [[], [9], undefined, ['x']])
+      expect(read([way({ steps: [step({ lines })] })])).toEqual([]);
+    expect(
+      read([way({ steps: [step(), step({ do: 'Another.', lines: [] })] })])?.[0]
+        .steps,
+    ).toHaveLength(1);
+    expect(read([way({ steps: [] })])).toEqual([]);
+    // Another kind of line backs nothing here.
+    expect(
+      read([way()], [{ n: 1, who: 'Developer', text: COMMENTS[0].text }]),
+    ).toEqual([]);
+  });
+
+  it('keeps a command only when a comment holds it', () => {
+    const needs = (text: string) =>
+      read([way({ steps: [step({ needs: text, lines: [2] })] })])?.[0].steps[0]
+        .needs;
+    expect(needs('`npm run export:check -- {id}`')).toBe(
+      '`npm run export:check -- {id}`',
+    );
+    expect(needs('`npm run export:all`')).toBe('');
+    expect(read([way({ when: 'you run `npm run other`' })])).toEqual([]);
+  });
+
+  it('drops eight words in a row of any comment, wherever they stand', () => {
+    const copied = 'put a new column at the end of the export';
+    expect(read([way({ when: copied })])).toEqual([]);
+    expect(read([way({ ends: copied })])).toEqual([]);
+    // Also when the step names another comment's line.
+    expect(read([way({ steps: [step({ do: copied, lines: [3] })] })])).toEqual(
+      [],
+    );
+    expect(
+      read([way({ steps: [step({ needs: copied, lines: [3] })] })])?.[0]
+        ?.steps ?? [],
+    ).toEqual([]);
+  });
+
+  it('takes a comment for a command only where the reviewer wrote one', () => {
+    const sentence =
+      'Ask Marie of Contoso to approve every change of the invoice layout before you merge it please';
+    const command =
+      'npm run export:check -- --from 1 --to 2 --shop north --dry run';
+    const stepsOf = (needs: string, text: string) =>
+      read(
+        [way({ steps: [step({ needs, lines: [1] })] })],
+        [{ n: 1, who: 'Reviewer', text }],
+      )?.[0]?.steps;
+    // Between backticks only in the answer: it is still the reviewer's sentence.
+    expect(stepsOf(`\`${sentence}\``, `${sentence}.`)).toBeUndefined();
+    expect(
+      stepsOf(`\`${sentence}\``, `Use \`npm test\`. ${sentence}.`),
+    ).toBeUndefined();
+    // A stray backtick pairs with the next one: the sentence only seems to stand between two.
+    expect(
+      stepsOf(`\`${sentence}\``, `It\`s wrong. ${sentence}. Run \`npm test\`.`),
+    ).toBeUndefined();
+    for (const needs of [command, command.replace('north', '{shop}')])
+      expect(
+        stepsOf(`\`${needs}\``, `Run \`${command}\` first.`)?.[0].needs,
+      ).toBe(`\`${needs}\``);
+  });
+
+  it('says a step reaches outside when it names an address', () => {
+    expect(
+      read([
+        way({ steps: [step({ do: 'Look at https://shop.example.test.' })] }),
+      ])?.[0].steps[0].outside,
+    ).toBe(true);
+  });
+
+  it('takes a known way without steps as seen again, and with other steps as a change', () => {
+    expect(read([{ known: KNOWN, steps: [] }])).toEqual([seen(KNOWN)]);
+    expect(read([{ known: WAITING, steps: [] }])).toEqual([seen(WAITING)]);
+    expect(read([way({ known: 'wiki/way-other.md' })])).toEqual([]);
+    expect(read([way({ known: KNOWN })])).toMatchObject([
+      {
+        known: KNOWN,
+        steps: [{ do: 'Add the column after the existing ones.' }],
+      },
+    ]);
+  });
+
+  it('keeps two at most, and cuts nothing past the limits', () => {
+    expect(
+      read([way(), way({ when: 'b' }), way({ when: 'c' })])?.map((w) => w.when),
+    ).toEqual(['an export gets another column', 'b']);
+    const long = read([
+      way({ when: 'x'.repeat(500), steps: Array(20).fill(step()) }),
+    ])![0];
+    expect(long.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
+    expect(long.steps).toHaveLength(WAY_LIMITS.steps);
+  });
+
+  it('is null for what is not the form', () => {
+    for (const raw of [null, {}, { used: [] }, 'ways'])
+      expect(reviewAnswer(raw, { known: new Map(), lines: [] })).toBeNull();
+  });
+});
+
+describe('words copied across the fields of a way', () => {
+  const COPIED =
+    'Ask Marie of Contoso to approve every change of the invoice layout before you merge it please.';
+  const part = (what: string, needs = '') => ({
+    do: what,
+    needs,
+    outside: false,
+    lines: [1],
+  });
+  const good = part('Show the page to whoever owns it.');
+  /** The one way kept, from a review and from a session with the same words. */
+  const both = (over: Record<string, unknown>, known = false) => {
+    const entry = {
+      known: known ? KNOWN : null,
+      when: 'a page changes',
+      ends: '',
+      quote: 'approve every change of the invoice layout',
+      ...over,
+    };
+    const o = { known: new Map([[KNOWN, PAGE]]) };
+    return [
+      reviewAnswer(
+        { ways: [entry] },
+        { ...o, lines: [{ n: 1, who: 'Reviewer', text: COPIED }] },
+      )?.[0],
+      waysAnswer(
+        { ways: [entry] },
+        { ...o, lines: [{ n: 1, who: 'Developer', text: COPIED }] },
+      )?.ways[0],
+    ];
+  };
+
+  it('drop the step in which eight in a row end', () => {
+    for (const way of both({
+      steps: [
+        part(
+          'Ask Marie of Contoso to approve every',
+          'change of the invoice layout before you',
+        ),
+        part('merge it please'),
+        good,
+      ],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual(['merge it please', good.do]);
+    for (const way of both({
+      steps: [
+        part('Ask Marie of Contoso to approve every'),
+        part('change of the invoice layout'),
+        good,
+      ],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual([
+        'Ask Marie of Contoso to approve every',
+        good.do,
+      ]);
+  });
+
+  it('count from the when, and empty the ends they end in', () => {
+    for (const way of both({
+      when: 'Marie of Contoso to approve every',
+      steps: [part('change of the invoice'), good],
+    }))
+      expect(way?.steps.map((s) => s.do)).toEqual([good.do]);
+    for (const way of both({
+      steps: [good, part('Approve every change of the')],
+      ends: 'invoice layout before you merge',
+    }))
+      expect(way).toMatchObject({
+        steps: [{ do: good.do }, { do: 'Approve every change of the' }],
+        ends: '',
+      });
+  });
+
+  it('never take a step of the page out of a proposed change', () => {
+    for (const way of both({ steps: [part(PAGE[0].do), good] }, true))
+      expect(way?.steps.map((s) => s.do)).toEqual([PAGE[0].do, good.do]);
   });
 });

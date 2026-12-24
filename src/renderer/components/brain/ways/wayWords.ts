@@ -7,6 +7,7 @@ import {
   type WayRecord,
   type WayState,
   type WayStep,
+  type WaysWeek,
   type WayWords,
 } from '../../../../shared/ways';
 import { plural } from '../../../../shared/text';
@@ -43,6 +44,27 @@ export function recordLine(r: WayRecord): string {
     .filter(([n]) => n > 0)
     .map(([n, words]) => `${n} ${words}`);
   return `Used in ${plural(r.used, 'task')}: ${said.join(', ')}.`;
+}
+
+/** What changed in the last 7 days, in ways; what no way did is left out, and null is said of a week without any. */
+export function weekLine({
+  proven,
+  doubtful,
+  cameBack,
+}: WaysWeek): string | null {
+  const ways = (n: number) => plural(n, 'way');
+  const said = [
+    ...(proven.length ? [`${ways(proven.length)} became proven`] : []),
+    ...(doubtful.length
+      ? [
+          `${proven.length ? doubtful.length : ways(doubtful.length)} became doubtful`,
+        ]
+      : []),
+    ...(cameBack.length
+      ? [`feedback came back on ${ways(cameBack.length)}`]
+      : []),
+  ];
+  return said.length ? `This week: ${said.join(', ')}.` : null;
 }
 
 /** A step being changed: `key` tells it apart while it moves. */

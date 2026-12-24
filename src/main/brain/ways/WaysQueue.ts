@@ -1,15 +1,20 @@
 /**
  * Which work still waits to be learned from, which sessions were read, and the ways that wait for a person's
- * look, and the work whose end is still to come: one file in Shellie's data folder, so a quit loses nothing. It names
- * sessions by id and never holds what was said in them.
+ * look, the work whose end is still to come, and the work whose review is still to be read: one file in Shellie's data folder, so a quit loses nothing. It names
+ * sessions by id and never holds what was said in them, nor what a reviewer wrote.
  */
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { joinGiven, StagedSchema, type Staged } from '../../../shared/ways';
+import {
+  joinGiven,
+  StagedSchema,
+  type Staged,
+  type StagedWay,
+  whenKey,
+} from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
-import type { LearnedWay } from './waysAnswer';
 
 export type { Staged };
 
@@ -52,6 +57,20 @@ const WatchedSchema = z.object({
 /** Work a use was kept of whose end is not known yet (`ends.ts`). */
 export type Watched = z.infer<typeof WatchedSchema>;
 
+const ReviewSchema = z.object({
+  brainId: z.string(),
+  work: z.string(),
+  /** As the use has it, without secrets. */
+  title: z.string(),
+  taskId: z.string().nullable(),
+  buildId: z.string().nullable(),
+  /** Whose work it was: on a bot's pull request the words of its author count too. */
+  by: z.enum(['person', 'bot']),
+  since: z.string(),
+});
+/** Work that ended after a change was asked, or not accepted: what its reviewers wrote is still to be read. */
+export type ReviewWork = z.infer<typeof ReviewSchema>;
+
 const FileSchema = z.object({
   format: z.literal(1),
   /** `failures`: how often its job failed since it was put here or got a new session. */
@@ -68,11 +87,25 @@ const FileSchema = z.object({
   byHand: z.record(z.string(), z.array(z.string())).default({}),
   /** One per brain and work. When this Shellie cannot read them it watches none, and the rest of the file stays. */
   watched: z.array(WatchedSchema).catch([]),
+  /**
+   * One per brain and work. `unread`: how often its comments could not be fetched; `failures`: how often its job
+   * failed. None when this Shellie cannot read them.
+   */
+  reviews: z
+    .array(ReviewSchema.extend({ unread: z.number(), failures: z.number() }))
+    .catch([]),
+  /** Brain id -> the proposals of weekly looks that a person left out (`proposalKey`), the newest last. */
+  leftOut: z.record(z.string(), z.array(z.string())).default({}).catch({}),
 });
 type File = z.infer<typeof FileSchema>;
 
 /** After this many failed jobs the work is given up: each try costs tokens. */
 const MAX_FAILURES = 2;
+/** After this many failed fetches of its comments a review is let go of. */
+const MAX_UNREAD = 3;
+
+/** So many left out proposals are remembered per brain. */
+const MAX_LEFT_OUT = 200;
 
 /** Whose sessions a piece of work is about. */
 export type WorkBy = NonNullable<WorkToLearn['by']>;
@@ -138,7 +171,7 @@ function markRead(
 
 const isWatch =
   (w: Pick<Watched, 'brainId' | 'work'>) =>
-  (x: Watched): boolean =>
+  (x: Pick<Watched, 'brainId' | 'work'>): boolean =>
     x.brainId === w.brainId && x.work === w.work;
 
 /** Watches the work from now on; done again in the same task, its build stays known. */
@@ -154,6 +187,34 @@ const STAGED = 'staged:';
 export const stagedKey = (id: string): string => `${STAGED}${id}`;
 
 const shortId = (): string => randomUUID().replaceAll('-', '').slice(0, 12);
+
+type ToStage = Pick<Staged, 'work' | 'title' | 'from'> & {
+  ways: Omit<StagedWay, 'id'>[];
+};
+/** Puts ways aside for a look: the entry and each way get an id. */
+function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
+  if (!ways.length) return;
+  (f.staged[brainId] ??= []).push({
+    id: shortId(),
+    work: of.work,
+    title: of.title,
+    from: of.from,
+    ways: ways.map((w) => ({ ...w, id: shortId() })),
+  });
+}
+
+/** What a proposal asks: to make one way of these pages, or this `when` for a page. Null for one only seen again. */
+function proposalKey(w: ToStage['ways'][number]): string | null {
+  if (w.merge)
+    return JSON.stringify([
+      'merge',
+      w.merge.keep,
+      ...[...new Set(w.merge.drop)].sort(),
+    ]);
+  return w.steps.length
+    ? JSON.stringify(['when', w.known, whenKey(w.when)])
+    : null;
+}
 
 export class WaysQueue {
   private readonly store: JsonFileStore<File>;
@@ -171,6 +232,8 @@ export class WaysQueue {
       trained: {},
       byHand: {},
       watched: [],
+      reviews: [],
+      leftOut: {},
     }));
   }
 
@@ -367,10 +430,73 @@ export class WaysQueue {
     return this.watched().some((x) => isDeepStrictEqual(x, w));
   }
 
-  /** Stops watching; work that is watched anew since `w` was read stays watched. */
-  unwatch(w: Watched): Promise<void> {
+  /**
+   * Stops watching; work that is watched anew since `w` was read stays watched. `review`: its review is to be read,
+   * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
+   * this loses it: that work is not looked at again.
+   */
+  unwatch(w: Watched, review: ReviewWork | null = null): Promise<void> {
     return this.change((f) => {
       f.watched = f.watched.filter((x) => !isDeepStrictEqual(x, w));
+      if (review && !f.reviews.some(isWatch(review)))
+        f.reviews.push({ ...review, unread: 0, failures: 0 });
+    });
+  }
+
+  /** Drops the reviews and the watched work of brains that are not here any more; writes only when there are any. */
+  async dropUnknown(knows: (brainId: string) => boolean): Promise<void> {
+    await this.load();
+    const isHere = (w: { brainId: string }) => knows(w.brainId);
+    const { reviews, watched } = this.store.value;
+    if (reviews.every(isHere) && watched.every(isHere)) return;
+    await this.change((f) => {
+      f.reviews = f.reviews.filter(isHere);
+      f.watched = f.watched.filter(isHere);
+    });
+  }
+
+  /** The work whose review is still to be read. */
+  reviews(brainId?: string): ReviewWork[] {
+    return this.store.value.reviews
+      .filter((r) => brainId === undefined || r.brainId === brainId)
+      .map(({ unread: _unread, failures: _failures, ...r }) => r);
+  }
+
+  /** The review was read, or there is nothing to read: it goes, and what it showed waits for a look, in one write. */
+  reviewDone(
+    brainId: string,
+    work: string,
+    showed: Pick<ToStage, 'title' | 'ways'> = { title: '', ways: [] },
+  ): Promise<void> {
+    return this.change((f) => {
+      const it = isWatch({ brainId, work });
+      f.reviews = f.reviews.filter((r) => !it(r));
+      stage(f, brainId, { ...showed, work, from: 'review' });
+    });
+  }
+
+  /** The review's comments could not be fetched: it stays for the next pass, three times in all. */
+  reviewUnread(brainId: string, work: string): Promise<void> {
+    return this.reviewTried(brainId, work, 'unread', MAX_UNREAD);
+  }
+
+  /** The review's job failed: it stays for one more try. */
+  reviewFailed(brainId: string, work: string): Promise<void> {
+    return this.reviewTried(brainId, work, 'failures', MAX_FAILURES);
+  }
+
+  private reviewTried(
+    brainId: string,
+    work: string,
+    what: 'unread' | 'failures',
+    max: number,
+  ): Promise<void> {
+    return this.change((f) => {
+      const review = f.reviews.find(isWatch({ brainId, work }));
+      if (!review) return;
+      review[what] += 1;
+      if (review[what] >= max)
+        f.reviews = f.reviews.filter((r) => r !== review);
     });
   }
 
@@ -384,22 +510,39 @@ export class WaysQueue {
    */
   async stageDone(
     brainId: string,
-    s: Pick<Staged, 'work' | 'title' | 'from'> & { ways: LearnedWay[] },
+    s: ToStage,
     sessions: string[],
     watch: Watched | null = null,
   ): Promise<void> {
     await this.change((f) => {
       markRead(f, brainId, s.work, sessions, 'person');
       startWatch(f, watch);
-      if (!s.ways.length) return;
-      (f.staged[brainId] ??= []).push({
-        id: shortId(),
-        work: s.work,
-        title: s.title,
-        from: s.from,
-        ways: s.ways.map((w) => ({ ...w, id: shortId() })),
-      });
+      stage(f, brainId, s);
     });
+  }
+
+  /**
+   * Puts what a weekly look proposes aside for a person's look, under one entry per week, without what waits already,
+   * from any week or work, and what a person left out before; how many were added.
+   */
+  async stageReflect(
+    brainId: string,
+    { work, title, ways }: Omit<ToStage, 'from'>,
+  ): Promise<number> {
+    let added = 0;
+    await this.change((f) => {
+      const waiting = f.staged[brainId] ?? [];
+      const had = new Set<string | null>([
+        ...(f.leftOut[brainId] ?? []),
+        ...waiting.flatMap((s) => s.ways.map(proposalKey)),
+      ]);
+      const fresh = ways.filter((w) => !had.has(proposalKey(w)));
+      added = fresh.length;
+      const week = waiting.find((s) => s.from === 'reflect' && s.work === work);
+      if (week) week.ways.push(...fresh.map((w) => ({ ...w, id: shortId() })));
+      else stage(f, brainId, { work, title, from: 'reflect', ways: fresh });
+    });
+    return added;
   }
 
   staged(brainId: string): Staged[] {
@@ -414,14 +557,24 @@ export class WaysQueue {
   /**
    * Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. `pages`: the
    * page each kept way became, by its `stagedKey`, for those still waiting that say the same. One that only says a way
-   * was seen again goes with that way when it became no page.
+   * was seen again goes with that way when it became no page. `leftOut`: those of them a person said no to; what a
+   * weekly look proposed is not put aside again then.
    */
   async clearStaged(
     brainId: string,
     ids: string[],
     pages: ReadonlyMap<string, string> = new Map(),
+    leftOut: string[] = [],
   ): Promise<void> {
     await this.change((f) => {
+      const no = (f.staged[brainId] ?? [])
+        .filter((s) => s.from === 'reflect')
+        .flatMap((s) => s.ways.filter((w) => leftOut.includes(w.id)))
+        .flatMap((w) => proposalKey(w) ?? []);
+      if (no.length)
+        f.leftOut[brainId] = [
+          ...new Set([...(f.leftOut[brainId] ?? []), ...no]),
+        ].slice(-MAX_LEFT_OUT);
       const waiting = new Set<string>();
       f.staged[brainId] = (f.staged[brainId] ?? [])
         .filter((s) => !ids.includes(s.id))

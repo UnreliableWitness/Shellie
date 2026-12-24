@@ -50,11 +50,13 @@ export const withoutHidden = (s: string): string =>
     .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 /**
- * How many ways are learned from a session, how many a task is given in `full` and how many only `named`, how many
+ * How many ways are learned from a session and how many from a review, how many proposals one weekly look at them makes, how many a task is given in `full` and how many only `named`, how many
  * steps a way has, and how long its words may be.
  */
 export const WAY_LIMITS = {
   learned: 3,
+  reviewed: 2,
+  reflected: 5,
   full: 3,
   named: 5,
   steps: 8,
@@ -78,6 +80,10 @@ export const whenOf = (s: string): string =>
 /** Whether a `when` says anything: punctuation alone would give a way without a name. */
 export const saysWhen = (when: string): boolean =>
   /[\p{L}\p{N}]/u.test(whenOf(withoutHidden(when)));
+
+/** A `when` as it is compared: whatever its case, spacing and end marks. */
+export const whenKey = (when: string): string =>
+  whenOf(withoutHidden(when)).toLowerCase();
 
 /** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
 export const wayLine = (s: string, max: number): string =>
@@ -198,6 +204,12 @@ export const sameSteps = (
 /** `pinned` and `removed` are a person's word; the others follow from the way's record (`wayState`). */
 export type WayState = 'trying' | 'proven' | 'doubtful' | 'pinned' | 'removed';
 
+/**
+ * What showed a way: the sessions of finished work, those of the training, or what reviewers asked on the work's pull
+ * requests.
+ */
+const WayFromSchema = z.enum(['finish', 'training', 'review']);
+
 /** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
 export const SightingSchema = z.object({
   format: z.literal(1),
@@ -206,7 +218,7 @@ export const SightingSchema = z.object({
   at: z.string(),
   /** The first characters of the install id, as in the file's name (`installPart`): it tells computers apart, no more. */
   install: z.string(),
-  from: z.enum(['finish', 'training']),
+  from: WayFromSchema,
   /** The paths of the way pages seen in this work. */
   ways: z.array(z.string()),
 });
@@ -315,9 +327,56 @@ export type WayRow = {
   /** When a person last changed its words; null when nobody did, or before that was kept. */
   changed: string | null;
   setByPerson: boolean;
+  /** Where it was seen, or a way folded into it was; each piece of work once. */
   seenIn: { work: string; title: string }[];
+  /** Of a removed way: the live way that what was seen and used of it counts for; null when there is none. */
+  into: string | null;
+  /** Set when it was folded into a way that is removed or gone itself, so it counts for none (`into` is null). */
+  intoGone?: true;
+  /** The pages folded into this way: what was seen and used of them is in `seenIn` and `record`, good ends also in `state`. */
+  merged: string[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
   loose: boolean;
+};
+
+/** Whether a way is one the brain works with: not removed, nor folded into another. */
+export const isLive = (w: { state: WayState | null }): boolean =>
+  w.state !== 'removed';
+
+/** What tells whether a way may be folded into another; `state` null: a person set nothing, the rest is not known. */
+type Foldable = Pick<WayRow, 'page' | 'setByPerson' | 'into'> & {
+  state: WayState | null;
+};
+
+/** A person's own words, or a way they pinned: it can take others in, but is never folded into one. */
+export const stays = (w: Pick<Foldable, 'state' | 'setByPerson'>): boolean =>
+  w.state === 'pinned' || w.setByPerson;
+
+/**
+ * Whether the way `drop` may be folded into `keep`, which must be live: not one that `stays`, that a person removed or
+ * that went into another. One that counts for `keep` already may: there is nothing left to do then.
+ */
+export const canFold = (
+  drop: Foldable,
+  keep: Pick<Foldable, 'page' | 'state'>,
+): boolean =>
+  isLive(keep) &&
+  drop.page !== keep.page &&
+  (isLive(drop) ? !stays(drop) : drop.into === keep.page);
+
+/** Whether a proposed merge can still be done with the ways as they are now: `canFold` for each that goes. */
+export const canMerge = (
+  merge: { keep: string; drop: readonly string[] },
+  ways: ReadonlyMap<string, Foldable>,
+): boolean => {
+  const keep = ways.get(merge.keep);
+  return (
+    keep !== undefined &&
+    merge.drop.every((page) => {
+      const drop = ways.get(page);
+      return drop !== undefined && canFold(drop, keep);
+    })
+  );
 };
 
 const StagedWaySchema = z.object({
@@ -331,6 +390,11 @@ const StagedWaySchema = z.object({
   /** Empty for a way that was only seen again. */
   steps: z.array(WayStepSchema),
   ends: z.string(),
+  /**
+   * A proposal to make one way of these pages: `drop` go into `keep`, which is `known` too. It has no steps, and is no
+   * sighting.
+   */
+  merge: z.object({ keep: z.string(), drop: z.array(z.string()) }).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** A way's words as a person sends them. */
@@ -339,10 +403,11 @@ export const StagedSchema = z.object({
   id: z.string(),
   work: z.string(),
   title: z.string(),
-  from: z.enum(['finish', 'training']),
+  /** `reflect`: the weekly look at all ways; `work` and `title` are its week's then, and it is no sighting. */
+  from: z.enum([...WayFromSchema.options, 'reflect']),
   ways: z.array(StagedWaySchema),
 });
-/** What one piece of work showed that waits for a person's look. */
+/** What one piece of work, or a weekly look, showed that waits for a person's look. */
 export type Staged = z.infer<typeof StagedSchema>;
 
 /** What the training would read on this computer for a brain. Work is counted, not sessions, unless it says so. */
@@ -365,6 +430,15 @@ export type TrainingSurvey = {
   claudeKeepsDays: number | null;
 };
 
+/** What changed about the ways in the last 7 days; each list holds pages. */
+export type WaysWeek = {
+  /** Proven or doubtful now, and not so without the ends of those days. */
+  proven: string[];
+  doubtful: string[];
+  /** Reviews that spoke of a way the brain already had, in how many pieces of work. */
+  cameBack: { page: string; times: number }[];
+};
+
 /** The ways of working of a brain and how its training goes. */
 export type WaysView = {
   /** Whether the brain's skills know ways of working; everything else is empty when not. */
@@ -382,6 +456,7 @@ export type WaysView = {
   };
   /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
+  week: WaysWeek;
 };
 
 export const WAYS_SKILLS_NOT_READY =
@@ -406,30 +481,46 @@ export function onePerWork(uses: readonly WayUse[]): WayUse[] {
   return [...byWork.values()];
 }
 
-const usesOf = (page: string, uses: readonly WayUse[]): WayUse[] =>
-  onePerWork(uses).filter((u) => u.ways.some((w) => w.page === page));
+/** Whether a way on one of these pages was followed in the work. */
+const isOf =
+  (pages: readonly string[]) =>
+  (u: WayUse): boolean =>
+    u.ways.some((w) => pages.includes(w.page));
+const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
+  onePerWork(uses).filter(isOf(pages));
 
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
   timeOf(u.at) > timeOf(changed);
 
-/** The record of the way on `page`, which has `stepCount` steps now and last `changed` then. */
+/** The uses of these pages, each piece of work once, of work done since the way last `changed`. */
+export const usesSince = (
+  pages: readonly string[],
+  uses: readonly WayUse[],
+  changed: string | null,
+): WayUse[] => usesOf(pages, uses).filter((u) => isSince(u, changed));
+
+/**
+ * The record of the way on `page`, which has `stepCount` steps now and last `changed` then. Uses of the pages `merged`
+ * into it count too, but not by step: those were steps of another way.
+ */
 export function wayRecord(
   page: string,
   stepCount: number,
   uses: readonly WayUse[],
   changed: string | null,
+  merged: readonly string[] = [],
 ): WayRecord {
-  const own = usesOf(page, uses);
-  const count = (end: WayEnd | null) => own.filter((u) => u.end === end).length;
+  const all = usesOf([page, ...merged], uses);
+  const count = (end: WayEnd | null) => all.filter((u) => u.end === end).length;
   // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
-  const followed = own
+  const followed = all
     .filter((u) => isSince(u, changed))
     .map((u) => u.ways.find((w) => w.page === page))
     .filter((w) => w?.of === stepCount)
     .map((w) => new Set(w?.steps));
   return {
-    used: own.length,
+    used: all.length,
     good: count('good'),
     mixed: count('mixed'),
     bad: count('bad'),
@@ -443,31 +534,85 @@ export function wayRecord(
 
 /**
  * What a person set. Else doubtful when the last ends of work done since the way `changed` are all bad, proven when
- * enough work ended good, and being tried otherwise.
+ * enough work ended good, and being tried otherwise. Good ends of the pages `merged` into it count too; bad ones never
+ * make it doubtful: they were of other words, and a person may have answered them there.
  */
 export function wayState(
   set: 'pinned' | 'removed' | null,
   uses: readonly WayUse[],
   page: string,
   changed: string | null,
+  merged: readonly string[] = [],
 ): WayState {
   if (set) return set;
-  const ended = usesOf(page, uses).filter((u) => u.end !== null);
-  const last = ended
-    .filter((u) => isSince(u, changed))
+  const last = usesOf([page], uses)
+    .filter((u) => u.end !== null && isSince(u, changed))
     .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))
     .slice(-WAY_RECORD.doubt);
   if (last.length === WAY_RECORD.doubt && last.every((u) => u.end === 'bad'))
     return 'doubtful';
-  const good = ended.filter((u) => u.end === 'good').length;
+  const good = usesOf([page, ...merged], uses).filter(
+    (u) => u.end === 'good',
+  ).length;
   return good >= WAY_RECORD.proven ? 'proven' : 'trying';
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * What changed in the 7 days before `now`: `ways` as `readWays` gives them, from these uses and sightings. A review
+ * speaks of a way the brain had when other work saw or used it before; else it is what brought the way in.
+ */
+export function waysWeek(
+  ways: readonly WayRow[],
+  uses: readonly WayUse[],
+  sightings: readonly Sighting[],
+  now: Date,
+): WaysWeek {
+  const since = now.getTime() - WEEK_MS;
+  const once = onePerWork(uses);
+  const before = once.map((u) =>
+    timeOf(u.endAt) > since ? { ...u, end: null, endAt: null } : u,
+  );
+  const reviews = sightings.filter(
+    (s) => s.from === 'review' && timeOf(s.at) > since,
+  );
+  const week: WaysWeek = { proven: [], doubtful: [], cameBack: [] };
+  for (const w of ways) {
+    // A merged way is removed, and counts for the way it went into (`merged`).
+    if (!isLive(w)) continue;
+    if (
+      (w.state === 'proven' || w.state === 'doubtful') &&
+      wayState(null, before, w.page, w.changed, w.merged) !== w.state
+    )
+      week[w.state].push(w.page);
+    const pages = [w.page, ...w.merged];
+    const names = (s: Sighting) => s.ways.some((p) => pages.includes(p));
+    const spoke = reviews.filter(names);
+    if (!spoke.length) continue;
+    const earlier = [...sightings.filter(names), ...once.filter(isOf(pages))];
+    const back = spoke.filter((s) =>
+      earlier.some((e) => e.work !== s.work && timeOf(e.at) < timeOf(s.at)),
+    );
+    const times = new Set(back.map((s) => s.work)).size;
+    if (times) week.cameBack.push({ page: w.page, times });
+  }
+  return week;
 }
 
 /** What a sighting keeps of the install id. */
 export const installPart = (install: string): string => install.slice(0, 8);
 
-export const sightingFile = (work: string, install: string): string =>
-  `${WAYS_DIR}${work}-${installPart(install)}.json`;
+/**
+ * What a review showed has a file of its own beside what the same work's sessions showed: only that one says of which
+ * ways a reviewer spoke. No work's key holds a dot.
+ */
+export const sightingFile = (
+  work: string,
+  install: string,
+  from: Sighting['from'] = 'finish',
+): string =>
+  `${WAYS_DIR}${work}-${installPart(install)}${from === 'review' ? '.review' : ''}.json`;
 
 export const useFile = (work: string, install: string): string =>
   `${WAY_USES_DIR}${work}-${installPart(install)}.json`;
