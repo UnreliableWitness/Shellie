@@ -58,6 +58,7 @@ import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
+import { knownWays, type KnownWay } from './knownWays';
 import {
   REFLECT_TITLE,
   reflectAnswer,
@@ -201,9 +202,6 @@ const sentence = (used: number, again: number, look: number): string =>
       : []),
   ].join(' ') || 'Nothing to learn from this task.';
 
-/** A page of the brain, or a way that still waits for a look. */
-type KnownWay = Pick<WayRow, 'when' | 'steps' | 'ends'>;
-
 /** What every prepared run has. */
 type Run = { jobId: string; rights: JobRights };
 /** A run on a piece of work: what its answer is checked against. */
@@ -212,6 +210,8 @@ type Prepared = Run & {
   title: string;
   /** The ways the agent was given, by what it names them with. */
   known: Map<string, KnownWay>;
+  /** Those of them it was only told the name of. */
+  unshown: ReadonlySet<string>;
   /** The lines of the digest or the comments, as the agent was given them. */
   lines: DigestLine[];
 };
@@ -597,15 +597,6 @@ export function createWaysHooks(d: {
     ]);
     return { pages, merged, all };
   };
-  const knownText = (known: ReadonlyMap<string, KnownWay>) =>
-    [...known].map(([page, w]) => ({
-      page,
-      when: withoutHidden(w.when),
-      steps: w.steps.map((s) => ({
-        do: withoutHidden(s.do),
-        needs: withoutHidden(s.needs),
-      })),
-    }));
   /** What a person left out of the look on this computer; none for skills that are not told what to do with it. */
   const notWantedOf = (brainId: string): string[] =>
     d.signalsReady?.(brainId) ? d.queue.notWanted(brainId) : [];
@@ -662,18 +653,23 @@ export function createWaysHooks(d: {
     }
     const title = mask(work.title);
     const { all: known } = await waysNow(brainId);
+    const told = knownWays(known, [], () => [
+      title,
+      ...lines.map((l) => l.text),
+    ]);
     before.set(brainId, {
       mode: 'review',
       jobId: job.id,
       work,
       title,
       known,
+      unshown: told.unshown,
       lines,
       rights: await noTools(brainId),
     });
     return waysPrompt({
       work: { title },
-      known: knownText(known),
+      ...told.text,
       ...notWantedText(brainId),
       only: 'review',
       review: lines.map((l) => `[${l.n}] **${l.who}:** ${l.text}`).join('\n'),
@@ -741,12 +737,23 @@ export function createWaysHooks(d: {
       });
       if (bot && !givenNow.length) return skip(NONE_GIVEN);
       const known: typeof all = bot ? new Map() : all;
+      const given = givenNow.map(({ row }) => ({
+        page: row.page,
+        when: withoutHidden(row.when),
+        steps: row.steps.map((s, i) => ({
+          n: i + 1,
+          do: withoutHidden(s.do),
+          needs: withoutHidden(s.needs),
+        })),
+      }));
+      const told = knownWays(known, given, () => [title, digest.text]);
       before.set(job.brainId, {
         mode: 'session',
         jobId: job.id,
         work,
         title,
         known,
+        unshown: told.unshown,
         given: new Map(
           givenNow.map(({ row, then }) => [
             row.page,
@@ -758,20 +765,9 @@ export function createWaysHooks(d: {
       });
       return waysPrompt({
         work: { title },
-        known: knownText(known),
-        ...(givenNow.length
-          ? {
-              given: givenNow.map(({ row }) => ({
-                page: row.page,
-                when: withoutHidden(row.when),
-                steps: row.steps.map((s, i) => ({
-                  n: i + 1,
-                  do: withoutHidden(s.do),
-                  needs: withoutHidden(s.needs),
-                })),
-              })),
-            }
-          : {}),
+        // Before the known ways, which point to them.
+        ...(given.length ? { given } : {}),
+        ...told.text,
         // A bot's work teaches no way.
         ...(bot ? { only: 'used' } : notWantedText(job.brainId)),
         session: digest.text,
@@ -810,7 +806,11 @@ export function createWaysHooks(d: {
       const raw = answerJson(answer);
       const { lines } = b;
       const known = new Map(
-        [...b.known].map(([key, w]) => [key, isWayPath(key) ? w.steps : null]),
+        [...b.known].map(([key, w]) => [
+          key,
+          // Of one whose steps it did not see nothing it proposes to change is taken.
+          isWayPath(key) && !b.unshown.has(key) ? w.steps : null,
+        ]),
       );
       // As it is now: a way left out while the job ran is not wanted either.
       const notWanted = notWantedOf(job.brainId);

@@ -405,7 +405,7 @@ function judgeOf(o: {
     const seenAgain =
       known === null ? null : { known, when: '', ends: '', steps: [] };
     const has = known === null ? null : o.known.get(known);
-    // Of a way that still waits for a look there is no page to change.
+    // Of a way that still waits for a look there is no page to change; one it saw no steps of it cannot judge.
     if (seenAgain && !has) return seenAgain;
 
     const words = plain(e.when);
@@ -487,7 +487,8 @@ function firstOf(
 }
 
 /**
- * The ways that hold. `known`: the steps of each page the agent was given, null for a waiting way; `lines`: the digest
+ * The ways that hold. `known`: the steps of each page the agent was given, null for a waiting way
+ * and for a page it was only told the name of: those can be seen again, not changed; `lines`: the digest
  * it was shown. An entry is dropped (and counted) when its quote is not in something the person typed, `known` was not
  * given, or there are enough already; a new way also when it has no `when`, no step that holds, eight words in a row of
  * anything the person typed, or something between backticks in its `when` that nobody typed or ran (in its `ends`, only
