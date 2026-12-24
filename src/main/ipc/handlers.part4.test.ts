@@ -974,7 +974,10 @@ describe('handlers: finish with a brain', () => {
     confirmDiscardUnsaved: true,
   };
 
-  async function brainTask(over: Partial<Services> = {}) {
+  async function brainTask(
+    over: Partial<Services> = {},
+    templatesVersion?: number,
+  ) {
     const b = await brainServices();
     const hx = await harness(fakeCrypto(), { brain: b.brain, ...over });
     const c = await hx.connections.save({
@@ -991,7 +994,11 @@ describe('handlers: finish with a brain', () => {
     const done = hx.setupDone();
     const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
     await done;
-    const brain = await b.add({ connectionId: c.id, project: 'P' });
+    const brain = await b.add({
+      connectionId: c.id,
+      project: 'P',
+      templatesVersion,
+    });
     const log = () => readFileSync(path.join(brain.path, 'log.md'), 'utf8');
     const sources = () =>
       readdirSync(path.join(brain.path, 'sources')).filter((f) =>
@@ -1122,6 +1129,102 @@ describe('handlers: finish with a brain', () => {
     expect(text).toContain(own.trim().split('\n').at(-1));
     expect(text).not.toContain('## Context');
     expect(text).not.toContain('wiki/scope.md');
+  });
+
+  /** A task with one Claude tab, one bot's tab and one tab of the Implementer's build, and one OpenCode tab. */
+  async function waysTask(over: Partial<Services>, templatesVersion = 23) {
+    const asked: { dirs: string[]; since: number }[] = [];
+    const hx = await brainTask(
+      {
+        opencodeSessionIds: (dirs, since) => {
+          asked.push({ dirs: [...dirs], since });
+          return ['oc-mine', 'oc-bot', 'oc-build'];
+        },
+        buildSessions: () => ['built', 'oc-build'],
+        ...over,
+      },
+      templatesVersion,
+    );
+    await hx.store.update((st) => {
+      st.tasks[0].botSessions = ['bot', 'oc-bot'];
+      st.tasks[0].terminals.push(
+        ...['mine', 'bot', 'built'].map((id) => ({
+          id: `t-${id}`,
+          kind: 'claude' as const,
+          label: 'Claude Code',
+          sessionId: id,
+        })),
+        { id: 't-oc', kind: 'opencode' as const, label: 'OpenCode' },
+      );
+    });
+    return { ...hx, asked };
+  }
+
+  it("finish queues the task's own sessions to learn ways of working from", async () => {
+    const learnWays = vi.fn(async () => {});
+    const hx = await waysTask({ learnWays });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: true });
+    expect(learnWays.mock.calls).toEqual([
+      [
+        {
+          brainId: hx.brain.id,
+          work: 'item-48231',
+          title: 'Show estimated delivery date',
+          from: 'finish',
+          sessions: [
+            { agent: 'claude', id: 'mine' },
+            { agent: 'opencode', id: 'oc-mine' },
+          ],
+          repoIds: [hx.added.id],
+        },
+      ],
+    ]);
+    expect(hx.asked).toHaveLength(1);
+    expect(hx.asked[0].dirs).toContain(hx.t.worktreePath);
+    expect(hx.asked[0].since).toBe(Date.parse(hx.t.createdAt));
+  });
+
+  it('finish names the work of a task without a work item after its branch', async () => {
+    const learnWays = vi.fn(async (_w: { work: string }) => {});
+    const hx = await waysTask({ learnWays });
+    await hx.store.update((st) => {
+      st.tasks[0].workItem = null;
+      st.tasks[0].name = 'Tidy the Dates';
+      st.tasks[0].branch = 'chore/Tidy_the.Dates';
+    });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: true });
+    expect(learnWays.mock.calls[0]?.[0]).toMatchObject({
+      work: 'branch-chore-tidy-the-dates',
+      title: 'Tidy the Dates',
+    });
+  });
+
+  it('finish learns nothing unasked, or with a brain whose skills do not know ways of working', async () => {
+    const unasked = vi.fn(async () => {});
+    const hx = await waysTask({ learnWays: unasked });
+    await hx.h['tasks:finish'](hx.t.id, finish);
+    expect(unasked).not.toHaveBeenCalled();
+
+    const older = vi.fn(async () => {});
+    const old = await waysTask({ learnWays: older }, 22);
+    await old.h['tasks:finish'](old.t.id, { ...finish, learnWays: true });
+    expect(older).not.toHaveBeenCalled();
+  });
+
+  it('finish goes on when learning fails, and logs the reason only', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const hx = await waysTask({
+      learnWays: async () => {
+        throw new Error('disk full');
+      },
+    });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: true });
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    expect(logged).toHaveBeenCalledWith(
+      '[brain] ways of working not queued at finish:',
+      'disk full',
+    );
+    logged.mockRestore();
   });
 
   it('only logs the close line when task.md is not captured', async () => {

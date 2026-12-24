@@ -7,11 +7,13 @@ import {
   NO_SPRINT_FILTER,
   readSprintChoice,
   readSprintFilter,
+  readWaysOff,
   writeNavWidth,
   writePrChoice,
   writePref,
   writeSprintChoice,
   writeSprintFilter,
+  writeWaysOff,
 } from './uiPrefs';
 
 beforeEach(() => localStorage.clear());
@@ -42,6 +44,18 @@ describe('uiPrefs', () => {
     } as unknown as Storage;
     expect(readPrefs(broken)).toEqual({ navCollapsed: false, focus: false });
     expect(() => writePref('focus', true, broken)).not.toThrow();
+  });
+});
+
+describe('learning from how I worked', () => {
+  it('is on by default, and a turned off box is kept per connection', () => {
+    expect(readWaysOff('c1')).toBe(false);
+    writeWaysOff('c1', true);
+    expect(localStorage.getItem('shellie.ui.waysOff.c1')).not.toBeNull();
+    expect(readWaysOff('c1')).toBe(true);
+    expect(readWaysOff('c2')).toBe(false);
+    writeWaysOff('c1', false);
+    expect(readWaysOff('c1')).toBe(false);
   });
 });
 

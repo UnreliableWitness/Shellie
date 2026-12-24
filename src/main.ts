@@ -118,6 +118,7 @@ import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
+import { sessionsOf } from './main/bots/implement/steps';
 import type { TaskServices } from './main/tasks/taskServices';
 import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
@@ -2505,6 +2506,13 @@ async function boot(): Promise<void> {
       },
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
+      learnWays: (work) => waysHooks.learn(work),
+      buildSessions: (taskId) =>
+        sessionsOf({
+          rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],
+        }),
+      opencodeSessionIds: (dirs, since) =>
+        openCodeSessions.sessionIds(dirs, since),
       brainAgentPlugin: (b) => {
         // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
         if (!claudeKnowsPluginDir) return null;

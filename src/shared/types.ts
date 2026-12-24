@@ -472,6 +472,8 @@ export type FinishOptions = {
   captureTaskMd?: boolean;
   /** Save a digest of the task's Claude sessions into its project's brain and run /lessons on it. */
   captureLessons?: boolean;
+  /** Queue the task's own sessions for the brain to learn ways of working from. */
+  learnWays?: boolean;
 };
 
 type GitFile = { status: string; path: string };

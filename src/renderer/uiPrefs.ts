@@ -169,6 +169,25 @@ export function writeSprintFilter(
   }
 }
 
+const waysOffKey = (connectionId: string) =>
+  `shellie.ui.waysOff.${connectionId}`;
+
+/** Whether the last Finish in this project left "Learn from how I worked" unticked; on until then. */
+export function readWaysOff(
+  connectionId: string,
+  storage: Storage | undefined = local(),
+): boolean {
+  return readFlag(waysOffKey(connectionId), storage);
+}
+
+export function writeWaysOff(
+  connectionId: string,
+  off: boolean,
+  storage: Storage | undefined = local(),
+): void {
+  writeFlag(waysOffKey(connectionId), off, storage);
+}
+
 const prKey = (repoId: string) => `shellie.ui.pr.${repoId}`;
 const pushKey = (repoId: string) => `shellie.ui.push.${repoId}`;
 
