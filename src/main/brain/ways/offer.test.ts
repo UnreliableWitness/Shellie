@@ -114,6 +114,13 @@ describe('waysFor', () => {
     ).toEqual([]);
   });
 
+  it('gives no page whose name would not read as it is', () => {
+    const odd = ['a`b', 'a\u200Bb', 'a  b', 'a\nb'].map((n) => way(n));
+    expect(pagesOf([...odd, way('plain')], 'Fix the billing export')).toEqual([
+      'wiki/way-plain.md',
+    ]);
+  });
+
   it('gives no character a reader of the page does not see', () => {
     const tag = String.fromCodePoint(0xe0041);
     const [w] = waysFor(
@@ -212,10 +219,52 @@ Ends well when the totals match.
     expect(text).toContain(
       '2. (Not yours to do: it reaches another system.) Compare with the invoices.\nEnds well when',
     );
-    expect(text).toContain(
-      "On a way's page, a step marked *(reaches another system)* is not yours to do either.",
-    );
     expect(text).not.toContain('GET /invoices');
+  });
+
+  it('tells only a bot to leave every other system alone', () => {
+    const rule =
+      'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
+    expect(waysText(given, { bot: true })).toContain(rule);
+    expect(waysText(given)).not.toContain(rule);
+  });
+
+  it('finds the mark for a bot wherever a hand-edited page holds it', () => {
+    const page =
+      '- Ask the billing API. *(reaches another system)*\n  Needs: `curl https://billing.test/x`';
+    const hand = waysFor(
+      [way('a', { steps: stepsOf(page) })],
+      ['the billing export'],
+    );
+    const text = waysText(hand, { bot: true });
+    expect(text).toContain(
+      '1. (Not yours to do: it reaches another system.) - Ask the billing API.\n',
+    );
+    expect(text).not.toContain('curl');
+    expect(text).not.toContain('*(');
+    expect(waysText(hand)).toContain('curl');
+  });
+
+  it('leaves out what a step needs when the mark stands there', () => {
+    const hand = waysFor(
+      [
+        way('a', {
+          steps: [
+            {
+              do: 'Ask.',
+              needs: '`curl x` (Reaches another system)',
+              outside: false,
+            },
+          ],
+        }),
+      ],
+      ['the billing export'],
+    );
+    const text = waysText(hand, { bot: true });
+    expect(text).toContain(
+      '1. (Not yours to do: it reaches another system.) Ask.\n',
+    );
+    expect(text).not.toContain('curl');
   });
 
   it('names the pages of the full ways too when asked', () => {

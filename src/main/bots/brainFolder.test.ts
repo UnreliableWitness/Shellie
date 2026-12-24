@@ -104,6 +104,42 @@ describe('placeBrain', () => {
     expect(text).not.toContain('GET /invoices');
   });
 
+  it('holds the page of a given way only as the bot may read it, named ones too', async () => {
+    const names = Array.from({ length: 5 }, (_, i) => `billing-${i}`);
+    for (const name of names)
+      await fs.writeFile(
+        path.join(brainDir, 'wiki', `way-${name}.md`),
+        `---\ntitle: Old\u200B words\ntype: shellieWay\nwhen: the billing export changes\nends: the totals match\n---\n\n1. Ask the billing\u200B API. *(reaches another system)*\n   Needs: \`curl https://billing.test/x\`\n2. Run the tests.\n   Needs: \`npm test\`\n`,
+      );
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing-hand.md'),
+      '---\ntitle: Hand\ntype: shellieWay\nwhen: the billing export changes\n---\n\n- Ask. *(reaches another system)*\n  Needs: `curl https://billing.test/y`\n\nMore prose.\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect(r.given.filter((w) => !w.full).length).toBeGreaterThan(0);
+    const pages = await fs.readdir(path.join(dest, 'wiki'));
+    expect(pages).toHaveLength(6);
+    for (const name of pages) {
+      const text = await fs.readFile(path.join(dest, 'wiki', name), 'utf8');
+      expect(text).toContain('type: shellieWay\n');
+      expect(text).toContain('title: The billing export changes\n');
+      expect(text).toContain('When the billing export changes');
+      expect(text).toContain(
+        '1. (Not yours to do: it reaches another system.)',
+      );
+      expect(text).not.toMatch(/curl|More prose|\u200B|Old|\*\(/);
+      if (name !== 'way-billing-hand.md')
+        expect(text).toContain(
+          '2. Run the tests.\n   Needs: `npm test`\nEnds well when the totals match.\n',
+        );
+    }
+  });
+
   it('holds no page of a way that is not given: removed or about other work', async () => {
     const way = (name: string, when: string, set = '') =>
       fs.writeFile(

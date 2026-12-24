@@ -1,8 +1,12 @@
 /** Which of a brain's ways of working an agent is given for a piece of work, and the words it gets them in. */
+import { stringify } from 'yaml';
+import { oneLine } from '../../../shared/text';
 import {
   cleanSteps,
   WAY_LIMITS,
+  WAY_TYPE,
   wayLine,
+  wayTitle,
   whenOf,
   withoutHidden,
   type WayRow,
@@ -37,6 +41,9 @@ function fitting(
   const docs: RankDoc[] = [];
   for (const w of ways) {
     if (w.state !== state) continue;
+    // The path is printed for the agent: one that would not read as it is, or ends its backticks, is not given.
+    if (w.page !== oneLine(withoutHidden(w.page)) || w.page.includes('`'))
+      continue;
     // The page may be edited by hand: what a person does not see there reaches no agent.
     const when = whenOf(withoutHidden(w.when));
     const steps = cleanSteps(w.steps);
@@ -77,15 +84,37 @@ const INTRO = `### Ways of working that fit this work
 
 How this kind of work went well on this project. Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.`;
 
-/** For a bot, which may open the page of a way, where a step bears the page's own mark. */
-const ON_THE_PAGE =
-  "On a way's page, a step marked *(reaches another system)* is not yours to do either.";
+const FOR_A_BOT =
+  'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
 
+// The mark of `stepsText`, wherever it stands: a page edited by hand is read as one step that does not say `outside`.
+// A copy of the pattern in shared/ways.ts, which holds it to a step's end.
+const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
+
+/** A step's lines; for a bot, one that reaches another system says so and keeps what it needs to itself. */
 const stepLines = (s: WayStep, n: number, bot: boolean): string => {
-  if (bot && s.outside)
-    return `${n}. (Not yours to do: it reaches another system.) ${s.do}`;
+  if (bot) {
+    const mark = OUTSIDE_MARK.exec(s.do);
+    if (s.outside || mark || OUTSIDE_MARK.test(s.needs))
+      return `${n}. (Not yours to do: it reaches another system.) ${s.do.slice(0, mark?.index)}`.trimEnd();
+  }
   return `${n}. ${s.do}${s.needs ? `\n   Needs: ${s.needs}` : ''}`;
 };
+
+const whenLine = (w: GivenWay): string =>
+  `When ${w.when}${w.as === 'try' ? ' (worth trying)' : ''}`;
+
+const wayLines = (w: GivenWay, bot: boolean): string[] => [
+  ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
+  ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
+];
+
+/**
+ * The page of a given way as a bot gets it in place of the brain's own, which may hold what the bot is not to read:
+ * made from the cleaned way alone. The `type:` keeps it a way's page to whoever checks what a bot proposes.
+ */
+export const botWayPage = (w: GivenWay): string =>
+  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[whenLine(w), ...wayLines(w, true)].join('\n')}\n`;
 
 /**
  * The ways as an agent reads them, '' when there are none. `pages` names the page of each way given in full too, for a
@@ -97,15 +126,12 @@ export function waysText(
 ): string {
   if (!given.length) return '';
   const bot = o.bot ?? false;
-  const blocks = [INTRO];
-  if (bot && given.some((w) => w.steps.some((s) => s.outside)))
-    blocks.push(ON_THE_PAGE);
+  const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
   for (const w of given.filter((g) => g.full))
     blocks.push(
       [
-        `#### When ${w.when}${w.as === 'try' ? ' (worth trying)' : ''}${o.pages ? ` (\`${w.page}\`)` : ''}`,
-        ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
-        ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
+        `#### ${whenLine(w)}${o.pages ? ` (\`${w.page}\`)` : ''}`,
+        ...wayLines(w, bot),
       ].join('\n'),
     );
   const named = given.filter((g) => !g.full);

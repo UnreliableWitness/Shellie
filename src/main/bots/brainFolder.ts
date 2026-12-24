@@ -4,7 +4,7 @@ import { ontologyFiles } from '../brain/ontology/modules';
 import { isWayPath } from '../../shared/ways';
 import { isWayTarget } from '../brain/projectGuard';
 import { relatedFor } from '../brain/ontology/related';
-import { waysText, type GivenWay } from '../brain/ways/offer';
+import { botWayPage, waysText, type GivenWay } from '../brain/ways/offer';
 
 /**
  * Copies the `.md` files of `from`, folders and all, to `to`; a folder that cannot be read is skipped, and so is a file
@@ -50,7 +50,8 @@ export const NO_BRAIN_FILES: BrainFiles = {
 /**
  * Lays the brain in `dest` for a bot: `index.md`, `wiki/**.md`, `ontology/*.yaml`, `related.md` (the pages
  * closest to the work described by `texts`) and `ways.md` (the ways of working that fit it, returned as `given`).
- * Of the ways' own pages only the given ones are there: a new or removed way never reaches a bot.
+ * Of the ways' own pages only the given ones are there, each made anew as the bot may read it (`botWayPage`): a new or
+ * removed way never reaches a bot, nor does what a step that reaches another system needs.
  * `prefix` is how the agent names `dest` from where it stands (`brain/`).
  * A copy that fails is skipped; the list never fails or blocks a run.
  */
@@ -65,13 +66,13 @@ export async function placeBrain(o: {
     .copyFile(path.join(o.brainDir, 'index.md'), path.join(o.dest, 'index.md'))
     .catch(() => undefined);
   const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix);
-  const toGive = new Set(given.map((w) => w.page));
   await copyMarkdown(
     path.join(o.brainDir, 'wiki'),
     path.join(o.dest, 'wiki'),
     async (name) => {
       const page = `wiki/${name}`;
-      if (!isWayPath(page) || toGive.has(page)) return false;
+      // In any case, as `isWayTarget` reads it: some disks do not tell `Way-` from `way-`.
+      if (!isWayPath(page.toLowerCase())) return false;
       const text = await fsp
         .readFile(path.join(o.brainDir, 'wiki', name), 'utf8')
         .catch(() => null);
@@ -79,6 +80,14 @@ export async function placeBrain(o: {
       return text === null || isWayTarget(page, text);
     },
   );
+  for (const w of given) {
+    try {
+      await fsp.mkdir(path.join(o.dest, 'wiki'), { recursive: true });
+      await fsp.writeFile(path.join(o.dest, w.page), botWayPage(w));
+    } catch {
+      // Skipped, as a copy that fails is.
+    }
+  }
 
   let ontology = false;
   const names = await ontologyFiles(o.brainDir).catch(() => [] as string[]);
