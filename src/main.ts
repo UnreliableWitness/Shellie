@@ -280,7 +280,10 @@ import {
   loadEffectiveConfig,
   type EffectiveConfig,
 } from './main/services/effectiveConfig';
-import { claudeSessionFile } from './main/services/claudeSessions';
+import {
+  claudeSessionFile,
+  findClaudeSessionFile,
+} from './main/services/claudeSessions';
 import {
   opencodeModels,
   probeAgent,
@@ -1630,19 +1633,24 @@ async function boot(): Promise<void> {
     // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
     const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
     const workTurns = workTurnsOf({
-      claudeFile: (id) => claudeSessionFile(id),
-      opencode: (ids) => openCodeSessions.sessionWork(ids),
+      claudeFile: (id) => findClaudeSessionFile(id),
+      opencode: (ids) =>
+        openCodeRemote.reader(openCodeDbPath()).sessionWork(ids),
     });
     const buildOf = (id: string) => buildStore?.get(id) ?? undefined;
     const taskOf = (id: string) => store.state.tasks.find((t) => t.id === id);
-    /** The pull requests of the tracker a task's pull request is in, and its repository there. */
-    const pullsAt = (task: Task, pull: PullRequestRef) => {
+    /** The id of the connection a task's pull request is asked through; null when it is no longer there. */
+    const pullConnection = (task: Task, pull: PullRequestRef) => {
       // One that only the build knows is asked through the task's connection.
       const at = taskWorkspaces(task).find(
         ({ pullRequest: p }) =>
           p?.id === pull.id && p.repositoryId === pull.repositoryId,
       );
-      const id = pullConnectionId(task, at?.repoId, repos.list());
+      return pullConnectionId(task, at?.repoId, repos.list()) ?? null;
+    };
+    /** The pull requests of the tracker a task's pull request is in, and its repository there. */
+    const pullsAt = (task: Task, pull: PullRequestRef) => {
+      const id = pullConnection(task, pull);
       if (!id) throw new Error('its project is no longer connected');
       return {
         pulls: trackers.tracker(id).pulls,
@@ -3126,7 +3134,8 @@ async function boot(): Promise<void> {
       // Work an earlier run was still to learn from.
       void waysQueue
         .load()
-        .then(() => waysHooks.resume())
+        // Its jobs run git and an agent: not while the launch still does the same.
+        .then(() => waysHooks.resume(launchQuiet))
         .catch((err) =>
           console.error('[brain] the ways queue could not be read', err),
         );
@@ -3137,6 +3146,7 @@ async function boot(): Promise<void> {
           now: () => new Date(),
           task: taskOf,
           build: buildOf,
+          connection: pullConnection,
           ended: async (task, pull, opts) => {
             const { pulls, repo } = pullsAt(task, pull);
             return pulls.ended(repo, pull, opts);

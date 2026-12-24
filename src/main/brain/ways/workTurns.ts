@@ -7,20 +7,20 @@ import type { WorkToLearn } from './WaysQueue';
  * for a pull request description are left out. A database that cannot be read throws: its sessions are not gone.
  */
 export function workTurnsOf(d: {
-  claudeFile: (sessionId: string) => string | null;
+  claudeFile: (sessionId: string) => Promise<string | null>;
   claude?: (file: string) => Promise<WorkTurn[]>;
-  opencode: (sessionIds: readonly string[]) => WorkTurn[][];
+  opencode: (sessionIds: readonly string[]) => Promise<WorkTurn[][]>;
 }): (sessions: WorkToLearn['sessions']) => Promise<WorkTurn[][]> {
   const claude = d.claude ?? claudeWorkTurns;
   return async (sessions) => {
     const ids = sessions.flatMap((s) => (s.agent === 'opencode' ? [s.id] : []));
-    const read = ids.length ? d.opencode(ids) : [];
+    const read = ids.length ? await d.opencode(ids) : [];
     const out: WorkTurn[][] = [];
     for (const s of sessions) {
       let turns: WorkTurn[] = [];
       if (s.agent === 'opencode') turns = read[ids.indexOf(s.id)] ?? [];
       else {
-        const file = d.claudeFile(s.id);
+        const file = await d.claudeFile(s.id);
         if (file) turns = await claude(file);
       }
       const own = withoutPrRequests(turns);

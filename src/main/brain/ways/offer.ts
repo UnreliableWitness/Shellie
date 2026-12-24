@@ -42,6 +42,29 @@ const byRatio = (a: number | null, b: number | null): number => {
   return group(a) - group(b) || (a ?? 0) - (b ?? 0);
 };
 
+/** A way as it is ranked. */
+const rankDoc = (
+  w: Pick<WayRow, 'page' | 'title' | 'when' | 'steps'>,
+): RankDoc => ({
+  path: w.page,
+  title: w.title,
+  summary: '',
+  // As a heading, its words count as the terms a page is found by.
+  headings: [w.when],
+  body: w.steps.map((s) => `${s.do} ${s.needs}`).join(' '),
+});
+
+/** The pages of the ways that bear on the work described by `texts`, closest first, whatever their state. */
+export const closestWays = (
+  ways: readonly Pick<WayRow, 'page' | 'when' | 'steps'>[],
+  texts: string[],
+): string[] =>
+  rankPages(
+    ways.map((w) => rankDoc({ ...w, title: wayTitle(w.when) })),
+    rankWords(texts),
+    ways.length,
+  );
+
 /** The ways in one state that fit the words, closest first; of the proven, the closest by what their work costs. */
 function fitting(
   ways: WayRow[],
@@ -70,14 +93,7 @@ function fitting(
       loose: w.loose,
     });
     figures.set(w.page, w.figures);
-    docs.push({
-      path: w.page,
-      title: w.title,
-      summary: '',
-      // As a heading, its words count as the terms a page is found by.
-      headings: [when],
-      body: steps.map((s) => `${s.do} ${s.needs}`).join(' '),
-    });
+    docs.push(rankDoc({ page: w.page, title: w.title, when, steps }));
   }
   const fits = rankPages(docs, words, GIVEN);
   if (state === 'proven')

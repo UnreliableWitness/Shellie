@@ -8,6 +8,7 @@ import {
   claudeProjectsDir,
   claudeSessionExists,
   claudeSessionFile,
+  findClaudeSessionFile,
 } from './claudeSessions';
 
 describe('claudeSessionExists', () => {
@@ -39,6 +40,20 @@ describe('claudeSessionExists', () => {
     expect(claudeSessionFile('abc', dir)).toBe(at('a'));
     rmSync(at('a'));
     expect(claudeSessionFile('abc', dir)).toBeNull();
+  });
+
+  it('finds the same without holding up the app', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-claude-'));
+    for (const f of ['a', 'b', 'c']) mkdirSync(path.join(dir, f));
+    const at = (f: string) => path.join(dir, f, 'abc.jsonl');
+    writeFileSync(at('b'), '{}\n');
+    writeFileSync(at('c'), '{}\n');
+    expect(await findClaudeSessionFile('abc', dir)).toBe(at('b'));
+    rmSync(at('b'));
+    expect(await findClaudeSessionFile('abc', dir)).toBe(at('c'));
+    rmSync(at('c'));
+    expect(await findClaudeSessionFile('abc', dir)).toBeNull();
+    expect(await findClaudeSessionFile('abc', path.join(dir, 'no'))).toBeNull();
   });
 
   it('is false when Claude Code has no projects folder yet', () => {

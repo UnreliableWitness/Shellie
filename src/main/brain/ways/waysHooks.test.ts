@@ -21,6 +21,7 @@ import {
   setWay,
   wayPageText,
 } from './store';
+import { waysPrompt } from './waysAnswer';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
 import { WaysQueue, type ReviewWork, type WorkToLearn } from './WaysQueue';
 
@@ -230,6 +231,105 @@ const given = (input: string) =>
     session: string;
     review?: string;
   };
+
+describe('what a job is told of the ways the brain has', () => {
+  const FILLER =
+    'Go over every part of it once more, and write down what is there. ';
+  /** Puts `n` ways in the brain that this work is not about, long enough that 60 of them are past the budget. */
+  const fill = async (n: number) => {
+    for (let i = 0; i < n; i++)
+      await fs.writeFile(
+        path.join(dir, 'wiki', `way-gadget-${i}.md`),
+        wayPageText({
+          when: `Gadget ${i} is polished`,
+          steps: [1, 2, 3].map((k) => ({
+            do: `${k}: ${FILLER.repeat(2)}`,
+            needs: '`npm test`',
+            outside: false,
+          })),
+          ends: '',
+          today: AT.today,
+        }),
+      );
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: ways']);
+  };
+  const GADGET = 'wiki/way-gadget-7.md';
+  const change = (known: string) =>
+    way({
+      known,
+      steps: [
+        {
+          do: 'Fetch one order.',
+          needs: '`curl https://example.test/orders`',
+          outside: true,
+          lines: [2],
+        },
+      ],
+    });
+  const GIVEN_ASK = [{ page: ASK, steps: 1, full: true as const }];
+
+  it('is every way with its steps while they are few, word for word as before', async () => {
+    await have(NO_API);
+    await fill(5);
+    const t = setup(() => answer([]));
+    await t.hooks.learn(work());
+    await t.done(1);
+    const { input } = t.calls[0];
+    const { session } = given(input);
+    const known = (await readWays(dir)).map((w) => ({
+      page: w.page,
+      when: w.when,
+      steps: w.steps.map((s) => ({ do: s.do, needs: s.needs })),
+    }));
+    expect(known).toHaveLength(6);
+    expect(input).toBe(
+      waysPrompt({ work: { title: 'Orders import' }, known, session }),
+    );
+  });
+
+  it('points to a given way once it is given, and still takes a change of it', async () => {
+    await have(NO_API);
+    const t = setup(() => JSON.stringify({ ways: [change(ASK)], used: [] }));
+    await t.hooks.learn(work({ given: GIVEN_ASK }));
+    await t.done(1);
+    const { input } = t.calls[0];
+    expect(given(input).known).toEqual([{ page: ASK, steps: '(given above)' }]);
+    expect(given(input).given).toMatchObject([
+      { page: ASK, steps: [{ n: 1, do: 'Ask it once, then write the code.' }] },
+    ]);
+    expect(input.indexOf('"given":')).toBeLessThan(input.indexOf('"known":'));
+    expect(t.queue.staged('b1')).toMatchObject([
+      { ways: [{ known: ASK, steps: [{ do: 'Fetch one order.' }] }] },
+    ]);
+  });
+
+  it('of many ways shows those close to the work, and takes no change of one it only named', async () => {
+    await have(NO_API);
+    await fill(60);
+    const t = setup(() => answer([change(GADGET), change(ASK)]), {
+      session: [...SESSION, dev('The API is in no repository of ours.')],
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    const { input } = t.calls[0];
+    const told = given(input) as ReturnType<typeof given> & {
+      knownByName: { ways: { page: string }[] };
+    };
+    expect(told.known.map((w) => w.page)).toContain(ASK);
+    expect(told.knownByName.ways.map((w) => w.page)).toContain(GADGET);
+    expect(input.length - JSON.stringify(told.session).length).toBeLessThan(
+      24_500,
+    );
+    // It was seen in this work, and that is all; the other waits for a look.
+    expect(
+      (await readSightings(dir)).find((s) => s.work === 'item-7')?.ways,
+    ).toEqual([GADGET]);
+    expect(t.queue.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { known: ASK, steps: [{ do: 'Fetch one order.' }] },
+    ]);
+  });
+});
 
 describe('the ways job', () => {
   it('commits nothing for a new way a finished task showed: it waits, never with the quote', async () => {

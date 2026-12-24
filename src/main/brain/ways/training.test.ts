@@ -510,6 +510,29 @@ describe('the training', () => {
     expect(await next.actions.train(brain('b1'))).toEqual({ work: 2 });
   });
 
+  it('waits for the launch to settle before it goes on, and is not paused meanwhile', async () => {
+    const all = ['a', 'b'].map((branch, i) =>
+      session({ id: branch, branch, last: NOW - i * DAY }),
+    );
+    await setup(all).actions.train(brain('b1'));
+    const next = setup(all);
+    await next.queue.load();
+    let settle: () => void = () => undefined;
+    const going = next.hooks.resume(new Promise<void>((r) => (settle = r)));
+    const state = async () =>
+      (await next.actions.view(brain('b1'))).training.state;
+    expect(next.jobs).toEqual([]);
+    expect(await state()).toBe('running');
+    // Started by a person meanwhile: no second job for the same work, though one runs.
+    await next.actions.train(brain('b1'));
+    expect(next.jobs).toHaveLength(2);
+    next.jobs[0].status = 'running';
+    settle();
+    await going;
+    expect(next.jobs).toHaveLength(2);
+    expect(await state()).toBe('running');
+  });
+
   it('adds the kept ways only, in one commit; a way that says the same as another is one page', async () => {
     const t = setup([]);
     const stage = async (work: string, ways: LearnedWay[]) => {
@@ -1480,6 +1503,41 @@ describe('gitTopOf', () => {
     expect(await topOf('/made-up')).toBeNull();
     remoteUrl.mockRejectedValueOnce(new GitTimeoutError('late'));
     await expect(topOf('/made-up')).rejects.toThrow('late');
+  });
+
+  it('asks the remote of a repository once for all its worktrees, and anew for the next look', async () => {
+    const repo = makeRepo('main');
+    const git = new GitClient();
+    await git.run(repo, ['remote', 'add', 'origin', 'https://example.test/x']);
+    const trees = ['w1', 'w2', 'w3'].map((w) => path.join(data, w));
+    for (const [i, tree] of trees.entries())
+      await git.run(repo, ['worktree', 'add', '-q', '-b', `b${i}`, tree]);
+    const commonDir = vi.spyOn(git, 'commonDir');
+    const remoteUrl = vi.spyOn(git, 'remoteUrl');
+    const topOf = gitTopOf(git);
+    const look = () => {
+      const remotes = new Map();
+      return Promise.all([repo, ...trees].map((f) => topOf(f, remotes)));
+    };
+    const tops = await look();
+    expect(tops).toEqual(
+      Array(4).fill({
+        commonDir: path.join(await fs.realpath(repo), '.git'),
+        remote: 'https://example.test/x',
+      }),
+    );
+    expect(commonDir).not.toHaveBeenCalled();
+    expect(remoteUrl).toHaveBeenCalledTimes(1);
+    await git.run(repo, ['remote', 'set-url', 'origin', 'https://y.test/y']);
+    expect((await look()).map((t) => t?.remote)).toEqual(
+      Array(4).fill('https://y.test/y'),
+    );
+    expect(remoteUrl).toHaveBeenCalledTimes(2);
+    // A failure is not kept for the others.
+    remoteUrl.mockRejectedValueOnce(new GitTimeoutError('late'));
+    const remotes = new Map();
+    await expect(topOf(repo, remotes)).rejects.toThrow('late');
+    expect((await topOf(trees[0], remotes))?.remote).toBe('https://y.test/y');
   });
 
   it('a git past its time limit throws in both calls', async () => {

@@ -1,19 +1,62 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
+import { useWindowHidden } from '../../../hooks/useWindowHidden';
 import { trackBrain, type BrainAction } from '../brainActions';
+import { reviewRows } from './reviewRows';
 
 /**
- * A brain's ways of working, its training and what waits for a look; read again when the brain changes. The Brain
- * screen reads it whatever tab is in front: the tab counts what waits.
+ * A brain's ways of working, its training and what waits for a look; read again when the brain changes, or once
+ * it is `shown` again with the window in sight. The same object until something in it changes.
  */
-export const useWays = (brainId: string, on: boolean) =>
-  useBrainQuery(
+export function useWays(brainId: string, on: boolean, shown = true) {
+  const windowHidden = useWindowHidden();
+  const { value, error, reload, reread } = useBrainQuery(
     on ? () => api().invoke('brain:ways:view', brainId) : null,
     brainId,
+    !shown || windowHidden,
   );
+  return useMemo(
+    () => ({ value, error, reload, reread }),
+    [value, error, reload, reread],
+  );
+}
 export type Ways = ReturnType<typeof useWays>;
+
+/**
+ * How many rows wait for a look, for the tab: from the ways themselves while the tab is `shown`, else from main, which
+ * then sends a number and not every page. The last number stands until the next one is known.
+ */
+export function useWaysWaiting(
+  brainId: string,
+  on: boolean,
+  view: Ways['value'],
+  shown: boolean,
+): number {
+  const windowHidden = useWindowHidden();
+  // Not asked beside the ways when the brain opens on their tab.
+  const [asks, setAsks] = useState(!shown);
+  if (!shown && !asks) setAsks(true);
+  const { value: counted } = useBrainQuery(
+    on && asks
+      ? async () => ({ n: await api().invoke('brain:ways:count', brainId) })
+      : null,
+    brainId,
+    shown || windowHidden,
+  );
+  const [waiting, setWaiting] = useState(0);
+  const listed = useRef(false);
+  listed.current = shown && view !== null;
+  useEffect(() => {
+    // An answer that comes in once the list is there is of before it.
+    if (counted && !listed.current) setWaiting(counted.n);
+  }, [counted]);
+  useEffect(() => {
+    if (view) setWaiting(reviewRows(view.staged, view.ways).rows.length);
+  }, [view]);
+  return waiting;
+}
 
 /**
  * What a person does with the ways, one thing at a time, `busy` until the ways were read again. `run` counts the

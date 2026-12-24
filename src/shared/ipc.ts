@@ -1377,6 +1377,8 @@ export type Channels = {
   };
   /** The brain's ways of working, how its training goes, and the ways that wait for a person's look. */
   'brain:ways:view': { args: [brainId: string]; result: WaysView };
+  /** How many ways `brain:ways:view` would list for a person's look: the number on the tab, without the pages. */
+  'brain:ways:count': { args: [brainId: string]; result: number };
   /** Pins or removes a way, or takes that back (null). */
   'brain:ways:set': {
     args: [brainId: string, page: string, set: 'pinned' | 'removed' | null];

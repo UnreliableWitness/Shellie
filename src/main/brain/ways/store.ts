@@ -37,6 +37,7 @@ import {
   WayUseSchema,
   type Sighting,
   type WayEnd,
+  type WayPageRow,
   type WayRow,
   type WayStep,
   type WayUse,
@@ -51,7 +52,7 @@ import {
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,
 } from '../brainCommits';
-import { mapAtOnce } from '../fileCache';
+import { fileCache, mapAtOnce } from '../fileCache';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { splitFrontmatter, str } from '../pages';
 import { absPath, relUnder } from '../paths';
@@ -111,18 +112,26 @@ const sightingOf = recordOf(SightingSchema);
 /** The use in a file's text; null when it is none this Shellie can read. */
 export const useOf = recordOf(WayUseSchema);
 
+type Front = Record<string, unknown>;
+
+/** What was last read of each way's page and record, by its file. Shared by all who read them: never changed. */
+const keptPages = fileCache<{ data: Front; body: string } | null>();
+const keptSightings = fileCache<Sighting | null>();
+const keptUses = fileCache<WayUse | null>();
+
 /** The records in a folder with their paths, by file name; a file that cannot be read is skipped. */
 async function readRecords<T>(
   dir: string,
   folder: string,
-  of: (text: string | null) => T | null,
+  kept: ReturnType<typeof fileCache<T | null>>,
+  of: (text: string) => T | null,
 ): Promise<[file: string, record: T][]> {
   const names = (await namesIn(dir, folder).catch(() => []))
     .filter((n) => n.endsWith('.json'))
     .sort();
   const read = await mapAtOnce(names, async (n): Promise<[string, T][]> => {
     const file = `${folder}${n}`;
-    const record = of(await readText(dir, file).catch(() => null));
+    const record = await kept.read(absPath(dir, file), of).catch(() => null);
     return record === null ? [] : [[file, record]];
   });
   return read.flat();
@@ -130,11 +139,15 @@ async function readRecords<T>(
 
 /** Where ways were seen, by file name; a file that cannot be read is skipped. */
 export const readSightings = async (dir: string): Promise<Sighting[]> =>
-  (await readRecords(dir, WAYS_DIR, sightingOf)).map(([, s]) => s);
+  (await readRecords(dir, WAYS_DIR, keptSightings, sightingOf)).map(
+    ([, s]) => s,
+  );
 
 /** The work ways were followed in, each piece once (`onePerWork`); a file that cannot be read is skipped. */
 export const readUses = async (dir: string): Promise<readonly WayUse[]> =>
-  onePerWork((await readRecords(dir, WAY_USES_DIR, useOf)).map(([, u]) => u));
+  onePerWork(
+    (await readRecords(dir, WAY_USES_DIR, keptUses, useOf)).map(([, u]) => u),
+  );
 
 /** The use one computer kept of a piece of work; null when there is none, or none this Shellie can read. */
 export const readUse = async (
@@ -151,16 +164,27 @@ export async function findUse(
 ): Promise<WayUse | 'gone' | 'unreadable'> {
   const text = await readText(dir, useFile(work, install));
   if (text !== null) return useOf(text) ?? 'unreadable';
-  return fs.stat(dir).then(
-    () => 'gone' as const,
+  return (await isThere(dir)) ? 'gone' : 'unreadable';
+}
+
+/** Whether the brain's folder is there; throws when that cannot be told. */
+const isThere = (dir: string): Promise<boolean> =>
+  fs.stat(dir).then(
+    () => true,
     (e: NodeJS.ErrnoException) => {
-      if (e.code === 'ENOENT') return 'unreadable' as const;
+      if (e.code === 'ENOENT') return false;
       throw e;
     },
   );
-}
 
-type Front = Record<string, unknown>;
+/** The files of all uses in the brain (`useFile`), by a look at the folder alone; `unreadable` when the brain is away. */
+export async function useFiles(
+  dir: string,
+): Promise<ReadonlySet<string> | 'unreadable'> {
+  const names = await namesIn(dir, WAY_USES_DIR);
+  if (!names.length && !(await isThere(dir))) return 'unreadable';
+  return new Set(names.map((n) => `${WAY_USES_DIR}${n}`));
+}
 
 /**
  * The live way each merged page counts for. A page merged into one that was itself merged away goes on once more, no
@@ -190,10 +214,13 @@ type WayPage = { page: string; data: Front; body: string };
 async function readPages(dir: string): Promise<WayPage[]> {
   const pages = await wayPaths(dir).catch(() => []);
   const read = await mapAtOnce(pages, async (page) => {
-    const text = await readText(dir, page).catch(() => null);
-    if (text === null) return null;
-    const { data, body } = splitFrontmatter(text);
-    return data !== null && isWay(page, data) ? { page, data, body } : null;
+    const way = await keptPages
+      .read(absPath(dir, page), (text) => {
+        const { data, body } = splitFrontmatter(text);
+        return data !== null && isWay(page, data) ? { data, body } : null;
+      })
+      .catch(() => null);
+    return way && { page, ...way };
   });
   return read
     .filter((r) => r !== null)
@@ -218,6 +245,38 @@ export function liveIntoOf(
 export const countLive = async (dir: string): Promise<number> =>
   (await readPages(dir)).filter((w) => setOf(w.data) !== 'removed').length;
 
+/** What the page of each of these ways says, those a person removed or merged included. */
+function pageRows(pages: readonly WayPage[]): WayPageRow[] {
+  const into = mergedInto(pages);
+  const merged = new Map<string, string[]>();
+  for (const { page } of pages) {
+    const target = into.get(page);
+    if (target !== undefined)
+      merged.set(target, [...(merged.get(target) ?? []), page]);
+  }
+  return pages.map(({ page, data, body }) => ({
+    page,
+    title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
+    when: str(data.when) ?? '',
+    steps: stepsOf(body),
+    ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
+    state: setOf(data),
+    changed: str(data.changed),
+    setByPerson: data.setBy === 'person',
+    into: into.get(page) ?? null,
+    ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
+    merged: merged.get(page) ?? [],
+    loose: !readsAsSteps(body),
+  }));
+}
+
+/**
+ * The brain's ways by path, from their pages alone: for who does not ask how their work went, as every record is a file
+ * to open.
+ */
+export const readWayPages = async (dir: string): Promise<WayPageRow[]> =>
+  pageRows(await readPages(dir));
+
 /** What a brain keeps of its ways, as read at one time; what cannot be read is left out. */
 export type WayFiles = {
   pages: readonly WayPage[];
@@ -226,11 +285,15 @@ export type WayFiles = {
   uses: readonly [file: string, use: WayUse][];
 };
 
-export async function readWayFiles(dir: string): Promise<WayFiles> {
+/** `seen` false leaves the sightings out, unread: they only tell where a way was seen (`WayRow.seenIn`). */
+export async function readWayFiles(
+  dir: string,
+  { seen = true }: { seen?: boolean } = {},
+): Promise<WayFiles> {
   const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
-    readSightings(dir),
-    readRecords(dir, WAY_USES_DIR, useOf),
+    seen ? readSightings(dir) : [],
+    readRecords(dir, WAY_USES_DIR, keptUses, useOf),
   ]);
   return { pages, sightings, uses };
 }
@@ -259,8 +322,10 @@ export function waysOf(
     uses.map(([, u]) => u),
     now,
   );
-  const { once } = prepared;
-  const into = mergedInto(pages);
+  const rows = pageRows(pages);
+  const into = new Map(
+    rows.flatMap((w) => (w.into === null ? [] : [[w.page, w.into] as const])),
+  );
   // page -> work -> its title: one piece of work on two computers, or seen in two ways that are one now, counts once.
   const seen = new Map<string, Map<string, string>>();
   for (const s of sightings)
@@ -272,35 +337,24 @@ export function waysOf(
       works.set(s.work, s.title);
       seen.set(page, works);
     }
-  const ways = pages.flatMap(({ page, data, body }): WayRow[] => {
-    const merged = pages.flatMap((w) =>
-      into.get(w.page) === page ? [w.page] : [],
-    );
-    if (named && ![page, ...merged].some((p) => named.has(p))) return [];
+  const ways = rows.flatMap((w): WayRow[] => {
+    const { page, steps, changed, merged } = w;
+    const all = [page, ...merged];
+    if (named && !all.some((p) => named.has(p))) return [];
     const works = seen.get(page) ?? new Map<string, string>();
-    const steps = stepsOf(body);
-    const changed = str(data.changed);
     const figures = wayFigures(page, merged, prepared, changed);
-    const row: WayRow = {
-      page,
-      title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
-      when: str(data.when) ?? '',
-      steps,
-      ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), once, page, changed, merged, figures),
-      record: wayRecord(page, steps.length, once, changed, merged),
-      figures,
-      changed,
-      setByPerson: data.setBy === 'person',
-      seenIn: [...works].map(([work, title]) => ({ work, title })),
-      into: into.get(page) ?? null,
-      ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
-      merged,
-      loose: !readsAsSteps(body),
-    };
-    return [row];
+    const mine = prepared.followed(all);
+    return [
+      {
+        ...w,
+        state: wayState(w.state, mine, page, changed, merged, figures),
+        record: wayRecord(page, steps.length, mine, changed, merged),
+        figures,
+        seenIn: [...works].map(([work, title]) => ({ work, title })),
+      },
+    ];
   });
-  return { ways, uses: once };
+  return { ways, uses: prepared.once };
 }
 
 /** The brain's ways as `waysOf` gives them, with the uses and the sightings that were read for it. */
@@ -316,9 +370,12 @@ export async function readWaysAndRecords(
   return { ...waysOf(files, now), sightings: files.sightings };
 }
 
-/** The ways of `readWaysAndRecords` alone. */
-export const readWays = async (dir: string, now?: Date): Promise<WayRow[]> =>
-  (await readWaysAndRecords(dir, now)).ways;
+/** The ways of `readWaysAndRecords` alone; with `seen` false their `seenIn` is empty (`readWayFiles`). */
+export const readWays = async (
+  dir: string,
+  now: Date = new Date(),
+  o?: { seen?: boolean },
+): Promise<WayRow[]> => waysOf(await readWayFiles(dir, o), now).ways;
 
 /**
  * How a way's page is now, by its path. `gone`: no such page, or no way any more; `unreadable`: it is there, but its file

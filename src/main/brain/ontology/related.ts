@@ -265,23 +265,25 @@ export async function relatedFor(
   o: { bot?: boolean } = {},
 ): Promise<Related> {
   try {
-    const [pages, allWays] = await Promise.all([
+    const [pages, allWays, loaded] = await Promise.all([
       readPages(brainDir),
-      readWays(brainDir),
+      // Where a way was seen plays no part in which are given.
+      readWays(brainDir, undefined, { seen: false }),
+      // A module that cannot be read counts as no modules and no connections.
+      loadOntology(brainDir).catch(() => null),
     ]);
     let modules = false;
     let nodes: Nodes = {};
     let edges: Edges = [];
     try {
-      const { ontology, problems } = await loadOntology(brainDir);
-      modules = ontology.modules.length > 0;
-      if (modules) {
-        const check = validateOntology(ontology, problems, pages);
+      modules = loaded !== null && loaded.ontology.modules.length > 0;
+      if (loaded && modules) {
+        const check = validateOntology(loaded.ontology, loaded.problems, pages);
         nodes = check.nodes;
         edges = check.edges;
       }
     } catch {
-      // A module that cannot be read counts as no modules and no connections.
+      // As one that cannot be read.
     }
     // Ways are given apart: they take no place among the pages closest to the work, nor stand there as connected to
     // one, for a way that was removed is never told.

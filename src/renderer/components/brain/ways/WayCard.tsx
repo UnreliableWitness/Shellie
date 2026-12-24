@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, type Ref } from 'react';
+import { memo, useEffect, useId, useRef, type Ref } from 'react';
 import { plural } from '../../../../shared/text';
 import type { WayRow, WayState } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
+import { useWayDraft } from './lookStore';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
 import { Figures, SeenIn, UsedIn, Worded, WayText } from './WayText';
-import { stateLine, whenLine, type WayDraft } from './wayWords';
+import { stateLine, whenLine } from './wayWords';
 
 const STATE_TAG: Record<WayState, string> = {
   pinned: 'tag-muted',
@@ -18,13 +19,12 @@ const STATE_TAG: Record<WayState, string> = {
 };
 
 /** One way of working: when it applies, how sure it is, its steps, how it ends well, where it was seen, and what a person can do with it. */
-export function WayCard({
+export const WayCard = memo(function WayCard({
   brainId,
   way,
   into,
   merged,
-  draft,
-  onDraft,
+  at,
   reread,
   onLeave,
 }: {
@@ -34,30 +34,29 @@ export function WayCard({
   into: WayRow | null;
   /** The ways folded into this one. */
   merged: WayRow[];
-  /** The words being changed; null when they are not. */
-  draft: WayDraft | null;
-  /** Changes the draft, or starts one; null ends it. */
-  onDraft: (patch: Partial<WayDraft> | null) => void;
+  /** Its place in its section. */
+  at: number;
   reread: () => Promise<void>;
   /** The card is about to leave its section (`true`), or stays after all. */
-  onLeave: (leaves: boolean) => void;
+  onLeave: (way: WayRow, at: number, leaves: boolean) => void;
 }) {
+  const [draft, onDraft] = useWayDraft(brainId, way.page, way);
   const { busy, error, run, clear } = useWaysAct(reread);
   const id = useId();
   const change = useOpener(draft !== null);
   // The ways were read again and the card is still here: it does not leave. (One that left is unmounted by now.)
   const was = useRef(busy);
   useEffect(() => {
-    if (was.current && !busy) onLeave(false);
+    if (was.current && !busy) onLeave(way, at, false);
     was.current = busy;
-  }, [busy, onLeave]);
+  }, [busy, onLeave, way, at]);
 
   const set = (
     action: 'ways-pin' | 'ways-unpin' | 'ways-remove' | 'ways-put-back',
     to: 'pinned' | 'removed' | null,
   ) => {
     if (busy) return;
-    onLeave(true);
+    onLeave(way, at, true);
     void run(action, () =>
       api().invoke('brain:ways:set', brainId, way.page, to),
     );
@@ -184,4 +183,4 @@ export function WayCard({
       )}
     </li>
   );
-}
+});

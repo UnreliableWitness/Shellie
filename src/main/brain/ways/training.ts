@@ -25,8 +25,10 @@ import {
   type WaysView,
   type WayWords,
 } from '../../../shared/ways';
+import { withTimeout } from '../../async';
 import { readJson } from '../../fsRetry';
 import { isInside, pathKey } from '../../paths';
+import { commonDirOf } from '../../services/gitAnswers';
 import { GitError, type GitClient } from '../../services/GitClient';
 import {
   isOwnRun,
@@ -43,7 +45,7 @@ import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
   mergeWays,
-  readWays,
+  readWayPages,
   readWaysAndRecords,
   saveWay,
   setWay,
@@ -81,7 +83,10 @@ const GIT_MS = 5_000;
 /** How long git's answer on a folder is kept. */
 const TOP_KEPT_MS = 10 * 60_000;
 
-type TopOf = Parameters<typeof placeSessions>[1]['topOf'];
+type Top = ReturnType<Parameters<typeof placeSessions>[1]['topOf']>;
+/** The `origin` of each repository by its git folder, for one look at the sessions: its worktrees share it. */
+type Remotes = Map<string, Promise<string | null>>;
+type TopOf = (folder: string, remotes?: Remotes) => Top;
 type AboutBrain = Pick<
   Brain,
   'id' | 'path' | 'connectionId' | 'project' | 'templatesVersion'
@@ -120,33 +125,41 @@ export async function claudeKeepsDays(file: string): Promise<number | null> {
   return typeof days === 'number' && Number.isFinite(days) ? days : null;
 }
 
-/** Asks git about a folder for `placeSessions`; null when it is in no repository. Throws when git does not say. */
+/** Asks about a folder for `placeSessions`, git only for what its files do not tell; null when it is in no repository. Throws when git does not say. */
 export const gitTopOf =
   (
     git: Pick<GitClient, 'commonDir' | 'remoteUrl'>,
     timeoutMs = GIT_MS,
   ): TopOf =>
-  async (folder) => {
+  async (folder, remotes) => {
     let commonDir: string;
     try {
-      commonDir = await git.commonDir(folder, { timeoutMs });
+      commonDir =
+        (await withTimeout(commonDirOf(folder), timeoutMs, () => null)) ??
+        (await git.commonDir(folder, { timeoutMs }));
     } catch (e) {
       if (e instanceof GitError && /not a git repository/i.test(e.stderr))
         return null;
       throw e;
     }
-    const remote = await git.remoteUrl(folder, 'origin', { timeoutMs });
-    return { commonDir, remote };
+    let remote = remotes?.get(commonDir);
+    if (!remote) {
+      remote = git.remoteUrl(folder, 'origin', { timeoutMs });
+      remotes?.set(commonDir, remote);
+      // One that failed is asked again from the next folder.
+      remote.catch(() => remotes?.delete(commonDir));
+    }
+    return { commonDir, remote: await remote };
   };
 
 /** Keeps each folder's answer for `TOP_KEPT_MS`; a failure is not kept. */
 function keptTops(topOf: TopOf, now: () => Date): TopOf {
-  const kept = new Map<string, { at: number; top: ReturnType<TopOf> }>();
-  return (folder) => {
+  const kept = new Map<string, { at: number; top: Top }>();
+  return (folder, remotes) => {
     const at = now().getTime();
     const known = kept.get(folder);
     if (known && at - known.at < TOP_KEPT_MS) return known.top;
-    const top = topOf(folder);
+    const top = topOf(folder, remotes);
     kept.set(folder, { at, top });
     top.catch(() => {
       if (kept.get(folder)?.top === top) kept.delete(folder);
@@ -224,7 +237,10 @@ const byStagedKey = (staged: readonly Staged[]): Map<string, StagedWay> =>
  * What waits, with each other `when` of a weekly look beside the steps and the end its page has now: only the `when` was
  * proposed, and the page may have changed since. One whose page has no steps to read stays as it was staged.
  */
-function onPagesNow(staged: Staged[], ways: readonly WayRow[]): Staged[] {
+function onPagesNow(
+  staged: Staged[],
+  ways: readonly Pick<WayRow, 'page' | 'steps' | 'ends'>[],
+): Staged[] {
   const byPage = new Map(ways.map((w) => [w.page, w]));
   return staged.map((s) =>
     s.from !== 'reflect'
@@ -279,11 +295,12 @@ export function createWaysActions(
     await d.queue.load();
     const found = await peoples();
     const brains = d.brains();
+    const remotes: Remotes = new Map();
     const { placed, notPlaced } = await placeSessions(found, {
       tasks: d.tasks(),
       // All of them: what is another project's is placed there, not offered here.
       repos: d.repos(),
-      topOf,
+      topOf: (folder) => topOf(folder, remotes),
       byHand: d.queue
         .byHand()
         .filter((h) => brains.some((x) => x.id === h.brainId)),
@@ -479,7 +496,7 @@ export function createWaysActions(
       const at = d.now();
       const today = dayKey(at);
       const done = await withBrainGit(b.path, async () => {
-        const all = await readWays(b.path);
+        const all = await readWayPages(b.path);
         const live = all.filter(isLive);
         const staged = onPagesNow(d.queue.staged(b.id), all);
         const byKey = byStagedKey(staged);

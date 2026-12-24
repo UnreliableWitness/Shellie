@@ -78,10 +78,9 @@ export function WayForm({
     next.current = focus;
     onDraft({ steps: to });
   };
-  const patch = (key: number, over: Partial<DraftStep>) =>
-    onDraft({
-      steps: steps.map((s) => (s.key === key ? { ...s, ...over } : s)),
-    });
+  const patch = (key: number, over: Partial<DraftStep>) => ({
+    steps: steps.map((s) => (s.key === key ? { ...s, ...over } : s)),
+  });
   const move = (i: number, by: -1 | 1) => {
     const to = [...steps];
     if (!to[i + by]) return;
@@ -99,12 +98,20 @@ export function WayForm({
     setSteps([...steps, step], `do:${step.key}`);
   };
 
+  /** `onDraft`, with where the cursor is after it: the browser's own word on that then changes nothing more. */
+  const typed = (
+    at: string,
+    el: HTMLTextAreaElement,
+    over: (value: string) => Partial<WayDraft>,
+  ) =>
+    onDraft({ ...over(el.value), at: { field: at, caret: el.selectionEnd } });
+
   const field = (
     at: string,
     label: string,
     value: string,
     max: number,
-    onChange: (value: string) => void,
+    over: (value: string) => Partial<WayDraft>,
     { name, rows = 2 }: { name?: string; rows?: number } = {},
   ) => {
     const near = value.length >= max - COUNT_FROM;
@@ -120,12 +127,12 @@ export function WayForm({
           rows={rows}
           maxLength={max}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onSelect={(e) =>
-            onDraft({
-              at: { field: at, caret: e.currentTarget.selectionEnd },
-            })
-          }
+          onChange={(e) => typed(at, e.currentTarget, over)}
+          onSelect={(e) => {
+            const caret = e.currentTarget.selectionEnd;
+            if (draft.at.field !== at || draft.at.caret !== caret)
+              onDraft({ at: { field: at, caret } });
+          }}
         />
         {near && (
           <span id={count} className="small muted">
@@ -147,9 +154,9 @@ export function WayForm({
         if (!lacks) onSave(cleanWords(draft));
       }}
     >
-      {field('when', 'When', draft.when, WAY_LIMITS.when, (when) =>
-        onDraft({ when }),
-      )}
+      {field('when', 'When', draft.when, WAY_LIMITS.when, (when) => ({
+        when,
+      }))}
       <p className="muted small">
         Put a command, a path or an address between backticks (`). Tick
         &ldquo;Reaches another system&rdquo; for a step that uses something
@@ -215,7 +222,9 @@ export function WayForm({
                 type="checkbox"
                 aria-label={`Step ${n}: reaches another system`}
                 checked={s.outside}
-                onChange={(e) => patch(s.key, { outside: e.target.checked })}
+                onChange={(e) =>
+                  onDraft(patch(s.key, { outside: e.target.checked }))
+                }
               />
               Reaches another system
             </label>
@@ -233,9 +242,9 @@ export function WayForm({
           Add step
         </button>
       </div>
-      {field('ends', 'Ends well when', draft.ends, WAY_LIMITS.ends, (ends) =>
-        onDraft({ ends }),
-      )}
+      {field('ends', 'Ends well when', draft.ends, WAY_LIMITS.ends, (ends) => ({
+        ends,
+      }))}
       {lacks && (
         <p id={`${id}-lacks`} className="muted small">
           {lacks}

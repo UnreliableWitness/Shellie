@@ -111,6 +111,10 @@ async function locate(cwd: string): Promise<Place | null> {
   }
 }
 
+/** The git folder that the worktrees of a repository share, told without git; null when only git can tell. */
+export const commonDirOf = async (cwd: string): Promise<string | null> =>
+  (await locate(cwd))?.commonDir ?? null;
+
 const uniq = (xs: (string | undefined)[]) => [
   ...new Set(xs.filter((x): x is string => !!x)),
 ];

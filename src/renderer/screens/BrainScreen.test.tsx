@@ -126,7 +126,9 @@ describe('BrainScreen', () => {
         ends: '',
       })),
     });
+    let waits = 3;
     const a = setup(brainView({ templatesVersion: 23 }), {
+      'brain:ways:count': () => waits,
       'brain:ways:view': () => ({
         ready: true,
         ways: [],
@@ -141,7 +143,15 @@ describe('BrainScreen', () => {
       name: 'Ways of working, 3 to look at',
     });
     expect(tab).toHaveTextContent('Ways of working3');
+    // The number follows the brain; the ways themselves are read once their tab is opened.
+    waits = 4;
+    act(() => a.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(tab).toHaveTextContent('Ways of working4'));
+    const reads = () => names(a).filter((c) => c === 'brain:ways:view').length;
+    expect(reads()).toBe(0);
     await userEvent.click(tab);
+    // Now it is the length of the list.
+    await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
     expect(await screen.findByText('When it is a1')).toBeInTheDocument();
     expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
     // A tick survives a look elsewhere.
@@ -149,10 +159,17 @@ describe('BrainScreen', () => {
       screen.getByRole('checkbox', { name: /When it is a1/ }),
     );
     await userEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    waits = 5;
+    act(() => a.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(tab).toHaveTextContent('Ways of working5'));
+    expect(reads()).toBe(1);
     await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
     expect(
       screen.getByRole('checkbox', { name: /When it is a1/ }),
     ).toBeChecked();
+    // What changed meanwhile is read once.
+    await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
+    expect(reads()).toBe(2);
   });
 
   it('opens on the ways of working when the route asks', async () => {

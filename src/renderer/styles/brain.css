@@ -5450,6 +5450,9 @@ button.brain-reads-row:hover {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
+  /* There can be hundreds: only those near the window are laid out and drawn. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 280px;
 }
 .brain-way:focus {
   outline: 2px solid var(--focus-ring);
@@ -5545,6 +5548,10 @@ button.brain-reads-row:hover {
 .brain-ways-review > li {
   padding: 10px 0;
   border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-height: auto 180px;
+  /* The focus rings of what stands at its edge. */
+  overflow-clip-margin: 6px;
 }
 .brain-ways-review > li > label {
   display: flex;

@@ -413,8 +413,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const ways = path.join(root, 'ways.json');
     const queue = new WaysQueue(ways);
     const turns = workTurnsOf({
-      claudeFile: () => session,
-      opencode: () => [],
+      claudeFile: async () => session,
+      opencode: async () => [],
     });
     const hooks = createWaysHooks({
       git,

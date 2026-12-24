@@ -1,5 +1,12 @@
 import { refreshesWiki } from '../components/brain/sharing';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { TerminalDef } from '../../shared/types';
 import {
   azureReady,
@@ -54,8 +61,7 @@ import {
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { BrainWays } from '../components/brain/ways/BrainWays';
-import { reviewRows } from '../components/brain/ways/reviewRows';
-import { useWays } from '../components/brain/ways/useWays';
+import { useWays, useWaysWaiting } from '../components/brain/ways/useWays';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
@@ -196,14 +202,17 @@ export function BrainScreen({
   const [projectOpened, setProjectOpened] = useState<string | null>(null);
   if (view === 'project' && projectOpened !== brainId)
     setProjectOpened(brainId);
-  // And Ways of working: the ticks of a look at what was learned, and words being changed. Read whatever view is in
-  // front: its tab counts what waits for that look.
+  // And Ways of working: the ticks of a look at what was learned, and words being changed. Read from the first time it
+  // is opened, and only while it is in front: until then its tab asks for no more than how many wait.
   const [waysOpened, setWaysOpened] = useState<string | null>(null);
   if (view === 'ways' && waysOpened !== brainId) setWaysOpened(brainId);
-  const ways = useWays(brainId, !!brain);
-  const waysWaiting = ways.value
-    ? reviewRows(ways.value.staged, ways.value.ways).rows.length
-    : 0;
+  const waysShown = view === 'ways';
+  const ways = useWays(
+    brainId,
+    !!brain && (waysShown || waysOpened === brainId),
+    waysShown,
+  );
+  const waysWaiting = useWaysWaiting(brainId, !!brain, ways.value, waysShown);
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');
   if (view === 'home' && !homeOpened) setHomeOpened(true);
@@ -302,6 +311,16 @@ export function BrainScreen({
     [brainId, view],
   );
   useContributeCommands('brain-ask', askCommands);
+  const connectionId = brain?.connectionId;
+  const openBrainSettings = useCallback(() => {
+    if (connectionId === undefined) return;
+    go({
+      kind: 'settings',
+      scope: 'project',
+      connectionId,
+      section: 'project-brains',
+    });
+  }, [go, connectionId]);
   if (!brain)
     return (
       <div className="page">
@@ -374,13 +393,6 @@ export function BrainScreen({
     choose('add');
     setScrubAsk((n) => n + 1);
   };
-  const openBrainSettings = () =>
-    go({
-      kind: 'settings',
-      scope: 'project',
-      connectionId: brain.connectionId,
-      section: 'project-brains',
-    });
   /** Dreams and Bots show the active project: this brain's project is made the active one first. */
   const openForProject = (screen: Screen) => {
     const store = useStore.getState();
@@ -829,7 +841,7 @@ export function BrainScreen({
               brainId={brain.id}
               ways={ways}
               agent={brain.options.agent}
-              shown={view === 'ways'}
+              shown={waysShown}
               onUpdateSkills={openBrainSettings}
             />
           </div>

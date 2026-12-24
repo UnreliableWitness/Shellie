@@ -21,6 +21,7 @@ import {
   eurOf,
   givenInFull,
   isLive,
+  useFile,
   WAY_RECORD,
   workKey,
   type WayEnd,
@@ -44,6 +45,7 @@ import {
   keepUse,
   readUse,
   readWayFiles,
+  useFiles,
   waysOf,
   withUse,
   type WayFiles,
@@ -144,6 +146,18 @@ export function createEndsPass(d: {
     brainId: string,
     work: string,
   ) => Promise<WayUse | 'gone' | 'unreadable'>;
+  /**
+   * Whether this computer kept a use of a work, for all work of the brain at once; asked once in a pass, so only a use
+   * that is there is read. Absent: `use` is asked for each.
+   */
+  kept?: (
+    brainId: string,
+  ) => Promise<((work: string) => boolean) | 'unreadable'>;
+  /**
+   * The connection a pull request is asked through. With it the answer on one that ended is kept while the app runs.
+   * Absent, or null: it is not.
+   */
+  connection?: (task: Task, pull: PullRequestRef) => string | null;
   /** How a pull request of the task ended, asked of its tracker (`PullsPart.ended`). */
   ended: (
     task: Task,
@@ -184,6 +198,51 @@ export function createEndsPass(d: {
   /** For a brain that cannot be asked: its work is not watched for ever, though its task may still be open. */
   const orOver = (w: Watched) => (isOver(w.since) ? 'stop' : 'wait');
 
+  /** What one pass knows already: the uses of each brain. */
+  type Round = {
+    kept: Map<string, ReturnType<NonNullable<typeof d.kept>>>;
+  };
+  const useNow = async (round: Round, brainId: string, work: string) => {
+    if (!d.kept) return d.use(brainId, work);
+    let kept = round.kept.get(brainId);
+    if (!kept) round.kept.set(brainId, (kept = d.kept(brainId)));
+    const has = await kept;
+    if (has === 'unreadable') return has;
+    return has(work) ? d.use(brainId, work) : 'gone';
+  };
+
+  /** How pull requests ended that did; an open one is never in it. */
+  const known = new Map<string, PullEnd>();
+  /** How a pull request ended. `isKnown`: by an earlier answer, which `anew` does not take. */
+  const endOf = async (
+    task: Task,
+    pull: PullRequestRef,
+    opts: { authorCounts: boolean },
+    anew = false,
+  ): Promise<{ end: PullEnd; isKnown: boolean }> => {
+    const at = d.connection?.(task, pull) ?? null;
+    if (at === null)
+      return { end: await d.ended(task, pull, opts), isKnown: false };
+    const key = JSON.stringify([
+      at,
+      pull.project,
+      pull.repositoryId,
+      pull.id,
+      opts.authorCounts,
+    ]);
+    const had = anew ? undefined : known.get(key);
+    if (had) return { end: had, isKnown: true };
+    const end = await d.ended(task, pull, opts);
+    // Without its rounds a part of the answer could not be read: that is asked again.
+    if (
+      end.status === 'abandoned' ||
+      (end.status === 'completed' && end.rounds !== null)
+    )
+      known.set(key, end);
+    else known.delete(key);
+    return { end, isKnown: false };
+  };
+
   /** The build of the watched work, whether a bot did it, and when it was done (`doneAt`). */
   const doneOf = (w: Watched, task: Task) => {
     const buildId = w.buildId ?? task.botBuild ?? null;
@@ -199,6 +258,7 @@ export function createEndsPass(d: {
   const freshUse = async (
     w: Watched,
     signals: NonNullable<typeof d.signals>,
+    round: Round,
   ): Promise<{ use: FreshUse; buildId: string | null } | 'wait' | 'stop'> => {
     const task = w.taskId === null ? undefined : d.task(w.taskId);
     const given = givenInFull(task?.ways);
@@ -206,7 +266,7 @@ export function createEndsPass(d: {
     // Its branch got another name since: a look back kept its use under that one.
     const key = workKey(task);
     if (key !== w.work) {
-      const other = await d.use(w.brainId, key);
+      const other = await useNow(round, w.brainId, key);
       if (other === 'unreadable') return orOver(w);
       if (other !== 'gone') return 'stop';
     }
@@ -217,6 +277,10 @@ export function createEndsPass(d: {
       .pending(w.brainId)
       .some((p) => p.work === w.work || p.work === key);
     if (isWaiting) return 'wait';
+    // A look back may have kept one since the uses were listed.
+    if (d.kept)
+      for (const at of new Set([w.work, key]))
+        if ((await d.use(w.brainId, at)) !== 'gone') return 'wait';
     return {
       use: {
         format: 1,
@@ -235,14 +299,17 @@ export function createEndsPass(d: {
   /**
    * How the work ended; `wait` while that is not known, `stop` when it never will be. Throws when a tracker does.
    */
-  const look = async (watched: Watched): Promise<Found | 'wait' | 'stop'> => {
+  const look = async (
+    watched: Watched,
+    round: Round,
+  ): Promise<Found | 'wait' | 'stop'> => {
     let w = watched;
     const signals = d.signals?.ready(w.brainId) ? d.signals : null;
     // Without a use yet, the days count from when the work was done.
     if (!signals && isOver(w.since)) return 'stop';
     if (d.canEnd && !d.canEnd(w.brainId)) return orOver(w);
     // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
-    const kept = await d.use(w.brainId, w.work);
+    const kept = await useNow(round, w.brainId, w.work);
     if (kept === 'unreadable') return orOver(w);
     let use: FreshUse;
     let fresh: FreshUse | undefined;
@@ -258,7 +325,7 @@ export function createEndsPass(d: {
       if (isOver(w.since)) return 'stop';
       use = kept;
     } else {
-      const made = signals ? await freshUse(w, signals) : 'stop';
+      const made = signals ? await freshUse(w, signals, round) : 'stop';
       if (typeof made === 'string') return made;
       use = fresh = made.use;
       w = { ...w, buildId: made.buildId, since: use.at };
@@ -288,7 +355,10 @@ export function createEndsPass(d: {
         return workKey(t) === w.work && pullsOf(t, own).length > 0;
       });
       return other
-        ? look({ ...w, taskId: other.id, buildId: other.botBuild ?? null })
+        ? look(
+            { ...w, taskId: other.id, buildId: other.botBuild ?? null },
+            round,
+          )
         : 'stop';
     }
     // The build of a finished task ends soon, and only then says whether it was ready.
@@ -303,9 +373,20 @@ export function createEndsPass(d: {
     let mergedAt: string | null = null;
     // Of the pull requests that were merged: one closed without merging does not say. Not known when one of them is not.
     const rounds: (number | null)[] = [];
+    // A bot's pull request is opened as the person, whose review of it is a colleague's.
+    const opts = { authorCounts: isBots };
+    const ends: { p: PullRequestRef; end: PullEnd; isKnown: boolean }[] = [];
     for (const p of pulls) {
-      // A bot's pull request is opened as the person, whose review of it is a colleague's.
-      const e = await d.ended(task, p, { authorCounts: isBots });
+      const e = await endOf(task, p, opts);
+      if (e.end.status === 'active') return 'wait';
+      ends.push({ p, ...e });
+    }
+    for (const { p, end: was, isKnown } of ends) {
+      // One that was closed may have been opened again since it was asked.
+      const e =
+        isKnown && was.status === 'abandoned'
+          ? (await endOf(task, p, opts, true)).end
+          : was;
       if (e.status === 'active') return 'wait';
       if (e.status === 'abandoned') end = 'bad';
       else {
@@ -333,10 +414,11 @@ export function createEndsPass(d: {
     await d.queue.load();
     let ended = 0;
     const figures = d.signals?.figures();
+    const round: Round = { kept: new Map() };
     for (const w of d.queue.watched()) {
       if (signal?.aborted) break;
       try {
-        const found = await look(w);
+        const found = await look(w, round);
         // The work may be finished once more while the tracker is asked: that is looked at the next time.
         const still = () => !signal?.aborted && d.queue.isWatched(w);
         if (found === 'wait' || !still()) continue;
@@ -476,7 +558,7 @@ const statesOf = (
       .map((w) => [w.page, w.state]),
   );
 
-/** `use`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
+/** `use`, `kept`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
   brain: (id: string) => Brain | undefined;
@@ -510,6 +592,17 @@ export function createUseEnds(d: {
       // Not while a sync or a job has its files half changed.
       return withBrainGit(dir, () => findUse(dir, work, install));
     },
+    kept: async (
+      brainId: string,
+    ): Promise<((work: string) => boolean) | 'unreadable'> => {
+      const dir = d.brain(brainId)?.path;
+      if (dir === undefined) return () => false;
+      const install = await d.installId();
+      const files = await withBrainGit(dir, () => useFiles(dir));
+      return files === 'unreadable'
+        ? files
+        : (work) => files.has(useFile(work, install));
+    },
     end: async (
       brainId: string,
       work: string,
@@ -542,7 +635,7 @@ export function createUseEnds(d: {
         // None when they cannot be read: then no state is told.
         const files =
           tells && named.size
-            ? await readWayFiles(dir).catch(() => null)
+            ? await readWayFiles(dir, { seen: false }).catch(() => null)
             : null;
         if (use === 'gone')
           await keepUse(d.git, dir, {

@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { plural } from '../../../../shared/text';
 import {
   whenOf,
@@ -16,19 +25,26 @@ import {
   type ReviewRow,
   type RowState,
 } from './reviewRows';
-import { settled, type useLookState } from './lookStore';
+import {
+  lookNow,
+  settled,
+  updateLook,
+  useLook,
+  useWayDraft,
+  type LookState,
+} from './lookStore';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
 import { SeenIn, UsedIn, Worded, WayText } from './WayText';
 import {
-  changeDraft,
   cleanWords,
   lacking,
   sameWords,
   stepMarks,
   whenLine,
-  type WayDraft,
 } from './wayWords';
+
+const NONE: WayRow[] = [];
 
 /** Each group with a line under its name, or a tip beside it. */
 const LISTS: readonly [
@@ -63,25 +79,32 @@ const LISTS: readonly [
 export function Look({
   brainId,
   view,
-  look,
   shown,
   reread,
   onDone,
 }: {
   brainId: string;
   view: WaysView;
-  look: ReturnType<typeof useLookState>;
   /** The tab is in front: the look opens the first time it is, with something to look at. */
   shown: boolean;
   reread: () => Promise<void>;
   /** Nothing is left to look at: the keyboard has no place here any more. */
   onDone: () => void;
 }) {
-  const { rows, removed } = reviewRows(view.staged, view.ways);
-  const { state: held, update } = look;
-  const { opened, ticks, drafts, words } = held;
+  const { rows, removed } = useMemo(
+    () => reviewRows(view.staged, view.ways),
+    [view.staged, view.ways],
+  );
+  // Not the drafts: each form reads its own, so typing in one draws nothing else again.
+  const opened = useLook(brainId, (l) => l.opened);
+  const ticks = useLook(brainId, (l) => l.ticks);
+  const words = useLook(brainId, (l) => l.words);
+  const sent = useLook(brainId, (l) => l.sent);
   // Before it is painted: a row never shows a tick it does not have.
-  useLayoutEffect(() => update((was) => settled(was, rows, shown)));
+  useLayoutEffect(
+    () => updateLook(brainId, (was) => settled(was, rows, shown)),
+    [brainId, rows, shown, opened, ticks, words, sent],
+  );
   const { busy, error, run } = useWaysAct(reread);
   /** The button was pressed though a ticked row lacks words. */
   const [tried, setTried] = useState(false);
@@ -96,11 +119,48 @@ export function Look({
   }, [asked, rows]);
   const id = useId();
   const shows = view.staged.length > 0;
-  /** The words a tick sends: those of the open form, else those a person kept, else as they were found. */
-  const wordsOf = (r: ReviewRow): WayWords =>
-    drafts.get(r.key) ?? words.get(r.key) ?? r;
-  const states = rowStates(rows, opened ?? new Map(), ticks);
-  const byPage = new Map(view.ways.map((w) => [w.page, w]));
+  const states = useMemo(
+    () => rowStates(rows, opened ?? new Map(), ticks),
+    [rows, opened, ticks],
+  );
+  /** Per row the way as the brain has it, and the ways a merge would fold into it. */
+  const pagesOf = useMemo(() => {
+    const byPage = new Map(view.ways.map((w) => [w.page, w]));
+    return new Map(
+      rows.map((r) => [
+        r.key,
+        {
+          now: byPage.get(r.page ?? '') ?? null,
+          others: r.drop.flatMap((page) => byPage.get(page) ?? []),
+        },
+      ]),
+    );
+  }, [rows, view.ways]);
+  const onTick = useCallback(
+    (r: ReviewRow, on: boolean | null) =>
+      updateLook(brainId, (was) => ({
+        ...was,
+        ticks: tickRow(rows, was.ticks, r, on),
+      })),
+    [brainId, rows],
+  );
+  const onWords = useCallback(
+    (r: ReviewRow, w: WayWords) =>
+      updateLook(brainId, (was) => {
+        const state = rowStates(rows, was.opened ?? new Map(), was.ticks).get(
+          r.key,
+        );
+        return {
+          ...was,
+          words: new Map(was.words).set(r.key, w),
+          // Who read and changed one nobody had ticked or unticked wants it.
+          ticks: ['open', 'late', 'waited'].includes(state ?? '')
+            ? tickRow(rows, was.ticks, r, true)
+            : was.ticks,
+        };
+      }),
+    [brainId, rows],
+  );
   /** Those a person can tick now. */
   const open = rows.filter((r) => !r.lost && states.get(r.key) !== 'held');
   const inState = (state: RowState) =>
@@ -125,17 +185,17 @@ export function Look({
     }
     if (!canSend || !busy) pressed.current = false;
   }, [canSend, busy, onDone]);
-  const unfinished = kept.find((r) => hasWords(r) && lacking(wordsOf(r)));
 
   const accept = async () => {
     if (busy) return;
     setTried(true);
-    if (unfinished) return;
+    const now = lookNow(brainId);
+    if (unfinishedOf(kept, now)) return;
     setWaits(undefined);
     pressed.current = true;
     const keep = kept.flatMap((r) =>
       r.ids.map((way) => {
-        const own = wordsOf(r);
+        const own = wordsOf(r, now);
         return way === r.key && !sameWords(own, r)
           ? { id: way, way: cleanWords(own) }
           : { id: way };
@@ -147,8 +207,11 @@ export function Look({
       ({ left } = await api().invoke('brain:ways:accept', brainId, keep, drop));
     });
     if (!ok) return;
-    const sent = [...kept, ...dropped].map((r) => r.key);
-    update((was) => ({ ...was, sent: new Set([...was.sent, ...sent]) }));
+    const keys = [...kept, ...dropped].map((r) => r.key);
+    updateLook(brainId, (was) => ({
+      ...was,
+      sent: new Set([...was.sent, ...keys]),
+    }));
     setTried(false);
     if (left > 0) setAsked({ kept, left });
   };
@@ -186,42 +249,15 @@ export function Look({
                 {of.map((r) => (
                   <LookRow
                     key={r.key}
+                    brainId={brainId}
                     row={r}
-                    now={byPage.get(r.page ?? '') ?? null}
-                    others={r.drop.flatMap((page) => byPage.get(page) ?? [])}
+                    now={pagesOf.get(r.key)?.now ?? null}
+                    others={pagesOf.get(r.key)?.others ?? NONE}
                     words={words.get(r.key) ?? r}
-                    draft={drafts.get(r.key) ?? null}
-                    onDraft={(patch) =>
-                      update((was) => ({
-                        ...was,
-                        drafts: changeDraft(
-                          was.drafts,
-                          r.key,
-                          words.get(r.key) ?? r,
-                          patch,
-                        ),
-                      }))
-                    }
-                    onWords={(w) =>
-                      update((was) => ({
-                        ...was,
-                        words: new Map(was.words).set(r.key, w),
-                        // Who read and changed one nobody had ticked or unticked wants it.
-                        ticks: ['open', 'late', 'waited'].includes(
-                          states.get(r.key) ?? '',
-                        )
-                          ? tickRow(rows, was.ticks, r, true)
-                          : was.ticks,
-                      }))
-                    }
+                    onWords={onWords}
                     state={states.get(r.key) ?? 'unticked'}
                     late={!!opened && !opened.has(r.key) && !ticks.has(r.key)}
-                    onTick={(on) =>
-                      update((was) => ({
-                        ...was,
-                        ticks: tickRow(rows, was.ticks, r, on),
-                      }))
-                    }
+                    onTick={onTick}
                   />
                 ))}
               </ul>
@@ -230,12 +266,7 @@ export function Look({
         );
       })}
       <div className="brain-ways-accept">
-        {tried && unfinished && (
-          <p className="brain-error small" role="alert">
-            <Worded text={whenLine(unfinished)} />
-            {`: ${lacking(wordsOf(unfinished))} Or untick it.`}
-          </p>
-        )}
+        {tried && <Unfinished brainId={brainId} kept={kept} />}
         {error && (
           <p className="brain-error small" role="alert">
             {error}
@@ -295,6 +326,28 @@ export function Look({
         </div>
       </div>
     </section>
+  );
+}
+
+type Worked = Pick<LookState, 'drafts' | 'words'>;
+/** The words a tick sends: those of the open form, else those a person kept, else as they were found. */
+const wordsOf = (r: ReviewRow, { drafts, words }: Worked): WayWords =>
+  drafts.get(r.key) ?? words.get(r.key) ?? r;
+/** The first ticked row that lacks words. */
+const unfinishedOf = (kept: ReviewRow[], look: Worked) =>
+  kept.find((r) => hasWords(r) && lacking(wordsOf(r, look)));
+
+/** Which ticked row lacks words, and what; follows what is typed. */
+function Unfinished({ brainId, kept }: { brainId: string; kept: ReviewRow[] }) {
+  const drafts = useLook(brainId, (l) => l.drafts);
+  const words = useLook(brainId, (l) => l.words);
+  const row = unfinishedOf(kept, { drafts, words });
+  if (!row) return null;
+  return (
+    <p className="brain-error small" role="alert">
+      <Worded text={whenLine(row)} />
+      {`: ${lacking(wordsOf(row, { drafts, words }))} Or untick it.`}
+    </p>
   );
 }
 
@@ -368,33 +421,32 @@ function Other({ way }: { way: WayRow }) {
   );
 }
 
-function LookRow({
+const LookRow = memo(function LookRow({
+  brainId,
   row,
   now,
   others,
   words,
-  draft,
-  onDraft,
   onWords,
   state,
   late,
   onTick,
 }: {
+  brainId: string;
   row: ReviewRow;
   /** The way as the brain has it. */
   now: WayRow | null;
   /** The ways a merge would fold into it. */
   others: WayRow[];
   words: WayWords;
-  draft: WayDraft | null;
-  onDraft: (patch: Partial<WayDraft> | null) => void;
-  onWords: (words: WayWords) => void;
+  onWords: (row: ReviewRow, words: WayWords) => void;
   state: RowState;
   /** It came in after the look was opened, and was not touched yet. */
   late: boolean;
   /** Null takes back what they said. */
-  onTick: (on: boolean | null) => void;
+  onTick: (row: ReviewRow, on: boolean | null) => void;
 }) {
+  const [draft, onDraft] = useWayDraft(brainId, row.key, row);
   const id = useId();
   const opener = useOpener(draft !== null);
   const { kind, lost } = row;
@@ -409,7 +461,7 @@ function LookRow({
       onDraft={onDraft}
       save="Done"
       onSave={(w) => {
-        onWords(w);
+        onWords(row, w);
         onDraft(null);
       }}
       onCancel={() => onDraft(null)}
@@ -438,7 +490,7 @@ function LookRow({
           checked={state === 'ticked'}
           disabled={state === 'held' || lost}
           aria-describedby={noted ? `${id}-note` : undefined}
-          onChange={(e) => onTick(e.target.checked)}
+          onChange={(e) => onTick(row, e.target.checked)}
         />
         <strong id={id}>
           <Worded text={whenLine(change ?? words)} />
@@ -538,7 +590,7 @@ function LookRow({
               type="button"
               className="btn btn-sm btn-ghost"
               aria-labelledby={`${id}-out ${id}`}
-              onClick={() => onTick(state === 'unticked' ? null : false)}
+              onClick={() => onTick(row, state === 'unticked' ? null : false)}
             >
               {state === 'unticked' ? 'Undo' : 'Leave out'}
             </button>
@@ -547,4 +599,4 @@ function LookRow({
       </div>
     </li>
   );
-}
+});
