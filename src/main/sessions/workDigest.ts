@@ -8,7 +8,7 @@ import { stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { clip, oneLine, plural } from '../../shared/text';
 import { tick } from '../async';
-import { redact } from '../brain/scrub';
+import { REDACTED, redact } from '../brain/scrub';
 import { secretValues } from '../brain/secrets';
 import { lineTurn } from '../brain/sessionDigest';
 import type { LeakMatcher } from '../secrets/LeakMatcher';
@@ -206,10 +206,27 @@ export function workDigest(
   );
 }
 
-/** Takes secrets out of a text: the stored values first (when a matcher is given), then what looks like one. */
+/**
+ * A `-----BEGIN …-----` with no END of its kind, up to the end of its turn; in the finished digest, where a clipped
+ * turn may have lost its END, up to the next turn's line.
+ */
+const CUT_BLOCK =
+  /-----BEGIN ([^-\r\n]*)-----(?![\s\S]*?-----END \1-----)[\s\S]*?(?=\n(?:\*\*(?:Developer|Claude|Agent|Ran):\*\* |## Session |_\(left out)|$)/g;
+/**
+ * Three or more lines of nothing but base64, and the shorter last one: the rest of a key that began in another turn.
+ */
+const BASE64_LINES =
+  /^[ \t]*[A-Za-z0-9+/=]{40,}[ \t\r]*(?:\n[ \t]*[A-Za-z0-9+/=]{40,}[ \t\r]*){2,}(?:\n[ \t]*[A-Za-z0-9+/=]+[ \t\r]*$)?$/gm;
+
+/**
+ * Takes secrets out of a text: the stored values first (when a matcher is given), then key material that is cut off,
+ * then what looks like a secret. Wants the text's line breaks, so it goes before a turn is put on one line.
+ */
 export function maskFor(stored: LeakMatcher | null): (text: string) => string {
   return (text) => {
-    const masked = stored ? stored.mask(text, '', true).text : text;
+    const masked = (stored ? stored.mask(text, '', true).text : text)
+      .replace(CUT_BLOCK, REDACTED)
+      .replace(BASE64_LINES, REDACTED);
     return redact(masked, secretValues(masked));
   };
 }

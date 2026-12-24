@@ -223,3 +223,55 @@ describe('maskFor', () => {
     expect(findSecrets(digest)).toEqual([]);
   });
 });
+
+describe('maskFor and a private key that is cut off', () => {
+  // Made up, put together here so the repository's own secret scan does not see it.
+  const begin = '-----BEGIN ' + 'PRIVATE KEY-----';
+  const end = '-----END ' + 'PRIVATE KEY-----';
+  const body = (mark: string) =>
+    [1, 2, 3].map((i) => `MIIE${mark}${i}${'Ab1+/'.repeat(12)}`).join('\n');
+  const digestOf = (...turns: WorkTurn[]) =>
+    workDigest('t', [[...three, ...turns]], maskFor(null))!;
+
+  it('takes out everything after a BEGIN without its END', () => {
+    const digest = digestOf(
+      ran(`Bash: cat <<EOF\n${begin}\nMIIEbodyMadeUp`),
+      agent('kept after'),
+    );
+    expect(digest).toContain('**Ran:** Bash: cat <<EOF REDACTED\n');
+    expect(digest).not.toContain('MIIE');
+    expect(digest).toContain('**Claude:** kept after');
+  });
+
+  it('does so after a complete block too', () => {
+    const digest = digestOf(
+      dev(`${begin}\nMIIEfirst\n${end}\nthen ${begin}\nMIIEsecond`),
+    );
+    expect(digest).toContain('**Developer:** REDACTED then REDACTED');
+    expect(digest).not.toContain('MIIE');
+  });
+
+  it('takes out a body that goes on in the next turn', () => {
+    const digest = digestOf(
+      dev(`${begin}\n${body('one')}`),
+      dev(`${body('two')}\nMIIEtail==\n${end}`),
+    );
+    expect(digest).not.toContain('MIIE');
+    expect(digest).toContain(`**Developer:** REDACTED ${end}`);
+    expect(findSecrets(digest)).toEqual([]);
+  });
+
+  it('cuts only to the end of its line when clipping lost the END', () => {
+    const certificate = `-----BEGIN CERTIFICATE-----\n${'short line\n'.repeat(300)}-----END CERTIFICATE-----`;
+    const digest = digestOf(dev(certificate), agent('kept after'));
+    expect(digest).toContain('**Developer:** REDACTED\n');
+    expect(digest).toContain('**Claude:** kept after');
+  });
+
+  it('leaves prose and a long command as they are', () => {
+    const prose = `We should begin the END of it.\n${'a'.repeat(45)}\n${'b'.repeat(45)}\nDone.`;
+    const command = `Bash: npx vitest run ${'src/main/sessions/workDigest.test.ts '.repeat(3)}--reporter=dot`;
+    expect(maskFor(null)(prose)).toBe(prose);
+    expect(maskFor(null)(command)).toBe(command);
+  });
+});
