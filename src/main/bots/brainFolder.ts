@@ -1,9 +1,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ontologyFiles } from '../brain/ontology/modules';
-import { isWayPath } from '../../shared/ways';
+import { isWayPath, WAY_TYPE } from '../../shared/ways';
 import { isWayTarget } from '../brain/projectGuard';
 import { relatedFor } from '../brain/ontology/related';
+import { splitFrontmatter } from '../brain/pages';
 import { botWayPage, waysText, type GivenWay } from '../brain/ways/offer';
 
 /**
@@ -32,6 +33,12 @@ export async function copyMarkdown(
     }
   }
 }
+
+/** Whether a page named as a way's says it is one, or has a top that cannot be read and may say so. */
+const mayBeWay = (page: string, text: string): boolean =>
+  isWayTarget(page, text) ||
+  (splitFrontmatter(text).data === null &&
+    (/^\s*---/.test(text) || text.includes(WAY_TYPE)));
 
 /** What of the brain a run folder holds beyond `index.md` and `wiki/`. */
 export type BrainFiles = {
@@ -79,7 +86,7 @@ export async function placeBrain(o: {
         .readFile(path.join(o.brainDir, 'wiki', name), 'utf8')
         .catch(() => null);
       // One that cannot be read now may be a way: it is left out.
-      return text === null || isWayTarget(page, text);
+      return text === null || mayBeWay(page, text);
     },
   );
   for (const w of given) {

@@ -172,6 +172,31 @@ describe('placeBrain', () => {
     );
   });
 
+  it("leaves out a way's page whose top cannot be read", async () => {
+    const page = (name: string, text: string) =>
+      fs.writeFile(path.join(brainDir, 'wiki', `${name}.md`), text);
+    const needs = '1. Ask. *(reaches another system)*\n   Needs: `curl x`\n';
+    await page(
+      'way-oops',
+      `---\ntitle: [oops\ntype: shellieWay\n---\n${needs}`,
+    );
+    await page('way-open', `---\ntitle: Open\n${needs}`);
+    await page('way-clash', `<<<<<<< a\n---\ntype: shellieWay\n---\n${needs}`);
+    // The brain's own, without a top.
+    await page('way-of-working', '# Ours\n');
+    await page('oops', '---\ntitle: [oops\n---\nOurs.\n');
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    expect((await fs.readdir(path.join(dest, 'wiki'))).toSorted()).toEqual([
+      'oops.md',
+      'way-of-working.md',
+    ]);
+  });
+
   it('writes nothing more when there are no modules and no matching page', async () => {
     await fs.writeFile(
       path.join(brainDir, 'wiki', 'other.md'),

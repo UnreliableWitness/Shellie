@@ -229,6 +229,19 @@ describe('brain context', () => {
       expect(bot).not.toContain('GET /invoices');
     });
 
+    it("names no way's page in a bot's task", async () => {
+      for (let n = 0; n < 6; n++)
+        await fs.writeFile(
+          path.join(dir, 'brain', 'wiki', `way-export-${n}.md`),
+          '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Run it once.\n',
+        );
+      const taskMd = '# Task\n\nFix the invoice export\n';
+      expect((await run(taskMd)).md).toMatch(/wiki\/way-export-\d\.md/);
+      const { md } = await run(taskMd, true);
+      expect(md).toContain('#### When an export changes');
+      expect(md).not.toContain('wiki/way-');
+    });
+
     it('is as before when nothing is close', async () => {
       const taskMd = '# Task\n\nPaint the shed\n';
       const { detail, md } = await run(taskMd);

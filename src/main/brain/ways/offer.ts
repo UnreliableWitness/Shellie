@@ -99,11 +99,17 @@ const FOR_A_BOT =
 
 /** Where an outside step's text stops for a bot: at the mark, or at what it needs, whichever comes first. */
 const CUT = new RegExp(`${OUTSIDE_MARK.source}|\\s*\\bneeds:`, 'i');
+/** A command, path or address, up to the end when the last backtick has no pair. */
+const QUOTED = /`+[^`]*(?:`+|$)/g;
 
-/** A step's lines; for a bot, one that reaches another system says so and keeps what it needs to itself. */
+/** Whether a step reaches another system to a bot: one with an address does, though nobody marked it. */
+const isOutside = (s: WayStep): boolean =>
+  s.outside || `${s.do} ${s.needs}`.includes('://');
+
+/** A step's lines; for a bot, one that reaches another system says so and keeps its commands and needs to itself. */
 const stepLines = (s: WayStep, n: number, bot: boolean): string => {
-  if (bot && s.outside)
-    return `${n}. (Not yours to do: it reaches another system.) ${s.do.split(CUT, 1)[0]}`.trimEnd();
+  if (bot && isOutside(s))
+    return `${n}. (Not yours to do: it reaches another system.) ${s.do.split(CUT, 1)[0].replace(QUOTED, '…')}`.trimEnd();
   return `${n}. ${s.do}${s.needs ? `\n   Needs: ${s.needs}` : ''}`;
 };
 
@@ -124,14 +130,17 @@ export const botWayPage = (w: GivenWay): string =>
 
 /**
  * The ways as an agent reads them, '' when there are none. `pages` names the page of each way given in full too, for a
- * bot to cite. `bot`: a step that reaches another system is marked as not its to do, and what it needs is left out.
+ * bot to cite. `bot`: a step that reaches another system is marked as not its to do, and what it needs is left out. The
+ * ways that are only named are left out for a bot without `pages`: the brain's own pages hold what it is not to read.
  */
 export function waysText(
   given: GivenWay[],
   o: { pages?: boolean; bot?: boolean } = {},
 ): string {
   const bot = o.bot ?? false;
-  const ways = bot ? given.filter((w) => !w.loose) : given;
+  const ways = bot
+    ? given.filter((w) => !w.loose && (w.full || o.pages))
+    : given;
   if (!ways.length) return '';
   const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
   for (const w of ways.filter((g) => g.full))

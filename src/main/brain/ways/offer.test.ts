@@ -235,6 +235,40 @@ Ends well when the totals match.
     expect(waysText(given)).not.toContain(rule);
   });
 
+  it('names no page to a bot that did not get them, and leaves out the ways it cannot open', () => {
+    expect(given.some((w) => !w.full)).toBe(true);
+    const text = waysText(given, { bot: true });
+    expect(heads(text)).toHaveLength(WAY_LIMITS.full);
+    expect(text).not.toMatch(/wiki\/way-|when you find yourself there/);
+    expect(waysText(given, { bot: true, pages: true })).toContain(
+      'Also, when you find yourself there:\n- When',
+    );
+  });
+
+  it('takes a step with an address for one that reaches another system, for a bot', () => {
+    const [w] = waysFor(
+      [
+        way('a', {
+          steps: [
+            {
+              do: 'Ask.',
+              needs: '`curl https://billing.test/x`',
+              outside: false,
+            },
+            { do: 'Open `https://billing.test`.', needs: '', outside: false },
+            { do: 'Test.', needs: '`npm test`', outside: false },
+          ],
+        }),
+      ],
+      ['the billing export'],
+    );
+    const text = waysText([w], { bot: true });
+    expect(text).toContain(
+      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Open ….\n3. Test.\n   Needs: `npm test`\n',
+    );
+    expect(waysText([w])).toContain('Needs: `curl https://billing.test/x`');
+  });
+
   const fromPage = (page: string) => [
     way('a', { steps: stepsOf(page), loose: !readsAsSteps(page) }),
   ];
@@ -257,7 +291,7 @@ Ends well when the totals match.
     expect(waysText(person, { bot: true })).toBe('');
   });
 
-  it("cuts an outside step's text for a bot at the mark or at what it needs", () => {
+  it("gives a bot no command of an outside step's text, nor what it needs", () => {
     const hand = waysFor(
       fromPage(
         '1. Ask. Needs: `curl x` *(reaches another system)*\n2. Send *(reaches another system)* with `curl y`.',
@@ -267,7 +301,7 @@ Ends well when the totals match.
     );
     const text = waysText(hand, { bot: true });
     expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Send\n',
+      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Send with ….\n',
     );
     expect(text).not.toContain('curl');
   });
