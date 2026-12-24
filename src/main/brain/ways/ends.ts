@@ -12,6 +12,7 @@ import type { PullRequestRef, Task } from '../../../shared/types';
 import { taskWorkspaces } from '../../../shared/workspaces';
 import type { GitClient } from '../../services/GitClient';
 import type { TelemetryProps } from '../../../shared/telemetry';
+import { COMMENTS_MAX } from '../../trackers/changeAsked';
 import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
@@ -40,8 +41,6 @@ const pullsOf = (
   ).values(),
 ];
 
-/** What a review is read with: at most this many comments of all the work's pull requests. */
-const COMMENTS_MAX = 30;
 /** The reviewers' comments, for use on this computer only: never kept, logged or sent. */
 export type WorkComments = {
   comments: { text: string; file: string | null }[];

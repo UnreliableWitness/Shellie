@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import {
+  isLive,
   isWayPath,
   withoutHidden,
   type WayRow,
@@ -49,7 +50,6 @@ import { findSecrets } from '../secrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import {
-  isLive,
   REFLECT_TITLE,
   reflectAnswer,
   reflectPrompt,
@@ -57,13 +57,14 @@ import {
   weekOf,
 } from './reflect';
 import {
+  countLive,
   joinUsed,
   keepLearned,
   keepUse,
-  liveInto,
+  liveIntoOf,
   readUse,
-  readUses,
   readWays,
+  readWaysAndRecords,
   wayPageState,
   type LearnedWork,
 } from './store';
@@ -152,8 +153,6 @@ const ENDED: ReadonlySet<BrainJob['status']> = new Set([
   'failed',
   'stopped',
 ] as const);
-const inputOf = (w: WorkToLearn): string =>
-  JSON.stringify({ work: w.work, ...(w.by === 'bot' ? { by: w.by } : {}) });
 /** What a `ways` job is about; null when its input cannot be read. */
 function inputNow(job: Pick<BrainJob, 'input'>): WorkName | null {
   try {
@@ -167,16 +166,13 @@ const workOf = (job: Pick<BrainJob, 'input'>): WorkName | null => {
   const about = inputNow(job);
   return about?.only ? null : about;
 };
-/** The key of the work whose review a `ways` job reads; null for a job that reads sessions. */
-const reviewOf = (job: Pick<BrainJob, 'input'>): string | null => {
+/** The key of the work whose `review` a `ways` job reads, or the week of its `reflect`; null for a job of another kind. */
+const keyOf = (
+  job: Pick<BrainJob, 'input'>,
+  only: NonNullable<WorkName['only']>,
+): string | null => {
   const about = inputNow(job);
-  return about?.only === 'review' ? about.work : null;
-};
-
-/** The week of a weekly look; null for any other `ways` job. */
-const reflectOf = (job: Pick<BrainJob, 'input'>): string | null => {
-  const about = inputNow(job);
-  return about?.only === 'reflect' ? about.work : null;
+  return about?.only === only ? about.work : null;
 };
 
 /** What came of an answer: `used` ways it was given, `again` ways the brain has, and `look` that wait for a person. */
@@ -344,6 +340,7 @@ export function createWaysHooks(d: {
         .staged(brainId)
         .flatMap((s) => s.ways.map((w) => stagedKey(w.id))),
     );
+    const intoOf = liveIntoOf(dir);
     const again = new Map<string, LearnedWay>();
     const look: LearnedWay[] = [];
     for (const w of ways) {
@@ -357,7 +354,7 @@ export function createWaysHooks(d: {
       if (state === 'gone') continue;
       if (state === 'removed') {
         // Merged into another: that one was seen. New words were for the page that went, and are let go.
-        const into = await liveInto(dir, page);
+        const into = await intoOf(page);
         if (into !== null)
           again.set(into, { known: into, when: '', steps: [], ends: '' });
         continue;
@@ -479,25 +476,28 @@ export function createWaysHooks(d: {
     name: Pick<WorkToLearn, 'work' | 'by'> | null,
   ) => d.queue.pending(brainId).find((w) => isSame(w, name));
 
-  /** The jobs of this work that have not ended. One the daily budget paused goes on by itself. */
-  const jobsOf = (brainId: string, work: string, by: WorkBy = 'person') =>
+  /** The brain's `ways` jobs that have not ended. One the daily budget paused goes on by itself. */
+  const liveJobs = (brainId: string) =>
     d
       .runner()
       .jobs(brainId)
-      .filter(
-        (j) =>
-          j.kind === 'ways' &&
-          !ENDED.has(j.status) &&
-          isSame({ work, by }, workOf(j)),
-      );
+      .filter((j) => j.kind === 'ways' && !ENDED.has(j.status));
+  const queueJob = (brainId: string, input: z.input<typeof InputSchema>) =>
+    d.runner().enqueue(brainId, 'ways', null, {
+      input: JSON.stringify(input),
+      background: true,
+    });
+  /** Those that read the sessions of this work. */
+  const jobsOf = (brainId: string, work: string, by: WorkBy = 'person') =>
+    liveJobs(brainId).filter((j) => isSame({ work, by }, workOf(j)));
   /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
   const enqueue = (w: WorkToLearn): void => {
     if (
       jobsOf(w.brainId, w.work, workBy(w)).every((j) => j.status === 'running')
     )
-      d.runner().enqueue(w.brainId, 'ways', null, {
-        input: inputOf(w),
-        background: true,
+      queueJob(w.brainId, {
+        work: w.work,
+        ...(w.by === 'bot' ? { by: w.by } : {}),
       });
   };
   const trainingWork = (brainId: string) =>
@@ -523,7 +523,7 @@ export function createWaysHooks(d: {
       .flatMap((s) => (s.from === 'reflect' ? [] : s.ways));
     const rows = await readWays(d.brainDir(brainId));
     const byPage = (of: WayRow[]) => new Map(of.map((w) => [w.page, w]));
-    const pages = byPage(rows.filter((w) => w.state !== 'removed'));
+    const pages = byPage(rows.filter(isLive));
     const merged = byPage(rows.filter((w) => w.into !== null));
     const all = new Map<string, KnownWay>([
       ...pages,
@@ -614,7 +614,7 @@ export function createWaysHooks(d: {
     work: string,
   ): Promise<JobPrompt> => {
     const dir = d.brainDir(job.brainId);
-    const [ways, uses] = await Promise.all([readWays(dir), readUses(dir)]);
+    const { ways, uses } = await readWaysAndRecords(dir);
     const look = reflectPrompt(ways, uses, weekOf(work));
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
@@ -636,9 +636,9 @@ export function createWaysHooks(d: {
     promptFor: async (job: BrainJob): Promise<JobPrompt> => {
       if (job.kind !== 'ways') return undefined;
       await d.queue.load();
-      const review = reviewOf(job);
+      const review = keyOf(job, 'review');
       if (review !== null) return reviewPrompt(job, review);
-      const week = reflectOf(job);
+      const week = keyOf(job, 'reflect');
       if (week !== null) return lookPrompt(job, week);
       const work = pendingWork(job.brainId, workOf(job));
       if (!work) return { skip: GONE };
@@ -774,8 +774,8 @@ export function createWaysHooks(d: {
     afterJob: (job: BrainJob): void => {
       if (job.kind !== 'ways') return;
       if (prepared(job)) before.delete(job.brainId);
-      if (reflectOf(job) !== null) return;
-      const review = reviewOf(job);
+      if (keyOf(job, 'reflect') !== null) return;
+      const review = keyOf(job, 'review');
       if (review !== null) {
         if (job.status === 'done') return;
         resting.add(reviewKey(job.brainId, review));
@@ -818,23 +818,11 @@ export function createWaysHooks(d: {
         .catch((e: unknown) => console.error('[brain] ways queue', e));
       for (const { brainId, work } of d.queue.reviews()) {
         if (!d.knows(brainId)) continue;
-        const hasJob = d
-          .runner()
-          .jobs(brainId)
-          .some(
-            (j) =>
-              j.kind === 'ways' && !ENDED.has(j.status) && reviewOf(j) === work,
-          );
-        if (
-          hasJob ||
-          resting.has(reviewKey(brainId, work)) ||
-          !d.canReview(brainId)
-        )
+        if (resting.has(reviewKey(brainId, work)) || !d.canReview(brainId))
           continue;
-        d.runner().enqueue(brainId, 'ways', null, {
-          input: JSON.stringify({ work, only: 'review' }),
-          background: true,
-        });
+        if (liveJobs(brainId).some((j) => keyOf(j, 'review') === work))
+          continue;
+        queueJob(brainId, { work, only: 'review' });
       }
     },
 
@@ -844,24 +832,15 @@ export function createWaysHooks(d: {
      */
     reflectPass: async (brainId: string): Promise<void> => {
       if (!d.canReview(brainId)) return;
-      const live = (await readWays(d.brainDir(brainId))).filter(isLive);
+      const live = await countLive(d.brainDir(brainId));
       const at = now();
       await d.reflectedAt?.(brainId, at);
-      if (live.length < 2) return;
-      d.runner().enqueue(brainId, 'ways', null, {
-        input: JSON.stringify({ work: reflectWork(at), only: 'reflect' }),
-        background: true,
-      });
+      if (live < 2) return;
+      queueJob(brainId, { work: reflectWork(at), only: 'reflect' });
     },
     /** Whether a weekly look of the brain waits, runs or is paused. */
     reflectRunning: (brainId: string): boolean =>
-      d
-        .runner()
-        .jobs(brainId)
-        .some(
-          (j) =>
-            j.kind === 'ways' && !ENDED.has(j.status) && reflectOf(j) !== null,
-        ),
+      liveJobs(brainId).some((j) => keyOf(j, 'reflect') !== null),
 
     /**
      * Learns from past work, in this order, but what `WaysQueue.unread` leaves out, after the training's work that

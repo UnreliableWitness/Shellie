@@ -3,8 +3,9 @@
  * its answer is proposed. It sees the ways as their pages have them, how often each was followed and how that work
  * ended, with the titles the brain keeps of it; no session, no comment, no name. Whatever it proposes waits for a look.
  */
-import { clip, compareNames, oneLine } from '../../../shared/text';
+import { compareNames } from '../../../shared/text';
 import {
+  isLive,
   WAY_LIMITS,
   withoutHidden,
   usesSince,
@@ -43,9 +44,6 @@ export function reflectWork(at: Date): string {
 export const weekOf = (work: string): number =>
   Number(/-w(\d+)$/.exec(work)?.[1] ?? 0);
 
-export const isLive = (w: Pick<WayRow, 'state'>): boolean =>
-  w.state !== 'removed';
-
 /** A person's own words, or a way they pinned: it can take others in, but is never merged away. */
 const stays = (w: Pick<WayRow, 'state' | 'setByPerson'>): boolean =>
   w.state === 'pinned' || w.setByPerson;
@@ -61,7 +59,7 @@ const titlesOf = (uses: readonly WayUse[], end: WayEnd): string[] => {
     .filter((u) => u.end === end)
     .sort((a, b) => at(b) - at(a))
     .slice(0, TITLES)
-    .map((u) => clip(oneLine(withoutHidden(u.title)), TITLE_MAX));
+    .map((u) => wayLine(u.title, TITLE_MAX));
 };
 
 /** A way as the agent is shown it. How its work ended is that of the way as it is now: of work since it last changed. */

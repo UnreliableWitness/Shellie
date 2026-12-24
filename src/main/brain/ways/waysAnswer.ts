@@ -165,11 +165,10 @@ function runsOf(text: string): string[] {
     .map((_, i) => words.slice(i, i + COPIED_WORDS).join(' '));
 }
 
-/** What of a step's needs counts as words, when its commands were typed or ran: all but what is between backticks. */
-const outsideCommands = (needs: string): string => outsideBackticks(needs);
 /**
- * The same of a review, where nothing ran: only what the reviewer put between backticks is a command. Their sentence
- * is one no less when the answer puts it between them, or when a stray backtick of theirs seems to.
+ * What of a step's needs counts as words in a review, where nothing ran: only what the reviewer put between backticks
+ * is a command. Their sentence is one no less when the answer puts it between them, or when a stray backtick of theirs
+ * seems to.
  */
 const outsideQuoted = (needs: string, lines: readonly DigestLine[]): string => {
   const quoted = lines.flatMap((l) =>
@@ -476,7 +475,8 @@ export function waysAnswer(
     known: o.known,
     backing: o.lines.filter((l) => l.who === 'Developer' || l.who === 'Ran'),
     written: typed,
-    counted: outsideCommands,
+    // Its commands were typed or ran: all but what is between backticks counts as words.
+    counted: outsideBackticks,
   });
   const ways = firstOf(
     entries,

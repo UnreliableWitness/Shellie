@@ -339,6 +339,10 @@ export type WayRow = {
   loose: boolean;
 };
 
+/** Whether a way is one the brain works with: not removed, nor folded into another. */
+export const isLive = (w: Pick<WayRow, 'state'>): boolean =>
+  w.state !== 'removed';
+
 const StagedWaySchema = z.object({
   id: z.string(),
   /**
@@ -441,8 +445,13 @@ export function onePerWork(uses: readonly WayUse[]): WayUse[] {
   return [...byWork.values()];
 }
 
+/** Whether a way on one of these pages was followed in the work. */
+const isOf =
+  (pages: readonly string[]) =>
+  (u: WayUse): boolean =>
+    u.ways.some((w) => pages.includes(w.page));
 const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
-  onePerWork(uses).filter((u) => u.ways.some((w) => pages.includes(w.page)));
+  onePerWork(uses).filter(isOf(pages));
 
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
@@ -525,26 +534,29 @@ export function waysWeek(
   now: Date,
 ): WaysWeek {
   const since = now.getTime() - WEEK_MS;
-  const before = onePerWork(uses).map((u) =>
+  const once = onePerWork(uses);
+  const before = once.map((u) =>
     timeOf(u.endAt) > since ? { ...u, end: null, endAt: null } : u,
+  );
+  const reviews = sightings.filter(
+    (s) => s.from === 'review' && timeOf(s.at) > since,
   );
   const week: WaysWeek = { proven: [], doubtful: [], cameBack: [] };
   for (const w of ways) {
     // A merged way is removed, and counts for the way it went into (`merged`).
-    if (w.state === 'removed') continue;
+    if (!isLive(w)) continue;
     if (
       (w.state === 'proven' || w.state === 'doubtful') &&
       wayState(null, before, w.page, w.changed, w.merged) !== w.state
     )
       week[w.state].push(w.page);
     const pages = [w.page, ...w.merged];
-    const of = sightings.filter((s) => s.ways.some((p) => pages.includes(p)));
-    const earlier = [...of, ...usesOf(pages, uses)];
-    const back = of.filter(
-      (s) =>
-        s.from === 'review' &&
-        timeOf(s.at) > since &&
-        earlier.some((e) => e.work !== s.work && timeOf(e.at) < timeOf(s.at)),
+    const names = (s: Sighting) => s.ways.some((p) => pages.includes(p));
+    const spoke = reviews.filter(names);
+    if (!spoke.length) continue;
+    const earlier = [...sightings.filter(names), ...once.filter(isOf(pages))];
+    const back = spoke.filter((s) =>
+      earlier.some((e) => e.work !== s.work && timeOf(e.at) < timeOf(s.at)),
     );
     const times = new Set(back.map((s) => s.work)).size;
     if (times) week.cameBack.push({ page: w.page, times });

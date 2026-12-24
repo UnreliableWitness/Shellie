@@ -159,7 +159,10 @@ type Front = Record<string, unknown>;
  * The live way each merged page counts for. A page merged into one that was itself merged away goes on once more, no
  * further; one that ends nowhere, or goes round, counts for nobody and is not in it.
  */
-function mergedInto(ways: ReadonlyMap<string, Front>): Map<string, string> {
+function mergedInto(
+  pages: readonly { page: string; data: Front }[],
+): Map<string, string> {
+  const ways = new Map(pages.map((w) => [w.page, w.data]));
   const isLive = (page: string) => {
     const data = ways.get(page);
     return data !== undefined && setOf(data) !== 'removed';
@@ -189,27 +192,38 @@ async function readPages(
     .filter((r) => r !== null)
     .sort((a, b) => compareNames(a.page, b.page));
 }
-const targetsOf = (ways: { page: string; data: Front }[]) =>
-  mergedInto(new Map(ways.map((w) => [w.page, w.data])));
 
-/** The live way a merged page counts for (`WayRow.into`); null for any other page. */
-export const liveInto = async (
+/**
+ * Asks for the live way a merged page counts for (`WayRow.into`); null for any other page. The pages are read once, at
+ * the first question: make one for each pass that writes nothing in between.
+ */
+export function liveIntoOf(
   dir: string,
-  page: string,
-): Promise<string | null> =>
-  targetsOf(await readPages(dir)).get(wayPath(page) ?? '') ?? null;
+): (page: string) => Promise<string | null> {
+  let into: Promise<Map<string, string>> | undefined;
+  return async (page) =>
+    (await (into ??= readPages(dir).then(mergedInto))).get(
+      wayPath(page) ?? '',
+    ) ?? null;
+}
+
+/** How many live ways the brain has, from their pages alone. */
+export const countLive = async (dir: string): Promise<number> =>
+  (await readPages(dir)).filter((w) => setOf(w.data) !== 'removed').length;
 
 /**
  * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
- * into it included; a page that cannot be read is left out.
+ * into it included; a page that cannot be read is left out. With them the uses and the sightings that were read for it.
  */
-export async function readWays(dir: string): Promise<WayRow[]> {
-  const [ways, sightings, uses] = await Promise.all([
+export async function readWaysAndRecords(
+  dir: string,
+): Promise<{ ways: WayRow[]; uses: WayUse[]; sightings: Sighting[] }> {
+  const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
     readSightings(dir),
     readUses(dir),
   ]);
-  const into = targetsOf(ways);
+  const into = mergedInto(pages);
   // page -> work -> its title: one piece of work on two computers, or seen in two ways that are one now, counts once.
   const seen = new Map<string, Map<string, string>>();
   for (const s of sightings)
@@ -221,8 +235,8 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       works.set(s.work, s.title);
       seen.set(page, works);
     }
-  return ways.map(({ page, data, body }): WayRow => {
-    const merged = ways.flatMap((w) =>
+  const ways = pages.map(({ page, data, body }): WayRow => {
+    const merged = pages.flatMap((w) =>
       into.get(w.page) === page ? [w.page] : [],
     );
     const works = seen.get(page) ?? new Map<string, string>();
@@ -245,7 +259,12 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       loose: !readsAsSteps(body),
     };
   });
+  return { ways, uses, sightings };
 }
+
+/** The ways of `readWaysAndRecords` alone. */
+export const readWays = async (dir: string): Promise<WayRow[]> =>
+  (await readWaysAndRecords(dir)).ways;
 
 /**
  * How a way's page is now, by its path. `gone`: no such page, or no way any more; `unreadable`: it is there, but its file
@@ -364,6 +383,7 @@ export async function keepLearnedMany(
     ),
   );
   const byKey = new Map<string, string | null>();
+  const intoOfMerged = liveIntoOf(dir);
   const pageOf = async (w: LearnedWork['ways'][number]) => {
     const earlier = w.known === null ? undefined : byKey.get(w.known);
     if (earlier !== undefined) return earlier;
@@ -374,7 +394,7 @@ export async function keepLearnedMany(
       if (data === null) return null;
       // The brain's own page has the name now: the way's is gone.
       if (isWay(known, data))
-        return setOf(data) === 'removed' ? liveInto(dir, known) : known;
+        return setOf(data) === 'removed' ? intoOfMerged(known) : known;
     }
     // Only seen again, and there is nothing left to have seen.
     if (!w.steps.length) return null;
@@ -618,8 +638,9 @@ export async function mergeWays(
     const rel = wayPath(page);
     if (rel === null || rel === into) return false;
     const text = await readText(dir, rel).catch(() => null);
-    const data = text === null ? null : splitFrontmatter(text).data;
-    const open = text === null ? null : openPage(text);
+    if (text === null) return false;
+    const { data } = splitFrontmatter(text);
+    const open = openPage(text);
     if (!data || !open || !isWay(rel, data) || setOf(data) === 'pinned')
       return false;
     if (intoOf(data) === into) continue;

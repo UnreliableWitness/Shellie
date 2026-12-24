@@ -3,9 +3,10 @@
  * section for the digest. Ways are named by their `when` alone: no page path and no title of a piece of work.
  */
 import { reviewReady, type Brain, type BrainJob } from '../../../shared/brain';
+import { plural } from '../../../shared/text';
 import { whenOf, waysWeek, withoutHidden } from '../../../shared/ways';
 import type { JobPrompt } from '../jobs';
-import { readSightings, readUses, readWays } from './store';
+import { readWaysAndRecords } from './store';
 
 export function createWaysDigestHook(d: {
   brain: (id: string) => Pick<Brain, 'path' | 'templatesVersion'> | undefined;
@@ -16,11 +17,7 @@ export function createWaysDigestHook(d: {
       if (job.kind !== 'digest') return undefined;
       const brain = d.brain(job.brainId);
       if (!brain || !reviewReady(brain)) return undefined;
-      const [ways, uses, sightings] = await Promise.all([
-        readWays(brain.path),
-        readUses(brain.path),
-        readSightings(brain.path),
-      ]);
+      const { ways, uses, sightings } = await readWaysAndRecords(brain.path);
       const week = waysWeek(ways, uses, sightings, d.now());
       const line = (label: string, page: string, after = '') => {
         const when = whenOf(
@@ -32,11 +29,7 @@ export function createWaysDigestHook(d: {
         ...week.proven.flatMap((p) => line('Became proven', p)),
         ...week.doubtful.flatMap((p) => line('Became doubtful', p)),
         ...week.cameBack.flatMap(({ page, times }) =>
-          line(
-            'Feedback came back on',
-            page,
-            ` (${times} ${times === 1 ? 'time' : 'times'})`,
-          ),
+          line('Feedback came back on', page, ` (${plural(times, 'time')})`),
         ),
       ];
       return lines.length

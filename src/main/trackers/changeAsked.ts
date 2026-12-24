@@ -13,8 +13,11 @@ export async function followedByPush<T extends { at: string }>(
   return asked.filter((a) => pushed.some((t) => t > Date.parse(a.at)));
 }
 
-/** The most comments of a pull request given with their text, and the most of each. */
-const COMMENTS_MAX = 30;
+/**
+ * The most comments given with their text, of a pull request and of all a work's pull requests together, and the most of
+ * each.
+ */
+export const COMMENTS_MAX = 30;
 export const TEXT_MAX = 1000;
 
 /**

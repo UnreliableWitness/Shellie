@@ -10,6 +10,7 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
+  isLive,
   isWayPath,
   saysWhen,
   stepsText,
@@ -40,9 +41,8 @@ import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
   mergeWays,
-  readSightings,
-  readUses,
   readWays,
+  readWaysAndRecords,
   saveWay,
   setWay,
   TOO_LITTLE,
@@ -316,11 +316,7 @@ export function createWaysActions(
   return {
     view: async (b: AboutBrain): Promise<WaysView> => {
       await d.queue.load();
-      const [ways, uses, sightings] = await Promise.all([
-        readWays(b.path),
-        readUses(b.path),
-        readSightings(b.path),
-      ]);
+      const { ways, uses, sightings } = await readWaysAndRecords(b.path);
       const week = waysWeek(ways, uses, sightings, d.now());
       const waits = onPagesNow(d.queue.staged(b.id), ways);
       const byKey = byStagedKey(waits);
@@ -462,7 +458,7 @@ export function createWaysActions(
       const today = dayKey(at);
       const done = await withBrainGit(b.path, async () => {
         const all = await readWays(b.path);
-        const live = all.filter((w) => w.state !== 'removed');
+        const live = all.filter(isLive);
         const staged = onPagesNow(d.queue.staged(b.id), all);
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
