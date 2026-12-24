@@ -529,6 +529,8 @@ export type Services = {
   >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
+  /** Settles once the launch setup check is done (main); editor detection waits for it. Absent: no wait (tests). */
+  editorsQuiet?: () => Promise<void>;
   broadcast: <K extends keyof Events>(event: K, payload: Events[K]) => void;
   usage: UsageStore;
   /** Measured active and agent time per task. */
@@ -2830,7 +2832,8 @@ export function createHandlers(s: Services): Handlers {
     s.editors ??
     new EditorService({
       platform: s.platform,
-      detect: () => detectEditors(systemDetectDeps()),
+      detect: () =>
+        detectEditors(systemDetectDeps((n, p, m) => tel.event(n, p, m))),
       scan: scanProject,
       prefs: () => s.settings.get().editor,
       savePrefs: async (editor) => {
@@ -2838,6 +2841,7 @@ export function createHandlers(s: Services): Handlers {
       },
       launch: s.launch,
       event: (n, p) => tel.event(n, p),
+      whenQuiet: s.editorsQuiet,
     });
 
   /** What was said in the task's Claude Code and OpenCode sessions, oldest session first, Shellie's own PR requests left out. */

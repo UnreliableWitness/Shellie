@@ -8,6 +8,7 @@ import {
   detectEditors,
   scanProject,
   systemDetectDeps,
+  timedExecFile,
   visualStudioFile,
   visualStudioFolder,
 } from './editors';
@@ -213,6 +214,40 @@ describe('detectEditors', () => {
       expect(existsSync(found.visualstudio ?? '')).toBe(true);
     },
   );
+});
+
+describe('timedExecFile', () => {
+  it('reports the program’s name and how long it took, never its path or arguments (#650)', async () => {
+    const event = vi.fn();
+    const times = [100, 350];
+    const run = timedExecFile(
+      async () => 'out',
+      event,
+      () => times.shift() ?? 0,
+    );
+    expect(await run(VSWHERE, VSWHERE_ARGS)).toBe('out');
+    expect(event).toHaveBeenCalledWith(
+      'editor.detect.timing',
+      { binary: 'vswhere.exe', ok: true },
+      { ms: 250 },
+    );
+  });
+
+  it('reports a failed start too and rethrows its error', async () => {
+    const event = vi.fn();
+    const boom = new Error('not found');
+    const run = timedExecFile(async () => {
+      throw boom;
+    }, event);
+    await expect(run('C:\\Windows\\System32\\reg.exe', ['query'])).rejects.toBe(
+      boom,
+    );
+    expect(event).toHaveBeenCalledWith(
+      'editor.detect.timing',
+      { binary: 'reg.exe', ok: false },
+      { ms: expect.any(Number) },
+    );
+  });
 });
 
 describe('scanProject', () => {

@@ -24,6 +24,8 @@ type EditorServiceDeps = {
   savePrefs: (prefs: EditorPrefs) => Promise<void>;
   launch: (cmd: Command) => Promise<void>;
   event: (name: string, props?: TelemetryProps) => void;
+  /** Settles once launch is quiet; the first detection waits for it, as its spawns can stall main on Windows (#650). */
+  whenQuiet?: () => Promise<void>;
 };
 
 /** Picks and starts the developer's editor for a worktree; detection is cached until `choices(true)` or `options(…, true)`. */
@@ -33,7 +35,14 @@ export class EditorService {
   constructor(private readonly d: EditorServiceDeps) {}
 
   private installed(refresh = false): Promise<Installed> {
-    if (refresh || !this.found) this.found = this.d.detect().catch(() => ({}));
+    if (refresh || !this.found) {
+      // The menu opening (refresh) is the user asking, so it does not wait.
+      const quiet =
+        refresh || !this.d.whenQuiet ? undefined : this.d.whenQuiet();
+      this.found = (quiet ? quiet.catch(() => undefined) : Promise.resolve())
+        .then(() => this.d.detect())
+        .catch(() => ({}));
+    }
     return this.found;
   }
 
