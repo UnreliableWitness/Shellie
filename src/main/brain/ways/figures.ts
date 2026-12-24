@@ -1,6 +1,7 @@
 /**
  * What a piece of work cost and how long it took, written into its use with its end (`ends.ts`). Everything is of the
- * work, never of a person: days are calendar days, tokens and euros the AI's. What cannot be known is null, never zero.
+ * work, never of a person: days are calendar days, tokens and euros the AI's. What cannot be known is null, never zero;
+ * tokens without a price have 0 euros beside them, which is read as not known (`eurOf`).
  */
 import { tokensOf } from '../../../shared/budget';
 import { sizeOf } from '../../../shared/botTags';
@@ -54,21 +55,27 @@ function tally(
   work: LedgerWork,
 ): { cost: { tokens: number; eur: number } | null; first: string | null } {
   let tokens = 0;
-  let eur: number | null = null;
+  let eur = 0;
+  let isPriced = true;
   let first: string | null = null;
   for (const r of recordsOf(records, work)) {
     if (first === null || r.at < first) first = r.at;
-    tokens += tokensOf(r);
-    if (r.costEur !== null) eur = (eur ?? 0) + r.costEur;
+    const used = tokensOf(r);
+    tokens += used;
+    if (r.costEur !== null) eur += r.costEur;
+    else if (used > 0) isPriced = false;
   }
-  const isKnown = first !== null && (eur !== null || tokens === 0);
   return {
-    cost: isKnown ? { tokens, eur: Math.round((eur ?? 0) * 100) / 100 } : null,
+    cost:
+      first === null
+        ? null
+        : // The priced part alone would pass for the whole.
+          { tokens, eur: isPriced ? Math.round(eur * 100) / 100 : 0 },
     first,
   };
 }
 
-/** What the work used on this computer, in euros to the cent; null without a record, or when none of them has a price. */
+/** What the work used on this computer, in euros to the cent: 0 when a part of it has no price. Null without a record. */
 export const workCost = (
   records: Iterable<CostRecord>,
   work: LedgerWork,
@@ -88,7 +95,8 @@ export const sizeOfTags = (tags: readonly string[]): 's' | 'm' | 'l' | null =>
 
 /**
  * Gathers the figures of work that ended. For one pass over the watched work: the ledger is asked for once, when the
- * first work ended. What fails is left unknown, so it never keeps an end from being written.
+ * first work ended. A ledger that cannot be read leaves the cost unknown. Throws when the tags cannot be read: figures
+ * are written once, so the end waits for them.
  */
 export function createFigures(d: {
   /** The ledger's records on this computer. */
@@ -98,11 +106,11 @@ export function createFigures(d: {
   /** The tags its work item has now, asked of the tracker; null when it is gone. */
   tags: (task: Task) => Promise<readonly string[] | null>;
 }): (task: Task | undefined, how: HowMerged) => Promise<WorkFigures> {
-  const orNull = async <T>(what: string, ask: () => Promise<T>) => {
+  const readLedger = async () => {
     try {
-      return await ask();
+      return await d.records();
     } catch (e) {
-      console.error(`[brain] ${what} of ended work:`, errorMessage(e));
+      console.error('[brain] the cost of ended work:', errorMessage(e));
       return null;
     }
   };
@@ -110,10 +118,9 @@ export function createFigures(d: {
   return async (task, { mergedAt, rounds }) => {
     if (!task) return { size: null, cost: null, days: null, rounds };
     const work = d.item(task);
-    const records =
-      work && (await (read ??= orNull('the cost', () => d.records())));
+    const records = work && (await (read ??= readLedger()));
     const used = work && records && tally(records, work);
-    const tags = work && (await orNull('the size', () => d.tags(task)));
+    const tags = work && (await d.tags(task));
     return {
       size: tags && sizeOfTags(tags),
       cost: used && used.cost,

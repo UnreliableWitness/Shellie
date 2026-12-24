@@ -246,7 +246,8 @@ describe('onePerWork', () => {
     const joined = onePerWork(uses);
     expect(joined).toHaveLength(1);
     expect(onePerWork([...uses].reverse())).toEqual(joined);
-    expect(onePerWork(joined)).toEqual(joined);
+    // A copy: the list itself is known as joined and not looked at again.
+    expect(onePerWork([...joined])).toEqual(joined);
     return joined[0];
   };
 
@@ -429,6 +430,20 @@ describe('what cost and speed say of a way', () => {
     expect(state(slow)).toBe('costly');
     // For the other way it is the other way round.
     expect(wayState(null, dear, OTHER, null, [], NOW)).toBe('proven');
+  });
+
+  it('is not set beside work nobody looked back at, which is mostly short', () => {
+    const uses = [
+      ...cost(PAGE, Array(6).fill(10)).map((u) => ({ ...u, days: 3 })),
+      ...cost(null, Array(4).fill(10)).map((u) => ({ ...u, days: 3 })),
+      ...cost(null, Array(6).fill(2), { looked: false, days: 0.5 }),
+    ];
+    expect(figures(uses)).toMatchObject({ cost: null, time: null });
+    expect(state(uses)).toBe('proven');
+    // One more that was looked at makes enough of them.
+    const more = [...uses, ...cost(null, [10], { looked: true, days: 3 })];
+    expect(figures(more)).toMatchObject({ cost: 1, time: 1 });
+    expect(state(more)).toBe('proven');
   });
 
   it('is not costly at exactly one and a half times', () => {

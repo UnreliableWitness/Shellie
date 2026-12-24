@@ -775,9 +775,10 @@ function ratioOf(
 
 /**
  * The figures of the way on `page`, which last `changed` then. Its own work is that done since, also with the pages
- * `merged` into it; like work is all other work that followed none of these pages, though it was given one. Both ended
- * in the last `WAY_FIGURES.days` before `now`. A use names a way as it was given then, so one that was given or followed
- * a merged page counts for this way.
+ * `merged` into it; like work is all other work that was looked back at and followed none of these pages, though it was
+ * given one: short work is not looked back at, and would make every way look dear. Both ended in the last
+ * `WAY_FIGURES.days` before `now`. A use names a way as it was given then, so one that was given or followed a merged
+ * page counts for this way.
  */
 export function wayFigures(
   page: string,
@@ -792,7 +793,7 @@ export function wayFigures(
   const pages = [page, ...merged];
   const follows = isOf(pages);
   const own = recent.filter((u) => follows(u) && isSince(u, changed));
-  const others = recent.filter((u) => !follows(u));
+  const others = recent.filter((u) => wasLooked(u) && !follows(u));
   const rounds = own.map((u) => u.rounds).filter(isKnown);
   const looked = ended.filter((u) => wasLooked(u) && isSince(u, changed));
   const followed = looked.filter(follows).length;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../../shared/ledger';
+import { eurOf } from '../../../shared/ways';
 import { testTask } from '../../test-helpers/task';
 import { createFigures, sizeOfTags, workCost, workDays } from './figures';
 
@@ -58,13 +59,33 @@ describe('what work cost', () => {
     });
   });
 
-  it('is not known without records, nor when none has a price', () => {
+  it('is not known without records', () => {
     expect(workCost([], WORK)).toBeNull();
-    expect(workCost([rec(null), rec(null)], WORK)).toBeNull();
-    expect(workCost([rec(null), rec(0.5)], WORK)).toEqual({
-      tokens: 30,
-      eur: 0.5,
-    });
+  });
+
+  it.each([
+    ['none has a price', [null, null], 30],
+    ['one of three has a price', [null, 0.5, null], 45],
+    ['one of three has no price', [0.5, null, 0.5], 45],
+  ])('has tokens and no euros when %s', (_name, prices, tokens) => {
+    const cost = workCost(
+      prices.map((eur) => rec(eur)),
+      WORK,
+    );
+    expect(cost).toEqual({ tokens, eur: 0 });
+    expect(eurOf({ cost })).toBeNull();
+  });
+
+  it('is known when what has no price used no tokens', () => {
+    const none = {
+      ...rec(null),
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWrite5mTokens: 0,
+      cacheWrite1hTokens: 0,
+    };
+    expect(workCost([none, rec(0.5)], WORK)).toEqual({ tokens: 15, eur: 0.5 });
   });
 });
 
@@ -138,19 +159,30 @@ describe('the figures of work that ended', () => {
     });
   });
 
-  it('does without what cannot be read', async () => {
+  it('does without a ledger that cannot be read', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const fails = async () => {
       throw new Error('offline');
     };
-    const figures = createFigures(deps({ records: fails, tags: fails }));
+    const figures = createFigures(deps({ records: fails }));
     expect(await figures(task, how)).toEqual({
-      size: null,
+      size: 's',
       cost: null,
       days: 3,
       rounds: 2,
     });
     log.mockRestore();
+  });
+
+  it('knows no size of an item that is gone, and fails when its tags cannot be read', async () => {
+    const gone = createFigures(deps({ tags: async () => null }));
+    expect(await gone(task, how)).toMatchObject({ size: null });
+    const tags = vi
+      .fn(async () => ['size-s'])
+      .mockRejectedValueOnce(new Error('offline'));
+    const figures = createFigures(deps({ tags }));
+    await expect(figures(task, how)).rejects.toThrow('offline');
+    expect(await figures(task, how)).toMatchObject({ size: 's' });
   });
 
   it('knows neither size nor cost of work without a work item', async () => {
