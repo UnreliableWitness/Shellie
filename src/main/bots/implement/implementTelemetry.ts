@@ -32,6 +32,7 @@ export function checkProps(run: BotRun): TelemetryProps {
     ...(run.wish !== undefined ? { person: true } : {}),
     outcome: said?.result ?? run.outcome,
     ...(said ? { round: said.round } : {}),
+    ...(said?.ways ? { ways: said.ways.length } : {}),
     ...(run.endedAt
       ? { ms: Date.parse(run.endedAt) - Date.parse(run.startedAt) }
       : {}),

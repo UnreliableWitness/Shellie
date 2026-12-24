@@ -448,7 +448,10 @@ describe('what a run sends to telemetry', () => {
       expect(sent).toEqual([]);
       await go(w);
       expect(sent).toEqual([
-        ['bot.implement', { ...CHECK, mode, outcome: 'feature', round: 0 }],
+        [
+          'bot.implement',
+          { ...CHECK, mode, outcome: 'feature', round: 0, ways: 0 },
+        ],
       ]);
     },
   );
