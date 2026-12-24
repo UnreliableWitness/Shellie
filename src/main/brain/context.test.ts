@@ -249,8 +249,6 @@ describe('brain context', () => {
         page: expect.stringMatching(/^wiki\/way-export-\d\.md$/),
         steps: 1,
       });
-      // The second brief follows the first in the same file.
-      await fs.rm(path.join(dir, 'task.md'));
       const { md, ways } = await run(taskMd, true);
       // A way only named is not in a bot's brief, so the bot was not given it.
       expect(ways).toHaveLength(3);

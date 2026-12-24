@@ -12,6 +12,7 @@ import {
   type TerminalDef,
 } from '../../shared/types';
 import { isReopening } from '../../shared/workspaces';
+import { joinGiven } from '../../shared/ways';
 import { withTimeout } from '../async';
 import { appendBrainContext } from '../brain/context';
 import { taskFileOf } from '../docs/worktreeFiles';
@@ -197,8 +198,12 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const made = await appendBrainContext(b, taskFilePath, indexMd, detail, {
       bot,
     });
-    // None leaves what an earlier setup stored: the brain may only have been too slow this time.
-    if (made.ways.length) await patchTask(taskId, { ways: made.ways });
+    // Joined with what an earlier setup stored: its agents were given those, and the brain may only have been too slow
+    // this time.
+    if (made.ways.length)
+      await patchTask(taskId, {
+        ways: joinGiven(taskById(taskId).ways ?? [], made.ways),
+      });
     return { detail: made.detail, warn };
   };
 

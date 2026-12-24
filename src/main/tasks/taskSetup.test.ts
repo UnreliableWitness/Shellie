@@ -1021,6 +1021,46 @@ describe('the task of a build', () => {
     }
   });
 
+  /** The only task has these ways from an earlier setup by the time its brief is written. */
+  const givenBefore = (
+    x: Awaited<ReturnType<typeof make>>,
+    ways: NonNullable<Task['ways']>,
+  ) => {
+    x.deps.hasWiki = () => true;
+    x.deps.refreshBrain = async () => {
+      await x.ops.patchTask(x.deps.store.state.tasks[0].id, { ways });
+      return { ok: true } as Awaited<ReturnType<TaskSetupDeps['refreshBrain']>>;
+    };
+  };
+
+  it('adds the ways of a later setup to those it was given before', async () => {
+    const x = await make();
+    givenBefore(x, [
+      { page: 'wiki/way-coupon.md', steps: 1 },
+      { page: 'wiki/way-refund.md', steps: 1 },
+    ]);
+    const setup = withWays(x, {
+      coupon: '1. Ask the shop.\n2. Try the coupon.\n',
+    });
+    const t = await setup.create(x.input());
+    await setup.setupDone(t.id, x.never);
+    expect(x.task(t.id).ways).toEqual([
+      { page: 'wiki/way-coupon.md', steps: 2 },
+      { page: 'wiki/way-refund.md', steps: 1 },
+    ]);
+  });
+
+  it('keeps the ways it was given when a later setup gives none', async () => {
+    const x = await make();
+    const earlier = [{ page: 'wiki/way-refund.md', steps: 1 }];
+    givenBefore(x, earlier);
+    const setup = withWays(x, {});
+    const t = await setup.create(x.input());
+    await setup.setupDone(t.id, x.never);
+    expect(x.taskMd(t.id)).toContain('## Context: Shop');
+    expect(x.task(t.id).ways).toEqual(earlier);
+  });
+
   it('remembers no ways when none were written into the brief', async () => {
     const x = await make();
     const setup = withWays(x, {});

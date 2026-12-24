@@ -272,6 +272,17 @@ export type WayRecord = {
   steps: { followed: number; of: number }[];
 };
 
+/** A way a task was given, with the number of steps it had then (`Task.ways`). */
+export type GivenSteps = NonNullable<Task['ways']>[number];
+
+/** The ways of both, each page once: what `later` says of one wins. */
+export const joinGiven = (
+  earlier: readonly GivenSteps[],
+  later: readonly GivenSteps[],
+): GivenSteps[] => [
+  ...new Map([...earlier, ...later].map((w) => [w.page, w])).values(),
+];
+
 /** The key of the work done on a branch. */
 export const branchWork = (branch: string): string =>
   `branch-${slugify(branch, 100)}`;
