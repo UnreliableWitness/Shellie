@@ -35,6 +35,54 @@ const way = {
 };
 
 describe('the work watched for its end', () => {
+  it('watches work from its setup once, whichever task gave it', async () => {
+    const q = new WaysQueue(file);
+    const w = {
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: '2026-12-01T09:00:00.000Z',
+    };
+    await q.watchGiven(w, () => true);
+    // Set up again, or in a second task beside the first: the first stays.
+    await q.watchGiven({ ...w, since: 'later' }, () => false);
+    await q.watchGiven({ ...w, taskId: 't2' }, () => true);
+    expect(q.watched()).toEqual([w]);
+    // The first task is gone: the second tells how the work ends.
+    await q.watchGiven({ ...w, taskId: 't2' }, () => false);
+    expect(q.watched()).toEqual([{ ...w, taskId: 't2' }]);
+    await q.watchGiven({ ...w, brainId: 'b2' }, () => false);
+    expect(q.watched()).toHaveLength(2);
+  });
+
+  it('keeps that a person said not to learn from it, by its work or its task, over a restart', async () => {
+    const q = new WaysQueue(file);
+    const w = {
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: '2026-12-01T09:00:00.000Z',
+    };
+    for (const over of [
+      {},
+      { work: 'item-8', taskId: 't2' },
+      { brainId: 'b2' },
+    ])
+      await q.watchGiven({ ...w, ...over }, () => false);
+    await q.dontLearn('b1', 'item-7', 't9');
+    // Its branch was renamed since.
+    await q.dontLearn('b1', 'item-9', 't2');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.watched().map((x) => [x.brainId, x.unasked])).toEqual([
+      ['b1', true],
+      ['b1', true],
+      ['b2', undefined],
+    ]);
+  });
+
   const watch = (over: Partial<Watched> = {}): Watched => ({
     brainId: 'b1',
     work: 'item-7',
@@ -72,6 +120,20 @@ describe('the work watched for its end', () => {
     await again.done('b1', 'item-7', [], 'person', watch({ taskId: 't2' }));
     expect(again.watched()).toContainEqual(watch({ taskId: 't2' }));
     expect(again.watched()).toHaveLength(2);
+  });
+
+  it('keeps that a person said not to learn from it when another task or a look back takes the watch over', async () => {
+    const q = new WaysQueue(file);
+    await q.watchGiven(watch(), () => false);
+    await q.dontLearn('b1', 'item-7', 't1');
+    await q.watchGiven(watch({ taskId: 't2' }), () => false);
+    expect(q.watched()).toEqual([watch({ taskId: 't2', unasked: true })]);
+    await q.done('b1', 'item-7', [], 'person', watch({ taskId: 't3' }));
+    expect(q.watched()).toEqual([watch({ taskId: 't3', unasked: true })]);
+    // A person asked for it after all.
+    await q.add(work({ work: 'item-7', from: 'finish' }));
+    await q.done('b1', 'item-7', ['s1'], 'person', watch({ taskId: 't3' }));
+    expect(q.watched()).toEqual([watch({ taskId: 't3' })]);
   });
 
   it('stops only for the watch that was read', async () => {
@@ -636,5 +698,93 @@ describe('the proposals of the weekly look', () => {
     expect(q.staged('b1')[0]).toEqual(before[0]);
     expect(await q.stageReflect('b1', { ...WEEK, ways: [] })).toBe(0);
     expect(q.staged('b1')).toHaveLength(2);
+  });
+});
+
+describe('the new ways a person left out', () => {
+  /** Stages these and leaves them out. */
+  const leaveOut = async (
+    q: WaysQueue,
+    ways: Parameters<WaysQueue['stageDone']>[1]['ways'],
+    brainId = 'b1',
+  ) => {
+    const s = { work: 'w1', title: 'One', from: 'finish' as const, ways };
+    await q.stageDone(brainId, s, []);
+    const ids = q.staged(brainId).flatMap((x) => x.ways.map((w) => w.id));
+    await q.clearStaged(brainId, ids, new Map(), ids);
+  };
+  const saying = (when: string) => ({ ...way, when });
+
+  it('are remembered by their when, per brain, over a restart', async () => {
+    const q = new WaysQueue(file);
+    expect(q.notWanted('b1')).toEqual([]);
+    await leaveOut(q, [saying('it is late'), saying('it is lost')]);
+    await leaveOut(q, [saying('it is odd')], 'b2');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.notWanted('b1')).toEqual(['it is late', 'it is lost']);
+    expect(next.notWanted('b2')).toEqual(['it is odd']);
+  });
+
+  it('are the 10 newest, each once', async () => {
+    const q = new WaysQueue(file);
+    const many = Array.from({ length: 10 }, (_, i) => `case ${i}`);
+    await leaveOut(q, many.map(saying));
+    expect(q.notWanted('b1')).toEqual(many);
+    // Left out again it is the newest.
+    await leaveOut(q, [saying('When  Case 0.')]);
+    expect(q.notWanted('b1')).toEqual([...many.slice(1), 'When  Case 0.']);
+    await leaveOut(q, [saying('case 10')]);
+    expect(q.notWanted('b1')).toEqual([
+      ...many.slice(2),
+      'When  Case 0.',
+      'case 10',
+    ]);
+  });
+
+  it('are neither a change, a sighting nor a merge, nor what was only taken off the list', async () => {
+    const q = new WaysQueue(file);
+    const A = 'wiki/way-a.md';
+    const merge = { keep: A, drop: ['wiki/way-b.md'] };
+    await leaveOut(q, [
+      { ...way, known: A },
+      { ...way, known: A, steps: [] },
+      { ...way, known: A, steps: [], merge },
+    ]);
+    await q.stageDone(
+      'b1',
+      { work: 'w2', title: 'Two', from: 'finish', ways: [way] },
+      [],
+    );
+    await q.clearStaged('b1', [q.staged('b1')[0].ways[0].id]);
+    expect(q.staged('b1')).toEqual([]);
+    expect(q.notWanted('b1')).toEqual([]);
+  });
+
+  it('are forgotten when a way for the same situation goes in, or when a person says so', async () => {
+    const q = new WaysQueue(file);
+    await leaveOut(q, ['it is late', 'it is lost', 'it is odd'].map(saying));
+    await leaveOut(q, [saying('it is odd')], 'b2');
+    await q.clearStaged('b1', [], new Map(), [], ['When it is  Lost.']);
+    expect(q.notWanted('b1')).toEqual(['it is late', 'it is odd']);
+    await q.forgetNotWanted('b1');
+    expect(q.notWanted('b1')).toEqual([]);
+    expect(q.notWanted('b2')).toEqual(['it is odd']);
+  });
+
+  it('are none in a file from before, or when they cannot be read; the rest stays', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    const { notWanted, ...before } = JSON.parse(
+      await fs.readFile(file, 'utf8'),
+    );
+    expect(notWanted).toEqual({});
+    for (const old of [before, { ...before, notWanted: 'x' }]) {
+      await fs.writeFile(file, JSON.stringify(old));
+      const next = new WaysQueue(file);
+      await next.load();
+      expect(next.notWanted('b1')).toEqual([]);
+      expect(next.pending()).toHaveLength(1);
+    }
   });
 });

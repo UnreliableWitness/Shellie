@@ -11,6 +11,7 @@ import {
   StagedSchema,
   type Staged,
   type StagedWay,
+  WAY_FIGURES,
   whenKey,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
@@ -34,7 +35,15 @@ const WorkSchema = z.object({
   ),
   repoIds: z.array(z.string()),
   /** The ways the work was given (`Task.ways`); absent for none, and from before that was kept. */
-  given: z.array(z.object({ page: z.string(), steps: z.number() })).optional(),
+  given: z
+    .array(
+      z.object({
+        page: z.string(),
+        steps: z.number(),
+        full: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
   /**
    * `bot`: the sessions are a bot's. Only which of the given ways they followed is looked at, never what they could
    * teach, so it is work of its own beside the person's with the same key. Absent is a person's.
@@ -51,10 +60,12 @@ const WatchedSchema = z.object({
   work: z.string(),
   taskId: z.string().nullable(),
   buildId: z.string().nullable(),
-  /** When its use was last kept. */
+  /** When its use was last kept; before it has one, when its task was given ways. */
   since: z.string(),
+  /** A person unticked learning from it at Finish: a use that was kept gets its end, but none is written of it. */
+  unasked: z.literal(true).optional(),
 });
-/** Work a use was kept of whose end is not known yet (`ends.ts`). */
+/** Work a use was kept of, or is to be written of, whose end is not known yet (`ends.ts`). */
 export type Watched = z.infer<typeof WatchedSchema>;
 
 const ReviewSchema = z.object({
@@ -96,6 +107,11 @@ const FileSchema = z.object({
     .catch([]),
   /** Brain id -> the proposals of weekly looks that a person left out (`proposalKey`), the newest last. */
   leftOut: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /**
+   * Brain id -> the `when` of the new ways a person left out, whatever showed them, the newest last: one person's taste,
+   * which stays on this computer.
+   */
+  notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -174,12 +190,18 @@ const isWatch =
   (x: Pick<Watched, 'brainId' | 'work'>): boolean =>
     x.brainId === w.brainId && x.work === w.work;
 
-/** Watches the work from now on; done again in the same task, its build stays known. */
+/**
+ * Watches the work from now on; done again in the same task, its build stays known. That a person said not to learn from
+ * the work stays too: only a ticked Finish takes that back (`add`).
+ */
 function startWatch(f: File, w: Watched | null): void {
   if (!w) return;
   const had = f.watched.find(isWatch(w));
   const buildId = w.buildId ?? (had?.taskId === w.taskId ? had.buildId : null);
-  f.watched = [...f.watched.filter((x) => x !== had), { ...w, buildId }];
+  f.watched = [
+    ...f.watched.filter((x) => x !== had),
+    { ...w, buildId, ...(had?.unasked && { unasked: true }) },
+  ];
 }
 
 const STAGED = 'staged:';
@@ -201,6 +223,21 @@ function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
     from: of.from,
     ways: ways.map((w) => ({ ...w, id: shortId() })),
   });
+}
+
+/** Remembers the new ways among these, which a person left out, each `when` once. */
+function rememberNotWanted(
+  f: File,
+  brainId: string,
+  ways: readonly StagedWay[],
+): void {
+  for (const { known, merge, when } of ways) {
+    if (known !== null || merge) continue;
+    const others = (f.notWanted[brainId] ?? []).filter(
+      (x) => whenKey(x) !== whenKey(when),
+    );
+    f.notWanted[brainId] = [...others, when].slice(-WAY_FIGURES.leftOut);
+  }
 }
 
 /** What a proposal asks: to make one way of these pages, or this `when` for a page. Null for one only seen again. */
@@ -234,6 +271,7 @@ export class WaysQueue {
       watched: [],
       reviews: [],
       leftOut: {},
+      notWanted: {},
     }));
   }
 
@@ -269,7 +307,10 @@ export class WaysQueue {
         had = { ...(before ?? w), title: w.title, failures: 0 };
         f.pending.push(had);
       }
-      if (w.from === 'finish') had.from = 'finish';
+      if (w.from === 'finish') {
+        had.from = 'finish';
+        for (const x of f.watched.filter(isWatch(w))) delete x.unasked;
+      }
       const sessions = joined(had.sessions, w.sessions);
       if (sessions.length > had.sessions.length) had.failures = 0;
       had.sessions = sessions;
@@ -420,6 +461,41 @@ export class WaysQueue {
     });
   }
 
+  /**
+   * Watches work from the setup of the task that was given ways. Work that is watched already stays as it is, unless it
+   * is watched for another task that is not `isGoing` on any more.
+   */
+  async watchGiven(
+    w: Watched,
+    isGoing: (had: Watched) => boolean,
+  ): Promise<void> {
+    await this.load();
+    const stays = (had: Watched | undefined) =>
+      had !== undefined && (had.taskId === w.taskId || isGoing(had));
+    if (stays(this.watched().find(isWatch(w)))) return;
+    await this.change((f) => {
+      if (!stays(f.watched.find(isWatch(w)))) startWatch(f, w);
+    });
+  }
+
+  /**
+   * A person said at Finish not to learn from this work: when it is watched, no use is written of it any more
+   * (`Watched.unasked`). Also found by its task: its branch may have been renamed since.
+   */
+  async dontLearn(
+    brainId: string,
+    work: string,
+    taskId: string,
+  ): Promise<void> {
+    await this.load();
+    const it = (w: Watched) =>
+      w.brainId === brainId && (w.work === work || w.taskId === taskId);
+    if (!this.watched().some(it)) return;
+    await this.change((f) => {
+      for (const w of f.watched.filter(it)) w.unasked = true;
+    });
+  }
+
   /** The work whose end is still to come. */
   watched(): Watched[] {
     return this.store.value.watched;
@@ -549,6 +625,18 @@ export class WaysQueue {
     return this.store.value.staged[brainId] ?? [];
   }
 
+  /** The `when` of the newest new ways a person left out on this computer (`WAY_FIGURES.leftOut`), the newest last. */
+  notWanted(brainId: string): string[] {
+    return this.store.value.notWanted[brainId] ?? [];
+  }
+
+  /** New ways may be proposed again for what a person left out. */
+  forgetNotWanted(brainId: string): Promise<void> {
+    return this.change((f) => {
+      delete f.notWanted[brainId];
+    });
+  }
+
   /** The page an accepted way became, by its `stagedKey`, since Shellie was started. */
   becamePage(key: string): string | undefined {
     return this.became.get(key);
@@ -558,15 +646,29 @@ export class WaysQueue {
    * Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. `pages`: the
    * page each kept way became, by its `stagedKey`, for those still waiting that say the same. One that only says a way
    * was seen again goes with that way when it became no page. `leftOut`: those of them a person said no to; what a
-   * weekly look proposed is not put aside again then.
+   * weekly look proposed is not put aside again then, and the `when` of a new way is kept (`notWanted`). `wanted`:
+   * the `when` of the new ways that were put in, which are no longer among those.
    */
   async clearStaged(
     brainId: string,
     ids: string[],
     pages: ReadonlyMap<string, string> = new Map(),
     leftOut: string[] = [],
+    wanted: string[] = [],
   ): Promise<void> {
     await this.change((f) => {
+      rememberNotWanted(
+        f,
+        brainId,
+        (f.staged[brainId] ?? []).flatMap((s) =>
+          s.ways.filter((w) => leftOut.includes(w.id)),
+        ),
+      );
+      const now = new Set(wanted.map(whenKey));
+      if (now.size && f.notWanted[brainId])
+        f.notWanted[brainId] = f.notWanted[brainId].filter(
+          (when) => !now.has(whenKey(when)),
+        );
       const no = (f.staged[brainId] ?? [])
         .filter((s) => s.from === 'reflect')
         .flatMap((s) => s.ways.filter((w) => leftOut.includes(w.id)))

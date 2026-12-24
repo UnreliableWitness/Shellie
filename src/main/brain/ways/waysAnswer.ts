@@ -31,6 +31,26 @@ export type LearnedWay = {
   steps: WayStep[];
 };
 
+/**
+ * Why an entry of an answer was dropped, each entry once: nothing it may rest on backs it (also a page it was not
+ * given), it repeats what a person wrote, it is past how many or how long there may be, it does not say when, or a
+ * person left it out before.
+ */
+export type DropReason =
+  | 'noBacking'
+  | 'copied'
+  | 'limits'
+  | 'notWhen'
+  | 'notWanted';
+export type Dropped = Record<DropReason, number>;
+export const noneDropped = (): Dropped => ({
+  noBacking: 0,
+  copied: 0,
+  limits: 0,
+  notWhen: 0,
+  notWanted: 0,
+});
+
 const ZERO_WIDTH = '\u200B';
 const zeroWidth = new RegExp(ZERO_WIDTH, 'g');
 
@@ -246,7 +266,7 @@ export function usedAnswer(
 }
 
 /**
- * How one entry of an answer is judged, whatever the lines are of; the way it holds, or null. `backing`: the lines a
+ * How one entry of an answer is judged, whatever the lines are of; the way it holds, or why it is dropped. `backing`: the lines a
  * step may rest on; `written`: those whose words a person wrote, which no way repeats, not across its fields either;
  * `counted`: what of a step's needs counts there, given the lines it names.
  */
@@ -255,7 +275,7 @@ function judgeOf(o: {
   backing: readonly DigestLine[];
   written: readonly DigestLine[];
   counted: (needs: string, lines: readonly DigestLine[]) => string;
-}): (entry: unknown) => LearnedWay | null {
+}): (entry: unknown) => LearnedWay | DropReason {
   const writtenRuns = new Set(
     o.written.flatMap((l) => [
       ...runsOf(l.text),
@@ -286,7 +306,7 @@ function judgeOf(o: {
   const holdsUp = (s: GivenStep): boolean =>
     s.lines.length > 0 && !copies(s.do) && !copies(o.counted(s.needs, s.lines));
   /**
-   * The steps that hold, and whether one of them is not the page's. A step the page has stays as it is there, backed
+   * The steps that hold, whether one of them is not the page's, and whether one went for repeating a person's words. A step the page has stays as it is there, backed
    * or not, unless it needs something else now and a command of that is in its lines. `when` comes before them: a
    * step that ends eight copied words begun there or in an earlier step goes, or is the page's again.
    */
@@ -294,7 +314,13 @@ function judgeOf(o: {
     given: readonly GivenStep[],
     page: readonly WayStep[],
     when: string,
-  ): { steps: WayStep[]; differs: boolean; before: string } => {
+  ): {
+    steps: WayStep[];
+    differs: boolean;
+    copied: boolean;
+    before: string;
+  } => {
+    let copied = false;
     const used = new Set<WayStep>();
     type Kept = { step: WayStep; own: boolean };
     const judged = given.flatMap(
@@ -331,8 +357,11 @@ function judgeOf(o: {
               ]
             : [{ step: had, own: false, s }];
         }
-        if (!holdsUp(s) || !isBacked(s.do, WAY_LIMITS.step, o.backing))
+        if (!holdsUp(s)) {
+          copied ||= s.lines.length > 0;
           return [];
+        }
+        if (!isBacked(s.do, WAY_LIMITS.step, o.backing)) return [];
         const needs = backed ? s.needs : '';
         const step = {
           do: clip(s.do, WAY_LIMITS.step),
@@ -355,21 +384,22 @@ function judgeOf(o: {
         // The page's own words are in the brain already: what comes after them starts anew.
         kept.push({ step: had ?? step, own: false });
         before = '';
-      }
+      } else copied = true;
     }
     return {
       steps: kept.map((k) => k.step),
       differs: kept.some((k) => k.own),
+      copied,
       before,
     };
   };
 
   return (entry) => {
-    if (!entry || typeof entry !== 'object') return null;
+    if (!entry || typeof entry !== 'object') return 'noBacking';
     const e = entry as Record<string, unknown>;
     const known = e.known ?? null;
     if (known !== null && (typeof known !== 'string' || !o.known.has(known)))
-      return null;
+      return 'noBacking';
     const given = givenSteps(e.steps);
     // Nothing the agent wrote about it is kept, so nothing of it is checked.
     const seenAgain =
@@ -382,14 +412,21 @@ function judgeOf(o: {
     const when = saysWhen(words) ? words : '';
     const end = plain(e.ends);
     const ends = isBacked(end, WAY_LIMITS.ends, o.backing) ? end : '';
-    const { steps, differs, before } = keptSteps(given, has ?? [], when);
-    if (
-      (known === null && !when) ||
-      !differs ||
-      !isBacked(when, WAY_LIMITS.when, o.backing) ||
-      [when, ends].some(copies)
-    )
-      return seenAgain;
+    const { steps, differs, copied, before } = keptSteps(
+      given,
+      has ?? [],
+      when,
+    );
+    const refused = (): DropReason | null => {
+      if (known === null && !when) return 'notWhen';
+      if (!isBacked(when, WAY_LIMITS.when, o.backing))
+        return when.length > WAY_LIMITS.when ? 'limits' : 'noBacking';
+      if ([when, ends].some(copies)) return 'copied';
+      if (differs) return null;
+      return copied ? 'copied' : 'noBacking';
+    };
+    const no = refused();
+    if (no) return seenAgain ?? no;
     return {
       known,
       when: clip(when, WAY_LIMITS.when),
@@ -399,42 +436,54 @@ function judgeOf(o: {
   };
 }
 
+/** What a situation is told apart by; the agent was given it as plain words. */
+const keyOf = (when: string): string => whenKey(comparable(when));
+
 /**
- * Another `when` for a way of the brain, as the weekly look proposes it; null when it says nothing or the same, is too
- * long, or has something between backticks that is in neither the way's `when` nor its steps. Also null for a way
+ * Another `when` for a way of the brain, as the weekly look proposes it, or why not: it says nothing or the same, is too
+ * long, or has something between backticks that is in neither the way's `when` nor its steps. None either for a way
  * whose page does not read as steps: taking the new `when` writes the page anew, and would cut its text.
  */
 export function sharperWhen(
   words: unknown,
   way: Pick<WayRow, 'when' | 'steps' | 'loose'>,
-): string | null {
+): { when: string } | { no: DropReason } {
+  if (way.loose || !way.steps.length) return { no: 'noBacking' };
   const when = plain(words);
+  if (!saysWhen(when) || keyOf(when) === keyOf(way.when))
+    return { no: 'notWhen' };
+  if (when.length > WAY_LIMITS.when) return { no: 'limits' };
   const own = [way.when, ...way.steps.flatMap((s) => [s.do, s.needs])].map(
     (text, i): DigestLine => ({ n: i + 1, who: 'Ran', text }),
   );
-  return !way.loose &&
-    way.steps.length > 0 &&
-    saysWhen(when) &&
-    when.length <= WAY_LIMITS.when &&
-    whenKey(comparable(when)) !== whenKey(comparable(way.when)) &&
-    isBacked(when, WAY_LIMITS.when, own)
-    ? when
-    : null;
+  return isBacked(when, WAY_LIMITS.when, own) ? { when } : { no: 'noBacking' };
 }
 
-/** The first `max` ways that hold. */
+/**
+ * The first `max` ways that hold, without a new one for a situation of which a person left a way out (`refused`: the
+ * `when` of those), and why the others were dropped.
+ */
 function firstOf(
   entries: readonly unknown[],
-  judge: (entry: unknown) => LearnedWay | null,
+  judge: (entry: unknown) => LearnedWay | DropReason,
   max: number,
-): LearnedWay[] {
+  refused: readonly string[] = [],
+): { ways: LearnedWay[]; dropped: Dropped } {
+  const no = new Set(refused.map(keyOf));
   const ways: LearnedWay[] = [];
-  for (const entry of entries) {
-    if (ways.length === max) break;
+  const dropped = noneDropped();
+  for (const [i, entry] of entries.entries()) {
+    if (ways.length === max) {
+      dropped.limits += entries.length - i;
+      break;
+    }
     const way = judge(entry);
-    if (way) ways.push(way);
+    if (typeof way === 'string') dropped[way] += 1;
+    else if (way.known === null && no.has(keyOf(way.when)))
+      dropped.notWanted += 1;
+    else ways.push(way);
   }
-  return ways;
+  return { ways, dropped };
 }
 
 /**
@@ -444,7 +493,8 @@ function firstOf(
  * anything the person typed, or something between backticks in its `when` that nobody typed or ran (in its `ends`, only
  * those go). Eight such words that run on from one of its fields into the next cost it the step or the `ends` they end
  * in. A known way loses only what it proposes to change then, and is still seen again; so it
- * is when no step of it is new or changed. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
+ * is when no step of it is new or changed. A new way with a `when` of `o.notWanted`, what a person left out before, is
+ * dropped too. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
  * the form's object.
  */
 export function waysAnswer(
@@ -453,8 +503,13 @@ export function waysAnswer(
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
     given?: ReadonlyMap<string, number>;
+    notWanted?: readonly string[];
   },
-): { ways: LearnedWay[]; dropped: number; used: UsedWay[] } | null {
+): {
+  ways: LearnedWay[];
+  dropped: Dropped;
+  used: UsedWay[];
+} | null {
   const entries = (raw as { ways?: unknown } | null)?.ways;
   if (!Array.isArray(entries)) return null;
   const typed = o.lines.filter((l) => l.who === 'Developer');
@@ -478,13 +533,14 @@ export function waysAnswer(
     // Its commands were typed or ran: all but what is between backticks counts as words.
     counted: outsideBackticks,
   });
-  const ways = firstOf(
+  const found = firstOf(
     entries,
-    (entry) => (isAsked(entry) ? judge(entry) : null),
+    (entry) => (isAsked(entry) ? judge(entry) : 'noBacking'),
     WAY_LIMITS.learned,
+    o.notWanted,
   );
   const used = o.given && usedAnswer(raw, { given: o.given, lines: o.lines });
-  return { ways, dropped: entries.length - ways.length, used: used ?? [] };
+  return { ...found, used: used ?? [] };
 }
 
 /**
@@ -498,8 +554,9 @@ export function reviewAnswer(
   o: {
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
+    notWanted?: readonly string[];
   },
-): LearnedWay[] | null {
+): { ways: LearnedWay[]; dropped: Dropped } | null {
   const { ways } = fieldsOf(raw);
   if (!Array.isArray(ways)) return null;
   const comments = o.lines.filter((l) => l.who === 'Reviewer');
@@ -512,5 +569,6 @@ export function reviewAnswer(
       counted: outsideQuoted,
     }),
     WAY_LIMITS.reviewed,
+    o.notWanted,
   );
 }

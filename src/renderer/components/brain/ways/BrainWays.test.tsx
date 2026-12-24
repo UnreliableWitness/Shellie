@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -10,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   TrainingSurvey,
+  WayFigures,
   WayRecord,
   WayRow,
   WaysView,
@@ -31,6 +33,17 @@ const record = (used: number, over: Partial<WayRecord> = {}): WayRecord => ({
   steps: [],
   ...over,
 });
+const figures = (over: Partial<WayFigures> = {}): WayFigures => ({
+  cost: null,
+  time: null,
+  dear: false,
+  slow: false,
+  rounds: null,
+  given: 0,
+  followed: 0,
+  neverFollowed: false,
+  ...over,
+});
 const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   page: `wiki/way-${page}.md`,
   title: `Title of ${page}`,
@@ -40,6 +53,7 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   record: record(0),
+  figures: figures(),
   changed: null,
   into: null,
   merged: [],
@@ -65,6 +79,7 @@ const view = (over: Partial<WaysView> = {}): WaysView => ({
   training: { state: 'idle', done: 0, of: 0, reason: null },
   staged: [],
   week: { proven: [], doubtful: [], cameBack: [] },
+  notWanted: 0,
   ...over,
 });
 const survey = (over: Partial<TrainingSurvey> = {}): TrainingSurvey => ({
@@ -170,6 +185,57 @@ beforeEach(() => {
   useStore.setState({ notices: [] });
 });
 
+describe('BrainWays: what was left out', () => {
+  const none = /proposed again/;
+  it.each([
+    [1, '1 situation you left out is not proposed again.', 'Propose it again'],
+    [
+      3,
+      '3 situations you left out are not proposed again.',
+      'Propose them again',
+    ],
+  ])('says how many: %i, and proposes again', async (n, line, button) => {
+    const { now, args } = setup(view({ notWanted: n }), {
+      'brain:ways:forget': () => {
+        now.view = { ...now.view, notWanted: 0 };
+      },
+    });
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: `Help: ${line}` }),
+    );
+    expect(
+      screen.getByText(
+        'Shellie does not propose a way again for a situation whose way you left out, on this computer only. Finish, training and reviews follow this; the weekly look does not.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(screen.queryByText(none)).toBeNull());
+    expect(args('brain:ways:forget')).toEqual(['b1']);
+    expect(
+      screen.getByRole('region', { name: 'Ways of working' }),
+    ).toHaveFocus();
+  });
+
+  it('says nothing without any, and why it could not be done', async () => {
+    const { now } = setup(view(), {
+      'brain:ways:forget': () => {
+        throw new Error('The disk is full.');
+      },
+    });
+    await section('Pinned · 1');
+    expect(screen.queryByText(none)).toBeNull();
+    now.view = view({ notWanted: 2 });
+    cleanup();
+    render(<Host shown />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Propose them again' }),
+    );
+    expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+    expect(screen.getByText(none)).toBeInTheDocument();
+  });
+});
+
 describe('BrainWays: the ways', () => {
   it('shows the sections with their counts, Removed closed', async () => {
     setup();
@@ -208,11 +274,110 @@ describe('BrainWays: the ways', () => {
       expect(within(await section(name)).getByText(title)).toBeInTheDocument();
   });
 
-  it('lists pinned, proven, trying, doubtful, then removed, whatever order they come in', async () => {
+  it('says beside the costly ways what that means', async () => {
+    setup(
+      view({
+        ways: [
+          way('dear', { state: 'costly', figures: figures({ dear: true }) }),
+        ],
+      }),
+    );
+    const costly = within(await section('Costly · 1'));
+    expect(costly.getByText('When it is dear')).toBeInTheDocument();
+    await userEvent.click(
+      costly.getByRole('button', { name: 'Help: Costly · 1' }),
+    );
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'The work was accepted, but it cost or took clearly more than similar work, in at least three quarters of the tasks. Agents get these ways last. Change a way or pin it to count afresh or keep it.',
+    );
+  });
+
+  it.each([
+    [{ dear: true }, 'Accepted, but dear'],
+    [{ slow: true }, 'Accepted, but slow'],
+    [{ dear: true, slow: true }, 'Accepted, but dear and slow'],
+  ])('says of a costly way in what (%j)', async (over, words) => {
+    setup(
+      view({
+        ways: [way('one', { state: 'costly', figures: figures(over) })],
+      }),
+    );
+    expect(
+      within(await card('When it is one')).getByText(words),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [0.79, null, 'Costs less than similar work.'],
+    [0.8, null, 'Costs about what similar work costs.'],
+    [1.2, null, 'Costs about what similar work costs.'],
+    [1.21, null, 'Costs about one and a half times what similar work costs.'],
+    [1.75, null, 'Costs about one and a half times what similar work costs.'],
+    [1.76, null, 'Costs about twice what similar work costs.'],
+    [2.5, null, 'Costs about twice what similar work costs.'],
+    [2.51, null, 'Costs more than twice what similar work costs.'],
+    [null, 0.5, 'Takes less time than similar work.'],
+    [null, 1, 'Takes about as long as similar work.'],
+    [null, 1.5, 'Takes about one and a half times as long as similar work.'],
+    [null, 2, 'Takes about twice as long as similar work.'],
+    [null, 3, 'Takes more than twice as long as similar work.'],
+    [0.5, 1, 'Costs less than similar work. Takes about as long.'],
+    [2, 0.5, 'Costs about twice what similar work costs. Takes less time.'],
+    [1, 2, 'Costs about what similar work costs. Takes about twice as long.'],
+  ])(
+    'says what the work of a way costs and takes beside like work (%s, %s)',
+    async (cost, time, line) => {
+      setup(
+        view({
+          ways: [
+            way('one', { state: 'proven', figures: figures({ cost, time }) }),
+          ],
+        }),
+      );
+      const one = within(await card('When it is one'));
+      expect(one.getByText(line)).toBeInTheDocument();
+      await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
+      expect(screen.getByRole('tooltip').textContent).toBe(
+        'Compared with tasks of the same size that were looked back at, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended; time is the days from its first session to the merge. Counted from 5 tasks on. A way counts as costly only when at least three quarters of its tasks cost or took more than similar work.',
+      );
+    },
+  );
+
+  it('says of a way that nobody follows in how many tasks it was given', async () => {
+    setup(
+      view({
+        ways: [
+          way('one', { figures: figures({ given: 6, neverFollowed: true }) }),
+        ],
+      }),
+    );
+    const line = 'Given to 6 tasks, followed in none.';
+    const one = within(await card('When it is one'));
+    expect(one.getByText(line)).toBeInTheDocument();
+    await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'Tasks that were given this way in full and were looked back at. Its "when" may draw work it does not fit.',
+    );
+  });
+
+  it('says nothing of figures that are not known, nor of a way given to few', async () => {
+    setup(view({ ways: [way('one', { figures: figures({ given: 4 }) })] }));
+    const one = await card('When it is one');
+    expect(one).not.toHaveTextContent(/Costs|Takes|Given to/);
+  });
+
+  it('lists pinned, proven, costly, trying, doubtful, then removed, whatever order they come in', async () => {
     setup(
       view({
         ways: (
-          ['removed', 'doubtful', 'trying', 'proven', 'pinned'] as const
+          [
+            'removed',
+            'doubtful',
+            'trying',
+            'costly',
+            'proven',
+            'pinned',
+          ] as const
         ).map((state) => way(state, { state })),
       }),
     );
@@ -224,6 +389,7 @@ describe('BrainWays: the ways', () => {
     ).toEqual([
       'Pinned · 1',
       'Proven · 1',
+      'Costly · 1',
       'Worth trying · 1',
       'Doubtful · 1',
       'Removed · 1',
@@ -1909,7 +2075,7 @@ describe('BrainWays: the look', () => {
       await screen.findByRole('button', { name: 'Help: What is ticked' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. One you have not touched stays here.',
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. Shellie will not propose a way for the same situation again on this computer. One you have not touched stays here.',
     );
   });
 

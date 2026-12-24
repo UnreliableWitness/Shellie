@@ -1,10 +1,14 @@
 import {
   cleanSteps,
+  ratioWords,
   sameSteps,
   WAY_LIMITS,
   wayLine,
   whenOf,
+  type RatioWords,
+  type WayFigures,
   type WayRecord,
+  type WayRow,
   type WayState,
   type WayStep,
   type WaysWeek,
@@ -22,14 +26,58 @@ export const whenLine = (w: { when: string }): string => {
 export const endsOf = (s: string): string =>
   wayLine(s, WAY_LIMITS.ends).replace(/^(?:ends well )?when\s+/i, '');
 
-/** What a card says of its way's state. */
-export const STATE_WORDS: Record<WayState, string> = {
+const STATE_WORDS: Record<Exclude<WayState, 'costly'>, string> = {
   pinned: 'Pinned',
   proven: 'Proven',
   trying: 'Worth trying',
   doubtful: 'Doubtful: not given to agents',
   removed: 'Removed',
 };
+
+/** What a card says of its way's state; of a costly one in what it is. */
+export function stateLine({
+  state,
+  figures: { dear, slow },
+}: Pick<WayRow, 'state' | 'figures'>): string {
+  if (state !== 'costly') return STATE_WORDS[state];
+  if (dear && slow) return 'Accepted, but dear and slow';
+  return slow ? 'Accepted, but slow' : 'Accepted, but dear';
+}
+
+const COSTS: Record<RatioWords, string> = {
+  less: 'Costs less than similar work.',
+  'about the same': 'Costs about what similar work costs.',
+  'about one and a half times':
+    'Costs about one and a half times what similar work costs.',
+  'about twice': 'Costs about twice what similar work costs.',
+  'more than twice': 'Costs more than twice what similar work costs.',
+};
+/** Each with the word that goes before what it is compared with. */
+const TAKES: Record<RatioWords, readonly [string, string]> = {
+  less: ['Takes less time', 'than'],
+  'about the same': ['Takes about as long', 'as'],
+  'about one and a half times': [
+    'Takes about one and a half times as long',
+    'as',
+  ],
+  'about twice': ['Takes about twice as long', 'as'],
+  'more than twice': ['Takes more than twice as long', 'as'],
+};
+
+/** What the work of a way costs and how long it takes beside like work, a sentence each; null when neither is known. */
+export function figuresLine({
+  cost,
+  time,
+}: Pick<WayFigures, 'cost' | 'time'>): string | null {
+  const said: string[] = [];
+  if (cost !== null) said.push(COSTS[ratioWords(cost)]);
+  if (time !== null) {
+    const [words, than] = TAKES[ratioWords(time)];
+    // After the cost it is clear what it is compared with.
+    said.push(cost === null ? `${words} ${than} similar work.` : `${words}.`);
+  }
+  return said.length ? said.join(' ') : null;
+}
 
 /** In how many tasks a way was used and how those ended; an end no task had is left out. */
 export function recordLine(r: WayRecord): string {

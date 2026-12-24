@@ -101,11 +101,15 @@ import {
 } from './main/brain/ways/training';
 import {
   createEndsPass,
+  createGivenWatch,
   createUseEnds,
   startEndsPass,
   workComments,
 } from './main/brain/ways/ends';
 import { createWaysDigestHook } from './main/brain/ways/digest';
+import { createFigures } from './main/brain/ways/figures';
+import { maskFor } from './main/sessions/workDigest';
+import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -228,7 +232,12 @@ import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
 import { CostServerStore } from './main/costServer/CostServerStore';
-import { attributionContext } from './main/ledger/attribute';
+import {
+  attributionContext,
+  homeRepoName,
+  ledgerItem,
+  workItemNumber,
+} from './main/ledger/attribute';
 import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
@@ -284,6 +293,7 @@ import {
   taskConnectionId,
   taskWorkspaces,
 } from './shared/workspaces';
+import { workKey } from './shared/ways';
 import { migrateTaskFolders } from './main/migrate/taskFolders';
 import { SetupRunner, ensureExcluded } from './main/services/SetupRunner';
 import { TaskStore } from './main/services/TaskStore';
@@ -1639,6 +1649,45 @@ async function boot(): Promise<void> {
         repo: { place: pull.project, name: pull.repo },
       };
     };
+    /** The stored secrets of these repositories; null when there are none. */
+    const matcherOf = (repoIds: string[]) => {
+      const stored = LeakMatcher.from(secrets.allValues(repoIds));
+      return stored.empty ? null : stored;
+    };
+    /** The connection of the task's work item, and the item's number; null without either. */
+    const itemOf = (task: Task) => {
+      const id = workItemNumber(task.workItem?.id);
+      const conn = connections.find(taskConnectionId(task, repos.list()));
+      return conn && id !== null ? { conn, id } : null;
+    };
+    /** What the work of a task cost, once it ended (`createEndsPass`). */
+    const workFigures = () =>
+      createFigures({
+        records: async () => {
+          // The last requests of the work may not be in yet; a pass reads only what is new.
+          await ledger.pass();
+          await ledger.ready();
+          return ledgerStore.values();
+        },
+        item: (task) => {
+          const item = itemOf(task);
+          if (!item) return null;
+          const repoName = homeRepoName(task, repos.list());
+          return {
+            ...ledgerItem(item.conn, task, repoName),
+            workItemId: item.id,
+          };
+        },
+        tags: async (task) => {
+          const item = itemOf(task);
+          if (!item) return null;
+          const { conn, id } = item;
+          const place = task.workItem?.project || conn.project;
+          const { items } = trackers.tracker(conn.id);
+          const repo = conn.provider === 'github' ? place : null;
+          return (await items.forBot(place, id, repo))?.tags ?? null;
+        },
+      });
     const wayEnds = createUseEnds({
       git,
       brain: (id) => brains.get(id),
@@ -1653,14 +1702,12 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       queue: waysQueue,
       turns: (w) => workTurns(w.sessions),
-      matcher: (repoIds) => {
-        const stored = LeakMatcher.from(secrets.allValues(repoIds));
-        return stored.empty ? null : stored;
-      },
+      matcher: matcherOf,
       usesReady: (id) => {
         const b = brains.get(id);
         return !!b && usesReady(b);
       },
+      signalsReady: wayEnds.isSignals,
       comments: workComments({
         task: taskOf,
         build: buildOf,
@@ -1673,7 +1720,7 @@ async function boot(): Promise<void> {
       knows: (id) => brains.get(id) !== undefined,
       reflectedAt: (id, at) =>
         brains.patch(id, { lastReflectAt: at.toISOString() }),
-      event: (name, props) => telemetry.event(name, props),
+      event: (...e) => telemetry.event(...e),
       installId: async () => installIdHere,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       canRun: (id) => {
@@ -2646,6 +2693,15 @@ async function boot(): Promise<void> {
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
+      dontLearn: (task, brainId) =>
+        waysQueue.dontLearn(brainId, workKey(task), task.id),
+      gaveWays: createGivenWatch({
+        queue: waysQueue,
+        ready: wayEnds.isSignals,
+        task: taskOf,
+        build: buildOf,
+        now: () => new Date(),
+      }),
       buildSessions: (taskId) =>
         sessionsOf({
           rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],
@@ -3086,6 +3142,12 @@ async function boot(): Promise<void> {
             return pulls.ended(repo, pull, opts);
           },
           startReviews: () => waysHooks.startReviews(),
+          signals: {
+            ready: wayEnds.isSignals,
+            tasks: () => store.state.tasks,
+            title: (task) => maskFor(matcherOf(repoIdsOf(task)))(titleOf(task)),
+            figures: workFigures,
+          },
           ...wayEnds,
         }),
       );

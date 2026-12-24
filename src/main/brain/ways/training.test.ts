@@ -138,7 +138,7 @@ function setup(
     claudeKeepsDays: async () => 30,
     installId: async () => 'aaaaaaaa-1111',
     now: () => new Date(clock.now),
-    event: (name, props) => events.push([name, props]),
+    event: (...e) => events.push(e),
   });
   /** As the runner ends a job. */
   const fail = (job: BrainJob, reason: BrainJob['reason']) => {
@@ -825,6 +825,73 @@ describe('the look', () => {
     ]);
   });
 
+  it('tells per source what was ticked, left out and reworded, from skills 26 on', async () => {
+    const t = await withA();
+    const at26 = { ...one(), templatesVersion: 26 };
+    const [b, c, d] = await stage(t, 'w1', [way('b'), way('c'), way('d')]);
+    const [e] = await stage(t, 'w2', [way('e')]);
+    const [f] = await stage(t, 'w3', [way('f')], 'training');
+    await t.queue.reviewDone('b1', 'w1', { title: 'w1', ways: [way('g')] });
+    const g = t.queue.staged('b1').at(-1)!.ways[0].id;
+    await t.queue.stageReflect('b1', {
+      work: 'reflect-2026-w52',
+      title: 'The weekly look at the ways',
+      ways: [{ ...way('a', PAGE), when: 'a sharper a' }],
+    });
+    const [w] = t.queue.staged('b1').at(-1)!.ways;
+    const { known: _known, ...same } = way('c');
+    const before = t.events.length;
+    await t.actions.accept(
+      at26,
+      [{ id: b, way: words('mine') }, { id: c, way: same }, { id: w.id }],
+      [d, e, f],
+    );
+    const [accepted, ...looks] = t.events.slice(before);
+    expect(accepted).toEqual([
+      'brain.ways',
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 2,
+        changes: 1,
+        dropped: 3,
+        fromReviews: 0,
+      },
+    ]);
+    // The review's way was neither ticked nor left out: its source is not present.
+    expect(looks).toEqual([
+      [
+        'brain.ways.look',
+        { source: 'finish' },
+        { ticked: 2, leftOut: 2, reworded: 1 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'training' },
+        { ticked: 0, leftOut: 1, reworded: 0 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'weekly' },
+        { ticked: 1, leftOut: 0, reworded: 0 },
+      ],
+    ]);
+    await t.actions.accept(at26, as(g), []);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways.look',
+      { source: 'review' },
+      { ticked: 1, leftOut: 0, reworded: 0 },
+    ]);
+  });
+
+  it('tells no look below skills 26', async () => {
+    const t = await withA();
+    const [b] = await stage(t, 'w1', [way('b')]);
+    const before = t.events.length;
+    await t.actions.accept({ ...one(), templatesVersion: 25 }, as(b), []);
+    expect(t.events.slice(before)).toMatchObject([['brain.ways', {}]]);
+  });
+
   it('a sharper when of the weekly look changes the when alone, whatever became of the page since', async () => {
     const t = await withA();
     const proposed = { ...way('a', PAGE), when: 'a sharper a' };
@@ -1081,6 +1148,64 @@ describe('the look', () => {
     expect(await commits()).toBe(before);
     expect(await readWays(brainDir)).toEqual([]);
     expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('remembers the new ways a person left out, whatever showed them, on this computer only', async () => {
+    const t = await withA();
+    const finish = await stage(t, 'w1', [way('b'), way('c'), way('d', PAGE)]);
+    const trained = await stage(t, 'w2', [way('e')], 'training');
+    await t.queue.reviewDone('b1', 'w3', { title: 'w3', ways: [way('f')] });
+    const review = t.queue.staged('b1').at(-1)!.ways[0].id;
+    const [b, c, d] = finish;
+    await t.actions.accept(one(), as(b), [c, d, ...trained, review]);
+    const left = ['When c.', 'When e.', 'When f.'];
+    expect(t.queue.notWanted('b1')).toEqual(left);
+    expect(JSON.stringify(t.events)).not.toContain('When');
+    const said = await git.run(brainDir, ['log', '-p', '--format=%B']);
+    for (const when of ['c happens', ...left]) expect(said).not.toContain(when);
+    // One that says the same and waits all the same can still be ticked; its situation is wanted again then.
+    const [again] = await stage(t, 'w4', [way('c')]);
+    expect(await t.actions.accept(one(), as(again), [])).toMatchObject({
+      ways: 1,
+    });
+    expect(t.queue.notWanted('b1')).toEqual(left.slice(1));
+  });
+
+  it('wants a situation again when a way for it is put in, in the same look or with words a person gave', async () => {
+    const t = setup([]);
+    const [a] = await stage(t, 'w1', [way('a')]);
+    const [twin, b, c] = await stage(t, 'w2', [way('A'), way('b'), way('c')]);
+    await t.actions.accept(one(), as(twin), [a, b]);
+    expect(t.queue.notWanted('b1')).toEqual(['When b.']);
+    const { known: _, ...words } = way('b');
+    await t.actions.accept(one(), [{ id: c, way: words }], []);
+    expect(t.queue.notWanted('b1')).toEqual([]);
+  });
+
+  it('counts what was left out for the window, and forgets it when asked', async () => {
+    const t = setup([]);
+    const now = { ...one(), templatesVersion: 26 };
+    const count = async (b = now) => (await t.actions.view(b)).notWanted;
+    expect(await count()).toBe(0);
+    const ids = await stage(t, 'w1', [way('a'), way('b')]);
+    await t.actions.accept(now, [], ids);
+    expect(await count()).toBe(2);
+    expect(JSON.stringify(await t.actions.view(now))).not.toContain('When a');
+    // Its jobs are not told.
+    expect(await count({ ...now, templatesVersion: 25 })).toBe(0);
+    await t.actions.forget(now);
+    expect(await count()).toBe(0);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways',
+      {
+        action: 'forget',
+        work: 0,
+        ways: 0,
+        changes: 0,
+        dropped: 0,
+        fromReviews: 0,
+      },
+    ]);
   });
 
   it('does nothing the second time', async () => {

@@ -6,6 +6,7 @@ import {
   reviewAnswer,
   usedAnswer,
   waysAnswer,
+  type Dropped,
 } from './waysAnswer';
 
 const SAID = 'call it first and look at what comes back';
@@ -55,10 +56,19 @@ const ask = (ways: unknown[]) =>
       lines,
     },
   );
-const NONE = { ways: [], dropped: 1, used: [] };
+/** The reasons things were dropped for, those not named 0. */
+const why = (over: Partial<Dropped> = {}): Dropped => ({
+  noBacking: 0,
+  copied: 0,
+  limits: 0,
+  notWhen: 0,
+  notWanted: 0,
+  ...over,
+});
+const NONE = { ways: [], dropped: why({ noBacking: 1 }), used: [] };
 const again = (known: string) => ({
   ways: [{ known, when: '', ends: '', steps: [] }],
-  dropped: 0,
+  dropped: why(),
   used: [],
 });
 /** The steps of the one way that is kept. */
@@ -90,7 +100,7 @@ describe('waysAnswer', () => {
           ],
         },
       ],
-      dropped: 0,
+      dropped: why(),
       used: [],
     });
   });
@@ -132,11 +142,18 @@ describe('waysAnswer', () => {
       { steps: [] },
       { steps: 'none' },
       { steps: undefined },
-      { when: ' ' },
-      { when: 'When … ?!' },
     ])
       expect(ask([way(over)]), JSON.stringify(over)).toEqual(NONE);
-    expect(ask(['x', null])).toEqual({ ways: [], dropped: 2, used: [] });
+    for (const when of [' ', 'When … ?!'])
+      expect(ask([way({ when })]), when).toEqual({
+        ...NONE,
+        dropped: why({ notWhen: 1 }),
+      });
+    expect(ask(['x', null])).toEqual({
+      ways: [],
+      dropped: why({ noBacking: 2 }),
+      used: [],
+    });
   });
 
   it('keeps needs whose every fragment is in a line of the step, `{…}` for any characters', () => {
@@ -276,7 +293,10 @@ describe('waysAnswer', () => {
       'It is: "call it first,  and look at what comes"',
     ])
       for (const key of ['when', 'ends'])
-        expect(ask([way({ [key]: text })]), `${key} ${text}`).toEqual(NONE);
+        expect(ask([way({ [key]: text })]), `${key} ${text}`).toEqual({
+          ...NONE,
+          dropped: why({ copied: 1 }),
+        });
   });
 
   it('drops only the step with eight typed words in a row in its do or needs', () => {
@@ -440,7 +460,7 @@ describe('waysAnswer', () => {
           steps: steps.map(({ lines: _lines, ...s }) => s),
         },
       ],
-      dropped: 0,
+      dropped: why(),
       used: [],
     });
   });
@@ -614,7 +634,7 @@ describe('waysAnswer', () => {
   it('keeps at most three ways and eight steps', () => {
     const r = ask(Array.from({ length: 8 }, () => way()));
     expect(r?.ways).toHaveLength(WAY_LIMITS.learned);
-    expect(r?.dropped).toBe(5);
+    expect(r?.dropped).toEqual(why({ limits: 5 }));
     const many = Array.from({ length: 12 }, (_, i) =>
       step({ do: `Step ${i}.`, lines: [i === 0 ? 2 : 3] }),
     );
@@ -643,7 +663,7 @@ describe('waysAnswer', () => {
       expect(waysAnswer(raw, o)).toBeNull();
     expect(waysAnswer({ ways: [] }, o)).toEqual({
       ways: [],
-      dropped: 0,
+      dropped: why(),
       used: [],
     });
   });
@@ -715,7 +735,11 @@ describe('the steps of given ways that were followed', () => {
         { ways: [], used: [{ page: KNOWN, steps: [{ n: 1, lines: [3] }] }] },
         both,
       ),
-    ).toEqual({ ways: [], dropped: 0, used: [{ page: KNOWN, steps: [1] }] });
+    ).toEqual({
+      ways: [],
+      dropped: why(),
+      used: [{ page: KNOWN, steps: [1] }],
+    });
   });
 });
 
@@ -749,7 +773,7 @@ describe('reviewAnswer', () => {
         ]),
         lines,
       },
-    );
+    )?.ways;
   const seen = (known: string) => ({ known, when: '', ends: '', steps: [] });
 
   it('keeps a way a comment backs, without a quote or line numbers', () => {
@@ -894,7 +918,7 @@ describe('words copied across the fields of a way', () => {
       reviewAnswer(
         { ways: [entry] },
         { ...o, lines: [{ n: 1, who: 'Reviewer', text: COPIED }] },
-      )?.[0],
+      )?.ways[0],
       waysAnswer(
         { ways: [entry] },
         { ...o, lines: [{ n: 1, who: 'Developer', text: COPIED }] },
@@ -946,5 +970,85 @@ describe('words copied across the fields of a way', () => {
   it('never take a step of the page out of a proposed change', () => {
     for (const way of both({ steps: [part(PAGE[0].do), good] }, true))
       expect(way?.steps.map((s) => s.do)).toEqual([PAGE[0].do, good.do]);
+  });
+});
+
+describe('a way a person did not want', () => {
+  const known = new Map<string, WayStep[] | null>([[KNOWN, PAGE]]);
+  const WHEN = 'An API is not in the repository.';
+
+  it('is dropped from a session and a review, counted apart, and takes no place', () => {
+    const notWanted = ['when an api  is not in the repository', 'x'];
+    const others = ['b', 'c', 'd'].map((when) => way({ when }));
+    const read = waysAnswer(
+      { ways: [way({ when: WHEN }), 'x', ...others] },
+      { known, lines, notWanted },
+    );
+    expect(read?.ways.map((w) => w.when)).toEqual(['b', 'c', 'd']);
+    expect(read).toMatchObject({
+      dropped: why({ noBacking: 1, notWanted: 1 }),
+    });
+    const reviewer: DigestLine[] = [
+      { n: 3, who: 'Reviewer', text: 'Use `/api/orders/{id}/lines` here.' },
+    ];
+    const review = reviewAnswer(
+      { ways: [way({ when: WHEN }), ...others] },
+      { known, lines: reviewer, notWanted },
+    );
+    expect(review?.ways.map((w) => w.when)).toEqual(['b', 'c']);
+    expect(review?.dropped).toEqual(why({ limits: 1, notWanted: 1 }));
+  });
+
+  it('is told by its when as the agent was given it', () => {
+    const run = 'you run `npm test` on @src/a.ts';
+    expect(
+      waysAnswer(
+        { ways: [way({ when: asPlainWords(run) })] },
+        { known, lines, notWanted: [run] },
+      ),
+    ).toMatchObject({ ways: [], dropped: why({ notWanted: 1 }) });
+  });
+
+  it('does not touch a way the brain has', () => {
+    const o = { known, lines, notWanted: [WHEN] };
+    for (const steps of [[], [step()]])
+      expect(
+        waysAnswer({ ways: [way({ known: KNOWN, steps })] }, o),
+      ).toMatchObject({ ways: [{ known: KNOWN }], dropped: why() });
+  });
+});
+
+describe('why a way was dropped', () => {
+  it.each([
+    [
+      'its quote was not typed',
+      { quote: 'nobody ever said this' },
+      'noBacking',
+    ],
+    ['its page was not given', { known: 'wiki/way-x.md' }, 'noBacking'],
+    ['no line backs a step', { steps: [step({ lines: [99] })] }, 'noBacking'],
+    [
+      'nobody ran a command of its when',
+      { when: '`rm -rf .` fails' },
+      'noBacking',
+    ],
+    ['it does not say when', { when: ' … ' }, 'notWhen'],
+    [
+      'its when with a command is too long',
+      { when: `${'x '.repeat(101)}\`npm test\`` },
+      'limits',
+    ],
+    ['its when is what was typed', { when: `Please ${SAID}` }, 'copied'],
+    [
+      'its only step is what was typed',
+      { steps: [step({ do: `Please ${SAID}` })] },
+      'copied',
+    ],
+  ] as const)('%s', (_name, over, reason) => {
+    expect(ask([way(over)])).toEqual({
+      ways: [],
+      dropped: why({ [reason]: 1 }),
+      used: [],
+    });
   });
 });

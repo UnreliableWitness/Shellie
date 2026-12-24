@@ -4,7 +4,7 @@ import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { periodTime } from '../time/periodTime';
 import { baselineKey } from '../time/timeHandlers';
-import { costProject, workItemNumber } from './attribute';
+import { ledgerItem } from './attribute';
 import type { WorkItemTask } from './workItemsCsv';
 
 type Deps = {
@@ -36,15 +36,13 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
   return tasks.flatMap((t): WorkItemTask[] => {
     const conn = d.connectionOf(t);
     if (!conn) return [];
-    const workItemId = workItemNumber(t.workItem?.id);
-    const item = workItemId === null ? null : t.workItem;
+    const work = ledgerItem(conn, t, d.repoName(t));
+    const item = work.workItemId === null ? null : t.workItem;
     const bookedAt = t.time ? Date.parse(t.time.bookedAt) : NaN;
     return [
       {
         taskId: t.id,
-        organization: conn.organizationUrl,
-        project: costProject(conn, t.workItem, d.repoName(t)),
-        workItemId,
+        ...work,
         workItemTitle: item?.title ?? null,
         workItemType: item?.type ?? null,
         time: periodTime(

@@ -266,10 +266,17 @@ export const TaskSchema = z.object({
   botSessions: z.array(z.string()).optional(),
   /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
-   * was, and on older tasks.
+   * was, and on older tasks. `full`: its steps were written too, not only its `when` and page; a task from before that was
+   * kept says it of none, so what it was given in full is not known.
    */
   ways: z
-    .array(z.object({ page: z.string(), steps: z.number().int().min(0) }))
+    .array(
+      z.object({
+        page: z.string(),
+        steps: z.number().int().min(0),
+        full: z.literal(true).optional(),
+      }),
+    )
     .optional(),
   /**
    * What `startItem` set on the work item, stored right before it did: the state, and whom it assigned. A start that
@@ -479,7 +486,10 @@ export type FinishOptions = {
   captureTaskMd?: boolean;
   /** Save a digest of the task's Claude sessions into its project's brain and run /lessons on it. */
   captureLessons?: boolean;
-  /** Queue the task's own sessions for the brain to learn ways of working from. */
+  /**
+   * Queue the task's own sessions for the brain to learn ways of working from. False when a person left it unticked:
+   * nothing is written of the work then; absent when it was not offered.
+   */
   learnWays?: boolean;
 };
 

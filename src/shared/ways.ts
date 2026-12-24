@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BotSize } from './botTags';
 import { slugify } from './naming';
 import { clip, oneLine } from './text';
 import type { Task } from './types';
@@ -201,8 +202,17 @@ export const sameSteps = (
       s.outside === b[i].outside,
   );
 
-/** `pinned` and `removed` are a person's word; the others follow from the way's record (`wayState`). */
-export type WayState = 'trying' | 'proven' | 'doubtful' | 'pinned' | 'removed';
+/**
+ * `pinned` and `removed` are a person's word; the others follow from the way's record (`wayState`). `costly`: its work
+ * is accepted as a proven way's is, but clearly dearer or slower than like work.
+ */
+export type WayState =
+  | 'trying'
+  | 'proven'
+  | 'costly'
+  | 'doubtful'
+  | 'pinned'
+  | 'removed';
 
 /**
  * What showed a way: the sessions of finished work, those of the training, or what reviewers asked on the work's pull
@@ -236,7 +246,25 @@ export const WAY_RECORD = { proven: 3, doubt: 3, watchDays: 60 } as const;
  */
 export type WayEnd = 'good' | 'mixed' | 'bad';
 
-/** A piece of work ways were followed in, by its key (`workKey`), on one computer, and how it ended. */
+/**
+ * The thresholds of what cost and speed say of a way: how many uses and comparable works it takes, how many times dearer
+ * or slower counts and what part of the uses must be above like work, how many days back is looked, after how many uses a way never followed is noticed, and how many
+ * left-out lines are kept.
+ */
+export const WAY_FIGURES = {
+  uses: 5,
+  comparables: 5,
+  ratio: 1.5,
+  steady: 0.75,
+  days: 180,
+  neverFollowed: 5,
+  leftOut: 10,
+} as const;
+
+/**
+ * A piece of work that was given ways or followed them, by its key (`workKey`), on one computer, and how it ended.
+ * What is not there is not known, never zero.
+ */
 export type WayUse = {
   format: 1;
   work: string;
@@ -253,7 +281,21 @@ export type WayUse = {
   /** Null while the work has not ended. */
   end: WayEnd | null;
   endAt: string | null;
+  /** The way pages given in full. */
+  given?: string[];
+  /** False when this was written without a look back at what was followed. */
+  looked?: boolean;
+  /** Written with the end, as `cost`, `days` and `rounds` are. */
+  size?: BotSize | null;
+  /** `eur` is null when a part of the tokens has no price: what they cost is not known. */
+  cost?: { tokens: number; eur: number | null } | null;
+  /** Calendar days, to one decimal. */
+  days?: number | null;
+  /** How often a change was asked and then pushed. */
+  rounds?: number | null;
 };
+/** What the work cost, written with its end. */
+export type WorkFigures = Pick<WayUse, 'size' | 'cost' | 'days' | 'rounds'>;
 export const WayUseSchema: z.ZodType<WayUse> = z.object({
   format: z.literal(1),
   work: z.string(),
@@ -270,6 +312,15 @@ export const WayUseSchema: z.ZodType<WayUse> = z.object({
   ),
   end: z.enum(['good', 'mixed', 'bad']).nullable(),
   endAt: z.string().nullable(),
+  given: z.array(z.string()).optional(),
+  looked: z.boolean().optional(),
+  size: z.enum(['s', 'm', 'l']).nullable().optional(),
+  cost: z
+    .object({ tokens: z.number(), eur: z.number().nullable() })
+    .nullable()
+    .optional(),
+  days: z.number().nullable().optional(),
+  rounds: z.number().nullable().optional(),
 });
 
 /** How often a way was followed and how that work ended, each piece of work once. */
@@ -284,15 +335,59 @@ export type WayRecord = {
   steps: { followed: number; of: number }[];
 };
 
+/** What the work a way was followed in cost beside like work, and whether the way is followed at all (`wayFigures`). */
+export type WayFigures = {
+  /** How many times the euros of like work, and its days to the merge, to two decimals; null when not known. */
+  cost: number | null;
+  time: number | null;
+  /** Whether it is clearly dearer or slower: by that figure, and steadily so (`WAY_FIGURES`). */
+  dear: boolean;
+  slow: boolean;
+  /** The median of how often a change was asked and pushed; null when not known. */
+  rounds: number | null;
+  /** Ended work somebody looked back at that was given the way, and that followed it. */
+  given: number;
+  followed: number;
+  neverFollowed: boolean;
+};
+
+/** How a ratio of `WayFigures` is said, on a way's card and to the weekly look: words, never the number. */
+export type RatioWords =
+  | 'less'
+  | 'about the same'
+  | 'about one and a half times'
+  | 'about twice'
+  | 'more than twice';
+export const ratioWords = (ratio: number): RatioWords => {
+  if (ratio < 0.8) return 'less';
+  if (ratio <= 1.2) return 'about the same';
+  if (ratio <= 1.75) return 'about one and a half times';
+  return ratio <= 2.5 ? 'about twice' : 'more than twice';
+};
+
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
 
-/** The ways of both, each page once: what `later` says of one wins. */
-export const joinGiven = (
+/** The ways of both, each page once: what `later` says of one wins, but one given in full once stays so. */
+export function joinGiven(
   earlier: readonly GivenSteps[],
   later: readonly GivenSteps[],
-): GivenSteps[] => [
-  ...new Map([...earlier, ...later].map((w) => [w.page, w])).values(),
+): GivenSteps[] {
+  const ways = new Map<string, GivenSteps>();
+  for (const w of [...earlier, ...later]) {
+    ways.set(w.page, ways.get(w.page)?.full ? { ...w, full: true } : w);
+  }
+  return [...ways.values()];
+}
+
+/**
+ * The pages of the ways given in full: of one only named, the agent saw no step. None for a task from before that was
+ * kept: what it was given is not known.
+ */
+export const givenInFull = (
+  given: readonly GivenSteps[] | undefined,
+): string[] => [
+  ...new Set((given ?? []).flatMap((w) => (w.full ? [w.page] : []))),
 ];
 
 /** The key of the work done on a branch. */
@@ -324,6 +419,7 @@ export type WayRow = {
   ends: string;
   state: WayState;
   record: WayRecord;
+  figures: WayFigures;
   /** When a person last changed its words; null when nobody did, or before that was kept. */
   changed: string | null;
   setByPerson: boolean;
@@ -457,6 +553,8 @@ export type WaysView = {
   /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
   week: WaysWeek;
+  /** For how many situations no way is proposed again on this computer: a person left one out. Never which. */
+  notWanted: number;
 };
 
 export const WAYS_SKILLS_NOT_READY =
@@ -471,14 +569,98 @@ export const outranks = (a: WayUse, b: WayUse): boolean =>
     ? timeOf(a.at) > timeOf(b.at)
     : a.end !== null;
 
-/** One use per piece of work, though two computers did it: the one that outranks the others, the first of equals. */
-export function onePerWork(uses: readonly WayUse[]): WayUse[] {
-  const byWork = new Map<string, WayUse>();
-  for (const u of uses) {
-    const had = byWork.get(u.work);
-    if (!had || outranks(u, had)) byWork.set(u.work, u);
+/** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
+export function joinUsed(
+  had: WayUse['ways'],
+  now: WayUse['ways'],
+): WayUse['ways'] {
+  const ways = new Map(had.map((w) => [w.page, w]));
+  for (const w of now) {
+    const before = ways.get(w.page);
+    ways.set(
+      w.page,
+      !before || (w.of > 0 && w.of !== before.of)
+        ? w
+        : w.of === 0
+          ? before
+          : {
+              ...w,
+              steps: [...new Set([...before.steps, ...w.steps])].sort(
+                (a, b) => a - b,
+              ),
+            },
+    );
   }
-  return [...byWork.values()];
+  return [...ways.values()];
+}
+
+/**
+ * Whether somebody looked back at what was followed. A use without the field is from a Shellie that kept only work in
+ * which a step was followed.
+ */
+const wasLooked = (u: WayUse): boolean => u.looked !== false;
+
+const isKnown = <T>(v: T): v is NonNullable<T> => v !== null && v !== undefined;
+
+/** The uses several computers kept of one piece of work as one; `sides`: the one that outranks the others first. */
+function joinSides(sides: readonly WayUse[]): WayUse {
+  if (sides.length === 1) return sides[0];
+  const { given: _, ...first } = sides[0];
+  /** What is known of a figure, by side; null when a side says it is not known, and none when no side has the field. */
+  const figure = <K extends keyof WorkFigures>(
+    key: K,
+    of: (known: NonNullable<WayUse[K]>[]) => WayUse[K],
+  ): Pick<WayUse, K> | undefined => {
+    if (sides.every((u) => u[key] === undefined)) return undefined;
+    const known = sides.map((u) => u[key]).filter(isKnown);
+    return { [key]: known.length ? of(known) : null } as Pick<WayUse, K>;
+  };
+  const looked = sides.filter(wasLooked);
+  // What only a computer nobody looked back at was given cannot be said to be followed or not.
+  const given = [
+    ...new Set((looked.length ? looked : sides).flatMap((u) => u.given ?? [])),
+  ];
+  return {
+    ...first,
+    // The first last: where both know how many steps a way had, it is the one that is believed.
+    ways: sides.reduceRight<WayUse['ways']>(
+      (ways, u) => joinUsed(ways, u.ways),
+      [],
+    ),
+    ...(given.length ? { given } : {}),
+    ...(sides.some((u) => u.looked !== undefined)
+      ? { looked: looked.length > 0 }
+      : {}),
+    ...figure('size', ([size]) => size),
+    ...figure('cost', (costs) => ({
+      tokens: costs.reduce((sum, c) => sum + c.tokens, 0),
+      // With a part that has no price, the whole has none.
+      eur: costs.some((c) => c.tokens > 0 && c.eur === null)
+        ? null
+        : costs.reduce((sum, c) => sum + (c.eur ?? 0), 0),
+    })),
+    ...figure('days', (days) => Math.max(...days)),
+    ...figure('rounds', (rounds) => Math.max(...rounds)),
+  };
+}
+
+/**
+ * One use per piece of work, though several computers did parts of it: how it ended is what the one that outranks the
+ * others says (the first of equals); the ways followed are those of all, those given of all that were looked back at, and
+ * what each spent is added.
+ */
+export function onePerWork(uses: readonly WayUse[]): readonly WayUse[] {
+  const byWork = new Map<string, WayUse[]>();
+  for (const u of uses) {
+    const sides = byWork.get(u.work);
+    if (sides) sides.push(u);
+    else byWork.set(u.work, [u]);
+  }
+  return [...byWork.values()].map((sides) =>
+    joinSides(
+      sides.sort((a, b) => Number(outranks(b, a)) - Number(outranks(a, b))),
+    ),
+  );
 }
 
 /** Whether a way on one of these pages was followed in the work. */
@@ -486,8 +668,6 @@ const isOf =
   (pages: readonly string[]) =>
   (u: WayUse): boolean =>
     u.ways.some((w) => pages.includes(w.page));
-const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
-  onePerWork(uses).filter(isOf(pages));
 
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
@@ -498,20 +678,23 @@ export const usesSince = (
   pages: readonly string[],
   uses: readonly WayUse[],
   changed: string | null,
-): WayUse[] => usesOf(pages, uses).filter((u) => isSince(u, changed));
+): WayUse[] =>
+  onePerWork(uses)
+    .filter(isOf(pages))
+    .filter((u) => isSince(u, changed));
 
 /**
  * The record of the way on `page`, which has `stepCount` steps now and last `changed` then. Uses of the pages `merged`
- * into it count too, but not by step: those were steps of another way.
+ * into it count too, but not by step: those were steps of another way. `once`: each piece of work once (`onePerWork`).
  */
 export function wayRecord(
   page: string,
   stepCount: number,
-  uses: readonly WayUse[],
+  once: readonly WayUse[],
   changed: string | null,
   merged: readonly string[] = [],
 ): WayRecord {
-  const all = usesOf([page, ...merged], uses);
+  const all = once.filter(isOf([page, ...merged]));
   const count = (end: WayEnd | null) => all.filter((u) => u.end === end).length;
   // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
   const followed = all
@@ -532,32 +715,160 @@ export function wayRecord(
   };
 }
 
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const half = sorted.length >> 1;
+  return sorted.length % 2
+    ? sorted[half]
+    : (sorted[half - 1] + sorted[half]) / 2;
+};
+const twoDecimals = (n: number): number => Math.round(n * 100) / 100;
+
+/** The euros of the work; null when not known. */
+export const eurOf = ({ cost }: Pick<WayUse, 'cost'>): number | null =>
+  cost?.eur ?? null;
+
 /**
- * What a person set. Else doubtful when the last ends of work done since the way `changed` are all bad, proven when
- * enough work ended good, and being tried otherwise. Good ends of the pages `merged` into it count too; bad ones never
- * make it doubtful: they were of other words, and a person may have answered them there.
+ * How many times the figure of like work that of a way's `own` uses is. Like work has the same size, or none either,
+ * and was done by the same kind, a person or a bot. Each use is set beside the median of its like work, when there is
+ * enough of that among the `others`; the median of those uses is the `ratio`, null when they are too few. `above`:
+ * whether that is clearly more, and most of the uses are above their like work too: a few dear ones do not decide.
  */
-export function wayState(
-  set: 'pinned' | 'removed' | null,
-  uses: readonly WayUse[],
+function ratioOf(
+  own: readonly WayUse[],
+  others: readonly WayUse[],
+  figure: (u: WayUse) => number | null,
+): { ratio: number | null; above: boolean } {
+  const groupOf = (u: WayUse) => `${u.size ?? ''} ${u.by}`;
+  const like = new Map<string, number[]>();
+  for (const u of others) {
+    const value = figure(u);
+    if (value === null) continue;
+    const values = like.get(groupOf(u));
+    if (values) values.push(value);
+    else like.set(groupOf(u), [value]);
+  }
+  const middles = new Map(
+    [...like]
+      .filter(([, values]) => values.length >= WAY_FIGURES.comparables)
+      .map(([group, values]) => [group, median(values)]),
+  );
+  const ratios = own.flatMap((u) => {
+    const value = figure(u);
+    const middle = middles.get(groupOf(u));
+    // Beside work that cost nothing, no number of times says anything.
+    return value === null || !middle ? [] : [value / middle];
+  });
+  if (ratios.length < WAY_FIGURES.uses) return { ratio: null, above: false };
+  // Rounded before it is compared, so the state and the figure shown stay in step: up to just under 1.505 is not above.
+  const ratio = twoDecimals(median(ratios));
+  const steady =
+    ratios.filter((r) => r > 1).length / ratios.length >= WAY_FIGURES.steady;
+  return { ratio, above: ratio > WAY_FIGURES.ratio && steady };
+}
+
+/** The uses as the figures of every way are made from them (`wayFigures`), prepared once for all ways. */
+export type PreparedUses = {
+  /** Each piece of work once (`onePerWork`). */
+  once: readonly WayUse[];
+  /** Those of work that ended, and of these the ones that ended in the last `WAY_FIGURES.days`. */
+  ended: readonly WayUse[];
+  recent: readonly WayUse[];
+};
+export function prepareUses(uses: readonly WayUse[], now: Date): PreparedUses {
+  const once = onePerWork(uses);
+  const ended = once.filter((u) => u.end !== null);
+  const from = now.getTime() - WAY_FIGURES.days * DAY_MS;
+  const recent = ended.filter((u) => timeOf(u.endAt ?? u.at) >= from);
+  return { once, ended, recent };
+}
+
+/**
+ * The figures of the way on `page`, which last `changed` then. Its own work is that done since, also with the pages
+ * `merged` into it; like work is all other work that was looked back at and followed none of these pages, though it was
+ * given one: short work is not looked back at, and would make every way look dear. Both ended in the last
+ * `WAY_FIGURES.days`. A use names a way as it was given then, so one that was given or followed a merged
+ * page counts for this way.
+ */
+export function wayFigures(
+  page: string,
+  merged: readonly string[],
+  { ended, recent }: PreparedUses,
+  changed: string | null,
+): WayFigures {
+  const pages = [page, ...merged];
+  const follows = isOf(pages);
+  const own = recent.filter((u) => follows(u) && isSince(u, changed));
+  // Most ways are followed too seldom: the others need no look then.
+  const others =
+    own.length < WAY_FIGURES.uses
+      ? []
+      : recent.filter((u) => wasLooked(u) && !follows(u));
+  const rounds = own.map((u) => u.rounds).filter(isKnown);
+  const looked = ended.filter((u) => wasLooked(u) && isSince(u, changed));
+  const followed = looked.filter(follows).length;
+  const given = looked.filter(
+    (u) => follows(u) || u.given?.some((p) => pages.includes(p)),
+  ).length;
+  const cost = ratioOf(own, others, eurOf);
+  const time = ratioOf(own, others, (u) => u.days ?? null);
+  return {
+    cost: cost.ratio,
+    time: time.ratio,
+    dear: cost.above,
+    slow: time.above,
+    rounds: rounds.length ? median(rounds) : null,
+    given,
+    followed,
+    neverFollowed: given >= WAY_FIGURES.neverFollowed && followed === 0,
+  };
+}
+
+/**
+ * What the ends say of a way, whatever its work cost: doubtful when the last ends of work done since the way `changed`
+ * are all bad, proven when enough work ended good, and being tried otherwise. Good ends of the pages `merged` into it
+ * count too; bad ones never make it doubtful: they were of other words, and a person may have answered them there.
+ * `once`: each piece of work once.
+ */
+function stateByEnds(
+  once: readonly WayUse[],
   page: string,
   changed: string | null,
-  merged: readonly string[] = [],
-): WayState {
-  if (set) return set;
-  const last = usesOf([page], uses)
-    .filter((u) => u.end !== null && isSince(u, changed))
+  merged: readonly string[],
+): 'trying' | 'proven' | 'doubtful' {
+  const last = once
+    .filter((u) => u.end !== null && isOf([page])(u) && isSince(u, changed))
     .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))
     .slice(-WAY_RECORD.doubt);
   if (last.length === WAY_RECORD.doubt && last.every((u) => u.end === 'bad'))
     return 'doubtful';
-  const good = usesOf([page, ...merged], uses).filter(
-    (u) => u.end === 'good',
-  ).length;
+  const follows = isOf([page, ...merged]);
+  const good = once.filter((u) => u.end === 'good' && follows(u)).length;
   return good >= WAY_RECORD.proven ? 'proven' : 'trying';
 }
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * What a person set, else what the ends say (`stateByEnds`); one that would be proven is costly when its work is clearly
+ * dearer or slower than like work, as its `figures` (`wayFigures`) say.
+ * `once`: each piece of work once (`onePerWork`).
+ */
+export function wayState(
+  set: 'pinned' | 'removed' | null,
+  once: readonly WayUse[],
+  page: string,
+  changed: string | null,
+  merged: readonly string[],
+  figures: WayFigures,
+): WayState {
+  if (set) return set;
+  const state = stateByEnds(once, page, changed, merged);
+  if (state !== 'proven') return state;
+  return figures.dear || figures.slow ? 'costly' : 'proven';
+}
+
+const WEEK_MS = 7 * DAY_MS;
 
 /**
  * What changed in the 7 days before `now`: `ways` as `readWays` gives them, from these uses and sightings. A review
@@ -581,9 +892,10 @@ export function waysWeek(
   for (const w of ways) {
     // A merged way is removed, and counts for the way it went into (`merged`).
     if (!isLive(w)) continue;
+    // By the ends alone: work that was accepted but costly a week ago did not become proven since.
     if (
       (w.state === 'proven' || w.state === 'doubtful') &&
-      wayState(null, before, w.page, w.changed, w.merged) !== w.state
+      stateByEnds(before, w.page, w.changed, w.merged) !== w.state
     )
       week[w.state].push(w.page);
     const pages = [w.page, ...w.merged];

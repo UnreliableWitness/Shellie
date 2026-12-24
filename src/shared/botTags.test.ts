@@ -68,6 +68,7 @@ describe('bot tags', () => {
   it('reads size and risk', () => {
     expect(sizeOf(['x', 'Size-L'])).toBe('l');
     expect(sizeOf(['size-xl'])).toBeNull();
+    expect(sizeOf(['ai'])).toBeNull();
     expect(riskOf(['Risk-Medium'])).toBe('medium');
     expect(riskOf(['risk-urgent'])).toBeNull();
   });

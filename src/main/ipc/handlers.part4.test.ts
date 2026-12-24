@@ -1239,6 +1239,22 @@ describe('handlers: finish with a brain', () => {
     expect(older).not.toHaveBeenCalled();
   });
 
+  it('finish says when a person left learning unticked, and only then', async () => {
+    const dontLearn = vi.fn(async () => {});
+    const hx = await waysTask({ dontLearn });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: false });
+    expect(dontLearn.mock.calls).toEqual([
+      [expect.objectContaining({ id: hx.t.id }), hx.brain.id],
+    ]);
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    for (const o of [finish, { ...finish, learnWays: true }]) {
+      const other = vi.fn(async () => {});
+      const t = await waysTask({ dontLearn: other });
+      await t.h['tasks:finish'](t.t.id, o);
+      expect(other).not.toHaveBeenCalled();
+    }
+  });
+
   it('finish goes on when learning fails, and logs the reason only', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const hx = await waysTask({

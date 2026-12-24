@@ -199,6 +199,16 @@ describe('keepLearned', () => {
           { followed: 0, of: 0 },
         ],
       },
+      figures: {
+        cost: null,
+        time: null,
+        dear: false,
+        slow: false,
+        rounds: null,
+        given: 0,
+        followed: 0,
+        neverFollowed: false,
+      },
       changed: null,
       into: null,
       merged: [],
@@ -555,6 +565,81 @@ describe('how ways were used', () => {
     },
   );
 
+  it('keeps a use that followed nothing only when ways were given', async () => {
+    const at = await head();
+    expect(await keepUse(git, dir, use({ ways: [] }))).toBe(false);
+    expect(await keepUse(git, dir, use({ ways: [], given: [] }))).toBe(false);
+    expect(await head()).toBe(at);
+    const given = use({ ways: [], given: ['wiki/way-a.md'], looked: true });
+    expect(await keepUse(git, dir, given)).toBe(true);
+    expect(await readUses(dir)).toEqual([{ ...given, install: 'aaaaaaaa' }]);
+  });
+
+  it('joins the pages given to a bot and a person in one work', async () => {
+    await keepUse(git, dir, use({ by: 'bot', given: [SMALL] }));
+    await keepUse(git, dir, use({ ways: [], given: [SMALL, ASK] }));
+    const [kept] = await readUses(dir);
+    expect(kept).toMatchObject({ by: 'bot', given: [SMALL, ASK] });
+    expect(kept.ways).toEqual(use().ways);
+  });
+
+  it('a second look back at the same work takes nothing away from the first', async () => {
+    const steps = (...n: number[]) => [{ page: SMALL, steps: n, of: 3 }];
+    const first = use({ ways: steps(1), given: [SMALL], looked: true });
+    await keepUse(git, dir, first);
+    const later = { at: NOW.at, given: [ASK], looked: false };
+    // As the released version kept it.
+    const old = { work: 'item-2', ways: steps(2) };
+    await keepUse(git, dir, use(old));
+    await keepUse(git, dir, use({ ...later, work: 'item-2', ways: [] }));
+    expect((await readUses(dir))[1]).toMatchObject({ ...old, looked: true });
+    await keepUse(git, dir, use({ ...later, ways: [] }));
+    const joined = { at: NOW.at, given: [SMALL, ASK], looked: true };
+    expect((await readUses(dir)).slice(0, 1)).toEqual([
+      use({ ...joined, install: 'aaaaaaaa', ways: steps(1) }),
+    ]);
+    await keepUse(git, dir, use({ ...later, looked: true, ways: steps(3) }));
+    expect((await readUses(dir))[0]).toMatchObject({
+      ...joined,
+      by: 'person',
+      ways: steps(1, 3),
+    });
+  });
+
+  it('a look back that cannot tell what was given leaves what is known of it', async () => {
+    await keepUse(git, dir, use({ ways: [], given: [ASK], looked: true }));
+    await keepUse(git, dir, use({ at: NOW.at }));
+    expect((await readUses(dir))[0]).toMatchObject({
+      ways: use().ways,
+      given: [ASK],
+      looked: true,
+    });
+  });
+
+  it('writes what the work cost with its end, and only then', async () => {
+    const figures = {
+      size: 's',
+      cost: { tokens: 900, eur: 0.31 },
+      days: 2.5,
+      rounds: 1,
+    } as const;
+    const end = (of: Parameters<typeof endUse>[6]) =>
+      endUse(git, dir, 'item-1', LAPTOP, 'good', END_AT, of);
+    await keepUse(git, dir, use());
+    expect(await end(figures)).toBe(true);
+    const ended = use({
+      install: 'aaaaaaaa',
+      end: 'good',
+      endAt: END_AT,
+      ...figures,
+    });
+    expect(await readUses(dir)).toEqual([ended]);
+    const after = await head();
+    expect(await end({ ...figures, rounds: 4 })).toBe(false);
+    expect(await head()).toBe(after);
+    expect(await readUses(dir)).toEqual([ended]);
+  });
+
   it('writes how the work ended once', async () => {
     const end = (work: string, install = LAPTOP) =>
       endUse(git, dir, work, install, 'good', END_AT);
@@ -593,6 +678,33 @@ describe('how ways were used', () => {
       ['item-2', 'aaaaaaaa', null],
     ]);
     expect(await endUse(git, dir, 'broken', '', 'good', END_AT)).toBe(false);
+  });
+
+  it('shows what a way costs beside like work, as of the time asked for', async () => {
+    for (let n = 1; n <= 10; n++) {
+      const own = n <= 5;
+      await keepUse(
+        git,
+        dir,
+        use({
+          work: `item-${n}`,
+          end: 'good',
+          endAt: END_AT,
+          ...(own ? {} : { ways: [], given: [SMALL], looked: true }),
+          cost: { tokens: 1000, eur: own ? 6 : 2 },
+        }),
+      );
+    }
+    const at = async (now: Date) =>
+      (await readWays(dir, now)).find((w) => w.page === SMALL);
+    expect(await at(new Date(END_AT))).toMatchObject({
+      state: 'costly',
+      figures: { cost: 3, time: null, given: 10, followed: 5 },
+    });
+    expect(await at(new Date('2027-12-24T09:00:00.000Z'))).toMatchObject({
+      state: 'proven',
+      figures: { cost: null },
+    });
   });
 
   it('shows the record and the state of a way, until a person changes it', async () => {

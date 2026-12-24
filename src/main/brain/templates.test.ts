@@ -1,7 +1,7 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
-import type { WayRow, WayStep } from '../../shared/ways';
+import { ratioWords, type WayRow, type WayStep } from '../../shared/ways';
 import { reflectAnswer } from './ways/reflect';
-import { reviewAnswer, waysAnswer } from './ways/waysAnswer';
+import { noneDropped, reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
@@ -16,6 +16,7 @@ import {
   WRITE_TEMPLATES,
   REVIEW_TEMPLATES,
   reviewReady,
+  SIGNALS_TEMPLATES,
   USES_TEMPLATES,
   WAYS_TEMPLATES,
   waysReady,
@@ -51,7 +52,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(25);
+    expect(TEMPLATES_VERSION).toBe(26);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -744,7 +745,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(25);
+    expect(TEMPLATES_VERSION).toBe(26);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1013,7 +1014,7 @@ describe('templates v23: ways of working', () => {
       ways: [
         { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
       ],
-      dropped: 0,
+      dropped: noneDropped(),
       used: [{ page: 'wiki/way-correct-a-status.md', steps: [1, 3] }],
     });
   });
@@ -1059,7 +1060,7 @@ describe('templates v23: ways of working', () => {
             text: 'Do not round here: `formatMoney(cents)` does that when it is shown.',
           },
         ],
-      }),
+      })?.ways,
     ).toEqual([
       {
         ...ways[0],
@@ -1092,6 +1093,16 @@ describe('templates v23: ways of working', () => {
       ends: '',
       state: 'trying',
       record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+      figures: {
+        cost: null,
+        time: null,
+        dear: false,
+        slow: false,
+        rounds: null,
+        given: 0,
+        followed: 0,
+        neverFollowed: false,
+      },
       changed: null,
       setByPerson: false,
       seenIn: [],
@@ -1102,7 +1113,27 @@ describe('templates v23: ways of working', () => {
     expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
       merges: merge,
       sharper: sharper.map((s) => ({ ...s, steps: null })),
+      dropped: noneDropped(),
     });
+  });
+
+  it('tells the weekly look what the figures of a way mean, at version 26', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SIGNALS_TEMPLATES);
+    expect(skill).toContain(
+      '"figures":{"cost","time","rounds","given","followed"}',
+    );
+    for (const word of [0.5, 1, 1.5, 2, 3].map(ratioWords))
+      expect(skill).toContain(`\`${word}\``);
+    expect(skill).toContain('`costly`');
+    expect(skill).toContain('`given` is 5 or more and `followed` is 0');
+    expect(skill).toContain('keep the cheaper and faster');
+  });
+
+  it('is told what a person did not want', () => {
+    expect(skill).toContain('`notWanted`');
+    expect(skill).toContain(
+      'A person did not want these. Do not propose a way for the same situation.',
+    );
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {

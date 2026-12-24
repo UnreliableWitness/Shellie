@@ -1,17 +1,42 @@
 import type { BotPrVersion } from '../../shared/botTracker';
 
 /**
- * Those of `asked`, things asked on a pull request at a time, that a push came after. The versions are read only when
- * something was asked; when that read fails, so does this: the caller asks again later rather than take a guess.
+ * Those of `asked`, things asked on a pull request at a time, that a push came after, each with the time of the first
+ * one. The versions are read only when something was asked; when that read fails, so does this: the caller asks again
+ * later rather than take a guess.
  */
-export async function followedByPush<T extends { at: string }>(
+async function withPush<T extends { at: string }>(
   asked: T[],
   versions: () => Promise<BotPrVersion[]>,
-): Promise<T[]> {
+): Promise<{ asked: T; push: number }[]> {
   if (asked.every((a) => isNaN(Date.parse(a.at)))) return [];
-  const pushed = (await versions()).map((v) => Date.parse(v.createdAt));
-  return asked.filter((a) => pushed.some((t) => t > Date.parse(a.at)));
+  const pushed = (await versions())
+    .map((v) => Date.parse(v.createdAt))
+    .sort((a, b) => a - b);
+  return asked.flatMap((a) => {
+    const push = pushed.find((t) => t > Date.parse(a.at));
+    return push === undefined ? [] : [{ asked: a, push }];
+  });
 }
+
+/** How many times a change was asked and then pushed: all that was asked before the same push is one round. */
+export async function askedRounds(
+  asked: { at: string }[],
+  versions: () => Promise<BotPrVersion[]>,
+): Promise<number> {
+  return new Set((await withPush(asked, versions)).map((a) => a.push)).size;
+}
+
+/**
+ * For a failed read of the rounds. When a request for changes `stands`, how the pull request ended is certain without
+ * them, so they are null, not known; else the caller asks again later.
+ */
+export const unlessStands =
+  (stands: boolean) =>
+  (e: unknown): null => {
+    if (stands) return null;
+    throw e;
+  };
 
 /**
  * The most comments given with their text, of a pull request and of all a work's pull requests together, and the most of
@@ -36,13 +61,12 @@ export async function reviewedOf(
     .filter((c) => c.text);
   let led = worded;
   if (merged) {
-    const pushed = new Set(
-      await followedByPush(
-        worded.filter((c) => !c.stands),
-        versions,
-      ),
+    const pushed = await withPush(
+      worded.filter((c) => !c.stands),
+      versions,
     );
-    led = worded.filter((c) => c.stands || pushed.has(c));
+    const followed = new Set(pushed.map((p) => p.asked));
+    led = worded.filter((c) => c.stands || followed.has(c));
   }
   return led
     .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))

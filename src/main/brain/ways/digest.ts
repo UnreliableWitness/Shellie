@@ -17,8 +17,12 @@ export function createWaysDigestHook(d: {
       if (job.kind !== 'digest') return undefined;
       const brain = d.brain(job.brainId);
       if (!brain || !reviewReady(brain)) return undefined;
-      const { ways, uses, sightings } = await readWaysAndRecords(brain.path);
-      const week = waysWeek(ways, uses, sightings, d.now());
+      const now = d.now();
+      const { ways, uses, sightings } = await readWaysAndRecords(
+        brain.path,
+        now,
+      );
+      const week = waysWeek(ways, uses, sightings, now);
       const line = (label: string, page: string, after = '') => {
         const when = whenOf(
           withoutHidden(ways.find((w) => w.page === page)?.when ?? ''),

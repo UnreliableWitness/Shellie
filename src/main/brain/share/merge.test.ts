@@ -711,6 +711,19 @@ describe('mergeServer', () => {
   it.each([
     ['ours ended', usedAt(1, 'bad'), usedAt(2), 'ours'],
     ['the server’s ended', usedAt(2), usedAt(1, 'good'), 'theirs'],
+    [
+      'the server’s ended, with what the work cost',
+      usedAt(2),
+      {
+        ...usedAt(1, 'good'),
+        given: ['wiki/way-a.md'],
+        size: 's',
+        cost: { tokens: 900, eur: 0.31 },
+        days: 2.5,
+        rounds: 1,
+      },
+      'theirs',
+    ],
     ['both ended, ours is newer', usedAt(2, 'bad'), usedAt(1, 'good'), 'ours'],
     ['none ended, ours is newer', usedAt(2), usedAt(1), 'ours'],
     ['none ended, the server’s is newer', usedAt(1), usedAt(2), 'theirs'],

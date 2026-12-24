@@ -1,12 +1,14 @@
 /**
  * The weekly look at all ways of a brain (the `ways` job with `only: 'reflect'`): what the agent is shown, and what of
  * its answer is proposed. It sees the ways as their pages have them, how often each was followed and how that work
- * ended, with the titles the brain keeps of it; no session, no comment, no name. Whatever it proposes waits for a look.
+ * ended, with the titles the brain keeps of it and, from skills 26 on, what it cost and took beside like work, in words;
+ * no session, no comment, no name. Whatever it proposes waits for a look.
  */
 import { compareNames } from '../../../shared/text';
 import {
   canFold,
   isLive,
+  ratioWords,
   stays,
   WAY_LIMITS,
   withoutHidden,
@@ -14,13 +16,21 @@ import {
   wayLine,
   wayRecord,
   type WayEnd,
+  type WayFigures,
   type WayRow,
   type WayStep,
   type WayUse,
 } from '../../../shared/ways';
 import { WORK_DIGEST } from '../../sessions/workDigest';
 import { answerJson } from '../project/relate';
-import { fieldsOf, listOf, sharperWhen, waysPrompt } from './waysAnswer';
+import {
+  fieldsOf,
+  listOf,
+  noneDropped,
+  sharperWhen,
+  waysPrompt,
+  type Dropped,
+} from './waysAnswer';
 
 /** The title of what waits from it; it is about no piece of work. */
 export const REFLECT_TITLE = 'The weekly look at the ways';
@@ -60,8 +70,18 @@ const titlesOf = (uses: readonly WayUse[], end: WayEnd): string[] => {
     .map((u) => wayLine(u.title, TITLE_MAX));
 };
 
+/** A way's figures as the agent is shown them: words and small counts, never an amount or a ratio. */
+function shownFigures({ cost, time, rounds, given, followed }: WayFigures) {
+  const words = (ratio: number | null) =>
+    ratio === null ? null : ratioWords(ratio);
+  return { cost: words(cost), time: words(time), rounds, given, followed };
+}
+
+/** Which parts of the ways are shown. `figures`: also whether one may be `costly`, which older skills do not know. */
+type Parts = { titles: boolean; figures: boolean };
+
 /** A way as the agent is shown it. How its work ended is that of the way as it is now: of work since it last changed. */
-function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
+function shownWay(w: WayRow, uses: readonly WayUse[], parts: Parts) {
   const since = usesSince([w.page, ...w.merged], uses, w.changed);
   const { used, good, mixed, bad, open } = wayRecord(
     w.page,
@@ -72,7 +92,7 @@ function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
   );
   return {
     page: w.page,
-    state: w.state,
+    state: w.state === 'costly' && !parts.figures ? 'proven' : w.state,
     ...(stays(w) ? { stays: true } : {}),
     // A page edited by hand may have one of any length.
     when: wayLine(w.when, WAY_LIMITS.when),
@@ -82,7 +102,8 @@ function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
       needs: withoutHidden(s.needs),
     })),
     counts: { used, good, mixed, bad, open },
-    ...(withTitles
+    ...(parts.figures ? { figures: shownFigures(w.figures) } : {}),
+    ...(parts.titles
       ? {
           ended: {
             good: titlesOf(since, 'good'),
@@ -120,18 +141,21 @@ function weeksPart(sizes: readonly number[], room: number, week: number) {
 /**
  * The job's prompt on the live ways of a brain, and the ways it shows; null when there are fewer than two. It is no
  * longer than a session's digest may be: when it would be, all titles go first, then ways are left out, others each
- * `week` (the ISO week's number; `weeksPart`).
+ * `week` (the ISO week's number; `weeksPart`). `figures`: whether the brain's skills know them (`signalsReady`).
  */
 export function reflectPrompt(
   ways: WayRow[],
-  uses: WayUse[],
+  uses: readonly WayUse[],
   week: number,
+  figures = false,
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
   if (live.length < 2) return null;
-  const full = lookOf(live.map((w) => shownWay(w, uses, true)));
+  const full = lookOf(
+    live.map((w) => shownWay(w, uses, { titles: true, figures })),
+  );
   if (full.length <= WORK_DIGEST.max) return { prompt: full, shown: live };
-  const bare = live.map((w) => shownWay(w, uses, false));
+  const bare = live.map((w) => shownWay(w, uses, { titles: false, figures }));
   const all = lookOf(bare);
   if (all.length <= WORK_DIGEST.max) return { prompt: all, shown: live };
   const empty = lookOf([]).length;
@@ -148,6 +172,8 @@ export function reflectPrompt(
 export type Reflected = {
   merges: { keep: string; drop: string[] }[];
   sharper: { page: string; when: string; steps: WayStep[] | null }[];
+  /** Why the others were dropped; one about a page it cannot be about has no backing. */
+  dropped: Dropped;
 };
 
 /**
@@ -163,16 +189,26 @@ export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
   const wayOf = (page: unknown): WayRow | undefined =>
     typeof page === 'string' ? live.get(page) : undefined;
 
+  const dropped = noneDropped();
   const merges: Reflected['merges'] = [];
   const inMerge = new Set<string>();
   for (const entry of listOf(merge)) {
-    if (merges.length === WAY_LIMITS.reflected) break;
+    if (merges.length === WAY_LIMITS.reflected) {
+      dropped.limits += 1;
+      continue;
+    }
     const { keep, drop } = fieldsOf(entry);
     const into = wayOf(keep);
     const gone = [...new Set(listOf(drop))].map(wayOf);
-    if (!into || !gone.length || inMerge.has(into.page)) continue;
-    if (!gone.every((w) => w && canFold(w, into) && !inMerge.has(w.page)))
+    if (
+      !into ||
+      !gone.length ||
+      inMerge.has(into.page) ||
+      !gone.every((w) => w && canFold(w, into) && !inMerge.has(w.page))
+    ) {
+      dropped.noBacking += 1;
       continue;
+    }
     const pages = gone.flatMap((w) => w?.page ?? []);
     for (const page of [into.page, ...pages]) inMerge.add(page);
     merges.push({ keep: into.page, drop: pages });
@@ -181,13 +217,23 @@ export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
   const sharper: Reflected['sharper'] = [];
   const done = new Set(merges.flatMap((m) => m.drop));
   for (const entry of listOf(whens)) {
-    if (merges.length + sharper.length === WAY_LIMITS.reflected) break;
+    if (merges.length + sharper.length === WAY_LIMITS.reflected) {
+      dropped.limits += 1;
+      continue;
+    }
     const { page, when: words } = fieldsOf(entry);
     const way = wayOf(page);
-    const when = way && !done.has(way.page) ? sharperWhen(words, way) : null;
-    if (!way || when === null) continue;
+    if (!way || done.has(way.page)) {
+      dropped.noBacking += 1;
+      continue;
+    }
+    const found = sharperWhen(words, way);
+    if ('no' in found) {
+      dropped[found.no] += 1;
+      continue;
+    }
     done.add(way.page);
-    sharper.push({ page: way.page, when, steps: null });
+    sharper.push({ page: way.page, when: found.when, steps: null });
   }
-  return { merges, sharper };
+  return { merges, sharper, dropped };
 }

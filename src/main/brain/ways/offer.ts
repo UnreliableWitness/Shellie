@@ -15,8 +15,8 @@ import {
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /**
- * A way as an agent gets it: `how` work goes well here (pinned or proven), or one to `try`; in `full` with its steps,
- * else only named, with its page to open.
+ * A way as an agent gets it: `how` work goes well here (pinned or proven), or one to `try` (a costly one too); in `full`
+ * with its steps, else only named, with its page to open.
  */
 export type GivenWay = {
   page: string;
@@ -33,13 +33,23 @@ export type GivenWay = {
 /** How many ways a task is given. */
 export const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
 
-/** The ways in one state that fit the words, closest first. */
+/** The states whose ways are given, in the order they are. */
+const ORDER = ['pinned', 'proven', 'trying', 'costly'] as const;
+
+/** Where a ratio to like work puts a way: up to as much first, then what is not known, then more. */
+const byRatio = (a: number | null, b: number | null): number => {
+  const group = (r: number | null) => (r === null ? 1 : r <= 1 ? 0 : 2);
+  return group(a) - group(b) || (a ?? 0) - (b ?? 0);
+};
+
+/** The ways in one state that fit the words, closest first; of the proven, the closest by what their work costs. */
 function fitting(
   ways: WayRow[],
   words: string[],
-  state: 'pinned' | 'proven' | 'trying',
+  state: (typeof ORDER)[number],
 ): Omit<GivenWay, 'full'>[] {
   const given = new Map<string, Omit<GivenWay, 'full'>>();
+  const figures = new Map<string, WayRow['figures']>();
   const docs: RankDoc[] = [];
   for (const w of ways) {
     if (w.state !== state) continue;
@@ -56,9 +66,10 @@ function fitting(
       when,
       steps,
       ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
-      as: state === 'trying' ? 'try' : 'how',
+      as: state === 'trying' || state === 'costly' ? 'try' : 'how',
       loose: w.loose,
     });
+    figures.set(w.page, w.figures);
     docs.push({
       path: w.page,
       title: w.title,
@@ -68,14 +79,22 @@ function fitting(
       body: steps.map((s) => `${s.do} ${s.needs}`).join(' '),
     });
   }
-  return rankPages(docs, words, GIVEN).flatMap((page) => given.get(page) ?? []);
+  const fits = rankPages(docs, words, GIVEN);
+  if (state === 'proven')
+    fits.sort((a, b) => {
+      const [x, y] = [figures.get(a)!, figures.get(b)!];
+      return byRatio(x.cost, y.cost) || byRatio(x.time, y.time);
+    });
+  return fits.flatMap((page) => given.get(page) ?? []);
 }
 
 /**
- * The ways that fit the work described by `texts`: pinned ways first, then proven ones, then those being tried, each
- * ranked by title, `when` and steps; a doubtful or removed one is not given. The first `WAY_LIMITS.full` are given in
- * full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong match never cuts a weaker one
- * of an earlier state. A bot gets no way whose page was not read as steps: what such a text reaches cannot be told.
+ * The ways that fit the work described by `texts`: pinned ways first, then proven ones, then those being tried, costly
+ * ones last; a doubtful or removed one is not given. Each state is ranked by title, `when` and steps; the proven that
+ * fit best then go by the cost of their work beside like work, and by its time where that is the same. The first
+ * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong
+ * match never cuts a weaker one of an earlier state. A bot gets no way whose page was not read as steps: what such a
+ * text reaches cannot be told.
  */
 export function waysFor(
   ways: WayRow[],
@@ -84,8 +103,7 @@ export function waysFor(
 ): GivenWay[] {
   const words = rankWords(texts);
   const read = o.bot ? ways.filter((w) => !w.loose) : ways;
-  return (['pinned', 'proven', 'trying'] as const)
-    .flatMap((state) => fitting(read, words, state))
+  return ORDER.flatMap((state) => fitting(read, words, state))
     .slice(0, GIVEN)
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }

@@ -157,6 +157,14 @@ const takenSince = (
 /** The work item is somebody else's by now, or closed: starting it again later changes nothing. */
 export class ItemTaken extends Error {}
 
+/** What the setup needs of the brain it writes into the brief. */
+const planBrain = (b: Brain): NonNullable<SetupPlan['brain']> => ({
+  id: b.id,
+  name: b.name,
+  path: b.path,
+  templatesVersion: b.templatesVersion,
+});
+
 export type SetupPlanDeps = {
   ops: Pick<TaskOps, 'taskById' | 'mutateTask'>;
   repos: Pick<RepoRegistry, 'find' | 'get' | 'list'>;
@@ -325,7 +333,7 @@ export function createSetupPlans(deps: SetupPlanDeps) {
         (typeof learned === 'string' && learned) || task.workItem?.project,
       ),
     );
-    return b ? { id: b.id, name: b.name, path: b.path } : undefined;
+    return b ? planBrain(b) : undefined;
   };
 
   /** A task without a repo (#225): its scratch folder, task.md with the project's brain, and its tabs. */
@@ -349,9 +357,7 @@ export function createSetupPlans(deps: SetupPlanDeps) {
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
       updateWorkItem: false,
       noRepo: true,
-      ...(b?.options.contextInTaskMd
-        ? { brain: { id: b.id, name: b.name, path: b.path } }
-        : {}),
+      ...(b?.options.contextInTaskMd ? { brain: planBrain(b) } : {}),
     };
   };
 

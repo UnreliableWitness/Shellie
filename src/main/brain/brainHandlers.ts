@@ -50,7 +50,6 @@ import {
   askWithContext,
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
-import type { TelemetryProps } from '../../shared/telemetry';
 import type { GithubSignIn } from './share/githubSignIn';
 import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
@@ -149,6 +148,7 @@ import {
 } from './ontology/edit';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
 import { loadOntology } from './ontology/modules';
+import type { Telemetry } from '../telemetry/AppInsightsClient';
 import { PrivateMessageError } from '../telemetry/helpers';
 import {
   ontologyMapOf,
@@ -330,6 +330,7 @@ type BrainChannels =
   | 'brain:ways:place'
   | 'brain:ways:stop'
   | 'brain:ways:accept'
+  | 'brain:ways:forget'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -494,7 +495,7 @@ export type BrainHandlerDeps = {
   installId?: string;
   /** Telemetry scrubs these from now on (a brain's name and path). */
   remember: (values: string[]) => void;
-  event: (name: string, props?: TelemetryProps) => void;
+  event: Telemetry['event'];
   /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
   azure?: BrainAzure;
   /** Keeps shared brains in step with their server or Teams folder (SyncRouter); absent in tests that do not share. */
@@ -2117,6 +2118,7 @@ export function createBrainHandlers(
             training: { state: 'idle', done: 0, of: 0, reason: null },
             staged: [],
             week: { proven: [], doubtful: [], cameBack: [] },
+            notWanted: 0,
           };
     },
     'brain:ways:set': (id, page, set) =>
@@ -2138,6 +2140,7 @@ export function createBrainHandlers(
     },
     'brain:ways:accept': (id, keep, drop) =>
       onWays(id, (w, b) => w.accept(b, keep, drop)),
+    'brain:ways:forget': (id) => onWays(id, (w, b) => w.forget(b)),
     'brain:links:view': (id) => {
       const b = brainOf(id);
       return links.view(id, b.path, linkReady(b));

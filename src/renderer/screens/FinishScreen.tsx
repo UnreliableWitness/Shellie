@@ -194,6 +194,8 @@ function useLearnWays(brain: BrainView | null) {
   return {
     offered,
     learn,
+    /** What Finish is told: also a no, which is not the same as not being asked. */
+    answer: offered ? { learnWays: learn } : {},
     setLearn: setChoice,
     save: () => {
       if (offered) writeWaysOff(brain.connectionId, !learn);
@@ -307,7 +309,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
         deleteBranch: false,
         ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
         ...(brain && captureLessons ? { captureLessons: true } : {}),
-        ...(ways.learn ? { learnWays: true } : {}),
+        ...ways.answer,
       });
       return true;
     }, notify);
@@ -713,7 +715,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           ...options,
           ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
           ...(brain && captureLessons ? { captureLessons: true } : {}),
-          ...(ways.learn ? { learnWays: true } : {}),
+          ...ways.answer,
           ...(Object.keys(prSummaries).length > 0 ? { prSummaries } : {}),
           ...(!withoutTime && time && bookValue !== null
             ? { bookedSeconds: bookValue }

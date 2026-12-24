@@ -69,7 +69,7 @@ const withTag = (tags: string[], tag: string) =>
   hasTag(tags, tag) ? tags : [...tags, tag];
 
 function valueOf<T extends string>(
-  tags: string[],
+  tags: readonly string[],
   prefix: string,
   values: readonly T[],
 ): T | null {
@@ -82,7 +82,7 @@ function valueOf<T extends string>(
   return null;
 }
 
-export function sizeOf(tags: string[]): BotSize | null {
+export function sizeOf(tags: readonly string[]): BotSize | null {
   return valueOf(tags, 'size-', ['s', 'm', 'l']);
 }
 

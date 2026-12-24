@@ -226,7 +226,7 @@ import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
-import { repoNameOnGithub } from '../ledger/attribute';
+import { homeRepoName } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
@@ -426,6 +426,10 @@ export type Services = {
   opencodeModelsRead?: (models: string[] | null) => void;
   /** Queues a finished task's sessions to learn ways of working from (main); absent in most tests. */
   learnWays?: (work: WorkToLearn) => Promise<void>;
+  /** A person left learning from a finished task's work unticked (main); absent in most tests. */
+  dontLearn?: (task: Task, brainId: string) => Promise<void>;
+  /** Watches the work of a task that was given ways for its end (main); absent in most tests. */
+  gaveWays?: (task: Task, brainId: string) => Promise<void>;
   /** The sessions of the Implementer's builds in a task, never learned from; absent: none. */
   buildSessions?: (taskId: string) => string[];
   /** OpenCode's session ids in these folders since a time, Shellie's own runs left out; absent in most tests. */
@@ -1382,7 +1386,7 @@ export function createHandlers(s: Services): Handlers {
     userData: brain.userData,
     installId: brain.installId,
     remember: (values) => s.rememberSensitive?.(values),
-    event: (n, p) => tel.event(n, p),
+    event: (...e) => tel.event(...e),
     sync: brain.sync,
     teams: brain.workDir &&
       brain.markers && {
@@ -2058,10 +2062,7 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
-      repoName: (t) => {
-        const home = repos.find((r) => r.id === t.repoId);
-        return home ? repoNameOnGithub(home) : '';
-      },
+      repoName: (t) => homeRepoName(t, repos),
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),
@@ -2353,6 +2354,13 @@ export function createHandlers(s: Services): Handlers {
         );
       }
     }
+    if (options.learnWays === false)
+      await s.dontLearn?.(task, b.id).catch((e: unknown) => {
+        console.error(
+          '[brain] that a task is not learned from was not kept at finish:',
+          errorMessage(e),
+        );
+      });
     if (options.captureTaskMd && (await pathExists(taskMd))) {
       // A copy named after the task, so the source's name says which task it was.
       try {
@@ -2400,6 +2408,7 @@ export function createHandlers(s: Services): Handlers {
     brainFor,
     brainOf: taskBrain,
     hasWiki: (id) => Boolean(brain.store.get(id)?.wiki),
+    ...(s.gaveWays ? { gaveWays: s.gaveWays } : {}),
     refreshBrain: (id) => brainHandlers['brain:refresh'](id, true),
     hasSessionsIn,
     verifyConnection,

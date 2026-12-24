@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  givenInFull,
+  joinGiven,
+  onePerWork,
+  prepareUses,
   SightingSchema,
   StagedSchema,
   WAY_LIMITS,
@@ -15,6 +19,8 @@ import {
   stepsText,
   useFile,
   WayUseSchema,
+  WAY_FIGURES,
+  wayFigures,
   wayRecord,
   wayState,
   waySlug,
@@ -48,12 +54,33 @@ const ended = (...ends: (WayEnd | null)[]): WayUse[] =>
     endAt: end && day(i + 1),
   }));
 
+/** The state of the way on `page`, with its figures as of `now`. */
+const stateOf = (
+  set: Parameters<typeof wayState>[0],
+  uses: readonly WayUse[],
+  page: string,
+  changed: string | null,
+  merged: readonly string[] = [],
+  now = new Date(day(24)),
+) => {
+  const figures = wayFigures(page, merged, prepareUses(uses, now), changed);
+  return wayState(set, onePerWork(uses), page, changed, merged, figures);
+};
+
+/** The record of the way on `page`, from uses as the computers kept them. */
+const recordOf = (
+  page: string,
+  stepCount: number,
+  uses: readonly WayUse[],
+  ...more: [changed: string | null, merged?: readonly string[]]
+) => wayRecord(page, stepCount, onePerWork(uses), ...more);
+
 describe('wayState', () => {
   const state = (
     uses: WayUse[],
     set: Parameters<typeof wayState>[0] = null,
     changed: string | null = null,
-  ) => wayState(set, uses, PAGE, changed);
+  ) => stateOf(set, uses, PAGE, changed);
 
   it('is what a person set, else worth trying', () => {
     expect(state([])).toBe('trying');
@@ -110,8 +137,7 @@ describe('wayState', () => {
         endAt: day(first + i),
         ways: [{ page, steps: [], of: 0 }],
       }));
-    const merged = (uses: WayUse[]) =>
-      wayState(null, uses, PAGE, null, [other]);
+    const merged = (uses: WayUse[]) => stateOf(null, uses, PAGE, null, [other]);
     const bad = of(other, 10, 'bad', 'bad', 'bad');
     expect(merged(bad)).toBe('trying');
     expect(merged([...of(PAGE, 1, 'good', 'good', 'good'), ...bad])).toBe(
@@ -130,7 +156,7 @@ describe('wayState', () => {
 
   it("counts no other way's uses, and one work once", () => {
     const uses = ended('bad', 'bad', 'bad');
-    expect(wayState(null, uses, 'wiki/way-other.md', null)).toBe('trying');
+    expect(stateOf(null, uses, 'wiki/way-other.md', null)).toBe('trying');
     expect(state(uses.map((u) => ({ ...u, work: 'item-1' })))).toBe('trying');
   });
 });
@@ -138,9 +164,9 @@ describe('wayState', () => {
 describe('wayRecord', () => {
   it('counts uses by how they ended', () => {
     expect(
-      wayRecord(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
+      recordOf(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
     ).toEqual({ used: 5, good: 2, mixed: 1, bad: 1, open: 1, steps: [] });
-    expect(wayRecord('wiki/way-other.md', 1, ended('good'), null)).toEqual({
+    expect(recordOf('wiki/way-other.md', 1, ended('good'), null)).toEqual({
       used: 0,
       good: 0,
       mixed: 0,
@@ -154,7 +180,7 @@ describe('wayRecord', () => {
     const [done, open] = ended('good', null);
     const twice = [open, { ...done, work: open.work }];
     for (const uses of [twice, [...twice].reverse()])
-      expect(wayRecord(PAGE, 0, uses, null)).toMatchObject({
+      expect(recordOf(PAGE, 0, uses, null)).toMatchObject({
         used: 1,
         good: 1,
         open: 0,
@@ -164,7 +190,7 @@ describe('wayRecord', () => {
       [older, open],
       [open, older],
     ])
-      expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
+      expect(recordOf(PAGE, 0, uses, null).used).toBe(1);
   });
 
   it('counts the uses of a way merged into it, each work once, but not by step', () => {
@@ -181,14 +207,14 @@ describe('wayRecord', () => {
         [{ page: other, steps: [1], of: 1 }],
       ][i],
     }));
-    expect(wayRecord(PAGE, 1, uses, null, [other])).toMatchObject({
+    expect(recordOf(PAGE, 1, uses, null, [other])).toMatchObject({
       used: 4,
       good: 3,
       bad: 1,
       steps: [{ followed: 1, of: 2 }],
     });
-    expect(wayState(null, uses, PAGE, null)).toBe('trying');
-    expect(wayState(null, uses, PAGE, null, [other])).toBe('proven');
+    expect(stateOf(null, uses, PAGE, null)).toBe('trying');
+    expect(stateOf(null, uses, PAGE, null, [other])).toBe('proven');
   });
 
   it('counts steps only of uses of a way with as many steps', () => {
@@ -201,7 +227,7 @@ describe('wayRecord', () => {
         [{ page: PAGE, steps: [], of: 0 }],
       ][i],
     }));
-    expect(wayRecord(PAGE, 2, uses, null)).toMatchObject({
+    expect(recordOf(PAGE, 2, uses, null)).toMatchObject({
       used: 4,
       steps: [
         { followed: 1, of: 2 },
@@ -215,7 +241,7 @@ describe('wayRecord', () => {
       ...u,
       ways: [{ page: PAGE, steps: [1], of: 1 }],
     }));
-    const of = (changed: string | null) => wayRecord(PAGE, 1, uses, changed);
+    const of = (changed: string | null) => recordOf(PAGE, 1, uses, changed);
     const all = { used: 3, good: 1, bad: 1, open: 1 };
     expect(of(null)).toMatchObject({ ...all, steps: [{ followed: 3, of: 3 }] });
     expect(of(day(2))).toMatchObject({
@@ -225,6 +251,529 @@ describe('wayRecord', () => {
     expect(of(day(3))).toMatchObject({
       ...all,
       steps: [{ followed: 0, of: 0 }],
+    });
+  });
+});
+
+describe('onePerWork', () => {
+  const OTHER = 'wiki/way-other.md';
+  const [open, done] = ended(null, 'good').map((u) => ({
+    ...u,
+    work: 'item-1',
+  }));
+  const there = { ...open, install: 'bbbbbbbb', at: day(9) };
+  /** The one use of these, which must not depend on their order. */
+  const one = (...uses: WayUse[]): WayUse => {
+    const joined = onePerWork(uses);
+    expect(joined).toHaveLength(1);
+    expect(onePerWork([...uses].reverse())).toEqual(joined);
+    expect(onePerWork(joined)).toEqual(joined);
+    return joined[0];
+  };
+
+  it('leaves work of one computer as it is', () => {
+    const uses = ended('good', null);
+    expect(onePerWork(uses)).toEqual(uses);
+  });
+
+  it('keeps the ways another computer followed, whichever side ended', () => {
+    const given = { ways: [], given: [OTHER], looked: false };
+    const joined = one({ ...done, ...given }, there);
+    expect(joined).toMatchObject({
+      install: 'aaaaaaaa',
+      end: 'good',
+      endAt: done.endAt,
+      ways: there.ways,
+      // The other followed steps, so somebody looked back.
+      looked: true,
+    });
+    expect(recordOf(PAGE, 0, [{ ...done, ...given }, there], null)).toEqual(
+      recordOf(PAGE, 0, [done], null),
+    );
+  });
+
+  it('joins the steps and the ways given', () => {
+    const joined = one(
+      {
+        ...done,
+        ways: [{ page: PAGE, steps: [3, 1], of: 3 }],
+        given: [PAGE],
+        looked: true,
+      },
+      {
+        ...there,
+        ways: [
+          { page: PAGE, steps: [2], of: 3 },
+          { page: OTHER, steps: [], of: 0 },
+        ],
+        given: [OTHER, PAGE],
+      },
+    );
+    expect(joined.ways).toHaveLength(2);
+    expect(joined.ways).toContainEqual({ page: PAGE, steps: [1, 2, 3], of: 3 });
+    expect(joined.ways).toContainEqual({ page: OTHER, steps: [], of: 0 });
+    expect([...(joined.given ?? [])].sort()).toEqual([PAGE, OTHER].sort());
+  });
+
+  it('takes the number of steps of the side that wins', () => {
+    const of = (n: number) => [{ page: PAGE, steps: [1], of: n }];
+    expect(
+      one({ ...done, ways: of(2) }, { ...there, ways: of(3) }).ways,
+    ).toEqual(of(2));
+  });
+
+  it('was given only what a computer that was looked back at was given', () => {
+    const unseen = { ...done, ways: [], given: [OTHER], looked: false };
+    const seen = { ...there, ways: [], given: [PAGE], looked: true };
+    const joined = one(unseen, seen);
+    expect(joined).toMatchObject({ given: [PAGE], looked: true });
+    const given = (page: string) =>
+      wayFigures(page, [], prepareUses([unseen, seen], new Date(day(24))), null)
+        .given;
+    expect([given(PAGE), given(OTHER)]).toEqual([1, 0]);
+    // One without the field followed a step, so it was looked at too.
+    expect(one(unseen, there)).not.toHaveProperty('given');
+  });
+
+  it('was not looked back at only when no side was', () => {
+    const not = { ways: [], given: [PAGE], looked: false };
+    const joined = one(
+      { ...done, ...not },
+      { ...there, ...not, given: [OTHER] },
+    );
+    expect(joined.looked).toBe(false);
+    expect([...(joined.given ?? [])].sort()).toEqual([PAGE, OTHER].sort());
+    expect(one(done, there)).not.toHaveProperty('looked');
+  });
+
+  it('adds what each computer spent and takes the longest time and most rounds', () => {
+    expect(
+      one(
+        {
+          ...done,
+          by: 'bot',
+          size: null,
+          cost: { tokens: 100, eur: 2 },
+          days: 1.5,
+          rounds: 0,
+        },
+        {
+          ...there,
+          end: 'mixed',
+          endAt: day(1),
+          at: day(1),
+          size: 'm',
+          cost: { tokens: 50, eur: 1 },
+          days: 3,
+          rounds: 2,
+        },
+        { ...there, install: 'cccccccc', at: day(8), cost: null, days: null },
+      ),
+    ).toMatchObject({
+      by: 'bot',
+      end: 'good',
+      size: 'm',
+      cost: { tokens: 150, eur: 3 },
+      days: 3,
+      rounds: 2,
+    });
+  });
+
+  it('keeps unknown as unknown', () => {
+    const unknown = { size: null, cost: null, days: null, rounds: null };
+    expect(one({ ...done, ...unknown }, there)).toMatchObject(unknown);
+    const bare = one(done, there);
+    for (const key of ['given', 'size', 'cost', 'days', 'rounds'])
+      expect(bare).not.toHaveProperty(key);
+  });
+});
+
+describe('what cost and speed say of a way', () => {
+  const NOW = new Date(day(24));
+  const OTHER = 'wiki/way-other.md';
+  let works = 0;
+  /** One ended use per cost in euro, each its own work, that followed `page`; null: nothing known. */
+  const cost = (
+    page: string | null,
+    euros: (number | null)[],
+    over: Partial<WayUse> = {},
+  ): WayUse[] =>
+    euros.map((eur) => ({
+      ...ended('good')[0],
+      work: `item-${++works}`,
+      ways: page ? [{ page, steps: [], of: 0 }] : [],
+      cost: eur === null ? null : { tokens: 1000, eur },
+      ...over,
+    }));
+  const days = (page: string | null, values: number[]): WayUse[] =>
+    cost(page, values).map((u, i) => ({ ...u, cost: null, days: values[i] }));
+  const five = (n: number) => Array<number>(5).fill(n);
+  const figures = (
+    uses: WayUse[],
+    changed: string | null = null,
+    merged: string[] = [],
+  ) => wayFigures(PAGE, merged, prepareUses(uses, NOW), changed);
+  const state = (
+    uses: WayUse[],
+    set: Parameters<typeof wayState>[0] = null,
+    changed: string | null = null,
+  ) => stateOf(set, uses, PAGE, changed, [], NOW);
+
+  it('knows nothing without uses', () => {
+    expect(figures([])).toEqual({
+      cost: null,
+      time: null,
+      dear: false,
+      slow: false,
+      rounds: null,
+      given: 0,
+      followed: 0,
+      neverFollowed: false,
+    });
+  });
+
+  it('is costly when its accepted work is clearly dearer or slower than the rest', () => {
+    const dear = [...cost(PAGE, five(4)), ...cost(OTHER, five(2))];
+    expect(figures(dear)).toMatchObject({
+      cost: 2,
+      time: null,
+      dear: true,
+      slow: false,
+    });
+    expect(state(dear)).toBe('costly');
+    const slow = [...days(PAGE, five(5)), ...days(null, five(3))];
+    expect(figures(slow)).toMatchObject({
+      cost: null,
+      time: 1.67,
+      dear: false,
+      slow: true,
+    });
+    expect(state(slow)).toBe('costly');
+    // For the other way it is the other way round.
+    expect(stateOf(null, dear, OTHER, null, [], NOW)).toBe('proven');
+  });
+
+  it('is not set beside work nobody looked back at, which is mostly short', () => {
+    const uses = [
+      ...cost(PAGE, Array(6).fill(10)).map((u) => ({ ...u, days: 3 })),
+      ...cost(null, Array(4).fill(10)).map((u) => ({ ...u, days: 3 })),
+      ...cost(null, Array(6).fill(2), { looked: false, days: 0.5 }),
+    ];
+    expect(figures(uses)).toMatchObject({ cost: null, time: null });
+    expect(state(uses)).toBe('proven');
+    // One more that was looked at makes enough of them.
+    const more = [...uses, ...cost(null, [10], { looked: true, days: 3 })];
+    expect(figures(more)).toMatchObject({ cost: 1, time: 1 });
+    expect(state(more)).toBe('proven');
+  });
+
+  it('is not costly at exactly one and a half times', () => {
+    const uses = [...cost(PAGE, five(0.3)), ...cost(null, five(0.2))];
+    expect(figures(uses).cost).toBe(1.5);
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('is not made costly by one expensive task', () => {
+    const uses = [...cost(PAGE, [2, 2, 20, 2, 2]), ...cost(null, five(2))];
+    expect(figures(uses).cost).toBe(1);
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('is dear only when three quarters of its uses cost more than like work', () => {
+    const beside = (own: number[]) => [
+      ...cost(PAGE, own),
+      ...cost(null, five(1)),
+    ];
+    for (const [own, dear] of [
+      [[0.5, 0.6, 2, 2, 2], false],
+      [[1, 1, 2, 2, 2], false],
+      [[1.1, 1.2, 2, 2, 2], true],
+      // Exactly three quarters.
+      [[0.5, 0.5, 2, 2, 2, 2, 2, 2], true],
+    ] as const) {
+      const uses = beside([...own]);
+      expect(figures(uses)).toMatchObject({ cost: 2, dear, slow: false });
+      expect(state(uses)).toBe(dear ? 'costly' : 'proven');
+    }
+    expect(figures(beside([1.1, 1.2, 1.3, 1.3, 1.3])).dear).toBe(false);
+  });
+
+  it('judges cost by its own uses and time by its own', () => {
+    // Mostly dear, and slow in the middle only.
+    const own = cost(PAGE, five(2)).map((u, i) => ({
+      ...u,
+      days: [1, 1, 4, 4, 4][i],
+    }));
+    const rest = cost(null, five(1)).map((u) => ({ ...u, days: 2 }));
+    expect(figures([...own, ...rest])).toMatchObject({
+      cost: 2,
+      time: 2,
+      dear: true,
+      slow: false,
+    });
+  });
+
+  it('goes by the figures it is given', () => {
+    const dear = [...cost(PAGE, five(4)), ...cost(null, five(2))];
+    const known = { ...figures(dear), dear: false };
+    expect(wayState(null, dear, PAGE, null, [], known)).toBe('proven');
+  });
+
+  it('does not know the cost of work one computer has no price for', () => {
+    const own = cost(PAGE, five(1));
+    const unpriced = own.map((u) => ({
+      ...u,
+      install: 'bbbbbbbb',
+      cost: { tokens: 50, eur: null },
+    }));
+    expect(onePerWork([own[0], unpriced[0]])[0].cost).toEqual({
+      tokens: 1050,
+      eur: null,
+    });
+    // What used nothing has no price to know.
+    const none = { ...unpriced[0], cost: { tokens: 0, eur: null } };
+    expect(onePerWork([own[0], none])[0].cost).toEqual({
+      tokens: 1000,
+      eur: 1,
+    });
+    const rest = cost(null, five(1));
+    expect(figures([...own, ...rest]).cost).toBe(1);
+    expect(figures([...own, ...unpriced, ...rest]).cost).toBeNull();
+  });
+
+  it('says nothing from fewer than five uses, or against fewer than five', () => {
+    const four = five(9).slice(1);
+    for (const uses of [
+      [...cost(PAGE, four), ...cost(null, five(1))],
+      [...cost(PAGE, five(9)), ...cost(null, four)],
+      // One whose cost is not known is not one of the five.
+      [...cost(PAGE, [...four, null]), ...cost(null, five(1))],
+      [...cost(PAGE, five(9)), ...cost(null, [1, 1, 1, 1, null])],
+      // Tokens without a price are not free.
+      [
+        ...cost(PAGE, five(9)),
+        ...cost(null, four),
+        ...cost(null, [1], { cost: { tokens: 1000, eur: null } }),
+      ],
+      // Nor is work that has not ended.
+      [
+        ...cost(PAGE, five(9)),
+        ...cost(null, four),
+        ...cost(null, [1], { end: null, endAt: null }),
+      ],
+    ]) {
+      expect(figures(uses).cost).toBeNull();
+      expect(state(uses)).toBe('proven');
+    }
+  });
+
+  it('knows work that cost nothing, and skips a group whose other work did', () => {
+    const free = cost(null, five(0));
+    expect(figures([...cost(PAGE, five(9)), ...free]).cost).toBeNull();
+    const own = [...cost(PAGE, five(0)), ...cost(null, five(1))];
+    expect(figures(own)).toMatchObject({ cost: 0, dear: false });
+  });
+
+  it('compares work of one size only, and that of bots with that of bots', () => {
+    const own = cost(PAGE, five(6), { size: 'l', by: 'bot' });
+    const rest = [
+      ...cost(null, five(1), { size: 's', by: 'bot' }),
+      ...cost(null, five(1), { size: 'l', by: 'person' }),
+      ...cost(null, five(1), { by: 'bot' }),
+    ];
+    expect(figures([...own, ...rest]).cost).toBeNull();
+    const like = cost(null, five(5), { size: 'l', by: 'bot' });
+    expect(figures([...own, ...rest, ...like]).cost).toBe(1.2);
+  });
+
+  it('is not made costly by one expensive task of another size', () => {
+    const uses = [
+      ...cost(PAGE, [1, 1, 1, 1], { size: 's' }),
+      ...cost(PAGE, [10], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, five(1), { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBe(1);
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('is costly when most of its uses are, whatever their size', () => {
+    const uses = [
+      ...cost(PAGE, [1.1, 1.2, 2], { size: 's' }),
+      ...cost(PAGE, [8, 8], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, five(4), { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBe(2);
+    expect(state(uses)).toBe('costly');
+  });
+
+  it('counts no use without enough like work toward the five', () => {
+    const uses = [
+      ...cost(PAGE, [9, 9, 9, 9], { size: 's' }),
+      ...cost(PAGE, [9, 9, 9], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, [1, 1, 1, 1], { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBeNull();
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('takes the middle of its uses over all sizes', () => {
+    const uses = (['s', 'm', 'l'] as const).flatMap((size, i) => [
+      ...cost(PAGE, five([1, 2, 9][i]), { size }),
+      ...cost(null, five(1), { size }),
+    ]);
+    expect(figures(uses).cost).toBe(2);
+  });
+
+  it('compares work without a size with other work without one', () => {
+    const uses = [
+      ...cost(PAGE, five(4), { size: null }),
+      // A use from before sizes were kept has none either.
+      ...cost(null, five(2)),
+    ];
+    expect(figures(uses).cost).toBe(2);
+    expect(state(uses)).toBe('costly');
+  });
+
+  it('compares with work that was given the way and did not follow it, not with a merged one', () => {
+    const own = cost(PAGE, five(4));
+    const ignored = cost(null, five(2), { given: [PAGE] });
+    expect(figures([...own, ...ignored]).cost).toBe(2);
+    const merged = cost(OTHER, five(2));
+    expect(figures([...own, ...merged]).cost).toBe(2);
+    expect(figures([...own, ...merged], null, [OTHER]).cost).toBeNull();
+    // Those are its own uses then.
+    expect(
+      figures([...own, ...merged, ...cost(null, five(1))], null, [OTHER]).cost,
+    ).toBe(3);
+  });
+
+  it('looks 180 days back', () => {
+    const ago = (n: number) => ({
+      at: '2026-01-01T09:00:00.000Z',
+      endAt: new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    const own = cost(PAGE, five(4), ago(180));
+    const rest = cost(null, five(2), ago(180));
+    expect(figures([...own, ...rest]).cost).toBe(2);
+    expect(
+      figures([...cost(PAGE, five(4), ago(181)), ...rest]).cost,
+    ).toBeNull();
+    expect(figures([...own, ...cost(null, five(2), ago(181))]).cost).toBeNull();
+  });
+
+  it('starts its figures again when the way changes', () => {
+    const uses = [
+      ...cost(PAGE, five(4), { rounds: 3 }),
+      ...cost(null, five(2)),
+    ];
+    expect(state(uses)).toBe('costly');
+    expect(figures(uses, day(2))).toMatchObject({
+      cost: null,
+      rounds: null,
+      given: 0,
+      followed: 0,
+    });
+    expect(state(uses, null, day(2))).toBe('proven');
+    // What the others cost before is still what such work costs.
+    const after = cost(PAGE, five(2), { at: day(5), endAt: day(6) });
+    expect(figures([...uses, ...after], day(2)).cost).toBe(1);
+  });
+
+  it('comes after what a person set and after doubt, and needs good ends', () => {
+    const rest = cost(null, five(1));
+    const dear = [...cost(PAGE, five(9)), ...rest];
+    expect(state(dear, 'pinned')).toBe('pinned');
+    expect(state(dear, 'removed')).toBe('removed');
+    const bad = { end: 'bad', endAt: day(5) } as const;
+    expect(state([...dear, ...cost(PAGE, [9, 9, 9], bad)])).toBe('doubtful');
+    const mixed = cost(PAGE, five(9), { end: 'mixed' });
+    expect(figures([...mixed, ...rest]).cost).toBe(9);
+    expect(state([...mixed, ...rest])).toBe('trying');
+  });
+
+  it('adds what two computers spent on one work, which counts once', () => {
+    const own = cost(PAGE, five(1));
+    const again = own.map((u) => ({
+      ...u,
+      install: 'bbbbbbbb',
+      ways: [],
+      given: [PAGE],
+      cost: { tokens: 1, eur: 3 },
+    }));
+    const rest = cost(null, five(2));
+    expect(figures([...own, ...again, ...rest])).toMatchObject({
+      cost: 2,
+      given: 5,
+      followed: 5,
+    });
+    // Two computers on four works are not five uses.
+    expect(
+      figures([...own.slice(1), ...again.slice(1), ...rest]).cost,
+    ).toBeNull();
+  });
+
+  it('gives the middle of the rounds that are known', () => {
+    const rounds = [0, null, 4, 1, undefined].map((n) => ({
+      ...cost(PAGE, [1])[0],
+      rounds: n,
+    }));
+    expect(figures(rounds).rounds).toBe(1);
+    expect(figures(rounds.slice(0, 3)).rounds).toBe(2);
+  });
+
+  it('is never followed after five looks at work that was given it', () => {
+    const given = { given: [PAGE], looked: true };
+    const not = cost(null, five(1), given);
+    expect(figures(not)).toMatchObject({
+      given: 5,
+      followed: 0,
+      neverFollowed: true,
+    });
+    expect(state(not)).toBe('trying');
+    expect(figures(not.slice(1)).neverFollowed).toBe(false);
+    expect(
+      figures([...not, ...cost(PAGE, [1], { looked: true })]),
+    ).toMatchObject({ given: 6, followed: 1, neverFollowed: false });
+    // One the released version wrote followed a step, so it was looked at.
+    expect(figures(cost(PAGE, [1]))).toMatchObject({ given: 1, followed: 1 });
+  });
+
+  it('counts work that was given or followed a way folded into it', () => {
+    const given = { given: [OTHER], looked: true };
+    const not = cost(null, five(1), given);
+    expect(figures(not)).toMatchObject({ given: 0, neverFollowed: false });
+    expect(figures(not, null, [OTHER])).toMatchObject({
+      given: 5,
+      followed: 0,
+      neverFollowed: true,
+    });
+    const did = cost(OTHER, [1], given);
+    expect(figures([...not, ...did], null, [OTHER])).toMatchObject({
+      given: 6,
+      followed: 1,
+      neverFollowed: false,
+    });
+  });
+
+  it('is not never followed by work nobody looked back at, or that goes on', () => {
+    const looked = cost(null, five(1).slice(1), {
+      given: [PAGE],
+      looked: true,
+    });
+    const unseen = cost(null, five(1), { given: [PAGE], looked: false });
+    const open = cost(null, five(1), {
+      given: [PAGE],
+      looked: true,
+      end: null,
+      endAt: null,
+    });
+    expect(figures([...looked, ...unseen, ...open])).toMatchObject({
+      given: 4,
+      followed: 0,
+      neverFollowed: false,
     });
   });
 });
@@ -361,6 +910,23 @@ describe('the steps of a way', () => {
   });
 });
 
+describe('the ways a task was given', () => {
+  const a = { page: 'wiki/way-a.md', steps: 1 };
+  const b = { page: 'wiki/way-b.md', steps: 2 };
+  const full = { ...a, full: true as const };
+  it('are in full only when they say so: the released version did not tell', () => {
+    expect(givenInFull([full, b, full])).toEqual([a.page]);
+    expect(givenInFull([a, b])).toEqual([]);
+    expect(givenInFull(undefined)).toEqual([]);
+  });
+  it('stay given in full when a later setup only names them', () => {
+    const named = { ...a, steps: 3 };
+    expect(joinGiven([full, b], [named])).toEqual([{ ...full, steps: 3 }, b]);
+    expect(joinGiven([named], [full])).toEqual([full]);
+    expect(joinGiven([a], [named])).toEqual([named]);
+  });
+});
+
 describe('whenOf', () => {
   it('is the clause that stands after "When"', () => {
     expect(whenOf(' When a  screen changes. ')).toBe('a screen changes');
@@ -404,6 +970,44 @@ describe('the files of ways of working', () => {
     expect(WayUseSchema.parse(use)).toEqual(use);
     expect(WayUseSchema.safeParse({ ...use, format: 2 }).success).toBe(false);
     expect(WayUseSchema.safeParse({ ...use, end: 'fine' }).success).toBe(false);
+  });
+
+  it('reads a use without what was given and what the work cost, and with them', () => {
+    const [use] = ended('good');
+    // A released file has none of these.
+    expect(Object.keys(WayUseSchema.parse(use))).toEqual(Object.keys(use));
+    const full: WayUse = {
+      ...use,
+      ways: [],
+      given: ['wiki/way-a.md'],
+      looked: false,
+      size: 'm',
+      cost: { tokens: 1200, eur: 0.42 },
+      days: 1.5,
+      rounds: 2,
+    };
+    expect(WayUseSchema.parse(full)).toEqual(full);
+    const unknown: WayUse = {
+      ...use,
+      size: null,
+      cost: null,
+      days: null,
+      rounds: null,
+    };
+    expect(WayUseSchema.parse(unknown)).toEqual(unknown);
+    expect(WayUseSchema.safeParse({ ...use, size: 'xl' }).success).toBe(false);
+  });
+
+  it('has its thresholds', () => {
+    expect(WAY_FIGURES).toEqual({
+      uses: 5,
+      comparables: 5,
+      ratio: 1.5,
+      steady: 0.75,
+      days: 180,
+      neverFollowed: 5,
+      leftOut: 10,
+    });
   });
 
   it('knows a way page by its name', () => {
@@ -573,6 +1177,7 @@ describe('waysWeek', () => {
     ends: '',
     state: 'trying',
     record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+    figures: wayFigures(page, [], prepareUses([], NOW), null),
     changed: null,
     setByPerson: false,
     seenIn: [],
@@ -627,6 +1232,47 @@ describe('waysWeek', () => {
         NOW,
       ),
     ).toEqual({ proven: [PAGE], doubtful: [OTHER], cameBack: [] });
+  });
+
+  it('does not list a costly way, whose ends of this week proved it', () => {
+    const eur = (us: WayUse[], n: number) =>
+      us.map((u) => ({ ...u, cost: { tokens: 1, eur: n } }));
+    const used = [
+      ...eur(uses('good', [1, 2, 20, 21, 22]), 9),
+      ...eur(uses('good', [1, 2, 3, 4, 5], OTHER), 1),
+    ];
+    const state = stateOf(null, used, PAGE, null, [], NOW);
+    expect(state).toBe('costly');
+    expect(waysWeek([row(PAGE, { state })], used, [], NOW)).toEqual(none);
+  });
+
+  describe('of a way that is proven now, and was accepted a week ago', () => {
+    const eur = (us: WayUse[], n: number) =>
+      us.map((u) => ({ ...u, cost: { tokens: 1, eur: n } }));
+    const dear = eur(uses('good', [1, 2, 3, 4, 5]), 2);
+    const cheap = eur(uses('good', [18, 19, 20, 21, 22, 23]), 0.5);
+    const rest = eur(uses('good', [1, 2, 3, 4, 5], OTHER), 1);
+    const became = (used: WayUse[]) => {
+      const state = stateOf(null, used, PAGE, null, [], NOW);
+      expect(state).toBe('proven');
+      return waysWeek([row(PAGE, { state })], used, [], NOW).proven;
+    };
+
+    it('says nothing when cheap work left the 180 days this week', () => {
+      const old = eur(uses('good', [1, 2, 3, 4, 5, 6]), 0.5).map((u) => ({
+        ...u,
+        work: `${u.work}-old`,
+        at: '2026-06-24T09:00:00.000Z',
+        endAt: '2026-06-24T09:00:00.000Z',
+      }));
+      expect(became([...dear, ...old, ...cheap, ...rest])).toEqual([]);
+    });
+
+    it('says nothing when it was costly then', () => {
+      const then = [...dear, ...rest];
+      expect(stateOf(null, then, PAGE, null, [], NOW)).toBe('costly');
+      expect(became([...then, ...cheap])).toEqual([]);
+    });
   });
 
   it('takes an end older than 7 days as known before', () => {

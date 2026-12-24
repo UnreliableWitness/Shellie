@@ -324,6 +324,11 @@ export const REVIEW_TEMPLATES = 25;
 /** Whether the brain's skills learn ways from a review and look at all ways once a week (templates v25 or later). */
 export const reviewReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= REVIEW_TEMPLATES;
+/** The skills version from which work that was given ways always leaves a use, with what it cost (v26). */
+export const SIGNALS_TEMPLATES = 26;
+/** Whether the brain keeps what was given and what the work cost (templates v26 or later). */
+export const signalsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= SIGNALS_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

@@ -142,10 +142,19 @@ export type HomePrRow = {
   url: string;
 };
 
-/** How a pull request ended. `asked`: a change was asked before it was merged. */
+/**
+ * How a pull request ended. `asked`: a change was asked before it was merged. `rounds`: how often one was asked and then
+ * pushed (`askedRounds`); 0 also when a vote for changes only stood at the merge, null when only that vote could be read. `mergedAt`: '' when the tracker does not
+ * say.
+ */
 export type PullEnd =
   | { status: 'active' }
-  | { status: 'completed'; asked: boolean }
+  | {
+      status: 'completed';
+      asked: boolean;
+      rounds: number | null;
+      mergedAt: string;
+    }
   | { status: 'abandoned' };
 
 /** The pulls part of a tracker. Repositories are named by a `RepoRef`. */

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { Brain } from '../../shared/brain';
 import type { SetupEvent, SetupStepDef } from '../../shared/types';
 import { pathExists } from '../fsRetry';
 import { isInside } from '../paths';
@@ -76,7 +77,7 @@ export type SetupPlan = {
    */
   extraNew?: ExtraNew[];
   /** The project's brain whose index task.md gets (the `brainContext` hook); absent for none. */
-  brain?: { id: string; name: string; path: string };
+  brain?: Pick<Brain, 'id' | 'name' | 'path' | 'templatesVersion'>;
   /** A task without a repo (#225): `worktreePath` is a plain folder, made without git; no fetch, copy or commands. */
   noRepo?: boolean;
   /** One sentence per repository whose page commands nobody accepted on this computer: shown as a warning step. */

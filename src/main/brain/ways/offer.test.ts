@@ -21,6 +21,16 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+  figures: {
+    cost: null,
+    time: null,
+    dear: false,
+    slow: false,
+    rounds: null,
+    given: 0,
+    followed: 0,
+    neverFollowed: false,
+  },
   changed: null,
   into: null,
   merged: [],
@@ -59,6 +69,97 @@ describe('waysFor', () => {
     ]);
   });
 
+  const costing = (
+    cost: number | null,
+    time: number | null = null,
+  ): Pick<WayRow, 'state' | 'figures'> => ({
+    state: 'proven',
+    figures: { ...way('x').figures, cost, time },
+  });
+
+  it('gives the pinned, then the proven by what they cost, then those being tried, a costly one last', () => {
+    const ways = [
+      way('g-costly', {
+        state: 'costly',
+        figures: { ...way('x').figures, cost: 0.5, time: 2, slow: true },
+      }),
+      way('f-trying'),
+      way('e-dearer', costing(1.3)),
+      way('d-unknown', costing(null)),
+      way('c-alike', costing(1)),
+      way('b-cheap', costing(0.6)),
+      way('a-pinned', { state: 'pinned' }),
+    ].map((w) => ({ ...w, title: 'Same' }));
+    const order = [
+      'wiki/way-a-pinned.md',
+      'wiki/way-b-cheap.md',
+      'wiki/way-c-alike.md',
+      'wiki/way-d-unknown.md',
+      'wiki/way-e-dearer.md',
+      'wiki/way-f-trying.md',
+      'wiki/way-g-costly.md',
+    ];
+    expect(pagesOf(ways, 'Fix the billing export')).toEqual(order);
+    expect(pagesOf([...ways].reverse(), 'Fix the billing export')).toEqual(
+      order,
+    );
+    expect(
+      waysFor(ways, ['Fix the billing export'], { bot: true }).map(
+        (w) => w.page,
+      ),
+    ).toEqual(order);
+  });
+
+  it('gives the faster first of proven ways that cost the same', () => {
+    const ways = [
+      way('a', costing(0.9, 1.4)),
+      way('b', costing(0.9)),
+      way('c', costing(0.9, 0.7)),
+      way('d', costing(null, 1.2)),
+      way('e', costing(null, 0.8)),
+    ];
+    expect(pagesOf(ways, 'Fix the billing export')).toEqual(
+      ['c', 'b', 'a', 'e', 'd'].map((n) => `wiki/way-${n}.md`),
+    );
+  });
+
+  it('gives a cheaper proven way before one that fits better', () => {
+    const ways = [
+      way('export', { title: 'Billing export', ...costing(1.2) }),
+      way('ledger', { when: 'the billing ledger moves', ...costing(0.7) }),
+    ];
+    expect(pagesOf(ways, 'Fix the billing export')).toEqual([
+      'wiki/way-ledger.md',
+      'wiki/way-export.md',
+    ]);
+  });
+
+  it('gives a costly way as one worth trying, last of those, and says nothing of its cost', () => {
+    const costly = way('z', { when: 'billing is dull', state: 'costly' });
+    const work = ['Fix the billing export'];
+    const inFull = waysFor([costly, way('a')], work);
+    const named = waysFor([costly, way('a'), way('b'), way('c')], work);
+    expect(inFull.at(-1)).toMatchObject({
+      page: 'wiki/way-z.md',
+      as: 'try',
+      full: true,
+    });
+    expect(named.at(-1)).toMatchObject({
+      page: 'wiki/way-z.md',
+      as: 'try',
+      full: false,
+    });
+    for (const given of [inFull, named]) {
+      const text = waysText(given);
+      expect(text).toContain('#### Worth trying');
+      expect(text).not.toContain('#### How work goes well here');
+      expect(text.indexOf('billing is dull')).toBeGreaterThan(
+        text.lastIndexOf('the billing export changes'),
+      );
+      expect(text).not.toMatch(/cost|dear|slow/i);
+    }
+  });
+
   it('gives a doubtful way to nobody', () => {
     const ways = [way('a', { state: 'doubtful' })];
     expect(pagesOf(ways, 'Fix the billing export')).toEqual([]);
@@ -80,8 +181,9 @@ describe('waysFor', () => {
       end: 'bad',
       endAt: `2026-01-0${n}T00:00:00.000Z`,
     }));
-    expect(wayState(null, bad, page, null)).toBe('doubtful');
-    const state = wayState('pinned', bad, page, null);
+    const { figures } = way('a');
+    expect(wayState(null, bad, page, null, [], figures)).toBe('doubtful');
+    const state = wayState('pinned', bad, page, null, [], figures);
     expect(pagesOf([way('a', { state })], 'Fix the billing export')).toEqual([
       page,
     ]);

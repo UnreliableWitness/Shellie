@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build } from '../../../shared/botBuild';
 import type { Brain } from '../../../shared/brain';
 import type { PullRequestRef, Task, Workspace } from '../../../shared/types';
-import { useFile, type WayEnd, type WayUse } from '../../../shared/ways';
+import {
+  useFile,
+  type WayEnd,
+  type WayUse,
+  type WorkFigures,
+} from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
 import { aBuild } from '../../test-helpers/build';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
@@ -14,16 +19,23 @@ import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import {
   createEndsPass,
+  createGivenWatch,
   createUseEnds,
+  endProps,
   FIRST_PASS_MS,
   PASS_EVERY_MS,
   startEndsPass,
   workComments,
   type EndAnswer,
+  type EndMore,
   type Watched,
 } from './ends';
-import { keepUse, readUses } from './store';
+import type { HowMerged } from './figures';
+import { keepUse, readUses, readWayFiles, wayPageText } from './store';
 import { WaysQueue } from './WaysQueue';
+
+// The real ones, whose calls can be counted.
+vi.mock('./store', { spy: true });
 
 const SINCE = '2026-12-01T12:00:00.000Z';
 const USE: WayUse = {
@@ -74,8 +86,17 @@ const extra = (id: number): Workspace => ({
 });
 const done = (over: Partial<Task> = {}): Task =>
   testTask({ status: 'done', finishedAt: SINCE, ...over });
-const merged: PullEnd = { status: 'completed', asked: false };
-const asked: PullEnd = { status: 'completed', asked: true };
+const mergedOn = (
+  day: string,
+  rounds = 0,
+): Extract<PullEnd, { status: 'completed' }> => ({
+  status: 'completed',
+  asked: rounds > 0,
+  rounds,
+  mergedAt: `${day}T12:00:00.000Z`,
+});
+const merged = mergedOn('2026-12-02');
+const asked = mergedOn('2026-12-02', 1);
 const active: PullEnd = { status: 'active' };
 const abandoned: PullEnd = { status: 'abandoned' };
 
@@ -88,6 +109,9 @@ function setup(
     canEnd?: boolean;
     canReview?: boolean;
     use?: Partial<WayUse> | 'gone' | 'unreadable';
+    signals?: boolean;
+    /** More tasks in the store than the watched one. */
+    others?: Task[];
   } = {},
 ) {
   const now = {
@@ -116,13 +140,23 @@ function setup(
       _w: string,
       _e: WayEnd,
       _still: () => boolean,
+      _o?: EndMore,
     ): Promise<EndAnswer> => 'ended',
   );
   const startReviews = vi.fn();
+  const figures = vi.fn(
+    async (_t: Task | undefined, how: HowMerged): Promise<WorkFigures> => ({
+      size: 's',
+      cost: { tokens: 9, eur: 0.1 },
+      days: how.mergedAt === null ? null : 1,
+      rounds: how.rounds,
+    }),
+  );
+  const tasks = () => [...(now.task ? [now.task] : []), ...(o.others ?? [])];
   const pass = createEndsPass({
     queue,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
-    task: (id) => (now.task?.id === id ? now.task : undefined),
+    task: (id) => tasks().find((t) => t.id === id),
     build: (id) => (build?.id === id ? build : undefined),
     use,
     ended,
@@ -130,6 +164,16 @@ function setup(
     canEnd: () => o.canEnd ?? true,
     canReview: () => o.canReview ?? true,
     startReviews,
+    ...(o.signals
+      ? {
+          signals: {
+            ready: () => true,
+            tasks,
+            title: (t: Task) => `masked ${t.name}`,
+            figures: () => figures,
+          },
+        }
+      : {}),
   });
   const watch = (over: Partial<Watched> = {}) => {
     const w: Watched = {
@@ -142,7 +186,7 @@ function setup(
     };
     return queue.done(w.brainId, w.work, [], 'person', w);
   };
-  return { now, build, use, ended, end, pass, watch, startReviews };
+  return { now, build, use, ended, end, pass, watch, startReviews, figures };
 }
 
 /** One run over one watched work: the end written, or whether it is still watched. */
@@ -420,6 +464,434 @@ describe('how work ended', () => {
   });
 });
 
+describe('from skills 26 on', () => {
+  const WAYS: Task['ways'] = [
+    { page: 'wiki/way-ask.md', steps: 1, full: true },
+    { page: 'wiki/way-named.md', steps: 1 },
+  ];
+  const given = (over: Partial<Task> = {}) =>
+    done({ pullRequest: pull(1), ways: WAYS, ...over });
+  const FRESH = {
+    format: 1,
+    title: 'masked A task',
+    at: SINCE,
+    by: 'person',
+    ways: [],
+    given: ['wiki/way-ask.md'],
+    looked: false,
+  };
+  const work = 'branch-feature-1-x';
+  const setup26 = (o: Parameters<typeof setup>[0] = {}) =>
+    setup({ signals: true, use: 'gone', task: given(), ...o });
+
+  it('writes a use for work nobody looked back at, with its end and figures', async () => {
+    const t = setup26({ pulls: { 1: asked } });
+    await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(t.end.mock.calls[0].slice(0, 3)).toEqual(['brain1', work, 'mixed']);
+    expect(t.end.mock.calls[0][4]).toEqual({
+      figures: { size: 's', cost: { tokens: 9, eur: 0.1 }, days: 1, rounds: 1 },
+      fresh: { ...FRESH, work },
+    });
+    // Nobody asked to learn from it, so its review is not read either.
+    expect(queue.reviews()).toEqual([]);
+  });
+
+  it('adds the figures to a use that was looked at', async () => {
+    const t = setup26({
+      use: { by: 'person', looked: true },
+      task: given({ extraWorkspaces: [extra(2), extra(3)] }),
+      pulls: {
+        1: mergedOn('2026-12-02', 2),
+        2: mergedOn('2026-12-04', 1),
+        3: mergedOn('2026-12-03'),
+      },
+    });
+    await t.watch();
+    await t.pass.run();
+    expect(t.figures.mock.calls[0][1]).toEqual({
+      mergedAt: '2026-12-04T12:00:00.000Z',
+      rounds: 3,
+    });
+    expect(t.end.mock.calls[0][4]).toEqual({
+      figures: { size: 's', cost: { tokens: 9, eur: 0.1 }, days: 1, rounds: 3 },
+    });
+    expect(queue.reviews()).toHaveLength(1);
+  });
+
+  it('writes no end while its figures cannot be read, until day 60', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = setup26();
+    t.figures.mockRejectedValue(new Error('offline'));
+    await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.end).not.toHaveBeenCalled();
+    t.now.days = 60;
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+  });
+
+  it.each([
+    ['cannot be written', { canEnd: false }],
+    ['has a use that cannot be read', { use: 'unreadable' }],
+  ] as [string, Parameters<typeof setup>[0]][])(
+    'lets go after 60 days of the work of a brain that %s',
+    async (_name, o) => {
+      const t = setup26({ ...o, days: 59 });
+      await t.watch({ work });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.days = 60;
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+    },
+  );
+
+  describe('when a person said not to learn from it', () => {
+    it('writes no use, and lets go of its work', async () => {
+      const t = setup26();
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+      expect(t.ended).not.toHaveBeenCalled();
+    });
+
+    it('still ends a use that was kept before', async () => {
+      const t = setup26({ use: { by: 'person' } });
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    });
+
+    it('writes one after all when they say yes at a later Finish', async () => {
+      const t = setup26();
+      await t.watch({ work });
+      await queue.dontLearn('brain1', work, 't1');
+      await queue.add({
+        brainId: 'brain1',
+        work,
+        title: 'Orders',
+        from: 'finish',
+        sessions: [{ agent: 'claude', id: 's1' }],
+        repoIds: [],
+        taskId: 't1',
+      });
+      // Too short to look back at.
+      await queue.done('brain1', work, ['s1']);
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+      expect(t.end.mock.calls[0][4]?.fresh).toMatchObject({ looked: false });
+    });
+  });
+
+  it('knows no merge of work that was not accepted, and its rounds as counted', async () => {
+    const t = setup26({
+      task: given({ extraWorkspaces: [extra(2)] }),
+      pulls: { 1: asked, 2: abandoned },
+    });
+    await t.watch({ work });
+    await t.pass.run();
+    expect(t.end.mock.calls[0][2]).toBe('bad');
+    expect(t.figures.mock.calls[0][1]).toEqual({ mergedAt: null, rounds: 1 });
+    const closed = setup26({ pulls: { 1: abandoned } });
+    await closed.watch({ work });
+    await closed.pass.run();
+    expect(closed.figures.mock.calls[0][1]).toEqual({
+      mergedAt: null,
+      rounds: null,
+    });
+  });
+
+  it.each([
+    ['its task is still open', { task: given({ finishedAt: null }) }, 'waits'],
+    [
+      'its task is open for longer than a use is watched',
+      { task: given({ finishedAt: null }), days: 90 },
+      'waits',
+    ],
+    [
+      'its task was finished 60 days ago',
+      { days: 60, pulls: { 1: active } },
+      'stopped',
+    ],
+    ['its task was discarded', { task: null }, 'stopped'],
+    [
+      'its task does not say which ways were given in full',
+      { task: given({ ways: WAYS.slice(1) }) },
+      'stopped',
+    ],
+    ['the use has its end', { use: { end: 'good' } }, 'stopped'],
+    ['the use cannot be read now', { use: 'unreadable' }, 'waits'],
+    [
+      'no pull request for 7 days after Finish',
+      { task: done({ ways: WAYS }), days: 7 },
+      'stopped',
+    ],
+  ] as [string, Parameters<typeof setup>[0], string][])(
+    'writes nothing when %s',
+    async (_name, o, expected) => {
+      const t = setup26(o);
+      await t.watch({ work });
+      const { left } = await t.pass.run();
+      expect(left ? 'waits' : 'stopped').toBe(expected);
+      expect(t.end).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['0', ['', '2026-12-03', '2026-12-02']],
+    ['1', ['2026-12-03', '', '2026-12-02']],
+    ['2', ['2026-12-02', '2026-12-03', 'soon']],
+  ])('leaves out a merge without a time, as number %s', async (_name, days) => {
+    const at = (day: string) =>
+      /^\d/.test(day) ? `${day}T12:00:00.000Z` : day;
+    const t = setup26({
+      task: given({ extraWorkspaces: [extra(2), extra(3)] }),
+      pulls: Object.fromEntries(
+        days.map((day, i) => [i + 1, { ...merged, mergedAt: at(day) }]),
+      ),
+    });
+    await t.watch({ work });
+    await t.pass.run();
+    expect(t.figures.mock.calls[0][1].mergedAt).toBe(at('2026-12-03'));
+  });
+
+  it('does not know the rounds when one pull request cannot say', async () => {
+    const t = setup26({
+      task: given({ extraWorkspaces: [extra(2), extra(3)] }),
+      pulls: { 1: asked, 2: { ...asked, rounds: null }, 3: asked },
+    });
+    await t.watch({ work });
+    await t.pass.run();
+    expect(t.end.mock.calls[0][2]).toBe('mixed');
+    expect(t.figures.mock.calls[0][1].rounds).toBeNull();
+  });
+
+  describe('with a use of an earlier task', () => {
+    const LATER = '2026-12-02T12:00:00.000Z';
+    const first = given();
+    const second = (over: Partial<Task> = {}) =>
+      done({ id: 't2', ways: WAYS, finishedAt: null, ...over });
+    /** The second task has the watch since its setup, a day after the use was kept. */
+    const watched = async (o: Parameters<typeof setup>[0]) => {
+      const t = setup26({ use: { by: 'person' }, ...o });
+      await t.watch({ work, taskId: 't2', since: LATER });
+      return t;
+    };
+
+    it('waits for the second task, and counts its days from its Finish', async () => {
+      const t = await watched({ task: second(), days: 50 });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.task = second({
+        pullRequest: pull(1),
+        finishedAt: new Date(Date.parse(SINCE) + 59 * DAY).toISOString(),
+      });
+      t.now.days = 90;
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    });
+
+    it('waits 60 days for it', async () => {
+      const t = await watched({ task: second(), days: 60.5 });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.days = 61;
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+    });
+
+    it('goes by the pull requests of the first when the second is discarded', async () => {
+      const t = await watched({
+        task: null,
+        others: [second({ id: 't3' }), first],
+        pulls: { 1: asked },
+      });
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+      expect(t.ended.mock.calls[0][0].id).toBe('t1');
+      expect(t.end.mock.calls[0].slice(0, 3)).toEqual([
+        'brain1',
+        work,
+        'mixed',
+      ]);
+      expect(queue.reviews()).toMatchObject([{ taskId: 't1' }]);
+    });
+
+    it.each([
+      ['no other task', []],
+      ['no other task with a pull request', [done({ ways: WAYS })]],
+      ['only other work', [given({ branch: 'feature/other' })]],
+    ])('stops when it is discarded and there is %s', async (_name, others) => {
+      const t = await watched({ task: null, others });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['a task that was reopened', undefined],
+    ['a build that failed', { state: 'failed' }],
+  ] as [string, Partial<Build> | undefined][])(
+    'ends the use of %s by its pull request, without another Finish',
+    async (_name, build) => {
+      const t = setup26({
+        use: { by: 'person' },
+        task: given({ finishedAt: null }),
+        build,
+        pulls: { 1: active },
+      });
+      await t.watch({ work });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+      t.now.pulls = { 1: merged };
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    },
+  );
+
+  it('still lets go of the use of a reopened task after 60 days', async () => {
+    const t = setup26({
+      use: { by: 'person' },
+      task: given({ finishedAt: null }),
+      pulls: { 1: active },
+      days: 60,
+    });
+    await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+  });
+
+  describe('is watched from the setup of its task', () => {
+    const watchOf = (tasks: Task[], ready = true) =>
+      createGivenWatch({
+        queue,
+        ready: () => ready,
+        task: (id) => tasks.find((t) => t.id === id),
+        build: (id) =>
+          ({
+            b1: aBuild({ id, pulls: [pull(4)] }),
+            b2: aBuild({ id, state: 'let-go', endedAt: SINCE }),
+            b3: aBuild({ id, state: 'ready' }),
+          })[id],
+        now: () => new Date(SINCE),
+      });
+    const second = given({ id: 't2', finishedAt: null });
+    const on = () => queue.watched().map((w) => w.taskId);
+
+    it.each([
+      ['is still open', given({ finishedAt: null }), 't1'],
+      ['is finished without a pull request', done({ ways: WAYS }), 't2'],
+      ['is finished with a pull request', given(), 't1'],
+      [
+        'is of a bot whose build ended without one',
+        given({ finishedAt: null, pullRequest: null, botBuild: 'b2' }),
+        't2',
+      ],
+      [
+        'is of a bot whose build goes on',
+        given({ finishedAt: null, pullRequest: null, botBuild: 'b3' }),
+        't1',
+      ],
+      [
+        'is finished and its build has one',
+        done({ ways: WAYS, botBuild: 'b1' }),
+        't1',
+      ],
+    ])(
+      'and stays on a first task or not when that %s',
+      async (_name, first, expected) => {
+        const watch = watchOf([first, second]);
+        await watch(first, 'brain1');
+        expect(queue.watched()).toEqual([
+          {
+            brainId: 'brain1',
+            work,
+            taskId: 't1',
+            buildId: first.botBuild ?? null,
+            since: SINCE,
+          },
+        ]);
+        await watch(second, 'brain1');
+        expect(on()).toEqual([expected]);
+      },
+    );
+
+    it('and goes on in the second when the first is gone', async () => {
+      await watchOf([given()])(given(), 'brain1');
+      await watchOf([second])(second, 'brain1');
+      expect(on()).toEqual(['t2']);
+    });
+
+    it('not in a brain below 26, nor without a way in full', async () => {
+      await watchOf([second], false)(second, 'brain1');
+      const named = given({ ways: WAYS.slice(1) });
+      await watchOf([named])(named, 'brain1');
+      expect(on()).toEqual([]);
+    });
+  });
+
+  it('waits for the look back that is still to come', async () => {
+    const t = setup26();
+    await t.watch({ work });
+    await queue.add({
+      brainId: 'brain1',
+      work,
+      title: 'Orders',
+      from: 'finish',
+      sessions: [{ agent: 'claude', id: 's1' }],
+      repoIds: [],
+    });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.ended).not.toHaveBeenCalled();
+    // Its job failed twice: nobody looks back at it any more.
+    await queue.failed('brain1', work);
+    await queue.failed('brain1', work);
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+  });
+
+  it.each([
+    ['opened', 'bot', 'good'],
+    ['taken-over', 'bot', 'bad'],
+    ['failed', 'person', 'good'],
+  ] as const)(
+    'a build that was %s: whose work it is',
+    async (state, by, end) => {
+      const t = setup26({
+        build: { state, endedAt: SINCE },
+        task: given({
+          botBuild: 'b1',
+          finishedAt: state === 'opened' ? null : SINCE,
+        }),
+      });
+      // The build was not known yet when its task was set up.
+      await t.watch({ work, buildId: null });
+      expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+      expect(t.end.mock.calls[0][2]).toBe(end);
+      expect(t.end.mock.calls[0][4]?.fresh).toMatchObject({ by, at: SINCE });
+    },
+  );
+
+  it('writes no second use for a task whose branch was renamed', async () => {
+    const t = setup26();
+    t.use.mockImplementation(async (_b, w) =>
+      w === work ? { ...USE, end: 'good' } : 'gone',
+    );
+    await t.watch({ work: 'branch-old-name' });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+    expect(t.end).not.toHaveBeenCalled();
+  });
+});
+
+describe('below skills 26', () => {
+  it('ends a use as before, and writes none of its own', async () => {
+    const t = setup();
+    await t.watch();
+    await t.pass.run();
+    expect(t.end.mock.calls[0][4]).toBeUndefined();
+    const none = setup({
+      use: 'gone',
+      task: done({
+        pullRequest: pull(1),
+        ways: [{ page: 'wiki/way-ask.md', steps: 1, full: true }],
+      }),
+    });
+    await none.watch();
+    expect(await none.pass.run()).toEqual({ ended: 0, left: 0 });
+    expect(none.end).not.toHaveBeenCalled();
+  });
+});
+
 describe('the look at a review', () => {
   const REVIEW = {
     brainId: 'brain1',
@@ -595,6 +1067,187 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
       ['brain.ways.end', { end: 'mixed', by: 'bot' }],
     ]);
     expect(t.changed.mock.calls).toEqual([['b1']]);
+  });
+
+  it('writes a use of its own with its end and figures, in one commit, and tells nobody', async () => {
+    const dir = await makeRepo();
+    const t = ends({ path: dir });
+    const count = () => git.run(dir, ['rev-list', '--count', 'HEAD']);
+    const before = Number(await count());
+    const figures = { size: null, cost: null, days: 1.5, rounds: 0 };
+    const { install: _i, end: _e, endAt: _a, ...use } = USE;
+    const fresh = {
+      ...use,
+      ways: [],
+      given: ['wiki/way-ask.md'],
+      looked: false,
+    };
+    const write = () =>
+      t.end('b1', 'item-7', 'good', () => true, { figures, fresh });
+    expect(await write()).toBe('ended');
+    const [kept] = await readUses(dir);
+    expect(kept).toEqual({
+      ...fresh,
+      ...figures,
+      install: 'aaaaaaaa',
+      end: 'good',
+      endAt: at,
+    });
+    expect(Number(await count())).toBe(before + 1);
+    expect(t.event).not.toHaveBeenCalled();
+    expect(t.changed).toHaveBeenCalledOnce();
+    expect(await write()).toBe('done-already');
+  });
+
+  describe('from skills 26 on', () => {
+    const ASK = 'wiki/way-ask.md';
+    const TRY = 'wiki/way-try.md';
+    const { install: _i, end: _e, endAt: _a, ...bare } = USE;
+    const known: WorkFigures = {
+      size: 'm',
+      cost: { tokens: 1000, eur: 7.31 },
+      days: 2.4,
+      rounds: 1,
+    };
+    const unknown: WorkFigures = {
+      size: null,
+      cost: null,
+      days: null,
+      rounds: null,
+    };
+    const withPage = async (dir: string, page: string) => {
+      await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(dir, page),
+        wayPageText({
+          when: 'a coupon is refused',
+          steps: [{ do: 'Ask the shop.', needs: '', outside: false }],
+          ends: '',
+          today: '2026-12-01',
+        }),
+      );
+    };
+    const told = (t: ReturnType<typeof ends>, name: string) =>
+      t.event.mock.calls.filter(([n]) => n === name).map(([, ...rest]) => rest);
+
+    it('tells an end with bands, never the figures themselves', async () => {
+      const dir = await makeRepo();
+      await keepUse(git, dir, USE);
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'mixed', () => true, { figures: known });
+      expect(t.event.mock.calls).toEqual([
+        [
+          'brain.ways.end',
+          {
+            end: 'mixed',
+            by: 'bot',
+            figures: 'yes',
+            size: 'm',
+            costBand: '5-20',
+            daysBand: '1-3',
+            followed: 'yes',
+          },
+        ],
+      ]);
+    });
+
+    it('tells of work that followed nothing, and of figures nobody knows', async () => {
+      const dir = await makeRepo();
+      const t = ends({ path: dir, templatesVersion: 26 });
+      const fresh = { ...bare, ways: [], given: [ASK], looked: false };
+      await t.end('b1', 'item-7', 'good', () => true, {
+        figures: unknown,
+        fresh,
+      });
+      expect(t.event.mock.calls).toEqual([
+        [
+          'brain.ways.end',
+          {
+            end: 'good',
+            by: 'bot',
+            figures: 'no',
+            size: 'none',
+            costBand: 'unknown',
+            daysBand: 'unknown',
+            followed: 'no',
+          },
+        ],
+      ]);
+    });
+
+    it.each([
+      [0.99, 0.9, '<1', '<1'],
+      [1, 1, '1-5', '1-3'],
+      [5, 3, '5-20', '3-7'],
+      [20, 7, '5-20', '3-7'],
+      [20.01, 7.1, '>20', '>7'],
+      [0, 0, '<1', '<1'],
+      // Tokens without a price: what they cost is not known.
+      [null, 0, 'unknown', '<1'],
+    ])('puts %s euro and %d days in a band', (eur, days, cost, time) => {
+      expect(
+        endProps({ ...USE, size: 's', cost: { tokens: 5, eur }, days }, 'good'),
+      ).toMatchObject({ costBand: cost, daysBand: time, figures: 'yes' });
+    });
+
+    it('tells from which state to which the ways of the work went, and no more', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      await withPage(dir, TRY);
+      for (const work of ['item-1', 'item-2'])
+        await keepUse(git, dir, { ...USE, work, end: 'good', endAt: SINCE });
+      // Given the one, and followed the other: only that one's third good end.
+      await keepUse(git, dir, { ...USE, given: [TRY], looked: true });
+      vi.mocked(readWayFiles).mockClear();
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'good', () => true, { figures: known });
+      expect(readWayFiles).toHaveBeenCalledOnce();
+      expect(told(t, 'brain.ways.state')).toEqual([
+        [{ from: 'trying', to: 'proven' }],
+      ]);
+      await keepUse(git, dir, { ...USE, work: 'item-8' });
+      await t.end('b1', 'item-8', 'good', () => true, { figures: known });
+      expect(told(t, 'brain.ways.state')).toHaveLength(1);
+      expect(JSON.stringify(t.event.mock.calls)).not.toMatch(
+        /wiki|item-|Orders|coupon|7\.31|2\.4/,
+      );
+    });
+
+    it('reads no way for a use that names none', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      // Not one Shellie keeps itself.
+      await keepUse(git, dir, USE);
+      await fs.writeFile(
+        path.join(dir, useFile('item-7', INSTALL)),
+        JSON.stringify({ ...USE, ways: [] }),
+      );
+      vi.mocked(readWayFiles).mockClear();
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'good', () => true, { figures: known });
+      expect(readWayFiles).not.toHaveBeenCalled();
+      expect(told(t, 'brain.ways.end')).toHaveLength(1);
+      expect(told(t, 'brain.ways.state')).toEqual([]);
+    });
+
+    it('tells no state below 26', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      for (const work of ['item-1', 'item-2'])
+        await keepUse(git, dir, { ...USE, work, end: 'good', endAt: SINCE });
+      await keepUse(git, dir, USE);
+      const t = ends({ path: dir, templatesVersion: 25 });
+      await t.end('b1', 'item-7', 'good', () => true);
+      expect(t.event.mock.calls).toEqual([
+        ['brain.ways.end', { end: 'good', by: 'bot' }],
+      ]);
+    });
+  });
+
+  it('knows skills 26', () => {
+    expect(ends({ templatesVersion: 26 }).isSignals('b1')).toBe(true);
+    expect(ends({ templatesVersion: 25 }).isSignals('b1')).toBe(false);
+    expect(ends(null).isSignals('b1')).toBe(false);
   });
 
   it('writes no old end into work that was finished again while it waited for the brain', async () => {
