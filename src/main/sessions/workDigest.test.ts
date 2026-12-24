@@ -112,12 +112,12 @@ describe('claudeWorkTurns', () => {
 });
 
 describe('workDigest', () => {
-  it('writes one line per turn', () => {
-    const digest = workDigest(
+  it('writes one line per turn', async () => {
+    const digest = (await workDigest(
       'Login',
       [[...three, agent('Sure.\n\nDone.'), ran('Bash: npm\n  test')]],
       same,
-    )!.text;
+    ))!.text;
     expect(digest).toContain('# Work: Login');
     expect(digest).toContain('**Developer:** one\n');
     expect(digest).toContain('**Claude:** Sure. Done.\n');
@@ -125,13 +125,13 @@ describe('workDigest', () => {
     expect(digest).not.toContain('## Session');
   });
 
-  it('clips each kind of turn', () => {
+  it('clips each kind of turn', async () => {
     const long = 'a'.repeat(5_000);
-    const digest = workDigest(
+    const digest = (await workDigest(
       't',
       [[dev(long), dev('2'), dev('3'), agent(long), ran(long)]],
       same,
-    )!.text;
+    ))!.text;
     const length = (start: string) =>
       digest
         .split('\n')
@@ -142,33 +142,33 @@ describe('workDigest', () => {
     expect(length('**Ran:** ')).toBe(WORK_DIGEST.ran);
   });
 
-  it('leaves out sessions with fewer than 3 Developer turns; none left is null', () => {
+  it('leaves out sessions with fewer than 3 Developer turns; none left is null', async () => {
     const two = [dev('short one'), dev('short two'), agent('ok'), ran('Edit')];
-    expect(workDigest('t', [two], same)).toBeNull();
-    expect(workDigest('t', [], same)).toBeNull();
-    const digest = workDigest('t', [two, three, three], same)!.text;
+    expect(await workDigest('t', [two], same)).toBeNull();
+    expect(await workDigest('t', [], same)).toBeNull();
+    const digest = (await workDigest('t', [two, three, three], same))!.text;
     expect(digest).not.toContain('short');
     expect(digest).toContain('## Session 1');
     expect(digest).toContain('## Session 2');
     expect(digest).not.toContain('## Session 3');
   });
 
-  it("takes a bot's sessions, in which nobody types, and none that is empty", () => {
+  it("takes a bot's sessions, in which nobody types, and none that is empty", async () => {
     const quiet = [dev('Build it.'), ran('Bash: npm test')];
-    expect(workDigest('t', [quiet], same)).toBeNull();
-    const digest = workDigest('t', [quiet, [], [ran('Read')]], same, {
+    expect(await workDigest('t', [quiet], same)).toBeNull();
+    const digest = (await workDigest('t', [quiet, [], [ran('Read')]], same, {
       bot: true,
-    })!;
+    }))!;
     expect(digest.lines.map((l) => [l.n, l.who])).toEqual([
       [1, 'Developer'],
       [2, 'Ran'],
       [3, 'Ran'],
     ]);
     expect(digest.text).not.toContain('## Session 3');
-    expect(workDigest('t', [[]], same, { bot: true })).toBeNull();
+    expect(await workDigest('t', [[]], same, { bot: true })).toBeNull();
   });
 
-  it('over the max drops the oldest agent turns, then Ran lines, never a Developer turn', () => {
+  it('over the max drops the oldest agent turns, then Ran lines, never a Developer turn', async () => {
     const turns: WorkTurn[] = [];
     for (let i = 0; i < 100; i++)
       turns.push(
@@ -176,7 +176,7 @@ describe('workDigest', () => {
         agent(`say-${i} ${'a'.repeat(600)}`),
         ran(`run-${i} ${'r'.repeat(300)}`),
       );
-    const digest = workDigest('t', [turns], same)!.text;
+    const digest = (await workDigest('t', [turns], same))!.text;
     expect(digest.length).toBeLessThanOrEqual(WORK_DIGEST.max);
     for (let i = 0; i < 100; i++) expect(digest).toContain(`ask-${i} `);
     // Every agent turn has to go before the first Ran line does.
@@ -187,11 +187,11 @@ describe('workDigest', () => {
     expect(digest).toContain('_(left out: 2 turns)_');
   });
 
-  it('keeps the newest agent turns when dropping some is enough', () => {
+  it('keeps the newest agent turns when dropping some is enough', async () => {
     const turns: WorkTurn[] = [...three];
     for (let i = 0; i < 150; i++)
       turns.push(agent(`say-${i} ${'a'.repeat(600)}`));
-    const digest = workDigest('t', [turns], same)!.text;
+    const digest = (await workDigest('t', [turns], same))!.text;
     expect(digest.length).toBeLessThanOrEqual(WORK_DIGEST.max);
     expect(digest).not.toContain('say-0 ');
     expect(digest).toContain('say-149 ');
@@ -199,16 +199,79 @@ describe('workDigest', () => {
   });
 });
 
+describe('the size of a digest', () => {
+  const typed = (n: number, length: number, mark = 'ask') =>
+    Array.from({ length: n }, (_, i) =>
+      dev(`${mark}-${i} ${'word '.repeat(length / 5)}`),
+    );
+
+  it('holds for a session of 1,000 long typed turns: the newest stay', async () => {
+    const { text, lines } = (await workDigest(
+      't',
+      [[...typed(1000, 2000), agent('said last'), ran('Bash: ls')]],
+      maskFor(null),
+    ))!;
+    expect(text.length).toBeLessThanOrEqual(WORK_DIGEST.max);
+    expect(text.length).toBeGreaterThan(WORK_DIGEST.max - 5_000);
+    expect(lines.at(-1)).toMatchObject({ n: 1000, who: 'Developer' });
+    // One stretch of what was typed first, and the two turns that went before any of it.
+    expect(text.match(/_\(left out: .*\)_/g)).toEqual([
+      `_(left out: ${1000 - lines.length} turns)_`,
+      '_(left out: 2 turns)_',
+    ]);
+  });
+
+  it('holds for many sessions: the first ones go whole, in one line', async () => {
+    const sessions = Array.from({ length: 1500 }, (_, i) =>
+      typed(3, 100, `s${i}`),
+    );
+    const { text } = (await workDigest('t', sessions, same))!;
+    expect(text.length).toBeLessThanOrEqual(WORK_DIGEST.max);
+    expect(text.length).toBeGreaterThan(WORK_DIGEST.max - 1_000);
+    expect(text).toMatch(
+      /^# Work: t\n_\(left out: \d+ sessions\)_\n## Session \d+\n/,
+    );
+    expect(text).toContain('## Session 1500\n');
+    expect(text).toContain('s1499-2 ');
+    expect(text.match(/left out: \d+ sessions/g)).toHaveLength(1);
+  });
+
+  it('cuts one line that is too long by itself, and says so', async () => {
+    const title = 'T'.repeat(WORK_DIGEST.max + 10_000);
+    const { text, lines } = (await workDigest(title, [three], same))!;
+    expect(text.length).toBeLessThanOrEqual(WORK_DIGEST.max);
+    expect(text.split('\n')[0]).toMatch(/^# Work: T+ \[…\]$/);
+    expect(lines.at(-1)).toMatchObject({ n: 3, text: 'three' });
+  });
+
+  it('lets the rest of the app go on while it masks', async () => {
+    let turns = 0;
+    let most = 0;
+    const digest = workDigest('t', [typed(1000, 10)], (text) => {
+      most = Math.max(most, ++turns);
+      return text;
+    });
+    let isDone = false;
+    void digest.finally(() => (isDone = true));
+    while (!isDone) {
+      turns = 0;
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(most).toBeLessThanOrEqual(202);
+    expect((await digest)?.lines).toHaveLength(1000);
+  });
+});
+
 describe('workDigest line numbers', () => {
-  it('counts across sessions, and gives the lines as the digest shows them', () => {
-    const digest = workDigest(
+  it('counts across sessions, and gives the lines as the digest shows them', async () => {
+    const digest = (await workDigest(
       't',
       [
         [...three, ran('Bash: npm  test')],
         [...three, agent('ok')],
       ],
       same,
-    )!;
+    ))!;
     expect(digest.text).toContain('## Session 1\n[1] **Developer:** one\n');
     expect(digest.text).toContain(
       '[4] **Ran:** Bash: npm test\n## Session 2\n',
@@ -222,11 +285,11 @@ describe('workDigest line numbers', () => {
     });
   });
 
-  it('skips the number of a line left out for size, and never reuses it', () => {
+  it('skips the number of a line left out for size, and never reuses it', async () => {
     const turns: WorkTurn[] = [...three];
     for (let i = 0; i < 150; i++)
       turns.push(agent(`say-${i} ${'a'.repeat(600)}`));
-    const digest = workDigest('t', [turns], same)!;
+    const digest = (await workDigest('t', [turns], same))!;
     expect(digest.text.length).toBeLessThanOrEqual(WORK_DIGEST.max);
     const numbers = digest.lines.map((l) => l.n);
     expect(numbers.slice(0, 3)).toEqual([1, 2, 3]);
@@ -238,13 +301,13 @@ describe('workDigest line numbers', () => {
     expect(digest.text).toMatch(/\n_\(left out: \d+ turns\)_\n/);
   });
 
-  it('gives the lines masked as the text is, a cut-off key too', () => {
+  it('gives the lines masked as the text is, a cut-off key too', async () => {
     const begin = '-----BEGIN ' + 'PRIVATE KEY-----';
-    const digest = workDigest(
+    const digest = (await workDigest(
       't',
       [[...three, ran(`Bash: echo ${begin} MIIEmadeUp`), dev('kept after')]],
       maskFor(null),
-    )!;
+    ))!;
     expect(digest.text).toContain(
       '[4] **Ran:** Bash: echo REDACTED\n[5] **Developer:** kept after',
     );
@@ -373,11 +436,11 @@ describe('ranText', () => {
         use('Read', { file_path: '/w/repo/made-up-value-9137.txt' }),
       ]),
     ]);
-    const digest = workDigest(
+    const digest = (await workDigest(
       't',
       [await claudeWorkTurns(f)],
       maskFor(stored),
-    )!;
+    ))!;
     expect(digest.text).not.toContain('made-up');
     expect(digest.lines.slice(3).map((l) => l.text)).toEqual([
       'WebFetch: https://example.test/hooks/[HOOK]',
@@ -399,22 +462,22 @@ describe('maskFor', () => {
         use('Bash', { command: `export GH_TOKEN=${key} && gh pr list` }),
       ]),
     ]);
-    const digest = workDigest(
+    const digest = (await workDigest(
       't',
       [await claudeWorkTurns(f)],
       maskFor(null),
-    )!.text;
+    ))!.text;
     expect(digest).toContain('REDACTED');
     expect(digest).not.toContain('ghp_');
     expect(findSecrets(digest)).toEqual([]);
   });
 
-  it('masks before it clips, so no half of a key or value is left', () => {
+  it('masks before it clips, so no half of a key or value is left', async () => {
     const stored = LeakMatcher.from([
       { name: 'DB_PASSWORD', value: 'made-up-value-9137', env: 'test' },
     ]);
     const before = (length: number) => `${'x'.repeat(length - 11)} `;
-    const digest = workDigest(
+    const digest = (await workDigest(
       `title ${key}`,
       [
         [
@@ -425,7 +488,7 @@ describe('maskFor', () => {
         ],
       ],
       maskFor(stored),
-    )!.text;
+    ))!.text;
     expect(digest).not.toContain('ghp_');
     expect(digest).not.toContain('made-up');
     expect(digest).toContain('and [DB_PASSWORD] too');
@@ -439,11 +502,11 @@ describe('maskFor and a private key that is cut off', () => {
   const end = '-----END ' + 'PRIVATE KEY-----';
   const body = (mark: string) =>
     [1, 2, 3].map((i) => `MIIE${mark}${i}${'Ab1+/'.repeat(12)}`).join('\n');
-  const digestOf = (...turns: WorkTurn[]) =>
-    workDigest('t', [[...three, ...turns]], maskFor(null))!.text;
+  const digestOf = async (...turns: WorkTurn[]) =>
+    (await workDigest('t', [[...three, ...turns]], maskFor(null)))!.text;
 
-  it('takes out everything after a BEGIN without its END', () => {
-    const digest = digestOf(
+  it('takes out everything after a BEGIN without its END', async () => {
+    const digest = await digestOf(
       ran(`Bash: cat <<EOF\n${begin}\nMIIEbodyMadeUp`),
       agent('kept after'),
     );
@@ -452,16 +515,16 @@ describe('maskFor and a private key that is cut off', () => {
     expect(digest).toContain('**Claude:** kept after');
   });
 
-  it('does so after a complete block too', () => {
-    const digest = digestOf(
+  it('does so after a complete block too', async () => {
+    const digest = await digestOf(
       dev(`${begin}\nMIIEfirst\n${end}\nthen ${begin}\nMIIEsecond`),
     );
     expect(digest).toContain('**Developer:** REDACTED then REDACTED');
     expect(digest).not.toContain('MIIE');
   });
 
-  it('takes out a body that goes on in the next turn', () => {
-    const digest = digestOf(
+  it('takes out a body that goes on in the next turn', async () => {
+    const digest = await digestOf(
       dev(`${begin}\n${body('one')}`),
       dev(`${body('two')}\nMIIEtail==\n${end}`),
     );
@@ -470,9 +533,9 @@ describe('maskFor and a private key that is cut off', () => {
     expect(findSecrets(digest)).toEqual([]);
   });
 
-  it('cuts only to the end of its line when clipping lost the END', () => {
+  it('cuts only to the end of its line when clipping lost the END', async () => {
     const certificate = `-----BEGIN CERTIFICATE-----\n${'short line\n'.repeat(300)}-----END CERTIFICATE-----`;
-    const digest = digestOf(dev(certificate), agent('kept after'));
+    const digest = await digestOf(dev(certificate), agent('kept after'));
     expect(digest).toContain('**Developer:** REDACTED\n');
     expect(digest).toContain('**Claude:** kept after');
   });

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -49,6 +50,12 @@ export function claudeSessionExists(
   return claudeSessionFile(sessionId, projectsDir) !== null;
 }
 
+const exists = (file: string): Promise<boolean> =>
+  fs.access(file).then(
+    () => true,
+    () => false,
+  );
+
 /** Where a session's transcript was found last: it stays there, and looking for it asks every folder (a folder per cwd). */
 const found = new Map<string, string>();
 
@@ -72,6 +79,28 @@ export function claudeSessionFile(
   for (const f of folders) {
     const file = path.join(projectsDir, f, `${sessionId}.jsonl`);
     if (existsSync(file)) {
+      found.set(key, file);
+      return file;
+    }
+  }
+  return null;
+}
+
+/** `claudeSessionFile` without holding up the app: a session that is gone is looked for in every folder. */
+export async function findClaudeSessionFile(
+  sessionId: string,
+  projectsDir: string = claudeProjectsDir(),
+): Promise<string | null> {
+  const key = `${projectsDir}\0${sessionId}`;
+  const known = found.get(key);
+  if (known !== undefined) {
+    if (await exists(known)) return known;
+    found.delete(key);
+  }
+  const folders = await fs.readdir(projectsDir).catch(() => []);
+  for (const f of folders) {
+    const file = path.join(projectsDir, f, `${sessionId}.jsonl`);
+    if (await exists(file)) {
       found.set(key, file);
       return file;
     }

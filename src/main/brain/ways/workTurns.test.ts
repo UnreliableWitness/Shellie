@@ -11,11 +11,11 @@ const t = (who: WorkTurn['who'], text: string): WorkTurn => ({
 
 describe('workTurnsOf', () => {
   it('reads each agent’s sessions in order, without the ones that are gone and Shellie’s own requests', async () => {
-    const opencode = vi.fn((ids: readonly string[]) =>
+    const opencode = vi.fn(async (ids: readonly string[]) =>
       ids.map((id) => (id === 'o1' ? [t('Developer', 'From OpenCode')] : [])),
     );
     const turns = workTurnsOf({
-      claudeFile: (id) => (id === 'c1' ? '/p/c1.jsonl' : null),
+      claudeFile: async (id) => (id === 'c1' ? '/p/c1.jsonl' : null),
       claude: async () => [
         t('Developer', 'Fix it'),
         t('Developer', prRequestLine('.shellie/pr.md')),

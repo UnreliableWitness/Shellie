@@ -208,21 +208,65 @@ const GAP = 40;
 
 type Entry = { who: WorkTurn['who']; line: string; dropped: boolean };
 
-/** Marks entries dropped, oldest first, the agent's before the `Ran` lines, until the whole fits. */
-function fit(sessions: Entry[][], size: number): void {
+/** How many turns are masked before the rest of the app gets a turn. */
+const TURNS_PER_TICK = 200;
+/** Stands where a line was cut to keep the digest within its size. */
+const CUT = ' […]';
+
+const headingOf = (session: number) => `## Session ${session + 1}`;
+
+/**
+ * Marks entries dropped, oldest first, until the whole fits: the agent's, then the `Ran` lines, and last what was
+ * typed, but the newest line. Of the sessions with nothing left then, the first ones go whole; returns how many.
+ */
+function fit(sessions: Entry[][], size: number): number {
+  const drop = (entries: Entry[], i: number) => {
+    entries[i].dropped = true;
+    size -= entries[i].line.length + 1;
+    // A new stretch adds its "left out" line; one that joins two stretches saves one.
+    const before = entries[i - 1]?.dropped;
+    const after = entries[i + 1]?.dropped;
+    if (!before && !after) size += GAP;
+    else if (before && after) size -= GAP;
+  };
   for (const kind of [['Claude', 'Agent'], ['Ran']])
     for (const entries of sessions)
       for (const [i, e] of entries.entries()) {
-        if (size <= WORK_DIGEST.max) return;
-        if (!kind.includes(e.who)) continue;
-        e.dropped = true;
-        size -= e.line.length + 1;
-        // A new stretch adds its "left out" line; one that joins two stretches saves one.
-        const before = entries[i - 1]?.dropped;
-        const after = entries[i + 1]?.dropped;
-        if (!before && !after) size += GAP;
-        else if (before && after) size -= GAP;
+        if (size <= WORK_DIGEST.max) return 0;
+        if (kind.includes(e.who)) drop(entries, i);
       }
+  for (const [n, entries] of sessions.entries()) {
+    const isLast = n === sessions.length - 1;
+    const newest = isLast ? entries.findLastIndex((e) => !e.dropped) : -1;
+    for (const [i, e] of entries.entries()) {
+      if (size <= WORK_DIGEST.max) return n;
+      if (!e.dropped && i !== newest) drop(entries, i);
+    }
+    if (isLast || size <= WORK_DIGEST.max) return n;
+    // One line says how many sessions went, in place of a heading and a line for each.
+    size -= headingOf(n).length + 1 + (n > 0 ? GAP : 0);
+  }
+  return 0;
+}
+
+/** The text within the digest's size: its longest lines cut, when nothing more could be left out. */
+function cutToFit(text: string): string {
+  let over = text.length - WORK_DIGEST.max;
+  if (over <= 0) return text;
+  const lines = text.split('\n');
+  while (over > 0) {
+    const at = lines.reduce(
+      (longest, l, i) => (l.length > lines[longest].length ? i : longest),
+      0,
+    );
+    const line = lines[at];
+    const room = Math.max(line.length - over - CUT.length, GAP);
+    // Nothing but short lines.
+    if (room + CUT.length >= line.length) break;
+    lines[at] = `${clip(line, room).replace(/…$/, '').trimEnd()}${CUT}`;
+    over -= line.length - lines[at].length;
+  }
+  return lines.join('\n');
 }
 
 /** A session's lines, each dropped stretch as one line saying how long it was. */
@@ -256,48 +300,57 @@ const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
 
 /**
  * Null when no session has 3 Developer turns; `bot`: when none has a turn, for nobody types in a bot's. `mask` is applied to the whole text last. Each turn's line starts
- * `[n] `, counted across sessions before any is left out for size.
+ * `[n] `, counted across sessions before any is left out for size. The text is never longer than `WORK_DIGEST.max`.
  */
-export function workDigest(
+export async function workDigest(
   title: string,
   sessions: readonly (readonly WorkTurn[])[],
   mask: (text: string) => string,
   o: { bot?: boolean } = {},
-): { text: string; lines: DigestLine[] } | null {
+): Promise<{ text: string; lines: DigestLine[] } | null> {
   let n = 0;
-  const used = sessions
-    .filter((turns) =>
-      o.bot
-        ? turns.length > 0
-        : turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
-    )
-    .map((turns) =>
-      turns.map(({ who, text }): Entry => {
-        const max =
-          who === 'Developer'
-            ? WORK_DIGEST.developer
-            : who === 'Ran'
-              ? WORK_DIGEST.ran
-              : WORK_DIGEST.agent;
-        // Masked before it is cut or put on one line: half a key, or a value of two lines, would not be found after.
-        return {
-          who,
-          line: `[${++n}] **${who}:** ${clip(oneLine(mask(text)), max)}`,
-          dropped: false,
-        };
-      }),
-    );
+  const used: Entry[][] = [];
+  for (const turns of sessions) {
+    const isUsed = o.bot
+      ? turns.length > 0
+      : turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED;
+    if (!isUsed) continue;
+    const entries: Entry[] = [];
+    for (const { who, text } of turns) {
+      const max =
+        who === 'Developer'
+          ? WORK_DIGEST.developer
+          : who === 'Ran'
+            ? WORK_DIGEST.ran
+            : WORK_DIGEST.agent;
+      // Masked before it is cut or put on one line: half a key, or a value of two lines, would not be found after.
+      entries.push({
+        who,
+        line: `[${++n}] **${who}:** ${clip(oneLine(mask(text)), max)}`,
+        dropped: false,
+      });
+      if (n % TURNS_PER_TICK === 0) await tick();
+    }
+    used.push(entries);
+  }
   if (used.length === 0) return null;
   const head = `# Work: ${oneLine(mask(title))}`;
-  const heading = (i: number) =>
-    used.length > 1 ? [`## Session ${i + 1}`] : [];
+  const heading = (i: number) => (used.length > 1 ? [headingOf(i)] : []);
   const size = [
     head,
     ...used.flatMap((s, i) => [...heading(i), ...s.map((e) => e.line)]),
   ].reduce((sum, line) => sum + line.length + 1, 0);
-  fit(used, size);
-  const text = mask(
-    [head, ...used.flatMap((s, i) => [...heading(i), ...shown(s)])].join('\n'),
+  const gone = fit(used, size);
+  const text = cutToFit(
+    mask(
+      [
+        head,
+        ...(gone ? [`_(left out: ${plural(gone, 'session')})_`] : []),
+        ...used.flatMap((s, i) =>
+          i < gone ? [] : [...heading(i), ...shown(s)],
+        ),
+      ].join('\n'),
+    ),
   );
   // Read back from the masked text, so a line never says more than the digest does.
   return {

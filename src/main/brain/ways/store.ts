@@ -164,13 +164,26 @@ export async function findUse(
 ): Promise<WayUse | 'gone' | 'unreadable'> {
   const text = await readText(dir, useFile(work, install));
   if (text !== null) return useOf(text) ?? 'unreadable';
-  return fs.stat(dir).then(
-    () => 'gone' as const,
+  return (await isThere(dir)) ? 'gone' : 'unreadable';
+}
+
+/** Whether the brain's folder is there; throws when that cannot be told. */
+const isThere = (dir: string): Promise<boolean> =>
+  fs.stat(dir).then(
+    () => true,
     (e: NodeJS.ErrnoException) => {
-      if (e.code === 'ENOENT') return 'unreadable' as const;
+      if (e.code === 'ENOENT') return false;
       throw e;
     },
   );
+
+/** The files of all uses in the brain (`useFile`), by a look at the folder alone; `unreadable` when the brain is away. */
+export async function useFiles(
+  dir: string,
+): Promise<ReadonlySet<string> | 'unreadable'> {
+  const names = await namesIn(dir, WAY_USES_DIR);
+  if (!names.length && !(await isThere(dir))) return 'unreadable';
+  return new Set(names.map((n) => `${WAY_USES_DIR}${n}`));
 }
 
 /**

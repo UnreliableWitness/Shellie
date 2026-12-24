@@ -77,6 +77,21 @@ describe('OpenCodeRemote', () => {
     await expect(listing).resolves.toEqual([]);
   });
 
+  it("reads sessions' turns in the worker", async () => {
+    const { remote, workers } = setup();
+    const reading = remote.reader('db').sessionWork(['a', 'b']);
+    const sent = workers[0].sent[0];
+    expect(sent).toMatchObject({ file: 'db', work: ['a', 'b'] });
+    const turns = [[{ who: 'Ran' as const, text: 'Read', at: null }], []];
+    const sessionWork = vi.fn(() => turns);
+    const handle = createReadHandler(
+      () => ({ sessionWork }) as unknown as OpenCodeReader,
+    );
+    workers[0].reply(handle(sent));
+    await expect(reading).resolves.toEqual(turns);
+    expect(sessionWork).toHaveBeenCalledWith(['a', 'b']);
+  });
+
   it('shares one worker between readers', () => {
     const { remote, workers } = setup();
     void remote.reader('db').read(0);

@@ -16,6 +16,7 @@ import { aBuild } from '../../test-helpers/build';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { testTask } from '../../test-helpers/task';
 import type { PullEnd } from '../../trackers/Tracker';
+import { TrackerError } from '../../trackers/TrackerError';
 import { withBrainGit } from '../gitMutex';
 import {
   createEndsPass,
@@ -112,7 +113,7 @@ function setup(
     signals?: boolean;
     /** More tasks in the store than the watched one. */
     others?: Task[];
-  } = {},
+  } & Pick<Parameters<typeof createEndsPass>[0], 'kept' | 'connection'> = {},
 ) {
   const now = {
     task: o.task === undefined ? done({ pullRequest: pull(1) }) : o.task,
@@ -164,6 +165,8 @@ function setup(
     canEnd: () => o.canEnd ?? true,
     canReview: () => o.canReview ?? true,
     startReviews,
+    kept: o.kept,
+    connection: o.connection,
     ...(o.signals
       ? {
           signals: {
@@ -198,6 +201,106 @@ async function outcome(o: Parameters<typeof setup>[0]) {
   expect(r.left).toBe(queue.watched().length);
   return t.end.mock.calls[0]?.[2] ?? (r.left ? 'waits' : 'stopped');
 }
+
+describe('what a pass asks', () => {
+  const two = done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] });
+  const offline = new TrackerError('unreachable', 'It did not answer');
+
+  it('asks no more how a pull request ended that did, while another is open', async () => {
+    const t = setup({
+      task: two,
+      pulls: { 1: asked, 2: active },
+      connection: () => 'c1',
+    });
+    await t.watch();
+    await t.pass.run();
+    await t.pass.run();
+    const ids = () => t.ended.mock.calls.map(([, p]) => p.id);
+    expect(ids()).toEqual([1, 2, 2]);
+    t.now.pulls[2] = merged;
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(ids()).toEqual([1, 2, 2, 2]);
+    expect(t.end.mock.calls[0][2]).toBe('mixed');
+  });
+
+  it('asks a closed one once more before the work ends by it: it may be open again', async () => {
+    const t = setup({
+      task: two,
+      pulls: { 1: abandoned, 2: active },
+      connection: () => 'c1',
+    });
+    await t.watch();
+    await t.pass.run();
+    t.now.pulls = { 1: active, 2: merged };
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    t.now.pulls[1] = merged;
+    await t.pass.run();
+    expect(t.end.mock.calls.map((c) => c[2])).toEqual(['good']);
+  });
+
+  it('asks again what could be read only in part', async () => {
+    const t = setup({
+      task: two,
+      pulls: { 1: { ...asked, rounds: null }, 2: active },
+      connection: () => 'c1',
+    });
+    await t.watch();
+    await t.pass.run();
+    await t.pass.run();
+    expect(t.ended.mock.calls.map(([, p]) => p.id)).toEqual([1, 2, 1, 2]);
+  });
+
+  it('leaves a tracker that did not answer alone for the rest of the pass', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const far = done({ id: 't3', pullRequest: pull(3) });
+    const t = setup({
+      others: [done({ id: 't2', pullRequest: pull(2) }), far],
+      pulls: { 1: offline, 2: merged, 3: merged },
+      connection: (task) => (task.id === 't3' ? 'c2' : 'c1'),
+    });
+    await t.watch();
+    await t.watch({ work: 'item-8', taskId: 't2' });
+    await t.watch({ work: 'item-9', taskId: 't3' });
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 2 });
+    expect(t.ended.mock.calls.map(([, p]) => p.id)).toEqual([1, 3]);
+    t.now.pulls[1] = merged;
+    expect(await t.pass.run()).toEqual({ ended: 2, left: 0 });
+  });
+
+  it('looks once in a pass which work has a use, and reads only those', async () => {
+    const kept = vi.fn(async () => (work: string) => work === 'item-8');
+    const t = setup({ kept, signals: true, pulls: { 1: active } });
+    for (const work of ['item-7', 'item-8', 'item-9']) await t.watch({ work });
+    await t.pass.run();
+    expect(kept.mock.calls).toEqual([['brain1']]);
+    expect(t.use.mock.calls).toEqual([['brain1', 'item-8']]);
+  });
+
+  it('reads nothing of a brain that is away, and lets go of nothing', async () => {
+    const kept = vi.fn(async () => 'unreadable' as const);
+    const t = setup({ kept, signals: true });
+    for (const work of ['item-7', 'item-8']) await t.watch({ work });
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 2 });
+    expect(kept).toHaveBeenCalledTimes(1);
+    expect(t.use).not.toHaveBeenCalled();
+  });
+
+  it('writes no second use beside one that a look back kept since the list was made', async () => {
+    const t = setup({
+      task: done({
+        pullRequest: pull(1),
+        ways: [{ page: 'wiki/way-ask.md', steps: 1, full: true }],
+      }),
+      kept: async () => () => false,
+      signals: true,
+    });
+    await t.watch();
+    expect(await t.pass.run()).toEqual({ ended: 0, left: 1 });
+    expect(t.end).not.toHaveBeenCalled();
+    t.use.mockResolvedValue('gone');
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+  });
+});
 
 describe('how work ended', () => {
   const two = done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] });
@@ -1044,6 +1147,28 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     });
     return { ...e, event, changed };
   }
+
+  it('says which work has a use by a look at the names, and that a brain is away', async () => {
+    const dir = await makeRepo();
+    await keepUse(git, dir, USE);
+    await keepUse(git, dir, { ...USE, work: 'item-8', install: 'bbbbbbbb' });
+    const has = await ends({ path: dir }).kept('b1');
+    expect(has).not.toBe('unreadable');
+    if (has !== 'unreadable')
+      expect(['item-7', 'item-8', 'item-9'].map(has)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    const away = ends({ path: path.join(data, 'away') });
+    expect(await away.kept('b1')).toBe('unreadable');
+    expect(await away.use('b1', 'item-7')).toBe('unreadable');
+    // No record yet is a brain without uses; one that is gone has none.
+    for (const t of [ends({ path: await makeRepo() }), ends(null)]) {
+      const none = await t.kept('b1');
+      expect(none !== 'unreadable' && none('item-7')).toBe(false);
+    }
+  });
 
   it('waits for the brain, writes once, and tells only the end and who', async () => {
     const dir = await makeRepo();

@@ -1,5 +1,6 @@
 import { errorMessage } from '../../shared/errors';
 import type { FoundSession } from '../sessions/allSessions';
+import type { WorkTurn } from '../sessions/workDigest';
 import { OpenCodeReader } from './openCode';
 
 type ReaderOptions = { since?: number };
@@ -21,8 +22,12 @@ export type ReadRequest = {
 export type ListRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
   list: 'sessions';
 };
-export type WorkerRequest = ReadRequest | ListRequest;
-type WorkerResult = OpenCodeReadResult | FoundSession[];
+/** Asks for `sessionWork` of these sessions. */
+export type WorkRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
+  work: readonly string[];
+};
+export type WorkerRequest = ReadRequest | ListRequest | WorkRequest;
+type WorkerResult = OpenCodeReadResult | FoundSession[] | WorkTurn[][];
 export type ReadReply =
   | { id: number; result: WorkerResult }
   | { id: number; error: string };
@@ -47,7 +52,11 @@ export function createReadHandler(
       let reader = readers.get(key);
       if (!reader) readers.set(key, (reader = make(m.file, m.options)));
       const result =
-        'list' in m ? reader.allSessions() : reader.read(m.cursor, m.page);
+        'list' in m
+          ? reader.allSessions()
+          : 'work' in m
+            ? reader.sessionWork(m.work)
+            : reader.read(m.cursor, m.page);
       return { id: m.id, result };
     } catch (e) {
       return { id: m.id, error: errorMessage(e) };
@@ -92,6 +101,9 @@ export class OpenCodeRemote {
           options,
           list: 'sessions',
         })),
+      /** `OpenCodeReader.sessionWork`, which waits for a database that is being written. */
+      sessionWork: (work: readonly string[]) =>
+        this.ask<WorkTurn[][]>((id) => ({ id, file, options, work })),
     };
   }
 

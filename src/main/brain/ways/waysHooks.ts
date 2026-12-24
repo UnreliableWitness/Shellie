@@ -546,20 +546,25 @@ export function createWaysHooks(d: {
   /** Those that read the sessions of this work. */
   const jobsOf = (brainId: string, work: string, by: WorkBy = 'person') =>
     liveJobs(brainId).filter((j) => isSame({ work, by }, workOf(j)));
+  const queueWork = (w: WorkToLearn): void => {
+    queueJob(w.brainId, {
+      work: w.work,
+      ...(w.by === 'bot' ? { by: w.by } : {}),
+    });
+  };
   /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
   const enqueue = (w: WorkToLearn): void => {
     if (
       jobsOf(w.brainId, w.work, workBy(w)).every((j) => j.status === 'running')
     )
-      queueJob(w.brainId, {
-        work: w.work,
-        ...(w.by === 'bot' ? { by: w.by } : {}),
-      });
+      queueWork(w);
   };
   const trainingWork = (brainId: string) =>
     d.queue.pending(brainId).filter((w) => w.from === 'training');
   /** Brain id -> why the last job of its training failed since it was started. */
   const lastFailure = new Map<string, PausedBy>();
+  /** Whether what an earlier run left still waits for the launch to settle (`resume`). */
+  let isStarting = false;
 
   /**
    * The ways the brain has now, by page, and with them those that wait for a look: what an answer may name. `merged`:
@@ -720,7 +725,9 @@ export function createWaysHooks(d: {
         await d.queue.done(work.brainId, work.work, idsOf(work), workBy(work));
         return { skip: why };
       };
-      const digest = workDigest(work.title, await d.turns(work), mask, { bot });
+      const digest = await workDigest(work.title, await d.turns(work), mask, {
+        bot,
+      });
       if (digest === null) return skip(TOO_SHORT);
       const title = mask(work.title);
       const rights = await noTools(job.brainId);
@@ -943,7 +950,9 @@ export function createWaysHooks(d: {
     /** Whether work of the training waits and none of it has a job, and why the last one failed; null when not so. */
     paused: (brainId: string): { reason: PausedBy } | null => {
       const works = trainingWork(brainId);
-      return works.length && works.every((w) => !jobsOf(brainId, w.work).length)
+      return works.length &&
+        !isStarting &&
+        works.every((w) => !jobsOf(brainId, w.work).length)
         ? { reason: lastFailure.get(brainId) ?? null }
         : null;
     },
@@ -974,10 +983,37 @@ export function createWaysHooks(d: {
       return gone.length;
     },
 
-    /** Queues a job for all work an earlier run of Shellie left waiting; once the queue's file is read. */
-    resume: (): void => {
-      for (const w of d.queue.pending())
-        if (d.canRun?.(w.brainId) ?? true) enqueue(w);
+    /**
+     * Queues a job for all work an earlier run of Shellie left waiting, but what has one by then; once the queue's
+     * file is read, and not before `quiet`: a job runs git and an agent. Until then such work is no paused training.
+     */
+    resume: async (quiet?: Promise<unknown>): Promise<void> => {
+      if (quiet) {
+        isStarting = true;
+        try {
+          await quiet;
+        } finally {
+          isStarting = false;
+        }
+      }
+      const waiting = d.queue
+        .pending()
+        .filter((w) => d.canRun?.(w.brainId) ?? true);
+      // Looked up once per brain: many works may wait.
+      const keyOfWork = (w: Pick<WorkToLearn, 'work' | 'by'>) =>
+        `${workBy(w)} ${w.work}`;
+      const begun = new Map(
+        [...new Set(waiting.map((w) => w.brainId))].map((brainId) => [
+          brainId,
+          new Set(
+            liveJobs(brainId)
+              .map(workOf)
+              .flatMap((w) => (w ? [keyOfWork(w)] : [])),
+          ),
+        ]),
+      );
+      for (const w of waiting)
+        if (!begun.get(w.brainId)?.has(keyOfWork(w))) queueWork(w);
     },
   };
 }
