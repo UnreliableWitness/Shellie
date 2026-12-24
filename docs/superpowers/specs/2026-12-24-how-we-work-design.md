@@ -1,6 +1,6 @@
 # Ways of working: the brain learns what works and improves itself
 
-Date: 2026-12-24. Status: draft, waits for the owner's approval. Second version: the first described one way of working
+Date: 2026-12-24. Status: approved by the owner, 2026-12-24. Second version: the first described one way of working
 per type of task; the owner asked for something generic.
 
 ## Why
@@ -197,6 +197,9 @@ It becomes the first bot that works by the loop. Its fixed order (check, build, 
   the person did. It gives a number before anyone trusts it, and builds nothing.
 - **Trust follows the record:** where the bot's pull requests keep ending good, it may open them itself for that kind
   of work. This replaces "read five results first" **(call, for the owner to confirm)**.
+- **"Tidy up the change before the review" becomes a pinned way** (release 3), on where the setting was on. What stays
+  under the hood, for any way that changes code after Shellie's check passed: the change is kept aside first, checked
+  again, and taken back when it broke something or took too long. Until release 3 the setting works as it does.
 - **It handles comments on its pull request:** fixes, answers, and the loop learns from them.
 
 ## Releases
