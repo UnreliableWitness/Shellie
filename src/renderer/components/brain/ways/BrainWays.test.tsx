@@ -174,7 +174,23 @@ const setup = (first: WaysView = view(), over: FakeHandlers = {}) => {
   return { ...fake, ...ui, now, count, args };
 };
 const section = (name: string) => screen.findByRole('region', { name });
-const card = (title: string) => screen.findByRole('listitem', { name: title });
+/** One of the filters over the ways, with its count. */
+const filter = (name: string) => screen.findByRole('button', { name });
+const LISTS = ['Given to agents', 'Needs a decision', 'Your rules', 'Removed'];
+/** The row of a way, in whichever list it is, opened. */
+const card = async (title: string): Promise<HTMLElement> => {
+  const all = within(await section('The ways in this brain'));
+  for (const list of ['', ...LISTS]) {
+    if (list)
+      fireEvent.click(all.getByRole('button', { name: RegExp(`^${list} ·`) }));
+    const row = all.queryByRole('listitem', { name: title });
+    if (!row) continue;
+    const line = within(row).getAllByRole('button')[0] as HTMLElement;
+    if (line.getAttribute('aria-expanded') === 'false') fireEvent.click(line);
+    return row;
+  }
+  throw new Error(`No row "${title}"`);
+};
 const press = async (title: string, button: string) =>
   userEvent.click(
     within(await card(title)).getByRole('button', { name: button }),
@@ -223,7 +239,7 @@ describe('BrainWays: what was left out', () => {
         throw new Error('The disk is full.');
       },
     });
-    await section('Pinned · 1');
+    await filter('Your rules · 1');
     expect(screen.queryByText(none)).toBeNull();
     now.view = view({ notWanted: 2 });
     cleanup();
@@ -237,76 +253,6 @@ describe('BrainWays: what was left out', () => {
 });
 
 describe('BrainWays: the ways', () => {
-  it('shows the sections with their counts, Removed closed', async () => {
-    setup();
-    expect(
-      within(await section('Pinned · 1')).getByText('When it is tidy'),
-    ).toBeInTheDocument();
-    expect(
-      within(await section('Worth trying · 3')).getAllByRole('listitem', {
-        name: /^When it is/,
-      }),
-    ).toHaveLength(3);
-    expect(
-      within(await section('Worth trying · 3')).getByText('Do what once asks.'),
-    ).toBeInTheDocument();
-    await section('Removed · 1');
-    expect(screen.queryByText('When it is gone')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Removed · 1' }));
-    expect(screen.getByText('When it is gone')).toBeInTheDocument();
-    // Pinned ways and the like have no empty sections, and the words for a brain without ways are not there.
-    expect(screen.queryByText(/A way of working is/)).toBeNull();
-  });
-
-  it('shows proven and doubtful ways in sections of their own', async () => {
-    setup(
-      view({
-        ways: [
-          way('sure', { state: 'proven' }),
-          way('shaky', { state: 'doubtful' }),
-        ],
-      }),
-    );
-    for (const [name, title] of [
-      ['Proven · 1', 'When it is sure'],
-      ['Doubtful · 1', 'When it is shaky'],
-    ])
-      expect(within(await section(name)).getByText(title)).toBeInTheDocument();
-  });
-
-  it('says beside the costly ways what that means', async () => {
-    setup(
-      view({
-        ways: [
-          way('dear', { state: 'costly', figures: figures({ dear: true }) }),
-        ],
-      }),
-    );
-    const costly = within(await section('Costly · 1'));
-    expect(costly.getByText('When it is dear')).toBeInTheDocument();
-    await userEvent.click(
-      costly.getByRole('button', { name: 'Help: Costly · 1' }),
-    );
-    expect(screen.getByRole('tooltip').textContent).toBe(
-      'The work was accepted, but it cost or took clearly more than similar work, in at least three quarters of the tasks. Agents get these ways last. Change a way or pin it to count afresh or keep it.',
-    );
-  });
-
-  it.each([
-    [{ dear: true }, 'Accepted, but dear'],
-    [{ slow: true }, 'Accepted, but slow'],
-    [{ dear: true, slow: true }, 'Accepted, but dear and slow'],
-  ])('says of a costly way in what (%j)', async (over, words) => {
-    setup(
-      view({
-        ways: [way('one', { state: 'costly', figures: figures(over) })],
-      }),
-    );
-    expect(
-      within(await card('When it is one')).getByText(words),
-    ).toBeInTheDocument();
-  });
-
   it.each([
     [0.79, null, 'Costs less than similar work.'],
     [0.8, null, 'Costs about what similar work costs.'],
@@ -396,57 +342,6 @@ describe('BrainWays: the ways', () => {
     expect(one).not.toHaveTextContent(/Costs|Takes|Given to/);
   });
 
-  it('lists pinned, proven, costly, trying, doubtful, then removed, whatever order they come in', async () => {
-    setup(
-      view({
-        ways: (
-          [
-            'removed',
-            'doubtful',
-            'trying',
-            'costly',
-            'proven',
-            'pinned',
-          ] as const
-        ).map((state) => way(state, { state })),
-      }),
-    );
-    await section('Pinned · 1');
-    expect(
-      screen
-        .getAllByRole('region', { name: / · 1$/ })
-        .map((r) => r.getAttribute('aria-label')),
-    ).toEqual([
-      'Pinned · 1',
-      'Proven · 1',
-      'Costly · 1',
-      'Worth trying · 1',
-      'Doubtful · 1',
-      'Removed · 1',
-    ]);
-  });
-
-  it.each([
-    ['pinned', 'Pinned'],
-    ['proven', 'Proven'],
-    ['trying', 'Worth trying'],
-    ['doubtful', 'Doubtful: not given to agents'],
-    ['removed', 'Removed'],
-  ] as const)('says on a %s card what it is', async (state, words) => {
-    setup(view({ ways: [way('one', { state })] }));
-    if (state === 'removed')
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Removed · 1' }),
-      );
-    const one = within(await card('When it is one'));
-    expect(one.getByText(words)).toBeInTheDocument();
-    const again = one.queryByText(
-      'Change it or pin it to give it to agents again.',
-    );
-    if (state === 'doubtful') expect(again).toBeInTheDocument();
-    else expect(again).toBeNull();
-  });
-
   it.each([
     [record(0), 'Not used in a task yet.'],
     [
@@ -517,70 +412,14 @@ describe('BrainWays: the ways', () => {
     expect(screen.queryByText(/%/)).toBeNull();
   });
 
-  it('offers what fits each state', async () => {
-    setup();
-    const buttons = async (title: string) =>
-      within(await card(title))
-        .getAllByRole('button')
-        .map((b) => b.textContent)
-        .filter((t) => t !== '?');
-    expect(await buttons('When it is tidy')).toEqual([
-      'Unpin',
-      'Change',
-      'Remove',
-    ]);
-    expect(await buttons('When it is mockup')).toEqual([
-      'Pin',
-      'Change',
-      'Remove',
-    ]);
-    expect(await buttons('When it is once')).toEqual([
-      'Pin',
-      'Change',
-      'Remove',
-    ]);
-    await userEvent.click(screen.getByRole('button', { name: 'Removed · 1' }));
-    expect(await buttons('When it is gone')).toEqual(['Put back']);
-  });
-
-  it('pins, unpins, removes and puts back', async () => {
-    const { calls, tracked } = setup();
-    await press('When it is mockup', 'Pin');
-    await section('Pinned · 2');
-    await press('When it is tidy', 'Unpin');
-    await section('Pinned · 1');
-    await userEvent.click(screen.getByRole('button', { name: 'Removed · 1' }));
-    await press('When it is gone', 'Put back');
-    await waitFor(() =>
-      expect(screen.queryByRole('region', { name: /^Removed/ })).toBeNull(),
-    );
-    await press('When it is once', 'Remove');
-    await section('Removed · 1');
-    expect(
-      calls.filter((c) => c.channel === 'brain:ways:set').map((c) => c.args),
-    ).toEqual([
-      ['b1', 'wiki/way-mockup.md', 'pinned'],
-      ['b1', 'wiki/way-tidy.md', null],
-      ['b1', 'wiki/way-gone.md', null],
-      ['b1', 'wiki/way-once.md', 'removed'],
-    ]);
-    const said = JSON.stringify(tracked);
-    for (const action of [
-      'ways-pin',
-      'ways-unpin',
-      'ways-put-back',
-      'ways-remove',
-    ])
-      expect(said).toContain(`"${action}"`);
-    expect(said).not.toContain('mockup');
-  });
-
   it('puts the keyboard on the next card after Remove, on the view when there is none', async () => {
     setup(view({ ways: [way('one'), way('two')] }));
     await press('When it is one', 'Remove');
-    await section('Worth trying · 1');
+    await filter('Given to agents · 1');
     await waitFor(async () =>
-      expect(await card('When it is two')).toHaveFocus(),
+      expect(
+        within(await card('When it is two')).getAllByRole('button')[0],
+      ).toHaveFocus(),
     );
     await press('When it is two', 'Remove');
     await waitFor(() =>
@@ -596,7 +435,7 @@ describe('BrainWays: the ways', () => {
         throw new Error('The brain is busy.');
       },
     });
-    await press('When it is mockup', 'Pin');
+    await press('When it is mockup', 'Make it a rule');
     expect(
       await within(await card('When it is mockup')).findByRole('alert'),
     ).toHaveTextContent('The brain is busy.');
@@ -658,7 +497,7 @@ describe('BrainWays: the ways', () => {
       ),
     });
     act(() => emit('brain:changed', { brainId: 'b1' }));
-    await section('Pinned · 2');
+    await filter('Your rules · 2');
     const moved = screen.getByRole('textbox', { name: 'Step 1: what to do' });
     expect(moved).toHaveValue('Mine');
     expect(moved).toHaveFocus();
@@ -678,10 +517,10 @@ describe('BrainWays: the ways', () => {
             }),
       'brain:ways:set': () => undefined,
     });
-    await press('When it is mockup', 'Pin');
+    await press('When it is mockup', 'Make it a rule');
     await waitFor(() => expect(reads).toBe(2));
     const pin = within(await card('When it is mockup')).getByRole('button', {
-      name: 'Pin',
+      name: 'Make it a rule',
     });
     expect(pin).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(pin);
@@ -702,13 +541,13 @@ describe('BrainWays: the ways', () => {
     );
     now.view = view({ ways: WAYS.filter((w) => !w.page.includes('mockup')) });
     act(() => emit('brain:changed', { brainId: 'b1' }));
-    await section('Worth trying · 2');
+    await filter('Given to agents · 2');
     expect(document.body).toHaveFocus();
   });
 
   it('names what each button is about', async () => {
     setup();
-    for (const name of ['Pin', 'Change', 'Remove'])
+    for (const name of ['Make it a rule', 'Change', 'Remove'])
       expect(
         within(await card('When it is mockup')).getByRole('button', { name }),
       ).toHaveAccessibleDescription('When it is mockup');
@@ -721,7 +560,11 @@ describe('BrainWays: the ways', () => {
     expect(
       within(await card('When it is once')).getByText('Seen in 1 task'),
     ).toBeInTheDocument();
-    await userEvent.hover(mockup.getByRole('button', { name: /^Help:/ }));
+    await userEvent.hover(
+      within(await card('When it is mockup')).getByRole('button', {
+        name: 'Help: Seen in 2 tasks',
+      }),
+    );
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent(
       'How many different tasks showed this: a person asked their agent for it, a reviewer asked for it, or an agent took it by itself in work that was accepted. What a bot was asked is not counted.',
@@ -760,7 +603,6 @@ describe('BrainWays: the ways', () => {
         'Also counts what was seen of 1 other way',
       ),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Removed · 5' }));
     expect(await card('When it is x')).toHaveTextContent(
       'Folded into: When it is kept',
     );
@@ -770,48 +612,10 @@ describe('BrainWays: the ways', () => {
     );
   });
 
-  it.each([
-    [
-      [1, 1, 1],
-      'This week: 1 way became proven, 1 became doubtful, feedback came back on 1 way.',
-    ],
-    [
-      [2, 3, 2],
-      'This week: 2 ways became proven, 3 became doubtful, feedback came back on 2 ways.',
-    ],
-    [[1, 0, 0], 'This week: 1 way became proven.'],
-    [[0, 1, 0], 'This week: 1 way became doubtful.'],
-    [
-      [0, 2, 1],
-      'This week: 2 ways became doubtful, feedback came back on 1 way.',
-    ],
-    [[0, 0, 2], 'This week: feedback came back on 2 ways.'],
-  ])('says what changed this week (%j)', async ([p, d, c], line) => {
-    const pages = (n: number) =>
-      Array.from({ length: n }, (_, i) => `wiki/way-${i}.md`);
-    setup(
-      view({
-        week: {
-          proven: pages(p),
-          doubtful: pages(d),
-          // How often is not in the figure: it counts ways.
-          cameBack: pages(c).map((page) => ({ page, times: 4 })),
-        },
-      }),
-    );
-    expect(await screen.findByText(line)).toBeInTheDocument();
-    await userEvent.hover(
-      screen.getByRole('button', { name: `Help: ${line}` }),
-    );
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      /^Proven and doubtful follow how tasks ended\. Feedback came back means a reviewer asked again for something a way already says\.$/,
-    );
-  });
-
   it('says nothing of a week in which nothing changed', async () => {
     setup();
-    await section('Pinned · 1');
-    expect(screen.queryByText(/This week/)).toBeNull();
+    await filter('Your rules · 1');
+    expect(screen.queryByText(/Last week/)).toBeNull();
   });
 
   it('asks only for newer skills when the brain does not know ways', async () => {
@@ -829,12 +633,6 @@ describe('BrainWays: the ways', () => {
     expect(onUpdateSkills).toHaveBeenCalled();
   });
 
-  it('says what a way is when the brain has none', async () => {
-    setup(view({ ways: [] }));
-    expect(await screen.findByText(/A way of working is/)).toBeInTheDocument();
-    await section('Train on the sessions on this computer');
-  });
-
   it('says that the ways could not be read, and reads them again', async () => {
     let fails = true;
     setup(view(), {
@@ -846,7 +644,7 @@ describe('BrainWays: the ways', () => {
     await screen.findByText('The ways of working could not be read.');
     fails = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await section('Pinned · 1');
+    await filter('Your rules · 1');
   });
 });
 
@@ -862,14 +660,14 @@ describe('BrainWays: the training', () => {
     });
     expect(
       await screen.findByText(
-        '42 tasks in 118 sessions, back to 24 November. Claude Code keeps sessions for about 30 days.',
+        'Shellie can also read the 42 older tasks on this computer, in 118 sessions, back to 24 November. It shows you what it found before anything goes into the brain. Claude Code keeps sessions for about 30 days.',
       ),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read them' }));
     expect(await screen.findByText('Reading task 1 of 42')).toBeInTheDocument();
     expect(
       screen.getByRole('heading', {
-        name: 'Train on the sessions on this computer',
+        name: '1 · Shellie finds ways',
       }),
     ).toHaveFocus();
     expect(s.args('brain:ways:train')).toEqual(['b1']);
@@ -886,7 +684,7 @@ describe('BrainWays: the training', () => {
     });
     expect(
       await screen.findByText(
-        '1 task in 1 session, back to 24 November. Claude Code keeps sessions for 90 days.',
+        /the 1 older task on this computer, in 1 session, .* Claude Code keeps sessions for 90 days\.$/,
       ),
     ).toBeInTheDocument();
   });
@@ -896,12 +694,8 @@ describe('BrainWays: the training', () => {
       'brain:ways:survey': () =>
         survey({ work: 0, from: null, alreadyRead: 7 }),
     });
-    expect(
-      await screen.findByText(
-        /Nothing new to read: 7 tasks were read before\./,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+    expect(await screen.findByText('Nothing new to read.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Read/ })).toBeNull();
   });
 
   it('looks at the sessions without holding up the rest, and once', async () => {
@@ -915,9 +709,9 @@ describe('BrainWays: the training', () => {
     expect(
       await screen.findByText('Looking at the sessions on this computer…'),
     ).toBeInTheDocument();
-    await section('Pinned · 1');
+    await filter('Your rules · 1');
     await act(async () => answer(survey()));
-    await screen.findByText(/^42 tasks/);
+    await screen.findByText(/^42 older tasks/);
     const views = count('brain:ways:view');
     act(() => emit('brain:changed', { brainId: 'b1' }));
     await waitFor(() => expect(count('brain:ways:view')).toBe(views + 1));
@@ -938,7 +732,7 @@ describe('BrainWays: the training', () => {
     );
     expect(count('brain:ways:survey')).toBe(0);
     rerender(<Host shown />);
-    await screen.findByText(/^42 tasks/);
+    await screen.findByText(/^42 older tasks/);
     expect(count('brain:ways:survey')).toBe(1);
   });
 
@@ -948,12 +742,14 @@ describe('BrainWays: the training', () => {
       'brain:ways:survey': () =>
         ++asks === 1 ? survey() : new Promise<TrainingSurvey>(() => undefined),
     });
-    await screen.findByText(/^42 tasks/);
+    await screen.findByText(/^42 older tasks/);
     rerender(<Host shown={false} />);
     rerender(<Host shown />);
     await waitFor(() => expect(asks).toBe(2));
-    expect(screen.getByText(/^42 tasks/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(screen.getByText(/^42 older tasks/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Read them' }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/^Looking at/)).toBeNull();
   });
 
@@ -992,7 +788,7 @@ describe('BrainWays: the training', () => {
     await screen.findByRole('alert');
     now.view = STAGED;
     act(() => emit('brain:changed', { brainId: 'b1' }));
-    await screen.findByRole('heading', { name: 'Waits for your look' });
+    await section('Your look');
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
@@ -1016,7 +812,7 @@ describe('BrainWays: the training', () => {
       },
     });
     await screen.findByText('The sessions on this computer could not be read.');
-    await section('Pinned · 1');
+    await filter('Your rules · 1');
   });
 
   it("lists the folders it cannot place, to say they are this project's or not", async () => {
@@ -1104,64 +900,8 @@ describe('BrainWays: the training', () => {
       },
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }));
-    await screen.findByText(/^42 tasks/);
+    await screen.findByText(/^42 older tasks/);
     expect(s.args('brain:ways:stop')).toEqual(['b1']);
-  });
-
-  it('puts what was learned in the brain after a look, without what was unticked', async () => {
-    const s = setup(STAGED, {
-      'brain:ways:accept': () => {
-        s.now.view = view();
-        return { ways: 2, changes: 0, left: 0 };
-      },
-    });
-    const boxes = await screen.findAllByRole('checkbox');
-    expect(boxes).toHaveLength(3);
-    for (const b of boxes) {
-      expect(b).not.toBeChecked();
-      await userEvent.click(b);
-    }
-    const b = screen.getByRole('checkbox', { name: /When it is b/ });
-    expect(b.closest('li')).toHaveTextContent('Do b.');
-    expect(b.closest('li')).toHaveTextContent('Login page');
-    await userEvent.click(b);
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add to the brain' }),
-    );
-    await section('Pinned · 1');
-    expect(s.args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'a' }, { id: 'c' }],
-      ['b'],
-    ]);
-  });
-
-  it('shows what waits while a training runs, a proposed change apart', async () => {
-    const [first] = STAGED.staged;
-    setup({
-      ...STAGED,
-      ways: [way('tidy')],
-      training: { state: 'running', done: 1, of: 4, reason: null },
-      staged: [
-        {
-          ...first,
-          ways: [
-            first.ways[0],
-            { ...first.ways[1], known: 'wiki/way-tidy.md' },
-          ],
-        },
-      ],
-    });
-    await screen.findByText('Reading task 2 of 4');
-    expect(screen.getByRole('list', { name: 'New' })).toHaveTextContent(
-      'When it is a',
-    );
-    expect(
-      screen.getByRole('list', { name: 'Proposed changes' }),
-    ).toHaveTextContent(
-      /When it is tidy.*Do what tidy asks\..*When it is b.*Do b\./,
-    );
-    expect(screen.queryByText('Already in the brain, seen again')).toBeNull();
   });
 
   it('keeps the steps of a way when only its When is changed', async () => {
@@ -1184,143 +924,6 @@ describe('BrainWays: the training', () => {
       steps: two,
       ends: 'It works',
     });
-  });
-
-  it('has one row for a way that was found more than once, and one tick for all of it', async () => {
-    const found = (id: string, known: string | null) => ({
-      id,
-      known,
-      when: `it is ${id}`,
-      ...steps(`Do ${id}.`),
-    });
-    const { args } = setup(
-      view({
-        ways: [way('tidy')],
-        training: { state: 'idle', done: 3, of: 3, reason: null },
-        staged: [
-          {
-            id: 's1',
-            work: 'item-1',
-            title: 'Login page',
-            from: 'finish',
-            ways: [
-              found('a', null),
-              { ...found('k', 'wiki/way-tidy.md'), steps: [] },
-            ],
-          },
-          {
-            id: 's2',
-            work: 'item-2',
-            title: 'Export to Excel',
-            from: 'finish',
-            ways: [
-              found('b', 'staged:a'),
-              { ...found('m', 'wiki/way-tidy.md'), steps: [] },
-            ],
-          },
-          {
-            id: 's3',
-            work: 'item-3',
-            title: 'Nightly import',
-            from: 'finish',
-            ways: [found('c', 'staged:b'), found('d', null)],
-          },
-        ],
-      }),
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
-    );
-    const a = await screen.findByRole('checkbox', { name: /When it is a/ });
-    expect(a.closest('li')).toHaveTextContent(
-      'Seen in 3 tasks: Login page, Export to Excel, Nightly import',
-    );
-    expect(screen.getAllByRole('checkbox')).toHaveLength(3);
-    // Only what was seen again starts ticked.
-    expect(screen.getByText('1 of 3 ticked')).toBeInTheDocument();
-    const again = screen.getByRole('list', {
-      name: 'Already in the brain, seen again',
-    });
-    expect(within(again).getByRole('checkbox')).toBeChecked();
-    expect(again).toHaveTextContent(
-      'Seen in 2 tasks: Login page, Export to Excel',
-    );
-    expect(
-      within(screen.getByRole('list', { name: 'New' })).getAllByRole(
-        'checkbox',
-      ),
-    ).toHaveLength(2);
-    await userEvent.click(a);
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: /When it is d/ }),
-    );
-    expect(screen.getByText('3 of 3 ticked')).toBeInTheDocument();
-    await userEvent.click(a);
-    expect(screen.getByText('2 of 3 ticked')).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add to the brain' }),
-    );
-    const [, keep, drop] = args('brain:ways:accept') as [
-      string,
-      { id: string }[],
-      string[],
-    ];
-    expect(keep.map((k) => k.id).toSorted()).toEqual(['d', 'k', 'm']);
-    expect(drop.toSorted()).toEqual(['a', 'b', 'c']);
-  });
-
-  it('does not ask about a way that was removed, and drops it with the rest', async () => {
-    const found = (id: string, known: string | null) => ({
-      id,
-      known,
-      when: `it is ${id}`,
-      ...steps(`Do ${id}.`),
-    });
-    const { args } = setup(
-      view({
-        ways: [way('gone', { state: 'removed' })],
-        training: { state: 'idle', done: 1, of: 1, reason: null },
-        staged: [
-          {
-            id: 's1',
-            work: 'item-1',
-            title: 'Login page',
-            from: 'finish',
-            ways: [found('a', null), found('g', 'wiki/way-gone.md')],
-          },
-        ],
-      }),
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
-    );
-    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
-    // Nothing to press yet: what goes along with the rest is not shown.
-    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
-    await userEvent.click(screen.getByRole('checkbox'));
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add to the brain' }),
-    );
-    expect(args('brain:ways:accept')).toEqual(['b1', [{ id: 'a' }], ['g']]);
-  });
-
-  it('keeps the list and the ticks when it could not be added', async () => {
-    setup(STAGED, {
-      'brain:ways:accept': () => {
-        throw new Error('The brain is busy.');
-      },
-    });
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: /When it is b/ }),
-    );
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add to the brain' }),
-    );
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The brain is busy.',
-    );
-    expect(
-      screen.getByRole('checkbox', { name: /When it is b/ }),
-    ).toBeChecked();
-    expect(
-      screen.getByRole('checkbox', { name: /When it is a/ }),
-    ).not.toBeChecked();
   });
 });
 
@@ -1483,69 +1086,431 @@ describe('BrainWays: a way as steps', () => {
   });
 });
 
+describe('BrainWays: the three steps', () => {
+  const steps3 = async () => {
+    await screen.findByRole('heading', { name: 'Ways of working' });
+    return screen
+      .getAllByRole('heading', { level: 3 })
+      .map((h) => h.textContent)
+      .filter((t) => /^\d · /.test(t ?? ''));
+  };
+  const turn = () =>
+    document.querySelector('[aria-current="step"] h3')?.textContent;
+
+  it('has reading the past sessions as the one thing to do when nothing was learned', async () => {
+    const s = setup(view({ ways: [] }), {
+      'brain:ways:survey': () => survey({ alreadyRead: 0 }),
+      'brain:ways:train': () => ({ work: 42 }),
+    });
+    const button = await screen.findByRole('button', {
+      name: 'Read my past sessions',
+    });
+    expect(await steps3()).toEqual([
+      '1 · Shellie finds ways · your turn',
+      '2 · You look',
+      '3 · Agents use them',
+    ]);
+    expect(turn()).toBe('1 · Shellie finds ways · your turn');
+    expect(screen.getByText('No tasks read yet')).toBeInTheDocument();
+    expect(screen.getByText('Nothing waits for you')).toBeInTheDocument();
+    expect(
+      screen.getByText('No ways are given to agents yet'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Shellie also learns from every task you finish with "Learn from how I worked" ticked.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('The ways in this brain')).toBeNull();
+    expect(screen.queryByText('Your look')).toBeNull();
+    // One button for it.
+    expect(screen.queryByRole('button', { name: /^Read (them|older)/ })).toBe(
+      null,
+    );
+    await userEvent.click(button);
+    expect(s.args('brain:ways:train')).toEqual(['b1']);
+  });
+
+  it('is nobody’s turn when nothing was learned and there is nothing to read', async () => {
+    setup(view({ ways: [] }), {
+      'brain:ways:survey': () => survey({ work: 0, from: null }),
+    });
+    await screen.findByText('No sessions of this project were found.');
+    expect(turn()).toBeUndefined();
+  });
+
+  it('is the turn of the look when something waits', async () => {
+    setup({ ...STAGED, ways: WAYS });
+    await section('Your look');
+    expect(turn()).toBe('2 · You look · your turn');
+    expect(screen.getByText('3 ways wait for your look')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByText('1 way waits for your look')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    // Not written yet: still theirs.
+    expect(screen.getAllByText('You looked at everything')).toHaveLength(2);
+    expect(turn()).toBe('2 · You look · your turn');
+  });
+
+  it('is nobody’s turn when nothing waits, and has no look', async () => {
+    setup(view(), { 'brain:ways:survey': () => survey({ alreadyRead: 76 }) });
+    expect(
+      await screen.findByText('Read 76 of your tasks'),
+    ).toBeInTheDocument();
+    expect(turn()).toBeUndefined();
+    expect(screen.getByText('Nothing waits for you')).toBeInTheDocument();
+    expect(screen.queryByText('Your look')).toBeNull();
+    // Pinned and those being tried; not the removed one.
+    const line = '4 ways are given to agents';
+    await userEvent.hover(
+      screen.getByRole('button', { name: `Help: ${line}` }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /^Your rules, the proven ways, those being tried, and the ones that work but are costly\./,
+    );
+  });
+
+  it('reads older tasks from under the ways too, with the keyboard on the first step', async () => {
+    const s = setup(view(), {
+      'brain:ways:train': () => {
+        throw new Error('The brain is busy.');
+      },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Read older tasks' }),
+    );
+    expect(s.args('brain:ways:train')).toEqual(['b1']);
+    expect(
+      screen.getByRole('heading', { name: /^1 · Shellie finds ways/ }),
+    ).toHaveFocus();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The brain is busy.',
+    );
+  });
+
+  it.each([
+    [
+      [1, 1, 1],
+      'Last week: 1 became proven, 1 became doubtful, feedback came back on 1 of them.',
+    ],
+    [[2, 0, 0], 'Last week: 2 became proven.'],
+    [[0, 1, 0], 'Last week: 1 became doubtful.'],
+    [[0, 0, 2], 'Last week: feedback came back on 2 of them.'],
+  ])('says what changed in the last week (%j)', async ([p, d, c], line) => {
+    const pages = (n: number) =>
+      Array.from({ length: n }, (_, i) => `wiki/way-${i}.md`);
+    setup(
+      view({
+        week: {
+          proven: pages(p),
+          doubtful: pages(d),
+          // How often is not in the figure: it counts ways.
+          cameBack: pages(c).map((page) => ({ page, times: 4 })),
+        },
+      }),
+    );
+    const step = within(await section('3 · Agents use them'));
+    expect(step.getByText(line)).toBeInTheDocument();
+    await userEvent.hover(step.getByRole('button', { name: `Help: ${line}` }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'How many ways, in the last 7 days. Proven and doubtful follow how tasks ended. Feedback came back means a reviewer asked again for something a way already says.',
+    );
+  });
+});
+
+describe('BrainWays: the rows', () => {
+  const ALL = (
+    ['removed', 'doubtful', 'trying', 'costly', 'proven', 'pinned'] as const
+  ).map((state) =>
+    way(state, {
+      state,
+      record: record(4, { good: 1, bad: 3 }),
+      figures: figures(state === 'costly' ? { cost: 2, dear: true } : {}),
+    }),
+  );
+  const rows = () =>
+    screen
+      .getAllByRole('listitem', { name: /^When it is/ })
+      .map((li) => within(li).getAllByRole('button')[0].textContent);
+
+  it('shows the ways of each filter, with its count and what it is', async () => {
+    setup(view({ ways: ALL }));
+    const given = await filter('Given to agents · 2');
+    expect(given).toHaveAttribute('aria-pressed', 'true');
+    expect(rows()).toEqual([
+      'When it is provenProvenUsed in 4 tasks, 1 acceptedShow steps',
+      'When it is tryingBeing triedUsed in 4 tasks, 1 acceptedShow steps',
+    ]);
+    expect(
+      screen.getByText(
+        'Agents get these as ideas for work that fits. A proven way went well in at least 3 accepted tasks; one being tried has not yet.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(await filter('Needs a decision · 2'));
+    expect(given).toHaveAttribute('aria-pressed', 'false');
+    expect(rows()).toEqual([
+      'When it is costlyWorks, but costlyAbout twice the cost of similar workShow steps',
+      'When it is doubtfulDoubtful3 of 4 tasks not acceptedShow steps',
+    ]);
+    expect(
+      screen.getByText(
+        'These work badly or cost a lot. Each says what is wrong and what you can do.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(await filter('Your rules · 1'));
+    expect(rows()).toEqual([
+      'When it is pinnedYour ruleUsed in 4 tasks, 1 acceptedShow steps',
+    ]);
+    await userEvent.click(await filter('Removed · 1'));
+    expect(rows()).toEqual([
+      'When it is removedRemovedUsed in 4 tasks, 1 acceptedShow steps',
+    ]);
+  });
+
+  it.each([
+    ['Given to agents', /^No way is here yet\./, 'pinned'],
+    ['Needs a decision', 'No way needs a decision.', 'pinned'],
+    ['Your rules', /^You have no rules yet\./, 'trying'],
+    ['Removed', 'No way was removed.', 'trying'],
+  ] as const)(
+    'says so when %s has nothing in it',
+    async (name, line, state) => {
+      setup(view({ ways: [way('one', { state })] }));
+      await userEvent.click(await filter(`${name} · 0`));
+      expect(screen.getByText(line)).toBeInTheDocument();
+      expect(screen.queryByRole('listitem', { name: /^When/ })).toBeNull();
+    },
+  );
+
+  it.each([
+    [record(0), figures(), 'trying', 'Not used yet'],
+    [
+      record(3, { good: 2, mixed: 1 }),
+      figures(),
+      'proven',
+      'Used in 3 tasks, all accepted',
+    ],
+    [record(1, { good: 1 }), figures(), 'trying', 'Used in 1 task, accepted'],
+    [
+      record(2, { open: 2 }),
+      figures(),
+      'trying',
+      'Used in 2 tasks, none accepted yet',
+    ],
+    [
+      record(1, { bad: 1 }),
+      figures(),
+      'trying',
+      'Used in 1 task, none accepted',
+    ],
+    [
+      record(5, { good: 5 }),
+      figures({ time: 1.5, slow: true }),
+      'costly',
+      'Takes about one and a half times as long as similar work',
+    ],
+    [
+      record(5, { good: 5 }),
+      figures({ cost: 1.6, dear: true, time: 3, slow: true }),
+      'costly',
+      'About one and a half times the cost of similar work, and takes more than twice as long',
+    ],
+  ] as const)(
+    'says its record in one line (%#)',
+    async (rec, figs, state, line) => {
+      setup(
+        view({ ways: [way('one', { record: rec, figures: figs, state })] }),
+      );
+      expect(await card('When it is one')).toHaveTextContent(line);
+    },
+  );
+
+  it('opens one row at a time, with the keyboard, and says so', async () => {
+    setup();
+    const line = async (name: RegExp) => screen.findByRole('button', { name });
+    const mockup = await line(/^When it is mockup/);
+    expect(mockup).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Do what mockup asks.')).toBeNull();
+    mockup.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(mockup).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Do what mockup asks.')).toBeInTheDocument();
+    const names = await line(/^When it is names/);
+    names.focus();
+    await userEvent.keyboard(' ');
+    expect(names).toHaveAttribute('aria-expanded', 'true');
+    expect(mockup).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Do what mockup asks.')).toBeNull();
+    await userEvent.keyboard('{Enter}');
+    expect(names).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each([
+    [
+      'trying',
+      /^Agents get it as an idea\. It becomes proven after 3 accepted tasks/,
+    ],
+    ['proven', /^Agents get it as an idea: they may take a better route/],
+    ['pinned', 'This is a rule: agents follow these steps.'],
+    [
+      'doubtful',
+      /^The last 3 tasks that used it were not accepted, so agents no longer get it\. Change it, make it a rule to give it again, or remove it\.$/,
+    ],
+    ['removed', /^Agents do not get it\./],
+  ] as const)('says of a %s way what that means', async (state, line) => {
+    setup(view({ ways: [way('one', { state })] }));
+    expect(within(await card('When it is one')).getByText(line)).toBeVisible();
+  });
+
+  it.each([
+    [{ dear: true }, 'costs clearly more than'],
+    [{ slow: true }, 'takes clearly longer than'],
+    [
+      { dear: true, slow: true },
+      'costs clearly more and takes clearly longer than',
+    ],
+  ])('says of a costly way in what (%j)', async (over, words) => {
+    setup(
+      view({ ways: [way('one', { state: 'costly', figures: figures(over) })] }),
+    );
+    const one = within(await card('When it is one'));
+    expect(
+      one.getByText(
+        `The work was accepted, but it ${words} similar work. Agents still get it, last. Change its steps, make it a rule to keep it as it is, or remove it.`,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      one.getByRole('button', { name: 'Help: Works, but costly' }),
+    );
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      /in at least three quarters of the tasks\. Agents get these ways last\./,
+    );
+  });
+
+  it('offers what fits each state', async () => {
+    setup();
+    const buttons = async (title: string) =>
+      within(await card(title))
+        .getAllByRole('button')
+        .slice(1)
+        .map((b) => b.textContent)
+        .filter((t) => t !== '?');
+    expect(await buttons('When it is tidy')).toEqual([
+      'Make it an idea again',
+      'Change',
+      'Remove',
+    ]);
+    expect(await buttons('When it is mockup')).toEqual([
+      'Make it a rule',
+      'Change',
+      'Remove',
+    ]);
+    expect(await buttons('When it is gone')).toEqual(['Put back']);
+  });
+
+  it('makes a rule, an idea again, removes and puts back', async () => {
+    const { calls, tracked } = setup();
+    await press('When it is mockup', 'Make it a rule');
+    await filter('Your rules · 2');
+    await press('When it is tidy', 'Make it an idea again');
+    await filter('Your rules · 1');
+    await press('When it is gone', 'Put back');
+    await filter('Removed · 0');
+    await press('When it is once', 'Remove');
+    await filter('Removed · 1');
+    expect(
+      calls.filter((c) => c.channel === 'brain:ways:set').map((c) => c.args),
+    ).toEqual([
+      ['b1', 'wiki/way-mockup.md', 'pinned'],
+      ['b1', 'wiki/way-tidy.md', null],
+      ['b1', 'wiki/way-gone.md', null],
+      ['b1', 'wiki/way-once.md', 'removed'],
+    ]);
+    const said = JSON.stringify(tracked);
+    for (const action of [
+      'ways-pin',
+      'ways-unpin',
+      'ways-put-back',
+      'ways-remove',
+    ])
+      expect(said).toContain(`"${action}"`);
+    expect(said).not.toContain('mockup');
+  });
+
+  it('keeps words that were not saved when another row is opened, and after another screen', async () => {
+    const { unmount } = setup();
+    await press('When it is tidy', 'Change');
+    fireEvent.change(screen.getByRole('textbox', { name: 'When' }), {
+      target: { value: 'mine' },
+    });
+    unmount();
+    render(<Host shown />);
+    expect(await screen.findByRole('textbox', { name: 'When' })).toHaveValue(
+      'mine',
+    );
+    await card('When it is mockup');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(await filter('Your rules · 1'));
+    expect(
+      screen.getByRole('button', { name: /^When it is tidy/ }),
+    ).toHaveTextContent('Your changes are not saved');
+    await card('When it is tidy');
+    expect(screen.getByRole('textbox', { name: 'When' })).toHaveValue('mine');
+  });
+});
+
 describe('BrainWays: the look', () => {
+  const HEAD = 'When the export of Acme is late';
+  const TOTAL = `When ${INVOICE.when}`;
+  const task = (
+    id: string,
+    title: string,
+    ways: WaysView['staged'][number]['ways'],
+    from: WaysView['staged'][number]['from'] = 'finish',
+  ) => ({ id, work: `item-${id}`, title, from, ways });
+  const N = {
+    id: 'n',
+    known: null,
+    when: 'the export of Acme is late',
+    steps: [{ do: 'Look at the queue.', needs: '`queue ls`', outside: true }],
+    ends: '',
+  };
+  const P = {
+    id: 'p',
+    known: INVOICE.page,
+    when: INVOICE.when,
+    ...steps('Ask the billing team.'),
+  };
+  const N2 = {
+    id: 'n2',
+    known: 'staged:n',
+    when: 'other words',
+    ...steps('Other.'),
+  };
+  const Q = {
+    id: 'q',
+    known: INVOICE.page,
+    when: 'a total is wrong',
+    ...steps('Ask first.'),
+  };
+  const K = { id: 'k', known: INVOICE.page, when: '', steps: [], ends: '' };
   /** Two changes of the invoice way, and a new way that was found twice. */
   const LOOK = view({
     ways: [INVOICE],
     staged: [
-      {
-        id: 's1',
-        work: 'item-1',
-        title: 'Login page',
-        from: 'finish',
-        ways: [
-          {
-            id: 'n',
-            known: null,
-            when: 'the export of Acme is late',
-            steps: [
-              { do: 'Look at the queue.', needs: '`queue ls`', outside: true },
-            ],
-            ends: '',
-          },
-          {
-            id: 'p',
-            known: INVOICE.page,
-            when: INVOICE.when,
-            ...steps('Ask the billing team.'),
-          },
-        ],
-      },
-      {
-        id: 's2',
-        work: 'item-2',
-        title: 'Export to Excel',
-        from: 'finish',
-        ways: [
-          {
-            id: 'n2',
-            known: 'staged:n',
-            when: 'other words',
-            ...steps('Other.'),
-          },
-          {
-            id: 'q',
-            known: INVOICE.page,
-            when: 'a total is wrong',
-            ...steps('Ask first.'),
-          },
-        ],
-      },
+      task('1', 'Login page', [N, P]),
+      task('2', 'Export to Excel', [N2, Q]),
     ],
   });
-  const HELD =
-    'Only one change of a way is taken at a time. You are asked about this one after.';
-  const WAITED = 'Waited for the change before it';
   /** What waits once more ways came in: the new one first, as main may list it. */
   const LATE: WaysView = {
     ...LOOK,
     staged: [
-      {
-        id: 's0',
-        work: 'item-9',
-        title: 'Late task',
-        from: 'training',
-        ways: [
+      task(
+        '9',
+        'Late task',
+        [
           {
             id: 'late',
             known: null,
@@ -1553,285 +1518,431 @@ describe('BrainWays: the look', () => {
             ...steps('Late.'),
           },
         ],
-      },
+        'training',
+      ),
       ...LOOK.staged,
     ],
   };
-  const row = async (list: string, at = 0) =>
-    within(
-      (await screen.findByRole('list', { name: list })).children[
-        at
-      ] as HTMLElement,
-    );
+  const M = {
+    id: 'm',
+    known: INVOICE.page,
+    when: INVOICE.when,
+    steps: [],
+    ends: '',
+    merge: {
+      keep: INVOICE.page,
+      drop: ['wiki/way-dispute.md', 'wiki/way-refund.md'],
+    },
+  };
+  const WEEKLY = 'The weekly look at the ways';
+  /** The weekly look proposes to make one way of the invoice way and two others. */
+  const MERGE = view({
+    ways: [
+      INVOICE,
+      way('dispute', { record: record(2, { good: 1, mixed: 1 }) }),
+      way('refund'),
+    ],
+    staged: [task('w', WEEKLY, [M], 'reflect')],
+  });
+  const only = (...ways: WaysView['staged'][number]['ways']): WaysView => ({
+    ...LOOK,
+    staged: [task('1', 'Login page', ways)],
+  });
 
-  const tick = async (list: string, at = 0) =>
-    userEvent.click((await row(list, at)).getAllByRole('checkbox')[0]);
-  /** The new way and the first change, read and ticked. */
-  const tickBoth = async () => {
-    await tick('New');
-    await tick('Proposed changes');
-    await screen.findByText('2 of 2 ticked');
+  const look = async () => within(await section('Your look'));
+  /** The proposal in front: its heading and its place. */
+  const front = async () => {
+    const l = await look();
+    return [
+      l.getByRole('heading', { level: 4 }).textContent,
+      l.getByText(/^\d+ of \d+$/).textContent,
+    ];
+  };
+  const keep = () => click('Keep it');
+  const leave = () => click('Leave it out');
+  const put = () => click('Put them in the brain');
+  const accepts = (s: ReturnType<typeof setup>) =>
+    s.calls.filter((c) => c.channel === 'brain:ways:accept').map((c) => c.args);
+  const done = { ways: 1, changes: 0, left: 0 };
+  const ACCEPT: FakeHandlers = { 'brain:ways:accept': () => done };
+  const show = (s: ReturnType<typeof setup>, now: WaysView) => {
+    s.now.view = now;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
   };
 
-  it('starts with nothing ticked that has words of its own, and sends nothing of a row nobody touched', async () => {
+  it('steps through four kinds, and writes only what was kept, at the end', async () => {
     const s = setup(
       {
-        ...LOOK,
+        ...MERGE,
         staged: [
-          ...LOOK.staged,
-          {
-            id: 's3',
-            work: 'item-3',
-            title: 'Nightly import',
-            from: 'finish',
-            ways: [
-              { id: 'k', known: INVOICE.page, when: '', steps: [], ends: '' },
-            ],
-          },
+          ...MERGE.staged,
+          task('1', 'Login page', [{ ...N, own: true, ownBy: 'bot' }]),
+          task('2', 'Export to Excel', [
+            {
+              id: 'x',
+              known: 'wiki/way-refund.md',
+              when: 'it is refund',
+              ...steps('Pay it back.'),
+            },
+          ]),
+          task('3', 'Import', [
+            { id: 'y', known: null, when: 'it is y', ...steps('Do y.') },
+          ]),
         ],
       },
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
+      ACCEPT,
     );
-    expect(await screen.findByText('1 of 4 ticked')).toBeInTheDocument();
+    const kind = async (words: string) =>
+      expect((await look()).getByText(words)).toBeInTheDocument();
+    expect(await front()).toEqual([HEAD, '1 of 4']);
+    await kind("A bot's own route");
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    await keep();
+    expect(await front()).toEqual(['When it is y', '2 of 4']);
+    expect(screen.getByRole('heading', { name: 'When it is y' })).toHaveFocus();
+    await kind('A new way');
+    await click('Change the words first');
+    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
+    await click('Keep it with these words');
+    expect(await front()).toEqual(['When it is refund', '3 of 4']);
     expect(
-      screen
-        .getAllByRole('checkbox')
-        .map((b) => (b as HTMLInputElement).checked),
-    ).toEqual([false, false, false, true]);
-    expect(screen.queryByText('New since you opened this')).toBeNull();
-    expect(screen.queryByText(WAITED)).toBeNull();
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], []]);
-  });
-
-  it('says that it leaves out only what was marked', async () => {
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 0, left: 0 }),
-    });
-    await tick('New');
-    await tick('New');
-    await click('Leave out what you marked');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['n', 'n2']]);
-  });
-
-  it('leaves a row out with its button, and takes that back', async () => {
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }),
-    });
-    const heading = 'When the export of Acme is late';
-    const out = await screen.findByRole('button', {
-      name: `Leave out ${heading}`,
-    });
-    out.focus();
-    await userEvent.keyboard('{Enter}');
-    const r = await row('New');
-    expect(r.getByText('Left out')).toHaveClass('muted');
-    expect(r.getByRole('checkbox')).not.toBeChecked();
-    // The keyboard stays where it was.
-    const undo = r.getByRole('button', { name: `Undo ${heading}` });
-    expect(undo).toHaveFocus();
-    await screen.findByRole('button', { name: 'Leave out what you marked' });
-    // Untouched again: there is nothing to send.
-    await userEvent.keyboard('{Enter}');
-    expect(r.queryByText('Left out')).toBeNull();
-    expect(screen.queryByRole('button', { name: /brain$|marked$/ })).toBeNull();
-    await userEvent.click(out);
-    await tick('Proposed changes');
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'p' }],
-      ['n', 'n2'],
-    ]);
-  });
-
-  it('leaves out a change that waits for another, whatever becomes of that one', async () => {
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
-    });
-    await tick('Proposed changes');
-    const second = await row('Proposed changes', 1);
-    await userEvent.click(second.getByRole('button', { name: /^Leave out/ }));
-    await tick('Proposed changes');
-    await tick('Proposed changes');
-    expect(second.getByRole('button', { name: /^Undo/ })).toBeInTheDocument();
-    // Ticked beside the first, it only waits again, and never goes in by itself.
-    await tick('Proposed changes', 1);
-    expect(second.getByRole('checkbox')).toBeDisabled();
-    await tick('Proposed changes');
-    expect(second.getByRole('checkbox')).not.toBeChecked();
-    await userEvent.click(second.getByRole('button', { name: /^Leave out/ }));
-    await tick('Proposed changes');
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'p' }], ['q']]);
-  });
-
-  it('has no such button for a way that was only seen again', async () => {
-    setup({
-      ...LOOK,
-      staged: [
-        {
-          ...LOOK.staged[0],
-          ways: [
-            { id: 'k', known: INVOICE.page, when: '', steps: [], ends: '' },
-          ],
-        },
-      ],
-    });
-    await row('Already in the brain, seen again');
-    expect(screen.queryByRole('button', { name: /^Leave out/ })).toBeNull();
-  });
-
-  it('says what to check, and shows a new way with its steps', async () => {
-    setup(LOOK);
-    await section('Waits for your look');
+      screen.getByRole('heading', { name: 'When it is refund' }),
+    ).toHaveFocus();
+    await kind('A change to a way you have');
+    await leave();
+    expect(await front()).toEqual([TOTAL, '4 of 4']);
+    await kind('Ways that say the same');
+    await click('Back');
+    expect(await front()).toEqual(['When it is refund', '3 of 4']);
+    expect(screen.getByText(/You left this out\./)).toBeInTheDocument();
+    await leave();
+    await keep();
+    expect(accepts(s)).toEqual([]);
+    const sum = within(await section('You looked at everything'));
     expect(
-      screen.getByText(
-        'Read each way and tick the ones to keep. Check that no step names a customer, a person or a real record: what you tick is shared with everyone who uses this brain. A way from a review comes from what a colleague wrote on a pull request.',
+      sum.getByRole('heading', { name: 'You looked at everything' }),
+    ).toHaveFocus();
+    expect(
+      sum.getByText(
+        '3 kept, 1 left out. What you kept goes into the brain when you say so.',
       ),
     ).toBeInTheDocument();
-    const r = await row('New');
-    expect(r.getByText('Look at the queue.')).toBeInTheDocument();
-    expect(r.getByText('queue ls').tagName).toBe('CODE');
-    expect(r.getByText('Reaches another system')).toBeInTheDocument();
-    expect(
-      r.getByText('Seen in 2 tasks: Login page, Export to Excel'),
-    ).toBeInTheDocument();
-  });
-
-  it('shows a change beside the way as the brain has it, and that another waits', async () => {
-    setup(LOOK);
-    await tick('Proposed changes');
-    const first = await row('Proposed changes');
-    expect(
-      first.getByRole('group', { name: 'As the brain has it' }),
-    ).toHaveTextContent('Write a test.');
-    const proposed = first.getByRole('group', { name: 'As proposed' });
-    expect(proposed).toHaveTextContent('Ask the billing team.');
-    expect(proposed).toHaveTextContent('It no longer says how it ends well.');
-    // The when shows again only where it changes too.
-    expect(proposed).not.toHaveTextContent('When a total');
-    const second = await row('Proposed changes', 1);
-    expect(
-      second.getByRole('group', { name: 'As proposed' }),
-    ).toHaveTextContent('When a total is wrong');
-    expect(first.queryByText(HELD)).toBeNull();
-    expect(second.getByText(HELD)).toBeInTheDocument();
-    expect(second.getByRole('checkbox')).toBeDisabled();
-    expect(second.getByRole('checkbox')).not.toBeChecked();
-    expect(second.getByRole('checkbox')).toHaveAccessibleDescription(HELD);
-  });
-
-  it("sends the words a person made of it, with the way's own id", async () => {
-    const { args, tracked } = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
-    });
-    const r = await row('New');
-    await userEvent.click(r.getByRole('button', { name: 'Change the words' }));
-    expect(box('When')).toHaveFocus();
-    fireEvent.change(box('When'), { target: { value: 'an export is late' } });
-    await click('Done');
-    expect(
-      r.getByRole('checkbox', { name: 'When an export is late' }),
-    ).toBeChecked();
-    expect(r.getByRole('button', { name: 'Change the words' })).toHaveFocus();
-    await tick('Proposed changes');
-    await click('Add to the brain');
-    expect(args('brain:ways:accept')).toEqual([
-      'b1',
+    await put();
+    // In the order they came in.
+    expect(accepts(s)).toEqual([
       [
-        {
-          id: 'n',
-          way: {
-            when: 'an export is late',
-            steps: LOOK.staged[0].ways[0].steps,
-            ends: '',
-          },
-        },
-        { id: 'n2' },
-        { id: 'p' },
+        'b1',
+        [
+          { id: 'm' },
+          { id: 'n' },
+          { id: 'y', way: { when: 'it is y', ...steps('Mine.') } },
+        ],
+        ['x'],
       ],
-      [],
     ]);
-    const said = JSON.stringify(tracked);
-    expect(said).toContain('"ways-look-edit"');
-    expect(said).not.toContain('export is late');
+    const said = JSON.stringify(s.tracked);
+    for (const action of ['ways-look-edit', 'ways-accept'])
+      expect(said).toContain(`"${action}"`);
+    expect(said).not.toContain('Mine');
+  });
+
+  it('looks again from the first, with what was said kept', async () => {
+    const s = setup(only(N), ACCEPT);
+    await look();
+    await keep();
+    await click('Look again');
+    expect(await front()).toEqual([HEAD, '1 of 1']);
+    expect(screen.getByText(/You kept this\./)).toBeInTheDocument();
+    await leave();
+    expect(
+      screen.getByText('0 kept, 1 left out. Nothing goes into the brain.'),
+    ).toBeInTheDocument();
+    await click('Leave them out');
+    expect(accepts(s)).toEqual([['b1', [], ['n']]]);
+  });
+
+  it('takes back what was said: then it is neither kept nor dropped', async () => {
+    const s = setup(LOOK, ACCEPT);
+    await look();
+    await keep();
+    await keep();
+    await click('Back');
+    await click('Undo');
+    expect((await look()).getByRole('heading', { level: 4 })).toHaveFocus();
+    expect(screen.queryByText(/You kept this/)).toBeNull();
+    await click('Finish here');
+    expect(
+      await screen.findByRole('heading', { name: 'You decided about 1 of 3' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^2 more wait\. They stay here/),
+    ).toBeInTheDocument();
+    await put();
+    expect(accepts(s)).toEqual([['b1', [{ id: 'n' }, { id: 'n2' }], []]]);
+  });
+
+  it('can be finished early, and gone on with', async () => {
+    setup(LOOK);
+    await look();
+    expect(screen.queryByRole('button', { name: 'Finish here' })).toBeNull();
+    await leave();
+    await click('Finish here');
+    await click('Look at the rest');
+    expect(await front()).toEqual([TOTAL, '2 of 3']);
+  });
+
+  it('asks about a way that was seen again as about any other, and sends all that was one row', async () => {
+    const found = (id: string, known: string | null) => ({
+      id,
+      known,
+      when: `it is ${id}`,
+      ...steps(`Do ${id}.`),
+    });
+    const s = setup(
+      view({
+        ways: [INVOICE],
+        staged: [
+          task('1', 'Login page', [found('a', null), K]),
+          task('2', 'Export to Excel', [
+            found('b', 'staged:a'),
+            { ...K, id: 'l' },
+          ]),
+          task('3', 'Nightly import', [found('c', 'staged:b')]),
+        ],
+      }),
+      ACCEPT,
+    );
+    expect(await front()).toEqual(['When it is a', '1 of 2']);
+    expect(
+      screen.getByText(
+        'Shellie saw you work like this in 3 tasks, "Login page", "Export to Excel" and "Nightly import".',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.hover(
+      screen.getByRole('button', { name: 'Help: Seen in 3 tasks' }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /^How many different tasks showed this/,
+    );
+    await leave();
+    expect(await front()).toEqual([TOTAL, '2 of 2']);
+    const l = await look();
+    expect(l.getByText('A way you have, seen again')).toBeInTheDocument();
+    expect(
+      l.getByText(/again in 2 tasks, "Login page" and "Export to Excel"\.$/),
+    ).toBeInTheDocument();
+    expect(l.getByText('Write a test.')).toBeInTheDocument();
+    expect(
+      l.queryByRole('button', { name: 'Change the words first' }),
+    ).toBeNull();
+    await keep();
+    await put();
+    expect(accepts(s)).toEqual([
+      ['b1', [{ id: 'k' }, { id: 'l' }], ['a', 'b', 'c']],
+    ]);
+  });
+
+  it('does not ask about a way that was removed, and drops it with the rest', async () => {
+    const gone = { ...K, id: 'g', known: 'wiki/way-gone.md' };
+    const ways = [way('gone', { state: 'removed' })];
+    const s = setup({ ...only(N, gone), ways }, ACCEPT);
+    expect(await front()).toEqual([HEAD, '1 of 1']);
+    await keep();
+    await put();
+    expect(accepts(s)).toEqual([['b1', [{ id: 'n' }], ['g']]]);
+    show(s, { ...only(gone), ways });
+    expect(
+      await screen.findByText(
+        'The sessions showed only ways that were removed from the brain.',
+      ),
+    ).toBeInTheDocument();
+    await click('Leave them out');
+    expect(accepts(s)[1]).toEqual(['b1', [], ['g']]);
+  });
+
+  it('keeps what was said when it could not be put in', async () => {
+    setup(LOOK, {
+      'brain:ways:accept': () => {
+        throw new Error('The brain is busy.');
+      },
+    });
+    await look();
+    await keep();
+    await click('Finish here');
+    await put();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The brain is busy.',
+    );
+    expect(screen.getByText(/^1 kept, 0 left out\./)).toBeInTheDocument();
+  });
+
+  it('says what to check beside the buttons, and shows a new way with its steps', async () => {
+    setup(LOOK);
+    const l = await look();
+    expect(
+      l.getByText(
+        'Check that no step names a customer, a person or a real record: what you keep is shared with everyone on this brain.',
+      ),
+    ).toBeInTheDocument();
+    expect(l.getByText('Look at the queue.')).toBeInTheDocument();
+    expect(l.getByText('queue ls').tagName).toBe('CODE');
+    expect(l.getByText('Reaches another system')).toBeInTheDocument();
+    expect(
+      l.getByText(/Keep it and agents get it as an idea for similar work\./),
+    ).toBeInTheDocument();
+    for (const name of ['Keep it', 'Change the words first', 'Leave it out'])
+      expect(l.getByRole('button', { name })).toHaveAccessibleDescription(HEAD);
+    expect(l.getByRole('heading', { name: HEAD })).toHaveAccessibleDescription(
+      /^A new way/,
+    );
+  });
+
+  it('shows a change beside the way as the brain has it, and takes one change of a way at a time', async () => {
+    const s = setup(LOOK, {
+      'brain:ways:accept': () => {
+        s.now.view = { ...LOOK, staged: [task('2', 'Export to Excel', [Q])] };
+        return done;
+      },
+    });
+    await look();
+    await keep();
+    const group = (name: string) => screen.getByRole('group', { name });
+    expect(group('As the brain has it')).toHaveTextContent('Write a test.');
+    expect(group('As proposed')).toHaveTextContent('Ask the billing team.');
+    expect(group('As proposed')).toHaveTextContent(
+      'It no longer says how it ends well.',
+    );
+    // The when shows again only where it changes too.
+    expect(group('As proposed')).not.toHaveTextContent('When a total');
+    await keep();
+    // The other change of the same way: not now.
+    expect(group('As proposed')).toHaveTextContent('When a total is wrong');
+    expect(screen.getByText(/^You kept another change/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
+    await click('Decide later');
+    expect(
+      await screen.findByRole('heading', { name: 'You looked at everything' }),
+    ).toHaveFocus();
+    expect(
+      screen.getByText(/^1 change waits for another of the same way\./),
+    ).toBeInTheDocument();
+    await put();
+    expect(accepts(s)).toEqual([
+      ['b1', [{ id: 'n' }, { id: 'n2' }, { id: 'p' }], []],
+    ]);
+    // Asked about by itself, never taken by itself.
+    expect(await front()).toEqual([TOTAL, '1 of 1']);
+    expect(
+      screen.getByText('Waited for the change before it'),
+    ).toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await look()).getByRole('heading', { level: 4 })).toHaveFocus(),
+    );
+    expect(screen.queryByRole('button', { name: 'Finish here' })).toBeNull();
+    await leave();
+    await click('Leave them out');
+    expect(accepts(s)[1]).toEqual(['b1', [], ['q']]);
+  });
+
+  it('leaves out a change that waits for another, and takes the second instead of the first', async () => {
+    const s = setup(LOOK, ACCEPT);
+    await look();
+    await keep();
+    await keep();
+    await leave();
+    await click('Look again');
+    await keep();
+    await leave();
+    // The first is left out: the second can be kept now.
+    await keep();
+    await put();
+    expect(accepts(s)).toEqual([
+      ['b1', [{ id: 'n' }, { id: 'n2' }, { id: 'q' }], ['p']],
+    ]);
   });
 
   it('sends what stands in an open form, never the words from before', async () => {
-    const { args, count } = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
-    });
-    await tickBoth();
-    await userEvent.click(
-      (await row('New')).getByRole('button', { name: 'Change the words' }),
+    const s = setup(only(N), ACCEPT);
+    await look();
+    await keep();
+    await click('Look again');
+    await click('Change the words first');
+    expect(box('When')).toHaveFocus();
+    expect(screen.getByRole('form', { name: HEAD })).toBeInTheDocument();
+    fireEvent.change(box('When'), { target: { value: 'run `npm test`' } });
+    await click('Remove step 1');
+    await click('Finish here');
+    await put();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      `${HEAD}: A way needs at least one step. Or leave it out.`,
     );
-    fireEvent.change(box('When'), { target: { value: '' } });
-    await click('Add to the brain');
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Say when it applies. Or untick it.',
-    );
-    expect(count('brain:ways:accept')).toBe(0);
-    fireEvent.change(box('When'), { target: { value: 'an export is late' } });
-    expect(screen.queryByRole('alert')).toBeNull();
-    await click('Add to the brain');
-    expect(args('brain:ways:accept')?.[1]).toMatchObject([
-      { id: 'n', way: { when: 'an export is late' } },
-      { id: 'n2' },
-      { id: 'p' },
+    expect(accepts(s)).toEqual([]);
+    await click('Go to it');
+    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Go.' } });
+    await click('Finish here');
+    await put();
+    expect(accepts(s)).toEqual([
+      [
+        'b1',
+        [{ id: 'n', way: { when: 'run `npm test`', ...steps('Go.') } }],
+        [],
+      ],
     ]);
   });
 
-  it('keeps the words being typed when the brain changes', async () => {
-    const { emit, count } = setup(LOOK);
-    await userEvent.click(
-      (await row('New')).getByRole('button', { name: 'Change the words' }),
-    );
+  it('keeps the words being typed when the brain changes, and goes back to the button on Cancel', async () => {
+    const s = setup(LOOK);
+    await look();
+    await click('Change the words first');
     fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
-    const reads = count('brain:ways:view');
-    act(() => emit('brain:changed', { brainId: 'b1' }));
-    await waitFor(() => expect(count('brain:ways:view')).toBe(reads + 1));
+    const reads = s.count('brain:ways:view');
+    show(s, LATE);
+    await waitFor(() => expect(s.count('brain:ways:view')).toBe(reads + 1));
     expect(box('Step 1: what to do')).toHaveValue('Mine.');
+    // One came in before it: the person stays where they were.
+    expect(await front()).toEqual([HEAD, '2 of 4']);
     await click('Cancel');
     expect(screen.getByText('Look at the queue.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Change the words first' }),
+    ).toHaveFocus();
   });
 
   it('says what still waits, in rows, until none of it is listed', async () => {
-    const [first, second] = LOOK.staged;
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => {
-        s.now.view = {
-          ...LOOK,
-          staged: [{ ...first, ways: [first.ways[0]] }, second],
-        };
-        // The new way and the one that repeats it.
-        return { ways: 0, changes: 1, left: 2 };
-      },
+    const s = setup(only(N, N2), {
+      // The new way and the one that repeats it.
+      'brain:ways:accept': () => ({ ...done, left: 2 }),
     });
-    await tickBoth();
-    await click('Add to the brain');
+    await look();
+    await keep();
+    await put();
     expect(
       await screen.findByText('1 way still waits: try again.'),
     ).toBeInTheDocument();
-    s.now.view = { ...LOOK, staged: [{ ...second, ways: [second.ways[1]] }] };
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    expect(
+      screen.getByRole('button', { name: 'Put them in the brain' }),
+    ).toBeInTheDocument();
+    show(s, only(Q));
     await waitFor(() => expect(screen.queryByText(/still wait/)).toBeNull());
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
   });
 
   it('says so too when main does not list what waits, and lets go of the keyboard', async () => {
     const s = setup(LOOK, {
       'brain:ways:accept': () => {
         s.now.view = view({ ways: [] });
-        return { ways: 1, changes: 0, left: 2 };
+        return { ...done, left: 2 };
       },
     });
-    await tickBoth();
-    await click('Add to the brain');
+    await look();
+    await keep();
+    await keep();
+    await click('Finish here');
+    await put();
     expect(
       await screen.findByText(/^2 ways still wait: the page in the brain/),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Waits for your look')).toBeNull();
+    expect(screen.queryByText('Your look')).toBeNull();
     await waitFor(() =>
       expect(
         screen.getByRole('region', { name: 'Ways of working' }),
@@ -1839,182 +1950,61 @@ describe('BrainWays: the look', () => {
     );
   });
 
-  it('takes one change of a way at a time, and never the next by itself', async () => {
-    const s = setup(LOOK, {
+  it('neither sends nor drops a way that came in during the look, and asks about it', async () => {
+    const s = setup(only(N), {
       'brain:ways:accept': () => {
-        s.now.view = {
-          ...LOOK,
-          staged: [{ ...LOOK.staged[1], ways: [LOOK.staged[1].ways[1]] }],
-        };
-        return { ways: 1, changes: 1, left: 0 };
+        s.now.view = { ...LATE, staged: [LATE.staged[0]] };
+        return done;
       },
     });
-    await tickBoth();
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'n' }, { id: 'n2' }, { id: 'p' }],
-      [],
-    ]);
-    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
-    const next = (await row('Proposed changes')).getByRole('checkbox');
-    expect(next).toBeEnabled();
-    expect(next).not.toBeChecked();
-    expect(screen.queryByText(HELD)).toBeNull();
-    expect(screen.queryByText(/still wait/)).toBeNull();
-    expect(screen.getByText(WAITED)).toBeInTheDocument();
-    // There is nothing to press again: only a tick or an untick decides about it.
-    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
-    await userEvent.click(next);
-    expect(screen.queryByText(WAITED)).toBeNull();
-    await userEvent.click(next);
-    await click('Leave all of them out');
-    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
-    expect(calls[1].args).toEqual(['b1', [], ['q']]);
-  });
-
-  it('neither keeps nor drops a change that waited when Add is pressed again', async () => {
-    const [first, second] = LOOK.staged;
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => {
-        // The new way could not be added, so there is something to press again for.
-        s.now.view = {
-          ...LOOK,
-          staged: [{ ...first, ways: [first.ways[0]] }, second],
-        };
-        return { ways: 0, changes: 1, left: 2 };
-      },
-    });
-    await tickBoth();
-    await click('Add to the brain');
-    await screen.findByText(WAITED);
-    await click('Add to the brain');
-    // Also when the rest is left out.
-    await userEvent.click((await row('New')).getByRole('checkbox'));
-    await click('Leave out what you marked');
-    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
-    expect(calls.slice(1).map((c) => c.args)).toEqual([
-      ['b1', [{ id: 'n' }, { id: 'n2' }], []],
-      ['b1', [], ['n', 'n2']],
-    ]);
-  });
-
-  it('lets a person take the second change instead of the first', async () => {
-    const { args } = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
-    });
-    const first = (await row('Proposed changes')).getByRole('checkbox');
-    const second = (await row('Proposed changes', 1)).getByRole('checkbox');
-    await tick('New');
-    // Neither waits for the other before one is ticked.
-    expect(second).toBeEnabled();
-    await userEvent.click(first);
-    expect(second).toBeDisabled();
-    await userEvent.click(first);
-    expect(second).toBeEnabled();
-    expect(second).not.toBeChecked();
-    await userEvent.click(second);
-    // The first one again: the second waits for its turn, and is not ticked when it comes.
-    await userEvent.click(first);
-    expect(second).toBeDisabled();
-    await userEvent.click(first);
-    expect(second).not.toBeChecked();
-    await userEvent.click(second);
-    await click('Add to the brain');
-    expect(args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'n' }, { id: 'n2' }, { id: 'q' }],
-      ['p'],
-    ]);
-  });
-
-  it('neither sends nor drops a way that came in during the look', async () => {
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
-    });
-    await tickBoth();
-    s.now.view = LATE;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    expect(await screen.findByText('2 of 3 ticked')).toBeInTheDocument();
-    const late = await row('New');
-    expect(late.getByRole('checkbox')).not.toBeChecked();
-    expect(late.getByText('New since you opened this')).toBeInTheDocument();
-    expect(screen.getAllByText('New since you opened this')).toHaveLength(1);
+    await look();
+    await keep();
+    show(s, { ...LATE, staged: [LATE.staged[0], ...only(N).staged] });
     expect(
-      screen.getByText(
-        '1 way came in since you opened this. It stays here until you tick it or leave it out.',
-      ),
+      await screen.findByRole('heading', { name: 'You decided about 1 of 2' }),
     ).toBeInTheDocument();
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'n' }, { id: 'n2' }, { id: 'p' }],
-      [],
-    ]);
-  });
-
-  it('takes a way that came in once it was ticked, without its mark', async () => {
-    const s = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
-    });
-    await tickBoth();
-    s.now.view = LATE;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    await screen.findByText('New since you opened this');
-    const box = (await row('New')).getByRole('checkbox');
-    await userEvent.click(box);
-    expect(screen.queryByText('New since you opened this')).toBeNull();
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')?.[1]).toContainEqual({ id: 'late' });
-    // Touched and left unticked, it is dropped like any other.
-    await userEvent.click(box);
-    await click('Add to the brain');
-    const calls = s.calls.filter((c) => c.channel === 'brain:ways:accept');
-    expect(calls[1].args[2]).toEqual(['late']);
+    expect(screen.getByText(/^1 more waits\. It stays here/)).toBeVisible();
+    await put();
+    expect(accepts(s)).toEqual([['b1', [{ id: 'n' }], []]]);
+    expect(await front()).toEqual(['When it came in late', '1 of 1']);
+    expect(screen.getByText('New since you opened this')).toBeInTheDocument();
+    await leave();
+    await click('Leave them out');
+    expect(accepts(s)[1]).toEqual(['b1', [], ['late']]);
   });
 
   it('does not call new what came in before the tab was first shown', async () => {
     const s = setup(view());
-    await section('Pinned · 1');
+    await filter('Your rules · 1');
     s.rerender(<Host shown={false} />);
-    s.now.view = LOOK;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    await screen.findByRole('checkbox', { name: /late/, hidden: true });
+    show(s, LOOK);
+    await screen.findByText('Your look');
     s.rerender(<Host shown />);
-    expect(await screen.findByText('0 of 3 ticked')).toBeInTheDocument();
+    expect(await front()).toEqual([HEAD, '1 of 3']);
     expect(screen.queryByText('New since you opened this')).toBeNull();
   });
 
-  /** One proposed change of the invoice way, to these steps. */
-  const proposing = (to: WayRow['steps']): WaysView => ({
-    ...LOOK,
-    staged: [
-      {
-        ...LOOK.staged[0],
-        ways: [{ ...LOOK.staged[0].ways[1], steps: to, ends: INVOICE.ends }],
-      },
-    ],
-  });
-  const columns = async () => {
-    const r = await row('Proposed changes');
-    return ['As the brain has it', 'As proposed'].map((name) =>
-      within(within(r.getByRole('group', { name })).getByRole('list'))
+  const columns = () =>
+    ['As the brain has it', 'As proposed'].map((name) =>
+      within(within(screen.getByRole('group', { name })).getByRole('list'))
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     );
-  };
 
   it('marks what differs in a proposed change', async () => {
     setup(
-      view(
-        proposing([
+      only({
+        ...P,
+        ends: INVOICE.ends,
+        steps: [
           { ...INVOICE.steps[0], needs: 'Another sign-in.' },
           INVOICE.steps[1],
           { do: 'Tell the reporter.', needs: '', outside: false },
-        ]),
-      ),
+        ],
+      }),
     );
-    const [now, then] = await columns();
+    await look();
+    const [now, then] = columns();
     expect(now.map((t) => /Left out/.test(t))).toEqual([false, false, true]);
     expect(then.map((t) => /Changed|New/.exec(t)?.[0])).toEqual([
       'Changed',
@@ -2025,530 +2015,242 @@ describe('BrainWays: the look', () => {
   });
 
   it('says so when only the order of the steps differs', async () => {
-    setup(view(proposing(INVOICE.steps.toReversed())));
-    const all = (await columns()).flat().join();
-    expect(all).not.toMatch(/Left out|Changed|New/);
+    setup(
+      only({ ...P, ends: INVOICE.ends, steps: INVOICE.steps.toReversed() }),
+    );
+    await look();
+    expect(columns().flat().join()).not.toMatch(/Left out|Changed|New/);
     expect(
       screen.getByText('The same steps, in another order.'),
     ).toBeInTheDocument();
   });
 
-  it('sends a proposed change as edited, and drops an edited one that is unticked', async () => {
-    const { args, count, emit } = setup(LOOK, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
+  it('is as it was after another screen: the place, the choices and the words', async () => {
+    const s = setup(LOOK, ACCEPT);
+    await look();
+    await click('Change the words first');
+    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Kept.' } });
+    await click('Keep it with these words');
+    await click('Change the words first');
+    fireEvent.change(box('Step 1: what to do'), {
+      target: { value: 'Being typed.' },
     });
-    const edit = async (list: string, what: string) => {
-      const r = await row(list);
-      await userEvent.click(
-        r.getByRole('button', { name: 'Change the words' }),
-      );
-      fireEvent.change(box('Step 1: what to do'), { target: { value: what } });
-      await click('Done');
-    };
-    await edit('New', 'Look twice.');
-    await edit('Proposed changes', 'Ask the team.');
-    // What was made of them stands when the brain changes.
-    const reads = count('brain:ways:view');
-    act(() => emit('brain:changed', { brainId: 'b1' }));
-    await waitFor(() => expect(count('brain:ways:view')).toBe(reads + 1));
-    expect(screen.getByText('Look twice.')).toBeInTheDocument();
-    expect(screen.getByText('Ask the team.')).toBeInTheDocument();
-    await userEvent.click((await row('New')).getByRole('checkbox'));
-    await click('Add to the brain');
-    expect(args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: 'p', way: { when: INVOICE.when, ...steps('Ask the team.') } }],
-      ['n', 'n2'],
-    ]);
-  });
-
-  it('names a form by the way it changes', async () => {
-    setup(LOOK);
-    await userEvent.click(
-      (await row('New')).getByRole('button', { name: 'Change the words' }),
-    );
-    expect(
-      screen.getByRole('form', { name: 'When the export of Acme is late' }),
-    ).toBeInTheDocument();
-    await press('When a total on an invoice is wrong', 'Change');
-    expect(
-      screen.getByRole('form', {
-        name: 'When a total on an invoice is wrong',
-      }),
-    ).toBeInTheDocument();
-  });
-
-  it('shows code in the line that says what a way lacks', async () => {
-    const [first] = LOOK.staged;
-    setup({
-      ...LOOK,
-      staged: [
-        { ...first, ways: [{ ...first.ways[0], when: 'run `npm test`' }] },
-      ],
-    });
-    await tick('New');
-    await userEvent.click(
-      (await row('New')).getByRole('button', { name: 'Change the words' }),
-    );
-    await click('Remove step 1');
-    await click('Add to the brain');
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent(
-      'When run npm test: A way needs at least one step. Or untick it.',
-    );
-    expect(within(alert).getByText('npm test').tagName).toBe('CODE');
-  });
-
-  it('says what the ticked figure counts', async () => {
-    setup(LOOK);
-    await userEvent.hover(
-      await screen.findByRole('button', { name: 'Help: What is ticked' }),
-    );
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted, nor is a row that is no longer possible.A way you leave out is gone for good. Shellie will not propose a way for the same situation again on this computer. One you have not touched stays here.',
-    );
-  });
-
-  /** The look with a way that came in during it. */
-  const withLate = async (over: FakeHandlers = {}) => {
-    const s = setup(LOOK, over);
-    await tickBoth();
-    s.now.view = LATE;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    await screen.findByText('New since you opened this');
-    return s;
-  };
-  const accepts = (s: ReturnType<typeof setup>) =>
-    s.calls.filter((c) => c.channel === 'brain:ways:accept').map((c) => c.args);
-
-  it('has no button to press again when only a way that came in is left', async () => {
-    const s = await withLate({
-      'brain:ways:accept': () => {
-        s.now.view = { ...LATE, staged: [LATE.staged[0]] };
-        return { ways: 1, changes: 1, left: 0 };
-      },
-    });
-    await click('Add to the brain');
-    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
-    expect(screen.getByText(/^1 way came in since/)).toBeInTheDocument();
-    // The button that had the keyboard is gone.
-    await waitFor(() =>
-      expect(
-        screen.getByRole('heading', { name: 'Waits for your look' }),
-      ).toHaveFocus(),
-    );
-    // Ticked and unticked, a person said it: now it can be left out.
-    const late = (await row('New')).getByRole('checkbox');
-    await userEvent.click(late);
-    await userEvent.click(late);
-    await click('Leave all of them out');
-    expect(accepts(s)[1]).toEqual(['b1', [], ['late']]);
-  });
-
-  it('is as it was after another screen: ticks, late ways and words', async () => {
-    const s = await withLate();
-    const edit = async (at: number, what: string) => {
-      await userEvent.click(
-        (await row('New', at)).getByRole('button', {
-          name: 'Change the words',
-        }),
-      );
-      fireEvent.change(box('Step 1: what to do'), { target: { value: what } });
-    };
-    await edit(1, 'Kept.');
-    await click('Done');
-    await userEvent.click((await row('New', 1)).getByRole('checkbox'));
-    await edit(1, 'Being typed.');
     s.unmount();
     render(<Host shown />);
-    expect(await screen.findByText('1 of 3 ticked')).toBeInTheDocument();
-    const late = await row('New');
-    expect(late.getByRole('checkbox')).not.toBeChecked();
-    expect(late.getByText('New since you opened this')).toBeInTheDocument();
-    // The first box is the row's tick; the others are in its open form.
-    expect((await row('New', 1)).getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(await front()).toEqual([TOTAL, '2 of 3']);
     expect(box('Step 1: what to do')).toHaveValue('Being typed.');
     await click('Cancel');
+    await click('Back');
     expect(screen.getByText('Kept.')).toBeInTheDocument();
+    expect(screen.getByText(/You kept this\./)).toBeInTheDocument();
   });
 
   it('keeps what a person said of a row that is not listed for a moment', async () => {
-    const [first] = LOOK.staged;
-    const only: WaysView = {
-      ...LOOK,
-      staged: [{ ...first, ways: [first.ways[0]] }],
-    };
-    const s = setup(only, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 0, left: 0 }),
-    });
-    const flicker = async () => {
-      s.now.view = view({ ways: [INVOICE] });
-      act(() => s.emit('brain:changed', { brainId: 'b1' }));
-      await waitFor(() =>
-        expect(screen.queryByText('Waits for your look')).toBeNull(),
-      );
-      s.now.view = only;
-      act(() => s.emit('brain:changed', { brainId: 'b1' }));
-      return (await row('New')).getByRole('checkbox');
-    };
-    // Its own words stay with the tick: else Add would send those from before.
-    await userEvent.click(
-      (await row('New')).getByRole('button', { name: 'Change the words' }),
-    );
+    const s = setup(only(N), ACCEPT);
+    await look();
+    await click('Change the words first');
     fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
-    await click('Done');
-    expect(await flicker()).toBeChecked();
-    expect(screen.getByText('Mine.')).toBeInTheDocument();
-    await tick('New');
-    expect(await flicker()).not.toBeChecked();
-    expect(screen.queryByText('New since you opened this')).toBeNull();
-    // Unticked, not untouched: it can be left out.
-    await click('Leave all of them out');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['n']]);
+    await click('Keep it with these words');
+    show(s, view({ ways: [INVOICE] }));
+    await screen.findByText('Nothing waits for you');
+    show(s, only(N));
+    await screen.findByText(/^1 kept, 0 left out\./);
+    await put();
+    expect(accepts(s)[0][1]).toMatchObject([
+      { id: 'n', way: { steps: [{ do: 'Mine.' }] } },
+    ]);
   });
 
-  it('forgets a row that is no longer among those listed, sent or not', async () => {
+  it('forgets a row that is no longer among those listed', async () => {
     const s = setup(LOOK);
-    await tick('New');
+    await look();
+    await keep();
     // Taken in another window: only the changes are left.
-    const [first, second] = LOOK.staged;
-    s.now.view = {
-      ...LOOK,
-      staged: [
-        { ...first, ways: [first.ways[1]] },
-        { ...second, ways: [second.ways[1]] },
-      ],
-    };
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    await waitFor(() =>
-      expect(screen.queryByRole('list', { name: 'New' })).toBeNull(),
-    );
-    s.now.view = LOOK;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    expect((await row('New')).getByRole('checkbox')).not.toBeChecked();
+    show(s, only(P, Q));
+    await waitFor(async () => expect(await front()).toEqual([TOTAL, '1 of 2']));
+    show(s, LOOK);
+    await waitFor(async () => expect(await front()).toEqual([TOTAL, '2 of 3']));
+    await click('Back');
+    expect(screen.queryByText(/You kept this/)).toBeNull();
     expect(screen.getByText('New since you opened this')).toBeInTheDocument();
   });
 
   it('forgets a row once it was sent: the page seen again later is asked about anew', async () => {
-    const again: WaysView = {
-      ...LOOK,
-      staged: [
-        {
-          ...LOOK.staged[0],
-          ways: [
-            { id: 'k', known: INVOICE.page, when: '', steps: [], ends: '' },
-          ],
-        },
-      ],
-    };
-    const s = setup(again, {
+    const s = setup(only(K), {
       'brain:ways:accept': () => {
         s.now.view = view({ ways: [INVOICE] });
-        return { ways: 0, changes: 0, left: 0 };
+        return done;
       },
     });
-    const name = 'Already in the brain, seen again';
-    await tick(name);
-    await click('Leave all of them out');
-    await waitFor(() =>
-      expect(screen.queryByText('Waits for your look')).toBeNull(),
-    );
-    s.now.view = again;
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
+    await look();
+    await leave();
+    await click('Leave them out');
+    await screen.findByText('Nothing waits for you');
+    show(s, only(K));
+    expect(await front()).toEqual([TOTAL, '1 of 1']);
+    expect(screen.queryByText(/You left this out/)).toBeNull();
     expect(screen.queryByText('New since you opened this')).toBeNull();
-  });
-
-  it('keeps a way that came in late while its words are open, and ticks it on Done', async () => {
-    const s = await withLate({
-      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
-    });
-    const open = async () =>
-      userEvent.click(
-        (await row('New')).getByRole('button', { name: 'Change the words' }),
-      );
-    await open();
-    expect(screen.getByText('New since you opened this')).toBeInTheDocument();
-    await click('Cancel');
-    await click('Add to the brain');
-    const sent = () => JSON.stringify(accepts(s).at(-1));
-    expect(sent()).not.toContain('late');
-    await open();
-    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
-    await click('Done');
-    expect((await row('New')).getByRole('checkbox')).toBeChecked();
-    expect(screen.queryByText('New since you opened this')).toBeNull();
-    await click('Add to the brain');
-    expect(accepts(s).at(-1)?.[1]).toContainEqual({
-      id: 'late',
-      way: { when: 'it came in late', ...steps('Mine.') },
-    });
-  });
-
-  /** The weekly look proposes to make one way of the invoice way and two others. */
-  const MERGE = view({
-    ways: [
-      INVOICE,
-      way('dispute', { record: record(2, { good: 1, mixed: 1 }) }),
-      way('refund'),
-    ],
-    staged: [
-      {
-        id: 'w',
-        work: 'reflect-2026-w52',
-        title: 'The weekly look at the ways',
-        from: 'reflect',
-        ways: [
-          {
-            id: 'm',
-            known: INVOICE.page,
-            when: INVOICE.when,
-            steps: [],
-            ends: '',
-            merge: {
-              keep: INVOICE.page,
-              drop: ['wiki/way-dispute.md', 'wiki/way-refund.md'],
-            },
-          },
-        ],
-      },
-    ],
-  });
-  const again = (page: string) => ({
-    id: 's9',
-    work: 'item-9',
-    title: 'Nightly import',
-    from: 'finish' as const,
-    ways: [{ id: 'k', known: page, when: '', steps: [], ends: '' }],
-  });
-  const ONE_WAY = 'Make one way of these';
-
-  it('lists the groups in order, each with its rows', async () => {
-    setup({
-      ...LOOK,
-      ways: MERGE.ways,
-      staged: [again(INVOICE.page), ...MERGE.staged, ...LOOK.staged],
-    });
-    const look = within(await section('Waits for your look'));
-    expect(
-      look.getAllByRole('heading', { level: 3 }).map((h) => h.textContent),
-    ).toEqual([
-      'New',
-      'Proposed changes',
-      ONE_WAY,
-      'Already in the brain, seen again',
-    ]);
   });
 
   it('shows what one way would be made of', async () => {
     setup(MERGE);
-    const r = await row(ONE_WAY);
+    const l = await look();
+    expect(l.getByRole('heading', { name: TOTAL })).toBeInTheDocument();
     expect(
-      r.getByRole('checkbox', { name: `When ${INVOICE.when}` }),
-    ).not.toBeChecked();
-    expect(r.getByText('Write a test.')).toBeInTheDocument();
-    expect(r.getByText('Would be folded into it:')).toBeInTheDocument();
-    const other = r.getByRole('listitem', { name: 'When it is dispute' });
+      l.getByText(
+        'The weekly look at the ways found that these 3 ways describe one situation.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      l.getByText(/Keep it and the other 2 are folded into the first\./),
+    ).toBeInTheDocument();
+    expect(l.getByText('Write a test.')).toBeInTheDocument();
+    expect(l.getByText('Would be folded into it:')).toBeInTheDocument();
+    const other = l.getByRole('listitem', { name: 'When it is dispute' });
     expect(other).toHaveTextContent(
       'Used in 2 tasks: 1 accepted as it was, 1 after changes.',
     );
     expect(
-      r.getByRole('listitem', { name: 'When it is refund' }),
+      l.getByRole('listitem', { name: 'When it is refund' }),
     ).toHaveTextContent('Not used in a task yet.');
-    const steps = within(other).getByText('Do what dispute asks.');
-    expect(steps).not.toBeVisible();
+    const hidden = within(other).getByText('Do what dispute asks.');
+    expect(hidden).not.toBeVisible();
     await userEvent.click(within(other).getByText('Show steps'));
-    expect(steps).toBeVisible();
-    expect(r.getByText('From the weekly look at the ways')).toBeInTheDocument();
-    expect(r.queryByText(/^Seen in/)).toBeNull();
-    expect(r.queryByRole('button', { name: 'Change the words' })).toBeNull();
+    expect(hidden).toBeVisible();
+    expect(
+      l.queryByRole('button', { name: 'Change the words first' }),
+    ).toBeNull();
     await userEvent.hover(
-      screen.getByRole('button', { name: `Help: ${ONE_WAY}` }),
+      l.getByRole('button', { name: 'Help: Ways that say the same' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       /^The other ways are kept as removed pages\. What was seen and used of them counts for the way that stays\. You can put one back from Removed\.$/,
     );
   });
 
-  it('never merges what nobody ticked', async () => {
-    const s = setup(
-      { ...MERGE, staged: [...MERGE.staged, again(INVOICE.page)] },
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
-    );
-    expect(await screen.findByText('1 of 2 ticked')).toBeInTheDocument();
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], []]);
-  });
-
-  it('merges what was ticked, and leaves out what was left out', async () => {
-    const s = setup(MERGE, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 1, left: 0 }),
-    });
-    await row(ONE_WAY);
-    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
-    await tick(ONE_WAY);
-    await click('Add to the brain');
-    expect(accepts(s).at(-1)).toEqual(['b1', [{ id: 'm' }], []]);
-    await userEvent.click(
-      (await row(ONE_WAY)).getByRole('button', { name: /^Leave out/ }),
-    );
-    await click('Leave all of them out');
-    expect(accepts(s).at(-1)).toEqual(['b1', [], ['m']]);
-  });
-
-  it('says that a merge is no longer possible, which can only be left out', async () => {
-    const s = setup(MERGE, {
-      'brain:ways:accept': () => ({ ways: 0, changes: 0, left: 0 }),
-    });
-    await row(ONE_WAY);
-    await tick(ONE_WAY);
-    s.now.view = {
+  it('says that a merge is no longer possible, which can only be left out, and does not come back kept', async () => {
+    const s = setup(MERGE, ACCEPT);
+    const lost = {
       ...MERGE,
       ways: MERGE.ways.map((w) =>
-        w.page === 'wiki/way-refund.md' ? { ...w, state: 'removed' } : w,
+        w.page === 'wiki/way-refund.md'
+          ? { ...w, state: 'removed' as const }
+          : w,
       ),
     };
-    act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    await screen.findByText('No longer possible');
-    const r = await row(ONE_WAY);
-    expect(r.getByRole('checkbox')).toBeDisabled();
-    expect(r.getByRole('checkbox')).not.toBeChecked();
-    expect(screen.queryByText(/ticked$/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
-    await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
-    await click('Leave all of them out');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['m']]);
+    await look();
+    await keep();
+    show(s, lost);
+    expect(
+      await screen.findByText(/^This is no longer possible:/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
+    show(s, MERGE);
+    await screen.findByRole('button', { name: 'Keep it' });
+    expect(screen.queryByText(/You kept this/)).toBeNull();
+    show(s, lost);
+    await screen.findByText(/^This is no longer possible:/);
+    await leave();
+    await click('Leave them out');
+    expect(accepts(s)).toEqual([['b1', [], ['m']]]);
   });
 
-  it('does not come back ticked when a merge is possible once more', async () => {
-    const s = setup(MERGE);
-    await row(ONE_WAY);
-    await tick(ONE_WAY);
-    expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
-    const show = (now: WaysView) => {
-      s.now.view = now;
-      act(() => s.emit('brain:changed', { brainId: 'b1' }));
-    };
-    show({
-      ...MERGE,
-      ways: MERGE.ways.map((w) =>
-        w.page === 'wiki/way-refund.md' ? { ...w, state: 'removed' } : w,
-      ),
-    });
-    await screen.findByText('No longer possible');
-    show(MERGE);
-    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
-    expect((await row(ONE_WAY)).getByRole('checkbox')).not.toBeChecked();
-    expect(screen.queryByText(/came in since/)).toBeNull();
-  });
-
-  it('says that a change was for a way that has since been folded, and shows a sighting under the way it went into', async () => {
+  it('says that a change was for a way that has since been folded, and shows what was seen under the way it went into', async () => {
     const s = setup(
       {
-        ...LOOK,
+        ...only(P, K),
         ways: [
           { ...INVOICE, state: 'removed', into: 'wiki/way-kept.md' },
           way('kept'),
         ],
-        staged: [
-          {
-            ...LOOK.staged[0],
-            ways: LOOK.staged[0].ways.filter((w) => w.id === 'p'),
-          },
-          again(INVOICE.page),
-        ],
       },
-      { 'brain:ways:accept': () => ({ ways: 1, changes: 0, left: 0 }) },
+      ACCEPT,
     );
-    const seen = await row('Already in the brain, seen again');
+    const l = await look();
     expect(
-      seen.getByRole('checkbox', { name: 'When it is kept' }),
-    ).toBeChecked();
-    const r = await row('Proposed changes');
-    expect(
-      r.getByText(
-        'This change was for a way that has since been folded into another.',
-      ),
+      l.getByText(/for a way that has since been folded into another\./),
     ).toBeInTheDocument();
-    expect(r.getByRole('checkbox')).toBeDisabled();
-    expect(r.queryByRole('button', { name: 'Change the words' })).toBeNull();
-    expect(r.queryByText('As proposed')).toBeNull();
-    expect(screen.getByText('1 of 1 ticked')).toBeInTheDocument();
-    await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], ['p']]);
+    expect(l.queryByRole('button', { name: /^(Keep|Change)/ })).toBeNull();
+    expect(l.queryByText('As proposed')).toBeNull();
+    await click('Decide later');
+    expect(await front()).toEqual(['When it is kept', '2 of 2']);
+    await keep();
+    await click('Look at the rest');
+    await leave();
+    await click('Finish here');
+    await put();
+    expect(accepts(s)).toEqual([['b1', [{ id: 'k' }], ['p']]]);
   });
 
   it.each([
-    [
-      'person',
-      "The agent's own route. You did not ask for it; its pull request was merged without a change asked. Read each step.",
-    ],
-    [
-      'bot',
-      "A bot's own route. Nobody asked for it; its pull request was merged without a change asked. Read each step.",
-    ],
+    ['person', "The agent's own route", /^You did not ask for it; its/],
+    ['bot', "A bot's own route", /^Nobody asked for it; its/],
   ] as const)(
-    "says of an own route of a %s's agent what it is, and takes it as any other",
-    async (ownBy, line) => {
-      const [first] = LOOK.staged;
-      const s = setup({
-        ...LOOK,
-        staged: [
-          {
-            ...first,
-            ways: [{ ...first.ways[0], own: true, ownBy }, first.ways[1]],
-          },
-        ],
-      });
-      const fresh = await row('New');
-      const label = fresh.getByText(line);
-      expect(label).not.toHaveClass('muted');
-      expect(label).not.toHaveClass('small');
+    "says of an own route of a %s's agent what it is, in full and in plain sight",
+    async (ownBy, kind, why) => {
+      setup(only({ ...N, own: true, ownBy }));
+      const l = await look();
+      const line = l.getByText(why);
+      expect(line).toHaveTextContent(
+        'its pull request was merged without a change asked. Read each step. It was taken in 1 task, "Login page".',
+      );
+      for (const el of [l.getByText(kind), line]) {
+        expect(el).not.toHaveClass('muted');
+        expect(el).not.toHaveClass('small');
+      }
+      expect(l.getByText(kind)).toHaveClass('is-own');
       expect(
-        label.compareDocumentPosition(fresh.getAllByRole('list')[0]) &
+        line.compareDocumentPosition(l.getAllByRole('list')[0]) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect((await row('Proposed changes')).queryByText(line)).toBeNull();
-      expect(fresh.getByRole('checkbox')).not.toBeChecked();
+      expect(l.getByRole('button', { name: 'Keep it' })).toBeInTheDocument();
       expect(
-        fresh.getByRole('button', { name: 'Change the words' }),
+        l.getByRole('button', { name: 'Change the words first' }),
       ).toBeInTheDocument();
-      await userEvent.click(fresh.getByRole('checkbox'));
-      await click('Add to the brain');
-      expect(s.args('brain:ways:accept')).toEqual([
-        'b1',
-        [{ id: first.ways[0].id }],
-        [],
-      ]);
     },
   );
 
   it('says of a way from a review, and of a sharper one, where it comes from', async () => {
-    const [first] = LOOK.staged;
     setup({
       ...LOOK,
       staged: [
-        { ...first, from: 'review', ways: [first.ways[0]] },
-        {
-          ...MERGE.staged[0],
-          ways: [{ ...first.ways[1], when: 'a total on an invoice is wrong' }],
-        },
+        task('1', 'Login page', [N], 'review'),
+        task('w', WEEKLY, [P], 'reflect'),
       ],
     });
-    const fresh = await row('New');
+    const l = await look();
+    expect(l.getByText('From a review')).toBeInTheDocument();
     expect(
-      fresh.getByText('From the review of: Login page'),
+      l.getByText(
+        'A colleague asked for it in the review of "Login page". The words come from what they wrote on the pull request.',
+      ),
     ).toBeInTheDocument();
-    expect(fresh.queryByText(/^Seen in/)).toBeNull();
-    const change = await row('Proposed changes');
+    await leave();
     expect(
-      change.getByText('From the weekly look at the ways'),
+      screen.getByText(
+        'The weekly look at the ways proposes other words for it.',
+      ),
     ).toBeInTheDocument();
-    expect(change.queryByText(/The weekly look at the ways/)).toBeNull();
-    expect(
-      change.getByRole('button', { name: 'Change the words' }),
-    ).toBeInTheDocument();
+  });
+
+  it('says what the numbers at the end count', async () => {
+    setup(only(N));
+    await look();
+    await keep();
+    await userEvent.hover(
+      screen.getByRole('button', { name: 'Help: 1 kept, 0 left out.' }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'A way found in more than one task counts once.A way you leave out is gone for good. Shellie will not propose a way for the same situation again on this computer. One you said nothing about stays here.',
+    );
+  });
+
+  it('shows what waits while a training runs', async () => {
+    setup({
+      ...LOOK,
+      training: { state: 'running', done: 1, of: 4, reason: null },
+    });
+    await screen.findByText('Reading task 2 of 4');
+    expect(await front()).toEqual([HEAD, '1 of 3']);
   });
 });

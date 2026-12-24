@@ -72,18 +72,22 @@ const Host = () => (
   />
 );
 
+const rowOf = (when: string) =>
+  screen.getByRole('button', { name: RegExp(`^When ${when}`) });
+
 beforeEach(resetLooks);
 
 describe('BrainWays: what is drawn again', () => {
   it.each([
-    ['a card', 'When it is a', 'Change'],
-    ['a row of the look', 'When it is x', 'Change the words'],
+    ['a row', 'When it is a', 'Change'],
+    ['the look', 'When it is x', 'Change the words first'],
   ])(
-    'typing in the form of %s draws no other card or row',
+    'typing in the form of %s draws no other row',
     async (_what, name, button) => {
       installFakeApi({ 'brain:ways:view': () => VIEW });
       render(<Host />);
       await screen.findByText(name);
+      fireEvent.click(rowOf('it is a'));
       fireEvent.click(
         screen.getAllByRole('button', { name: button })[0] as HTMLElement,
       );
@@ -106,8 +110,9 @@ describe('BrainWays: what is drawn again', () => {
     const reads = () =>
       fake.calls.filter((c) => c.channel === 'brain:ways:view').length;
     expect(reads()).toBe(1);
+    fireEvent.click(rowOf('it is a'));
     await userEvent.click(
-      screen.getAllByRole('button', { name: 'Pin' })[0] as HTMLElement,
+      screen.getByRole('button', { name: 'Make it a rule' }),
     );
     // Longer than the wait after a reported change.
     await new Promise((r) => setTimeout(r, 400));
