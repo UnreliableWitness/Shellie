@@ -6,25 +6,170 @@ import {
   isWayPage,
   isWayPath,
   isWaysFile,
+  isWaysRecord,
+  isWayUseFile,
   sameSteps,
   sightingFile,
   stepsOf,
   stepsText,
+  useFile,
+  WayUseSchema,
+  wayRecord,
   wayState,
   waySlug,
   wayTitle,
   whenOf,
   branchWork,
   workKey,
+  type WayEnd,
   type WayStep,
+  type WayUse,
   readsAsSteps,
 } from './ways';
 
+const PAGE = 'wiki/way-ask.md';
+const day = (n: number) =>
+  `2026-12-${String(n).padStart(2, '0')}T09:00:00.000Z`;
+/** One use of PAGE per end, each in its own work, a day apart from 1 December. */
+const ended = (...ends: (WayEnd | null)[]): WayUse[] =>
+  ends.map((end, i) => ({
+    format: 1,
+    work: `item-${i}`,
+    title: `Bug ${i}`,
+    at: day(i + 1),
+    install: 'aaaaaaaa',
+    by: 'person',
+    ways: [{ page: PAGE, steps: [], of: 0 }],
+    end,
+    endAt: end && day(i + 1),
+  }));
+
 describe('wayState', () => {
+  const state = (
+    uses: WayUse[],
+    set: Parameters<typeof wayState>[0] = null,
+    changed: string | null = null,
+  ) => wayState(set, uses, PAGE, changed);
+
   it('is what a person set, else worth trying', () => {
-    expect(wayState(null)).toBe('trying');
-    expect(wayState('pinned')).toBe('pinned');
-    expect(wayState('removed')).toBe('removed');
+    expect(state([])).toBe('trying');
+    expect(state([], 'pinned')).toBe('pinned');
+    expect(state([], 'removed')).toBe('removed');
+    const bad = ended('bad', 'bad', 'bad');
+    expect(state(bad, 'pinned')).toBe('pinned');
+    expect(state(bad, 'removed')).toBe('removed');
+  });
+
+  it('is proven after three good ends, not before', () => {
+    expect(state(ended('good', 'good', 'mixed', null))).toBe('trying');
+    expect(state(ended('good', 'good', 'good'))).toBe('proven');
+    expect(state(ended('good', 'good', 'good', 'bad', 'bad'))).toBe('proven');
+  });
+
+  it('is doubtful when the last three ends are bad, whatever came before', () => {
+    expect(state(ended('bad', 'bad'))).toBe('trying');
+    expect(state(ended('bad', 'bad', 'bad', null))).toBe('doubtful');
+    expect(state(ended('good', 'good', 'good', 'bad', 'bad', 'bad'))).toBe(
+      'doubtful',
+    );
+    expect(state(ended('bad', 'bad', 'bad', 'mixed'))).toBe('trying');
+  });
+
+  it('goes by when the work ended, not when it was done', () => {
+    const uses = ended('bad', 'bad', 'bad', 'good');
+    uses[0].endAt = day(20);
+    // The good one ended first, so the last three are bad.
+    uses[1].endAt = day(21);
+    uses[2].endAt = day(22);
+    expect(state(uses)).toBe('doubtful');
+    // Without the time of the end, the time of the work.
+    for (const u of uses) u.endAt = null;
+    expect(state(uses)).toBe('trying');
+  });
+
+  it('doubts only by work done after the way last changed; good ends keep counting', () => {
+    const bad = ended('bad', 'bad', 'bad');
+    expect(state(bad, null, day(4))).toBe('trying');
+    expect(state(bad, null, day(2))).toBe('trying');
+    expect(state(bad, null, '2026-11-30')).toBe('doubtful');
+    const both = ended('good', 'good', 'good', 'bad', 'bad', 'bad');
+    expect(state(both, null, day(7))).toBe('proven');
+  });
+
+  it("counts no other way's uses, and one work once", () => {
+    const uses = ended('bad', 'bad', 'bad');
+    expect(wayState(null, uses, 'wiki/way-other.md', null)).toBe('trying');
+    expect(state(uses.map((u) => ({ ...u, work: 'item-1' })))).toBe('trying');
+  });
+});
+
+describe('wayRecord', () => {
+  it('counts uses by how they ended', () => {
+    expect(
+      wayRecord(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
+    ).toEqual({ used: 5, good: 2, mixed: 1, bad: 1, open: 1, steps: [] });
+    expect(wayRecord('wiki/way-other.md', 1, ended('good'), null)).toEqual({
+      used: 0,
+      good: 0,
+      mixed: 0,
+      bad: 0,
+      open: 0,
+      steps: [{ followed: 0, of: 0 }],
+    });
+  });
+
+  it('counts work two computers did once: the one that ended, else the newest', () => {
+    const [done, open] = ended('good', null);
+    const twice = [open, { ...done, work: open.work }];
+    for (const uses of [twice, [...twice].reverse()])
+      expect(wayRecord(PAGE, 0, uses, null)).toMatchObject({
+        used: 1,
+        good: 1,
+        open: 0,
+      });
+    const older = { ...open, at: day(1), ways: [] };
+    for (const uses of [
+      [older, open],
+      [open, older],
+    ])
+      expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
+  });
+
+  it('counts steps only of uses of a way with as many steps', () => {
+    const uses = ended('good', 'bad', null, null).map((u, i) => ({
+      ...u,
+      ways: [
+        [{ page: PAGE, steps: [1, 2], of: 2 }],
+        [{ page: PAGE, steps: [2, 2], of: 2 }],
+        [{ page: PAGE, steps: [1, 2, 3], of: 3 }],
+        [{ page: PAGE, steps: [], of: 0 }],
+      ][i],
+    }));
+    expect(wayRecord(PAGE, 2, uses, null)).toMatchObject({
+      used: 4,
+      steps: [
+        { followed: 1, of: 2 },
+        { followed: 2, of: 2 },
+      ],
+    });
+  });
+
+  it('counts steps only of work done after the way last changed', () => {
+    const uses = ended('good', 'bad', null).map((u) => ({
+      ...u,
+      ways: [{ page: PAGE, steps: [1], of: 1 }],
+    }));
+    const of = (changed: string | null) => wayRecord(PAGE, 1, uses, changed);
+    const all = { used: 3, good: 1, bad: 1, open: 1 };
+    expect(of(null)).toMatchObject({ ...all, steps: [{ followed: 3, of: 3 }] });
+    expect(of(day(2))).toMatchObject({
+      ...all,
+      steps: [{ followed: 1, of: 1 }],
+    });
+    expect(of(day(3))).toMatchObject({
+      ...all,
+      steps: [{ followed: 0, of: 0 }],
+    });
   });
 });
 
@@ -181,6 +326,28 @@ describe('the files of ways of working', () => {
   it('knows the record of where a way was seen', () => {
     expect(isWaysFile('sources/ways/a.json')).toBe(true);
     expect(isWaysFile('sources/wayside.md')).toBe(false);
+  });
+
+  it('knows the record of how a way was used, apart from where it was seen', () => {
+    const [seen, used] = [
+      'sources/ways/a.json',
+      useFile('item-412', 'abcdef0123456789'),
+    ];
+    expect(used).toBe('sources/way-uses/item-412-abcdef01.json');
+    expect([seen, used].map(isWayUseFile)).toEqual([false, true]);
+    expect([seen, used].map(isWaysFile)).toEqual([true, false]);
+    expect([seen, used, 'sources/way.md'].map(isWaysRecord)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it('reads a use, and nothing of another format', () => {
+    const [use] = ended('good');
+    expect(WayUseSchema.parse(use)).toEqual(use);
+    expect(WayUseSchema.safeParse({ ...use, format: 2 }).success).toBe(false);
+    expect(WayUseSchema.safeParse({ ...use, end: 'fine' }).success).toBe(false);
   });
 
   it('knows a way page by its name', () => {

@@ -902,13 +902,14 @@ describe('removeSource', () => {
     );
   });
 
-  it("refuses a file of Shellie's record of ways", async () => {
-    await expect(
-      removeSource(git, dir, 'sources/ways/notes.md'),
-    ).rejects.toThrow(
-      'Shellie keeps this record of ways of working itself; it cannot be removed here',
-    );
-  });
+  it.each(['sources/ways/notes.md', 'sources/way-uses/notes.md'])(
+    "refuses a file of Shellie's record of ways: %s",
+    async (own) => {
+      await expect(removeSource(git, dir, own)).rejects.toThrow(
+        'Shellie keeps this record of ways of working itself; it cannot be removed here',
+      );
+    },
+  );
 });
 
 describe('removeSource after review', () => {

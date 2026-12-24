@@ -4,9 +4,12 @@ import {
   WAY_LIMITS,
   wayLine,
   whenOf,
+  type WayRecord,
+  type WayState,
   type WayStep,
   type WayWords,
 } from '../../../../shared/ways';
+import { plural } from '../../../../shared/text';
 
 /** A way's heading: the sentence its `when` completes. Never its title. */
 export const whenLine = (w: { when: string }): string => {
@@ -17,6 +20,30 @@ export const whenLine = (w: { when: string }): string => {
 /** How a way ends as it stands after "Ends well when". */
 export const endsOf = (s: string): string =>
   wayLine(s, WAY_LIMITS.ends).replace(/^(?:ends well )?when\s+/i, '');
+
+/** What a card says of its way's state. */
+export const STATE_WORDS: Record<WayState, string> = {
+  pinned: 'Pinned',
+  proven: 'Proven',
+  trying: 'Worth trying',
+  doubtful: 'Doubtful: not given to agents',
+  removed: 'Removed',
+};
+
+/** In how many tasks a way was used and how those ended; an end no task had is left out. */
+export function recordLine(r: WayRecord): string {
+  if (!r.used) return 'Not used in a task yet.';
+  const parts: [number, string][] = [
+    [r.good, r.good === 1 ? 'accepted as it was' : 'accepted as they were'],
+    [r.mixed, 'after changes'],
+    [r.bad, 'not accepted'],
+    [r.open, 'still open'],
+  ];
+  const said = parts
+    .filter(([n]) => n > 0)
+    .map(([n, words]) => `${n} ${words}`);
+  return `Used in ${plural(r.used, 'task')}: ${said.join(', ')}.`;
+}
 
 /** A step being changed: `key` tells it apart while it moves. */
 export type DraftStep = WayStep & { key: number };

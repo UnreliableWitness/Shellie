@@ -44,6 +44,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from './brainCommits';
 import { OUTSIDE_EDIT_MESSAGE } from './scrub';
 
@@ -104,6 +105,7 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     [AZURE_MESSAGE]: 'azure',
     [PROJECT_PAGES_MESSAGE]: 'projectDescribed',
     [WAYS_LEARNED_MESSAGE]: 'waysLearned',
+    [WAYS_USED_MESSAGE]: 'waysUsed',
     [WAY_SET_MESSAGE]: 'waySet',
     [WAY_CHANGED_MESSAGE]: 'wayChanged',
     [WAY_ADDED_MESSAGE]: 'wayAdded',

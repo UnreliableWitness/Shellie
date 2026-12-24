@@ -3,6 +3,8 @@
  * `{"ways":[{known,when,ends,quote,steps:[{do,needs,outside,lines}]}]}`, each entry judged on its own against the
  * numbered lines of the digest the agent was given. The quote shows that the person asked for it. It is used here only
  * and is in nothing this returns.
+ *
+ * Beside them, `"used":[{page,steps:[{n,lines}]}]`: the steps of the ways the work was given that were followed.
  */
 import { clip, oneLine } from '../../../shared/text';
 import {
@@ -166,21 +168,69 @@ type GivenStep = Omit<WayStep, 'outside'> & {
   lines: DigestLine[];
 };
 
+/** A way the work was given, with the numbers of its steps that were followed, from 1. */
+export type UsedWay = { page: string; steps: number[] };
+
+/** A whole number, also when it is written as text; null for anything else. */
+const wholeNumber = (v: unknown): number | null => {
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
+  return typeof n === 'number' && Number.isInteger(n) ? n : null;
+};
+
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const fieldsOf = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+
+/**
+ * Which steps of the given ways the answer says were followed. `given`: each page the agent was given, with its number
+ * of steps. A step counts when the way has it and one of its lines ran or is the agent's: what somebody only typed was
+ * not done. A way without such a step is left out. Null when the answer has no such list.
+ */
+export function usedAnswer(
+  raw: unknown,
+  o: { given: ReadonlyMap<string, number>; lines: readonly DigestLine[] },
+): UsedWay[] | null {
+  const { used } = fieldsOf(raw);
+  if (!Array.isArray(used)) return null;
+  const done = new Set(
+    o.lines.filter((l) => l.who !== 'Developer').map((l) => l.n),
+  );
+  const followed = new Map<string, Set<number>>();
+  for (const entry of used) {
+    const { page, steps } = fieldsOf(entry);
+    const of = typeof page === 'string' ? o.given.get(page) : undefined;
+    if (typeof page !== 'string' || of === undefined) continue;
+    for (const step of listOf(steps)) {
+      const { n: number, lines } = fieldsOf(step);
+      const n = wholeNumber(number);
+      if (n === null || n < 1 || n > of) continue;
+      if (!listOf(lines).some((l) => done.has(wholeNumber(l) ?? 0))) continue;
+      followed.set(page, (followed.get(page) ?? new Set()).add(n));
+    }
+  }
+  return [...followed].map(([page, steps]) => ({
+    page,
+    steps: [...steps].sort((a, b) => a - b),
+  }));
+}
+
 /**
  * The ways that hold. `known`: the steps of each page the agent was given, null for a waiting way; `lines`: the digest
  * it was shown. An entry is dropped (and counted) when its quote is not in something the person typed, `known` was not
  * given, or there are enough already; a new way also when it has no `when`, no step that holds, eight words in a row of
  * anything the person typed, or something between backticks in its `when` that nobody typed or ran (in its `ends`, only
  * those go). A known way loses only what it proposes to change then, and is still seen again; so it
- * is when no step of it is new or changed. Null when it is not the form's object.
+ * is when no step of it is new or changed. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
+ * the form's object.
  */
 export function waysAnswer(
   raw: unknown,
   o: {
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
+    given?: ReadonlyMap<string, number>;
   },
-): { ways: LearnedWay[]; dropped: number } | null {
+): { ways: LearnedWay[]; dropped: number; used: UsedWay[] } | null {
   const entries = (raw as { ways?: unknown } | null)?.ways;
   if (!Array.isArray(entries)) return null;
   const typed = o.lines.filter((l) => l.who === 'Developer');
@@ -208,21 +258,19 @@ export function waysAnswer(
   const allBacking = [...backing.values()];
 
   const givenSteps = (v: unknown): GivenStep[] =>
-    (Array.isArray(v) ? (v as unknown[]) : []).flatMap((step) => {
+    listOf(v).flatMap((step) => {
       if (!step || typeof step !== 'object') return [];
       const s = step as Record<string, unknown>;
       const what = plain(s.do);
       if (!what) return [];
-      const lines = Array.isArray(s.lines) ? (s.lines as unknown[]) : [];
       return [
         {
           do: what,
           needs: plain(s.needs),
           outside: typeof s.outside === 'boolean' ? s.outside : null,
-          lines: lines.flatMap((n) => {
-            const at = typeof n === 'string' && /^\d+$/.test(n) ? Number(n) : n;
-            return backing.get(at as number) ?? [];
-          }),
+          lines: listOf(s.lines).flatMap(
+            (n) => backing.get(wholeNumber(n) ?? 0) ?? [],
+          ),
         },
       ];
     });
@@ -327,5 +375,6 @@ export function waysAnswer(
     const way = judge(entry);
     if (way) ways.push(way);
   }
-  return { ways, dropped: entries.length - ways.length };
+  const used = o.given && usedAnswer(raw, { given: o.given, lines: o.lines });
+  return { ways, dropped: entries.length - ways.length, used: used ?? [] };
 }

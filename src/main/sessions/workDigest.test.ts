@@ -153,6 +153,21 @@ describe('workDigest', () => {
     expect(digest).not.toContain('## Session 3');
   });
 
+  it("takes a bot's sessions, in which nobody types, and none that is empty", () => {
+    const quiet = [dev('Build it.'), ran('Bash: npm test')];
+    expect(workDigest('t', [quiet], same)).toBeNull();
+    const digest = workDigest('t', [quiet, [], [ran('Read')]], same, {
+      bot: true,
+    })!;
+    expect(digest.lines.map((l) => [l.n, l.who])).toEqual([
+      [1, 'Developer'],
+      [2, 'Ran'],
+      [3, 'Ran'],
+    ]);
+    expect(digest.text).not.toContain('## Session 3');
+    expect(workDigest('t', [[]], same, { bot: true })).toBeNull();
+  });
+
   it('over the max drops the oldest agent turns, then Ran lines, never a Developer turn', () => {
     const turns: WorkTurn[] = [];
     for (let i = 0; i < 100; i++)

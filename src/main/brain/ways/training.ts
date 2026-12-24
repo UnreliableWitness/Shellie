@@ -45,7 +45,12 @@ import {
   type LearnedWork,
 } from './store';
 import type { createWaysHooks } from './waysHooks';
-import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
+import {
+  stagedKey,
+  workBy,
+  type WaysQueue,
+  type WorkToLearn,
+} from './WaysQueue';
 
 const NOT_A_WAY = 'That page is not a way of working.';
 const NOT_OFFERED =
@@ -338,7 +343,11 @@ export function createWaysActions(
       for (const f of loose) if (!(await inBrain(f.folder))) notPlaced.push(f);
       offered.set(b.id, notPlaced);
       const unread = d.queue.unread(b.id, works);
-      const waiting = new Set(d.queue.pending(b.id).map((w) => w.work));
+      const waiting = new Set(
+        d.queue
+          .pending(b.id)
+          .flatMap((w) => (workBy(w) === 'person' ? [w.work] : [])),
+      );
       const sessions = unread.flatMap((w) =>
         w.sessions.flatMap((s) => byId.get(`${s.agent}:${s.id}`) ?? []),
       );
@@ -519,7 +528,10 @@ export function createWaysActions(
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
         for (const [page, words] of changes)
-          await saveWay(d.git, b.path, page, words, today);
+          await saveWay(d.git, b.path, page, words, {
+            today,
+            at: at.toISOString(),
+          });
         const written = await keepLearnedMany(d.git, b.path, {
           install,
           today,
@@ -568,8 +580,12 @@ export function createWaysActions(
     save: async (b: AboutBrain, page: string, way: WayWords): Promise<void> => {
       const rel = wayPage(page);
       const words = sentWords(way);
+      const at = d.now();
       await withBrainGit(b.path, () =>
-        saveWay(d.git, b.path, rel, words, dayKey(d.now())),
+        saveWay(d.git, b.path, rel, words, {
+          today: dayKey(at),
+          at: at.toISOString(),
+        }),
       );
       event('changed', { ways: 1 });
     },

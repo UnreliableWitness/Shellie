@@ -12,6 +12,20 @@ export const WAYS_DIR = 'sources/ways/';
 /** Whether a brain-relative path is one of Shellie's records of where a way was seen. */
 export const isWaysFile = (rel: string): boolean => rel.startsWith(WAYS_DIR);
 
+/**
+ * Shellie's record of the work each way was followed in and how that work ended, one file per piece of work and install.
+ * A folder of its own: a Shellie from before it never rewrites these files.
+ */
+export const WAY_USES_DIR = 'sources/way-uses/';
+
+/** Whether a brain-relative path is one of Shellie's records of how ways were used. */
+export const isWayUseFile = (rel: string): boolean =>
+  rel.startsWith(WAY_USES_DIR);
+
+/** Whether a brain-relative path is in either of Shellie's records of ways: no source, and no one else's to change. */
+export const isWaysRecord = (rel: string): boolean =>
+  isWaysFile(rel) || isWayUseFile(rel);
+
 /** The `type:` of a way's page. */
 export const WAY_TYPE = 'shellieWay';
 
@@ -181,7 +195,8 @@ export const sameSteps = (
       s.outside === b[i].outside,
   );
 
-export type WayState = 'trying' | 'pinned' | 'removed';
+/** `pinned` and `removed` are a person's word; the others follow from the way's record (`wayState`). */
+export type WayState = 'trying' | 'proven' | 'doubtful' | 'pinned' | 'removed';
 
 /** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
 export const SightingSchema = z.object({
@@ -196,6 +211,77 @@ export const SightingSchema = z.object({
   ways: z.array(z.string()),
 });
 export type Sighting = z.infer<typeof SightingSchema>;
+
+/**
+ * How many good ends make a way proven, how many bad ones in a row make it doubtful, and for how many days a use is
+ * watched for its end.
+ */
+export const WAY_RECORD = { proven: 3, doubt: 3, watchDays: 60 } as const;
+
+/**
+ * How the work ended: its pull requests merged as they were (`good`) or after a change was asked (`mixed`), or one
+ * closed without merging or a bot's work taken over instead of used (`bad`).
+ */
+export type WayEnd = 'good' | 'mixed' | 'bad';
+
+/** A piece of work ways were followed in, by its key (`workKey`), on one computer, and how it ended. */
+export type WayUse = {
+  format: 1;
+  work: string;
+  title: string;
+  at: string;
+  /** As in a sighting: the first characters of the install id. */
+  install: string;
+  by: 'person' | 'bot';
+  /**
+   * The ways followed. `steps`: the numbers of the steps followed, from 1; `of`: how many steps the way had. None and 0
+   * when it is not known per step.
+   */
+  ways: { page: string; steps: number[]; of: number }[];
+  /** Null while the work has not ended. */
+  end: WayEnd | null;
+  endAt: string | null;
+};
+export const WayUseSchema: z.ZodType<WayUse> = z.object({
+  format: z.literal(1),
+  work: z.string(),
+  title: z.string(),
+  at: z.string(),
+  install: z.string(),
+  by: z.enum(['person', 'bot']),
+  ways: z.array(
+    z.object({
+      page: z.string(),
+      steps: z.array(z.number()),
+      of: z.number(),
+    }),
+  ),
+  end: z.enum(['good', 'mixed', 'bad']).nullable(),
+  endAt: z.string().nullable(),
+});
+
+/** How often a way was followed and how that work ended, each piece of work once. */
+export type WayRecord = {
+  used: number;
+  good: number;
+  mixed: number;
+  bad: number;
+  /** Uses without an end. */
+  open: number;
+  /** One entry per step of the way as it is now: in how many uses it was followed, out of those that say steps. */
+  steps: { followed: number; of: number }[];
+};
+
+/** A way a task was given, with the number of steps it had then (`Task.ways`). */
+export type GivenSteps = NonNullable<Task['ways']>[number];
+
+/** The ways of both, each page once: what `later` says of one wins. */
+export const joinGiven = (
+  earlier: readonly GivenSteps[],
+  later: readonly GivenSteps[],
+): GivenSteps[] => [
+  ...new Map([...earlier, ...later].map((w) => [w.page, w])).values(),
+];
 
 /** The key of the work done on a branch. */
 export const branchWork = (branch: string): string =>
@@ -225,6 +311,9 @@ export type WayRow = {
   /** How it ends well; '' when the page does not say. */
   ends: string;
   state: WayState;
+  record: WayRecord;
+  /** When a person last changed its words; null when nobody did, or before that was kept. */
+  changed: string | null;
   setByPerson: boolean;
   seenIn: { work: string; title: string }[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
@@ -298,15 +387,90 @@ export type WaysView = {
 export const WAYS_SKILLS_NOT_READY =
   'Update skills to learn ways of working in this brain.';
 
-/** What a person set; else a way is being tried. */
-export const wayState = (set: 'pinned' | 'removed' | null): WayState =>
-  set ?? 'trying';
+/** A time in milliseconds; 0 for none, or one that cannot be read. */
+const timeOf = (at: string | null): number => (at && Date.parse(at)) || 0;
+
+/** Whether use `a` says more than `b` of the same work: the one with an end, else the newer. */
+export const outranks = (a: WayUse, b: WayUse): boolean =>
+  (a.end === null) === (b.end === null)
+    ? timeOf(a.at) > timeOf(b.at)
+    : a.end !== null;
+
+/** One use per piece of work, though two computers did it: the one that outranks the others, the first of equals. */
+export function onePerWork(uses: readonly WayUse[]): WayUse[] {
+  const byWork = new Map<string, WayUse>();
+  for (const u of uses) {
+    const had = byWork.get(u.work);
+    if (!had || outranks(u, had)) byWork.set(u.work, u);
+  }
+  return [...byWork.values()];
+}
+
+const usesOf = (page: string, uses: readonly WayUse[]): WayUse[] =>
+  onePerWork(uses).filter((u) => u.ways.some((w) => w.page === page));
+
+/** Whether the use is of work done after the way last `changed`. */
+const isSince = (u: WayUse, changed: string | null): boolean =>
+  timeOf(u.at) > timeOf(changed);
+
+/** The record of the way on `page`, which has `stepCount` steps now and last `changed` then. */
+export function wayRecord(
+  page: string,
+  stepCount: number,
+  uses: readonly WayUse[],
+  changed: string | null,
+): WayRecord {
+  const own = usesOf(page, uses);
+  const count = (end: WayEnd | null) => own.filter((u) => u.end === end).length;
+  // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
+  const followed = own
+    .filter((u) => isSince(u, changed))
+    .map((u) => u.ways.find((w) => w.page === page))
+    .filter((w) => w?.of === stepCount)
+    .map((w) => new Set(w?.steps));
+  return {
+    used: own.length,
+    good: count('good'),
+    mixed: count('mixed'),
+    bad: count('bad'),
+    open: count(null),
+    steps: Array.from({ length: stepCount }, (_, i) => ({
+      followed: followed.filter((steps) => steps.has(i + 1)).length,
+      of: followed.length,
+    })),
+  };
+}
+
+/**
+ * What a person set. Else doubtful when the last ends of work done since the way `changed` are all bad, proven when
+ * enough work ended good, and being tried otherwise.
+ */
+export function wayState(
+  set: 'pinned' | 'removed' | null,
+  uses: readonly WayUse[],
+  page: string,
+  changed: string | null,
+): WayState {
+  if (set) return set;
+  const ended = usesOf(page, uses).filter((u) => u.end !== null);
+  const last = ended
+    .filter((u) => isSince(u, changed))
+    .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))
+    .slice(-WAY_RECORD.doubt);
+  if (last.length === WAY_RECORD.doubt && last.every((u) => u.end === 'bad'))
+    return 'doubtful';
+  const good = ended.filter((u) => u.end === 'good').length;
+  return good >= WAY_RECORD.proven ? 'proven' : 'trying';
+}
 
 /** What a sighting keeps of the install id. */
 export const installPart = (install: string): string => install.slice(0, 8);
 
 export const sightingFile = (work: string, install: string): string =>
   `${WAYS_DIR}${work}-${installPart(install)}.json`;
+
+export const useFile = (work: string, install: string): string =>
+  `${WAY_USES_DIR}${work}-${installPart(install)}.json`;
 
 const SLUG_MAX = 60;
 

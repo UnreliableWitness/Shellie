@@ -15,8 +15,8 @@ import {
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /**
- * A way as an agent gets it: `how` people here work (pinned), or one to `try`; in `full` with its steps, else only
- * named, with its page to open.
+ * A way as an agent gets it: `how` work goes well here (pinned or proven), or one to `try`; in `full` with its steps,
+ * else only named, with its page to open.
  */
 export type GivenWay = {
   page: string;
@@ -33,11 +33,11 @@ export type GivenWay = {
 /** How many ways a task is given. */
 export const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
 
-/** The ways of one state that fit the words, closest first, ranked among themselves only. */
+/** The ways in one state that fit the words, closest first. */
 function fitting(
   ways: WayRow[],
   words: string[],
-  state: 'pinned' | 'trying',
+  state: 'pinned' | 'proven' | 'trying',
 ): Omit<GivenWay, 'full'>[] {
   const given = new Map<string, Omit<GivenWay, 'full'>>();
   const docs: RankDoc[] = [];
@@ -56,7 +56,7 @@ function fitting(
       when,
       steps,
       ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
-      as: state === 'pinned' ? 'how' : 'try',
+      as: state === 'trying' ? 'try' : 'how',
       loose: w.loose,
     });
     docs.push({
@@ -72,10 +72,10 @@ function fitting(
 }
 
 /**
- * The ways that fit the work described by `texts`: pinned ways first, then those being tried, each ranked by title,
- * `when` and steps. The first `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The two
- * states are ranked apart, so a strong match among the ways being tried never cuts a weaker pinned one. A bot gets no
- * way whose page was not read as steps: what such a text reaches cannot be told.
+ * The ways that fit the work described by `texts`: pinned ways first, then proven ones, then those being tried, each
+ * ranked by title, `when` and steps; a doubtful or removed one is not given. The first `WAY_LIMITS.full` are given in
+ * full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong match never cuts a weaker one
+ * of an earlier state. A bot gets no way whose page was not read as steps: what such a text reaches cannot be told.
  */
 export function waysFor(
   ways: WayRow[],
@@ -84,7 +84,8 @@ export function waysFor(
 ): GivenWay[] {
   const words = rankWords(texts);
   const read = o.bot ? ways.filter((w) => !w.loose) : ways;
-  return [...fitting(read, words, 'pinned'), ...fitting(read, words, 'trying')]
+  return (['pinned', 'proven', 'trying'] as const)
+    .flatMap((state) => fitting(read, words, state))
     .slice(0, GIVEN)
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
@@ -107,8 +108,11 @@ const stepLines = (s: WayStep, n: number, bot: boolean): string => {
   return `${n}. ${s.do}${s.needs ? `\n   Needs: ${s.needs}` : ''}`;
 };
 
-const whenLine = (w: GivenWay): string =>
-  `When ${w.when}${w.as === 'try' ? ' (worth trying)' : ''}`;
+/** The headings the ways stand under, in the order they are given. */
+const HEADINGS = [
+  ['how', 'How work goes well here'],
+  ['try', 'Worth trying'],
+] as const;
 
 const wayLines = (w: GivenWay, bot: boolean): string[] => [
   ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
@@ -120,37 +124,54 @@ const wayLines = (w: GivenWay, bot: boolean): string[] => [
  * made from the cleaned way alone. The `type:` keeps it a way's page to whoever checks what a bot proposes.
  */
 export const botWayPage = (w: GivenWay): string =>
-  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[whenLine(w), ...wayLines(w, true)].join('\n')}\n`;
+  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[`When ${w.when}${w.as === 'try' ? ' (worth trying)' : ''}`, ...wayLines(w, true)].join('\n')}\n`;
+
+/**
+ * The given ways that `waysText` writes down, in full or by name. A bot gets no loose one, and one that is only named
+ * only with `pages`: the brain's own pages hold what it is not to read.
+ */
+export function toldWays(
+  given: GivenWay[],
+  o: { pages?: boolean; bot?: boolean } = {},
+): GivenWay[] {
+  return o.bot ? given.filter((w) => !w.loose && (w.full || o.pages)) : given;
+}
 
 /**
  * The ways as an agent reads them, '' when there are none. `pages` names the page of each way given in full too, for a
- * bot to cite. `bot`: a step that reaches another system is marked as not its to do, without a word of it. The ways
- * that are only named are left out for a bot without `pages`: the brain's own pages hold what it is not to read.
+ * bot to cite. `bot`: a step that reaches another system is marked as not its to do, without a word of it. Which of
+ * the given ways are written: `toldWays`.
  */
 export function waysText(
   given: GivenWay[],
   o: { pages?: boolean; bot?: boolean } = {},
 ): string {
   const bot = o.bot ?? false;
-  const ways = bot
-    ? given.filter((w) => !w.loose && (w.full || o.pages))
-    : given;
+  const ways = toldWays(given, o);
   if (!ways.length) return '';
   const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
-  for (const w of ways.filter((g) => g.full))
-    blocks.push(
-      [
-        `#### ${whenLine(w)}${o.pages ? ` (\`${w.page}\`)` : ''}`,
-        ...wayLines(w, bot),
-      ].join('\n'),
-    );
-  const named = ways.filter((g) => !g.full);
-  if (named.length)
-    blocks.push(
-      [
-        'Also, when you find yourself there:',
-        ...named.map((w) => `- When ${w.when} (\`${w.page}\`)`),
-      ].join('\n'),
-    );
+  for (const [as, heading] of HEADINGS) {
+    const under = ways.filter((g) => g.as === as);
+    if (!under.length) continue;
+    blocks.push(`#### ${heading}`);
+    const full = under.filter((g) => g.full);
+    for (const w of full)
+      blocks.push(
+        [
+          `##### When ${w.when}${o.pages ? ` (\`${w.page}\`)` : ''}`,
+          ...wayLines(w, bot),
+        ].join('\n'),
+      );
+    const named = under.filter((g) => !g.full);
+    if (named.length)
+      blocks.push(
+        [
+          full.length
+            ? 'Also, when you find yourself there:'
+            : 'When you find yourself there:',
+          ...named.map((w) => `- When ${w.when} (\`${w.page}\`)`),
+        ].join('\n'),
+      );
+  }
   return `${blocks.join('\n\n')}\n`;
 }

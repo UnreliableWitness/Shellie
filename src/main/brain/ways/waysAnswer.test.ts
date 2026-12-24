@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WAY_LIMITS, type WayStep } from '../../../shared/ways';
 import type { DigestLine } from '../../sessions/workDigest';
-import { asPlainWords, waysAnswer } from './waysAnswer';
+import { asPlainWords, usedAnswer, waysAnswer } from './waysAnswer';
 
 const SAID = 'call it first and look at what comes back';
 const TEXTS: [DigestLine['who'], string][] = [
@@ -50,10 +50,11 @@ const ask = (ways: unknown[]) =>
       lines,
     },
   );
-const NONE = { ways: [], dropped: 1 };
+const NONE = { ways: [], dropped: 1, used: [] };
 const again = (known: string) => ({
   ways: [{ known, when: '', ends: '', steps: [] }],
   dropped: 0,
+  used: [],
 });
 /** The steps of the one way that is kept. */
 const stepsFor = (...steps: unknown[]) => ask([way({ steps })])?.ways[0]?.steps;
@@ -85,6 +86,7 @@ describe('waysAnswer', () => {
         },
       ],
       dropped: 0,
+      used: [],
     });
   });
 
@@ -129,7 +131,7 @@ describe('waysAnswer', () => {
       { when: 'When … ?!' },
     ])
       expect(ask([way(over)]), JSON.stringify(over)).toEqual(NONE);
-    expect(ask(['x', null])).toEqual({ ways: [], dropped: 2 });
+    expect(ask(['x', null])).toEqual({ ways: [], dropped: 2, used: [] });
   });
 
   it('keeps needs whose every fragment is in a line of the step, `{…}` for any characters', () => {
@@ -434,6 +436,7 @@ describe('waysAnswer', () => {
         },
       ],
       dropped: 0,
+      used: [],
     });
   });
 
@@ -633,6 +636,80 @@ describe('waysAnswer', () => {
     const o = { known: new Map<string, null>(), lines };
     for (const raw of [null, 'x', [], {}, { ways: 'none' }, { ways: {} }])
       expect(waysAnswer(raw, o)).toBeNull();
-    expect(waysAnswer({ ways: [] }, o)).toEqual({ ways: [], dropped: 0 });
+    expect(waysAnswer({ ways: [] }, o)).toEqual({
+      ways: [],
+      dropped: 0,
+      used: [],
+    });
+  });
+});
+
+describe('the steps of given ways that were followed', () => {
+  const OTHER = 'wiki/way-small-steps.md';
+  const o = {
+    given: new Map([
+      [KNOWN, 2],
+      [OTHER, 3],
+    ]),
+    lines,
+  };
+  const used = (...ways: unknown[]) => usedAnswer({ used: ways }, o);
+  const one = (...steps: unknown[]) => used({ page: KNOWN, steps });
+
+  it('keeps a step with a line that ran, or one of the agent', () => {
+    expect(one({ n: 2, lines: [3] }, { n: 1, lines: ['2'] })).toEqual([
+      { page: KNOWN, steps: [1, 2] },
+    ]);
+  });
+
+  it('drops a step with lines that are not there, or only of the person', () => {
+    expect(one({ n: 1, lines: [99] })).toEqual([]);
+    expect(one({ n: 1, lines: [1, 4] })).toEqual([]);
+    expect(one({ n: 1, lines: [] }, { n: 1 })).toEqual([]);
+    // One line that shows it is enough.
+    expect(one({ n: 1, lines: [1, 99, 3] })).toEqual([
+      { page: KNOWN, steps: [1] },
+    ]);
+  });
+
+  it('drops a step the way does not have, and a way that was not given', () => {
+    for (const n of [0, 3, -1, 1.5, '1.5', null, 'one'])
+      expect(one({ n, lines: [3] }), String(n)).toEqual([]);
+    expect(
+      used({ page: 'wiki/way-x.md', steps: [{ n: 1, lines: [3] }] }),
+    ).toEqual([]);
+    expect(used('x', null, { page: KNOWN }, { page: 7, steps: [] })).toEqual(
+      [],
+    );
+  });
+
+  it('names each way and each step once', () => {
+    const step = { n: 1, lines: [3] };
+    expect(
+      used(
+        { page: KNOWN, steps: [step, step] },
+        { page: OTHER, steps: [{ n: 3, lines: [5] }] },
+        { page: KNOWN, steps: [{ n: '2', lines: [3] }] },
+      ),
+    ).toEqual([
+      { page: KNOWN, steps: [1, 2] },
+      { page: OTHER, steps: [3] },
+    ]);
+  });
+
+  it('is null without a list, which costs the ways of the same answer nothing', () => {
+    for (const raw of [null, 'x', {}, { used: {} }])
+      expect(usedAnswer(raw, o)).toBeNull();
+    const both = { known: new Map(), ...o };
+    expect(waysAnswer({ ways: [way()] }, both)).toMatchObject({
+      ways: [{ known: null }],
+      used: [],
+    });
+    expect(
+      waysAnswer(
+        { ways: [], used: [{ page: KNOWN, steps: [{ n: 1, lines: [3] }] }] },
+        both,
+      ),
+    ).toEqual({ ways: [], dropped: 0, used: [{ page: KNOWN, steps: [1] }] });
   });
 });

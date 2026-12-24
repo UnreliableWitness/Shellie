@@ -707,8 +707,9 @@ const BRAIN_ACTIVITY_KINDS = [
   'ontologyTakenBack',
   /** A person saved the project and repository pages from the Project view. */
   'projectDescribed',
-  /** Ways of working: learned from a session; by a person: pinned or removed, their words changed, new ones let in. */
+  /** Ways of working: learned from a session; the work they were followed in, and its end; by a person: pinned or removed, their words changed, new ones let in. */
   'waysLearned',
+  'waysUsed',
   'waySet',
   'wayChanged',
   'wayAdded',
@@ -782,6 +783,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'described the project';
     case 'waysLearned':
       return 'learned ways of working';
+    case 'waysUsed':
+      return 'recorded how work went';
     case 'waySet':
       return 'pinned or removed a way';
     case 'wayChanged':

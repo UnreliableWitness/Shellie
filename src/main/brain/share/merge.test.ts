@@ -16,6 +16,7 @@ import {
   SHARED_FACTS_MESSAGE,
   SQUASH_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { copyTemplate } from '../../test-helpers/gitTemplate';
@@ -690,6 +691,45 @@ describe('mergeServer', () => {
       expect(r).toEqual({ merged: true, rerun: [], notes: [] });
       expect((await json(a, rel)).ways).toEqual(kept);
       expect(await fs.readdir(path.join(a, 'sources/ways'))).toEqual([
+        'item-1-aaaaaaaa.json',
+      ]);
+      await expectCleanTree(a);
+    },
+  );
+
+  const usedAt = (day: number, end: string | null = null) => ({
+    format: 1,
+    work: 'item-1',
+    title: 'Bug 1',
+    at: `2026-12-0${day}T09:00:00.000Z`,
+    install: 'aaaaaaaa',
+    by: 'person',
+    ways: [],
+    end,
+    endAt: null,
+  });
+  it.each([
+    ['ours ended', usedAt(1, 'bad'), usedAt(2), 'ours'],
+    ['the server’s ended', usedAt(2), usedAt(1, 'good'), 'theirs'],
+    ['both ended, ours is newer', usedAt(2, 'bad'), usedAt(1, 'good'), 'ours'],
+    ['none ended, ours is newer', usedAt(2), usedAt(1), 'ours'],
+    ['none ended, the server’s is newer', usedAt(1), usedAt(2), 'theirs'],
+    ['ours cannot be read', null, usedAt(1), 'theirs'],
+    ['the server’s cannot be read', usedAt(1), null, 'ours'],
+  ])(
+    'keeps one side of a clash on how a way was used, with no note: %s',
+    async (_name, ours, theirs, kept) => {
+      const rel = 'sources/way-uses/item-1-aaaaaaaa.json';
+      const text = (use: object | null) =>
+        use ? `${JSON.stringify(use)}\n` : '{\n';
+      await write(a, rel, text(ours));
+      await commit(a, WAYS_USED_MESSAGE);
+      await write(b, rel, text(theirs));
+      await commit(b, WAYS_USED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+      expect(await json(a, rel)).toEqual(kept === 'ours' ? ours : theirs);
+      expect(await fs.readdir(path.join(a, 'sources/way-uses'))).toEqual([
         'item-1-aaaaaaaa.json',
       ]);
       await expectCleanTree(a);

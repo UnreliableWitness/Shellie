@@ -23,6 +23,7 @@ describe('waitingSources', () => {
       src('sources/wiki/Home.md'),
       src('sources/azure/prod/notes.md'),
       src('sources/ways/notes.md'),
+      src('sources/way-uses/notes.md'),
     ]);
     expect(out.map((s) => s.path)).toEqual(['sources/a.md']);
   });

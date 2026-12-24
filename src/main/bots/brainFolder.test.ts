@@ -82,7 +82,7 @@ describe('placeBrain', () => {
     expect(r).toMatchObject({ related: false, ways: true });
     expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
     expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).toContain(
-      '#### When the billing export changes (`wiki/way-billing.md`)\n1. Run it once.',
+      '##### When the billing export changes (`wiki/way-billing.md`)\n1. Run it once.',
     );
   });
 

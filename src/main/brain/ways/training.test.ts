@@ -102,6 +102,7 @@ function setup(
     queue,
     turns: async () => [],
     matcher: () => null,
+    usesReady: () => true,
     installId: async () => 'aaaaaaaa-1111',
   });
   const own = {

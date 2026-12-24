@@ -46,6 +46,7 @@ export async function buildApp(o: {
   receiverPort?: number;
   onLine?: (buildId: string, line: string) => void;
   live?: BuildTeller;
+  onSaved?: NonNullable<BuildStore['onSaved']>;
   /** The session OpenCode has under a title. */
   sessionTitled?: (title: string) => string | null;
 }) {
@@ -180,6 +181,7 @@ export async function buildApp(o: {
         }),
         onLine: o.onLine,
         live: o.live,
+        onSaved: o.onSaved,
       },
     });
     const { lane } = bots;

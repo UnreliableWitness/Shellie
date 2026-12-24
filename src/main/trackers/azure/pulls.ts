@@ -9,6 +9,7 @@ import {
 import { prWebUrl } from '../../services/azureRepos';
 import type { HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
+import { pushedAfter } from '../changeAsked';
 import { pickPr, toPrPulse } from './prPulse';
 
 /** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
@@ -155,6 +156,31 @@ export function azurePulls(
         pull.id,
       );
       return { status: raw.status, isDraft: raw.isDraft };
+    },
+    ended: async (repo, pull, { authorCounts = false } = {}) => {
+      const at = [repo.place, pull.repositoryId, pull.id] as const;
+      const pr = await client.pullRequestDetail(...at);
+      if (pr.status !== 'completed') return { status: pr.status };
+      const counts = (id: string | null) =>
+        authorCounts || id !== pr.createdById;
+      // A group's vote repeats the vote of a member, who is a reviewer too.
+      const stands = pr.reviewers.some(
+        (r) =>
+          !r.isContainer &&
+          counts(r.id) &&
+          ['changes-asked', 'rejected'].includes(voteOf(r.vote)),
+      );
+      if (stands) return { status: 'completed', asked: true };
+      const asked = (await client.pullRequestComments(...at)).filter(
+        (c) => !c.byShellie && counts(c.authorId),
+      );
+      return {
+        status: 'completed',
+        asked: await pushedAfter(
+          asked.map((c) => c.publishedAt),
+          () => client.pullRequestVersions(...at),
+        ),
+      };
     },
     pulse: async (repo, branch, openedAt, now) => {
       const who = me();

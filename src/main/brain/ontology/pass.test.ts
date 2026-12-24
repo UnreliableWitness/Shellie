@@ -23,6 +23,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { UNSAFE_REASON } from './hooks';
@@ -232,6 +233,7 @@ describe('pagesChangedByJobs', () => {
       LINKS_ASKED_MESSAGE,
       LINKS_ENDED_MESSAGE,
       WAYS_LEARNED_MESSAGE,
+      WAYS_USED_MESSAGE,
       WAY_SET_MESSAGE,
       WAY_ADDED_MESSAGE,
       WAY_CHANGED_MESSAGE,

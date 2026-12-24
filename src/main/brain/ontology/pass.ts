@@ -28,6 +28,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { keptAtHead } from '../atHead';
 import { anyPending, ENDED, PENDING } from '../bookPass';
@@ -141,6 +142,7 @@ const NOT_A_JOB: ReadonlySet<string> = new Set([
   LINK_REMOVED_MESSAGE,
   LINK_ANSWERED_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
   WAY_SET_MESSAGE,
   WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,

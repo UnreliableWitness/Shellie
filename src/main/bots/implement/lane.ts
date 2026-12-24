@@ -328,6 +328,7 @@ export function createLane(d: LaneDeps) {
         ...b,
         ...over,
         ...(isUsed ? await countUsed(d, b, task) : {}),
+        ...(b.state === 'ready' ? { usedReady: true as const } : {}),
         state: 'taken-over',
         reason: 'Its task was finished.',
       });

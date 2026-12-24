@@ -1,7 +1,7 @@
 import { jobReasonWords } from '../../../shared/brainJobReason';
 import type { BrainJob, BrainSourceRow } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
-import { isWaysFile } from '../../../shared/ways';
+import { isWaysRecord } from '../../../shared/ways';
 
 export type WaitReason = {
   kind: 'queued' | 'running' | 'failed' | 'paused' | 'stopped' | 'none';
@@ -20,7 +20,7 @@ export function waitingSources(sources: BrainSourceRow[]): BrainSourceRow[] {
       !s.captured &&
       !s.path.startsWith('sources/wiki/') &&
       !isAzureFile(s.path) &&
-      !isWaysFile(s.path),
+      !isWaysRecord(s.path),
   );
 }
 

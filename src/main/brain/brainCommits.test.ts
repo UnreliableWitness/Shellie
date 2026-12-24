@@ -13,6 +13,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from './brainCommits';
 
 const job = (o: Partial<BrainJob>) =>
@@ -69,12 +70,15 @@ describe('dream commits', () => {
     expect(jobSubject(job({ kind: 'ways' }))).toBe(WAYS_LEARNED_MESSAGE);
     for (const s of [
       WAYS_LEARNED_MESSAGE,
+      WAYS_USED_MESSAGE,
       WAY_SET_MESSAGE,
       WAY_ADDED_MESSAGE,
       WAY_CHANGED_MESSAGE,
     ]) {
       expect(parseJobSubject(s)).toBeNull();
-      expect(isPersonFree(s)).toBe(s === WAYS_LEARNED_MESSAGE);
+      expect(isPersonFree(s)).toBe(
+        s === WAYS_LEARNED_MESSAGE || s === WAYS_USED_MESSAGE,
+      );
     }
   });
 

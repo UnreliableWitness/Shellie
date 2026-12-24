@@ -7,10 +7,18 @@ import { LeakMatcher } from '../../secrets/LeakMatcher';
 import { GitClient } from '../../services/GitClient';
 import type { WorkTurn } from '../../sessions/workDigest';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
-import { WAYS_LEARNED_MESSAGE } from '../brainCommits';
+import { WAYS_LEARNED_MESSAGE, WAYS_USED_MESSAGE } from '../brainCommits';
 import { discardJobOutput } from '../brainHandlers';
 import { BrainJobRunner, type BrainJobDeps, WAYS_RUN_FAILED } from '../jobs';
-import { keepLearned, readSightings, readWays, setWay } from './store';
+import {
+  endUse,
+  keepLearned,
+  readSightings,
+  readUses,
+  readWays,
+  saveWay,
+  setWay,
+} from './store';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
 import { WaysQueue, type WorkToLearn } from './WaysQueue';
 
@@ -128,6 +136,7 @@ function setup(
     queue,
     turns: async () => [o.session ?? SESSION],
     matcher: () => null,
+    usesReady: () => true,
     installId: async () => 'aaaaaaaa-1111',
     now: () => NOW,
     changed: (id) => changed.push(id),
@@ -204,6 +213,12 @@ const given = (input: string) =>
       when: string;
       steps: { do: string; needs: string }[];
     }[];
+    given?: {
+      page: string;
+      when: string;
+      steps: { n: number; do: string; needs: string }[];
+    }[];
+    only?: string;
     session: string;
   };
 
@@ -752,5 +767,297 @@ describe('the ways job', () => {
     await t.done(1);
     expect(t.calls).toHaveLength(0);
     expect(t.ended[0].status).toBe('failed');
+  });
+});
+
+describe('which steps of the given ways were followed', () => {
+  const GIVEN = [{ page: ASK, steps: 1 }];
+  const followed = { page: ASK, steps: [{ n: 1, lines: [2] }] };
+  const says = (used: unknown[], ways: unknown[] = []) =>
+    `\`\`\`json\n${JSON.stringify({ ways, used })}\n\`\`\``;
+  const USE = {
+    format: 1,
+    work: 'item-7',
+    title: 'Orders import',
+    at: NOW.toISOString(),
+    install: 'aaaaaaaa',
+    by: 'person',
+    ways: [{ page: ASK, steps: [1], of: 1 }],
+    end: null,
+    endAt: null,
+  };
+  const bots = (over: Partial<WorkToLearn> = {}) =>
+    work({
+      by: 'bot',
+      sessions: [{ agent: 'claude', id: 'bot1' }],
+      given: GIVEN,
+      ...over,
+    });
+  /** As a builder's session: its instructions, and nothing typed. */
+  const BOT_SESSION: WorkTurn[] = [
+    dev(`Build the item. ${SAID}.`),
+    { who: 'Ran', text: 'Bash: curl https://example.test/orders', at: null },
+  ];
+  const lastFiles = async () =>
+    (await git.run(dir, ['show', '--name-only', '--format=%s', 'HEAD']))
+      .trim()
+      .split(/\n+/);
+
+  it('gives the ways with their steps numbered, and keeps what was followed, nothing of the session', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed]));
+    await t.hooks.learn(work({ given: GIVEN }));
+    await t.done(1);
+    const input = given(t.calls[0].input);
+    expect(input.given).toEqual([
+      {
+        page: ASK,
+        when: NO_API,
+        steps: [
+          {
+            n: 1,
+            do: 'Ask it once, then write the code.',
+            needs: "The API: 'curl https://example.test/{what}'",
+          },
+        ],
+      },
+    ]);
+    expect(input).not.toHaveProperty('only');
+    expect(await readUses(dir)).toEqual([USE]);
+    expect(await lastFiles()).toEqual([
+      WAYS_USED_MESSAGE,
+      'sources/way-uses/item-7-aaaaaaaa.json',
+    ]);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      result: '1 of the ways it was given was followed.',
+    });
+    expect(await kept()).not.toContain(SAID);
+    expect(await kept()).not.toContain('example.test/orders');
+    expect(t.queue.pending()).toEqual([]);
+    expect(t.changed).toEqual(['b1']);
+  });
+
+  it('asks nothing extra of work that was given nothing, and keeps no use of it', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed]));
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(given(t.calls[0].input)).not.toHaveProperty('given');
+    expect(await readUses(dir)).toEqual([]);
+  });
+
+  it('watches a use beside a way that waits for a look, and names the build', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed], [way({ when: 'It looks odd' })]));
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1', buildId: 'b9' }));
+    await t.done(1);
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.queue.watched()).toMatchObject([{ taskId: 't1', buildId: 'b9' }]);
+  });
+
+  it('watches nothing without a use, or when nobody knows the task', async () => {
+    await have(NO_API);
+    let next = says([]);
+    const t = setup(() => next);
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+    await t.done(1);
+    next = says([followed]);
+    await t.hooks.learn(work({ given: GIVEN, work: 'item-8' }));
+    await t.done(2);
+    expect(await readUses(dir)).toHaveLength(1);
+    expect(t.queue.watched()).toEqual([]);
+  });
+
+  it('keeps no use when no step was followed', async () => {
+    await have(NO_API);
+    const before = await count();
+    const t = setup(() =>
+      says([{ page: ASK, steps: [{ n: 1, lines: [1, 3] }] }]),
+    );
+    await t.hooks.learn(work({ given: GIVEN }));
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect(await count()).toBe(before);
+  });
+
+  it('records nothing in a brain whose skills are from before, and learns ways as it did', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed], [way({ when: 'It looks odd' })]), {
+      hooks: { usesReady: () => false },
+    });
+    await t.hooks.learn(work({ given: GIVEN }));
+    await t.done(1);
+    expect(given(t.calls[0].input)).not.toHaveProperty('given');
+    expect(await readUses(dir)).toEqual([]);
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    // Of a bot there is nothing to ask then.
+    await t.hooks.learn(bots());
+    await t.done(2);
+    expect(t.calls).toHaveLength(1);
+    expect(t.queue.pending()).toEqual([]);
+  });
+
+  it('leaves out a given page that is gone or removed', async () => {
+    await have(NO_API);
+    await have('Old habit');
+    const old = 'wiki/way-old-habit.md';
+    await setWay(git, dir, old, 'removed');
+    const t = setup(() => says([followed, { ...followed, page: old }]));
+    await t.hooks.learn(
+      work({
+        given: [
+          ...GIVEN,
+          { page: old, steps: 1 },
+          { page: 'wiki/way-gone.md', steps: 1 },
+        ],
+      }),
+    );
+    await t.done(1);
+    expect(given(t.calls[0].input).given?.map((w) => w.page)).toEqual([ASK]);
+    expect(await readUses(dir)).toEqual([USE]);
+  });
+
+  const TWO = {
+    when: NO_API,
+    steps: ['Ask it once.', 'Write the code.'].map((s) => ({
+      do: s,
+      needs: '',
+      outside: false,
+    })),
+    ends: '',
+  };
+  const change = () =>
+    saveWay(git, dir, ASK, TWO, { today: '2026-12-24', at: NOW.toISOString() });
+
+  it.each(['before', 'while'])(
+    'names no steps when the way got other steps %s the job read',
+    async (when) => {
+      await have(NO_API);
+      if (when === 'before') await change();
+      const t = setup(async () => {
+        if (when === 'while') await change();
+        return says([{ page: ASK, steps: [{ n: 1, lines: [2] }] }]);
+      });
+      await t.hooks.learn(work({ given: GIVEN }));
+      await t.done(1);
+      expect((await readUses(dir)).map((u) => u.ways)).toEqual([
+        [{ page: ASK, steps: [], of: 0 }],
+      ]);
+    },
+  );
+
+  it('keeps no use of a page a person removed while the job ran', async () => {
+    await have(NO_API);
+    const t = setup(async () => {
+      await setWay(git, dir, ASK, 'removed');
+      return says([followed]);
+    });
+    await t.hooks.learn(work({ given: GIVEN }));
+    await t.done(1);
+    expect(t.ended[0].result).toBe('Nothing to learn from this task.');
+    expect(await readUses(dir)).toEqual([]);
+  });
+
+  it('a second Finish changes nothing of a use that ended, and watches nothing', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed]));
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+    await t.done(1);
+    const [watched] = t.queue.watched();
+    expect(watched).toEqual({
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: NOW.toISOString(),
+    });
+    const endAt = '2026-12-25T09:00:00.000Z';
+    await endUse(git, dir, 'item-7', 'aaaaaaaa-1111', 'good', endAt);
+    await t.queue.unwatch(watched);
+    await t.hooks.learn(work({ given: GIVEN, title: 'Orders', taskId: 't1' }));
+    await t.done(2);
+    expect(t.ended[1].status).toBe('done');
+    expect(t.queue.pending()).toEqual([]);
+    expect(t.queue.watched()).toEqual([]);
+    expect(await readUses(dir)).toEqual([{ ...USE, end: 'good', endAt }]);
+  });
+
+  it("asks of a bot's work only what it followed, and learns no way from it", async () => {
+    await have(NO_API);
+    const t = setup(
+      () => says([followed], [way({ when: 'It looks odd' }), again()]),
+      { session: BOT_SESSION },
+    );
+    await t.hooks.learn(bots());
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      input: '{"work":"item-7","by":"bot"}',
+    });
+    expect(given(t.calls[0].input)).toMatchObject({
+      only: 'used',
+      known: [],
+      given: [{ page: ASK }],
+    });
+    expect(await readUses(dir)).toEqual([{ ...USE, by: 'bot' }]);
+    expect(t.queue.staged('b1')).toEqual([]);
+    expect((await readSightings(dir)).map((s) => s.work)).toEqual(['item-0']);
+    expect((await readWays(dir)).map((w) => w.page)).toEqual([ASK]);
+    expect(t.queue.pending()).toEqual([]);
+  });
+
+  it("reads a bot's answer without ways, and refuses one without what was followed", async () => {
+    await have(NO_API);
+    let next = '{"used":[]}';
+    const t = setup(() => next, { session: BOT_SESSION });
+    await t.hooks.learn(bots());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    next = answer([way()]);
+    await t.hooks.learn(bots());
+    await t.done(2);
+    expect(t.ended[1]).toMatchObject({
+      status: 'failed',
+      error: WAYS_NO_ANSWER,
+    });
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it("runs nothing for a bot's work whose given ways are gone", async () => {
+    const t = setup(() => says([followed]), { session: BOT_SESSION });
+    await t.hooks.learn(bots());
+    await t.done(1);
+    expect(t.calls).toHaveLength(0);
+    expect(t.queue.pending()).toEqual([]);
+  });
+
+  it("reads a bot's and a person's sessions of one work apart, in one use", async () => {
+    await have(NO_API);
+    const read: string[][] = [];
+    const t = setup(
+      (input) =>
+        given(input).only
+          ? says([followed])
+          : says([followed], [way({ when: 'It looks odd' })]),
+      {
+        hooks: {
+          turns: async (w) => {
+            read.push(w.sessions.map((s) => s.id));
+            return [w.by === 'bot' ? BOT_SESSION : SESSION];
+          },
+        },
+      },
+    );
+    await Promise.all([
+      t.hooks.learn(bots()),
+      t.hooks.learn(work({ given: GIVEN })),
+    ]);
+    await t.done(2);
+    expect(read.sort()).toEqual([['bot1'], ['s1']]);
+    expect(await readUses(dir)).toEqual([{ ...USE, by: 'bot' }]);
+    // Only the person's showed one.
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.queue.pending()).toEqual([]);
   });
 });

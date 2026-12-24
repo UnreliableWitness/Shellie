@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AdoError,
   type AdoClient,
+  type RawPrComment,
   type RawPrDetail,
 } from '../../services/AdoClient';
+import type { BotPrVersion } from '../../../shared/botTracker';
 import { azurePulls } from './pulls';
 
 const ORG = 'https://dev.azure.com/acme';
@@ -23,6 +25,16 @@ const detail = (over: Partial<RawPrDetail> = {}): RawPrDetail => ({
   ...over,
 });
 
+/** A push on 16 December at `hour`. */
+const version = (id: number, hour: number): BotPrVersion => ({
+  id,
+  createdAt: at(hour),
+  head: `h${id}`,
+  base: 'b0',
+});
+const at = (hour: number) =>
+  `2026-12-16T${String(hour).padStart(2, '0')}:00:00Z`;
+
 function makeClient() {
   return {
     repositoryId: vi.fn(async () => 'r1'),
@@ -39,6 +51,9 @@ function makeClient() {
     policyEvaluations: vi.fn(async () => [] as unknown[]),
     pullRequestStatuses: vi.fn(async () => [] as unknown[]),
     pullRequestThreads: vi.fn(async () => [] as unknown[]),
+    pullRequestDetail: vi.fn(async () => detail()),
+    pullRequestComments: vi.fn(async () => [] as RawPrComment[]),
+    pullRequestVersions: vi.fn(async () => [version(1, 9)]),
   };
 }
 
@@ -310,5 +325,115 @@ describe('azurePulls', () => {
     const r = await pulls.pulse({ place: 'P', name: 'web' }, 'b', null, NOW);
     expect(r.pull?.id).toBe(9);
     expect(client.me).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('azurePulls.ended', () => {
+  const repo = { place: 'P', name: 'web' };
+  const ended = (o?: { authorCounts?: boolean }) =>
+    pulls.ended(repo, { id: 9, repositoryId: 'r1' }, o);
+  const comment = (over: Partial<RawPrComment> = {}): RawPrComment => ({
+    authorId: 'ann',
+    publishedAt: at(11),
+    byShellie: false,
+    ...over,
+  });
+  const merged = (reviewers: RawPrDetail['reviewers'] = []) =>
+    client.pullRequestDetail.mockResolvedValue(
+      detail({ status: 'completed', reviewers }),
+    );
+  const pushedAt = (...hours: number[]) =>
+    client.pullRequestVersions.mockResolvedValue(
+      hours.map((h, i) => version(i + 1, h)),
+    );
+
+  it.each(['active', 'abandoned'] as const)(
+    'gives %s without reading comments',
+    async (status) => {
+      client.pullRequestDetail.mockResolvedValue(detail({ status }));
+      expect(await ended()).toEqual({ status });
+      expect(client.pullRequestDetail).toHaveBeenCalledWith('P', 'r1', 9);
+      expect(client.pullRequestComments).not.toHaveBeenCalled();
+      expect(client.pullRequestVersions).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each<[string, RawPrComment[], number[], boolean]>([
+    ['no comments', [], [9, 12], false],
+    ['a colleague’s comment, then a push', [comment()], [9, 12], true],
+    ['a colleague’s comment and no push after', [comment()], [9, 10], false],
+    ['a push at the very time of the comment', [comment()], [9, 11], false],
+    [
+      'the author’s own comment, then a push',
+      [comment({ authorId: 'author' })],
+      [9, 12],
+      false,
+    ],
+    [
+      'a Shellie bot’s comment, then a push',
+      [comment({ byShellie: true })],
+      [9, 12],
+      false,
+    ],
+    [
+      'an early and a late comment with a push between',
+      [comment({ publishedAt: at(14) }), comment()],
+      [9, 12],
+      true,
+    ],
+  ])('merged with %s', async (_name, comments, pushes, asked) => {
+    merged();
+    client.pullRequestComments.mockResolvedValue(comments);
+    pushedAt(...pushes);
+    expect(await ended()).toEqual({ status: 'completed', asked });
+  });
+
+  it.each([
+    ['waiting for the author', -5, 'ann', false, true],
+    ['rejected', -10, 'ann', false, true],
+    ['no vote', 0, 'ann', false, false],
+    ['approved with suggestions', 5, 'ann', false, false],
+    ['the author’s own vote', -5, 'author', false, false],
+    ['a group’s vote, which repeats a member’s', -5, 'team', true, false],
+  ])('merged with %s', async (_name, vote, id, isContainer, asked) => {
+    merged([{ id, vote, isContainer }]);
+    expect(await ended()).toEqual({ status: 'completed', asked });
+  });
+
+  describe('when the author counts', () => {
+    const counted = () => ended({ authorCounts: true });
+    it.each([
+      ['their comment, then a push', {}, [9, 12], true],
+      ['their comment and no push after', {}, [9, 10], false],
+      ['a Shellie bot’s comment', { byShellie: true }, [9, 12], false],
+    ])('merged with %s', async (_name, over, pushes, asked) => {
+      merged();
+      client.pullRequestComments.mockResolvedValue([
+        comment({ authorId: 'author', ...over }),
+      ]);
+      pushedAt(...pushes);
+      expect(await counted()).toEqual({ status: 'completed', asked });
+    });
+
+    it('merged with their vote for changes', async () => {
+      merged([{ id: 'author', vote: -5, isContainer: false }]);
+      expect(await counted()).toEqual({ status: 'completed', asked: true });
+    });
+  });
+
+  it('needs the push times only when a comment counts', async () => {
+    merged();
+    const e = new AdoError('http', '/x', 'no', 500);
+    client.pullRequestVersions.mockRejectedValue(e);
+    expect(await ended()).toEqual({ status: 'completed', asked: false });
+    client.pullRequestComments.mockResolvedValue([comment()]);
+    await expect(ended()).rejects.toBe(e);
+  });
+
+  it('lets a failed read of the comments through', async () => {
+    merged();
+    const e = new AdoError('http', '/x', 'no', 500);
+    client.pullRequestComments.mockRejectedValue(e);
+    await expect(ended()).rejects.toBe(e);
   });
 });

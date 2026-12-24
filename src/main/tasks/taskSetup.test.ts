@@ -974,6 +974,102 @@ describe('the task of a build', () => {
     expect(x.taskMd(own.id)).toContain('1. Ask the shop API.');
   });
 
+  /** A brain for the project, with a way of working per entry: its page's name and its steps. */
+  const withWays = (
+    x: Awaited<ReturnType<typeof make>>,
+    ways: Record<string, string>,
+  ) => {
+    const brain = path.join(x.deps.userData, 'brain');
+    mkdirSync(path.join(brain, 'wiki'), { recursive: true });
+    writeFileSync(path.join(brain, 'index.md'), '- index\n');
+    for (const [name, steps] of Object.entries(ways))
+      writeFileSync(
+        path.join(brain, 'wiki', `way-${name}.md`),
+        `---\ntitle: Ask\nwhen: a coupon is refused\ntype: shellieWay\n---\n\n${steps}`,
+      );
+    x.deps.brainFor = () =>
+      ({
+        id: 'b1',
+        name: 'Shop',
+        path: brain,
+        options: { contextInTaskMd: true },
+      }) as ReturnType<TaskSetupDeps['brainFor']>;
+    return createTaskSetup(x.deps);
+  };
+
+  it("remembers the ways it was given, a person's task and a bot's", async () => {
+    const x = await make();
+    const setup = withWays(x, {
+      coupon: '1. Ask the shop.\n2. Try the coupon.\n',
+      refund: '1. Read the receipt.\n',
+    });
+    const own = await setup.create(x.input());
+    await setup.setupDone(own.id, x.never);
+    const built = await setup.create(
+      x.input({ workItem: null, name: 'Coupon refused', branch: 'coupon' }),
+      { build: 'b1' },
+    );
+    await setup.setupDone(built.id, x.never);
+    for (const id of [own.id, built.id]) {
+      expect(x.task(id).ways).toHaveLength(2);
+      expect(x.task(id).ways).toEqual(
+        expect.arrayContaining([
+          { page: 'wiki/way-coupon.md', steps: 2 },
+          { page: 'wiki/way-refund.md', steps: 1 },
+        ]),
+      );
+    }
+  });
+
+  /** The only task has these ways from an earlier setup by the time its brief is written. */
+  const givenBefore = (
+    x: Awaited<ReturnType<typeof make>>,
+    ways: NonNullable<Task['ways']>,
+  ) => {
+    x.deps.hasWiki = () => true;
+    x.deps.refreshBrain = async () => {
+      await x.ops.patchTask(x.deps.store.state.tasks[0].id, { ways });
+      return { ok: true } as Awaited<ReturnType<TaskSetupDeps['refreshBrain']>>;
+    };
+  };
+
+  it('adds the ways of a later setup to those it was given before', async () => {
+    const x = await make();
+    givenBefore(x, [
+      { page: 'wiki/way-coupon.md', steps: 1 },
+      { page: 'wiki/way-refund.md', steps: 1 },
+    ]);
+    const setup = withWays(x, {
+      coupon: '1. Ask the shop.\n2. Try the coupon.\n',
+    });
+    const t = await setup.create(x.input());
+    await setup.setupDone(t.id, x.never);
+    expect(x.task(t.id).ways).toEqual([
+      { page: 'wiki/way-coupon.md', steps: 2 },
+      { page: 'wiki/way-refund.md', steps: 1 },
+    ]);
+  });
+
+  it('keeps the ways it was given when a later setup gives none', async () => {
+    const x = await make();
+    const earlier = [{ page: 'wiki/way-refund.md', steps: 1 }];
+    givenBefore(x, earlier);
+    const setup = withWays(x, {});
+    const t = await setup.create(x.input());
+    await setup.setupDone(t.id, x.never);
+    expect(x.taskMd(t.id)).toContain('## Context: Shop');
+    expect(x.task(t.id).ways).toEqual(earlier);
+  });
+
+  it('remembers no ways when none were written into the brief', async () => {
+    const x = await make();
+    const setup = withWays(x, {});
+    const t = await setup.create(x.input());
+    await setup.setupDone(t.id, x.never);
+    expect(x.taskMd(t.id)).toContain('## Context: Shop');
+    expect(x.task(t.id)).not.toHaveProperty('ways');
+  });
+
   const settings = (assignToMe: boolean) => ({
     connection: {
       workItemOnStart: {

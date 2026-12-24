@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sightingFile, type WayRow, type WayStep } from '../../../shared/ways';
+import {
+  sightingFile,
+  useFile,
+  type WayRow,
+  type WayStep,
+  type WayUse,
+} from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import {
@@ -9,11 +15,15 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { splitFrontmatter } from '../pages';
 import {
+  endUse,
   keepLearned,
+  keepUse,
   readSightings,
+  readUses,
   readWays,
   saveWay,
   setWay,
@@ -29,6 +39,7 @@ const git = new GitClient();
 const ASK = 'wiki/way-an-api-is-not-in-the-repository.md';
 const SMALL = 'wiki/way-small-steps.md';
 const TODAY = '2026-12-24';
+const NOW = { today: TODAY, at: '2026-12-24T09:30:00.000Z' };
 const LAPTOP = 'aaaaaaaa-1111';
 const DESKTOP = 'bbbbbbbb-2222';
 let dir: string;
@@ -175,6 +186,18 @@ describe('keepLearned', () => {
       steps: ask.steps,
       ends: ask.ends,
       state: 'trying',
+      record: {
+        used: 0,
+        good: 0,
+        mixed: 0,
+        bad: 0,
+        open: 0,
+        steps: [
+          { followed: 0, of: 0 },
+          { followed: 0, of: 0 },
+        ],
+      },
+      changed: null,
       setByPerson: false,
       seenIn: [{ work: 'item-1', title: 'Bug 1: totals' }],
       loose: false,
@@ -248,13 +271,7 @@ describe('keepLearned', () => {
       'no longer in the brain',
     );
     await expect(
-      saveWay(
-        git,
-        dir,
-        OWN,
-        { when: 'x', steps: [step('y')], ends: '' },
-        TODAY,
-      ),
+      saveWay(git, dir, OWN, { when: 'x', steps: [step('y')], ends: '' }, NOW),
     ).rejects.toThrow('no longer in the brain');
     expect(await read(OWN)).toBe(own);
   });
@@ -366,7 +383,7 @@ describe('what a person does with a way', () => {
         steps: [...steps, step(' ')],
         ends: 'Each part is in.',
       },
-      TODAY,
+      NOW,
     );
     expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
     const saved = await read(SMALL);
@@ -374,6 +391,7 @@ describe('what a person does with a way', () => {
       title: 'A change: more than a day',
       summary: 'A change: more than a day.',
       last_updated: TODAY,
+      changed: NOW.at,
       setBy: 'person',
     });
     await learn([know(SMALL)]);
@@ -384,8 +402,9 @@ describe('what a person does with a way', () => {
       ends: 'Each part is in.',
       state: 'pinned',
       setByPerson: true,
+      changed: NOW.at,
     });
-    await saveWay(git, dir, SMALL, { when: 'x', steps, ends: '' }, TODAY);
+    await saveWay(git, dir, SMALL, { when: 'x', steps, ends: '' }, NOW);
     expect(splitFrontmatter(await read(SMALL)).data).not.toHaveProperty('ends');
   });
 
@@ -396,7 +415,7 @@ describe('what a person does with a way', () => {
       { when: 'x', steps: [], ends: '' },
       { when: 'x', steps: [step(' \u200B', { needs: 'a key' })], ends: '' },
     ])
-      await expect(saveWay(git, dir, SMALL, words, TODAY)).rejects.toThrow(
+      await expect(saveWay(git, dir, SMALL, words, NOW)).rejects.toThrow(
         'when it applies and what to do',
       );
     for (const page of [
@@ -427,6 +446,173 @@ describe('reading', () => {
     expect(await readSightings(dir)).toHaveLength(1);
     expect(await readWays(path.join(dir, 'nowhere'))).toEqual([]);
     expect(await readSightings(path.join(dir, 'nowhere'))).toEqual([]);
+  });
+});
+
+describe('how ways were used', () => {
+  const use = (over: Partial<WayUse> = {}): WayUse => ({
+    format: 1,
+    work: 'item-1',
+    title: 'Bug 1',
+    at: '2026-12-20T09:00:00.000Z',
+    install: LAPTOP,
+    by: 'person',
+    ways: [{ page: SMALL, steps: [1], of: 1 }],
+    end: null,
+    endAt: null,
+    ...over,
+  });
+  const END_AT = '2026-12-22T09:00:00.000Z';
+
+  it('keeps a use once, in a commit of its own', async () => {
+    expect(await readUses(dir)).toEqual([]);
+    await write('notes.md', 'not mine\n');
+    expect(await keepUse(git, dir, use())).toBe(true);
+    expect(await subject()).toBe(WAYS_USED_MESSAGE);
+    expect(await filesOfHead()).toEqual([useFile('item-1', LAPTOP)]);
+    const at = await head();
+    expect(await keepUse(git, dir, use())).toBe(false);
+    expect(await head()).toBe(at);
+    expect(await status()).toEqual(['?? notes.md']);
+    // Only the first characters of the install id are written.
+    expect(await readUses(dir)).toEqual([use({ install: 'aaaaaaaa' })]);
+    expect(await keepUse(git, dir, use({ title: 'Bug one' }))).toBe(true);
+    expect((await readUses(dir))[0].title).toBe('Bug one');
+  });
+
+  it.each([
+    ['person', 'person'],
+    ['bot', 'person'],
+    ['person', 'bot'],
+  ] as const)(
+    "never changes a %s's use that ended when a %s's comes after",
+    async (first, second) => {
+      await keepUse(git, dir, use({ by: first }));
+      await endUse(git, dir, 'item-1', LAPTOP, 'mixed', END_AT);
+      const at = await head();
+      const ways = [
+        { page: SMALL, steps: [2], of: 1 },
+        { page: ASK, steps: [1], of: 1 },
+      ];
+      const again = use({ by: second, title: 'Other', at: NOW.at, ways });
+      expect(await keepUse(git, dir, again)).toBe(false);
+      expect(await head()).toBe(at);
+      expect(await readUses(dir)).toEqual([
+        use({ by: first, install: 'aaaaaaaa', end: 'mixed', endAt: END_AT }),
+      ]);
+      // Another computer's use of the work is its own.
+      expect(await keepUse(git, dir, { ...again, install: DESKTOP })).toBe(
+        true,
+      );
+    },
+  );
+
+  it('an old end does not count against a way changed since, however late the work is finished again', async () => {
+    const works = ['item-1', 'item-2', 'item-3'];
+    for (const work of works)
+      await keepUse(git, dir, use({ work, end: 'bad', endAt: END_AT }));
+    const words = { when: 'x', steps: [step('Do it')], ends: '' };
+    await saveWay(git, dir, SMALL, words, NOW);
+    for (const work of works)
+      await keepUse(git, dir, use({ work, at: '2027-01-05T09:00:00.000Z' }));
+    expect((await way(SMALL))?.state).toBe('trying');
+  });
+
+  it.each(['bot', 'person'] as const)(
+    "joins what a bot and a person followed in one work, the %s first: it stays a bot's",
+    async (first) => {
+      const bots = [
+        { page: SMALL, steps: [1, 3], of: 3 },
+        { page: ASK, steps: [1], of: 1 },
+      ];
+      const own = [
+        { page: SMALL, steps: [2, 3], of: 3 },
+        { page: ASK, steps: [], of: 0 },
+        { page: 'wiki/way-x.md', steps: [1], of: 2 },
+      ];
+      const second = first === 'bot' ? 'person' : 'bot';
+      const waysOf = { bot: bots, person: own };
+      await keepUse(git, dir, use({ by: first, ways: waysOf[first] }));
+      await keepUse(
+        git,
+        dir,
+        use({ by: second, at: NOW.at, ways: waysOf[second] }),
+      );
+      const [kept] = await readUses(dir);
+      expect(kept).toMatchObject({ by: 'bot', at: NOW.at });
+      expect(kept.ways).toHaveLength(3);
+      expect(kept.ways).toEqual(
+        expect.arrayContaining([
+          { page: SMALL, steps: [1, 2, 3], of: 3 },
+          { page: ASK, steps: [1], of: 1 },
+          { page: 'wiki/way-x.md', steps: [1], of: 2 },
+        ]),
+      );
+    },
+  );
+
+  it('writes how the work ended once', async () => {
+    const end = (work: string, install = LAPTOP) =>
+      endUse(git, dir, work, install, 'good', END_AT);
+    await keepUse(git, dir, use());
+    const at = await head();
+    expect(await end('item-2')).toBe(false);
+    expect(await end('item-1', DESKTOP)).toBe(false);
+    expect(await head()).toBe(at);
+    expect(await end('item-1')).toBe(true);
+    expect(await subject()).toBe(WAYS_USED_MESSAGE);
+    expect(await readUses(dir)).toEqual([
+      use({ install: 'aaaaaaaa', end: 'good', endAt: END_AT }),
+    ]);
+    const after = await head();
+    // Any end again, later: the first stays, also when the work is kept once more with another.
+    for (const again of ['good', 'bad'] as const)
+      expect(await endUse(git, dir, 'item-1', LAPTOP, again, NOW.at)).toBe(
+        false,
+      );
+    await keepUse(git, dir, use({ at: NOW.at, end: 'bad', endAt: NOW.at }));
+    expect(await head()).toBe(after);
+  });
+
+  it('gives one use per work, the one that ended, else the newest, and skips a bad file', async () => {
+    const later = '2026-12-21T09:00:00.000Z';
+    await keepUse(git, dir, use({ end: 'bad', endAt: END_AT }));
+    await keepUse(git, dir, use({ install: DESKTOP, at: later }));
+    await keepUse(git, dir, use({ work: 'item-2', at: later }));
+    await keepUse(git, dir, use({ work: 'item-2', install: DESKTOP }));
+    await write('sources/way-uses/broken.json', '{');
+    await write('sources/way-uses/other.json', '{"format":2}');
+    expect(
+      (await readUses(dir)).map((u) => [u.work, u.install, u.end]),
+    ).toEqual([
+      ['item-1', 'aaaaaaaa', 'bad'],
+      ['item-2', 'aaaaaaaa', null],
+    ]);
+    expect(await endUse(git, dir, 'broken', '', 'good', END_AT)).toBe(false);
+  });
+
+  it('shows the record and the state of a way, until a person changes it', async () => {
+    expect(await way(SMALL)).toMatchObject({
+      state: 'trying',
+      changed: null,
+      record: { used: 0, steps: [{ followed: 0, of: 0 }] },
+    });
+    for (const n of [1, 2, 3])
+      await keepUse(
+        git,
+        dir,
+        use({ work: `item-${n}`, end: 'bad', endAt: END_AT }),
+      );
+    const record = { used: 3, bad: 3, steps: [{ followed: 3, of: 3 }] };
+    expect(await way(SMALL)).toMatchObject({ state: 'doubtful', record });
+    const words = { when: 'x', steps: [step('Do it')], ends: '' };
+    await saveWay(git, dir, SMALL, words, NOW);
+    expect(await way(SMALL)).toMatchObject({
+      state: 'trying',
+      changed: NOW.at,
+      // Which steps were followed says nothing of the steps as they are now.
+      record: { ...record, steps: [{ followed: 0, of: 0 }] },
+    });
   });
 });
 
@@ -476,6 +662,9 @@ describe('wayEditOf', () => {
     expect(await wayEditOf(git, dir)).toBe(sentence);
     await fs.rm(abs(ASK));
     await write('sources/ways/x.json', '{}');
+    expect(await wayEditOf(git, dir)).toBe(sentence);
+    await fs.rm(abs('sources/ways/x.json'));
+    await write('sources/way-uses/x.json', '{}');
     expect(await wayEditOf(git, dir)).toBe(sentence);
   });
 

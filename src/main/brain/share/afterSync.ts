@@ -5,7 +5,7 @@
  */
 import type { BrainJob } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
-import { isWaysFile } from '../../../shared/ways';
+import { isWaysRecord } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
 import type { GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
@@ -167,7 +167,7 @@ async function sourcesOf(git: GitClient, dir: string): Promise<string[]> {
         p.endsWith('.md') &&
         !p.startsWith('sources/wiki/') &&
         !isAzureFile(p) &&
-        !isWaysFile(p),
+        !isWaysRecord(p),
     );
   if (at) kept.sources = { at, files };
   else delete kept.sources;

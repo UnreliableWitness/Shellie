@@ -3,30 +3,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isBrainModel, type BrainJob } from '../../../shared/brain';
-import { stepsText } from '../../../shared/ways';
+import { stepsText, WAY_USES_DIR } from '../../../shared/ways';
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
 import { runWithInput } from '../../services/prSummary';
 import { answerJson } from '../project/relate';
-import { WAY_ADDED_MESSAGE } from '../brainCommits';
+import { WAY_ADDED_MESSAGE, WAYS_USED_MESSAGE } from '../brainCommits';
 import { BrainJobRunner, brainJobEnv } from '../jobs';
+import { commitPaths } from '../ontology/hooks';
 import { scaffoldBrain } from '../scaffold';
 import { TEMPLATES_VERSION } from '../templates';
-import { readSightings, readWays } from './store';
+import { readSightings, readWays, wayPageText } from './store';
 import { createWaysActions } from './training';
 import { createWaysHooks } from './waysHooks';
 import { WaysQueue } from './WaysQueue';
 import { workTurnsOf } from './workTurns';
 
 /**
- * One real `ways` job: a real model reads a made-up session, and the hooks, the runner and the brain are the app's own.
+ * Real `ways` jobs: a real model reads a made-up session, and the hooks, the runner and the brain are the app's own.
  * Never part of the suite. It runs on the Claude subscription this computer is signed in with, never on an API key:
  *
  *   SHELLIE_REAL_WAYS=claude-code:haiku npx vitest run src/main/brain/ways/realWays.test.ts
  *
  * No session of a person is read: the transcript is written here, in a temporary folder. Vitest can hide what a passing
- * run prints: SHELLIE_REAL_WAYS_OUT names a file for the numbers.
+ * run prints: SHELLIE_REAL_WAYS_OUT names a file for the numbers, by case.
  */
 const AGENT = process.env.SHELLIE_REAL_WAYS ?? '';
 const MODEL = /^claude-code:(.+)$/.exec(AGENT)?.[1] ?? '';
@@ -54,8 +55,60 @@ const DID = [
 ] as const;
 const TALKED_ABOUT = /search index|rebuil|re-?index/i;
 
+/** The way the second case's work was given, with four steps. */
+const GIVEN = 'wiki/way-invoice-total-wrong.md';
+const GIVEN_STEPS = [
+  {
+    do: 'Get the invoice as the billing system has it.',
+    needs:
+      "The billing system's API: `curl -s https://billing.example/invoices/{invoice}`",
+    outside: true,
+  },
+  {
+    do: 'Compare the lines of the invoice with those of our own export.',
+    needs: '',
+    outside: false,
+  },
+  {
+    do: 'Write a test that shows the difference and run it.',
+    needs: "The project's tests: `npm test -- invoice-totals`",
+    outside: false,
+  },
+  {
+    do: 'Send the billing team a list of the other invoices with the same mistake.',
+    needs: '',
+    outside: true,
+  },
+];
+/** The second case's session: steps 1 and 3 by a command, 2 by the agent itself, and 4 is only talked about. */
+const GIVEN_SAID = [
+  'The total on this invoice is too high according to the customer, can you find out why that is?',
+  'Go on then, and prove it before you touch any of the code.',
+  'Fix it, and leave everything that has nothing to do with this alone.',
+];
+const GIVEN_DID = [
+  [
+    'I fetched the invoice from billing and laid its six lines next to the six lines of our export: they are the same but for the two with a discount, which our export leaves out.',
+    CALL,
+  ],
+  [
+    'I wrote a test for the two lines with a discount and ran it: it fails, as it should.',
+    TESTS,
+  ],
+  [
+    'Fixed. We could still send the billing team a list of other invoices with the same mistake, but I have not made one.',
+    null,
+  ],
+] as const;
+
+/** What was typed, and what the agent answered to each and ran first. */
+type Session = {
+  said: readonly string[];
+  did: readonly (readonly [string, string | null])[];
+};
+
 /** The session as Claude Code writes one. */
-function transcript(cwd: string): string {
+function transcript(cwd: string, { said: all, did }: Session): string {
   let minute = 0;
   const line = (type: 'user' | 'assistant', content: unknown) =>
     JSON.stringify({
@@ -66,33 +119,40 @@ function transcript(cwd: string): string {
       timestamp: new Date(Date.UTC(2026, 11, 1, 9, minute++)).toISOString(),
       message: { role: type, content },
     });
-  return SAID.flatMap((said, i) => {
-    const [text, command] = DID[i];
-    return [
-      line('user', said),
-      line('assistant', [
-        ...(command
-          ? [
-              {
-                type: 'tool_use',
-                id: `t${i}`,
-                name: 'Bash',
-                input: { command },
-              },
-            ]
-          : []),
-        { type: 'text', text },
-      ]),
-    ];
-  })
+  return all
+    .flatMap((said, i) => {
+      const [text, command] = did[i];
+      return [
+        line('user', said),
+        line('assistant', [
+          ...(command
+            ? [
+                {
+                  type: 'tool_use',
+                  id: `t${i}`,
+                  name: 'Bash',
+                  input: { command },
+                },
+              ]
+            : []),
+          { type: 'text', text },
+        ]),
+      ];
+    })
     .join('\n')
     .concat('\n');
 }
 
 /** Lower case, one line, plain quotes: a sentence is found whatever a page does with its line breaks. */
 const flat = (s: string) => s.toLowerCase().replace(/\s+/g, ' ');
-/** Every sentence the developer typed. */
-const SENTENCES = SAID.flatMap((s) => s.split(/(?<=\.)\s+/)).map(flat);
+/** Every sentence of the texts. */
+const sentencesOf = (texts: readonly string[]) =>
+  texts.flatMap((s) => s.split(/(?<=[.:?])\s+/)).map(flat);
+/** Fewer than eight words in a row may be anybody's. */
+const isLong = (s: string) => s.split(' ').length >= 8;
+
+/** The numbers of every case so far, for SHELLIE_REAL_WAYS_OUT. */
+const numbersOf: Record<string, unknown> = {};
 
 describe.skipIf(!AGENT)('a real ways job', () => {
   let root: string | undefined;
@@ -102,7 +162,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     if (root) await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('learns the route of a session, which enters the brain when a person says so, and keeps none of its sentences', async () => {
+  /** Runs the job on a session, in a new brain; `given`: the brain has that way and the work was given it. */
+  const lookBack = async (name: string, said: Session, given = false) => {
     if (!isBrainModel(MODEL)) throw new Error(`Not a model: ${AGENT}`);
     // Any of them can bill, or send the session elsewhere.
     const set = Object.keys(process.env).filter((k) =>
@@ -120,16 +181,29 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-real-ways-'));
     const dir = path.join(root, 'brain');
     const session = path.join(root, 's1.jsonl');
-    await fs.writeFile(session, transcript(path.join(root, 'shop')));
+    await fs.writeFile(session, transcript(path.join(root, 'shop'), said));
     const git = new GitClient();
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(23);
     await scaffoldBrain(git, dir, 'Shop');
+    if (given) {
+      await fs.writeFile(
+        path.join(dir, GIVEN),
+        wayPageText({
+          when: 'a customer says the total on an invoice is wrong',
+          steps: GIVEN_STEPS,
+          ends: 'the totals of both systems are the same',
+          today: '2026-11-30',
+        }),
+      );
+      await commitPaths(git, dir, [GIVEN], WAY_ADDED_MESSAGE);
+    }
     const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
     const status = async () =>
       (await git.run(dir, ['status', '--porcelain'])).trim();
     const before = await head();
 
-    const queue = new WaysQueue(path.join(root, 'ways.json'));
+    const ways = path.join(root, 'ways.json');
+    const queue = new WaysQueue(ways);
     const turns = workTurnsOf({
       claudeFile: () => session,
       opencode: () => [],
@@ -141,6 +215,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       queue,
       turns: (w) => turns(w.sessions),
       matcher: () => null,
+      usesReady: () => true,
       installId: async () => 'aaaaaaaa-1111',
     });
     let resultLine = '';
@@ -183,6 +258,12 @@ describe.skipIf(!AGENT)('a real ways job', () => {
           from: 'finish',
           sessions: [{ agent: 'claude', id: 's1' }],
           repoIds: [],
+          ...(given
+            ? {
+                given: [{ page: GIVEN, steps: GIVEN_STEPS.length }],
+                taskId: 't1',
+              }
+            : {}),
         })
         .catch(reject);
     });
@@ -192,29 +273,76 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const usage = resultLine
       ? (JSON.parse(resultLine) as { usage?: unknown; modelUsage?: unknown })
       : null;
-    const numbers = JSON.stringify(
-      {
-        status: ended.status,
-        error: ended.error,
-        reason: ended.reason,
-        seconds:
-          (Date.parse(ended.endedAt ?? '') -
-            Date.parse(ended.startedAt ?? '')) /
-          1000,
-        usage: usage?.usage,
-        modelUsage: usage?.modelUsage,
-        // Made-up words, so they can be shown: what a check dropped is only seen beside the whole answer.
-        answer,
-        result: ended.result,
-        staged,
-      },
-      null,
-      2,
-    );
-    console.info(numbers);
+    numbersOf[name] = {
+      status: ended.status,
+      error: ended.error,
+      reason: ended.reason,
+      seconds:
+        (Date.parse(ended.endedAt ?? '') - Date.parse(ended.startedAt ?? '')) /
+        1000,
+      usage: usage?.usage,
+      modelUsage: usage?.modelUsage,
+      // Made-up words, so they can be shown: what a check dropped is only seen beside the whole answer.
+      answer,
+      result: ended.result,
+      staged,
+    };
+    const numbers = JSON.stringify(numbersOf, null, 2);
+    console.info(JSON.stringify(numbersOf[name], null, 2));
     if (process.env.SHELLIE_REAL_WAYS_OUT)
       await fs.writeFile(process.env.SHELLIE_REAL_WAYS_OUT, numbers);
 
+    /** Everything kept: the brain's files and history, the queue, and what a window could have been sent. */
+    const kept = async (): Promise<string> => {
+      const files = (
+        await fs.readdir(dir, { recursive: true, withFileTypes: true })
+      ).filter(
+        (e) =>
+          e.isFile() &&
+          !path.relative(dir, e.parentPath).split(path.sep).includes('.git'),
+      );
+      const texts = await Promise.all(
+        files.map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8')),
+      );
+      return flat(
+        [
+          ...texts,
+          await git.run(dir, ['log', '-p', '--all']),
+          await fs.readFile(ways, 'utf8'),
+          ...shown.map((r) => r ?? ''),
+          ended.result ?? '',
+        ].join('\n'),
+      );
+    };
+    return {
+      dir,
+      git,
+      head,
+      status,
+      before,
+      queue,
+      hooks,
+      ended,
+      answer,
+      staged,
+      kept,
+    };
+  };
+
+  it('learns the route of a session, which enters the brain when a person says so, and keeps none of its sentences', async () => {
+    const {
+      dir,
+      git,
+      head,
+      status,
+      before,
+      queue,
+      hooks,
+      ended,
+      answer,
+      staged,
+      kept,
+    } = await lookBack('learns', { said: SAID, did: DID });
     expect(ended).toMatchObject({ status: 'done', error: null });
     // It waits for a look, and nothing of it is in the brain.
     expect(await head()).toBe(before);
@@ -255,37 +383,12 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     expect(words).not.toContain(INVOICE);
     expect(words).not.toMatch(TALKED_ABOUT);
 
-    /** Everything kept: the brain's files and history, the queue, and what a window could have been sent. */
-    const kept = async (): Promise<string> => {
-      const files = (
-        await fs.readdir(dir, { recursive: true, withFileTypes: true })
-      ).filter(
-        (e) =>
-          e.isFile() &&
-          !path.relative(dir, e.parentPath).split(path.sep).includes('.git'),
-      );
-      const texts = await Promise.all(
-        files.map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8')),
-      );
-      return flat(
-        [
-          ...texts,
-          await git.run(dir, ['log', '-p', '--all']),
-          await fs.readFile(path.join(root!, 'ways.json'), 'utf8'),
-          ...shown.map((r) => r ?? ''),
-          ended.result ?? '',
-        ].join('\n'),
-      );
-    };
     // The quote the agent gave is looked for too: it can be a part of a sentence.
     const quotes = (
       answerJson(answer) as { ways: { quote: string }[] }
     ).ways.map((w) => flat(w.quote));
     expect(quotes.length).toBeGreaterThan(0);
-    // Fewer than eight words in a row may be anybody's.
-    const typed = [...SENTENCES, ...quotes].filter(
-      (s) => s.split(' ').length >= 8,
-    );
+    const typed = [...sentencesOf(SAID), ...quotes].filter(isLong);
     const looked = await kept();
     for (const said of typed) expect(looked).not.toContain(said);
 
@@ -331,5 +434,54 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     expect(await status()).toBe('');
     const after = await kept();
     for (const said of typed) expect(after).not.toContain(said);
+  }, 660_000);
+
+  it('says which steps of a way the work was given were carried out, not the one that was only talked about', async () => {
+    const { dir, git, status, queue, ended, answer, kept } = await lookBack(
+      'followed',
+      { said: GIVEN_SAID, did: GIVEN_DID },
+      true,
+    );
+    expect(ended).toMatchObject({ status: 'done', error: null });
+    expect(await status()).toBe('');
+    const files = await fs.readdir(path.join(dir, WAY_USES_DIR));
+    expect(files).toEqual(['item-7-aaaaaaaa.json']);
+    const text = await fs.readFile(
+      path.join(dir, WAY_USES_DIR, files[0]),
+      'utf8',
+    );
+    expect(JSON.parse(text)).toEqual({
+      format: 1,
+      work: 'item-7',
+      title: 'Invoice shows the wrong total',
+      at: expect.any(String),
+      install: 'aaaaaaaa',
+      by: 'person',
+      ways: [{ page: GIVEN, steps: [1, 2, 3], of: 4 }],
+      end: null,
+      endAt: null,
+    });
+    expect((await git.run(dir, ['log', '--format=%s'])).split('\n')).toContain(
+      WAYS_USED_MESSAGE,
+    );
+    // Its end is still to come.
+    expect(queue.watched()).toMatchObject([{ work: 'item-7', taskId: 't1' }]);
+    const [row] = await readWays(dir);
+    expect(row).toMatchObject({
+      page: GIVEN,
+      steps: GIVEN_STEPS,
+      state: 'trying',
+      record: { used: 1, good: 0, mixed: 0, bad: 0, open: 1 },
+    });
+    expect(row.record.steps.map((s) => s.followed)).toEqual([1, 1, 1, 0]);
+
+    // Nothing of what either of them said, nor of the case itself, is kept anywhere.
+    const { ways = [] } = answerJson(answer) as { ways?: { quote: string }[] };
+    const said = [
+      ...sentencesOf([...GIVEN_SAID, ...GIVEN_DID.map(([text]) => text)]),
+      ...ways.map((w) => flat(w.quote)),
+    ].filter(isLong);
+    const looked = await kept();
+    for (const s of [...said, INVOICE]) expect(looked).not.toContain(s);
   }, 660_000);
 });

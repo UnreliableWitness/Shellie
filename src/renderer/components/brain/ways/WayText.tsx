@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
-import type { WayStep } from '../../../../shared/ways';
+import type { WayRecord, WayStep } from '../../../../shared/ways';
 import { HelpTip } from '../../ui/HelpTip';
-import { endsOf } from './wayWords';
+import { endsOf, recordLine } from './wayWords';
 
 /** Text of a way: what stands between backticks as code, all else as it is. */
 export const Worded = ({ text }: { text: string }) =>
@@ -12,17 +12,23 @@ export const Worded = ({ text }: { text: string }) =>
 
 const OUTSIDE = 'Reaches another system';
 
-/** What a way says to do and how it ends well. `marks`: what to say of a step beside it. */
+/** What a way says to do and how it ends well. `marks`: what to say of a step beside it; `record`: how often each was followed. */
 export function WayText({
   steps,
   ends,
   marks,
+  record,
 }: {
   steps: WayStep[];
   ends: string;
   marks?: (string | null)[];
+  record?: WayRecord['steps'];
 }) {
   const end = endsOf(ends);
+  const followed = (i: number) => {
+    const r = record?.[i];
+    return r && r.of > 0 ? `followed ${r.followed} of ${r.of}` : null;
+  };
   return (
     <>
       <ol className="brain-way-steps">
@@ -34,6 +40,13 @@ export function WayText({
               </>
             )}
             <Worded text={s.do} />{' '}
+            {followed(i) && (
+              <>
+                <span className="muted small brain-way-followed">
+                  {followed(i)}
+                </span>{' '}
+              </>
+            )}
             {s.outside && (
               <span className="brain-way-outside">
                 <span className="tag tag-muted">{OUTSIDE}</span>
@@ -59,6 +72,34 @@ export function WayText({
         </p>
       )}
     </>
+  );
+}
+
+/** In how many tasks the way was used and how those ended, and what that counts. */
+export function UsedIn({ record }: { record: WayRecord }) {
+  const line = recordLine(record);
+  return (
+    <p className="muted small">
+      <span>{line}</span>
+      {record.used > 0 && (
+        <HelpTip label={line}>
+          <p>
+            A task counts when at least one step was followed in it. How it
+            ended is how its pull request ended: merged with no change asked,
+            merged after a change was asked, or closed without merging. A
+            bot&apos;s work that a person took over counts as not accepted.
+            Still open also counts work whose end Shellie no longer looks for.
+            This is a hint, not proof: the whole task&apos;s end is counted for
+            every way followed in it.
+          </p>
+          <p>
+            &quot;followed 5 of 6&quot; beside a step: it was followed in 5 of
+            the 6 tasks since the way last changed where Shellie knows which
+            steps were.
+          </p>
+        </HelpTip>
+      )}
+    </p>
   );
 }
 

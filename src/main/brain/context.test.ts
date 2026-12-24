@@ -186,10 +186,15 @@ describe('brain context', () => {
       const file = path.join(dir, 'task.md');
       if (taskMd !== null) await fs.writeFile(file, taskMd);
       const b = { name: 'Acme', path: path.join(dir, 'brain') };
-      const detail = await appendBrainContext(b, file, '- index\n', null, {
-        bot,
-      });
-      return { detail, md: await fs.readFile(file, 'utf8').catch(() => '') };
+      const { detail, ways } = await appendBrainContext(
+        b,
+        file,
+        '- index\n',
+        null,
+        { bot },
+      );
+      const md = await fs.readFile(file, 'utf8').catch(() => '');
+      return { detail, ways, md };
     };
 
     it('names the closest pages and counts them in the detail', async () => {
@@ -206,7 +211,7 @@ describe('brain context', () => {
         '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
       );
       const { detail, md } = await run('# Task\n\nFix the invoice export\n');
-      expect(md).toContain('#### When an export changes\n1. Run it once.\n');
+      expect(md).toContain('##### When an export changes\n1. Run it once.\n');
       expect(md).not.toContain('way-export.md');
       expect(detail).toBe('context from Acme, 1 related page');
     });
@@ -236,9 +241,18 @@ describe('brain context', () => {
           '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Run it once.\n',
         );
       const taskMd = '# Task\n\nFix the invoice export\n';
-      expect((await run(taskMd)).md).toMatch(/wiki\/way-export-\d\.md/);
-      const { md } = await run(taskMd, true);
-      expect(md).toContain('#### When an export changes');
+      const person = await run(taskMd);
+      expect(person.md).toMatch(/wiki\/way-export-\d\.md/);
+      // All six are written for a person: three in full, three by name.
+      expect(person.ways).toHaveLength(6);
+      expect(person.ways[0]).toEqual({
+        page: expect.stringMatching(/^wiki\/way-export-\d\.md$/),
+        steps: 1,
+      });
+      const { md, ways } = await run(taskMd, true);
+      // A way only named is not in a bot's brief, so the bot was not given it.
+      expect(ways).toHaveLength(3);
+      expect(md).toContain('##### When an export changes');
       expect(md).not.toContain('wiki/way-');
     });
 
@@ -258,7 +272,7 @@ describe('brain context', () => {
       const taskMd = '# Task\n\nFix the invoice export\n';
       await fs.writeFile(file, taskMd);
       const b = { name: 'Acme', path: path.join(dir, 'brain') };
-      const detail = await appendBrainContext(b, file, '- index\n', null, {
+      const given = await appendBrainContext(b, file, '- index\n', null, {
         related: () =>
           new Promise((r) =>
             setTimeout(
@@ -271,13 +285,13 @@ describe('brain context', () => {
       expect(await fs.readFile(file, 'utf8')).toBe(
         taskMd + '\n' + contextSection('Acme', b.path, '- index\n'),
       );
-      expect(detail).toBe('context from Acme');
+      expect(given).toEqual({ detail: 'context from Acme', ways: [] });
     });
 
     it('keeps a refresh warning as the detail, with no count', async () => {
       const file = path.join(dir, 'task.md');
       await fs.writeFile(file, '# Task\n\nFix the invoice export\n');
-      const detail = await appendBrainContext(
+      const { detail } = await appendBrainContext(
         { name: 'Acme', path: path.join(dir, 'brain') },
         file,
         '- index\n',

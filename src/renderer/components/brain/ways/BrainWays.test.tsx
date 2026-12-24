@@ -8,7 +8,12 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TrainingSurvey, WayRow, WaysView } from '../../../../shared/ways';
+import type {
+  TrainingSurvey,
+  WayRecord,
+  WayRow,
+  WaysView,
+} from '../../../../shared/ways';
 import { useStore } from '../../../store';
 import {
   installFakeApi,
@@ -17,6 +22,15 @@ import {
 import { BrainWays } from './BrainWays';
 import { useWays } from './useWays';
 
+const record = (used: number, over: Partial<WayRecord> = {}): WayRecord => ({
+  used,
+  good: 0,
+  mixed: 0,
+  bad: 0,
+  open: 0,
+  steps: [],
+  ...over,
+});
 const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   page: `wiki/way-${page}.md`,
   title: `Title of ${page}`,
@@ -25,6 +39,8 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   ends: '',
   state: 'trying',
   setByPerson: false,
+  record: record(0),
+  changed: null,
   loose: false,
   seenIn: [
     { work: 'item-1', title: 'Login page' },
@@ -171,6 +187,135 @@ describe('BrainWays: the ways', () => {
     expect(screen.getByText('When it is gone')).toBeInTheDocument();
     // Pinned ways and the like have no empty sections, and the words for a brain without ways are not there.
     expect(screen.queryByText(/A way of working is/)).toBeNull();
+  });
+
+  it('shows proven and doubtful ways in sections of their own', async () => {
+    setup(
+      view({
+        ways: [
+          way('sure', { state: 'proven' }),
+          way('shaky', { state: 'doubtful' }),
+        ],
+      }),
+    );
+    for (const [name, title] of [
+      ['Proven · 1', 'When it is sure'],
+      ['Doubtful · 1', 'When it is shaky'],
+    ])
+      expect(within(await section(name)).getByText(title)).toBeInTheDocument();
+  });
+
+  it('lists pinned, proven, trying, doubtful, then removed, whatever order they come in', async () => {
+    setup(
+      view({
+        ways: (
+          ['removed', 'doubtful', 'trying', 'proven', 'pinned'] as const
+        ).map((state) => way(state, { state })),
+      }),
+    );
+    await section('Pinned · 1');
+    expect(
+      screen
+        .getAllByRole('region', { name: / · 1$/ })
+        .map((r) => r.getAttribute('aria-label')),
+    ).toEqual([
+      'Pinned · 1',
+      'Proven · 1',
+      'Worth trying · 1',
+      'Doubtful · 1',
+      'Removed · 1',
+    ]);
+  });
+
+  it.each([
+    ['pinned', 'Pinned'],
+    ['proven', 'Proven'],
+    ['trying', 'Worth trying'],
+    ['doubtful', 'Doubtful: not given to agents'],
+    ['removed', 'Removed'],
+  ] as const)('says on a %s card what it is', async (state, words) => {
+    setup(view({ ways: [way('one', { state })] }));
+    if (state === 'removed')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Removed · 1' }),
+      );
+    const one = within(await card('When it is one'));
+    expect(one.getByText(words)).toBeInTheDocument();
+    const again = one.queryByText(
+      'Change it or pin it to give it to agents again.',
+    );
+    if (state === 'doubtful') expect(again).toBeInTheDocument();
+    else expect(again).toBeNull();
+  });
+
+  it.each([
+    [record(0), 'Not used in a task yet.'],
+    [
+      record(7, { good: 4, mixed: 1, bad: 1, open: 1 }),
+      'Used in 7 tasks: 4 accepted as they were, 1 after changes, 1 not accepted, 1 still open.',
+    ],
+    [
+      record(3, { good: 2, bad: 1 }),
+      'Used in 3 tasks: 2 accepted as they were, 1 not accepted.',
+    ],
+    [record(1, { good: 1 }), 'Used in 1 task: 1 accepted as it was.'],
+    [record(2, { open: 2 }), 'Used in 2 tasks: 2 still open.'],
+  ])('says how the work it was used in ended (%#)', async (rec, line) => {
+    setup(view({ ways: [way('one', { record: rec })] }));
+    const one = within(await card('When it is one'));
+    expect(one.getByText(line)).toBeInTheDocument();
+    const tip = one.queryByRole('button', { name: /^Help: Used in/ });
+    if (!rec.used) {
+      expect(tip).toBeNull();
+      return;
+    }
+    await userEvent.click(tip!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      "A task counts when at least one step was followed in it. How it ended is how its pull request ended: merged with no change asked, merged after a change was asked, or closed without merging. A bot's work that a person took over counts as not accepted. Still open also counts work whose end Shellie no longer looks for. This is a hint, not proof: the whole task's end is counted for every way followed in it.",
+    );
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      /"followed 5 of 6" beside a step: it was followed in 5 of the 6 tasks since the way last changed where Shellie knows which steps were\.$/,
+    );
+  });
+
+  it('says beside each step how often it was followed, and nothing when that is not known', async () => {
+    const three = ['Do a.', 'Do b.', 'Do c.'].map((what) => ({
+      do: what,
+      needs: '',
+      outside: false,
+    }));
+    const of = (n: number, ...followed: number[]) =>
+      followed.map((k) => ({ followed: k, of: n }));
+    setup(
+      view({
+        ways: [
+          way('used', {
+            steps: three,
+            record: record(7, { good: 7, steps: of(6, 5, 6, 0) }),
+          }),
+          way('other', {
+            steps: three,
+            // Used, but only when it had other steps.
+            record: record(2, { good: 2, steps: of(0, 0, 0, 0) }),
+          }),
+          way('never', {
+            steps: three,
+            record: record(0, { steps: of(0, 0, 0, 0) }),
+          }),
+        ],
+      }),
+    );
+    const listed = within(
+      within(await card('When it is used')).getByRole('list'),
+    ).getAllByRole('listitem');
+    expect(listed.map((li) => li.textContent?.trim())).toEqual([
+      'Do a. followed 5 of 6',
+      'Do b. followed 6 of 6',
+      'Do c. followed 0 of 6',
+    ]);
+    for (const title of ['When it is other', 'When it is never'])
+      expect(within(await card(title)).queryByText(/followed \d/)).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
   });
 
   it('offers what fits each state', async () => {

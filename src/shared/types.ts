@@ -265,6 +265,13 @@ export const TaskSchema = z.object({
    */
   botSessions: z.array(z.string()).optional(),
   /**
+   * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
+   * was, and on older tasks.
+   */
+  ways: z
+    .array(z.object({ page: z.string(), steps: z.number().int().min(0) }))
+    .optional(),
+  /**
    * What `startItem` set on the work item, stored right before it did: the state, and whom it assigned. A start that
    * was cut off is known by it as this task's own.
    */
