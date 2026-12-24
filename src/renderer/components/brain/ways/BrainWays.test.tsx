@@ -724,7 +724,7 @@ describe('BrainWays: the ways', () => {
     await userEvent.hover(mockup.getByRole('button', { name: /^Help:/ }));
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent(
-      'How many different tasks a person asked their agent for this in, or a reviewer asked for it in. What a bot was asked is not counted.',
+      'How many different tasks showed this: a person asked their agent for it, a reviewer asked for it, or an agent took it by itself in work that was accepted. What a bot was asked is not counted.',
     );
     expect(tip).toHaveTextContent('Login page');
     expect(tip).toHaveTextContent('Export to Excel');
@@ -2478,6 +2478,31 @@ describe('BrainWays: the look', () => {
     await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
     await click('Add to the brain');
     expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], ['p']]);
+  });
+
+  it("says of an agent's own route what it is, and takes it as any other", async () => {
+    const line = "The agent's own route, in work that was accepted.";
+    const [first] = LOOK.staged;
+    const s = setup({
+      ...LOOK,
+      staged: [
+        { ...first, ways: [{ ...first.ways[0], own: true }, first.ways[1]] },
+      ],
+    });
+    const fresh = await row('New');
+    expect(fresh.getByText(line)).toHaveClass('muted', 'small');
+    expect((await row('Proposed changes')).queryByText(line)).toBeNull();
+    expect(fresh.getByRole('checkbox')).not.toBeChecked();
+    expect(
+      fresh.getByRole('button', { name: 'Change the words' }),
+    ).toBeInTheDocument();
+    await userEvent.click(fresh.getByRole('checkbox'));
+    await click('Add to the brain');
+    expect(s.args('brain:ways:accept')).toEqual([
+      'b1',
+      [{ id: first.ways[0].id }],
+      [],
+    ]);
   });
 
   it('says of a way from a review, and of a sharper one, where it comes from', async () => {

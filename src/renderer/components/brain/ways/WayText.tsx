@@ -166,8 +166,9 @@ export function SeenIn({
       </span>
       <HelpTip label={seen}>
         <p>
-          How many different tasks a person asked their agent for this in, or a
-          reviewer asked for it in. What a bot was asked is not counted.
+          How many different tasks showed this: a person asked their agent for
+          it, a reviewer asked for it, or an agent took it by itself in work
+          that was accepted. What a bot was asked is not counted.
         </p>
         {list}
       </HelpTip>

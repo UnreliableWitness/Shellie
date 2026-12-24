@@ -907,6 +907,34 @@ describe('the look', () => {
     ]);
   });
 
+  it("tells an agent's own route as a source of its own, and keeps it as any other", async () => {
+    const t = await withA();
+    const at27 = { ...one(), templatesVersion: 27 };
+    const own = (name: string) => ({ ...way(name), own: true as const });
+    const [b, c, d] = await stage(t, 'w1', [way('b'), own('c'), own('d')]);
+    const before = t.events.length;
+    await t.actions.accept(
+      at27,
+      [{ id: b }, { id: c, way: words('mine') }],
+      [d],
+    );
+    expect(t.events.slice(before + 1)).toEqual([
+      [
+        'brain.ways.look',
+        { source: 'finish' },
+        { ticked: 1, leftOut: 0, reworded: 0 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'own' },
+        { ticked: 1, leftOut: 1, reworded: 1 },
+      ],
+    ]);
+    expect(await readWays(brainDir)).toHaveLength(3);
+    // The one left out is not proposed again, whoever takes it.
+    expect(t.queue.notWanted('b1')).toEqual([way('d').when]);
+  });
+
   it('tells no look below skills 26', async () => {
     const t = await withA();
     const [b] = await stage(t, 'w1', [way('b')]);

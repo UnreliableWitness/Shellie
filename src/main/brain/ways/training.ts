@@ -99,6 +99,8 @@ const SOURCES = {
   review: 'review',
   reflect: 'weekly',
 } as const satisfies Record<Staged['from'], string>;
+/** The agent's own routes are a source of their own, whatever sessions showed them. */
+const OWN = 'own';
 
 /** What main gives: the queue and the job, and where the sessions of this computer are found. */
 export type WaysDeps = {
@@ -649,10 +651,10 @@ export function createWaysActions(
             .flatMap((s) => s.ways)
             .filter(isTicked).length,
         };
-        const looks = Object.entries(SOURCES).flatMap(([from, source]) => {
-          const ways = staged
-            .filter((s) => s.from === from)
-            .flatMap((s) => s.ways);
+        const looks = [...Object.values(SOURCES), OWN].flatMap((source) => {
+          const ways = staged.flatMap((s) =>
+            s.ways.filter((w) => (w.own ? OWN : SOURCES[s.from]) === source),
+          );
           const ticked = ways.filter(isTicked);
           const n = {
             ticked: ticked.length,

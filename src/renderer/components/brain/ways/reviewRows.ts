@@ -35,6 +35,8 @@ export type ReviewRow = {
   reviews: Work[];
   /** The weekly look at the ways proposed it. */
   weekly: boolean;
+  /** The agent took this route by itself, in work that was accepted. */
+  own: boolean;
 };
 type Work = { work: string; title: string };
 type Way = Pick<WayRow, 'page' | 'state' | 'when' | 'into' | 'setByPerson'>;
@@ -103,6 +105,7 @@ export function reviewRows(
         tasks: [],
         reviews: [],
         weekly: false,
+        own: root.own ?? false,
       };
       rows.set(key, row);
       row.ids.push(w.id);
