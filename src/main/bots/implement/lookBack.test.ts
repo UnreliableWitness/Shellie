@@ -48,6 +48,8 @@ describe('looking back at a build', () => {
             from: 'finish',
             by: 'bot',
             given: WAYS,
+            taskId: 't1',
+            buildId: 'b1',
             sessions: [
               { agent: 'claude', id: 's1' },
               { agent: 'claude', id: 'v1' },

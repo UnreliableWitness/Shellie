@@ -1,0 +1,178 @@
+/**
+ * How work in which ways were followed ended. The computer that kept the use (`waysHooks.ts`) watches the work
+ * (`WaysQueue.watched`) and asks the tracker now and then how its pull requests ended; the answer goes into the use's
+ * file. Work without an answer in `WAY_RECORD.watchDays` stays a use without an end.
+ */
+import type { Build } from '../../../shared/botBuild';
+import { usesReady, type Brain } from '../../../shared/brain';
+import { errorMessage } from '../../../shared/errors';
+import { WAY_RECORD, type WayEnd } from '../../../shared/ways';
+import type { PullRequestRef, Task } from '../../../shared/types';
+import { taskWorkspaces } from '../../../shared/workspaces';
+import type { GitClient } from '../../services/GitClient';
+import type { TelemetryProps } from '../../../shared/telemetry';
+import type { PullEnd } from '../../trackers/Tracker';
+import { withBrainGit } from '../gitMutex';
+import { shellieOutdated } from '../share/keeper';
+import { endUse, readUse } from './store';
+import type { Watched, WaysQueue } from './WaysQueue';
+
+export type { Watched };
+
+const DAY_MS = 24 * 3600 * 1000;
+/** How long work without a pull request is watched: one can be opened after Finish. */
+export const NO_PULL_DAYS = 7;
+/** The first pass waits until the launch is well over. */
+export const FIRST_PASS_MS = 3 * 60 * 1000;
+export const PASS_EVERY_MS = 60 * 60 * 1000;
+
+/** The pull requests of the task and of the build, each once. */
+const pullsOf = (
+  task: Task | undefined,
+  build: Build | undefined,
+): PullRequestRef[] => [
+  ...new Map(
+    [
+      ...(task ? taskWorkspaces(task).flatMap((w) => w.pullRequest ?? []) : []),
+      ...(build?.pulls ?? []),
+    ].map((p) => [`${p.repositoryId}#${p.id}`, p]),
+  ).values(),
+];
+
+export function createEndsPass(d: {
+  queue: WaysQueue;
+  now: () => Date;
+  task: (id: string) => Task | undefined;
+  build: (id: string) => Build | undefined;
+  /** How a pull request of the task ended, asked of its tracker. */
+  ended: (task: Task, pull: PullRequestRef) => Promise<PullEnd>;
+  /** Writes the end into the use; false when there was nothing to write. */
+  end: (brainId: string, work: string, end: WayEnd) => Promise<boolean>;
+  /** Whether an end can be written into the brain now; until then nothing is asked for it. Absent: always. */
+  canEnd?: (brainId: string) => boolean;
+}) {
+  /** How the work ended; `wait` while that is not known, `stop` when it never will be. Throws when a tracker does. */
+  const look = async (w: Watched): Promise<WayEnd | 'wait' | 'stop'> => {
+    const age = d.now().getTime() - Date.parse(w.since);
+    // A date that cannot be read counts as long ago.
+    if (!(age < WAY_RECORD.watchDays * DAY_MS)) return 'stop';
+    if (d.canEnd && !d.canEnd(w.brainId)) return 'wait';
+    const build = w.buildId === null ? undefined : d.build(w.buildId);
+    // Whatever its pull requests say, and also when its task is gone.
+    if (build?.state === 'taken-over') return 'bad';
+    // Read anew each time: a pull request may have been opened since.
+    const taskId = w.taskId ?? build?.taskId ?? null;
+    const task = taskId === null ? undefined : d.task(taskId);
+    if (!task) return 'stop';
+    // A person who finishes the task of a build that has not ended takes it over: the build says so soon.
+    if (
+      build &&
+      build.state !== 'opened' &&
+      build.state !== 'let-go' &&
+      build.state !== 'failed'
+    )
+      return 'wait';
+    const pulls = pullsOf(task, build);
+    if (!pulls.length)
+      return build?.state === 'let-go' || age >= NO_PULL_DAYS * DAY_MS
+        ? 'stop'
+        : 'wait';
+    let end: WayEnd | 'wait' = 'good';
+    for (const p of pulls) {
+      const e = await d.ended(task, p);
+      if (e.status === 'abandoned') return 'bad';
+      if (e.status === 'active') end = 'wait';
+      else if (e.asked && end === 'good') end = 'mixed';
+    }
+    return end;
+  };
+
+  const pass = async (signal?: AbortSignal) => {
+    await d.queue.load();
+    let ended = 0;
+    for (const w of d.queue.watched()) {
+      if (signal?.aborted) break;
+      try {
+        const end = await look(w);
+        // The work may have been finished once more while the tracker was asked: that is looked at the next time.
+        if (end === 'wait' || signal?.aborted || !d.queue.isWatched(w))
+          continue;
+        if (end !== 'stop' && (await d.end(w.brainId, w.work, end))) ended += 1;
+        await d.queue.unwatch(w);
+      } catch (e) {
+        console.error(
+          '[brain] how work ended is asked again later:',
+          errorMessage(e),
+        );
+      }
+    }
+    return { ended, left: d.queue.watched().length };
+  };
+
+  let running: ReturnType<typeof pass> | null = null;
+  return {
+    /** Looks at all watched work once; asked for while a run goes on, it is that run. `signal` ends it early. */
+    run: (signal?: AbortSignal): Promise<{ ended: number; left: number }> =>
+      (running ??= pass(signal).finally(() => {
+        running = null;
+      })),
+  };
+}
+
+/** Runs the pass a few minutes after launch and then every hour; returns the stop function. */
+export function startEndsPass(
+  pass: Pick<ReturnType<typeof createEndsPass>, 'run'>,
+): () => void {
+  const stop = new AbortController();
+  const run = () => {
+    pass
+      .run(stop.signal)
+      .catch((e: unknown) =>
+        console.error('[brain] how work ended was not asked', errorMessage(e)),
+      );
+  };
+  const first = setTimeout(run, FIRST_PASS_MS);
+  const timer = setInterval(run, PASS_EVERY_MS);
+  return () => {
+    stop.abort();
+    clearTimeout(first);
+    clearInterval(timer);
+  };
+}
+
+/** `end` and `canEnd` of the pass, on this computer's brains. */
+export function createUseEnds(d: {
+  git: Pick<GitClient, 'run'>;
+  brain: (id: string) => Brain | undefined;
+  installId: () => Promise<string>;
+  now: () => Date;
+  changed: (brainId: string) => void;
+  event: (name: string, props: TelemetryProps) => void;
+}) {
+  return {
+    /** Not one that is archived, or whose skills are of another Shellie. One that is gone is: its work is let go of. */
+    canEnd: (brainId: string): boolean => {
+      const b = d.brain(brainId);
+      return !b || (!b.archived && !shellieOutdated(b) && usesReady(b));
+    },
+    end: async (
+      brainId: string,
+      work: string,
+      end: WayEnd,
+    ): Promise<boolean> => {
+      const dir = d.brain(brainId)?.path;
+      if (dir === undefined) return false;
+      const install = await d.installId();
+      // After what else is written in the brain, as the job's own commit.
+      const by = await withBrainGit(dir, async () => {
+        const at = d.now().toISOString();
+        const wrote = await endUse(d.git, dir, work, install, end, at);
+        return wrote ? (await readUse(dir, work, install))?.by : undefined;
+      });
+      if (!by) return false;
+      d.event('brain.ways.end', { end, by });
+      d.changed(brainId);
+      return true;
+    },
+  };
+}

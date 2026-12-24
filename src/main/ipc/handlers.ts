@@ -139,6 +139,7 @@ import {
   workspaceById,
   type WorkspaceView,
   parseDocsTarget,
+  pullConnectionId,
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
@@ -5438,10 +5439,7 @@ export function createHandlers(s: Services): Handlers {
       const w = workspaceById(task, workspaceId);
       const pr = w.pullRequest;
       if (!pr) return null;
-      // The PR was created through the workspace's own repo connection (maybe another org than the task's).
-      const connectionId =
-        s.repos.find(w.repoId)?.connectionId ??
-        taskConnectionId(task, s.repos.list());
+      const connectionId = pullConnectionId(task, w.repoId, s.repos.list());
       if (!connectionId) return pr;
       try {
         const raw = await s.trackers

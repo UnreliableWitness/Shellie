@@ -1,9 +1,10 @@
 /**
  * Which work still waits to be learned from, which sessions were read, and the ways that wait for a person's
- * look: one file in Shellie's data folder, so a quit loses nothing. It names sessions by id and never holds
- * what was said in them.
+ * look, and the work whose end is still to come: one file in Shellie's data folder, so a quit loses nothing. It names
+ * sessions by id and never holds what was said in them.
  */
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { joinGiven, StagedSchema, type Staged } from '../../../shared/ways';
 import { samePath } from '../../paths';
@@ -34,8 +35,22 @@ const WorkSchema = z.object({
    * teach, so it is work of its own beside the person's with the same key. Absent is a person's.
    */
   by: z.enum(['person', 'bot']).optional(),
+  /** The task it was done in, and the build that task was made for: how it ended is asked of them (`Watched`). */
+  taskId: z.string().optional(),
+  buildId: z.string().optional(),
 });
 export type WorkToLearn = z.infer<typeof WorkSchema>;
+
+const WatchedSchema = z.object({
+  brainId: z.string(),
+  work: z.string(),
+  taskId: z.string().nullable(),
+  buildId: z.string().nullable(),
+  /** When its use was last kept. */
+  since: z.string(),
+});
+/** Work a use was kept of whose end is not known yet (`ends.ts`). */
+export type Watched = z.infer<typeof WatchedSchema>;
 
 const FileSchema = z.object({
   format: z.literal(1),
@@ -51,6 +66,8 @@ const FileSchema = z.object({
   trained: z.record(z.string(), z.number()).default({}),
   /** Brain id -> the folders a person said are its project's. */
   byHand: z.record(z.string(), z.array(z.string())).default({}),
+  /** One per brain and work. When this Shellie cannot read them it watches none, and the rest of the file stays. */
+  watched: z.array(WatchedSchema).catch([]),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -119,6 +136,19 @@ function markRead(
   f.pending = f.pending.filter((w) => !it(w) || w.sessions.length > 0);
 }
 
+const isWatch =
+  (w: Pick<Watched, 'brainId' | 'work'>) =>
+  (x: Watched): boolean =>
+    x.brainId === w.brainId && x.work === w.work;
+
+/** Watches the work from now on; done again in the same task, its build stays known. */
+function startWatch(f: File, w: Watched | null): void {
+  if (!w) return;
+  const had = f.watched.find(isWatch(w));
+  const buildId = w.buildId ?? (had?.taskId === w.taskId ? had.buildId : null);
+  f.watched = [...f.watched.filter((x) => x !== had), { ...w, buildId }];
+}
+
 const STAGED = 'staged:';
 /** A waiting way as the agent is given it and names it, before it has a page. */
 export const stagedKey = (id: string): string => `${STAGED}${id}`;
@@ -140,6 +170,7 @@ export class WaysQueue {
       staged: {},
       trained: {},
       byHand: {},
+      watched: [],
     }));
   }
 
@@ -181,6 +212,11 @@ export class WaysQueue {
       had.sessions = sessions;
       had.repoIds = [...new Set([...had.repoIds, ...w.repoIds])];
       if (w.given) had.given = joinGiven(had.given ?? [], w.given);
+      // Done again in another task: that one tells how it ends.
+      if (w.taskId !== undefined && w.taskId !== had.taskId) {
+        had.taskId = w.taskId;
+        had.buildId = w.buildId;
+      } else had.buildId = w.buildId ?? had.buildId;
     });
   }
 
@@ -307,14 +343,35 @@ export class WaysQueue {
     });
   }
 
-  /** These sessions of the work were read, and there is nothing to keep for a look. */
+  /** These sessions of the work were read, and there is nothing to keep for a look. `watch`: a use of it was kept. */
   done(
     brainId: string,
     work: string,
     sessions: string[],
     by: WorkBy = 'person',
+    watch: Watched | null = null,
   ): Promise<void> {
-    return this.change((f) => markRead(f, brainId, work, sessions, by));
+    return this.change((f) => {
+      markRead(f, brainId, work, sessions, by);
+      startWatch(f, watch);
+    });
+  }
+
+  /** The work whose end is still to come. */
+  watched(): Watched[] {
+    return this.store.value.watched;
+  }
+
+  /** Whether exactly this is still watched. */
+  isWatched(w: Watched): boolean {
+    return this.watched().some((x) => isDeepStrictEqual(x, w));
+  }
+
+  /** Stops watching; work that is watched anew since `w` was read stays watched. */
+  unwatch(w: Watched): Promise<void> {
+    return this.change((f) => {
+      f.watched = f.watched.filter((x) => !isDeepStrictEqual(x, w));
+    });
   }
 
   wasRead(brainId: string, session: string): boolean {
@@ -323,15 +380,17 @@ export class WaysQueue {
 
   /**
    * Keeps the ways these sessions of a person's work showed for a person's look (the entry and each way get an id), and
-   * marks the sessions read: one write, so a quit never leaves work staged and still to be read.
+   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch` as in `done`.
    */
   async stageDone(
     brainId: string,
     s: Pick<Staged, 'work' | 'title' | 'from'> & { ways: LearnedWay[] },
     sessions: string[],
+    watch: Watched | null = null,
   ): Promise<void> {
     await this.change((f) => {
       markRead(f, brainId, s.work, sessions, 'person');
+      startWatch(f, watch);
       if (!s.ways.length) return;
       (f.staged[brainId] ??= []).push({
         id: shortId(),

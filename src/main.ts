@@ -99,6 +99,11 @@ import {
   gitTopOf,
   type WaysDeps,
 } from './main/brain/ways/training';
+import {
+  createEndsPass,
+  createUseEnds,
+  startEndsPass,
+} from './main/brain/ways/ends';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -272,7 +277,11 @@ import {
 } from './main/services/agentDetector';
 import { RETRY_EVERY_MS as CLEANUP_RETRY_EVERY_MS } from './main/services/worktreeCleanup';
 import { RepoRegistry } from './main/services/RepoRegistry';
-import { taskConnectionId, taskWorkspaces } from './shared/workspaces';
+import {
+  pullConnectionId,
+  taskConnectionId,
+  taskWorkspaces,
+} from './shared/workspaces';
 import { migrateTaskFolders } from './main/migrate/taskFolders';
 import { SetupRunner, ensureExcluded } from './main/services/SetupRunner';
 import { TaskStore } from './main/services/TaskStore';
@@ -1844,8 +1853,10 @@ async function boot(): Promise<void> {
     readerBrainChanged = () => readerSync.brainChanged();
     // The scheduler starts with the window; the runner stops on quit either way.
     let stopBrainScheduler = () => {};
+    let stopWayEnds = () => {};
     stopBrains = () => {
       stopBrainScheduler();
+      stopWayEnds();
       brainSyncing.stop();
       brainRunner.stop();
     };
@@ -3018,6 +3029,35 @@ async function boot(): Promise<void> {
         .catch((err) =>
           console.error('[brain] the ways queue could not be read', err),
         );
+      // How work in which ways were followed ended, asked of the trackers.
+      stopWayEnds = startEndsPass(
+        createEndsPass({
+          queue: waysQueue,
+          now: () => new Date(),
+          task: (id) => store.state.tasks.find((t) => t.id === id),
+          build: (id) => buildStore?.get(id) ?? undefined,
+          ended: async (task, pull) => {
+            // One that only the build knows is asked through the task's connection.
+            const at = taskWorkspaces(task).find(
+              ({ pullRequest: p }) =>
+                p?.id === pull.id && p.repositoryId === pull.repositoryId,
+            );
+            const id = pullConnectionId(task, at?.repoId, repos.list());
+            if (!id) throw new Error('its project is no longer connected');
+            return trackers
+              .tracker(id)
+              .pulls.ended({ place: pull.project, name: pull.repo }, pull);
+          },
+          ...createUseEnds({
+            git,
+            brain: (id) => brains.get(id),
+            installId: async () => installIdHere,
+            now: () => new Date(),
+            changed: (brainId) => broadcast('brain:changed', { brainId }),
+            event: (name, props) => telemetry.event(name, props),
+          }),
+        }),
+      );
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
         refresh: (id) => handlers['brain:refresh'](id, true),

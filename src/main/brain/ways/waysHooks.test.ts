@@ -847,6 +847,28 @@ describe('which steps of the given ways were followed', () => {
     expect(await readUses(dir)).toEqual([]);
   });
 
+  it('watches a use beside a way that waits for a look, and names the build', async () => {
+    await have(NO_API);
+    const t = setup(() => says([followed], [way({ when: 'It looks odd' })]));
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1', buildId: 'b9' }));
+    await t.done(1);
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.queue.watched()).toMatchObject([{ taskId: 't1', buildId: 'b9' }]);
+  });
+
+  it('watches nothing without a use, or when nobody knows the task', async () => {
+    await have(NO_API);
+    let next = says([]);
+    const t = setup(() => next);
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+    await t.done(1);
+    next = says([followed]);
+    await t.hooks.learn(work({ given: GIVEN, work: 'item-8' }));
+    await t.done(2);
+    expect(await readUses(dir)).toHaveLength(1);
+    expect(t.queue.watched()).toEqual([]);
+  });
+
   it('keeps no use when no step was followed', async () => {
     await have(NO_API);
     const before = await count();
@@ -940,12 +962,23 @@ describe('which steps of the given ways were followed', () => {
   it('a second Finish keeps how the work ended', async () => {
     await have(NO_API);
     const t = setup(() => says([followed]));
-    await t.hooks.learn(work({ given: GIVEN }));
+    await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
     await t.done(1);
+    const [watched] = t.queue.watched();
+    expect(watched).toEqual({
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: NOW.toISOString(),
+    });
     const endAt = '2026-12-25T09:00:00.000Z';
     await endUse(git, dir, 'item-7', 'aaaaaaaa-1111', 'good', endAt);
-    await t.hooks.learn(work({ given: GIVEN, title: 'Orders' }));
+    await t.queue.unwatch(watched);
+    await t.hooks.learn(work({ given: GIVEN, title: 'Orders', taskId: 't1' }));
     await t.done(2);
+    // It has its end: nothing is watched.
+    expect(t.queue.watched()).toEqual([]);
     expect(await readUses(dir)).toEqual([
       { ...USE, title: 'Orders', end: 'good', endAt },
     ]);

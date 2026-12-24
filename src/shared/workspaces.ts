@@ -113,6 +113,18 @@ export function taskConnectionId(
   );
 }
 
+/**
+ * The connection a pull request of the task is asked through: that of the repository it was opened in (maybe another
+ * organization than the task's), else the task's.
+ */
+export const pullConnectionId = (
+  task: Task,
+  repoId: string | undefined,
+  repos: Pick<Repo, 'id' | 'connectionId'>[],
+): string | null =>
+  repos.find((r) => r.id === repoId)?.connectionId ??
+  taskConnectionId(task, repos);
+
 /** Whether a task shows under a project (#219): its own connection's tasks, plus tasks with none. */
 export function inConnection(
   task: Pick<Task, 'connectionId' | 'repoId'>,

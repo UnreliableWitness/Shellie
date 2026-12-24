@@ -37,7 +37,7 @@ import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
 import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
-import { keepLearned, keepUse, readWays, wayPageState } from './store';
+import { keepLearned, keepUse, readUse, readWays, wayPageState } from './store';
 import {
   asPlainWords,
   usedAnswer,
@@ -48,6 +48,7 @@ import {
 import {
   stagedKey,
   workBy,
+  type Watched,
   type WaysQueue,
   type WorkBy,
   type WorkToLearn,
@@ -180,16 +181,16 @@ export function createWaysHooks(d: {
   };
 
   /**
-   * Keeps which of the given ways were followed; how many. By step only when the way has as many steps as when it was
-   * given: else the numbers are of other steps. One that is gone or was removed meanwhile is left out. With the
-   * brain's git held.
+   * Keeps which of the given ways were followed; gives how many, and what to watch when the work has no end yet. By
+   * step only when the way has as many steps as when it was given: else the numbers are of other steps. One that is
+   * gone or was removed meanwhile is left out. With the brain's git held.
    */
   const keepUsed = async (
     b: Before,
     used: UsedWay[],
     install: string,
-  ): Promise<number> => {
-    if (!used.length) return 0;
+  ): Promise<{ followed: number; watch: Watched | null }> => {
+    if (!used.length) return { followed: 0, watch: null };
     const dir = d.brainDir(b.work.brainId);
     const rows = new Map((await readWays(dir)).map((w) => [w.page, w]));
     const ways: WayUse['ways'] = [];
@@ -205,19 +206,28 @@ export function createWaysHooks(d: {
           : { page, steps: [], of: 0 },
       );
     }
-    if (ways.length)
-      await keepUse(d.git, dir, {
-        format: 1,
-        work: b.work.work,
-        title: b.title,
-        at: now().toISOString(),
-        install,
-        by: workBy(b.work),
-        ways,
-        end: null,
-        endAt: null,
-      });
-    return ways.length;
+    if (!ways.length) return { followed: 0, watch: null };
+    const { brainId, work, taskId = null, buildId = null } = b.work;
+    const at = now().toISOString();
+    await keepUse(d.git, dir, {
+      format: 1,
+      work,
+      title: b.title,
+      at,
+      install,
+      by: workBy(b.work),
+      ways,
+      end: null,
+      endAt: null,
+    });
+    // An end it had before was carried over. Work queued by an older Shellie names nothing to ask.
+    const isOpen =
+      (taskId !== null || buildId !== null) &&
+      (await readUse(dir, work, install))?.end === null;
+    return {
+      followed: ways.length,
+      watch: isOpen ? { brainId, work, taskId, buildId, since: at } : null,
+    };
   };
 
   /**
@@ -270,13 +280,18 @@ export function createWaysHooks(d: {
           at: at.toISOString(),
           ways: [...again.values()],
         });
-      const followed = await keepUsed(b, used, install);
+      const { followed, watch } = await keepUsed(b, used, install);
       if (look.length)
-        await d.queue.stageDone(brainId, { ...of, ways: look }, idsOf(b.work));
+        await d.queue.stageDone(
+          brainId,
+          { ...of, ways: look },
+          idsOf(b.work),
+          watch,
+        );
       // What there was to keep is in the brain: work that stays in the queue is only read once more.
       else
         await d.queue
-          .done(brainId, work, idsOf(b.work), workBy(b.work))
+          .done(brainId, work, idsOf(b.work), workBy(b.work), watch)
           .catch((e: unknown) => console.error('[brain] ways queue', e));
       return sentence(followed, again.size, look.length);
     });

@@ -1176,6 +1176,7 @@ describe('handlers: finish with a brain', () => {
             { agent: 'opencode', id: 'oc-mine' },
           ],
           repoIds: [hx.added.id],
+          taskId: hx.t.id,
         },
       ],
     ]);

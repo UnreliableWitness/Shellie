@@ -32,9 +32,14 @@ export function createBuildLookBack(d: {
       const brain = d.brainOf(task);
       if (!ids.size || !brain || !usesReady(brain)) return;
       const sessions = [...ids].map((id) => ({ agent: now.agent, id }));
-      d.learn(taskWork(task, { brainId: brain.id, sessions, by: 'bot' })).catch(
-        failed,
-      );
+      d.learn(
+        taskWork(task, {
+          brainId: brain.id,
+          sessions,
+          by: 'bot',
+          buildId: now.id,
+        }),
+      ).catch(failed);
     } catch (e) {
       failed(e);
     }

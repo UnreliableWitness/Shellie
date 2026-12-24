@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { stagedKey, WaysQueue, type WorkToLearn } from './WaysQueue';
+import {
+  stagedKey,
+  WaysQueue,
+  type Watched,
+  type WorkToLearn,
+} from './WaysQueue';
 
 let dir: string;
 let file: string;
@@ -27,6 +32,79 @@ const way = {
   steps: [{ do: 'Split it.', needs: '', outside: false }],
   ends: '',
 };
+
+describe('the work watched for its end', () => {
+  const watch = (over: Partial<Watched> = {}): Watched => ({
+    brainId: 'b1',
+    work: 'item-7',
+    taskId: 't1',
+    buildId: null,
+    since: '2026-12-24T12:00:00.000Z',
+    ...over,
+  });
+
+  it('is kept over a restart, one per brain and work', async () => {
+    const q = new WaysQueue(file);
+    await q.done('b1', 'item-7', ['s1'], 'bot', watch({ buildId: 'b9' }));
+    await q.done('b2', 'item-7', ['s1'], 'person', watch({ brainId: 'b2' }));
+    // Finished by a person after the bot, in its task: the build stays known.
+    const later = '2026-12-25T12:00:00.000Z';
+    const s = {
+      work: 'item-7',
+      title: 'One',
+      from: 'finish',
+      ways: [],
+    } as const;
+    await q.stageDone(
+      'b1',
+      { ...s, ways: [] },
+      ['s2'],
+      watch({ since: later }),
+    );
+    const again = new WaysQueue(file);
+    await again.load();
+    expect(again.watched()).toEqual([
+      watch({ brainId: 'b2' }),
+      watch({ buildId: 'b9', since: later }),
+    ]);
+    // In a task of its own that build says nothing.
+    await again.done('b1', 'item-7', [], 'person', watch({ taskId: 't2' }));
+    expect(again.watched()).toContainEqual(watch({ taskId: 't2' }));
+    expect(again.watched()).toHaveLength(2);
+  });
+
+  it('stops only for the watch that was read', async () => {
+    const q = new WaysQueue(file);
+    await q.done('b1', 'item-7', [], 'person', watch());
+    await q.unwatch(watch({ since: '2026-12-01T12:00:00.000Z' }));
+    expect(q.isWatched(watch())).toBe(true);
+    await q.unwatch(watch());
+    expect(q.watched()).toEqual([]);
+  });
+
+  it('is none in a file from before, whose waiting work stays', async () => {
+    const old = { format: 1, pending: [{ ...work(), failures: 0 }] };
+    for (const more of [{}, { watched: [{ brainId: 'b1' }] }]) {
+      const text = { ...old, givenUp: [], read: {}, staged: {}, ...more };
+      await fs.writeFile(file, JSON.stringify(text));
+      const q = new WaysQueue(file);
+      await q.load();
+      expect(q.watched()).toEqual([]);
+      expect(q.pending()).toEqual([work()]);
+    }
+  });
+
+  it('joined work names the task it was done in last', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.add(work({ taskId: 't1', buildId: 'b9' }));
+    await q.add(work({ taskId: 't1' }));
+    expect(q.pending()).toMatchObject([{ taskId: 't1', buildId: 'b9' }]);
+    await q.add(work({ taskId: 't2' }));
+    expect(q.pending()[0].taskId).toBe('t2');
+    expect(q.pending()[0].buildId).toBeUndefined();
+  });
+});
 
 describe('WaysQueue', () => {
   it('joins the sessions of the same work, and a finished task stays finished', async () => {

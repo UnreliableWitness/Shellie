@@ -480,7 +480,7 @@ describe('how ways were used', () => {
     expect((await readUses(dir))[0].title).toBe('Bug one');
   });
 
-  it('keeps how the work ended when it is finished once more', async () => {
+  it('keeps how the work ended, and when it was done, when it is finished once more', async () => {
     await keepUse(git, dir, use());
     await endUse(git, dir, 'item-1', LAPTOP, 'mixed', END_AT);
     const ways = [{ page: ASK, steps: [1], of: 1 }];
@@ -488,12 +488,22 @@ describe('how ways were used', () => {
     expect(await readUses(dir)).toEqual([
       use({
         install: 'aaaaaaaa',
-        at: NOW.at,
         ways,
         end: 'mixed',
         endAt: END_AT,
       }),
     ]);
+  });
+
+  it('an old end does not count against a way changed since, however late the work is finished again', async () => {
+    const works = ['item-1', 'item-2', 'item-3'];
+    for (const work of works)
+      await keepUse(git, dir, use({ work, end: 'bad', endAt: END_AT }));
+    const words = { when: 'x', steps: [step('Do it')], ends: '' };
+    await saveWay(git, dir, SMALL, words, NOW);
+    for (const work of works)
+      await keepUse(git, dir, use({ work, at: '2027-01-05T09:00:00.000Z' }));
+    expect((await way(SMALL))?.state).toBe('trying');
   });
 
   it.each(['bot', 'person'] as const)(
