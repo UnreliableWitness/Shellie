@@ -174,26 +174,42 @@ function mergedInto(ways: ReadonlyMap<string, Front>): Map<string, string> {
   return out;
 }
 
-/**
- * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
- * into it included; a page that cannot be read is left out.
- */
-export async function readWays(dir: string): Promise<WayRow[]> {
-  const [pages, sightings, uses] = await Promise.all([
-    wayPaths(dir).catch(() => []),
-    readSightings(dir),
-    readUses(dir),
-  ]);
+/** The pages that are ways, by path; one that cannot be read is left out. */
+async function readPages(
+  dir: string,
+): Promise<{ page: string; data: Front; body: string }[]> {
+  const pages = await wayPaths(dir).catch(() => []);
   const read = await mapAtOnce(pages, async (page) => {
     const text = await readText(dir, page).catch(() => null);
     if (text === null) return null;
     const { data, body } = splitFrontmatter(text);
     return data !== null && isWay(page, data) ? { page, data, body } : null;
   });
-  const ways = read
+  return read
     .filter((r) => r !== null)
     .sort((a, b) => compareNames(a.page, b.page));
-  const into = mergedInto(new Map(ways.map((w) => [w.page, w.data])));
+}
+const targetsOf = (ways: { page: string; data: Front }[]) =>
+  mergedInto(new Map(ways.map((w) => [w.page, w.data])));
+
+/** The live way a merged page counts for (`WayRow.into`); null for any other page. */
+export const liveInto = async (
+  dir: string,
+  page: string,
+): Promise<string | null> =>
+  targetsOf(await readPages(dir)).get(wayPath(page) ?? '') ?? null;
+
+/**
+ * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
+ * into it included; a page that cannot be read is left out.
+ */
+export async function readWays(dir: string): Promise<WayRow[]> {
+  const [ways, sightings, uses] = await Promise.all([
+    readPages(dir),
+    readSightings(dir),
+    readUses(dir),
+  ]);
+  const into = targetsOf(ways);
   // page -> work -> its title: one piece of work on two computers, or seen in two ways that are one now, counts once.
   const seen = new Map<string, Map<string, string>>();
   for (const s of sightings)
@@ -329,9 +345,9 @@ type LearnedHow = {
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
  * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_ADDED_MESSAGE with a new page, which a person let in: a clash with a
  * colleague's page must not lose it. A page that is there is never rewritten. A known way whose page is gone is
- * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
- * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
- * was dropped). What a review showed is a sighting of its own (`sightingFile`). Run with the brain's git held.
+ * new when it has steps; one merged into another counts for that one; one a person removed, or whose page cannot be
+ * read, is dropped. An earlier sighting of the same work on this computer is replaced, its ways joined. Per work: the
+ * pages its sighting names, and the page of each way (null: it was dropped). What a review showed is a sighting of its own (`sightingFile`). Run with the brain's git held.
  */
 export async function keepLearnedMany(
   git: Git,
@@ -356,7 +372,8 @@ export async function keepLearnedMany(
       const { data } = splitFrontmatter(text);
       if (data === null) return null;
       // The brain's own page has the name now: the way's is gone.
-      if (isWay(known, data)) return setOf(data) !== 'removed' ? known : null;
+      if (isWay(known, data))
+        return setOf(data) === 'removed' ? liveInto(dir, known) : known;
     }
     // Only seen again, and there is nothing left to have seen.
     if (!w.steps.length) return null;
@@ -434,7 +451,10 @@ async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
 }
 
 /** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
-function joinUsed(had: WayUse['ways'], now: WayUse['ways']): WayUse['ways'] {
+export function joinUsed(
+  had: WayUse['ways'],
+  now: WayUse['ways'],
+): WayUse['ways'] {
   const ways = new Map(had.map((w) => [w.page, w]));
   for (const w of now) {
     const before = ways.get(w.page);

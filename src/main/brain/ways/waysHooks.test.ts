@@ -13,6 +13,7 @@ import { BrainJobRunner, type BrainJobDeps, WAYS_RUN_FAILED } from '../jobs';
 import {
   endUse,
   keepLearned,
+  mergeWays,
   readSightings,
   readUses,
   readWays,
@@ -116,6 +117,9 @@ const have = (when: string) =>
   });
 const ASK = 'wiki/way-an-api-is-not-in-the-repository.md';
 const NO_API = 'An API is not in the repository.';
+/** The page of `have('Old habit')`. */
+const OLD = 'wiki/way-old-habit.md';
+const AT = { today: '2026-12-24', at: NOW.toISOString() };
 const again = () => way({ known: ASK, steps: [] });
 
 function setup(
@@ -388,6 +392,28 @@ describe('the ways job', () => {
     expect((await readSightings(dir)).map((s) => s.work)).toEqual(['item-0']);
     expect(t.queue.staged('b1')).toEqual([]);
   });
+
+  it.each([
+    ['seen again', () => again()],
+    ['with a change of its words', () => way({ known: ASK })],
+  ])(
+    'counts a page merged away while the job ran, %s, for the way it went into',
+    async (_how, found) => {
+      await have(NO_API);
+      await have('Old habit');
+      const t = setup(async () => {
+        await mergeWays(git, dir, OLD, [ASK], AT);
+        return answer([found()]);
+      });
+      await t.hooks.learn(work());
+      await t.done(1);
+      expect(t.ended[0].result).toBe('1 way seen again.');
+      expect(t.queue.staged('b1')).toEqual([]);
+      expect(
+        (await readSightings(dir)).find((s) => s.work === 'item-7')?.ways,
+      ).toEqual([OLD]);
+    },
+  );
 
   it('keeps for a look what is about a page that cannot be read at the end of the job', async () => {
     await have(NO_API);
@@ -960,6 +986,85 @@ describe('which steps of the given ways were followed', () => {
     await t.done(1);
     expect(t.ended[0].result).toBe('Nothing to learn from this task.');
     expect(await readUses(dir)).toEqual([]);
+  });
+
+  it.each(['before', 'while'])(
+    'credits the way a given page was merged into %s the job read',
+    async (when) => {
+      await have(NO_API);
+      await have('Old habit');
+      const merge = () => mergeWays(git, dir, ASK, [OLD], AT);
+      if (when === 'before') await merge();
+      const used = { ...followed, page: OLD };
+      let next = says([used]);
+      const t = setup(async () => {
+        if (when === 'while') await merge();
+        return next;
+      });
+      const both = [{ page: OLD, steps: 1 }, ...GIVEN];
+      await t.hooks.learn(work({ given: [both[0]], taskId: 't1' }));
+      await t.done(1);
+      // It is asked in the words the work was given.
+      expect(given(t.calls[0].input)).toMatchObject({
+        given: [{ page: OLD, when: 'Old habit' }],
+      });
+      expect(given(t.calls[0].input).known.map((w) => w.page)).toEqual(
+        when === 'before' ? [ASK] : [ASK, OLD],
+      );
+      expect(t.ended[0].result).toBe(
+        '1 of the ways it was given was followed.',
+      );
+      expect(t.queue.watched()).toHaveLength(1);
+      expect(await readUses(dir)).toEqual([
+        { ...USE, ways: [{ page: ASK, steps: [], of: 0 }] },
+      ]);
+      // Followed too, the way itself keeps its own steps, whichever is named first.
+      for (const [i, says2] of [
+        [used, followed],
+        [followed, used],
+      ].entries()) {
+        next = says(says2);
+        await t.hooks.learn(work({ work: `item-8${i}`, given: both }));
+        await t.done(2 + i);
+        expect(
+          (await readUses(dir)).find((u) => u.work === `item-8${i}`)?.ways,
+        ).toEqual(USE.ways);
+      }
+    },
+  );
+
+  it('read again after a merge, unfinished work still counts for the way it followed under another page', async () => {
+    await have(NO_API);
+    await have('Old habit');
+    await have('Third habit');
+    const third = 'wiki/way-third-habit.md';
+    const t = setup(() =>
+      says([
+        { ...followed, page: OLD },
+        { ...followed, page: third },
+      ]),
+    );
+    const finished = work({
+      given: [
+        { page: OLD, steps: 1 },
+        { page: third, steps: 1 },
+      ],
+    });
+    await t.hooks.learn(finished);
+    await t.done(1);
+    await mergeWays(git, dir, ASK, [OLD], AT);
+    const record = async () =>
+      (await readWays(dir)).find((w) => w.page === ASK)?.record;
+    expect(await record()).toMatchObject({ used: 1, open: 1 });
+    await t.hooks.learn(finished);
+    await t.done(2);
+    expect((await readUses(dir)).map((u) => u.ways)).toEqual([
+      [
+        { page: ASK, steps: [], of: 0 },
+        { page: third, steps: [1], of: 1 },
+      ],
+    ]);
+    expect(await record()).toMatchObject({ used: 1, open: 1 });
   });
 
   it('a second Finish changes nothing of a use that ended, and watches nothing', async () => {

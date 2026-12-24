@@ -326,7 +326,7 @@ export type WayRow = {
   seenIn: { work: string; title: string }[];
   /** Of a removed way: the live way that what was seen and used of it counts for; null when there is none. */
   into: string | null;
-  /** The pages folded into this way: what was seen and used of them is in `seenIn`, `record` and `state`. */
+  /** The pages folded into this way: what was seen and used of them is in `seenIn` and `record`, good ends also in `state`. */
   merged: string[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
   loose: boolean;
@@ -464,7 +464,8 @@ export function wayRecord(
 
 /**
  * What a person set. Else doubtful when the last ends of work done since the way `changed` are all bad, proven when
- * enough work ended good, and being tried otherwise. Uses of the pages `merged` into it count as its own.
+ * enough work ended good, and being tried otherwise. Good ends of the pages `merged` into it count too; bad ones never
+ * make it doubtful: they were of other words, and a person may have answered them there.
  */
 export function wayState(
   set: 'pinned' | 'removed' | null,
@@ -474,14 +475,15 @@ export function wayState(
   merged: readonly string[] = [],
 ): WayState {
   if (set) return set;
-  const ended = usesOf([page, ...merged], uses).filter((u) => u.end !== null);
-  const last = ended
-    .filter((u) => isSince(u, changed))
+  const last = usesOf([page], uses)
+    .filter((u) => u.end !== null && isSince(u, changed))
     .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))
     .slice(-WAY_RECORD.doubt);
   if (last.length === WAY_RECORD.doubt && last.every((u) => u.end === 'bad'))
     return 'doubtful';
-  const good = ended.filter((u) => u.end === 'good').length;
+  const good = usesOf([page, ...merged], uses).filter(
+    (u) => u.end === 'good',
+  ).length;
   return good >= WAY_RECORD.proven ? 'proven' : 'trying';
 }
 

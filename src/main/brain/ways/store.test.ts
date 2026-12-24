@@ -727,15 +727,36 @@ describe('one way out of two', () => {
     });
     await used('w4', [B]);
     expect((await way(A))?.state).toBe('proven');
-    for (const work of ['w5', 'w6', 'w7'])
-      await write(
-        useFile(work, LAPTOP),
-        (await read(useFile('w4', LAPTOP)))
-          .replaceAll('w4', work)
-          .replace('good', 'bad')
-          .replaceAll(NOW.at, '2026-12-25T09:00:00.000Z'),
-      );
-    expect((await way(A))?.state).toBe('doubtful');
+  });
+
+  it('stays as it stood when the other way had bad ends, also those a person answered', async () => {
+    for (const work of ['w1', 'w2', 'w3']) await used(work, [A]);
+    for (const work of ['w4', 'w5', 'w6']) await used(work, [B], 'bad');
+    expect(await way(B)).toMatchObject({ state: 'doubtful' });
+    const words = { when: 'b runs', steps: [step('Do it')], ends: '' };
+    const at = '2026-12-25T09:00:00.000Z';
+    await saveWay(git, dir, B, words, { today: TODAY, at });
+    expect(await way(B)).toMatchObject({ state: 'trying' });
+    await merge(A, [B]);
+    expect(await way(A)).toMatchObject({
+      state: 'proven',
+      record: { used: 6, good: 3, bad: 3 },
+    });
+    // Bad ends nobody answered do not make it doubtful either; its own do.
+    for (const work of ['w7', 'w8', 'w9']) await used(work, [C], 'bad');
+    await merge(D, [C]);
+    expect(await way(D)).toMatchObject({ state: 'trying', record: { bad: 3 } });
+    for (const work of ['x1', 'x2', 'x3']) await used(work, [D], 'bad');
+    expect((await way(D))?.state).toBe('doubtful');
+  });
+
+  it('a new sighting of the other page is one of the kept way; of a removed one it is none', async () => {
+    await merge(A, [B]);
+    await merge(C, [A]);
+    await setWay(git, dir, D, 'removed');
+    expect(await learn([know(B), know(D)])).toEqual([C]);
+    expect((await readSightings(dir)).map((s) => s.ways)).toEqual([[C]]);
+    expect(await learn([know(D)], { work: 'item-2' })).toEqual([]);
   });
 
   it('follows a page that went on into another once more, and no further', async () => {

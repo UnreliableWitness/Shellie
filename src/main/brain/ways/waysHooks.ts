@@ -43,7 +43,15 @@ import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
 import type { WorkComments } from './ends';
-import { keepLearned, keepUse, readUse, readWays, wayPageState } from './store';
+import {
+  joinUsed,
+  keepLearned,
+  keepUse,
+  liveInto,
+  readUse,
+  readWays,
+  wayPageState,
+} from './store';
 import {
   asPlainWords,
   reviewAnswer,
@@ -216,7 +224,8 @@ export function createWaysHooks(d: {
   /**
    * Keeps which of the given ways were followed; gives how many, and what to watch when the work has no end yet. By
    * step only when the way has as many steps as when it was given: else the numbers are of other steps. One that is
-   * gone or was removed meanwhile is left out. With the brain's git held.
+   * gone or was removed meanwhile is left out; one merged into another counts for that one, without steps: they were
+   * not its own. With the brain's git held.
    */
   const keepUsed = async (
     b: SessionRun,
@@ -226,18 +235,22 @@ export function createWaysHooks(d: {
     if (!used.length) return { followed: 0, watch: null };
     const dir = d.brainDir(b.work.brainId);
     const rows = new Map((await readWays(dir)).map((w) => [w.page, w]));
-    const ways: WayUse['ways'] = [];
+    let ways: WayUse['ways'] = [];
     for (const { page, steps } of used) {
       const row = rows.get(page);
+      if (row?.into) {
+        ways = joinUsed(ways, [{ page: row.into, steps: [], of: 0 }]);
+        continue;
+      }
       const state = row?.state ?? (await wayPageState(dir, page));
       if (state === 'gone' || state === 'removed') continue;
       const { then, shown } = b.given.get(page) ?? {};
       const fits = then === shown && then === row?.steps.length;
-      ways.push(
+      ways = joinUsed(ways, [
         then !== undefined && fits
           ? { page, steps, of: then }
           : { page, steps: [], of: 0 },
-      );
+      ]);
     }
     if (!ways.length) return { followed: 0, watch: null };
     const { brainId, work, taskId = null, buildId = null } = b.work;
@@ -289,7 +302,14 @@ export function createWaysHooks(d: {
       // One that waited when the job began may have become a page meanwhile; one a person left out stays out.
       const page = d.queue.becamePage(w.known) ?? w.known;
       const state = await wayPageState(dir, page);
-      if (state === 'gone' || state === 'removed') continue;
+      if (state === 'gone') continue;
+      if (state === 'removed') {
+        // Merged into another: that one was seen. New words were for the page that went, and are let go.
+        const into = await liveInto(dir, page);
+        if (into !== null)
+          again.set(into, { known: into, when: '', steps: [], ends: '' });
+        continue;
+      }
       // Nothing can be kept of a page that cannot be read now: that it was seen again waits too.
       if (w.steps.length || state === 'unreadable')
         look.push({ ...w, known: page });
@@ -391,17 +411,23 @@ export function createWaysHooks(d: {
   /** Brain id -> why the last job of its training failed since it was started. */
   const lastFailure = new Map<string, PausedBy>();
 
-  /** The ways the brain has now, by page, and with them those that wait for a look: what an answer may name. */
+  /**
+   * The ways the brain has now, by page, and with them those that wait for a look: what an answer may name. `merged`:
+   * the pages that count for another way now, which only work that was given one is asked about.
+   */
   const waysNow = async (
     brainId: string,
-  ): Promise<{ pages: Map<string, WayRow>; all: Map<string, KnownWay> }> => {
+  ): Promise<{
+    pages: Map<string, WayRow>;
+    merged: Map<string, WayRow>;
+    all: Map<string, KnownWay>;
+  }> => {
     // Before the pages: one accepted in between is given as both, never as neither.
     const waiting = d.queue.staged(brainId).flatMap((s) => s.ways);
-    const pages = new Map(
-      (await readWays(d.brainDir(brainId)))
-        .filter((w) => w.state !== 'removed')
-        .map((w) => [w.page, w] as const),
-    );
+    const rows = await readWays(d.brainDir(brainId));
+    const byPage = (of: WayRow[]) => new Map(of.map((w) => [w.page, w]));
+    const pages = byPage(rows.filter((w) => w.state !== 'removed'));
+    const merged = byPage(rows.filter((w) => w.into !== null));
     const all = new Map<string, KnownWay>([
       ...pages,
       // Not one that only says another was seen again, nor a change of a page that is gone: that is never looked at.
@@ -411,7 +437,7 @@ export function createWaysHooks(d: {
         )
         .map((w) => [stagedKey(w.id), w] as const),
     ]);
-    return { pages, all };
+    return { pages, merged, all };
   };
   const knownText = (known: ReadonlyMap<string, KnownWay>) =>
     [...known].map(([page, w]) => ({
@@ -509,12 +535,12 @@ export function createWaysHooks(d: {
       if (digest === null) return skip(TOO_SHORT);
       const title = mask(work.title);
       const rights = await noTools(job.brainId);
-      const { pages, all } = await waysNow(job.brainId);
+      const { pages, merged, all } = await waysNow(job.brainId);
       // As the pages are now: what the brain no longer has cannot be asked about.
       const givenNow = (
         d.usesReady(job.brainId) ? (work.given ?? []) : []
       ).flatMap(({ page, steps: then }) => {
-        const row = pages.get(page);
+        const row = pages.get(page) ?? merged.get(page);
         return row ? [{ row, then }] : [];
       });
       if (bot && !givenNow.length) return skip(NONE_GIVEN);

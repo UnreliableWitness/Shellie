@@ -96,6 +96,34 @@ describe('wayState', () => {
     expect(state(both, null, day(7))).toBe('proven');
   });
 
+  it('is proven with the good ends of a way merged into it, never doubtful by its bad ones', () => {
+    const other = 'wiki/way-other.md';
+    const of = (page: string, first: number, ...ends: WayEnd[]) =>
+      ended(...ends).map((u, i) => ({
+        ...u,
+        work: `item-${first + i}`,
+        at: day(first + i),
+        endAt: day(first + i),
+        ways: [{ page, steps: [], of: 0 }],
+      }));
+    const merged = (uses: WayUse[]) =>
+      wayState(null, uses, PAGE, null, [other]);
+    const bad = of(other, 10, 'bad', 'bad', 'bad');
+    expect(merged(bad)).toBe('trying');
+    expect(merged([...of(PAGE, 1, 'good', 'good', 'good'), ...bad])).toBe(
+      'proven',
+    );
+    expect(merged([...of(PAGE, 1, 'bad', 'bad'), ...bad])).toBe('trying');
+    expect(
+      merged([...of(PAGE, 1, 'good'), ...of(other, 10, 'good', 'good')]),
+    ).toBe('proven');
+    // Its own bad ends in a row count as before, whatever the other did since.
+    const own = of(PAGE, 1, 'bad', 'bad', 'bad');
+    expect(merged([...own, ...of(other, 10, 'good', 'good', 'good')])).toBe(
+      'doubtful',
+    );
+  });
+
   it("counts no other way's uses, and one work once", () => {
     const uses = ended('bad', 'bad', 'bad');
     expect(wayState(null, uses, 'wiki/way-other.md', null)).toBe('trying');
