@@ -890,7 +890,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     expect(staged).toEqual([]);
     const [watch] = queue.watched();
     expect(watch).toMatchObject({ work: 'item-9', taskId: 't9' });
-    expect(await queue.unwatch(watch, null, true)).toBe(true);
+    expect(await queue.unwatch(watch, null, ['bot'])).toBe(true);
     const ways = queue.staged('b1').flatMap((s) => s.ways);
     expect(ways).toHaveLength(1);
     const [way] = ways;

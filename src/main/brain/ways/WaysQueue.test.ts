@@ -790,6 +790,7 @@ describe('the new ways a person left out', () => {
 });
 
 describe("an agent's own routes", () => {
+  const ANYBODY = ['person', 'bot'] as const;
   const WATCH: Watched = {
     brainId: 'b1',
     work: 'item-7',
@@ -817,7 +818,7 @@ describe("an agent's own routes", () => {
     await q.load();
     expect(q.staged('b1')).toEqual([]);
     expect(q.heldBy(WATCH)).toBe('person');
-    expect(await q.unwatch(WATCH, null, true)).toBe(true);
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(true);
     expect(q.staged('b1')).toMatchObject([
       {
         work: 'item-7',
@@ -838,7 +839,7 @@ describe("an agent's own routes", () => {
     await hold(q);
     const anew = { ...WATCH, since: '2026-12-02T09:00:00.000Z' };
     await q.done('b1', 'item-7', ['s2'], 'person', anew);
-    expect(await q.unwatch(WATCH, null, true)).toBe(false);
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(false);
     expect(q.heldBy(anew)).toBe('person');
     expect(await q.unwatch(anew)).toBe(false);
     expect(q.heldBy(anew)).toBeNull();
@@ -852,7 +853,7 @@ describe("an agent's own routes", () => {
     const second = { ...WATCH, taskId: 't2' };
     await q.watchGiven(second, () => false);
     expect(q.heldBy(second)).toBeNull();
-    expect(await q.unwatch(second, null, true)).toBe(false);
+    expect(await q.unwatch(second, null, ANYBODY)).toBe(false);
     expect(waits(q)).toEqual([]);
     expect(await fs.readFile(file, 'utf8')).not.toContain(way.when);
   });
@@ -862,8 +863,21 @@ describe("an agent's own routes", () => {
     await hold(q);
     await hold(q, [own('a change is large'), own('It is slow')], WATCH, 'bot');
     expect(q.heldBy(WATCH)).toBe('bot');
-    await q.unwatch(WATCH, null, true);
-    expect(waits(q).map((w) => w.when)).toEqual([way.when, 'It is slow']);
+    await q.unwatch(WATCH, null, ANYBODY);
+    // Each says whose agent took it.
+    expect(waits(q).map((w) => [w.when, w.ownBy])).toEqual([
+      [way.when, 'person'],
+      ['It is slow', 'bot'],
+    ]);
+  });
+
+  it("lets go of a bot's when only those of a person may be shown", async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    await hold(q, [own('It is slow')], WATCH, 'bot');
+    expect(await q.unwatch(WATCH, null, ['person'])).toBe(true);
+    expect(waits(q).map((w) => w.when)).toEqual([way.when]);
+    expect(q.heldBy(WATCH)).toBeNull();
   });
 
   it('is not shown for a situation a person left out meanwhile', async () => {
@@ -876,7 +890,7 @@ describe("an agent's own routes", () => {
     );
     const [id] = waits(q).map((w) => w.id);
     await q.clearStaged('b1', [id], new Map(), [id]);
-    expect(await q.unwatch(WATCH, null, true)).toBe(false);
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(false);
     expect(q.staged('b1')).toEqual([]);
   });
 

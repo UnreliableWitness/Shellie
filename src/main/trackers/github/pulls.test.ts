@@ -1382,7 +1382,26 @@ describe('githubPulls.ended', () => {
       asked: true,
       rounds: null,
       mergedAt: at(20),
+      byPerson: false,
     });
+  });
+
+  it.each([
+    ['a person who merged it', { pull: { merged_by: by('ann').user } }, true],
+    [
+      'an app that merged it',
+      { pull: { merged_by: by('made-up[bot]', 'Bot').user } },
+      false,
+    ],
+    ['a person who approved', { reviews: [review('APPROVED')] }, true],
+    [
+      'an app that approved',
+      { reviews: [review('APPROVED', by('made-up[bot]', 'Bot'))] },
+      false,
+    ],
+    ['a person who only commented', { reviews: [review('COMMENTED')] }, false],
+  ])('says whether a person let it in: %s', async (_name, o, is) => {
+    expect(await setup(o).ended()).toMatchObject({ byPerson: is });
   });
 
   it('needs the push times only when a comment counts', async () => {
@@ -1391,6 +1410,7 @@ describe('githubPulls.ended', () => {
       asked: false,
       rounds: 0,
       mergedAt: at(20),
+      byPerson: false,
     });
     await expect(setup({ talk: [comment()] }).ended()).rejects.toThrow(
       TrackerError,

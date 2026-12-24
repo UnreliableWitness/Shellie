@@ -515,6 +515,8 @@ const StagedWaySchema = z.object({
   merge: z.object({ keep: z.string(), drop: z.array(z.string()) }).optional(),
   /** The agent took this route unasked, in work that was accepted since. */
   own: z.literal(true).optional(),
+  /** With `own`: whose agent took it, a bot's or a person's. */
+  ownBy: z.enum(['person', 'bot']).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** A way's words as a person sends them. */

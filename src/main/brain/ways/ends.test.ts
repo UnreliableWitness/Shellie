@@ -95,6 +95,7 @@ const mergedOn = (
   asked: rounds > 0,
   rounds,
   mergedAt: `${day}T12:00:00.000Z`,
+  byPerson: true,
 });
 const merged = mergedOn('2026-12-02');
 const asked = mergedOn('2026-12-02', 1);
@@ -585,6 +586,8 @@ describe("an agent's own route that is held for the end of its work", () => {
     ends: '',
     own: true as const,
   };
+  /** Before the work was looked back at. */
+  const EARLIER = '2026-11-28T13:00:00.000Z';
   const waits = () => queue.staged('brain1').flatMap((s) => s.ways);
   /** Work that is watched with an own route held for it. */
   const held = async (
@@ -676,17 +679,64 @@ describe("an agent's own route that is held for the end of its work", () => {
 
   it('is judged by its own pull requests when the use has an earlier end', async () => {
     const t = await held({
-      use: { end: 'good', endAt: SINCE },
+      use: { end: 'good', endAt: EARLIER },
       pulls: { 1: abandoned },
     });
     await t.pass.run();
     expect(t.ended).toHaveBeenCalledTimes(1);
     expect(t.end).not.toHaveBeenCalled();
     expect(waits()).toEqual([]);
-    const again = await held({ use: { end: 'bad', endAt: SINCE } });
+    const again = await held({ use: { end: 'bad', endAt: EARLIER } });
     await again.pass.run();
     expect(waits()).toHaveLength(1);
   });
+
+  it('is not shown for a merge from before the end that was written: it was found after', async () => {
+    const t = await held({
+      use: { end: 'good', endAt: EARLIER },
+      pulls: { 1: mergedOn('2026-11-28') },
+      days: 6,
+    });
+    // A pull request of what was done since may still come.
+    expect((await t.pass.run()).left).toBe(1);
+    expect(t.held()).toBe('person');
+    t.now.days = 7;
+    expect((await t.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    const second = await held({
+      task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+      use: { end: 'good', endAt: EARLIER },
+      pulls: { 1: mergedOn('2026-11-28'), 2: merged },
+    });
+    await second.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it('is shown after a quit between writing the end and letting go of the work', async () => {
+    const t = await held({
+      use: { end: 'good', endAt: '2026-12-03T12:00:00.000Z' },
+      days: 3,
+    });
+    await t.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['given no ways', { use: 'gone' as const }],
+    ['with a use', { use: {} }],
+  ])(
+    'of a bot is shown only when a person let its pull request in (work %s)',
+    async (_name, o) => {
+      const pulls = { 1: { ...merged, byPerson: false } };
+      const build = { state: 'opened' as const };
+      const bots = await held({ ...o, build, pulls }, { by: 'bot' });
+      expect((await bots.pass.run()).left).toBe(0);
+      expect(waits()).toEqual([]);
+      const persons = await held({ ...o, pulls });
+      await persons.pass.run();
+      expect(waits()).toMatchObject([{ ownBy: 'person' }]);
+    },
+  );
 
   it("of a bot goes by the build: taken over is no good end, and the author's words count", async () => {
     const over = await held(

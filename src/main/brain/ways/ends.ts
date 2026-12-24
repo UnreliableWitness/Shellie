@@ -9,8 +9,10 @@
  * person unticked learning from it at Finish (`Watched.unasked`).
  *
  * What an agent did by itself in the work is held in the queue until then (`WaysQueue`, skills 27 on): it waits for a
- * person's look once the work ended good, and is gone after any other end, or when the work is let go of. Work that was
- * given no ways is watched for that alone, and nothing is written of it.
+ * person's look once the work ended good, and is gone after any other end, or when the work is let go of. A bot's waits
+ * only when a person let the work in: approved or completed its pull requests. When the work had an end already and was
+ * looked back at after it, only a merge after that end counts. Work that was given no ways is watched for that alone, and
+ * nothing is written of it.
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
@@ -137,6 +139,8 @@ type Found = {
   review: ReviewWork | null;
   task: Task | undefined;
   how: HowMerged;
+  /** A person approved or completed every pull request that was merged. */
+  byPerson: boolean;
   fresh?: FreshUse;
   /** There is no use to write it in: it only says what becomes of the own routes held for the work. */
   isForHeld: boolean;
@@ -361,7 +365,13 @@ export function createEndsPass(d: {
     if (w.buildId !== null && !build) return 'wait';
     // Read anew each time: a pull request may have been opened since.
     const task = taskId === null ? undefined : d.task(taskId);
-    const found = { review, task, isForHeld, ...(fresh ? { fresh } : {}) };
+    const found = {
+      review,
+      task,
+      isForHeld,
+      byPerson: false,
+      ...(fresh ? { fresh } : {}),
+    };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
@@ -389,6 +399,7 @@ export function createEndsPass(d: {
         : 'wait';
     let end: WayEnd = 'good';
     let mergedAt: string | null = null;
+    let byPerson = true;
     // Of the pull requests that were merged: one closed without merging does not say. Not known when one of them is not.
     const rounds: (number | null)[] = [];
     // A bot's pull request is opened as the person, whose review of it is a colleague's.
@@ -410,13 +421,25 @@ export function createEndsPass(d: {
       else {
         if (e.asked && end === 'good') end = 'mixed';
         rounds.push(e.rounds);
+        byPerson &&= e.byPerson;
         const at = Date.parse(e.mergedAt);
         if (at > (mergedAt === null ? -Infinity : Date.parse(mergedAt)))
           mergedAt = e.mergedAt;
       }
     }
+    // Looked back at after the end that was written: an old merge says nothing of what was done since, for which a pull
+    // request may still come. What was held before that end is only left from a quit.
+    const endAt = isForHeld && kept !== 'gone' ? kept.endAt : null;
+    if (
+      end === 'good' &&
+      endAt !== null &&
+      Date.parse(w.since) > Date.parse(endAt) &&
+      !(Date.parse(mergedAt ?? '') > Date.parse(endAt))
+    )
+      return ageOf(w.since) >= NO_PULL_DAYS * DAY_MS ? 'stop' : 'wait';
     return {
       ...found,
+      byPerson,
       end,
       how: {
         mergedAt: end === 'bad' ? null : mergedAt,
@@ -464,7 +487,7 @@ export function createEndsPass(d: {
         const isStaged = await d.queue.unwatch(
           w,
           isAsked && d.canReview(w.brainId) ? found.review : null,
-          isGood,
+          !isGood ? [] : found.byPerson ? ['person', 'bot'] : ['person'],
         );
         if (isStaged) d.staged?.(w.brainId);
       } catch (e) {

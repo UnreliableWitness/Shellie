@@ -466,7 +466,36 @@ describe('azurePulls.ended', () => {
       asked: rounds > 0,
       rounds,
       mergedAt: at(20),
+      byPerson: false,
     });
+  });
+
+  it.each<[string, RawPrDetail['reviewers'], true | undefined, boolean]>([
+    ['nobody known', [], undefined, false],
+    ['a person who completed it', [], true, true],
+    [
+      'a person who approved',
+      [{ id: 'ann', vote: 5, isContainer: false }],
+      undefined,
+      true,
+    ],
+    [
+      'a service that approved',
+      [{ id: 'scan', vote: 10, isContainer: false, isService: true }],
+      undefined,
+      false,
+    ],
+    [
+      'a group’s vote',
+      [{ id: 'team', vote: 10, isContainer: true }],
+      undefined,
+      false,
+    ],
+  ])('says whether a person let it in: %s', async (_name, votes, by, is) => {
+    client.pullRequestDetail.mockResolvedValue(
+      detail({ status: 'completed', reviewers: votes, closedByPerson: by }),
+    );
+    expect(await ended()).toMatchObject({ byPerson: is });
   });
 
   it('counts the rounds before a vote that still stood', async () => {
@@ -489,6 +518,7 @@ describe('azurePulls.ended', () => {
         asked: true,
         rounds: null,
         mergedAt: at(20),
+        byPerson: false,
       });
     },
   );

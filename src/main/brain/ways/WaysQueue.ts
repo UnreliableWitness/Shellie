@@ -46,8 +46,9 @@ const WorkSchema = z.object({
     )
     .optional(),
   /**
-   * `bot`: the sessions are a bot's. Only which of the given ways they followed is looked at, never what they could
-   * teach, so it is work of its own beside the person's with the same key. Absent is a person's.
+   * `bot`: the sessions are a bot's. Which of the given ways they followed is looked at and, from skills 27 on, which
+   * route the bot took by itself; nothing else, as nobody asked for anything in them. So it is work of its own beside
+   * the person's with the same key. Absent is a person's.
    */
   by: z.enum(['person', 'bot']).optional(),
   /** The task it was done in, and the build that task was made for: how it ended is asked of them (`Watched`). */
@@ -286,18 +287,26 @@ function hold(
   f.held.push({ brainId, work, taskId, by, title, from, ways: fresh });
 }
 
-/** The work is let go of: what is held for it waits for a look when it ended `good`, and is gone otherwise; whether any waits. */
-function letGo(f: File, w: Watched, good: boolean): boolean {
-  const mine = good ? f.held.filter(isHeldFor(w)) : [];
+/**
+ * The work is let go of: what is held for it of the sessions of `show` waits for a look, the rest is gone; whether any
+ * waits.
+ */
+function letGo(f: File, w: Watched, show: readonly WorkBy[]): boolean {
+  const mine = f.held.filter((h) => isHeldFor(w)(h) && show.includes(h.by));
   f.held = f.held.filter((h) => !isWatch(w)(h));
   const no = new Set((f.notWanted[w.brainId] ?? []).map(whenKey));
   let any = false;
-  for (const { work, title, from, ways } of mine) {
+  for (const { work, title, from, ways, by } of mine) {
     const left = ways.filter(
       (x) => x.known !== null || !no.has(whenKey(x.when)),
     );
     any ||= left.length > 0;
-    stage(f, w.brainId, { work, title, from, ways: left });
+    stage(f, w.brainId, {
+      work,
+      title,
+      from,
+      ways: left.map((x) => ({ ...x, ownBy: by })),
+    });
   }
   return any;
 }
@@ -614,18 +623,18 @@ export class WaysQueue {
   /**
    * Stops watching; work that is watched anew since `w` was read stays watched. `review`: its review is to be read,
    * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
-   * this loses it: that work is not looked at again. `good`: it ended good, so what is held for it waits for a look now;
-   * else that is gone. Gives whether any waits.
+   * this loses it: that work is not looked at again. `show`: whose own routes that are held for it wait for a look now,
+   * as it ended good; the others are gone. Gives whether any waits.
    */
   async unwatch(
     w: Watched,
     review: ReviewWork | null = null,
-    good = false,
+    show: readonly WorkBy[] = [],
   ): Promise<boolean> {
     let any = false;
     await this.change((f) => {
       const left = f.watched.filter((x) => !isDeepStrictEqual(x, w));
-      if (left.length < f.watched.length) any = letGo(f, w, good);
+      if (left.length < f.watched.length) any = letGo(f, w, show);
       f.watched = left;
       if (review && !f.reviews.some(isWatch(review)))
         f.reviews.push({ ...review, unread: 0, failures: 0 });
