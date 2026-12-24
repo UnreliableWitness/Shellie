@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { holdsLane } from '../../../shared/botBuild';
+import { holdsLane, isEnded } from '../../../shared/botBuild';
 import { renderQuestions } from '../../../shared/botImplement';
 import type { BotOnItem } from '../../../shared/botStart';
 import { ConnectionSchema } from '../../../shared/types';
@@ -18,7 +18,7 @@ import { buildApp, waitUntil } from '../../test-helpers/buildApp';
 import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
 import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
 import { TrackerRegistry } from '../../trackers/TrackerRegistry';
-import { repoBusyFor } from '../startBots';
+import { repoBusyFor, type BuildNeeds } from '../startBots';
 import { createDraftStore } from '../ask/draftStore';
 import { createBotHandlers } from '../botHandlers';
 import { GitClient } from '../../services/GitClient';
@@ -72,7 +72,13 @@ describe('the lane in the app', () => {
   });
 
   type Kind = 'clear' | 'build' | 'tidy' | 'review';
-  const app = async (o: { shadow?: boolean; live?: BuildTeller } = {}) => {
+  const app = async (
+    o: {
+      shadow?: boolean;
+      live?: BuildTeller;
+      onSaved?: BuildNeeds['onSaved'];
+    } = {},
+  ) => {
     const web = makeRepo('web');
     addOrigin(web);
     const seen = {
@@ -200,6 +206,7 @@ describe('the lane in the app', () => {
       run,
       shadow: o.shadow,
       live: o.live,
+      onSaved: o.onSaved,
       sessionTitled: (title) => titled(title),
     });
     return {
@@ -514,7 +521,15 @@ describe('the lane in the app', () => {
   }, 60_000);
 
   it('a page is there after a restart, and Take over ends the agent before its tab goes on in the session', async () => {
-    const a = await app();
+    const ended: string[] = [];
+    const a = await app({
+      onSaved: (was, now) => {
+        if (!isEnded(now) || (was && isEnded(was))) return;
+        // Its task and the sessions it had are still there.
+        expect(a.taskOf(now)?.botSessions).toContain(now.rounds[0].session);
+        ended.push(now.state);
+      },
+    });
     a.held.on = true;
     const one = await a.start();
     await one.tick();
@@ -582,6 +597,7 @@ describe('the lane in the app', () => {
       ok: false,
     });
     expect(await handlers['bot:work']()).toEqual({});
+    expect(ended).toEqual(['taken-over']);
     await two.bots.quit();
   }, 60_000);
 

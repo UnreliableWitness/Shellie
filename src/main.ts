@@ -40,7 +40,11 @@ import {
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Repo, Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
-import { connectionProject, taskBrainOf } from './main/brain/context';
+import {
+  connectionIsGithub,
+  connectionProject,
+  taskBrainOf,
+} from './main/brain/context';
 import { brainAgentPlugin } from './main/brain/taskAgent';
 import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
@@ -124,6 +128,7 @@ import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
+import { createBuildLookBack } from './main/bots/implement/lookBack';
 import { sessionsOf } from './main/bots/implement/steps';
 import {
   listClaudeSessions,
@@ -267,7 +272,7 @@ import {
 } from './main/services/agentDetector';
 import { RETRY_EVERY_MS as CLEANUP_RETRY_EVERY_MS } from './main/services/worktreeCleanup';
 import { RepoRegistry } from './main/services/RepoRegistry';
-import { taskWorkspaces } from './shared/workspaces';
+import { taskConnectionId, taskWorkspaces } from './shared/workspaces';
 import { migrateTaskFolders } from './main/migrate/taskFolders';
 import { SetupRunner, ensureExcluded } from './main/services/SetupRunner';
 import { TaskStore } from './main/services/TaskStore';
@@ -3134,6 +3139,20 @@ async function boot(): Promise<void> {
                 sessionExists: claudeSessionExists,
                 probeOpencode: () => probeAgent(platform, runProbe, 'opencode'),
                 live: botApi.buildLive,
+                onSaved: createBuildLookBack({
+                  tasks: () => store.state.tasks,
+                  brainOf: (task) => {
+                    const b = taskBrainOf(
+                      brains,
+                      taskConnectionId(task, repos.list()),
+                      task.workItem?.project,
+                      (id) => connectionProject(connections, id),
+                      (id) => connectionIsGithub(connections, id),
+                    );
+                    return b && !shellieOutdated(b) ? b : null;
+                  },
+                  learn: (work) => waysHooks.learn(work),
+                }),
               },
             }
           : {}),

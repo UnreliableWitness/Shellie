@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentProbe } from '../../../shared/agents';
 import type { Build } from '../../../shared/botBuild';
+import type { Brain } from '../../../shared/brain';
 import type { BotPage } from '../../../shared/bots';
 import { finishWaitsWords } from '../../../shared/buildView';
 import type { Repo, Task } from '../../../shared/types';
@@ -14,12 +15,14 @@ import {
   TRACKERS,
   type TrackedItem,
 } from '../../test-helpers/trackedItem';
+import type { WorkToLearn } from '../../brain/ways/WaysQueue';
 import { tokenRoom } from '../ceiling';
 import type { BuildBlock } from '../scheduler';
 import { BuildStore } from './BuildStore';
 import { handOver, putRight } from './handOver';
 import { isOurs, markOf, type ItemDeps } from './item';
 import { createLane, type LaneDeps } from './lane';
+import { createBuildLookBack } from './lookBack';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 
 const P = 'c1';
@@ -927,6 +930,37 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.lane.whyNotFinish('t-b1')).toBeNull();
     expect(await s.lane.takeOver('b1')).toMatchObject({ ok: false });
   });
+
+  it.each(['let-go', 'taken-over'] as const)(
+    'the build is looked back at once while its task is there, when it is %s',
+    async (state) => {
+      const s = await shellie();
+      const learn = vi.fn(async (_w: WorkToLearn) => {});
+      s.builds.onSaved = createBuildLookBack({
+        tasks: () => s.k.tasks,
+        brainOf: () => ({ id: 'brain1', templatesVersion: 24 }) as Brain,
+        learn,
+      });
+      const agent = endless(s);
+      await s.give();
+      await until(() => agent.calls === 1);
+      s.k.tasks[0].ways = [{ page: 'wiki/way-ask.md', steps: 1 }];
+      s.k.tasks[0].botSessions = ['s1'];
+      expect(learn).not.toHaveBeenCalled();
+      await (state === 'let-go' ? s.lane.letGo('b1') : s.lane.takeOver('b1'));
+      expect(s.state()).toBe(state);
+      expect(s.k.tasks).toHaveLength(state === 'let-go' ? 0 : 1);
+      await s.later();
+      expect(learn.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            by: 'bot',
+            sessions: [{ agent: 'claude', id: 's1' }],
+          }),
+        ],
+      ]);
+    },
+  );
 
   it('Stop ends the agent and the build waits for the person, also after a restart; Go on goes on in its session', async () => {
     const k = kept();
