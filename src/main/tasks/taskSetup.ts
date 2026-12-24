@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { RefreshResult } from '../../shared/brain';
+import { signalsReady, type RefreshResult } from '../../shared/brain';
 import { errorMessage } from '../../shared/errors';
 import type { Events } from '../../shared/ipc';
 import { withStateLine } from '../../shared/naming';
@@ -25,6 +25,7 @@ import {
 } from '../services/SetupRunner';
 import type { TerminalManager } from '../services/TerminalManager';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
+import { safeEvent } from '../telemetry/helpers';
 import { createNewTasks, type NewTaskDeps } from './newTask';
 import {
   createSetupPlans,
@@ -206,6 +207,15 @@ export function createTaskSetup(deps: TaskSetupDeps) {
       await patchTask(taskId, {
         ways: joinGiven(taskById(taskId).ways ?? [], made.ways),
       });
+      if (signalsReady(b)) {
+        const full = made.ways.filter((w) => w.full).length;
+        safeEvent(() =>
+          tel.event('brain.ways.given', undefined, {
+            full,
+            named: made.ways.length - full,
+          }),
+        );
+      }
       try {
         await deps.gaveWays?.(taskById(taskId), b.id);
       } catch (e) {

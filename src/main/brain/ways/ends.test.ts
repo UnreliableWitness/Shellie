@@ -21,6 +21,7 @@ import {
   createEndsPass,
   createGivenWatch,
   createUseEnds,
+  endProps,
   FIRST_PASS_MS,
   PASS_EVERY_MS,
   startEndsPass,
@@ -30,7 +31,7 @@ import {
   type Watched,
 } from './ends';
 import type { HowMerged } from './figures';
-import { keepUse, readUses } from './store';
+import { keepUse, readUses, wayPageText } from './store';
 import { WaysQueue } from './WaysQueue';
 
 const SINCE = '2026-12-01T12:00:00.000Z';
@@ -1016,6 +1017,131 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     expect(t.event).not.toHaveBeenCalled();
     expect(t.changed).toHaveBeenCalledOnce();
     expect(await write()).toBe('done-already');
+  });
+
+  describe('from skills 26 on', () => {
+    const ASK = 'wiki/way-ask.md';
+    const TRY = 'wiki/way-try.md';
+    const { install: _i, end: _e, endAt: _a, ...bare } = USE;
+    const known: WorkFigures = {
+      size: 'm',
+      cost: { tokens: 1000, eur: 7.31 },
+      days: 2.4,
+      rounds: 1,
+    };
+    const unknown: WorkFigures = {
+      size: null,
+      cost: null,
+      days: null,
+      rounds: null,
+    };
+    const withPage = async (dir: string, page: string) => {
+      await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(dir, page),
+        wayPageText({
+          when: 'a coupon is refused',
+          steps: [{ do: 'Ask the shop.', needs: '', outside: false }],
+          ends: '',
+          today: '2026-12-01',
+        }),
+      );
+    };
+    const told = (t: ReturnType<typeof ends>, name: string) =>
+      t.event.mock.calls.filter(([n]) => n === name).map(([, ...rest]) => rest);
+
+    it('tells an end with bands, never the figures themselves', async () => {
+      const dir = await makeRepo();
+      await keepUse(git, dir, USE);
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'mixed', () => true, { figures: known });
+      expect(t.event.mock.calls).toEqual([
+        [
+          'brain.ways.end',
+          {
+            end: 'mixed',
+            by: 'bot',
+            figures: 'yes',
+            size: 'm',
+            costBand: '5-20',
+            daysBand: '1-3',
+            followed: 'yes',
+          },
+        ],
+      ]);
+    });
+
+    it('tells of work that followed nothing, and of figures nobody knows', async () => {
+      const dir = await makeRepo();
+      const t = ends({ path: dir, templatesVersion: 26 });
+      const fresh = { ...bare, ways: [], given: [ASK], looked: false };
+      await t.end('b1', 'item-7', 'good', () => true, {
+        figures: unknown,
+        fresh,
+      });
+      expect(t.event.mock.calls).toEqual([
+        [
+          'brain.ways.end',
+          {
+            end: 'good',
+            by: 'bot',
+            figures: 'no',
+            size: 'none',
+            costBand: 'unknown',
+            daysBand: 'unknown',
+            followed: 'no',
+          },
+        ],
+      ]);
+    });
+
+    it.each([
+      [0.99, 0.9, '<1', '<1'],
+      [1, 1, '1-5', '1-3'],
+      [5, 3, '5-20', '3-7'],
+      [20, 7, '5-20', '3-7'],
+      [20.01, 7.1, '>20', '>7'],
+      // Tokens without a price: what they cost is not known.
+      [0, 0, 'unknown', '<1'],
+    ])('puts %d euro and %d days in a band', (eur, days, cost, time) => {
+      expect(
+        endProps({ ...USE, size: 's', cost: { tokens: 5, eur }, days }, 'good'),
+      ).toMatchObject({ costBand: cost, daysBand: time, figures: 'yes' });
+    });
+
+    it('tells from which state to which the ways of the work went, and no more', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      await withPage(dir, TRY);
+      for (const work of ['item-1', 'item-2'])
+        await keepUse(git, dir, { ...USE, work, end: 'good', endAt: SINCE });
+      // Given the one, and followed the other: only that one's third good end.
+      await keepUse(git, dir, { ...USE, given: [TRY], looked: true });
+      const t = ends({ path: dir, templatesVersion: 26 });
+      await t.end('b1', 'item-7', 'good', () => true, { figures: known });
+      expect(told(t, 'brain.ways.state')).toEqual([
+        [{ from: 'trying', to: 'proven' }],
+      ]);
+      await keepUse(git, dir, { ...USE, work: 'item-8' });
+      await t.end('b1', 'item-8', 'good', () => true, { figures: known });
+      expect(told(t, 'brain.ways.state')).toHaveLength(1);
+      expect(JSON.stringify(t.event.mock.calls)).not.toMatch(
+        /wiki|item-|Orders|coupon|7\.31|2\.4/,
+      );
+    });
+
+    it('tells no state below 26', async () => {
+      const dir = await makeRepo();
+      await withPage(dir, ASK);
+      for (const work of ['item-1', 'item-2'])
+        await keepUse(git, dir, { ...USE, work, end: 'good', endAt: SINCE });
+      await keepUse(git, dir, USE);
+      const t = ends({ path: dir, templatesVersion: 25 });
+      await t.end('b1', 'item-7', 'good', () => true);
+      expect(t.event.mock.calls).toEqual([
+        ['brain.ways.end', { end: 'good', by: 'bot' }],
+      ]);
+    });
   });
 
   it('knows skills 26', () => {

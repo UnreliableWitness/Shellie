@@ -978,6 +978,7 @@ describe('the task of a build', () => {
   const withWays = (
     x: Awaited<ReturnType<typeof make>>,
     ways: Record<string, string>,
+    templatesVersion = 25,
   ) => {
     const brain = path.join(x.deps.userData, 'brain');
     mkdirSync(path.join(brain, 'wiki'), { recursive: true });
@@ -992,6 +993,7 @@ describe('the task of a build', () => {
         id: 'b1',
         name: 'Shop',
         path: brain,
+        templatesVersion,
         options: { contextInTaskMd: true },
       }) as ReturnType<TaskSetupDeps['brainFor']>;
     return createTaskSetup(x.deps);
@@ -1076,6 +1078,27 @@ describe('the task of a build', () => {
       [t.id, 'b1', [{ page: 'wiki/way-coupon.md', steps: 1, full: true }]],
     ]);
     log.mockRestore();
+  });
+
+  it('counts the ways a setup gave, in full and by name, from skills 26 on', async () => {
+    const four = Object.fromEntries(
+      ['a', 'b', 'c', 'd'].map((name) => [name, '1. Ask the shop.\n']),
+    );
+    const given = async (ways: Record<string, string>, version: number) => {
+      const x = await make();
+      const event = vi.fn();
+      x.deps.telemetry = { ...NoopTelemetry, event };
+      const setup = withWays(x, ways, version);
+      const t = await setup.create(x.input());
+      await setup.setupDone(t.id, x.never);
+      expect(x.task(t.id).ways ?? []).toHaveLength(Object.keys(ways).length);
+      return event.mock.calls.filter(([name]) => name === 'brain.ways.given');
+    };
+    expect(await given(four, 26)).toEqual([
+      ['brain.ways.given', undefined, { full: 3, named: 1 }],
+    ]);
+    expect(await given({}, 26)).toEqual([]);
+    expect(await given(four, 25)).toEqual([]);
   });
 
   it('remembers no ways when none were written into the brief', async () => {

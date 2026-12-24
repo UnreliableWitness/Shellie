@@ -297,7 +297,12 @@ describe('SetupRunner: work item step', () => {
 });
 
 describe('SetupRunner: brain step', () => {
-  const BRAIN = { id: 'b1', name: 'Acme', path: '/brains/acme' };
+  const BRAIN = {
+    id: 'b1',
+    name: 'Acme',
+    path: '/brains/acme',
+    templatesVersion: 25,
+  };
   const stepEvents = (events: SetupEvent[], index: number) =>
     events.filter((e) => e.type === 'step' && e.index === index);
 

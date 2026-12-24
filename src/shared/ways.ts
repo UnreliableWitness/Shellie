@@ -729,7 +729,7 @@ const median = (values: readonly number[]): number => {
 const twoDecimals = (n: number): number => Math.round(n * 100) / 100;
 
 /** The euros of the work; null when not known. */
-const eurOf = ({ cost }: WayUse): number | null =>
+export const eurOf = ({ cost }: Pick<WayUse, 'cost'>): number | null =>
   !cost || isUnpriced(cost) ? null : cost.eur;
 
 /**

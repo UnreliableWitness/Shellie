@@ -16,10 +16,13 @@ import {
 } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import {
+  eurOf,
   givenInFull,
+  isLive,
   WAY_RECORD,
   workKey,
   type WayEnd,
+  type WayState,
   type WayUse,
   type WorkFigures,
 } from '../../../shared/ways';
@@ -27,12 +30,13 @@ import type { PullRequestRef, Task } from '../../../shared/types';
 import { taskWorkspaces } from '../../../shared/workspaces';
 import type { GitClient } from '../../services/GitClient';
 import type { TelemetryProps } from '../../../shared/telemetry';
+import { safeEvent } from '../../telemetry/helpers';
 import { COMMENTS_MAX } from '../../trackers/changeAsked';
 import type { PullEnd } from '../../trackers/Tracker';
 import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
 import type { HowMerged } from './figures';
-import { endUse, findUse, keepUse } from './store';
+import { endUse, findUse, keepUse, readWays } from './store';
 import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
@@ -409,6 +413,54 @@ export function startEndsPass(
   };
 }
 
+/** The band an amount is told in; 1 and 5 begin the next band, 20 is still below the last (days: 1 and 3, and 7). */
+const costBand = (eur: number | null): string => {
+  if (eur === null) return 'unknown';
+  if (eur < 1) return '<1';
+  if (eur < 5) return '1-5';
+  return eur <= 20 ? '5-20' : '>20';
+};
+const daysBand = (days: number | null): string => {
+  if (days === null) return 'unknown';
+  if (days < 1) return '<1';
+  if (days < 3) return '1-3';
+  return days <= 7 ? '3-7' : '>7';
+};
+
+/** What `brain.ways.end` tells of a use from skills 26 on: fixed words and bands, never a figure. */
+export const endProps = (
+  use: Pick<WayUse, 'by' | 'ways' | keyof WorkFigures>,
+  end: WayEnd,
+): TelemetryProps => {
+  const eur = eurOf(use);
+  const days = use.days ?? null;
+  return {
+    end,
+    by: use.by,
+    figures: eur === null && days === null ? 'no' : 'yes',
+    size: use.size ?? 'none',
+    costBand: costBand(eur),
+    daysBand: daysBand(days),
+    followed: use.ways.length ? 'yes' : 'no',
+  };
+};
+
+/** The states as of `now` of the live ways that these pages are, or were merged into; none when they cannot be read. */
+const statesOf = async (
+  dir: string,
+  named: ReadonlySet<string>,
+  now: Date,
+): Promise<Map<string, WayState>> => {
+  const ways = await readWays(dir, now).catch(() => []);
+  return new Map(
+    ways
+      .filter(
+        (w) => isLive(w) && [w.page, ...w.merged].some((p) => named.has(p)),
+      )
+      .map((w) => [w.page, w.state]),
+  );
+};
+
 /** `use`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
@@ -450,8 +502,10 @@ export function createUseEnds(d: {
       still: () => boolean,
       { figures, fresh }: Partial<EndMore> = {},
     ): Promise<EndAnswer> => {
-      const dir = d.brain(brainId)?.path;
-      if (dir === undefined) return 'gone';
+      const brain = d.brain(brainId);
+      if (!brain) return 'gone';
+      const dir = brain.path;
+      const isSignals = signalsReady(brain);
       const install = await d.installId();
       // After what else is written in the brain, as the job's own commit.
       return withBrainGit(dir, async () => {
@@ -459,15 +513,41 @@ export function createUseEnds(d: {
         if (!still()) return 'later';
         const use = await findUse(dir, work, install);
         if (use === 'unreadable') return 'later';
-        const at = d.now().toISOString();
-        if (use === 'gone') {
-          if (!fresh) return use;
-          const ended = { ...fresh, ...figures, install, end, endAt: at };
-          await keepUse(d.git, dir, ended);
-        } else if (!(await endUse(d.git, dir, work, install, end, at, figures)))
+        const of = use === 'gone' ? fresh : use;
+        if (!of) return 'gone';
+        const now = d.now();
+        const at = now.toISOString();
+        const named = new Set([
+          ...of.ways.map((w) => w.page),
+          ...(of.given ?? []),
+        ]);
+        // An end that is there stays: nothing to compare then.
+        const isNew = use === 'gone' || use.end === null;
+        const before =
+          isSignals && isNew ? await statesOf(dir, named, now) : null;
+        if (use === 'gone')
+          await keepUse(d.git, dir, {
+            ...of,
+            ...figures,
+            install,
+            end,
+            endAt: at,
+          });
+        else if (!(await endUse(d.git, dir, work, install, end, at, figures)))
           return 'done-already';
-        // It tells of work in which ways were followed.
-        else if (use.ways.length)
+        if (before) {
+          safeEvent(() =>
+            d.event('brain.ways.end', endProps({ ...of, ...figures }, end)),
+          );
+          // By the same clock: only what this end changed.
+          for (const [page, to] of await statesOf(dir, named, now)) {
+            const from = before.get(page);
+            if (from !== undefined && from !== to)
+              safeEvent(() => d.event('brain.ways.state', { from, to }));
+          }
+        }
+        // Older skills keep no use that followed nothing: it tells of work in which ways were followed.
+        else if (use !== 'gone' && use.ways.length)
           d.event('brain.ways.end', { end, by: use.by });
         d.changed(brainId);
         return 'ended';
