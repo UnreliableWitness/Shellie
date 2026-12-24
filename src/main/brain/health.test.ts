@@ -266,6 +266,14 @@ describe('brainHealth', () => {
     expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
   });
 
+  it('a small finding on a way of working is set aside: no tidy may change the page', async () => {
+    await write('wiki/way-ask.md', '---\ntitle: Ask\n---\nAsk.\n');
+    await commit('Brain: ways learned');
+    const { tidy } = await brainHealth(dir, git, today, false);
+    expect(tidy.fixable.map((f) => f.page)).not.toContain('wiki/way-ask.md');
+    expect(tidy.setAside.map((f) => f.page)).toEqual(['wiki/way-ask.md']);
+  });
+
   it('never counts or lists a file under sources/ways/ as not captured', async () => {
     await write('sources/ways/item-1-aaaaaaaa.json', '{"format":1}\n');
     await write(

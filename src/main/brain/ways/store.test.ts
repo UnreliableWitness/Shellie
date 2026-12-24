@@ -190,6 +190,48 @@ describe('keepLearned', () => {
     expect((await way(SMALL))?.state).toBe('removed');
   });
 
+  it('drops a known way whose page cannot be read, and leaves the page alone', async () => {
+    for (const text of ['---\ntitle: [oops\n---\nText.\n', 'No top.\n']) {
+      await write(ASK, text);
+      const before = await head();
+      expect(await learn([know(ASK)])).toEqual([]);
+      expect(await head()).toBe(before);
+      expect(await read(ASK)).toBe(text);
+      expect((await readWays(dir)).map((w) => w.page)).toEqual([SMALL]);
+    }
+  });
+
+  it('throws when the pages cannot be listed, so no page name is taken twice; no wiki folder is no pages', async () => {
+    const before = await head();
+    const list = vi
+      .spyOn(fs, 'readdir')
+      .mockRejectedValue(
+        Object.assign(new Error('denied'), { code: 'EACCES' }),
+      );
+    try {
+      await expect(learn([ask])).rejects.toThrow('denied');
+      expect(await readWays(dir)).toEqual([]);
+    } finally {
+      list.mockRestore();
+    }
+    expect(await head()).toBe(before);
+    await fs.rm(abs('wiki'), { recursive: true });
+    expect(await learn([ask])).toEqual([ASK]);
+  });
+
+  it('writes the sighting before the pages, so a write cut off can be told', async () => {
+    const write = vi.spyOn(fs, 'writeFile');
+    try {
+      await learn([ask]);
+      expect(write.mock.calls.map(([f]) => f)).toEqual([
+        abs(sightingFile('item-1', LAPTOP)),
+        abs(ASK),
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it('leaves nothing behind when the commit fails', async () => {
     const failing = {
       run: ((cwd: string, args: string[], o?: never) =>

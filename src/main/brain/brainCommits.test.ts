@@ -64,7 +64,7 @@ describe('dream commits', () => {
     expect(parseJobSubject(AZURE_MESSAGE)).toBeNull();
   });
 
-  it('ways of working are no job to run again, and what a person changed of them is not person-free', () => {
+  it('ways of working are no job to run again; only what a person changed of them is a person’s text', () => {
     expect(jobSubject(job({ kind: 'ways' }))).toBe(WAYS_LEARNED_MESSAGE);
     for (const s of [
       WAYS_LEARNED_MESSAGE,
@@ -72,7 +72,7 @@ describe('dream commits', () => {
       WAY_CHANGED_MESSAGE,
     ]) {
       expect(parseJobSubject(s)).toBeNull();
-      expect(isPersonFree(s)).toBe(false);
+      expect(isPersonFree(s)).toBe(s === WAYS_LEARNED_MESSAGE);
     }
   });
 

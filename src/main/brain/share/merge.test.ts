@@ -19,6 +19,7 @@ import {
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { copyTemplate } from '../../test-helpers/gitTemplate';
+import { keepLearned, readSightings, readWays } from '../ways/store';
 import { mergeServer } from './merge';
 import {
   PROJECT_PAGE as PROJECT_PAGE_PATH,
@@ -694,6 +695,38 @@ describe('mergeServer', () => {
       await expectCleanTree(a);
     },
   );
+
+  it('two computers that learned a way at one path: the server’s page, both sightings, no note', async () => {
+    const learn = (dir: string, install: string, what: string) =>
+      keepLearned(git, dir, {
+        work: 'item-1',
+        title: 'Bug 1',
+        install,
+        from: 'finish',
+        today: '2026-12-24',
+        at: '2026-12-24T09:00:00.000Z',
+        ways: [
+          { known: null, title: 'Ask the API', when: 'Always.', do: what },
+        ],
+      });
+    await learn(a, 'aaaaaaaa', 'Ours.');
+    await learn(b, 'bbbbbbbb', 'Theirs.');
+    expect(await serverThenMerge()).toEqual({
+      merged: true,
+      rerun: [],
+      notes: [],
+    });
+    const ways = await readWays(a);
+    expect(ways.map((w) => [w.page, w.do])).toEqual([
+      ['wiki/way-ask-the-api.md', 'Theirs.'],
+    ]);
+    expect((await readSightings(a)).map((s) => s.install)).toEqual([
+      'aaaaaaaa',
+      'bbbbbbbb',
+    ]);
+    expect(await fs.readdir(path.join(a, 'sources'))).not.toContain('notes');
+    await expectCleanTree(a);
+  });
 
   it('keeps where a way was seen when one side removed the file', async () => {
     const rel = 'sources/ways/item-1-aaaaaaaa.json';

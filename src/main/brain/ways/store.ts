@@ -36,10 +36,8 @@ type Git = Pick<GitClient, 'run'>;
 
 const NO_WAY = 'This way of working is no longer in the brain.';
 
-const setOf = (
-  data: Record<string, unknown> | null,
-): 'pinned' | 'removed' | null =>
-  data?.set === 'pinned' || data?.set === 'removed' ? data.set : null;
+const setOf = (data: Record<string, unknown>): 'pinned' | 'removed' | null =>
+  data.set === 'pinned' || data.set === 'removed' ? data.set : null;
 
 /** `page` as the path of a way's page; null for any other path (it may come from a window or an agent's answer). */
 const wayPath = (page: string): string | null => {
@@ -50,9 +48,12 @@ const wayPath = (page: string): string | null => {
 const readText = async (dir: string, rel: string): Promise<string | null> =>
   (await readOrNull(absPath(dir, rel)))?.toString('utf8') ?? null;
 
-/** The names in a folder of the brain; none when it cannot be read. */
+/** The names in a folder of the brain, none when there is no such folder; throws when it cannot be read. */
 const namesIn = (dir: string, rel: string): Promise<string[]> =>
-  fs.readdir(absPath(dir, rel)).catch(() => []);
+  fs.readdir(absPath(dir, rel)).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  });
 
 const wayPages = async (dir: string): Promise<string[]> =>
   (await namesIn(dir, 'wiki')).map((n) => `wiki/${n}`).filter(isWayPage);
@@ -69,7 +70,7 @@ function sightingOf(text: string | null): Sighting | null {
 
 /** Where ways were seen, by file name; a file that cannot be read is skipped. */
 export async function readSightings(dir: string): Promise<Sighting[]> {
-  const names = (await namesIn(dir, WAYS_DIR))
+  const names = (await namesIn(dir, WAYS_DIR).catch(() => []))
     .filter((n) => n.endsWith('.json'))
     .sort();
   const read = await mapAtOnce(names, async (n) =>
@@ -81,7 +82,7 @@ export async function readSightings(dir: string): Promise<Sighting[]> {
 /** The brain's ways, by path, each with the pieces of work it was seen in; a page that cannot be read is left out. */
 export async function readWays(dir: string): Promise<WayRow[]> {
   const [pages, sightings] = await Promise.all([
-    wayPages(dir),
+    wayPages(dir).catch(() => []),
     readSightings(dir),
   ]);
   // page -> work -> its title: one piece of work on two computers counts once.
@@ -96,14 +97,15 @@ export async function readWays(dir: string): Promise<WayRow[]> {
     const text = await readText(dir, page).catch(() => null);
     if (text === null) return null;
     const { data, body } = splitFrontmatter(text);
+    if (data === null) return null;
     const works = seen.get(page) ?? new Map<string, string>();
     return {
       page,
-      title: str(data?.title) ?? page.slice('wiki/'.length, -'.md'.length),
-      when: str(data?.when) ?? '',
+      title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
+      when: str(data.when) ?? '',
       do: body.replaceAll('\r\n', '\n').trim(),
       state: wayState(setOf(data), works.size),
-      setByPerson: data?.setBy === 'person',
+      setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
     };
   });
@@ -163,8 +165,8 @@ async function writeAndCommit(
 /**
  * Keeps what a piece of work showed: a page for each new way, and one sighting naming them and the known ones,
  * committed as WAYS_LEARNED_MESSAGE. A page that is there is never rewritten. A known way whose page is gone is new; one
- * a person removed is dropped. An earlier sighting of the same work on this computer is replaced, its ways joined.
- * Returns the pages the sighting names (none: nothing was kept). Run with the brain's git held.
+ * a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this computer is
+ * replaced, its ways joined. Returns the pages the sighting names (none: nothing was kept). Run with the brain's git held.
  */
 export async function keepLearned(
   git: Git,
@@ -179,7 +181,7 @@ export async function keepLearned(
     ways: { known: string | null; title: string; when: string; do: string }[];
   },
 ): Promise<string[]> {
-  const files = new Map<string, string>();
+  const pages = new Map<string, string>();
   const taken = new Set(
     (await wayPages(dir)).map((p) =>
       p.slice('wiki/'.length, -'.md'.length).toLowerCase(),
@@ -190,13 +192,14 @@ export async function keepLearned(
     const known = w.known === null ? null : wayPath(w.known);
     const text = known === null ? null : await readText(dir, known);
     if (known !== null && text !== null) {
-      if (setOf(splitFrontmatter(text).data) !== 'removed') kept.push(known);
+      const { data } = splitFrontmatter(text);
+      if (data !== null && setOf(data) !== 'removed') kept.push(known);
       continue;
     }
     const slug = waySlug(w.title, taken);
     taken.add(slug);
     const page = `wiki/${slug}.md`;
-    files.set(page, wayPageText({ ...w, today: o.today }));
+    pages.set(page, wayPageText({ ...w, today: o.today }));
     kept.push(page);
   }
   const file = sightingFile(o.work, o.install);
@@ -212,7 +215,11 @@ export async function keepLearned(
     from: o.from,
     ways,
   };
-  files.set(file, `${JSON.stringify(sighting, null, 2)}\n`);
+  // The sighting first: when Shellie is closed halfway, it tells which new pages were its own (`putBackWays`).
+  const files = new Map([
+    [file, `${JSON.stringify(sighting, null, 2)}\n`],
+    ...pages,
+  ]);
   await writeAndCommit(git, dir, files, WAYS_LEARNED_MESSAGE);
   return ways;
 }

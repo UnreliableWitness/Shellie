@@ -2,7 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sightingFile, type Sighting } from '../../shared/ways';
 import { GitClient } from '../services/GitClient';
+import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from './brainHandlers';
 import {
   putBackSuggestions,
   refuseShellieEdits,
@@ -199,6 +201,67 @@ describe('the suggestions file, which only a relate pass’s answer becomes', ()
     expect(await putBackSuggestions(git, dir)).toBe(true);
     expect(await exists(FILE)).toBe(false);
     expect(await putBackSuggestions(git, dir)).toBe(false);
+  });
+});
+
+describe('a record of ways left uncommitted before a job', () => {
+  const rel = sightingFile('item-1', 'aaaaaaaa-1111');
+  const sighting = (ways: string[]) =>
+    `${JSON.stringify({
+      format: 1,
+      work: 'item-1',
+      title: 'Bug 1',
+      at: '2026-12-24T09:00:00.000Z',
+      install: 'aaaaaaaa-1111',
+      from: 'finish',
+      ways,
+    } satisfies Sighting)}\n`;
+  /** What the runner does before a job. */
+  const beforeJob = () => commitJobOutput(git, dir, OUTSIDE_EDIT_MESSAGE);
+  const committed = async () =>
+    (
+      await git.run(dir, ['ls-tree', '-r', '--name-only', 'HEAD', 'wiki'])
+    ).split('\n');
+
+  it('does not refuse a job that only changed an ordinary page: it is set aside', async () => {
+    await write(rel, sighting([]));
+    await beforeJob();
+    expect(await exists(rel)).toBe(false);
+    expect(await stashes()).toHaveLength(1);
+    await write('wiki/subject-billing.md', ordinary('Billing', 'New.\n'));
+    await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
+    expect(await read('wiki/subject-billing.md')).toContain('New.');
+  });
+
+  it('puts a changed and a removed record back as committed', async () => {
+    const text = sighting(['wiki/way-ask.md']);
+    await write(rel, text);
+    await commitAll('Brain: ways learned');
+    await write(rel, '{');
+    await beforeJob();
+    expect(await read(rel)).toBe(text);
+    await fs.rm(path.join(dir, ...rel.split('/')));
+    await beforeJob();
+    expect(await read(rel)).toBe(text);
+  });
+
+  it('sets aside the new page a half-finished write left with it, staged or not, never a page a person made or changed', async () => {
+    await write('wiki/way-known.md', ordinary('Known'));
+    await commitAll('Brain: ways learned');
+    for (const staged of [false, true]) {
+      await write(rel, sighting(['wiki/way-ask.md', 'wiki/way-known.md']));
+      await write('wiki/way-ask.md', ordinary('Ask'));
+      if (staged) await git.run(dir, ['add', '-A']);
+      await write('wiki/way-known.md', ordinary('Known', `${staged}\n`));
+      await write('wiki/way-mine.md', ordinary('Mine'));
+      await beforeJob();
+      expect(await exists(rel)).toBe(false);
+      expect(await exists('wiki/way-ask.md')).toBe(false);
+      expect(await read('wiki/way-known.md')).toContain(`${staged}`);
+      expect(await committed()).toContain('wiki/way-mine.md');
+      expect(await committed()).not.toContain('wiki/way-ask.md');
+      expect(await status()).toBe('');
+    }
   });
 });
 

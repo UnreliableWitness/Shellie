@@ -13,7 +13,12 @@ import {
   type ShelliePageType,
 } from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
-import { isWayPage, isWaysFile, WAYS_DIR } from '../../shared/ways';
+import {
+  isWayPage,
+  isWaysFile,
+  SightingSchema,
+  WAYS_DIR,
+} from '../../shared/ways';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { splitFrontmatter } from './pages';
@@ -227,6 +232,44 @@ async function putBackSuggestionsHeld(
 /** `putBackSuggestionsHeld` under the brain's git lock: for a job whose commit does not go through `refuseShellieEdits`. */
 export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
   withBrainGit(dir, () => putBackSuggestionsHeld(git, dir));
+
+/**
+ * A change under `sources/ways/` that is not committed is no one's to keep: only Shellie writes there, and commits at
+ * once, so it is a write cut off (Shellie was closed) or a stray one. It is set aside in the brain's git (a stash), with
+ * the new way pages such a sighting names (`keepLearned` writes the sighting first): they are not a person's edit. Run
+ * before outside edits are committed, so the guard after a job judges only the job. Call under the brain's git lock.
+ */
+export async function putBackWays(git: Git, dir: string): Promise<void> {
+  const stray = await changedUnder(git, dir, [WAYS_DIR]);
+  if (!stray.length) return;
+  const named = new Set<string>();
+  for (const p of stray) {
+    const text = await fs.readFile(absPath(dir, p), 'utf8').catch(() => '');
+    try {
+      for (const w of SightingSchema.parse(JSON.parse(text)).ways) named.add(w);
+    } catch {
+      /* cut off itself: no page was written after it */
+    }
+  }
+  const pages = (await changedUnder(git, dir, ['wiki'])).filter(
+    (p) => isWayPage(p) && named.has(p),
+  );
+  const heads = await headTexts(git, dir, pages);
+  await git.run(dir, [
+    '-c',
+    'core.autocrlf=false',
+    '--literal-pathspecs',
+    'stash',
+    'push',
+    '--include-untracked',
+    '-q',
+    '-m',
+    'Shellie: a record of ways that was not finished',
+    '--',
+    ...stray,
+    ...pages.filter((p) => heads.get(p) === null),
+  ]);
+}
 
 /**
  * The runner's check before a job's commit: when the run touched one of Shellie's pages, its module or a way of

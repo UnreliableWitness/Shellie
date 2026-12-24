@@ -184,6 +184,7 @@ import {
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
+import { putBackWays } from './projectGuard';
 import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
 import { isShellieModule } from '../../shared/brainOntology';
@@ -621,6 +622,8 @@ export function commitJobOutput(
   o: { onlyForPages?: boolean } = {},
 ): Promise<void> {
   return withBrainGit(brainDir, async () => {
+    // A half-finished write of Shellie's own is not an outside edit.
+    if (message === OUTSIDE_EDIT_MESSAGE) await putBackWays(git, brainDir);
     if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
       await rebuildIndex(brainDir, brainName);
     const paths = await stageable(git, brainDir);
