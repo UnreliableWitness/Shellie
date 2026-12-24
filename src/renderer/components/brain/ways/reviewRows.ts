@@ -95,7 +95,7 @@ export function firstTicks(rows: ReviewRow[]): Ticks {
 
 /**
  * How a row stands. `held`: an earlier change of its page is ticked, and main takes one at a time; `late`: it came in
- * after the look was opened and a person did nothing with it yet. Neither is sent.
+ * after the look was opened and a person neither ticked nor unticked it yet. Neither is sent.
  */
 export type RowState = 'ticked' | 'unticked' | 'held' | 'late';
 

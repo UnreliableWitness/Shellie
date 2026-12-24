@@ -1,4 +1,3 @@
-import { useCallback, useState } from 'react';
 import {
   cleanSteps,
   sameSteps,
@@ -92,23 +91,15 @@ export function lacking(w: WayWords): string | null {
   return cleanSteps(w.steps).length ? null : 'A way needs at least one step.';
 }
 
-/** The words being changed, by page or staged way: a card that moves, or a list read again, takes them along. */
-export function useDrafts() {
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, WayDraft>>(
-    new Map(),
-  );
-  /** Changes a draft, or starts one from the words as they are; null ends it. */
-  const change = useCallback(
-    (key: string, from: WayWords, patch: Partial<WayDraft> | null) =>
-      setDrafts((was) => {
-        const next = new Map(was);
-        if (patch)
-          next.set(key, { ...(was.get(key) ?? draftOf(from)), ...patch });
-        else next.delete(key);
-        return next;
-      }),
-    [],
-  );
-  return { drafts, change };
+/** Changes the draft of `key`, or starts one from the words as they are; null ends it. */
+export function changeDraft(
+  drafts: ReadonlyMap<string, WayDraft>,
+  key: string,
+  from: WayWords,
+  patch: Partial<WayDraft> | null,
+): ReadonlyMap<string, WayDraft> {
+  const next = new Map(drafts);
+  if (patch) next.set(key, { ...(drafts.get(key) ?? draftOf(from)), ...patch });
+  else next.delete(key);
+  return next;
 }
-export type Drafts = ReturnType<typeof useDrafts>;

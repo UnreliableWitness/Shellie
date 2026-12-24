@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
 import type { WayRow, WayState } from '../../../../shared/ways';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
-import { Look, type LookedWords } from './Look';
+import { Look } from './Look';
+import { useLookState } from './lookStore';
 import { Training } from './Training';
 import type { Ways } from './useWays';
 import { WayCard } from './WayCard';
-import { useDrafts } from './wayWords';
+import { changeDraft } from './wayWords';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -33,10 +34,9 @@ export function BrainWays({
   onUpdateSkills: () => void;
 }) {
   const { value: view, error, reload, reread } = ways;
-  const words = useDrafts();
-  const { drafts } = words;
-  /** What was made of the words of ways that wait, until they are added. */
-  const [looked, setLooked] = useState<LookedWords>(new Map());
+  const look = useLookState(brainId);
+  /** The words being changed, by page: a card that moves to another section takes them along. */
+  const { drafts } = look.state;
   const [removedOpen, setRemovedOpen] = useState(false);
   // When the ways shown were read: a failed read again says from when.
   const [readAt, setReadAt] = useState(() => new Date());
@@ -117,7 +117,12 @@ export function BrainWays({
                 brainId={brainId}
                 way={w}
                 draft={drafts.get(w.page) ?? null}
-                onDraft={(patch) => words.change(w.page, w, patch)}
+                onDraft={(patch) =>
+                  look.update((was) => ({
+                    ...was,
+                    drafts: changeDraft(was.drafts, w.page, w, patch),
+                  }))
+                }
                 reread={reread}
                 onLeave={(leaves) => {
                   if (leaves) leaving.current = { page: w.page, state, at };
@@ -153,10 +158,8 @@ export function BrainWays({
       <Look
         brainId={brainId}
         view={view}
-        drafts={words}
-        words={looked}
+        look={look}
         shown={shown}
-        onWords={(id, w) => setLooked((was) => new Map(was).set(id, w))}
         reread={reread}
         onDone={toBody}
       />

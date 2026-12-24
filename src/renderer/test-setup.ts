@@ -4,6 +4,7 @@ import { afterEach } from 'vitest';
 import { installMatchMedia, resetTestColorScheme } from './testColorScheme';
 import { useWorkItemTypes } from './workItemTypes';
 import { resetNoes } from './components/brain/project/questionAnswers';
+import { resetLooks } from './components/brain/ways/lookStore';
 
 installMatchMedia();
 
@@ -16,4 +17,5 @@ afterEach(() => {
   resetTestColorScheme();
   useWorkItemTypes.getState().reset();
   resetNoes();
+  resetLooks();
 });

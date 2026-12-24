@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { plural } from '../../../../shared/text';
 import {
   whenOf,
@@ -10,29 +10,25 @@ import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { trackBrain } from '../brainActions';
 import {
-  firstTicks,
   reviewRows,
   rowStates,
   tickRow,
   type ReviewRow,
   type RowState,
-  type Ticks,
 } from './reviewRows';
+import { settled, type useLookState } from './lookStore';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
 import { SeenIn, Worded, WayText } from './WayText';
 import {
+  changeDraft,
   cleanWords,
   lacking,
   sameWords,
   stepMarks,
   whenLine,
-  type Drafts,
   type WayDraft,
 } from './wayWords';
-
-/** What a person made of the words of staged ways, by staged id. */
-export type LookedWords = ReadonlyMap<string, WayWords>;
 
 const LISTS: readonly [ReviewRow['kind'], string, string | null][] = [
   ['new', 'New', null],
@@ -55,18 +51,14 @@ const LISTS: readonly [ReviewRow['kind'], string, string | null][] = [
 export function Look({
   brainId,
   view,
-  drafts,
-  words,
-  onWords,
+  look,
   shown,
   reread,
   onDone,
 }: {
   brainId: string;
   view: WaysView;
-  drafts: Drafts;
-  words: LookedWords;
-  onWords: (id: string, words: WayWords) => void;
+  look: ReturnType<typeof useLookState>;
   /** The tab is in front: the look opens the first time it is, with something to look at. */
   shown: boolean;
   reread: () => Promise<void>;
@@ -74,14 +66,10 @@ export function Look({
   onDone: () => void;
 }) {
   const { rows, removed } = reviewRows(view.staged, view.ways);
-  /** The rows the look opened with and their ticks; null until a person can see any, and once the list is empty. */
-  const [opened, setOpened] = useState<Ticks | null>(null);
-  const [ticks, setTicks] = useState<Ticks>(new Map());
-  if (!opened && shown && rows.length > 0) setOpened(firstTicks(rows));
-  if (opened && rows.length === 0) {
-    setOpened(null);
-    setTicks(new Map());
-  }
+  const { state: held, update } = look;
+  const { opened, ticks, drafts, words } = held;
+  // Before it is painted: a row never shows a tick it does not have.
+  useLayoutEffect(() => update((was) => settled(was, rows, shown)));
   const { busy, error, run } = useWaysAct(reread);
   /** The button was pressed though a ticked row lacks words. */
   const [tried, setTried] = useState(false);
@@ -96,24 +84,28 @@ export function Look({
   }, [asked, rows]);
   const id = useId();
   const shows = view.staged.length > 0;
-  const pressed = useRef(false);
-  useEffect(() => {
-    if (!pressed.current) return;
-    if (!shows && document.activeElement === document.body) onDone();
-    if (!shows || !busy) pressed.current = false;
-  }, [shows, busy, onDone]);
-
   /** The words a tick sends: those of the open form, else those a person kept, else as they were found. */
   const wordsOf = (r: ReviewRow): WayWords =>
-    drafts.drafts.get(r.key) ?? words.get(r.key) ?? r;
+    drafts.get(r.key) ?? words.get(r.key) ?? r;
   const states = rowStates(rows, opened ?? new Map(), ticks);
   const inState = (state: RowState) =>
     rows.filter((r) => states.get(r.key) === state);
   const kept = inState('ticked');
   const late = inState('late');
-  // What came in during the look stays, unless there is nothing else: then the button is about just that.
-  const onlyLate = late.length === rows.length;
-  const stays = onlyLate ? [] : late;
+  // One that came in during the look and was not touched is neither kept nor dropped: maybe nobody saw it.
+  const dropped = inState('unticked');
+  const canSend = kept.length + dropped.length + removed.length > 0;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pressed = useRef(false);
+  // The button can go with what it sent: the keyboard goes to the heading, or on when the whole look went.
+  useEffect(() => {
+    if (!pressed.current) return;
+    if (!canSend && document.activeElement === document.body) {
+      if (heading.current) heading.current.focus();
+      else onDone();
+    }
+    if (!canSend || !busy) pressed.current = false;
+  }, [canSend, busy, onDone]);
   const unfinished = kept.find(
     (r) => r.kind !== 'again' && lacking(wordsOf(r)),
   );
@@ -132,12 +124,7 @@ export function Look({
           : { id: way };
       }),
     );
-    const drop = [
-      ...[...inState('unticked'), ...(onlyLate ? late : [])].flatMap(
-        (r) => r.ids,
-      ),
-      ...removed,
-    ];
+    const drop = [...dropped.flatMap((r) => r.ids), ...removed];
     let left = 0;
     const ok = await run('ways-accept', async () => {
       ({ left } = await api().invoke('brain:ways:accept', brainId, keep, drop));
@@ -151,7 +138,9 @@ export function Look({
   if (!shows) return said ?? null;
   return (
     <section className="brain-card" aria-labelledby={id}>
-      <h2 id={id}>Waits for your look</h2>
+      <h2 id={id} ref={heading} tabIndex={-1}>
+        Waits for your look
+      </h2>
       <p>
         {rows.length > 0
           ? 'Check that no step names a customer, a person or a real record. What you tick is shared with everyone who uses this brain.'
@@ -174,18 +163,36 @@ export function Look({
                     row={r}
                     now={view.ways.find((w) => w.page === r.page) ?? null}
                     words={words.get(r.key) ?? r}
-                    draft={drafts.drafts.get(r.key) ?? null}
-                    onDraft={(patch) => {
-                      // Its words were looked at: it is no longer one that only came in.
-                      if (states.get(r.key) === 'late')
-                        setTicks((was) => tickRow(rows, was, r, false));
-                      drafts.change(r.key, words.get(r.key) ?? r, patch);
-                    }}
-                    onWords={(w) => onWords(r.key, w)}
+                    draft={drafts.get(r.key) ?? null}
+                    onDraft={(patch) =>
+                      update((was) => ({
+                        ...was,
+                        drafts: changeDraft(
+                          was.drafts,
+                          r.key,
+                          words.get(r.key) ?? r,
+                          patch,
+                        ),
+                      }))
+                    }
+                    onWords={(w) =>
+                      update((was) => ({
+                        ...was,
+                        words: new Map(was.words).set(r.key, w),
+                        // Who read and changed one that came in wants it.
+                        ticks:
+                          states.get(r.key) === 'late'
+                            ? tickRow(rows, was.ticks, r, true)
+                            : was.ticks,
+                      }))
+                    }
                     state={states.get(r.key) ?? 'unticked'}
                     late={!!opened && !opened.has(r.key) && !ticks.has(r.key)}
                     onTick={(on) =>
-                      setTicks((was) => tickRow(rows, was, r, on))
+                      update((was) => ({
+                        ...was,
+                        ticks: tickRow(rows, was.ticks, r, on),
+                      }))
                     }
                   />
                 ))}
@@ -208,28 +215,30 @@ export function Look({
         )}
 
         {said}
-        {stays.length > 0 && (
+        {late.length > 0 && (
           <p className="muted small" role="status">
-            {stays.length === 1
-              ? '1 way came in since you opened this. It stays here unless you tick it.'
-              : `${stays.length} ways came in since you opened this. They stay here unless you tick them.`}
+            {late.length === 1
+              ? '1 way came in since you opened this. It stays here until you tick or untick it.'
+              : `${late.length} ways came in since you opened this. They stay here until you tick or untick them.`}
           </p>
         )}
         <div className="brain-ways-line">
-          <button
-            type="button"
-            className="btn btn-primary"
-            aria-disabled={busy !== null || undefined}
-            onClick={() => void accept()}
-          >
-            {kept.length > 0
-              ? 'Add to the brain'
-              : stays.length > 0
-                ? 'Leave the others out'
-                : rows.length > 0
-                  ? 'Leave all of them out'
-                  : 'Leave them out'}
-          </button>
+          {canSend && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-disabled={busy !== null || undefined}
+              onClick={() => void accept()}
+            >
+              {kept.length > 0
+                ? 'Add to the brain'
+                : late.length > 0
+                  ? 'Leave the others out'
+                  : rows.length > 0
+                    ? 'Leave all of them out'
+                    : 'Leave them out'}
+            </button>
+          )}
           {rows.length > 0 && (
             <span className="muted small">
               {`${kept.length} of ${rows.length - inState('held').length} ticked`}
@@ -238,6 +247,10 @@ export function Look({
                   How many of the ways listed here go into the brain. A way
                   found in more than one task counts once. A change that you are
                   asked about after another is not counted.
+                </p>
+                <p>
+                  A way you untick is left out for good. A way marked new since
+                  you opened this stays until you tick or untick it.
                 </p>
               </HelpTip>
             </span>

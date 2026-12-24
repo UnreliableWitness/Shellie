@@ -1352,7 +1352,7 @@ describe('BrainWays: the look', () => {
     expect(screen.getAllByText('New since you opened this')).toHaveLength(1);
     expect(
       screen.getByText(
-        '1 way came in since you opened this. It stays here unless you tick it.',
+        '1 way came in since you opened this. It stays here until you tick or untick it.',
       ),
     ).toBeInTheDocument();
     await click('Add to the brain');
@@ -1514,7 +1514,110 @@ describe('BrainWays: the look', () => {
       await screen.findByRole('button', { name: 'Help: What is ticked' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.',
+      'How many of the ways listed here go into the brain. A way found in more than one task counts once. A change that you are asked about after another is not counted.A way you untick is left out for good. A way marked new since you opened this stays until you tick or untick it.',
     );
+  });
+
+  /** The look with a way that came in during it. */
+  const withLate = async (over: FakeHandlers = {}) => {
+    const s = setup(LOOK, over);
+    await screen.findByText('2 of 2 ticked');
+    s.now.view = LATE;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await screen.findByText('New since you opened this');
+    return s;
+  };
+  const accepts = (s: ReturnType<typeof setup>) =>
+    s.calls.filter((c) => c.channel === 'brain:ways:accept').map((c) => c.args);
+
+  it('has no button to press again when only a way that came in is left', async () => {
+    const s = await withLate({
+      'brain:ways:accept': () => {
+        s.now.view = { ...LATE, staged: [LATE.staged[0]] };
+        return { ways: 1, changes: 1, left: 0 };
+      },
+    });
+    await click('Add to the brain');
+    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /brain$|out$/ })).toBeNull();
+    expect(screen.getByText(/^1 way came in since/)).toBeInTheDocument();
+    // The button that had the keyboard is gone.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Waits for your look' }),
+      ).toHaveFocus(),
+    );
+    // Ticked and unticked, a person said it: now it can be left out.
+    const late = (await row('New')).getByRole('checkbox');
+    await userEvent.click(late);
+    await userEvent.click(late);
+    await click('Leave all of them out');
+    expect(accepts(s)[1]).toEqual(['b1', [], ['late']]);
+  });
+
+  it('is as it was after another screen: ticks, late ways and words', async () => {
+    const s = await withLate();
+    const edit = async (at: number, what: string) => {
+      await userEvent.click(
+        (await row('New', at)).getByRole('button', {
+          name: 'Change the words',
+        }),
+      );
+      fireEvent.change(box('Step 1: what to do'), { target: { value: what } });
+    };
+    await edit(1, 'Kept.');
+    await click('Done');
+    await userEvent.click((await row('New', 1)).getByRole('checkbox'));
+    await edit(1, 'Being typed.');
+    s.unmount();
+    render(<Host shown />);
+    expect(await screen.findByText('1 of 3 ticked')).toBeInTheDocument();
+    const late = await row('New');
+    expect(late.getByRole('checkbox')).not.toBeChecked();
+    expect(late.getByText('New since you opened this')).toBeInTheDocument();
+    // The first box is the row's tick; the others are in its open form.
+    expect((await row('New', 1)).getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(box('Step 1: what to do')).toHaveValue('Being typed.');
+    await click('Cancel');
+    expect(screen.getByText('Kept.')).toBeInTheDocument();
+  });
+
+  it('forgets what it held of ways that wait no more', async () => {
+    const s = setup(LOOK);
+    await userEvent.click((await row('New')).getByRole('checkbox'));
+    s.now.view = view({ ways: [INVOICE] });
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Waits for your look')).toBeNull(),
+    );
+    s.now.view = LOOK;
+    act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    expect(await screen.findByText('2 of 2 ticked')).toBeInTheDocument();
+  });
+
+  it('keeps a way that came in late while its words are open, and ticks it on Done', async () => {
+    const s = await withLate({
+      'brain:ways:accept': () => ({ ways: 1, changes: 1, left: 0 }),
+    });
+    const open = async () =>
+      userEvent.click(
+        (await row('New')).getByRole('button', { name: 'Change the words' }),
+      );
+    await open();
+    expect(screen.getByText('New since you opened this')).toBeInTheDocument();
+    await click('Cancel');
+    await click('Add to the brain');
+    const sent = () => JSON.stringify(accepts(s).at(-1));
+    expect(sent()).not.toContain('late');
+    await open();
+    fireEvent.change(box('Step 1: what to do'), { target: { value: 'Mine.' } });
+    await click('Done');
+    expect((await row('New')).getByRole('checkbox')).toBeChecked();
+    expect(screen.queryByText('New since you opened this')).toBeNull();
+    await click('Add to the brain');
+    expect(accepts(s).at(-1)?.[1]).toContainEqual({
+      id: 'late',
+      way: { when: 'it came in late', ...steps('Mine.') },
+    });
   });
 });
