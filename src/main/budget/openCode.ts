@@ -13,6 +13,7 @@ import { DREAM_JOB_TITLE } from '../../shared/dreams';
 import { PR_JOB_TITLE } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
 import type { TurnAt } from '../sessions/claudeTranscript';
+import { ranText, type WorkTurn } from '../sessions/workDigest';
 import { writeHitsFromOpenCodeTool } from '../workspaces/sessionLog';
 
 const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
@@ -377,6 +378,38 @@ export class OpenCodeReader {
     }
   }
 
+  /**
+   * The top-level sessions in one of `dirs` updated at or after `since` (epoch ms), oldest first, Shellie's own runs
+   * left out.
+   */
+  sessionIds(dirs: readonly string[], since: number): string[] {
+    if (!existsSync(this.file) || dirs.length === 0) return [];
+    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    try {
+      return topSessions(db, dirs, since, 'time_updated');
+    } finally {
+      db.close();
+    }
+  }
+
+  /**
+   * Each session's texts and tool calls in order, as `sessionTurns` reads texts, a `Ran` turn per tool call. Of a tool
+   * part only its name and input are selected (in SQL), so tool output never reaches JS.
+   */
+  sessionWork(sessionIds: readonly string[]): WorkTurn[][] {
+    if (!existsSync(this.file) || sessionIds.length === 0) return [];
+    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    try {
+      const rows: WorkRow[] = [];
+      for (let i = 0; i < sessionIds.length; i += IDS_PER_QUERY)
+        rows.push(...workRows(db, sessionIds.slice(i, i + IDS_PER_QUERY)));
+      const bySession = workTurns(rows);
+      return sessionIds.map((id) => bySession.get(id) ?? []);
+    } finally {
+      db.close();
+    }
+  }
+
   /** The top-level session in one of `dirs` updated last, created at or after `since`; Shellie's own runs left out. */
   latestSession(
     dirs: readonly string[],
@@ -640,6 +673,66 @@ function textTurns(rows: TextRow[]): Map<string, TurnAt[]> {
   return bySession;
 }
 
+/** How many session ids one query is given. */
+const IDS_PER_QUERY = 500;
+
+type WorkRow = {
+  session_id: string;
+  message_id: string;
+  created: number;
+  role: string | null;
+  /** A text part's data; null for a tool part. */
+  data: string | null;
+  tool: string | null;
+  input: string | null;
+};
+
+/** The text and tool parts of these sessions, in order. */
+function workRows(db: DatabaseSync, ids: readonly string[]): WorkRow[] {
+  const field = (of: string, key: string) =>
+    `(CASE WHEN json_valid(${of}) THEN json_extract(${of}, '$.${key}') END)`;
+  const type = field('part.data', 'type');
+  return db
+    .prepare(
+      `SELECT part.session_id AS session_id, part.message_id AS message_id, message.time_created AS created, ${field('message.data', 'role')} AS role, CASE WHEN ${type} = 'text' THEN part.data END AS data, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'tool')} END AS tool, CASE WHEN ${type} = 'tool' THEN ${field('part.data', 'state.input')} END AS input FROM part JOIN message ON message.id = part.message_id WHERE part.session_id IN (${ids.map(() => '?').join(', ')}) AND (part.data LIKE '%"type":"text"%' OR part.data LIKE '%"type":"tool"%') AND ${type} IN ('text', 'tool') ORDER BY message.time_created, message.id, part.time_created, part.id`,
+    )
+    .all(...ids) as WorkRow[];
+}
+
+/** Rows as turns per session, texts joined as in `textTurns`; a tool call between two keeps them apart. */
+function workTurns(rows: WorkRow[]): Map<string, WorkTurn[]> {
+  const bySession = new Map<string, WorkTurn[]>();
+  let lastMessage = '';
+  for (const r of rows) {
+    let turns = bySession.get(r.session_id);
+    if (!turns) bySession.set(r.session_id, (turns = []));
+    if (r.data === null) {
+      if (r.role === 'assistant' && r.tool)
+        turns.push({
+          who: 'Ran',
+          text: ranText(r.tool, json(r.input ?? '').command),
+          at: r.created,
+        });
+      continue;
+    }
+    const part = json(r.data);
+    if (part.synthetic === true || typeof part.text !== 'string') continue;
+    const text = part.text.trim();
+    if (!text || (r.role !== 'user' && r.role !== 'assistant')) continue;
+    const who = r.role === 'user' ? 'Developer' : 'Agent';
+    const prev = turns.at(-1);
+    if (
+      prev?.who === who &&
+      (who === 'Agent' || lastMessage === r.message_id)
+    ) {
+      prev.text = `${prev.text}\n${text}`;
+      prev.at = r.created;
+    } else turns.push({ who, text, at: r.created });
+    lastMessage = r.message_id;
+  }
+  return bySession;
+}
+
 /**
  * `WITH RECURSIVE tree(id)`: the sessions `roots` selects and every session below them (subagents); a database without
  * `session.parent_id` has flat sessions, so only the roots.
@@ -654,9 +747,10 @@ function taskSessions(
   db: DatabaseSync,
   dirs: readonly string[],
   since: number,
+  time: 'time_created' | 'time_updated' = 'time_created',
 ): { where: string; params: (string | number)[] } {
   return {
-    where: `directory IN (${dirs.map(() => '?').join(', ')}) AND time_created >= ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ?${hasParentId(db) ? ' AND parent_id IS NULL' : ''}`,
+    where: `directory IN (${dirs.map(() => '?').join(', ')}) AND ${time} >= ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ?${hasParentId(db) ? ' AND parent_id IS NULL' : ''}`,
     params: [
       ...dirs,
       since,
@@ -668,13 +762,14 @@ function taskSessions(
   };
 }
 
-/** Top-level sessions in one of `dirs` created at or after `since`, oldest first, Shellie's own runs left out. */
+/** Top-level sessions in one of `dirs` created (or, by `time`, updated) at or after `since`, oldest first, Shellie's own runs left out. */
 function topSessions(
   db: DatabaseSync,
   dirs: readonly string[],
   since: number,
+  time?: 'time_created' | 'time_updated',
 ): string[] {
-  const f = taskSessions(db, dirs, since);
+  const f = taskSessions(db, dirs, since, time);
   const rows = db
     .prepare(
       `SELECT id FROM session WHERE ${f.where} ORDER BY time_created, id`,

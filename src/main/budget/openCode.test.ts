@@ -985,3 +985,153 @@ function corruptKeepingFingerprint(file: string): void {
   writeFileSync(file, Buffer.alloc(statSync(file).size, 1));
   pinFingerprint(file);
 }
+
+describe('OpenCodeReader.sessionWork and sessionIds', () => {
+  const makeDb = (withParent = true) => {
+    const file = path.join(
+      mkdtempSync(path.join(os.tmpdir(), 'oc-work-')),
+      'opencode.db',
+    );
+    const db = new DatabaseSync(file);
+    db.exec(
+      `CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, ${withParent ? 'parent_id text, ' : ''}slug text NOT NULL, directory text NOT NULL, title text NOT NULL, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL)`,
+    );
+    db.exec(
+      'CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)',
+    );
+    db.exec(
+      'CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)',
+    );
+    const session = (
+      id: string,
+      updated: number,
+      o: { parent?: string; title?: string; dir?: string } = {},
+    ) => {
+      const values = [
+        id,
+        'p',
+        ...(withParent ? [o.parent ?? null] : []),
+        id,
+        o.dir ?? '/w',
+        o.title ?? 'New session',
+        '1',
+        1,
+        updated,
+      ];
+      db.prepare(
+        `INSERT INTO session VALUES (${values.map(() => '?').join(', ')})`,
+      ).run(...values);
+    };
+    let n = 0;
+    const say = (
+      sessionId: string,
+      role: string,
+      t: number,
+      parts: (string | Record<string, unknown>)[],
+    ) => {
+      const id = `msg_${++n}`;
+      db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)').run(
+        id,
+        sessionId,
+        t,
+        t,
+        JSON.stringify({ role }),
+      );
+      parts.forEach((p, i) =>
+        db
+          .prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+          .run(
+            `prt_${n}_${i}`,
+            id,
+            sessionId,
+            t + i,
+            t + i,
+            JSON.stringify(
+              typeof p === 'string' ? { type: 'text', text: p } : p,
+            ),
+          ),
+      );
+    };
+    return { file, session, say, close: () => db.close() };
+  };
+  const call = (tool: string, input: Record<string, unknown>) => ({
+    type: 'tool',
+    tool,
+    state: {
+      status: 'completed',
+      input,
+      output: 'OUTPUT {"type":"text","text":"OUTPUT"}',
+    },
+  });
+
+  it('gives each session its texts and tool calls, never a tool output', () => {
+    const { file, session, say, close } = makeDb();
+    session('ses_a', 100);
+    session('ses_b', 100);
+    say('ses_a', 'user', 100, ['Fix it', 'please']);
+    say('ses_a', 'assistant', 110, [
+      'Looking.',
+      call('bash', { command: 'npm test' }),
+      call('read', { filePath: '/r/private.md' }),
+      { type: 'reasoning', text: 'hm' },
+      { type: 'text', text: 'injected', synthetic: true },
+      'Done.',
+    ]);
+    say('ses_a', 'assistant', 120, ['And tidy.']);
+    say('ses_b', 'user', 100, ['Other']);
+    close();
+    const work = new OpenCodeReader(file).sessionWork([
+      'ses_b',
+      'ses_none',
+      'ses_a',
+    ]);
+    expect(work).toEqual([
+      [{ who: 'Developer', text: 'Other', at: 100 }],
+      [],
+      [
+        { who: 'Developer', text: 'Fix it\nplease', at: 100 },
+        { who: 'Agent', text: 'Looking.', at: 110 },
+        { who: 'Ran', text: 'Bash: npm test', at: 110 },
+        { who: 'Ran', text: 'read', at: 110 },
+        { who: 'Agent', text: 'Done.\nAnd tidy.', at: 120 },
+      ],
+    ]);
+    expect(JSON.stringify(work)).not.toContain('OUTPUT');
+  });
+
+  it('reads more sessions than one query takes, and none without a database', () => {
+    const { file, session, say, close } = makeDb();
+    const ids = Array.from({ length: 1201 }, (_, i) => `ses_${i}`);
+    session('ses_1200', 100);
+    say('ses_1200', 'user', 100, ['Last']);
+    close();
+    expect(new OpenCodeReader(file).sessionWork(ids)[1200]).toHaveLength(1);
+    expect(new OpenCodeReader('/nope/opencode.db').sessionWork(['a'])).toEqual(
+      [],
+    );
+  });
+
+  it('sessionIds gives the top-level sessions of the folders updated since', () => {
+    const { file, session, close } = makeDb();
+    session('ses_old', 50);
+    session('ses_a', 100);
+    session('ses_b', 200, { dir: '/real/w' });
+    session('ses_child', 200, { parent: 'ses_a' });
+    session('ses_far', 200, { dir: '/elsewhere' });
+    session('ses_job', 200, { title: 'Shellie brain job: capture' });
+    close();
+    const r = new OpenCodeReader(file);
+    expect(r.sessionIds(['/w', '/real/w'], 100)).toEqual(['ses_a', 'ses_b']);
+    expect(r.sessionIds([], 0)).toEqual([]);
+    expect(
+      new OpenCodeReader('/nope/opencode.db').sessionIds(['/w'], 0),
+    ).toEqual([]);
+  });
+
+  it('sessionIds reads a database without parent_id', () => {
+    const { file, session, close } = makeDb(false);
+    session('ses_a', 100);
+    close();
+    expect(new OpenCodeReader(file).sessionIds(['/w'], 0)).toEqual(['ses_a']);
+  });
+});
