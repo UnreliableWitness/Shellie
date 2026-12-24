@@ -240,6 +240,7 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
       into: into.get(page) ?? null,
+      ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
       merged,
       loose: !readsAsSteps(body),
     };
@@ -599,8 +600,8 @@ export async function saveWay(
 /**
  * Makes one way of several, as a person said: `keep` stays as it is; the pages in `drop` keep their words, but are
  * removed and say they went `into` it, so what is seen and used of them counts for it. One commit; none when all of it
- * is so already. False, and nothing written, when `keep` is not a live way, or `drop` is empty or holds `keep`, a pinned
- * way, or a page that is gone or cannot be read. Run with the brain's git held.
+ * is so already. False, and nothing written, when `keep` is not a live way, or `drop` is empty or holds `keep`, a way that
+ * is pinned or whose words a person chose, or a page that is gone or cannot be read. Run with the brain's git held.
  */
 export async function mergeWays(
   git: Git,
@@ -622,6 +623,8 @@ export async function mergeWays(
     if (!data || !open || !isWay(rel, data) || setOf(data) === 'pinned')
       return false;
     if (intoOf(data) === into) continue;
+    // After that: a merge says `person` too.
+    if (data.setBy === 'person') return false;
     const { front, body } = open;
     front.set('set', 'removed');
     front.set('setBy', 'person');

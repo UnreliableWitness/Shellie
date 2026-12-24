@@ -63,7 +63,8 @@ function only<V>(
 /**
  * The state for the list as it is now: opened when `shown` with something to look at, without the rows that are
  * listed no more. An empty list takes only those that were sent: pages that cannot be read for a moment take their rows
- * off it, and what a person said of them must stand when they are back. The words typed on a way's own card stay.
+ * off it, and what a person said of them must stand when they are back. A tick on a row that can only be left out now is
+ * taken back, so it is not there again should the row be possible once more. The words typed on a way's own card stay.
  */
 export function settled(
   was: LookState,
@@ -77,9 +78,13 @@ export function settled(
   if (!rows.length && !opened?.size) opened = null;
   else if (!opened && rows.length && shown) opened = firstTicks(rows);
   const sent = [...was.sent].filter(stays);
+  let ticks = only(was.ticks, stays);
+  const undone = rows.filter((r) => r.lost && ticks.get(r.key) === true);
+  if (undone.length)
+    ticks = new Map([...ticks, ...undone.map((r) => [r.key, 'open'] as const)]);
   const next: LookState = {
     opened,
-    ticks: only(was.ticks, stays),
+    ticks,
     drafts: only(was.drafts, (key) => isWayPath(key) || stays(key)),
     words: only(was.words, stays),
     sent: sent.length === was.sent.size ? was.sent : new Set(sent),

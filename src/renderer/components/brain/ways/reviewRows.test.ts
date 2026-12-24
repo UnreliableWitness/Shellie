@@ -223,6 +223,31 @@ describe('a proposal to make one way of several', () => {
     expect(rows[0].lost).toBe(false);
   });
 
+  it('is not ticked beside a change of a way it takes away, in either order', () => {
+    const change = staged(B);
+    change[0].ways[0].steps = [{ do: 'Do it.', needs: '', outside: false }];
+    for (const list of [
+      [...change, ...merging([A, B])],
+      [...merging([A, B]), ...change],
+    ]) {
+      const { rows } = reviewRows(list, live);
+      let ticks = tickRow(rows, new Map(), rows[0], true);
+      const now = () => [...rowStates(rows, firstTicks(rows), ticks).values()];
+      expect(now()).toEqual(['ticked', 'held']);
+      ticks = tickRow(rows, ticks, rows[0], false);
+      expect(now()).toEqual(['unticked', 'waited']);
+    }
+    // Beside a change of the way it keeps, or a sighting of one that goes, it can be.
+    const keeps = staged(A);
+    keeps[0].ways[0].steps = change[0].ways[0].steps;
+    const { rows } = reviewRows(
+      [...keeps, ...merging([A, B]), ...staged(B)],
+      live,
+    );
+    const both = new Map(rows.map((r) => [r.key, true]));
+    expect(states(rows, both)).toEqual(['ticked', 'ticked', 'ticked']);
+  });
+
   it('is not ticked beside another that takes one of its ways away', () => {
     const { rows } = reviewRows(merging([A, B], [C, A], [A, C]), live);
     const ticks = tickRow(rows, new Map(), rows[0], true);

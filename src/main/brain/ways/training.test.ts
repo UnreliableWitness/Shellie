@@ -825,6 +825,36 @@ describe('the look', () => {
     ]);
   });
 
+  it('a sharper when of the weekly look changes the when alone, whatever became of the page since', async () => {
+    const t = await withA();
+    const proposed = { ...way('a', PAGE), when: 'a sharper a' };
+    const propose = async (when: string) => {
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [{ ...proposed, when }],
+      });
+      return t.queue.staged('b1')[0].ways[0].id;
+    };
+    const id = await propose('a sharper a');
+    const now = { ...words('newer'), when: 'When a.', ends: 'It is newer' };
+    await t.actions.save(one(), PAGE, now);
+    const { steps, ends } = now;
+    expect((await t.actions.view(one())).staged[0].ways).toEqual([
+      { id, known: PAGE, when: 'a sharper a', steps, ends },
+    ]);
+    await t.actions.accept(one(), as(id), []);
+    expect((await readWays(brainDir))[0]).toMatchObject({
+      when: 'a sharper a',
+      steps,
+      ends,
+    });
+    // The words a person sends win.
+    const next = await propose('an even sharper a');
+    await t.actions.accept(one(), [{ id: next, way: words('mine') }], []);
+    expect((await readWays(brainDir))[0]).toMatchObject(words('mine'));
+  });
+
   it('counts what is kept from a review, its sighting beside the work’s own', async () => {
     const t = await withA();
     await t.queue.reviewDone('b1', 'w0', {
@@ -1234,6 +1264,27 @@ describe('the look', () => {
         'brain.ways',
         { action: 'accepted', work: 0, ways: 0, changes: 1 },
       ]);
+    });
+
+    it('is refused beside a change of the way that goes: a person took those words', async () => {
+      const t = await withThree();
+      const [c, m] = await stage(t, 'both', [
+        { ...way('b better', B), when: 'b happens' },
+        merge(PAGE, B),
+      ]);
+      expect(await t.actions.accept(one(), as(c, m), [])).toMatchObject({
+        changes: 1,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([m]);
+      expect(
+        (await readWays(brainDir)).find((w) => w.page === B),
+      ).toMatchObject({
+        when: 'b happens',
+        steps: way('b better').steps,
+        state: 'trying',
+        into: null,
+      });
     });
 
     it('of the weekly look, left out, is not proposed again; one whose page was removed may be', async () => {

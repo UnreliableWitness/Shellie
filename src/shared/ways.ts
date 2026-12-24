@@ -331,6 +331,8 @@ export type WayRow = {
   seenIn: { work: string; title: string }[];
   /** Of a removed way: the live way that what was seen and used of it counts for; null when there is none. */
   into: string | null;
+  /** Set when it was folded into a way that is removed or gone itself, so it counts for none (`into` is null). */
+  intoGone?: true;
   /** The pages folded into this way: what was seen and used of them is in `seenIn` and `record`, good ends also in `state`. */
   merged: string[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */

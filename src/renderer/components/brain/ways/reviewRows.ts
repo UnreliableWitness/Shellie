@@ -135,12 +135,13 @@ export const firstTicks = (rows: ReviewRow[]): Ticks =>
   new Map(rows.map((r) => [r.key, r.kind === 'again' ? true : 'open']));
 
 /**
- * Whether only one of two rows can be ticked: they change the same page, or one merge takes away a page the other is
- * about.
+ * Whether only one of two rows can be ticked: they change the same page, or one merge takes away a page the other
+ * changes or merges.
  */
 const clash = (a: ReviewRow, b: ReviewRow): boolean => {
-  if (a.lost || b.lost || a.kind !== b.kind) return false;
-  if (a.kind === 'change') return a.page === b.page;
+  if (a.lost || b.lost || a.kind === 'again' || b.kind === 'again')
+    return false;
+  if (a.kind === 'change' && b.kind === 'change') return a.page === b.page;
   const takesFrom = (x: ReviewRow, y: ReviewRow) =>
     x.drop.some((p) => p === y.page || y.drop.includes(p));
   return takesFrom(a, b) || takesFrom(b, a);

@@ -101,6 +101,9 @@ export function WayCard({
           Folded into: <Worded text={whenLine(into)} />
         </p>
       )}
+      {way.intoGone && (
+        <p className="small">Folded into a way that was removed</p>
+      )}
       {draft ? (
         <WayForm
           draft={draft}

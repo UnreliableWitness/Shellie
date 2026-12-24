@@ -737,7 +737,8 @@ describe('one way out of two', () => {
     const at = '2026-12-25T09:00:00.000Z';
     await saveWay(git, dir, B, words, { today: TODAY, at });
     expect(await way(B)).toMatchObject({ state: 'trying' });
-    await merge(A, [B]);
+    // Merged on another computer before the change got there.
+    await write(B, page('b', `${into(A)}changed: ${at}\n`));
     expect(await way(A)).toMatchObject({
       state: 'proven',
       record: { used: 6, good: 3, bad: 3 },
@@ -783,14 +784,19 @@ describe('one way out of two', () => {
       expect(await way(p)).toMatchObject({
         state: 'removed',
         into: null,
+        intoGone: true,
         merged: [],
         seenIn: [{ work: 'w1' }],
       });
     await write(D, page('d', 'set: removed\n'));
     for (const target of ['wiki/way-gone.md', 'README.md', D, '[1]']) {
       await write(A, page('a', into(target)));
-      expect(await way(A)).toMatchObject({ state: 'removed', into: null });
+      const row = await way(A);
+      expect(row).toMatchObject({ state: 'removed', into: null });
+      // Only a way's page can be one it was folded into.
+      expect(row?.intoGone).toBe(target.startsWith('wiki/') || undefined);
     }
+    expect((await way(D))?.intoGone).toBeUndefined();
     expect(await way(D)).toMatchObject({ merged: [], seenIn: [] });
   });
 
@@ -814,6 +820,16 @@ describe('one way out of two', () => {
     expect(await merge(D, [A])).toBe(false);
     expect(await head()).toBe(at);
     // A pinned way may be the one that stays.
+    expect(await merge(B, [A])).toBe(true);
+  });
+
+  it('takes no way away whose words a person chose, but may keep it', async () => {
+    const words = { when: 'b runs', steps: [step('Do it')], ends: '' };
+    await saveWay(git, dir, B, words, { today: TODAY, at: NOW.at });
+    const at = await head();
+    expect(await merge(A, [C, B])).toBe(false);
+    expect(await head()).toBe(at);
+    expect(await way(B)).toMatchObject({ state: 'trying', into: null });
     expect(await merge(B, [A])).toBe(true);
   });
 

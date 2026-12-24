@@ -545,6 +545,7 @@ describe('BrainWays: the ways', () => {
           way('y', { state: 'removed', into }),
           way('z', { state: 'removed', into: 'wiki/way-one.md' }),
           way('plain', { state: 'removed' }),
+          way('lost', { state: 'removed', intoGone: true }),
         ],
       }),
     );
@@ -563,11 +564,14 @@ describe('BrainWays: the ways', () => {
         'Also counts what was seen of 1 other way',
       ),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Removed · 4' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Removed · 5' }));
     expect(await card('When it is x')).toHaveTextContent(
       'Folded into: When it is kept',
     );
     expect(await card('When it is plain')).not.toHaveTextContent('Folded');
+    expect(await card('When it is lost')).toHaveTextContent(
+      'Folded into a way that was removed',
+    );
   });
 
   it.each([
@@ -2219,6 +2223,28 @@ describe('BrainWays: the look', () => {
     await userEvent.click(r.getByRole('button', { name: /^Leave out/ }));
     await click('Leave all of them out');
     expect(s.args('brain:ways:accept')).toEqual(['b1', [], ['m']]);
+  });
+
+  it('does not come back ticked when a merge is possible once more', async () => {
+    const s = setup(MERGE);
+    await row(ONE_WAY);
+    await tick(ONE_WAY);
+    expect(await screen.findByText('1 of 1 ticked')).toBeInTheDocument();
+    const show = (now: WaysView) => {
+      s.now.view = now;
+      act(() => s.emit('brain:changed', { brainId: 'b1' }));
+    };
+    show({
+      ...MERGE,
+      ways: MERGE.ways.map((w) =>
+        w.page === 'wiki/way-refund.md' ? { ...w, state: 'removed' } : w,
+      ),
+    });
+    await screen.findByText('No longer possible');
+    show(MERGE);
+    expect(await screen.findByText('0 of 1 ticked')).toBeInTheDocument();
+    expect((await row(ONE_WAY)).getByRole('checkbox')).not.toBeChecked();
+    expect(screen.queryByText(/came in since/)).toBeNull();
   });
 
   it('says that a change was for a way that has since been folded, and shows a sighting under the way it went into', async () => {

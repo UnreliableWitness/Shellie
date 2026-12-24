@@ -20,6 +20,7 @@ import {
   type Staged,
   type StagedWay,
   type TrainingSurvey,
+  type WayRow,
   type WaysView,
   type WayWords,
 } from '../../../shared/ways';
@@ -200,6 +201,27 @@ function rootOf(
 const byStagedKey = (staged: readonly Staged[]): Map<string, StagedWay> =>
   new Map(staged.flatMap((s) => s.ways.map((w) => [stagedKey(w.id), w])));
 
+/**
+ * What waits, with each other `when` of a weekly look beside the steps and the end its page has now: only the `when` was
+ * proposed, and the page may have changed since. One whose page has no steps to read stays as it was staged.
+ */
+function onPagesNow(staged: Staged[], ways: readonly WayRow[]): Staged[] {
+  const byPage = new Map(ways.map((w) => [w.page, w]));
+  return staged.map((s) =>
+    s.from !== 'reflect'
+      ? s
+      : {
+          ...s,
+          ways: s.ways.map((w) => {
+            const now = byPage.get(w.known ?? '');
+            return w.steps.length && now?.steps.length
+              ? { ...w, steps: now.steps, ends: now.ends }
+              : w;
+          }),
+        },
+  );
+}
+
 const isIds = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -300,7 +322,7 @@ export function createWaysActions(
         readSightings(b.path),
       ]);
       const week = waysWeek(ways, uses, sightings, d.now());
-      const waits = d.queue.staged(b.id);
+      const waits = onPagesNow(d.queue.staged(b.id), ways);
       const byKey = byStagedKey(waits);
       const pages = new Set(ways.map((w) => w.page));
       const staged = waits
@@ -439,7 +461,9 @@ export function createWaysActions(
       const at = d.now();
       const today = dayKey(at);
       const done = await withBrainGit(b.path, async () => {
-        const staged = d.queue.staged(b.id);
+        const all = await readWays(b.path);
+        const live = all.filter((w) => w.state !== 'removed');
+        const staged = onPagesNow(d.queue.staged(b.id), all);
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
         const byId = new Map([...byKey.values()].map((w) => [w.id, w]));
@@ -450,9 +474,6 @@ export function createWaysActions(
           if (w?.known === null && !sent && !saysEnough(w))
             throw new Error(TOO_LITTLE);
         }
-        const live = (await readWays(b.path)).filter(
-          (w) => w.state !== 'removed',
-        );
         const states = new Map<
           string,
           Awaited<ReturnType<typeof wayPageState>>
