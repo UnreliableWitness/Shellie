@@ -7,7 +7,7 @@ import type { Repo, Task } from '../../shared/types';
 import { branchWork, workKey } from '../../shared/ways';
 import { taskWorkspaces } from '../../shared/workspaces';
 import { mapLimit, tick } from '../async';
-import { pathKey } from '../paths';
+import { isInside, pathKey } from '../paths';
 import type { FoundSession } from './allSessions';
 import { realFolders } from './realFolders';
 
@@ -24,6 +24,8 @@ export type Placed = {
 
 type Top = { commonDir: string; remote: string | null };
 type Worktree = { task: Task; repoId: string; folder: string };
+/** What git said of a repository's own folder. */
+type Known = { repo: Repo; git: string; remote: string | null };
 /** What is known of one folder, however many sessions it had. */
 type Place = {
   /** The tasks whose worktree it is, or is in, oldest first. */
@@ -40,6 +42,16 @@ const FOLDERS_AT_ONCE = 2;
 /** How many sessions or folders are gone through before the rest of the app gets a turn. */
 const PER_TICK = 200;
 
+/** The worktrees whose task's repository has this git folder. */
+const agreeing = (
+  worktrees: readonly Worktree[],
+  git: string,
+  tops: readonly Known[],
+) =>
+  worktrees.filter((w) =>
+    tops.some((t) => t.repo.id === w.repoId && t.git === git),
+  );
+
 const madeAt = (w: Worktree) => Date.parse(w.task.createdAt) || 0;
 
 /**
@@ -50,8 +62,9 @@ const madeAt = (w: Worktree) => Date.parse(w.task.createdAt) || 0;
  * Lying under a repository's or a task's path is not enough: another repository can be inside it (a clone, a
  * submodule) or have taken its place, and that may be another customer's. So git is asked of every folder that exists,
  * and a task counts only when git names its repository; without an answer, or when the folder cannot be looked at, the
- * session is not placed. A folder that is gone is placed only by a path that was stored: a task's worktree, at or
- * above it, or exactly a repository's own path.
+ * session is not placed. A folder that is gone is placed only by the closest path that was stored: exactly a
+ * repository's own, or a task's worktree at or above it. When that worktree is still there, git is asked about what is
+ * left above the folder, and has to name the task's repository too.
  *
  * `byHand` never reaches into a repository or a task's worktree Shellie knows: what the rules do not place there stays
  * not placed, or a git that fails would hand it to another brain.
@@ -81,7 +94,7 @@ export async function placeSessions(
   /** One key for every spelling of a folder: through links, and in any case on Windows. */
   const look = async (folder: string) => {
     const r = await real(folder);
-    return { key: pathKey(r.real, p.sep), state: r.state };
+    return { key: pathKey(r.real, p.sep), state: r.state, nearest: r.nearest };
   };
 
   /** Items by their folder's key, the ones with the same folder together. */
@@ -97,11 +110,13 @@ export async function placeSessions(
     }
     return out;
   };
-  /** The items of the closest folder that is `key` or holds it: from the folder up, so the longest path wins. */
-  const closest = <T>(items: ReadonlyMap<string, T[]>, key: string): T[] => {
+  /** The items whose folder is `key` or holds it, by folder, from the closest up. */
+  const above = <T>(items: ReadonlyMap<string, T[]>, key: string) => {
+    const out: { at: string; items: T[] }[] = [];
     for (let at = key; ; at = p.dirname(at)) {
       const here = items.get(at);
-      if (here || p.dirname(at) === at) return here ?? [];
+      if (here) out.push({ at, items: here });
+      if (p.dirname(at) === at) return out;
     }
   };
 
@@ -127,8 +142,10 @@ export async function placeSessions(
     (folder) => folder,
   );
 
-  /** What git says of a folder that exists: its git folder's key and its remote's identity. */
-  const topOf = async (folder: string) => {
+  /** What git says of a folder that exists: its git folder's key and its remote's identity. Each folder once. */
+  type Asked = { git: string; remote: string | null } | null;
+  const asked = new Map<string, Promise<Asked>>();
+  const ask = async (folder: string): Promise<Asked> => {
     try {
       const top = await d.topOf(folder);
       if (!top) return null;
@@ -140,7 +157,11 @@ export async function placeSessions(
       return null;
     }
   };
-  type Known = { repo: Repo; git: string; remote: string | null };
+  const topOf = (folder: string): Promise<Asked> => {
+    let answer = asked.get(folder);
+    if (!answer) asked.set(folder, (answer = ask(folder)));
+    return answer;
+  };
   /** Asked once, and only when git knows a folder that exists. */
   let repoTops: Promise<Known[]> | null = null;
   const topsOfRepos = () =>
@@ -152,26 +173,55 @@ export async function placeSessions(
 
   type Belongs = { worktrees: Worktree[]; repo: Repo | null };
   const NOWHERE: Belongs = { worktrees: [], repo: null };
+
+  /** A folder that is gone: by the closest path stored for it, and git's word on what is left below that path. */
+  const goneBelongs = async (
+    key: string,
+    nearest: string | null,
+  ): Promise<Belongs> => {
+    const stored = above(worktrees, key)[0];
+    const registered = above(repoFolders, key)[0];
+    if (registered && !(stored && stored.at.length >= registered.at.length))
+      // Never in a repository it only lies under: it may have been another project's.
+      return registered.at === key
+        ? { worktrees: [], repo: registered.items[0] }
+        : NOWHERE;
+    if (!stored) return NOWHERE;
+    // The worktree itself is gone too: its path is all there is.
+    if (nearest === null || !isInside(stored.at, pathKey(nearest, p.sep), p))
+      return { worktrees: stored.items, repo: null };
+    const top = await topOf(nearest);
+    if (!top) return NOWHERE;
+    const tops = await topsOfRepos();
+    return { worktrees: agreeing(stored.items, top.git, tops), repo: null };
+  };
+
   /** The tasks, else the repository, a folder belongs to. */
   const belongs = async (folder: string): Promise<Belongs> => {
-    const { key, state } = await look(folder);
+    const { key, state, nearest } = await look(folder);
     if (state === 'unknown') return NOWHERE;
-    const stored = closest(worktrees, key);
-    if (state === 'gone')
-      return stored.length
-        ? { worktrees: stored, repo: null }
-        : // Never by the folders above it.
-          { worktrees: [], repo: repoFolders.get(key)?.[0] ?? null };
+    if (state === 'gone') return goneBelongs(key, nearest);
     const top = await topOf(folder);
     if (!top) return NOWHERE;
     const tops = await topsOfRepos();
-    const linked = tops.filter((t) => t.git === top.git).map((t) => t.repo);
-    const agreed = stored.filter((w) => linked.some((r) => r.id === w.repoId));
+    const stored = above(worktrees, key);
+    const registered = above(repoFolders, key);
+    const agreed = agreeing(stored[0]?.items ?? [], top.git, tops);
     if (agreed.length) return { worktrees: agreed, repo: null };
+    const linked = tops.filter((t) => t.git === top.git).map((t) => t.repo);
     // Of repositories that share a git folder (a worktree added on its own), the one the folder is in.
-    const under = closest(repoFolders, key).find((r) => linked.includes(r));
-    const clone = tops.find((t) => t.remote && t.remote === top.remote);
-    return { worktrees: [], repo: under ?? linked[0] ?? clone?.repo ?? null };
+    const under = registered[0]?.items.find((r) => linked.includes(r));
+    if (under ?? linked[0]) return { worktrees: [], repo: under ?? linked[0] };
+    // It may be of a repository git gave no answer for: then another clone of it is not the one it was in.
+    const answered = new Set(tops.map((t) => t.repo.id));
+    const unsure = [
+      ...stored.flatMap((s) => s.items.map((w) => w.repoId)),
+      ...registered.flatMap((r) => r.items.map((repo) => repo.id)),
+    ].some((id) => !answered.has(id));
+    const clone = unsure
+      ? undefined
+      : tops.find((t) => t.remote && t.remote === top.remote);
+    return { worktrees: [], repo: clone?.repo ?? null };
   };
 
   const folders = [...new Set(found.map((s) => s.folder))];
@@ -181,12 +231,13 @@ export async function placeSessions(
     const { key } = await look(folder);
     const { worktrees: tasks, repo } = await belongs(folder);
     const ours =
-      closest(repoFolders, key).length > 0 ||
-      closest(taskFolders, key).length > 0;
+      above(repoFolders, key).length > 0 || above(taskFolders, key).length > 0;
     const place: Place = {
       worktrees: tasks.toSorted((a, b) => madeAt(a) - madeAt(b)),
       repoId: repo?.id ?? null,
-      byHandBrainId: ours ? null : (closest(byHand, key)[0]?.brainId ?? null),
+      byHandBrainId: ours
+        ? null
+        : (above(byHand, key)[0]?.items[0].brainId ?? null),
     };
     return [folder, { key, place }] as const;
   });

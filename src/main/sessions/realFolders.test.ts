@@ -15,10 +15,15 @@ describe('realFolders', () => {
     const link = path.join(root, 'link');
     symlinkSync(there, link, 'junction');
     const real = realFolders();
-    expect(await real(link)).toEqual({ real: there, state: 'exists' });
+    expect(await real(link)).toEqual({
+      real: there,
+      state: 'exists',
+      nearest: there,
+    });
     expect(await real(path.join(link, 'gone', 'src'))).toEqual({
       real: path.join(there, 'gone', 'src'),
       state: 'gone',
+      nearest: there,
     });
   });
 
@@ -44,6 +49,25 @@ describe('realFolders', () => {
     }
   });
 
+  it('does not call a folder gone when what is above it may not be read', async () => {
+    const closed = path.join(os.tmpdir(), 'closed');
+    const realpath = vi.spyOn(fsp, 'realpath').mockImplementation((async (
+      f: string,
+    ) => {
+      throw Object.assign(new Error('no'), {
+        code: f === closed ? 'EACCES' : 'ENOENT',
+      });
+    }) as typeof fsp.realpath);
+    try {
+      expect(await realFolders()(path.join(closed, 'x'))).toMatchObject({
+        state: 'unknown',
+        nearest: null,
+      });
+    } finally {
+      realpath.mockRestore();
+    }
+  });
+
   it('does not call a folder gone that may not be read', async () => {
     const realpath = vi
       .spyOn(fsp, 'realpath')
@@ -53,6 +77,7 @@ describe('realFolders', () => {
       expect(await realFolders()(folder)).toEqual({
         real: folder,
         state: 'unknown',
+        nearest: null,
       });
     } finally {
       realpath.mockRestore();

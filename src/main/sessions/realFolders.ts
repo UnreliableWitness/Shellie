@@ -5,6 +5,8 @@ import nodePath from 'node:path';
 export type RealFolder = {
   real: string;
   state: 'exists' | 'gone' | 'unknown';
+  /** The real path of what is left of it: itself, else the nearest parent that is there; null when none is known. */
+  nearest: string | null;
 };
 
 /**
@@ -31,17 +33,25 @@ export function realFolders(
   };
   const look = async (folder: string): Promise<RealFolder> => {
     if (!(await reachable(p.parse(folder).root)))
-      return { real: folder, state: 'unknown' };
+      return { real: folder, state: 'unknown', nearest: null };
     try {
-      return { real: await fs.realpath(folder), state: 'exists' };
+      const real = await fs.realpath(folder);
+      return { real, state: 'exists', nearest: real };
     } catch (e) {
       const { code } = e as NodeJS.ErrnoException;
-      const state =
-        code === 'ENOENT' || code === 'ENOTDIR' ? 'gone' : 'unknown';
+      const gone = code === 'ENOENT' || code === 'ENOTDIR';
       const parent = p.dirname(folder);
-      if (parent === folder) return { real: folder, state };
-      const { real } = await resolve(parent);
-      return { real: p.join(real, p.basename(folder)), state };
+      if (parent === folder)
+        return {
+          real: folder,
+          state: gone ? 'gone' : 'unknown',
+          nearest: null,
+        };
+      const above = await resolve(parent);
+      const real = p.join(above.real, p.basename(folder));
+      return gone && above.state !== 'unknown'
+        ? { real, state: 'gone', nearest: above.nearest }
+        : { real, state: 'unknown', nearest: null };
     }
   };
   const resolve = (folder: string): Promise<RealFolder> => {

@@ -376,6 +376,82 @@ describe('placeSessions', () => {
     );
   });
 
+  it('asks git about what is left above a deleted folder in a worktree that is there', async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'part');
+    run(shop, 'worktree', 'add', '-b', 'part', worktreePath);
+    const stranger = makeRepo(
+      path.join('shop.worktrees', 'part', 'vendor', 'other'),
+      'https://github.com/customer/other.git',
+    );
+    const taken = makeRepo(
+      path.join('shop.worktrees', 'part-taken'),
+      'https://github.com/customer/taken.git',
+    );
+    const own = session(path.join(worktreePath, 'old', 'src'));
+    const d = {
+      tasks: [worktreePath, taken].map((folder) =>
+        task({ worktreePath: folder, workItem: item }),
+      ),
+      repos: repos(),
+    };
+    const strange = [
+      session(path.join(stranger, 'tmp')),
+      session(path.join(taken, 'tmp', 'x')),
+    ];
+    const r = await placeSessions([own, ...strange], { ...d, topOf });
+    expect(r.placed.map((p) => [p.session, p.repoId, p.work])).toEqual([
+      [own, 'shop', 'item-412'],
+    ]);
+    expect(r.notPlaced).toHaveLength(2);
+    const failing = await placeSessions([own], { ...d, topOf: noGit });
+    expect(failing.placed).toEqual([]);
+  });
+
+  it('does not give a session to another clone when git fails in the repository it lies under', async () => {
+    const again = makeRepo('shop-again', 'https://github.com/acme/shop.git');
+    const worktreePath = path.join(root, 'shop.worktrees', 'failing');
+    run(shop, 'worktree', 'add', '-b', 'failing', worktreePath);
+    const other = path.join(root, 'elsewhere', 'failing-too');
+    run(shop, 'worktree', 'add', '-b', 'failing-too', other);
+    const inShop = path.join(shop, 'src');
+    const r = await placeSessions(
+      [session(worktreePath), session(inShop), session(other)],
+      {
+        tasks: [task({ worktreePath })],
+        repos: [...repos(), repo('again', again)],
+        topOf: async (folder) => (folder === shop ? null : topOf(folder)),
+      },
+    );
+    // The last one lies under nothing Shellie knows: its remote is all there is to go by.
+    expect(r.placed.map((p) => [p.repoId, p.session.folder])).toEqual([
+      ['again', other],
+    ]);
+    expect(r.notPlaced.map((n) => n.folder).sort()).toEqual(
+      [inShop, worktreePath].sort(),
+    );
+  });
+
+  it("places a deleted repository inside a task's worktree by its own, longer path", async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'outer');
+    const inner = path.join(worktreePath, 'inner');
+    const r = await placeSessions(
+      [
+        session(inner, { branch: 'x' }),
+        session(path.join(inner, 'src'), { branch: 'x' }),
+        session(worktreePath),
+      ],
+      {
+        tasks: [task({ worktreePath })],
+        repos: [...repos(), repo('inner', inner)],
+        topOf,
+      },
+    );
+    expect(r.placed.map((p) => [p.repoId, p.work])).toEqual([
+      ['inner', 'branch-x'],
+      ['shop', 'branch-feature-basket'],
+    ]);
+  });
+
   it("does not place a session in a task's worktree when git fails there", async () => {
     const worktreePath = path.join(root, 'shop.worktrees', 'no-git');
     mkdirSync(worktreePath, { recursive: true });
