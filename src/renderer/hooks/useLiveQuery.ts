@@ -39,6 +39,10 @@ export function useLiveQuery<T>(
     // A change during a read: one more read follows it, however many changes there were.
     let again = false;
     const run = () => {
+      // This read sees every change reported so far: they need no read of their own any more.
+      if (timer) clearTimeout(timer);
+      timer = null;
+      again = false;
       const n = ++latest;
       running++;
       last = load()

@@ -87,6 +87,8 @@ import { createLinkActions } from './links/linkActions';
 import { createWaysActions, type WaysDeps } from './ways/training';
 import { SKILLS_NOT_READY } from '../../shared/pageLinks';
 import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
+// Pure, and the one place that says what is a row: the tab's number is the length of the list it opens.
+import { reviewRows } from '../../renderer/components/brain/ways/reviewRows';
 import {
   leaveBrain,
   shareBrain,
@@ -323,6 +325,7 @@ type BrainChannels =
   | 'brain:links:remove'
   | 'brain:links:answer'
   | 'brain:ways:view'
+  | 'brain:ways:count'
   | 'brain:ways:set'
   | 'brain:ways:save'
   | 'brain:ways:survey'
@@ -2120,6 +2123,15 @@ export function createBrainHandlers(
             week: { proven: [], doubtful: [], cameBack: [] },
             notWanted: 0,
           };
+    },
+    'brain:ways:count': async (id) => {
+      const b = brainOf(id);
+      if (!d.ways || !ways || !waysReady(b)) return 0;
+      // Mostly nothing waits: then no page is read.
+      await d.ways.queue.load();
+      if (!d.ways.queue.staged(b.id).length) return 0;
+      const view = await ways.view(b);
+      return reviewRows(view.staged, view.ways).rows.length;
     },
     'brain:ways:set': (id, page, set) =>
       onWays(id, (w, b) => w.set(b, page, set)),

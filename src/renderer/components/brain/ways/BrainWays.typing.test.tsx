@@ -1,0 +1,119 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WayRow, WaysView } from '../../../../shared/ways';
+import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { BrainWays } from './BrainWays';
+import { resetLooks } from './lookStore';
+import { useWays } from './useWays';
+
+/** The first step of every body drawn. */
+const drawn = vi.hoisted(() => [] as string[]);
+vi.mock('./WayText', async (original) => {
+  const real = await original<typeof import('./WayText')>();
+  return {
+    ...real,
+    WayText: (props: Parameters<typeof real.WayText>[0]) => {
+      drawn.push(props.steps[0]?.do ?? '');
+      return real.WayText(props);
+    },
+  };
+});
+
+const steps = (what: string) => [{ do: what, needs: '', outside: false }];
+const way = (page: string): WayRow => ({
+  page: `wiki/way-${page}.md`,
+  title: page,
+  when: `it is ${page}`,
+  steps: steps(`Do ${page}.`),
+  ends: '',
+  state: 'trying',
+  setByPerson: false,
+  record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+  figures: {
+    cost: null,
+    time: null,
+    dear: false,
+    slow: false,
+    rounds: null,
+    given: 0,
+    followed: 0,
+    neverFollowed: false,
+  },
+  changed: null,
+  into: null,
+  merged: [],
+  loose: false,
+  seenIn: [],
+});
+const VIEW: WaysView = {
+  ready: true,
+  ways: ['a', 'b', 'c'].map(way),
+  training: { state: 'idle', done: 0, of: 0, reason: null },
+  staged: ['x', 'y'].map((id) => ({
+    id: `s${id}`,
+    work: `item-${id}`,
+    title: id,
+    from: 'finish',
+    ways: [
+      { id, known: null, when: `it is ${id}`, steps: steps(id), ends: '' },
+    ],
+  })),
+  week: { proven: [], doubtful: [], cameBack: [] },
+  notWanted: 0,
+};
+const Host = () => (
+  <BrainWays
+    brainId="b1"
+    ways={useWays('b1', true)}
+    shown
+    agent="claude"
+    onUpdateSkills={() => undefined}
+  />
+);
+
+beforeEach(resetLooks);
+
+describe('BrainWays: what is drawn again', () => {
+  it.each([
+    ['a card', 'When it is a', 'Change'],
+    ['a row of the look', 'When it is x', 'Change the words'],
+  ])(
+    'typing in the form of %s draws no other card or row',
+    async (_what, name, button) => {
+      installFakeApi({ 'brain:ways:view': () => VIEW });
+      render(<Host />);
+      await screen.findByText(name);
+      fireEvent.click(
+        screen.getAllByRole('button', { name: button })[0] as HTMLElement,
+      );
+      const box = screen.getByRole('textbox', { name: 'Ends well when' });
+      await userEvent.click(box);
+      drawn.length = 0;
+      await userEvent.type(box, 'abcdefghij');
+      expect(box).toHaveValue('abcdefghij');
+      expect(drawn).toEqual([]);
+    },
+  );
+
+  it('reads the ways once for one action, though main reports the change too', async () => {
+    const fake = installFakeApi({
+      'brain:ways:view': () => VIEW,
+      'brain:ways:set': () => fake.emit('brain:changed', { brainId: 'b1' }),
+    });
+    render(<Host />);
+    await screen.findByText('When it is a');
+    const reads = () =>
+      fake.calls.filter((c) => c.channel === 'brain:ways:view').length;
+    expect(reads()).toBe(1);
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Pin' })[0] as HTMLElement,
+    );
+    // Longer than the wait after a reported change.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(reads()).toBe(2);
+    // Someone else's change is read.
+    fake.emit('brain:changed', { brainId: 'b1' });
+    await vi.waitFor(() => expect(reads()).toBe(3));
+  });
+});

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BrainAgent } from '../../../../shared/brain';
 import { plural } from '../../../../shared/text';
-import type { WayRow, WayState } from '../../../../shared/ways';
+import type { WayRow, WaysView, WayState } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { Look } from './Look';
-import { useLookState } from './lookStore';
+import { useLook } from './lookStore';
 import { Training } from './Training';
 import { useWaysAct, type Ways } from './useWays';
 import { WayCard } from './WayCard';
-import { changeDraft, weekLine } from './wayWords';
+import { weekLine } from './wayWords';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
@@ -21,11 +21,29 @@ const SECTIONS: readonly [WayState, string][] = [
   ['removed', 'Removed'],
 ];
 
+/** A way with the way it was folded into and those folded into it. */
+type Card = { way: WayRow; into: WayRow | null; merged: WayRow[] };
+
+/** The sections with ways in them. */
+function sectionsOf(ways: WaysView['ways']) {
+  const byPage = new Map(ways.map((w) => [w.page, w]));
+  return SECTIONS.flatMap(([state, name]) => {
+    const cards = ways
+      .filter((w) => w.state === state)
+      .map((way): Card => ({
+        way,
+        into: byPage.get(way.into ?? '') ?? null,
+        merged: way.merged.flatMap((page) => byPage.get(page) ?? []),
+      }));
+    return cards.length ? [{ state, name, cards }] : [];
+  });
+}
+
 /**
  * The Ways of working tab: what waits for a look, the training on past sessions, then the ways the brain knows, by
- * how sure they are.
+ * how sure they are. It stays mounted behind the other tabs and can be long: it renders only when what it shows changes.
  */
-export function BrainWays({
+export const BrainWays = memo(function BrainWays({
   brainId,
   ways,
   agent,
@@ -40,9 +58,14 @@ export function BrainWays({
   onUpdateSkills: () => void;
 }) {
   const { value: view, error, reload, reread } = ways;
-  const look = useLookState(brainId);
-  /** The words being changed, by page: a card that moves to another section takes them along. */
-  const { drafts } = look.state;
+  const sections = useMemo(() => sectionsOf(view?.ways ?? []), [view?.ways]);
+  /** Words of a removed way are being changed: its section stays open. */
+  const removedDraft = useLook(
+    brainId,
+    ({ drafts }) =>
+      drafts.size > 0 &&
+      !!view?.ways.some((w) => w.state === 'removed' && drafts.has(w.page)),
+  );
   const [removedOpen, setRemovedOpen] = useState(false);
   // When the ways shown were read: a failed read again says from when.
   const [readAt, setReadAt] = useState(() => new Date());
@@ -56,6 +79,10 @@ export function BrainWays({
   const leaving = useRef<{ page: string; state: WayState; at: number } | null>(
     null,
   );
+  const onLeave = useCallback((w: WayRow, at: number, leaves: boolean) => {
+    if (leaves) leaving.current = { page: w.page, state: w.state, at };
+    else if (leaving.current?.page === w.page) leaving.current = null;
+  }, []);
   // A card that left takes the keyboard with it: it goes to the next card of the section, or to the view.
   useEffect(() => {
     const was = leaving.current;
@@ -86,14 +113,10 @@ export function BrainWays({
       </div>
     );
 
-  const byPage = new Map(view.ways.map((w) => [w.page, w]));
   const week = weekLine(view.week);
-  const section = (state: WayState, name: string, rows: WayRow[]) => {
-    const heading = `${name} · ${rows.length}`;
-    const closed =
-      state === 'removed' &&
-      !removedOpen &&
-      !rows.some((w) => drafts.has(w.page));
+  const section = (state: WayState, name: string, cards: Card[]) => {
+    const heading = `${name} · ${cards.length}`;
+    const closed = state === 'removed' && !removedOpen && !removedDraft;
     return (
       <section key={state} className="brain-card" aria-label={heading}>
         <h2>
@@ -129,26 +152,16 @@ export function BrainWays({
               else lists.current.delete(state);
             }}
           >
-            {rows.map((w, at) => (
+            {cards.map(({ way, into, merged }, at) => (
               <WayCard
-                key={w.page}
+                key={way.page}
                 brainId={brainId}
-                way={w}
-                into={byPage.get(w.into ?? '') ?? null}
-                merged={w.merged.flatMap((page) => byPage.get(page) ?? [])}
-                draft={drafts.get(w.page) ?? null}
-                onDraft={(patch) =>
-                  look.update((was) => ({
-                    ...was,
-                    drafts: changeDraft(was.drafts, w.page, w, patch),
-                  }))
-                }
+                way={way}
+                into={into}
+                merged={merged}
+                at={at}
                 reread={reread}
-                onLeave={(leaves) => {
-                  if (leaves) leaving.current = { page: w.page, state, at };
-                  else if (leaving.current?.page === w.page)
-                    leaving.current = null;
-                }}
+                onLeave={onLeave}
               />
             ))}
           </ul>
@@ -178,7 +191,6 @@ export function BrainWays({
       <Look
         brainId={brainId}
         view={view}
-        look={look}
         shown={shown}
         reread={reread}
         onDone={toBody}
@@ -209,13 +221,10 @@ export function BrainWays({
           </HelpTip>
         </p>
       )}
-      {SECTIONS.map(([state, name]) => {
-        const rows = view.ways.filter((w) => w.state === state);
-        return rows.length > 0 && section(state, name, rows);
-      })}
+      {sections.map(({ state, name, cards }) => section(state, name, cards))}
     </section>
   );
-}
+});
 
 /** For how many situations no way is proposed again, as the person left one out, and the way back. */
 function LeftOut({

@@ -1,8 +1,7 @@
-import { useCallback } from 'react';
 import { create } from 'zustand';
 import { isWayPath, type WayWords } from '../../../../shared/ways';
 import { firstTicks, type ReviewRow, type Ticks } from './reviewRows';
-import type { WayDraft } from './wayWords';
+import { changeDraft, type WayDraft } from './wayWords';
 
 /** What a person did on a brain's Ways of working tab and did not send yet. */
 export type LookState = {
@@ -35,20 +34,42 @@ const useLooks = create<{ byBrain: Record<string, LookState> }>(() => ({
 
 export const resetLooks = () => useLooks.setState({ byBrain: {} });
 
-export function useLookState(brainId: string) {
-  const state = useLooks((s) => s.byBrain[brainId] ?? EMPTY);
-  const update = useCallback(
-    (change: (was: LookState) => LookState) =>
-      useLooks.setState((s) => {
-        const was = s.byBrain[brainId] ?? EMPTY;
-        const next = change(was);
-        return next === was
-          ? s
-          : { byBrain: { ...s.byBrain, [brainId]: next } };
-      }),
-    [brainId],
-  );
-  return { state, update };
+/** One part of a brain's look: who uses it renders only when that part changes, not at each key typed in some form. */
+export const useLook = <T>(brainId: string, pick: (look: LookState) => T): T =>
+  useLooks((s) => pick(s.byBrain[brainId] ?? EMPTY));
+
+/** The look as it is now, for who acts on it. */
+export const lookNow = (brainId: string): LookState =>
+  useLooks.getState().byBrain[brainId] ?? EMPTY;
+
+export const updateLook = (
+  brainId: string,
+  change: (was: LookState) => LookState,
+) =>
+  useLooks.setState((s) => {
+    const was = s.byBrain[brainId] ?? EMPTY;
+    const next = change(was);
+    return next === was ? s : { byBrain: { ...s.byBrain, [brainId]: next } };
+  });
+
+/**
+ * The words being changed of one way, by its page or staged way; null when they are not. The second changes them, or
+ * starts from what was made of them, else from `from`; null ends it.
+ */
+export function useWayDraft(
+  brainId: string,
+  key: string,
+  from: WayWords,
+): [WayDraft | null, (patch: Partial<WayDraft> | null) => void] {
+  const draft = useLook(brainId, (l) => l.drafts.get(key) ?? null);
+  return [
+    draft,
+    (patch) =>
+      updateLook(brainId, (was) => ({
+        ...was,
+        drafts: changeDraft(was.drafts, key, was.words.get(key) ?? from, patch),
+      })),
+  ];
 }
 
 /** The map without the keys that go; the same one when all stay. */

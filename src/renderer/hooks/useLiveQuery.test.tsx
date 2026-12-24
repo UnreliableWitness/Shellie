@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useLiveQuery } from './useLiveQuery';
 
 describe('useLiveQuery', () => {
@@ -66,5 +66,37 @@ describe('useLiveQuery', () => {
     await act(async () => pending[1]('after'));
     expect(result.current.value).toBe('after');
     expect(pending).toHaveLength(2);
+  });
+
+  it('a change reported before a read starts is covered by it; one reported during it is not', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let changed: () => void = () => undefined;
+      const { result } = renderHook(() =>
+        useLiveQuery(
+          async () => ++reads,
+          (r) => {
+            changed = r;
+            return () => undefined;
+          },
+          [],
+          { throttleMs: 200 },
+        ),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      changed();
+      await act(() => result.current.reread());
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(reads).toBe(2);
+      act(() => {
+        result.current.reload();
+        changed();
+      });
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(reads).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
