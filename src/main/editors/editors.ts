@@ -4,6 +4,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { EditorId } from '../../shared/editors';
+import type { TelemetryProps } from '../../shared/telemetry';
 import type { Command } from '../platform/Platform';
 import { which } from '../platform/which';
 
@@ -20,15 +21,47 @@ export type DetectDeps = {
   execFile: (file: string, args: string[]) => Promise<string>;
 };
 
-export function systemDetectDeps(): DetectDeps {
+type TimingEvent = (
+  name: string,
+  props: TelemetryProps,
+  measurements: Record<string, number>,
+) => void;
+
+/** Reports how long each program took to run (`editor.detect.timing`): its file name only, never its path or arguments (#650). */
+export function timedExecFile(
+  run: DetectDeps['execFile'],
+  event: TimingEvent,
+  now: () => number = () => performance.now(),
+): DetectDeps['execFile'] {
+  return async (file, args) => {
+    const start = now();
+    const report = (ok: boolean) =>
+      event(
+        'editor.detect.timing',
+        { binary: W.basename(file).toLowerCase(), ok },
+        { ms: Math.round(now() - start) },
+      );
+    try {
+      const out = await run(file, args);
+      report(true);
+      return out;
+    } catch (e) {
+      report(false);
+      throw e;
+    }
+  };
+}
+
+export function systemDetectDeps(event?: TimingEvent): DetectDeps {
+  const run: DetectDeps['execFile'] = async (file, args) =>
+    (await execFileAsync(file, args, { windowsHide: true, timeout: 10000 }))
+      .stdout;
   return {
     platform: process.platform,
     env: process.env,
     which: (n) => which(n),
     exists: existsSync,
-    execFile: async (file, args) =>
-      (await execFileAsync(file, args, { windowsHide: true, timeout: 10000 }))
-        .stdout,
+    execFile: event ? timedExecFile(run, event) : run,
   };
 }
 

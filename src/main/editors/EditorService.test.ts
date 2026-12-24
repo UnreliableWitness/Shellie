@@ -12,6 +12,7 @@ function make(
     solutions?: string[];
     dotnet?: boolean;
     prefs?: EditorPrefs;
+    whenQuiet?: () => Promise<void>;
   } = {},
 ) {
   let prefs = o.prefs ?? defaultEditorPrefs();
@@ -39,6 +40,7 @@ function make(
     },
     launch,
     event,
+    whenQuiet: o.whenQuiet,
   });
   return { service, launch, event, detect, prefs: () => prefs };
 }
@@ -54,6 +56,25 @@ describe('EditorService', () => {
     expect(detect).toHaveBeenCalledTimes(1);
     await service.choices(true);
     expect(detect).toHaveBeenCalledTimes(2);
+  });
+
+  it('the first detection waits until launch is quiet; the menu opening does not wait (#650)', async () => {
+    let quiet = () => {};
+    const whenQuiet = () =>
+      new Promise<void>((r) => {
+        quiet = r;
+      });
+    const { service, detect } = make({ whenQuiet });
+    const first = service.choices();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(detect).not.toHaveBeenCalled();
+    quiet();
+    expect(await first).toHaveLength(2);
+    expect(detect).toHaveBeenCalledTimes(1);
+
+    const other = make({ whenQuiet: () => new Promise<void>(() => {}) });
+    expect(await other.service.choices(true)).toHaveLength(2);
+    expect(other.detect).toHaveBeenCalledTimes(1);
   });
 
   it('options can look for editors again, so one installed while Shellie runs shows up (#94)', async () => {
