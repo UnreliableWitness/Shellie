@@ -244,8 +244,11 @@ type SessionRun = Prepared & {
   given: Map<string, { then: number; shown: number }>;
   /** The agent was asked for its own routes too. */
   own: boolean;
-  /** What none of those may repeat: the work item, and what was typed or asked by Shellie, uncut. In memory only. */
-  about: string[];
+  /**
+   * What none of those may repeat: the work item, and what was typed or asked by Shellie, uncut; null when the item's
+   * text is not known, and none is taken. In memory only.
+   */
+  about: string[] | null;
 };
 /** A run on what its reviewers wrote. */
 type ReviewRun = Prepared & { mode: 'review'; work: ReviewWork };
@@ -266,8 +269,11 @@ export function createWaysHooks(d: {
   queue: WaysQueue;
   /** The turns of the work's sessions, those that can no longer be found left out. */
   turns: (w: WorkToLearn) => Promise<WorkTurn[][]>;
-  /** What the brief of the work's task has of its work item, '' when it is gone (`itemTextOf`); absent: only its title. */
-  itemText?: (w: WorkToLearn) => Promise<string>;
+  /**
+   * What the brief of the work's task has of its work item, '' for a task without one; null when it cannot be told, as
+   * the brief goes with its worktree.
+   */
+  itemText: (w: WorkToLearn) => Promise<string | null>;
   /** The stored secrets of these repositories; null when there are none. */
   matcher: (repoIds: string[]) => LeakMatcher | null;
   /** Whether the brain's skills say which steps of given ways were followed (`usesReady`). */
@@ -304,6 +310,29 @@ export function createWaysHooks(d: {
   const prepared = (job: BrainJob): Before | undefined => {
     const b = before.get(job.brainId);
     return b?.jobId === job.id ? b : undefined;
+  };
+
+  /**
+   * The work item's text of work that waits, read when it was queued: Finish takes the worktree away before the job
+   * runs. In memory alone, never in the queue's file. Null when it was not there then.
+   */
+  const itemTexts = new Map<string, string[] | null>();
+  const itemKey = (w: Pick<WorkToLearn, 'brainId' | 'work' | 'by'>) =>
+    JSON.stringify([w.brainId, w.work, workBy(w)]);
+  const readItem = async (w: WorkToLearn): Promise<string | null> => {
+    try {
+      return await d.itemText(w);
+    } catch (e) {
+      console.error('[brain] a work item was not read', errorMessage(e));
+      return null;
+    }
+  };
+  /** The texts kept for the work; after a restart what its brief says now, null when that is gone. */
+  const itemOf = async (w: WorkToLearn): Promise<string[] | null> => {
+    const had = itemTexts.get(itemKey(w));
+    if (had) return had;
+    const text = had === null ? null : await readItem(w);
+    return text === null ? null : [text];
   };
 
   const idsOf = (w: WorkToLearn) => w.sessions.map((s) => s.id);
@@ -830,6 +859,7 @@ export function createWaysHooks(d: {
         })),
       }));
       const told = knownWays(known, given, () => [title, digest.text]);
+      const item = own ? await itemOf(work) : [];
       before.set(job.brainId, {
         mode: 'session',
         jobId: job.id,
@@ -844,15 +874,13 @@ export function createWaysHooks(d: {
           ]),
         ),
         own,
-        about: own
-          ? [
-              title,
-              (await d.itemText?.(work)) ?? '',
-              ...turns
-                .flat()
-                .flatMap((t) => (t.who === 'Developer' ? [t.text] : [])),
-            ]
-          : [],
+        about: item && [
+          title,
+          ...item,
+          ...turns
+            .flat()
+            .flatMap((t) => (t.who === 'Developer' ? [t.text] : [])),
+        ],
         lines: digest.lines,
         rights,
       });
@@ -995,7 +1023,14 @@ export function createWaysHooks(d: {
         return;
       }
       const work = workOf(job);
-      if (job.status !== 'failed' || work === null) return;
+      if (work === null) return;
+      const { brainId } = job;
+      const forget = () => {
+        if (!pendingWork(brainId, work))
+          itemTexts.delete(itemKey({ brainId, ...work }));
+      };
+      forget();
+      if (job.status !== 'failed') return;
       if (pendingWork(job.brainId, work)?.from === 'training')
         lastFailure.set(job.brainId, pausedBy(job.reason));
       // Not tried again by itself: it would fail as fast. The training may be paused now.
@@ -1004,6 +1039,7 @@ export function createWaysHooks(d: {
         d.queue
           .failed(job.brainId, work.work, work.by)
           .then(() => {
+            forget();
             const w = pendingWork(job.brainId, work);
             if (w?.from === 'training') enqueue(w);
             else changed(job.brainId);
@@ -1013,6 +1049,13 @@ export function createWaysHooks(d: {
 
     /** Learns from a piece of work: puts it in the queue, then queues its job. */
     learn: async (w: WorkToLearn): Promise<void> => {
+      // First of all: what holds it may be taken away as soon as this returns.
+      const text = await readItem(w);
+      const key = itemKey(w);
+      itemTexts.set(
+        key,
+        text === null ? null : [...(itemTexts.get(key) ?? []), text],
+      );
       await d.queue.add(w);
       enqueue(w);
     },

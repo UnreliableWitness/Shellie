@@ -1715,11 +1715,13 @@ async function boot(): Promise<void> {
       turns: (w) => workTurns(w.sessions),
       itemText: async (w) => {
         const task = w.taskId === undefined ? undefined : taskOf(w.taskId);
-        if (!task) return '';
+        if (!task) return null;
+        if (!task.workItem) return '';
         // It goes with its worktree.
-        return itemPartOf(
-          await fs.readFile(taskFileOf(task), 'utf8').catch(() => ''),
-        );
+        const brief = await fs
+          .readFile(taskFileOf(task), 'utf8')
+          .catch(() => '');
+        return itemPartOf(brief) || null;
       },
       matcher: matcherOf,
       usesReady: (id) => {

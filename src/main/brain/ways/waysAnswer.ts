@@ -564,7 +564,8 @@ function firstOf(
  * `own`: the agent was asked for its own routes too. One that says so needs no quote; each step rests on a line of what
  * ran instead, and so does what stands between backticks. It is a new way or a change: that the agent did by itself what
  * the brain has is no reason to count that way as seen. It repeats eight words in a row of nothing in `about` either, what
- * the work item and the uncut instructions say, and there what stands between backticks counts as words. It never changes
+ * the work item and the uncut instructions say, and there what stands between backticks counts as words; with a null
+ * `about` that cannot be told, so none is taken. It never changes
  * a way of `pinned`. `bot`: the session is a bot's, of which no other way is read; its route rests on commands that are
  * local work (`localWork.ts`), and one with any step that is not is left out whole.
  */
@@ -577,7 +578,7 @@ export function waysAnswer(
     notWanted?: readonly string[];
     own?: boolean;
     bot?: boolean;
-    about?: readonly string[];
+    about?: readonly string[] | null;
     pinned?: ReadonlySet<string>;
   },
 ): {
@@ -625,6 +626,7 @@ export function waysAnswer(
     counted: (needs) => needs,
   });
   const ownWay = (entry: unknown): LearnedWay | DropReason => {
+    if (o.about === null) return 'copied';
     if (o.bot && leavesLocal(entry, o.lines)) return 'noBacking';
     const found = judgeOwn(entry);
     if (typeof found === 'string') return found;

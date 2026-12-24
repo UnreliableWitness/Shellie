@@ -323,16 +323,21 @@ function hold(
 
 /**
  * The work is let go of: what is held for it of the sessions of `show` waits for a look, the rest is gone; whether any
- * waits.
+ * waits. A change of a page that is `pinned` by now is gone too.
  */
-function letGo(f: File, w: Watched, show: readonly WorkBy[]): boolean {
+function letGo(
+  f: File,
+  w: Watched,
+  show: readonly WorkBy[],
+  pinned: ReadonlySet<string>,
+): boolean {
   const mine = f.held.filter((h) => isHeldFor(w)(h) && show.includes(h.by));
   f.held = f.held.filter((h) => !isWatch(w)(h));
   const no = new Set((f.notWanted[w.brainId] ?? []).map(whenKey));
   let any = false;
   for (const { work, title, from, ways, by } of mine) {
-    const left = ways.filter(
-      (x) => x.known !== null || !no.has(whenKey(x.when)),
+    const left = ways.filter((x) =>
+      x.known === null ? !no.has(whenKey(x.when)) : !pinned.has(x.known),
     );
     any ||= left.length > 0;
     stage(f, w.brainId, {
@@ -665,13 +670,14 @@ export class WaysQueue {
    * once. In the same write, so it is never asked for twice; a quit after the end was written into the brain and before
    * this loses it: that work is not looked at again. `show`: whose own routes that are held for it wait for a look now,
    * as it ended good; the others are gone. `mergedAt`: the newest merge of the work, kept when any was held (`usedMerge`).
-   * Gives whether any waits.
+   * `pinned`: the brain's pinned pages, of which no change is shown. Gives whether any waits.
    */
   async unwatch(
     w: Watched,
     review: ReviewWork | null = null,
     show: readonly WorkBy[] = [],
     mergedAt: string | null = null,
+    pinned: ReadonlySet<string> = new Set(),
   ): Promise<boolean> {
     let any = false;
     await this.change((f) => {
@@ -679,7 +685,7 @@ export class WaysQueue {
       if (left.length < f.watched.length) {
         if (mergedAt !== null && f.held.some(isHeldFor(w)))
           rememberMerge(f, w, mergedAt);
-        any = letGo(f, w, show);
+        any = letGo(f, w, show, pinned);
       }
       f.watched = left;
       if (review && !f.reviews.some(isWatch(review)))

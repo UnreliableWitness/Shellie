@@ -1141,6 +1141,14 @@ describe("the agent's own route", () => {
         lines: [...lines, { n: 9, who: 'Ran', text: `Bash: ${echo}` }],
       }),
     ).toMatchObject(COPIED);
+    // The item cannot be read: whether it is copied cannot be told.
+    for (const bot of [false, true])
+      expect(
+        read([own({ steps: [{ ...commit, lines: [8] }] })], {
+          about: null,
+          bot,
+        }),
+      ).toMatchObject(COPIED);
     // A route the person asked for goes by what they typed, as before.
     expect(read([way({ when: item })], { about })?.ways).toHaveLength(1);
   });
@@ -1184,7 +1192,11 @@ describe("the agent's own route", () => {
       ways: unknown[],
       o: Partial<Parameters<typeof waysAnswer>[1]> = {},
     ) => read(ways, { bot: true, ...o });
-    const local = { ...commit, lines: [8] };
+    const local = {
+      ...commit,
+      needs: "`git commit -m 'orders client'`",
+      lines: [8],
+    };
     const LEFT_OUT = { ways: [], dropped: why({ noBacking: 1 }) };
 
     it('is all that is read of the ways it names', () => {
@@ -1301,8 +1313,8 @@ describe("the agent's own route", () => {
 
     it('keeps local commands, and rests on no line that only read or changed a file', () => {
       expect(
-        with9('Bash: npm test -- orders', { needs: '`npm test -- {name}`' })
-          ?.ways[0].steps,
+        with9('Bash: npm test orders', { needs: '`npm test orders`' })?.ways[0]
+          .steps,
       ).toHaveLength(2);
       for (const text of ['Read: task.md', 'Edit'])
         expect(with9(text)?.ways[0].steps, text).toMatchObject([

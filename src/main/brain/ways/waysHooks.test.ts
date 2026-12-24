@@ -141,6 +141,7 @@ function setup(
     runner: () => runner,
     queue,
     turns: async () => [o.session ?? SESSION],
+    itemText: async () => '',
     matcher: () => null,
     usesReady: () => true,
     comments: async () => ({ comments: [], repoIds: [] }),
@@ -2077,7 +2078,7 @@ describe("an agent's own route, from skills 27 on", () => {
       steps: [
         {
           do: 'Time one import on its own.',
-          needs: '`npm run test:import -- --time`',
+          needs: '`npm run test:import`',
           outside: false,
           lines: [2],
         },
@@ -2086,7 +2087,7 @@ describe("an agent's own route, from skills 27 on", () => {
     });
   const BOT: WorkTurn[] = [
     dev('Build the item.'),
-    { who: 'Ran', text: 'Bash: npm run test:import -- --time', at: null },
+    { who: 'Ran', text: 'Bash: npm run test:import', at: null },
     { who: 'Ran', text: 'Bash: curl https://example.test/orders', at: null },
   ];
   const says = (ways: unknown[], used: unknown[] = []) =>
@@ -2311,6 +2312,67 @@ describe("an agent's own route, from skills 27 on", () => {
       if (item) expect(t.calls[0].input).not.toContain(said);
     }
   });
+
+  it('is checked against the item as it was when the work was queued, and not taken when that is not known', async () => {
+    const said = 'copy the customer export to the shared folder of a partner';
+    for (const [n, here, own, copied] of [
+      // Finish takes the brief away before the job runs.
+      [1, [said, null], 0, 1],
+      [2, ['Something else.', null], 1, 0],
+      // It was gone already, or cannot be read.
+      [3, [null, 'Something else.'], 0, 1],
+      [4, [new Error('locked')], 0, 1],
+    ] as const) {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const events: unknown[][] = [];
+      let reads = 0;
+      const t = setup(() => says([inside({ when: said })]), {
+        session: BOT,
+        hooks: {
+          signalsReady: () => true,
+          ownReady: () => true,
+          itemText: async () => {
+            const text = here[reads++] ?? null;
+            if (text instanceof Error) throw text;
+            return text;
+          },
+          event: (...e) => events.push(e),
+        },
+      });
+      await t.hooks.learn(bots({ work: `item-${n}`, taskId: `t${n}` }));
+      await t.done(1);
+      expect(events.at(-1)?.[2], `${n}`).toMatchObject({
+        held: 1,
+        own,
+        copied,
+      });
+      expect(await heldIn()).toHaveLength(n < 2 ? 0 : 1);
+      if (n === 1) expect(await kept()).not.toContain(said);
+    }
+  });
+
+  it.each([
+    ['is there', 'Something else.', 1],
+    ['is gone', null, 0],
+  ])(
+    'after a restart goes by the brief when that %s',
+    async (_name, text, n) => {
+      const first = new WaysQueue(path.join(data, 'ways.json'));
+      await first.add(bots());
+      const t = setup(() => says([inside()]), {
+        session: BOT,
+        hooks: {
+          signalsReady: () => true,
+          ownReady: () => true,
+          itemText: async () => text,
+        },
+      });
+      await t.queue.load();
+      await t.hooks.resume();
+      await t.done(1);
+      expect(await heldIn()).toHaveLength(n);
+    },
+  );
 
   it('that changes a way is not kept of one that is gone or was removed meanwhile', async () => {
     await have(NO_API);

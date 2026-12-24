@@ -483,7 +483,7 @@ export function createWaysActions(
      * page, then the new ways and where all of them were seen in one commit, then the merges. When it fails nothing
      * leaves the list, and accepting again finds what was written by its words. `left`: how many to keep still wait,
      * untouched: what is about a page that cannot be read now, a change that says too little, every change of a page
-     * but the first given, what repeats a way that waits on, and a merge `mergeWays` refuses. A merge counts as a
+     * but the first given, an agent's own change of a pinned page, what repeats a way that waits on, and a merge `mergeWays` refuses. A merge counts as a
      * change of the way it keeps.
      */
     accept: async (
@@ -523,12 +523,16 @@ export function createWaysActions(
           if (known !== null && isWayPath(known) && !states.has(known))
             states.set(known, await wayPageState(b.path, known));
 
+        const pinned = new Set(
+          all.flatMap((w) => (w.state === 'pinned' ? [w.page] : [])),
+        );
         /** The ids to keep that wait on. */
         const left = new Set<string>();
         /** Page -> its new words: those of the first given. */
         const changes = new Map<string, { words: WayWords; agents: boolean }>();
         const change = (page: string, sent: WayWords | null, w: StagedWay) => {
-          if (changes.has(page)) left.add(w.id);
+          // Nor does an agent's own route change a way that was pinned since.
+          if (changes.has(page) || (w.own && pinned.has(page))) left.add(w.id);
           else
             changes.set(page, { words: sent ?? w, agents: isAgents(sent, w) });
         };

@@ -102,6 +102,7 @@ function setup(
     }),
     queue,
     turns: async () => [],
+    itemText: async () => '',
     matcher: () => null,
     usesReady: () => true,
     comments: async () => ({ comments: [], repoIds: [] }),
@@ -974,6 +975,26 @@ describe('the look', () => {
     const [f] = await stage(t, 'w3', [way('a3', PAGE)]);
     await t.actions.accept(one(), as(f), []);
     expect(await setBy()).toMatchObject({ [way('a3').when]: true });
+  });
+
+  it("does not let an agent's own route change a way that was pinned since", async () => {
+    const t = await withA();
+    const [b, c] = await stage(t, 'w1', [
+      { ...way('a2', PAGE), own: true as const },
+      { ...way('a'), own: true as const },
+    ]);
+    await t.actions.set(one(), PAGE, 'pinned');
+    const before = await readWays(brainDir);
+    const other = { ...way('a'), ends: 'It is otherwise.' };
+    expect(
+      await t.actions.accept(one(), [{ id: b }, { id: c, way: other }], []),
+    ).toEqual({ ways: 0, changes: 0, left: 2 });
+    expect(await readWays(brainDir)).toEqual(before);
+    // What a person asked for still may.
+    const [d] = await stage(t, 'w2', [way('a3', PAGE)]);
+    expect(await t.actions.accept(one(), as(d), [])).toMatchObject({
+      changes: 1,
+    });
   });
 
   it('tells no look below skills 26', async () => {

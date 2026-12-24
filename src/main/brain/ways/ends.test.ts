@@ -156,8 +156,10 @@ function setup(
     }),
   );
   const tasks = () => [...(now.task ? [now.task] : []), ...(o.others ?? [])];
+  const pinned = vi.fn(async () => new Set<string>());
   const pass = createEndsPass({
     queue,
+    pinned,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
     task: (id) => tasks().find((t) => t.id === id),
     build: (id) => (build?.id === id ? build : undefined),
@@ -202,6 +204,7 @@ function setup(
     watch,
     startReviews,
     staged,
+    pinned,
     figures,
   };
 }
@@ -818,6 +821,63 @@ describe("an agent's own route that is held for the end of its work", () => {
     await opened.pass.run();
     expect(opened.ended.mock.calls[0][2]).toEqual({ authorCounts: true });
     expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['given no ways', { use: 'gone' as const }, 0],
+    ['with a use', { use: {} }, 1],
+  ])(
+    'is not shown for a merge without a date: it waits seven days for one (work %s)',
+    async (_name, o, ends) => {
+      const undated = { ...merged, mergedAt: '' };
+      const first = await held({
+        ...o,
+        pulls: { 1: undated },
+        days: 6,
+        connection: () => 'c1',
+      });
+      expect((await first.pass.run()).left).toBe(1);
+      expect(first.end).toHaveBeenCalledTimes(ends);
+      // The end that was written stays.
+      if (ends)
+        first.use.mockResolvedValue({
+          ...USE,
+          end: 'good',
+          endAt: '2026-12-07T12:00:00.000Z',
+        });
+      expect((await first.pass.run()).left).toBe(1);
+      expect(first.held()).toBe('person');
+      expect(waits()).toEqual([]);
+      first.now.pulls = { 1: merged };
+      expect((await first.pass.run()).left).toBe(0);
+      expect(waits()).toHaveLength(1);
+      expect(first.end).toHaveBeenCalledTimes(ends);
+    },
+  );
+
+  it('is gone when a merge has no date after seven days', async () => {
+    const t = await held({
+      use: 'gone',
+      pulls: { 1: { ...merged, mergedAt: '' } },
+      days: 7,
+    });
+    expect((await t.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    expect(t.held()).toBeNull();
+  });
+
+  it('is not shown when it would change a way that was pinned since', async () => {
+    const PINNED = 'wiki/way-pinned.md';
+    const t = await held();
+    await queue.done('brain1', 'item-7', [], 'person', queue.watched()[0], {
+      title: 'Orders',
+      from: 'finish',
+      ways: [{ ...OWN, known: PINNED }],
+    });
+    t.pinned.mockResolvedValue(new Set([PINNED]));
+    await t.pass.run();
+    expect(waits()).toMatchObject([{ known: null }]);
+    expect(t.held()).toBeNull();
   });
 
   it('is not shown for the end of another task on the same work', async () => {

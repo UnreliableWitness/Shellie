@@ -454,6 +454,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       runner: () => runner!,
       queue,
       turns: (w) => turns(w.sessions),
+      itemText: async () => '',
       matcher: () => null,
       usesReady: () => true,
       signalsReady: () => signals,
