@@ -46,6 +46,7 @@ A page, as an example (made up):
 
 - The knowledge lives in the brain.
 - It is the team's way of working: everyone's sessions feed it, not only the owner's.
+- The brain is first trained on all existing sessions of Claude Code and OpenCode.
 - There is a feedback loop on tasks whose pull request was not accepted or got comments.
 - When the bot reads real systems, it only ever reads, on every environment (release 3, below).
 
@@ -114,7 +115,7 @@ Everything else is Claude's call; the ones worth a look are marked **(call)**.
 - The page is made again from all notes of its type whenever one is added. So two people finishing at the same time on
   a shared brain cannot lose anything: the notes are separate files, and the page is made again after the sync.
 - A step is followed once **two different tasks** showed it. Until then it stands under "Seen once, not followed yet".
-- Shellie starts without pages. The look back picks a type that has a page or notes, and names a new one only when
+- There is no fixed list of types. The look back picks a type that has a page or notes, and names a new one only when
   none fits; at most 10 types per brain **(call)**. A person can rename, merge or remove them.
 - **What a person changed stays.** A step a person wrote or changed is marked as theirs and never rewritten; one they
   removed does not come back.
@@ -123,11 +124,34 @@ Everything else is Claude's call; the ones worth a look are marked **(call)**.
   other settled conflicts do.
 - A step rests on its notes: removing a source from the brain takes its share away too.
 
-### Starting off
+### Initial training
 
-The pages would stay empty for weeks. When the brain gets this version, *How we work* offers once: "Learn from the
-finished tasks on this computer", with how many there are and that it uses the brain's agent. It reads the 20 newest
-at most, only after a press **(call)**.
+The brain does not start empty: it is first trained on **all existing sessions of Claude Code and OpenCode** on the
+computer, also those from outside Shellie. It is part of release 1.
+
+- **Started by a person**, from *How we work*: "Train on the sessions on this computer". Before it starts it says how
+  many sessions there are per agent, from when, and about how much there is to read.
+- **Only sessions of this brain's project.** A session belongs to it when its folder is, or was, a checkout or
+  worktree of one of the project's repositories. When Shellie cannot tell, it does not read the session. It lists such
+  folders with a count, and the person can say which project they belong to. One customer's sessions must never reach
+  another customer's brain.
+- **Only people's sessions.** Left out are Shellie's own runs (bots, brain jobs, dreams, pull request texts), other
+  runs without a person, and sessions with fewer than three messages of a person **(call)**.
+- **The sessions of one branch are one task**, so a long task in five sessions does not count five times.
+- **Accepted or not:** a branch whose pull request was turned down teaches no steps. Of many old sessions nobody can
+  tell any more. Those do count **(call)**: leaving them out would leave out most of what there is.
+- **The same rules hold** as for a finished task: a step needs the person's own words, and counts once two tasks
+  showed it.
+- **It ends with one look by a person.** This is much at once, so the pages are shown first, with where each step came
+  from. The person changes or removes what is wrong and adds the rest to the brain. After that, learning goes on by
+  itself.
+- It runs in the background, one task at a time, within the brain's budget. It goes on where it was after a restart
+  and never reads the same session twice.
+- **On a shared brain each colleague can do it** for the sessions on their own computer. It adds to the same pages.
+- With release 2 it also reads the comments on the project's closed pull requests, once.
+
+Claude Code deletes sessions after about 30 days unless its setting `cleanupPeriodDays` says otherwise. So what is
+there is the last month for Claude Code, and more for OpenCode. Shellie says so before the start.
 
 ## Using
 
@@ -195,7 +219,8 @@ This holds for the pull requests of every task, a person's and the bot's.
 
 ## Releases
 
-1. **Learn and use**: looking back, notes, pages, the section in the brain, people's own agents, the Implementer.
+1. **Learn and use**: the initial training, looking back, notes, pages, the section in the brain, people's own agents,
+   the Implementer.
 2. **Feedback**: pull requests that got comments or were not accepted, take over and let go.
 3. **Read real data**: its own design. The owner decided: only ever read, on every environment. The bot has a full
    terminal with the person's own sign-ins, so nothing holds it to reading today. Until this release it is told that a
