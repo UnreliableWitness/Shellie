@@ -864,7 +864,7 @@ describe('below skills 26', () => {
     const t = setup();
     await t.watch();
     await t.pass.run();
-    expect(t.end.mock.calls[0]).toHaveLength(4);
+    expect(t.end.mock.calls[0][4]).toBeUndefined();
     const none = setup({
       use: 'gone',
       task: done({

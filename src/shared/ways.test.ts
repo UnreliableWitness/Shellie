@@ -53,12 +53,25 @@ const ended = (...ends: (WayEnd | null)[]): WayUse[] =>
     endAt: end && day(i + 1),
   }));
 
+/** The state of the way on `page`, with its figures as of `now`. */
+const stateOf = (
+  set: Parameters<typeof wayState>[0],
+  uses: readonly WayUse[],
+  page: string,
+  changed: string | null,
+  merged: readonly string[] = [],
+  now = new Date(day(24)),
+) => {
+  const figures = wayFigures(page, merged, uses, changed, now);
+  return wayState(set, uses, page, changed, merged, figures);
+};
+
 describe('wayState', () => {
   const state = (
     uses: WayUse[],
     set: Parameters<typeof wayState>[0] = null,
     changed: string | null = null,
-  ) => wayState(set, uses, PAGE, changed);
+  ) => stateOf(set, uses, PAGE, changed);
 
   it('is what a person set, else worth trying', () => {
     expect(state([])).toBe('trying');
@@ -115,8 +128,7 @@ describe('wayState', () => {
         endAt: day(first + i),
         ways: [{ page, steps: [], of: 0 }],
       }));
-    const merged = (uses: WayUse[]) =>
-      wayState(null, uses, PAGE, null, [other]);
+    const merged = (uses: WayUse[]) => stateOf(null, uses, PAGE, null, [other]);
     const bad = of(other, 10, 'bad', 'bad', 'bad');
     expect(merged(bad)).toBe('trying');
     expect(merged([...of(PAGE, 1, 'good', 'good', 'good'), ...bad])).toBe(
@@ -135,7 +147,7 @@ describe('wayState', () => {
 
   it("counts no other way's uses, and one work once", () => {
     const uses = ended('bad', 'bad', 'bad');
-    expect(wayState(null, uses, 'wiki/way-other.md', null)).toBe('trying');
+    expect(stateOf(null, uses, 'wiki/way-other.md', null)).toBe('trying');
     expect(state(uses.map((u) => ({ ...u, work: 'item-1' })))).toBe('trying');
   });
 });
@@ -192,8 +204,8 @@ describe('wayRecord', () => {
       bad: 1,
       steps: [{ followed: 1, of: 2 }],
     });
-    expect(wayState(null, uses, PAGE, null)).toBe('trying');
-    expect(wayState(null, uses, PAGE, null, [other])).toBe('proven');
+    expect(stateOf(null, uses, PAGE, null)).toBe('trying');
+    expect(stateOf(null, uses, PAGE, null, [other])).toBe('proven');
   });
 
   it('counts steps only of uses of a way with as many steps', () => {
@@ -246,8 +258,7 @@ describe('onePerWork', () => {
     const joined = onePerWork(uses);
     expect(joined).toHaveLength(1);
     expect(onePerWork([...uses].reverse())).toEqual(joined);
-    // A copy: the list itself is known as joined and not looked at again.
-    expect(onePerWork([...joined])).toEqual(joined);
+    expect(onePerWork(joined)).toEqual(joined);
     return joined[0];
   };
 
@@ -396,7 +407,7 @@ describe('what cost and speed say of a way', () => {
     uses: WayUse[],
     set: Parameters<typeof wayState>[0] = null,
     changed: string | null = null,
-  ) => wayState(set, uses, PAGE, changed, [], NOW);
+  ) => stateOf(set, uses, PAGE, changed, [], NOW);
 
   it('knows nothing without uses', () => {
     expect(figures([])).toEqual({
@@ -429,7 +440,7 @@ describe('what cost and speed say of a way', () => {
     });
     expect(state(slow)).toBe('costly');
     // For the other way it is the other way round.
-    expect(wayState(null, dear, OTHER, null, [], NOW)).toBe('proven');
+    expect(stateOf(null, dear, OTHER, null, [], NOW)).toBe('proven');
   });
 
   it('is not set beside work nobody looked back at, which is mostly short', () => {
@@ -492,10 +503,10 @@ describe('what cost and speed say of a way', () => {
     });
   });
 
-  it('takes figures that are there already', () => {
+  it('goes by the figures it is given', () => {
     const dear = [...cost(PAGE, five(4)), ...cost(null, five(2))];
     const known = { ...figures(dear), dear: false };
-    expect(wayState(null, dear, PAGE, null, [], NOW, known)).toBe('proven');
+    expect(wayState(null, dear, PAGE, null, [], known)).toBe('proven');
   });
 
   it('does not know the cost of work one computer has no price for', () => {
@@ -1208,7 +1219,7 @@ describe('waysWeek', () => {
       ...eur(uses('good', [1, 2, 20, 21, 22]), 9),
       ...eur(uses('good', [1, 2, 3, 4, 5], OTHER), 1),
     ];
-    const state = wayState(null, used, PAGE, null, [], NOW);
+    const state = stateOf(null, used, PAGE, null, [], NOW);
     expect(state).toBe('costly');
     expect(waysWeek([row(PAGE, { state })], used, [], NOW)).toEqual(none);
   });
@@ -1220,7 +1231,7 @@ describe('waysWeek', () => {
     const cheap = eur(uses('good', [18, 19, 20, 21, 22, 23]), 0.5);
     const rest = eur(uses('good', [1, 2, 3, 4, 5], OTHER), 1);
     const became = (used: WayUse[]) => {
-      const state = wayState(null, used, PAGE, null, [], NOW);
+      const state = stateOf(null, used, PAGE, null, [], NOW);
       expect(state).toBe('proven');
       return waysWeek([row(PAGE, { state })], used, [], NOW).proven;
     };
@@ -1237,7 +1248,7 @@ describe('waysWeek', () => {
 
     it('says nothing when it was costly then', () => {
       const then = [...dear, ...rest];
-      expect(wayState(null, then, PAGE, null, [], NOW)).toBe('costly');
+      expect(stateOf(null, then, PAGE, null, [], NOW)).toBe('costly');
       expect(became([...then, ...cheap])).toEqual([]);
     });
   });

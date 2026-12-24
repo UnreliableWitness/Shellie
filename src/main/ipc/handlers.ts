@@ -226,7 +226,7 @@ import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
-import { repoNameOnGithub } from '../ledger/attribute';
+import { homeRepoName } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
@@ -2062,10 +2062,7 @@ export function createHandlers(s: Services): Handlers {
     return workItemTasks(s.store.state.tasks, {
       connectionOf: (t) =>
         s.connections.find(taskConnectionId(t, repos)) ?? null,
-      repoName: (t) => {
-        const home = repos.find((r) => r.id === t.repoId);
-        return home ? repoNameOnGithub(home) : '';
-      },
+      repoName: (t) => homeRepoName(t, repos),
       active: (id) => s.time.activeIntervals(id),
       agent: (id) => s.time.agentIntervals(id),
       baseline: (key) => s.time.baseline(key),

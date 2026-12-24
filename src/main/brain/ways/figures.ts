@@ -8,8 +8,8 @@ import { sizeOf } from '../../../shared/botTags';
 import { errorMessage } from '../../../shared/errors';
 import type { CostRecord } from '../../../shared/ledger';
 import type { Task } from '../../../shared/types';
-import type { WorkFigures } from '../../../shared/ways';
-import { kindOf } from '../../ledger/report';
+import { DAY_MS, type WorkFigures } from '../../../shared/ways';
+import { round2 } from '../../ledger/report';
 
 /** A work item as the cost ledger names it (`Attribution`). */
 export type LedgerWork = {
@@ -26,8 +26,6 @@ export type HowMerged = {
   rounds: number | null;
 };
 
-const DAY_MS = 24 * 3600 * 1000;
-
 /**
  * The requests of the work's tasks. A bot's build is a task's work, so it is among them; a bot's own run on the item
  * (a triage, a review), a brain job and a dream are not.
@@ -42,15 +40,17 @@ function* recordsOf(
       a.level === 'task' &&
       a.workItemId === work.workItemId &&
       a.project === work.project &&
-      a.organization === work.organization &&
-      kindOf(r, { tasks: {}, brains: {} }) === 'person'
+      a.organization === work.organization
     )
       yield r;
   }
 }
 
-/** What the ledger holds of the work, in one walk. `first`: when its first request was made, so its first session began. */
-function tally(
+/**
+ * What the ledger of this computer holds of the work, in one walk. `cost`: what it used, in euros to the cent, 0 when a
+ * part of it has no price; null without a record. `first`: when its first request was made, so its first session began.
+ */
+export function tally(
   records: Iterable<CostRecord>,
   work: LedgerWork,
 ): { cost: { tokens: number; eur: number } | null; first: string | null } {
@@ -70,16 +70,10 @@ function tally(
       first === null
         ? null
         : // The priced part alone would pass for the whole.
-          { tokens, eur: isPriced ? Math.round(eur * 100) / 100 : 0 },
+          { tokens, eur: isPriced ? round2(eur) : 0 },
     first,
   };
 }
-
-/** What the work used on this computer, in euros to the cent: 0 when a part of it has no price. Null without a record. */
-export const workCost = (
-  records: Iterable<CostRecord>,
-  work: LedgerWork,
-): { tokens: number; eur: number } | null => tally(records, work).cost;
 
 /** Calendar days to one decimal; null when one of the two is not known, or they are the wrong way round. */
 export function workDays(
@@ -89,9 +83,6 @@ export function workDays(
   const ms = Date.parse(mergedAt ?? '') - Date.parse(firstSessionAt ?? '');
   return ms >= 0 ? Math.round((ms / DAY_MS) * 10) / 10 : null;
 }
-
-export const sizeOfTags = (tags: readonly string[]): 's' | 'm' | 'l' | null =>
-  sizeOf([...tags]);
 
 /**
  * Gathers the figures of work that ended. For one pass over the watched work: the ledger is asked for once, when the
@@ -122,7 +113,7 @@ export function createFigures(d: {
     const used = work && records && tally(records, work);
     const tags = work && (await d.tags(task));
     return {
-      size: tags && sizeOfTags(tags),
+      size: tags && sizeOf(tags),
       cost: used && used.cost,
       days: workDays(used?.first ?? task.createdAt, mergedAt),
       rounds,

@@ -3,6 +3,14 @@ import { workKey } from '../../../shared/ways';
 import { taskWorkspaces } from '../../../shared/workspaces';
 import type { WorkToLearn } from './WaysQueue';
 
+export const titleOf = (task: Task): string =>
+  task.workItem?.title ?? task.name;
+
+/** The task's repositories, each once. */
+export const repoIdsOf = (task: Task): string[] => [
+  ...new Set(taskWorkspaces(task).flatMap((w) => w.repoId || [])),
+];
+
 /** A task's work as the brain looks back at it (`WaysQueue`), with these sessions and the ways the task was given. */
 export const taskWork = (
   task: Task,
@@ -13,9 +21,9 @@ export const taskWork = (
 ): WorkToLearn => ({
   ...o,
   work: workKey(task),
-  title: task.workItem?.title ?? task.name,
+  title: titleOf(task),
   from: 'finish',
-  repoIds: [...new Set(taskWorkspaces(task).flatMap((w) => w.repoId || []))],
+  repoIds: repoIdsOf(task),
   ...(task.ways?.length ? { given: task.ways } : {}),
   taskId: task.id,
   ...(buildId ? { buildId } : {}),

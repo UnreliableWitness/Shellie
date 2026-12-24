@@ -109,7 +109,7 @@ import {
 import { createWaysDigestHook } from './main/brain/ways/digest';
 import { createFigures } from './main/brain/ways/figures';
 import { maskFor } from './main/sessions/workDigest';
-import { taskWork } from './main/brain/ways/taskWork';
+import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -234,8 +234,8 @@ import { CostSender } from './main/costServer/CostSender';
 import { CostServerStore } from './main/costServer/CostServerStore';
 import {
   attributionContext,
-  costProject,
-  repoNameOnGithub,
+  homeRepoName,
+  ledgerItem,
   workItemNumber,
 } from './main/ledger/attribute';
 import { LedgerService } from './main/ledger/LedgerService';
@@ -1657,8 +1657,7 @@ async function boot(): Promise<void> {
     /** The connection of the task's work item, and the item's number; null without either. */
     const itemOf = (task: Task) => {
       const id = workItemNumber(task.workItem?.id);
-      const at = taskConnectionId(task, repos.list());
-      const conn = connections.list().find((c) => c.id === at);
+      const conn = connections.find(taskConnectionId(task, repos.list()));
       return conn && id !== null ? { conn, id } : null;
     };
     /** What the work of a task cost, once it ended (`createEndsPass`). */
@@ -1673,15 +1672,9 @@ async function boot(): Promise<void> {
         item: (task) => {
           const item = itemOf(task);
           if (!item) return null;
-          const home = repos.list().find((r) => r.id === task.repoId);
+          const repoName = homeRepoName(task, repos.list());
           return {
-            organization: item.conn.organizationUrl,
-            // As the ledger attributes it.
-            project: costProject(
-              item.conn,
-              task.workItem,
-              home ? repoNameOnGithub(home) : '',
-            ),
+            ...ledgerItem(item.conn, task, repoName),
             workItemId: item.id,
           };
         },
@@ -3152,13 +3145,7 @@ async function boot(): Promise<void> {
           signals: {
             ready: wayEnds.isSignals,
             tasks: () => store.state.tasks,
-            title: (task) => {
-              const { title, repoIds } = taskWork(task, {
-                brainId: '',
-                sessions: [],
-              });
-              return maskFor(matcherOf(repoIds))(title);
-            },
+            title: (task) => maskFor(matcherOf(repoIdsOf(task)))(titleOf(task)),
             figures: workFigures,
           },
           ...wayEnds,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BotSize } from './botTags';
 import { slugify } from './naming';
 import { clip, oneLine } from './text';
 import type { Task } from './types';
@@ -285,7 +286,7 @@ export type WayUse = {
   /** False when this was written without a look back at what was followed. */
   looked?: boolean;
   /** Written with the end, as `cost`, `days` and `rounds` are. */
-  size?: 's' | 'm' | 'l' | null;
+  size?: BotSize | null;
   cost?: { tokens: number; eur: number } | null;
   /** Calendar days, to one decimal. */
   days?: number | null;
@@ -643,29 +644,23 @@ function joinSides(sides: readonly WayUse[]): WayUse {
   };
 }
 
-/** What `onePerWork` gave, so that asking it again of the same uses costs nothing. */
-const joined = new WeakSet<readonly WayUse[]>();
-
 /**
  * One use per piece of work, though several computers did parts of it: how it ended is what the one that outranks the
  * others says (the first of equals); the ways followed are those of all, those given of all that were looked back at, and
  * what each spent is added.
  */
 export function onePerWork(uses: readonly WayUse[]): readonly WayUse[] {
-  if (joined.has(uses)) return uses;
   const byWork = new Map<string, WayUse[]>();
   for (const u of uses) {
     const sides = byWork.get(u.work);
     if (sides) sides.push(u);
     else byWork.set(u.work, [u]);
   }
-  const once = [...byWork.values()].map((sides) =>
+  return [...byWork.values()].map((sides) =>
     joinSides(
       sides.sort((a, b) => Number(outranks(b, a)) - Number(outranks(a, b))),
     ),
   );
-  joined.add(once);
-  return once;
 }
 
 /** Whether a way on one of these pages was followed in the work. */
@@ -719,7 +714,7 @@ export function wayRecord(
   };
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 const median = (values: readonly number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -841,23 +836,20 @@ function stateByEnds(
 
 /**
  * What a person set, else what the ends say (`stateByEnds`); one that would be proven is costly when its work is clearly
- * dearer or slower than like work. `figures`: its `wayFigures` as of `now`, when they are there already.
+ * dearer or slower than like work, as its `figures` (`wayFigures`) say.
  */
 export function wayState(
   set: 'pinned' | 'removed' | null,
   uses: readonly WayUse[],
   page: string,
   changed: string | null,
-  merged: readonly string[] = [],
-  now: Date = new Date(),
-  figures?: WayFigures,
+  merged: readonly string[],
+  figures: WayFigures,
 ): WayState {
   if (set) return set;
   const state = stateByEnds(onePerWork(uses), page, changed, merged);
   if (state !== 'proven') return state;
-  const { dear, slow } =
-    figures ?? wayFigures(page, merged, uses, changed, now);
-  return dear || slow ? 'costly' : 'proven';
+  return figures.dear || figures.slow ? 'costly' : 'proven';
 }
 
 const WEEK_MS = 7 * DAY_MS;

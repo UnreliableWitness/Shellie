@@ -181,8 +181,9 @@ describe('waysFor', () => {
       end: 'bad',
       endAt: `2026-01-0${n}T00:00:00.000Z`,
     }));
-    expect(wayState(null, bad, page, null)).toBe('doubtful');
-    const state = wayState('pinned', bad, page, null);
+    const { figures } = way('a');
+    expect(wayState(null, bad, page, null, [], figures)).toBe('doubtful');
+    const state = wayState('pinned', bad, page, null, [], figures);
     expect(pagesOf([way('a', { state })], 'Fix the billing export')).toEqual([
       page,
     ]);

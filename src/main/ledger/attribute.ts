@@ -98,11 +98,31 @@ export function costProject(
 export const repoNameOnGithub = (repo: Pick<Repo, 'name' | 'path'>): string =>
   githubRepoName(repo.path) ?? repo.name;
 
+/** The name on GitHub of a task's home repository; '' without one. */
+export const homeRepoName = (
+  task: Pick<Task, 'repoId'>,
+  repos: readonly Repo[],
+): string => {
+  const home = repos.find((r) => r.id === task.repoId);
+  return home ? repoNameOnGithub(home) : '';
+};
+
 /** A work item's id as the ledger keeps it: a safe whole number, else none. */
 export const workItemNumber = (id: string | undefined): number | null => {
   const n = Number(id);
   return id && Number.isSafeInteger(n) ? n : null;
 };
+
+/** A task's work item as its cost records name it. `repoName`: as `costProject` takes it. */
+export const ledgerItem = (
+  conn: Pick<Connection, 'provider' | 'project' | 'organizationUrl'>,
+  task: Pick<Task, 'workItem'>,
+  repoName: string,
+) => ({
+  organization: conn.organizationUrl,
+  project: costProject(conn, task.workItem, repoName),
+  workItemId: workItemNumber(task.workItem?.id),
+});
 
 export function attributionContext(
   tasks: Task[],
@@ -138,13 +158,7 @@ export function attributionContext(
         ? {
             level: 'task',
             taskId: t.id,
-            organization: conn.organizationUrl,
-            project: costProject(
-              conn,
-              t.workItem,
-              home ? repoNameOnGithub(home) : '',
-            ),
-            workItemId: workItemNumber(t.workItem?.id),
+            ...ledgerItem(conn, t, home ? repoNameOnGithub(home) : ''),
             workItemTitle: t.workItem?.title ?? null,
             workItemType: t.workItem?.type ?? null,
             repo: homeRepo,

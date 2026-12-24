@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../../shared/ledger';
 import { eurOf } from '../../../shared/ways';
 import { testTask } from '../../test-helpers/task';
-import { createFigures, sizeOfTags, workCost, workDays } from './figures';
+import { createFigures, tally, workDays, type LedgerWork } from './figures';
 
 const WORK = {
   organization: 'https://dev.azure.com/acme',
@@ -34,6 +34,9 @@ const rec = (
     costEur,
     attribution: { ...TASK, ...attribution },
   }) as unknown as CostRecord;
+
+const workCost = (records: CostRecord[], work: LedgerWork) =>
+  tally(records, work).cost;
 
 describe('what work cost', () => {
   it('adds up what its tasks used, a bot’s build among them, in cents', () => {
@@ -100,11 +103,6 @@ describe('how long work took', () => {
   ])('from %s to %s: %s days', (from, to, days) => {
     expect(workDays(from, to)).toBe(days);
   });
-});
-
-it('reads the size from the tags', () => {
-  expect(sizeOfTags(['ai', 'Size-M'])).toBe('m');
-  expect(sizeOfTags(['ai'])).toBeNull();
 });
 
 describe('the figures of work that ended', () => {

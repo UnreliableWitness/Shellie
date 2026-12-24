@@ -619,6 +619,8 @@ export function createWaysActions(
           return [w.when, kept.get(id)?.when ?? []].flat();
         });
         await d.queue.clearStaged(b.id, cleared, became, leftOut, wanted);
+        const isTicked = (w: StagedWay) =>
+          kept.has(w.id) && cleared.includes(w.id);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
@@ -628,15 +630,13 @@ export function createWaysActions(
           fromReviews: staged
             .filter((s) => s.from === 'review')
             .flatMap((s) => s.ways)
-            .filter((w) => kept.has(w.id) && cleared.includes(w.id)).length,
+            .filter(isTicked).length,
         };
         const looks = Object.entries(SOURCES).flatMap(([from, source]) => {
           const ways = staged
             .filter((s) => s.from === from)
             .flatMap((s) => s.ways);
-          const ticked = ways.filter(
-            (w) => kept.has(w.id) && cleared.includes(w.id),
-          );
+          const ticked = ways.filter(isTicked);
           const n = {
             ticked: ticked.length,
             leftOut: ways.filter((w) => leftOut.includes(w.id)).length,

@@ -259,7 +259,7 @@ export async function readWaysAndRecords(
       when: str(data.when) ?? '',
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), uses, page, changed, merged, now, figures),
+      state: wayState(setOf(data), uses, page, changed, merged, figures),
       record: wayRecord(page, steps.length, uses, changed, merged),
       figures,
       changed,

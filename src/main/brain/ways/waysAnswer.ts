@@ -436,6 +436,9 @@ function judgeOf(o: {
   };
 }
 
+/** What a situation is told apart by; the agent was given it as plain words. */
+const keyOf = (when: string): string => whenKey(comparable(when));
+
 /**
  * Another `when` for a way of the brain, as the weekly look proposes it, or why not: it says nothing or the same, is too
  * long, or has something between backticks that is in neither the way's `when` nor its steps. None either for a way
@@ -447,10 +450,7 @@ export function sharperWhen(
 ): { when: string } | { no: DropReason } {
   if (way.loose || !way.steps.length) return { no: 'noBacking' };
   const when = plain(words);
-  if (
-    !saysWhen(when) ||
-    whenKey(comparable(when)) === whenKey(comparable(way.when))
-  )
+  if (!saysWhen(when) || keyOf(when) === keyOf(way.when))
     return { no: 'notWhen' };
   if (when.length > WAY_LIMITS.when) return { no: 'limits' };
   const own = [way.when, ...way.steps.flatMap((s) => [s.do, s.needs])].map(
@@ -469,8 +469,6 @@ function firstOf(
   max: number,
   refused: readonly string[] = [],
 ): { ways: LearnedWay[]; dropped: Dropped } {
-  // The agent was given them as plain words.
-  const keyOf = (when: string) => whenKey(comparable(when));
   const no = new Set(refused.map(keyOf));
   const ways: LearnedWay[] = [];
   const dropped = noneDropped();

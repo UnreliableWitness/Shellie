@@ -17,6 +17,7 @@ import {
 } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import {
+  DAY_MS,
   eurOf,
   givenInFull,
   isLive,
@@ -42,7 +43,6 @@ import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 
 export type { Watched };
 
-const DAY_MS = 24 * 3600 * 1000;
 /** How long work without a pull request is watched: one can be opened after Finish. */
 export const NO_PULL_DAYS = 7;
 /** The first pass waits until the launch is well over. */
@@ -331,11 +331,11 @@ export function createEndsPass(d: {
         let answer: EndAnswer | 'stop' = 'stop';
         if (found !== 'stop') {
           const { end, task, how, fresh } = found;
-          const more: [EndMore?] =
+          const more: EndMore | undefined =
             figures && d.signals?.ready(w.brainId)
-              ? [{ figures: await figures(task, how), ...(fresh && { fresh }) }]
-              : [];
-          answer = await d.end(w.brainId, w.work, end, still, ...more);
+              ? { figures: await figures(task, how), ...(fresh && { fresh }) }
+              : undefined;
+          answer = await d.end(w.brainId, w.work, end, still, more);
         }
         if (answer === 'later') continue;
         if (answer === 'ended') ended += 1;
@@ -419,18 +419,17 @@ export function startEndsPass(
   };
 }
 
-/** The band an amount is told in; 1 and 5 begin the next band, 20 is still below the last (days: 1 and 3, and 7). */
-const costBand = (eur: number | null): string => {
-  if (eur === null) return 'unknown';
-  if (eur < 1) return '<1';
-  if (eur < 5) return '1-5';
-  return eur <= 20 ? '5-20' : '>20';
-};
-const daysBand = (days: number | null): string => {
-  if (days === null) return 'unknown';
-  if (days < 1) return '<1';
-  if (days < 3) return '1-3';
-  return days <= 7 ? '3-7' : '>7';
+/** The band an amount is told in; `low` and `mid` begin the next band, `top` is still below the last. */
+const band = (
+  v: number | null,
+  low: number,
+  mid: number,
+  top: number,
+): string => {
+  if (v === null) return 'unknown';
+  if (v < low) return `<${low}`;
+  if (v < mid) return `${low}-${mid}`;
+  return v <= top ? `${mid}-${top}` : `>${top}`;
 };
 
 /** What `brain.ways.end` tells of a use from skills 26 on: fixed words and bands, never a figure. */
@@ -445,8 +444,8 @@ export const endProps = (
     by: use.by,
     figures: eur === null && days === null ? 'no' : 'yes',
     size: use.size ?? 'none',
-    costBand: costBand(eur),
-    daysBand: daysBand(days),
+    costBand: band(eur, 1, 5, 20),
+    daysBand: band(days, 1, 3, 7),
     followed: use.ways.length ? 'yes' : 'no',
   };
 };

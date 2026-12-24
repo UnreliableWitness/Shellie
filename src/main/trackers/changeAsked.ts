@@ -1,17 +1,10 @@
 import type { BotPrVersion } from '../../shared/botTracker';
 
 /**
- * Those of `asked`, things asked on a pull request at a time, that a push came after. The versions are read only when
- * something was asked; when that read fails, so does this: the caller asks again later rather than take a guess.
+ * Those of `asked`, things asked on a pull request at a time, that a push came after, each with the time of the first
+ * one. The versions are read only when something was asked; when that read fails, so does this: the caller asks again
+ * later rather than take a guess.
  */
-export async function followedByPush<T extends { at: string }>(
-  asked: T[],
-  versions: () => Promise<BotPrVersion[]>,
-): Promise<T[]> {
-  return (await withPush(asked, versions)).map((a) => a.asked);
-}
-
-/** Those of `asked` that a push came after, each with the time of the first one. */
 async function withPush<T extends { at: string }>(
   asked: T[],
   versions: () => Promise<BotPrVersion[]>,
@@ -68,13 +61,12 @@ export async function reviewedOf(
     .filter((c) => c.text);
   let led = worded;
   if (merged) {
-    const pushed = new Set(
-      await followedByPush(
-        worded.filter((c) => !c.stands),
-        versions,
-      ),
+    const pushed = await withPush(
+      worded.filter((c) => !c.stands),
+      versions,
     );
-    led = worded.filter((c) => c.stands || pushed.has(c));
+    const followed = new Set(pushed.map((p) => p.asked));
+    led = worded.filter((c) => c.stands || followed.has(c));
   }
   return led
     .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
