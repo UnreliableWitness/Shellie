@@ -323,12 +323,27 @@ export type WayRecord = {
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
 
-/** The ways of both, each page once: what `later` says of one wins. */
-export const joinGiven = (
+/** The ways of both, each page once: what `later` says of one wins, but one given in full once stays so. */
+export function joinGiven(
   earlier: readonly GivenSteps[],
   later: readonly GivenSteps[],
-): GivenSteps[] => [
-  ...new Map([...earlier, ...later].map((w) => [w.page, w])).values(),
+): GivenSteps[] {
+  const ways = new Map<string, GivenSteps>();
+  for (const w of [...earlier, ...later]) {
+    const had = ways.get(w.page);
+    ways.set(
+      w.page,
+      had && !had.named && w.named ? { page: w.page, steps: w.steps } : w,
+    );
+  }
+  return [...ways.values()];
+}
+
+/** The pages of the ways given in full: of one only named, the agent saw no step. */
+export const givenInFull = (
+  given: readonly GivenSteps[] | undefined,
+): string[] => [
+  ...new Set((given ?? []).flatMap((w) => (w.named ? [] : [w.page]))),
 ];
 
 /** The key of the work done on a branch. */

@@ -34,7 +34,15 @@ const WorkSchema = z.object({
   ),
   repoIds: z.array(z.string()),
   /** The ways the work was given (`Task.ways`); absent for none, and from before that was kept. */
-  given: z.array(z.object({ page: z.string(), steps: z.number() })).optional(),
+  given: z
+    .array(
+      z.object({
+        page: z.string(),
+        steps: z.number(),
+        named: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
   /**
    * `bot`: the sessions are a bot's. Only which of the given ways they followed is looked at, never what they could
    * teach, so it is work of its own beside the person's with the same key. Absent is a person's.
@@ -51,10 +59,10 @@ const WatchedSchema = z.object({
   work: z.string(),
   taskId: z.string().nullable(),
   buildId: z.string().nullable(),
-  /** When its use was last kept. */
+  /** When its use was last kept; before it has one, when its task was given ways. */
   since: z.string(),
 });
-/** Work a use was kept of whose end is not known yet (`ends.ts`). */
+/** Work a use was kept of, or is to be written of, whose end is not known yet (`ends.ts`). */
 export type Watched = z.infer<typeof WatchedSchema>;
 
 const ReviewSchema = z.object({
@@ -417,6 +425,23 @@ export class WaysQueue {
     return this.change((f) => {
       markRead(f, brainId, work, sessions, by);
       startWatch(f, watch);
+    });
+  }
+
+  /**
+   * Watches work from the setup of the task that was given ways. Work that is watched already stays as it is, unless it
+   * is watched for another task that `isHere` does not know any more.
+   */
+  async watchGiven(
+    w: Watched,
+    isHere: (had: Watched) => boolean,
+  ): Promise<void> {
+    await this.load();
+    const stays = (had: Watched | undefined) =>
+      had !== undefined && (had.taskId === w.taskId || isHere(had));
+    if (stays(this.watched().find(isWatch(w)))) return;
+    await this.change((f) => {
+      if (!stays(f.watched.find(isWatch(w)))) startWatch(f, w);
     });
   }
 

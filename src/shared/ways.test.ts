@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  givenInFull,
+  joinGiven,
   SightingSchema,
   StagedSchema,
   WAY_LIMITS,
@@ -359,6 +361,21 @@ describe('the steps of a way', () => {
     expect(sameSteps(a, [...a].reverse())).toBe(false);
     expect(sameSteps(a, [step('Ask the API'), a[1]])).toBe(false);
     expect(sameSteps(a, [a[0], step('Write', { outside: true })])).toBe(false);
+  });
+});
+
+describe('the ways a task was given', () => {
+  const a = { page: 'wiki/way-a.md', steps: 1 };
+  const b = { page: 'wiki/way-b.md', steps: 2 };
+  it('are in full unless they say they were only named', () => {
+    expect(givenInFull([a, { ...b, named: true }, a])).toEqual([a.page]);
+    expect(givenInFull(undefined)).toEqual([]);
+  });
+  it('stay given in full when a later setup only names them', () => {
+    const named = { ...a, steps: 3, named: true as const };
+    expect(joinGiven([a, b], [named])).toEqual([{ ...a, steps: 3 }, b]);
+    expect(joinGiven([named], [a])).toEqual([a]);
+    expect(joinGiven([named], [named])).toEqual([named]);
   });
 });
 

@@ -249,6 +249,10 @@ describe('brain context', () => {
         page: expect.stringMatching(/^wiki\/way-export-\d\.md$/),
         steps: 1,
       });
+      expect(person.ways.map((w) => w.named)).toEqual([
+        ...Array(3).fill(undefined),
+        ...Array(3).fill(true),
+      ]);
       const { md, ways } = await run(taskMd, true);
       // A way only named is not in a bot's brief, so the bot was not given it.
       expect(ways).toHaveLength(3);

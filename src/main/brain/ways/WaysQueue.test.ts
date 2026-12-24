@@ -35,6 +35,27 @@ const way = {
 };
 
 describe('the work watched for its end', () => {
+  it('watches work from its setup once, whichever task gave it', async () => {
+    const q = new WaysQueue(file);
+    const w = {
+      brainId: 'b1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: null,
+      since: '2026-12-01T09:00:00.000Z',
+    };
+    await q.watchGiven(w, () => true);
+    // Set up again, or in a second task beside the first: the first stays.
+    await q.watchGiven({ ...w, since: 'later' }, () => false);
+    await q.watchGiven({ ...w, taskId: 't2' }, () => true);
+    expect(q.watched()).toEqual([w]);
+    // The first task is gone: the second tells how the work ends.
+    await q.watchGiven({ ...w, taskId: 't2' }, () => false);
+    expect(q.watched()).toEqual([{ ...w, taskId: 't2' }]);
+    await q.watchGiven({ ...w, brainId: 'b2' }, () => false);
+    expect(q.watched()).toHaveLength(2);
+  });
+
   const watch = (over: Partial<Watched> = {}): Watched => ({
     brainId: 'b1',
     work: 'item-7',

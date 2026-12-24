@@ -266,10 +266,16 @@ export const TaskSchema = z.object({
   botSessions: z.array(z.string()).optional(),
   /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
-   * was, and on older tasks.
+   * was, and on older tasks. `named`: only its `when` and its page were written, not its steps; older tasks do not say.
    */
   ways: z
-    .array(z.object({ page: z.string(), steps: z.number().int().min(0) }))
+    .array(
+      z.object({
+        page: z.string(),
+        steps: z.number().int().min(0),
+        named: z.literal(true).optional(),
+      }),
+    )
     .optional(),
   /**
    * What `startItem` set on the work item, stored right before it did: the state, and whom it assigned. A start that

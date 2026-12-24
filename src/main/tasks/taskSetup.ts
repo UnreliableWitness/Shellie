@@ -118,6 +118,8 @@ export type TaskSetupDeps = SetupPlanDeps &
     /** Whether the task's time on Production has passed, and what puts it back on Development. */
     productionOver: (task: Task) => boolean;
     endProduction: (task: Task) => Promise<void>;
+    /** The task was just given ways of this brain, and remembers them; its failure never fails the setup. */
+    gaveWays?: (task: Task, brainId: string) => Promise<void>;
     /** Refreshes a brain's copy of its wiki, for a brain that has one. */
     hasWiki: (brainId: string) => boolean;
     refreshBrain: (brainId: string) => Promise<RefreshResult>;
@@ -200,10 +202,19 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     });
     // Joined with what an earlier setup stored: its agents were given those, and the brain may only have been too slow
     // this time.
-    if (made.ways.length)
+    if (made.ways.length) {
       await patchTask(taskId, {
         ways: joinGiven(taskById(taskId).ways ?? [], made.ways),
       });
+      try {
+        await deps.gaveWays?.(taskById(taskId), b.id);
+      } catch (e) {
+        console.error(
+          '[brain] work that was given ways is not watched:',
+          errorMessage(e),
+        );
+      }
+    }
     return { detail: made.detail, warn };
   };
 

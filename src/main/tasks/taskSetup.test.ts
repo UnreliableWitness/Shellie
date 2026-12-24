@@ -1061,6 +1061,23 @@ describe('the task of a build', () => {
     expect(x.task(t.id).ways).toEqual(earlier);
   });
 
+  it('tells which task was given ways, once they are remembered, and never fails on it', async () => {
+    const x = await make();
+    const told: unknown[] = [];
+    x.deps.gaveWays = async (task, brainId) => {
+      told.push([task.id, brainId, task.ways]);
+      throw new Error('disk full');
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const setup = withWays(x, { coupon: '1. Ask the shop.\n' });
+    const t = await setup.create(x.input());
+    expect(await setup.setupDone(t.id, x.never)).toMatchObject({ ok: true });
+    expect(told).toEqual([
+      [t.id, 'b1', [{ page: 'wiki/way-coupon.md', steps: 1 }]],
+    ]);
+    log.mockRestore();
+  });
+
   it('remembers no ways when none were written into the brief', async () => {
     const x = await make();
     const setup = withWays(x, {});

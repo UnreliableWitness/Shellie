@@ -573,6 +573,29 @@ describe('how ways were used', () => {
     expect(kept.ways).toEqual(use().ways);
   });
 
+  it('a second look back at the same work takes nothing away from the first', async () => {
+    const steps = (...n: number[]) => [{ page: SMALL, steps: n, of: 3 }];
+    const first = use({ ways: steps(1), given: [SMALL], looked: true });
+    await keepUse(git, dir, first);
+    const later = { at: NOW.at, given: [ASK], looked: false };
+    // As the released version kept it.
+    const old = { work: 'item-2', ways: steps(2) };
+    await keepUse(git, dir, use(old));
+    await keepUse(git, dir, use({ ...later, work: 'item-2', ways: [] }));
+    expect((await readUses(dir))[1]).toMatchObject({ ...old, looked: true });
+    await keepUse(git, dir, use({ ...later, ways: [] }));
+    const joined = { at: NOW.at, given: [SMALL, ASK], looked: true };
+    expect((await readUses(dir)).slice(0, 1)).toEqual([
+      use({ ...joined, install: 'aaaaaaaa', ways: steps(1) }),
+    ]);
+    await keepUse(git, dir, use({ ...later, looked: true, ways: steps(3) }));
+    expect((await readUses(dir))[0]).toMatchObject({
+      ...joined,
+      by: 'person',
+      ways: steps(1, 3),
+    });
+  });
+
   it('writes what the work cost with its end, and only then', async () => {
     const figures = {
       size: 's',

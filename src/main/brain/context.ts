@@ -75,7 +75,7 @@ export const RELATED_TIMEOUT_MS = 5_000;
 /**
  * Appends the brain's Context section to task.md, with the ways and pages that fit the work when there are any; returns the
  * setup step's detail ("context from X", with the count of related pages) and the ways written into it, each with its
- * number of steps. A missing task.md means no words; a list that is not made within `timeoutMs` is left out.
+ * number of steps and whether it was only named. A missing task.md means no words; a list that is not made within `timeoutMs` is left out.
  */
 export async function appendBrainContext(
   b: { name: string; path: string },
@@ -106,6 +106,7 @@ export async function appendBrainContext(
     ways: toldWays(given, { bot }).map((w) => ({
       page: w.page,
       steps: w.steps.length,
+      ...(w.full ? {} : { named: true as const }),
     })),
   };
 }

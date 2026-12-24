@@ -6,7 +6,8 @@
  * `link` job (`links/linkHooks.ts`).
  *
  * Of work that was given ways it also asks which of their steps were followed, and keeps that in the brain (`keepUse`):
- * page paths and step numbers, nothing of the session. Of a bot's work that is all it asks: a bot teaches no way.
+ * page paths and step numbers, nothing of the session. From skills 26 on it also keeps which were given, when none was
+ * followed too. Of a bot's work that is all it asks: a bot teaches no way.
  *
  * Of work whose reviewers asked for a change it is run once more, on their comments alone (`only: 'review'`): what they
  * asked becomes a way that waits for a look. The comments are fetched when the job is prepared.
@@ -22,6 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import {
+  givenInFull,
   isLive,
   isWayPath,
   withoutHidden,
@@ -233,6 +235,8 @@ export function createWaysHooks(d: {
   matcher: (repoIds: string[]) => LeakMatcher | null;
   /** Whether the brain's skills say which steps of given ways were followed (`usesReady`). */
   usesReady: (brainId: string) => boolean;
+  /** Whether the brain keeps what work was given, also when it followed nothing (`signalsReady`); absent: it does not. */
+  signalsReady?: (brainId: string) => boolean;
   /** What the reviewers of the work wrote (`workComments`); throws when a tracker does. */
   comments: (w: ReviewWork) => Promise<WorkComments>;
   /** Whether a review may be read for this brain now, or its ways looked at (it is there, awake, and its skills know it). */
@@ -273,14 +277,17 @@ export function createWaysHooks(d: {
    * Keeps which of the given ways were followed; gives how many, and what to watch when the work has no end yet. By
    * step only when the way has as many steps as when it was given: else the numbers are of other steps. One that is
    * gone or was removed meanwhile is left out; one merged into another counts for that one, without steps: they were
-   * not its own. With the brain's git held.
+   * not its own. A brain that `signalsReady` also keeps the ways given in full, and so a use when none was followed;
+   * `looked` is false when none of them could be asked about. With the brain's git held.
    */
   const keepUsed = async (
     b: SessionRun,
     used: UsedWay[],
     install: string,
   ): Promise<{ followed: number; watch: Watched | null }> => {
-    if (!used.length) return { followed: 0, watch: null };
+    const signals = d.signalsReady?.(b.work.brainId) ?? false;
+    const full = signals ? givenInFull(b.work.given) : [];
+    if (!used.length && !full.length) return { followed: 0, watch: null };
     const dir = d.brainDir(b.work.brainId);
     const rows = new Map((await readWays(dir)).map((w) => [w.page, w]));
     let ways: WayUse['ways'] = [];
@@ -300,7 +307,7 @@ export function createWaysHooks(d: {
           : { page, steps: [], of: 0 },
       ]);
     }
-    if (!ways.length) return { followed: 0, watch: null };
+    if (!ways.length && !full.length) return { followed: 0, watch: null };
     const { brainId, work, taskId = null, buildId = null } = b.work;
     const at = now().toISOString();
     await keepUse(d.git, dir, {
@@ -313,6 +320,7 @@ export function createWaysHooks(d: {
       ways,
       end: null,
       endAt: null,
+      ...(signals ? { given: full, looked: b.given.size > 0 } : {}),
     });
     // One that had its end stays as it was. Work queued by an older Shellie names nothing to ask.
     const isOpen =

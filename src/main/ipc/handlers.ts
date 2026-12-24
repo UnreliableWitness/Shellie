@@ -426,6 +426,8 @@ export type Services = {
   opencodeModelsRead?: (models: string[] | null) => void;
   /** Queues a finished task's sessions to learn ways of working from (main); absent in most tests. */
   learnWays?: (work: WorkToLearn) => Promise<void>;
+  /** Watches the work of a task that was given ways for its end (main); absent in most tests. */
+  gaveWays?: (task: Task, brainId: string) => Promise<void>;
   /** The sessions of the Implementer's builds in a task, never learned from; absent: none. */
   buildSessions?: (taskId: string) => string[];
   /** OpenCode's session ids in these folders since a time, Shellie's own runs left out; absent in most tests. */
@@ -2400,6 +2402,7 @@ export function createHandlers(s: Services): Handlers {
     brainFor,
     brainOf: taskBrain,
     hasWiki: (id) => Boolean(brain.store.get(id)?.wiki),
+    ...(s.gaveWays ? { gaveWays: s.gaveWays } : {}),
     refreshBrain: (id) => brainHandlers['brain:refresh'](id, true),
     hasSessionsIn,
     verifyConnection,

@@ -1134,6 +1134,62 @@ describe('which steps of the given ways were followed', () => {
     expect(t.queue.staged('b1')).toEqual([]);
   });
 
+  describe('from skills 26 on', () => {
+    const signals = { hooks: { signalsReady: () => true } };
+    const NOT_FOLLOWED = { ...USE, ways: [], given: [ASK], looked: true };
+
+    it('keeps what was given when no step was followed, and watches it', async () => {
+      await have(NO_API);
+      const t = setup(() => says([]), signals);
+      await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
+      await t.done(1);
+      expect(t.ended[0].result).toBe('Nothing to learn from this task.');
+      expect(await readUses(dir)).toEqual([NOT_FOLLOWED]);
+      expect(t.queue.watched()).toMatchObject([
+        { work: 'item-7', taskId: 't1' },
+      ]);
+    });
+
+    it("does so for a bot's work too", async () => {
+      await have(NO_API);
+      const t = setup(() => says([]), { ...signals, session: BOT_SESSION });
+      await t.hooks.learn(bots({ taskId: 't1', buildId: 'b9' }));
+      await t.done(1);
+      expect(await readUses(dir)).toEqual([{ ...NOT_FOLLOWED, by: 'bot' }]);
+      expect(t.queue.watched()).toMatchObject([{ buildId: 'b9' }]);
+    });
+
+    it('counts as given only what was given in full', async () => {
+      await have(NO_API);
+      await have('Old habit');
+      const t = setup(() => says([{ ...followed, page: OLD }]), signals);
+      const named = { page: OLD, steps: 1, named: true as const };
+      await t.hooks.learn(work({ given: [...GIVEN, named] }));
+      await t.done(1);
+      expect(await readUses(dir)).toEqual([
+        { ...NOT_FOLLOWED, ways: [{ page: OLD, steps: [1], of: 1 }] },
+      ]);
+    });
+
+    it('keeps nothing of work that was given ways by name only and followed none', async () => {
+      await have(NO_API);
+      const t = setup(() => says([]), signals);
+      await t.hooks.learn(
+        work({ given: [{ ...GIVEN[0], named: true }], taskId: 't1' }),
+      );
+      await t.done(1);
+      expect(await readUses(dir)).toEqual([]);
+      expect(t.queue.watched()).toEqual([]);
+    });
+
+    it('does not say it looked when none of the ways could be asked about', async () => {
+      const t = setup(() => says([]), signals);
+      await t.hooks.learn(work({ given: GIVEN }));
+      await t.done(1);
+      expect(await readUses(dir)).toEqual([{ ...NOT_FOLLOWED, looked: false }]);
+    });
+  });
+
   it("runs nothing for a bot's work whose given ways are gone", async () => {
     const t = setup(() => says([followed]), { session: BOT_SESSION });
     await t.hooks.learn(bots());

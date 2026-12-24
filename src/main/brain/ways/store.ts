@@ -499,10 +499,11 @@ export function joinUsed(
 }
 
 /**
- * Keeps in which work ways were given or followed, in place of what this computer kept for that work before. A use that has its
- * end is never changed: what is followed after did not earn that end. What a bot followed is joined with what a person
- * did in the same work, and stays a bot's: it began it. A use that followed nothing is kept only when it says what was
- * given. False when nothing was written. Run with the brain's git held.
+ * Keeps in which work ways were given or followed, in place of what this computer kept for that work before. A use
+ * that has its end is never changed: what is followed after did not earn that end. What a bot followed is joined with
+ * what a person did in the same work, and stays a bot's: it began it. One that says what was given is joined with the
+ * one before too: a look back that saw nothing followed does not undo what an earlier one saw. A use that followed
+ * nothing is kept only when it says what was given. False when nothing was written. Run with the brain's git held.
  */
 export async function keepUse(
   git: Git,
@@ -515,13 +516,15 @@ export async function keepUse(
   if (!had) return putUse(git, dir, now);
   if (had.end !== null) return false;
   const isBots = had.by === 'bot' || now.by === 'bot';
-  if (!isBots) return putUse(git, dir, now);
+  if (!isBots && !now.given) return putUse(git, dir, now);
   const given = [...new Set([...(had.given ?? []), ...(now.given ?? [])])];
   return putUse(git, dir, {
     ...now,
-    by: 'bot',
+    by: isBots ? 'bot' : now.by,
     ways: joinUsed(had.ways, now.ways),
     ...(given.length ? { given } : {}),
+    // One from before that was kept followed ways, so it was looked at.
+    ...(now.given && (had.looked || had.ways.length) ? { looked: true } : {}),
   });
 }
 
