@@ -122,6 +122,20 @@ describe('the work watched for its end', () => {
     expect(again.watched()).toHaveLength(2);
   });
 
+  it('keeps that a person said not to learn from it when another task or a look back takes the watch over', async () => {
+    const q = new WaysQueue(file);
+    await q.watchGiven(watch(), () => false);
+    await q.dontLearn('b1', 'item-7', 't1');
+    await q.watchGiven(watch({ taskId: 't2' }), () => false);
+    expect(q.watched()).toEqual([watch({ taskId: 't2', unasked: true })]);
+    await q.done('b1', 'item-7', [], 'person', watch({ taskId: 't3' }));
+    expect(q.watched()).toEqual([watch({ taskId: 't3', unasked: true })]);
+    // A person asked for it after all.
+    await q.add(work({ work: 'item-7', from: 'finish' }));
+    await q.done('b1', 'item-7', ['s1'], 'person', watch({ taskId: 't3' }));
+    expect(q.watched()).toEqual([watch({ taskId: 't3' })]);
+  });
+
   it('stops only for the watch that was read', async () => {
     const q = new WaysQueue(file);
     await q.done('b1', 'item-7', [], 'person', watch());

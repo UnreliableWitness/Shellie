@@ -287,7 +287,8 @@ export type WayUse = {
   looked?: boolean;
   /** Written with the end, as `cost`, `days` and `rounds` are. */
   size?: BotSize | null;
-  cost?: { tokens: number; eur: number } | null;
+  /** `eur` is null when a part of the tokens has no price: what they cost is not known. */
+  cost?: { tokens: number; eur: number | null } | null;
   /** Calendar days, to one decimal. */
   days?: number | null;
   /** How often a change was asked and then pushed. */
@@ -314,7 +315,10 @@ export const WayUseSchema: z.ZodType<WayUse> = z.object({
   given: z.array(z.string()).optional(),
   looked: z.boolean().optional(),
   size: z.enum(['s', 'm', 'l']).nullable().optional(),
-  cost: z.object({ tokens: z.number(), eur: z.number() }).nullable().optional(),
+  cost: z
+    .object({ tokens: z.number(), eur: z.number().nullable() })
+    .nullable()
+    .optional(),
   days: z.number().nullable().optional(),
   rounds: z.number().nullable().optional(),
 });
@@ -598,10 +602,6 @@ const wasLooked = (u: WayUse): boolean => u.looked !== false;
 
 const isKnown = <T>(v: T): v is NonNullable<T> => v !== null && v !== undefined;
 
-/** Tokens without a price are not free: what they cost is not known. */
-const isUnpriced = (c: NonNullable<WayUse['cost']>): boolean =>
-  c.eur === 0 && c.tokens > 0;
-
 /** The uses several computers kept of one piece of work as one; `sides`: the one that outranks the others first. */
 function joinSides(sides: readonly WayUse[]): WayUse {
   if (sides.length === 1) return sides[0];
@@ -634,10 +634,10 @@ function joinSides(sides: readonly WayUse[]): WayUse {
     ...figure('size', ([size]) => size),
     ...figure('cost', (costs) => ({
       tokens: costs.reduce((sum, c) => sum + c.tokens, 0),
-      // With a part that has no price, the whole has none (`isUnpriced`).
-      eur: costs.some(isUnpriced)
-        ? 0
-        : costs.reduce((sum, c) => sum + c.eur, 0),
+      // With a part that has no price, the whole has none.
+      eur: costs.some((c) => c.tokens > 0 && c.eur === null)
+        ? null
+        : costs.reduce((sum, c) => sum + (c.eur ?? 0), 0),
     })),
     ...figure('days', (days) => Math.max(...days)),
     ...figure('rounds', (rounds) => Math.max(...rounds)),
@@ -728,7 +728,7 @@ const twoDecimals = (n: number): number => Math.round(n * 100) / 100;
 
 /** The euros of the work; null when not known. */
 export const eurOf = ({ cost }: Pick<WayUse, 'cost'>): number | null =>
-  !cost || isUnpriced(cost) ? null : cost.eur;
+  cost?.eur ?? null;
 
 /**
  * How many times the figure of like work that of a way's `own` uses is. Like work has the same size, or none either,

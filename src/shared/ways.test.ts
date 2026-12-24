@@ -524,11 +524,17 @@ describe('what cost and speed say of a way', () => {
     const unpriced = own.map((u) => ({
       ...u,
       install: 'bbbbbbbb',
-      cost: { tokens: 50, eur: 0 },
+      cost: { tokens: 50, eur: null },
     }));
     expect(onePerWork([own[0], unpriced[0]])[0].cost).toEqual({
       tokens: 1050,
-      eur: 0,
+      eur: null,
+    });
+    // What used nothing has no price to know.
+    const none = { ...unpriced[0], cost: { tokens: 0, eur: null } };
+    expect(onePerWork([own[0], none])[0].cost).toEqual({
+      tokens: 1000,
+      eur: 1,
     });
     const rest = cost(null, five(1));
     expect(figures([...own, ...rest]).cost).toBe(1);
@@ -544,7 +550,11 @@ describe('what cost and speed say of a way', () => {
       [...cost(PAGE, [...four, null]), ...cost(null, five(1))],
       [...cost(PAGE, five(9)), ...cost(null, [1, 1, 1, 1, null])],
       // Tokens without a price are not free.
-      [...cost(PAGE, five(9)), ...cost(null, [1, 1, 1, 1, 0])],
+      [
+        ...cost(PAGE, five(9)),
+        ...cost(null, four),
+        ...cost(null, [1], { cost: { tokens: 1000, eur: null } }),
+      ],
       // Nor is work that has not ended.
       [
         ...cost(PAGE, five(9)),
@@ -557,9 +567,11 @@ describe('what cost and speed say of a way', () => {
     }
   });
 
-  it('skips a group whose other work cost nothing', () => {
-    const free = cost(null, five(0), { cost: { tokens: 0, eur: 0 } });
+  it('knows work that cost nothing, and skips a group whose other work did', () => {
+    const free = cost(null, five(0));
     expect(figures([...cost(PAGE, five(9)), ...free]).cost).toBeNull();
+    const own = [...cost(PAGE, five(0)), ...cost(null, five(1))];
+    expect(figures(own)).toMatchObject({ cost: 0, dear: false });
   });
 
   it('compares work of one size only, and that of bots with that of bots', () => {

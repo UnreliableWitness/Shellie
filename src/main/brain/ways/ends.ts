@@ -71,6 +71,10 @@ const pullsOf = (
   ).values(),
 ];
 
+/** When the task's work was done, by its Finish or the end of its `build`; null while it goes on. */
+const doneAt = (task: Task, build: Build | undefined): string | null =>
+  task.finishedAt ?? (build && isEnded(build) ? build.endedAt : null);
+
 /** The reviewers' comments, for use on this computer only: never kept, logged or sent. */
 export type WorkComments = {
   comments: { text: string; file: string | null }[];
@@ -180,13 +184,12 @@ export function createEndsPass(d: {
   /** For a brain that cannot be asked: its work is not watched for ever, though its task may still be open. */
   const orOver = (w: Watched) => (isOver(w.since) ? 'stop' : 'wait');
 
-  /** When the task's work was done, by its Finish or the end of its build; null while it goes on. */
+  /** The build of the watched work, whether a bot did it, and when it was done (`doneAt`). */
   const doneOf = (w: Watched, task: Task) => {
     const buildId = w.buildId ?? task.botBuild ?? null;
     const build = buildId === null ? undefined : d.build(buildId);
     const isBots = build !== undefined && isEnded(build);
-    const at = task.finishedAt ?? (isBots ? build.endedAt : null);
-    return { buildId, isBots, at };
+    return { buildId, isBots, at: doneAt(task, build) };
   };
 
   /**
@@ -377,7 +380,7 @@ export function createEndsPass(d: {
 
 /**
  * Watches the work of a task that was just given ways of a brain that is `ready` (`signalsReady`). A first task on the
- * same work keeps the watch while it is open or has pull requests: only one finished without any hands it over.
+ * same work keeps the watch while it goes on or has pull requests: only one that is done (`doneAt`) without any hands it over.
  */
 export const createGivenWatch =
   (d: {
@@ -402,7 +405,9 @@ export const createGivenWatch =
         if (!first) return false;
         const buildId = had.buildId ?? first.botBuild;
         const build = buildId === undefined ? undefined : d.build(buildId);
-        return first.finishedAt === null || pullsOf(first, build).length > 0;
+        return (
+          doneAt(first, build) === null || pullsOf(first, build).length > 0
+        );
       },
     );
   };

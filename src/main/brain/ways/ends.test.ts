@@ -759,7 +759,11 @@ describe('from skills 26 on', () => {
         ready: () => ready,
         task: (id) => tasks.find((t) => t.id === id),
         build: (id) =>
-          id === 'b1' ? aBuild({ id, pulls: [pull(4)] }) : undefined,
+          ({
+            b1: aBuild({ id, pulls: [pull(4)] }),
+            b2: aBuild({ id, state: 'let-go', endedAt: SINCE }),
+            b3: aBuild({ id, state: 'ready' }),
+          })[id],
         now: () => new Date(SINCE),
       });
     const second = given({ id: 't2', finishedAt: null });
@@ -769,6 +773,16 @@ describe('from skills 26 on', () => {
       ['is still open', given({ finishedAt: null }), 't1'],
       ['is finished without a pull request', done({ ways: WAYS }), 't2'],
       ['is finished with a pull request', given(), 't1'],
+      [
+        'is of a bot whose build ended without one',
+        given({ finishedAt: null, pullRequest: null, botBuild: 'b2' }),
+        't2',
+      ],
+      [
+        'is of a bot whose build goes on',
+        given({ finishedAt: null, pullRequest: null, botBuild: 'b3' }),
+        't1',
+      ],
       [
         'is finished and its build has one',
         done({ ways: WAYS, botBuild: 'b1' }),
@@ -1167,9 +1181,10 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
       [5, 3, '5-20', '3-7'],
       [20, 7, '5-20', '3-7'],
       [20.01, 7.1, '>20', '>7'],
+      [0, 0, '<1', '<1'],
       // Tokens without a price: what they cost is not known.
-      [0, 0, 'unknown', '<1'],
-    ])('puts %d euro and %d days in a band', (eur, days, cost, time) => {
+      [null, 0, 'unknown', '<1'],
+    ])('puts %s euro and %d days in a band', (eur, days, cost, time) => {
       expect(
         endProps({ ...USE, size: 's', cost: { tokens: 5, eur }, days }, 'good'),
       ).toMatchObject({ costBand: cost, daysBand: time, figures: 'yes' });

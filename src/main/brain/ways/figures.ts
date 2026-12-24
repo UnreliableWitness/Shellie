@@ -1,7 +1,7 @@
 /**
  * What a piece of work cost and how long it took, written into its use with its end (`ends.ts`). Everything is of the
- * work, never of a person: days are calendar days, tokens and euros the AI's. What cannot be known is null, never zero;
- * tokens without a price have 0 euros beside them, which is read as not known (`eurOf`).
+ * work, never of a person: days are calendar days, tokens and euros the AI's. What cannot be known is null, never zero:
+ * tokens without a price have null euros beside them.
  */
 import { tokensOf } from '../../../shared/budget';
 import { sizeOf } from '../../../shared/botTags';
@@ -28,8 +28,8 @@ export type HowMerged = {
 
 /** What the ledger of this computer holds of a piece of work. */
 type InLedger = {
-  /** What it used, in euros to the cent, 0 when a part of it has no price; null without a record. */
-  cost: { tokens: number; eur: number } | null;
+  /** What it used, in euros to the cent, null when a part of it has no price; null without a record. */
+  cost: { tokens: number; eur: number | null } | null;
   /** When its first request was made, so its first session began. */
   first: string | null;
 };
@@ -65,7 +65,7 @@ export function tally(
     const sum = works.get(keyOf(work));
     if (!sum) return { cost: null, first: null };
     // The priced part alone would pass for the whole.
-    const eur = sum.isPriced ? round2(sum.eur) : 0;
+    const eur = sum.isPriced ? round2(sum.eur) : null;
     return { cost: { tokens: sum.tokens, eur }, first: sum.first };
   };
 }

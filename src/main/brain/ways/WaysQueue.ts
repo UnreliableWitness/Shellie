@@ -190,12 +190,18 @@ const isWatch =
   (x: Pick<Watched, 'brainId' | 'work'>): boolean =>
     x.brainId === w.brainId && x.work === w.work;
 
-/** Watches the work from now on; done again in the same task, its build stays known. */
+/**
+ * Watches the work from now on; done again in the same task, its build stays known. That a person said not to learn from
+ * the work stays too: only a ticked Finish takes that back (`add`).
+ */
 function startWatch(f: File, w: Watched | null): void {
   if (!w) return;
   const had = f.watched.find(isWatch(w));
   const buildId = w.buildId ?? (had?.taskId === w.taskId ? had.buildId : null);
-  f.watched = [...f.watched.filter((x) => x !== had), { ...w, buildId }];
+  f.watched = [
+    ...f.watched.filter((x) => x !== had),
+    { ...w, buildId, ...(had?.unasked && { unasked: true }) },
+  ];
 }
 
 const STAGED = 'staged:';

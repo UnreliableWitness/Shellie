@@ -71,13 +71,19 @@ describe('what work cost', () => {
     ['none has a price', [null, null], 30],
     ['one of three has a price', [null, 0.5, null], 45],
     ['one of three has no price', [0.5, null, 0.5], 45],
-  ])('has tokens and no euros when %s', (_name, prices, tokens) => {
+  ])('has tokens and no known euros when %s', (_name, prices, tokens) => {
     const cost = workCost(
       prices.map((eur) => rec(eur)),
       WORK,
     );
-    expect(cost).toEqual({ tokens, eur: 0 });
+    expect(cost).toEqual({ tokens, eur: null });
     expect(eurOf({ cost })).toBeNull();
+  });
+
+  it('is known to be nothing with a model that is free', () => {
+    const cost = workCost([rec(0), rec(0)], WORK);
+    expect(cost).toEqual({ tokens: 30, eur: 0 });
+    expect(eurOf({ cost })).toBe(0);
   });
 
   it('is known when what has no price used no tokens', () => {
