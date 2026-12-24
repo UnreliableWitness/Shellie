@@ -41,7 +41,7 @@ Today the loop sees two things about a way: which steps were followed, and how t
 A use file (`sources/way-uses/<work>-<computer>.json`) today exists only when a step was followed. From this design on it is written for **every finished piece of work that was given ways**, and gains:
 
 - `given`: the pages of the ways the task was given **in full** (a way given only by name does not count; the agent saw just its `when`).
-- `looked`: whether the session was looked back at. Without a look back ("Learn from how I worked" unticked, a session too short, a failed job) Shellie still writes the use when the work ends, with `looked: false` and no steps. Only in a looked-at use does a way in `given` with no steps count as **given and not followed**.
+- `looked`: whether the session was looked back at. Without a look back (a session too short, a failed job) Shellie still writes the use when the work ends, with `looked: false` and no steps. Only in a looked-at use does a way in `given` with no steps count as **given and not followed**. When a person unticks "Learn from how I worked", no use is written at all (changed while building: the tick is their no).
 - `size`: `s`, `m`, `l` or null, from the work item's `size-*` tag when the end is written.
 - `cost`: `{ tokens, eur }` of the work, summed from the cost ledger for that work item on this computer (task agents and bot builds; brain jobs and dreams are not the work's).
 - `days`: calendar days from the first session of the work to the merge of its last pull request, one decimal.
@@ -53,7 +53,7 @@ A use file (`sources/way-uses/<work>-<computer>.json`) today exists only when a 
 
 ### 2. Comparable work
 
-A use's figures are compared with **other ended uses in the same brain, of the same size and done by the same kind (a person or a bot), that did not follow this way**, of the last 180 days. Work without a size is compared with other work without a size. One piece of work counts once.
+A use's figures are compared with **other ended uses in the same brain, of the same size and done by the same kind (a person or a bot), that were looked back at and did not follow this way**, of the last 180 days. Work without a size is compared with other work without a size. One piece of work counts once.
 
 For a way with at least 5 ended uses that have figures:
 
@@ -67,7 +67,7 @@ The way's own figures are those of its uses **since it last changed** and of the
 ### 3. States
 
 - **proven**: 3 good ends (as today) **and** no known ratio above 1.5.
-- **costly** (new): would be proven, but its cost ratio or time ratio is above 1.5. Shown as "Accepted, but dear" or "Accepted, but slow" with the figure in words ("costs about twice what similar work costs").
+- **costly** (new): would be proven, but its cost ratio or time ratio is above 1.5 and at least three quarters of its uses were above similar work (added while building, against flipping). Shown as "Accepted, but dear" or "Accepted, but slow" with the figure in words ("costs about twice what similar work costs").
 - **doubtful**, **pinned**, **removed**, **worth trying**: as today. Pinned goes before everything.
 - A way that was in `given` for 5 ended pieces of work and followed in none gets the mark **never followed** on its card. It keeps its state; the weekly look is told.
 
