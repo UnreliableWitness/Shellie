@@ -202,6 +202,8 @@ describe('keepLearned', () => {
       figures: {
         cost: null,
         time: null,
+        dear: false,
+        slow: false,
         rounds: null,
         given: 0,
         followed: 0,

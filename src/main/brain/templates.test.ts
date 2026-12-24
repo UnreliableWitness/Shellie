@@ -1095,6 +1095,8 @@ describe('templates v23: ways of working', () => {
       figures: {
         cost: null,
         time: null,
+        dear: false,
+        slow: false,
         rounds: null,
         given: 0,
         followed: 0,

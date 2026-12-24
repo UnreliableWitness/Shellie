@@ -130,7 +130,7 @@ export const readSightings = (dir: string): Promise<Sighting[]> =>
   readRecords(dir, WAYS_DIR, sightingOf);
 
 /** The work ways were followed in, each piece once (`onePerWork`); a file that cannot be read is skipped. */
-export const readUses = async (dir: string): Promise<WayUse[]> =>
+export const readUses = async (dir: string): Promise<readonly WayUse[]> =>
   onePerWork(await readRecords(dir, WAY_USES_DIR, useOf));
 
 /** The use one computer kept of a piece of work; null when there is none, or none this Shellie can read. */
@@ -223,7 +223,11 @@ export const countLive = async (dir: string): Promise<number> =>
 export async function readWaysAndRecords(
   dir: string,
   now: Date = new Date(),
-): Promise<{ ways: WayRow[]; uses: WayUse[]; sightings: Sighting[] }> {
+): Promise<{
+  ways: WayRow[];
+  uses: readonly WayUse[];
+  sightings: Sighting[];
+}> {
   const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
     readSightings(dir),
@@ -248,15 +252,16 @@ export async function readWaysAndRecords(
     const works = seen.get(page) ?? new Map<string, string>();
     const steps = stepsOf(body);
     const changed = str(data.changed);
+    const figures = wayFigures(page, merged, uses, changed, now);
     return {
       page,
       title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
       when: str(data.when) ?? '',
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), uses, page, changed, merged, now),
+      state: wayState(setOf(data), uses, page, changed, merged, now, figures),
       record: wayRecord(page, steps.length, uses, changed, merged),
-      figures: wayFigures(page, merged, uses, changed, now),
+      figures,
       changed,
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),

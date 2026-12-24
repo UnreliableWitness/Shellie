@@ -124,7 +124,7 @@ function weeksPart(sizes: readonly number[], room: number, week: number) {
  */
 export function reflectPrompt(
   ways: WayRow[],
-  uses: WayUse[],
+  uses: readonly WayUse[],
   week: number,
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));

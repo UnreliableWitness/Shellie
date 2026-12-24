@@ -401,6 +401,8 @@ describe('what cost and speed say of a way', () => {
     expect(figures([])).toEqual({
       cost: null,
       time: null,
+      dear: false,
+      slow: false,
       rounds: null,
       given: 0,
       followed: 0,
@@ -410,10 +412,20 @@ describe('what cost and speed say of a way', () => {
 
   it('is costly when its accepted work is clearly dearer or slower than the rest', () => {
     const dear = [...cost(PAGE, five(4)), ...cost(OTHER, five(2))];
-    expect(figures(dear)).toMatchObject({ cost: 2, time: null });
+    expect(figures(dear)).toMatchObject({
+      cost: 2,
+      time: null,
+      dear: true,
+      slow: false,
+    });
     expect(state(dear)).toBe('costly');
     const slow = [...days(PAGE, five(5)), ...days(null, five(3))];
-    expect(figures(slow)).toMatchObject({ cost: null, time: 1.67 });
+    expect(figures(slow)).toMatchObject({
+      cost: null,
+      time: 1.67,
+      dear: false,
+      slow: true,
+    });
     expect(state(slow)).toBe('costly');
     // For the other way it is the other way round.
     expect(wayState(null, dear, OTHER, null, [], NOW)).toBe('proven');
@@ -429,6 +441,62 @@ describe('what cost and speed say of a way', () => {
     const uses = [...cost(PAGE, [2, 2, 20, 2, 2]), ...cost(null, five(2))];
     expect(figures(uses).cost).toBe(1);
     expect(state(uses)).toBe('proven');
+  });
+
+  it('is dear only when three quarters of its uses cost more than like work', () => {
+    const beside = (own: number[]) => [
+      ...cost(PAGE, own),
+      ...cost(null, five(1)),
+    ];
+    for (const [own, dear] of [
+      [[0.5, 0.6, 2, 2, 2], false],
+      [[1, 1, 2, 2, 2], false],
+      [[1.1, 1.2, 2, 2, 2], true],
+      // Exactly three quarters.
+      [[0.5, 0.5, 2, 2, 2, 2, 2, 2], true],
+    ] as const) {
+      const uses = beside([...own]);
+      expect(figures(uses)).toMatchObject({ cost: 2, dear, slow: false });
+      expect(state(uses)).toBe(dear ? 'costly' : 'proven');
+    }
+    expect(figures(beside([1.1, 1.2, 1.3, 1.3, 1.3])).dear).toBe(false);
+  });
+
+  it('judges cost by its own uses and time by its own', () => {
+    // Mostly dear, and slow in the middle only.
+    const own = cost(PAGE, five(2)).map((u, i) => ({
+      ...u,
+      days: [1, 1, 4, 4, 4][i],
+    }));
+    const rest = cost(null, five(1)).map((u) => ({ ...u, days: 2 }));
+    expect(figures([...own, ...rest])).toMatchObject({
+      cost: 2,
+      time: 2,
+      dear: true,
+      slow: false,
+    });
+  });
+
+  it('takes figures that are there already', () => {
+    const dear = [...cost(PAGE, five(4)), ...cost(null, five(2))];
+    const known = { ...figures(dear), dear: false };
+    expect(wayState(null, dear, PAGE, null, [], NOW, known)).toBe('proven');
+  });
+
+  it('does not know the cost of work one computer has no price for', () => {
+    const own = cost(PAGE, five(1));
+    const unpriced = own.map((u) => ({
+      ...u,
+      install: 'bbbbbbbb',
+      cost: { tokens: 50, eur: 0 },
+    }));
+    expect(onePerWork([own[0], unpriced[0]])[0].cost).toEqual({
+      tokens: 1050,
+      eur: 0,
+    });
+    const rest = cost(null, five(1));
+    expect(figures([...own, ...rest]).cost).toBe(1);
+    expect(figures([...own, ...unpriced, ...rest]).cost).toBeNull();
   });
 
   it('says nothing from fewer than five uses, or against fewer than five', () => {
@@ -483,7 +551,7 @@ describe('what cost and speed say of a way', () => {
 
   it('is costly when most of its uses are, whatever their size', () => {
     const uses = [
-      ...cost(PAGE, [1, 1, 2], { size: 's' }),
+      ...cost(PAGE, [1.1, 1.2, 2], { size: 's' }),
       ...cost(PAGE, [8, 8], { size: 'm' }),
       ...cost(null, five(1), { size: 's' }),
       ...cost(null, five(4), { size: 'm' }),
@@ -887,6 +955,7 @@ describe('the files of ways of working', () => {
       uses: 5,
       comparables: 5,
       ratio: 1.5,
+      steady: 0.75,
       days: 180,
       neverFollowed: 5,
       leftOut: 10,
@@ -1127,6 +1196,35 @@ describe('waysWeek', () => {
     const state = wayState(null, used, PAGE, null, [], NOW);
     expect(state).toBe('costly');
     expect(waysWeek([row(PAGE, { state })], used, [], NOW)).toEqual(none);
+  });
+
+  describe('of a way that is proven now, and was accepted a week ago', () => {
+    const eur = (us: WayUse[], n: number) =>
+      us.map((u) => ({ ...u, cost: { tokens: 1, eur: n } }));
+    const dear = eur(uses('good', [1, 2, 3, 4, 5]), 2);
+    const cheap = eur(uses('good', [18, 19, 20, 21, 22, 23]), 0.5);
+    const rest = eur(uses('good', [1, 2, 3, 4, 5], OTHER), 1);
+    const became = (used: WayUse[]) => {
+      const state = wayState(null, used, PAGE, null, [], NOW);
+      expect(state).toBe('proven');
+      return waysWeek([row(PAGE, { state })], used, [], NOW).proven;
+    };
+
+    it('says nothing when cheap work left the 180 days this week', () => {
+      const old = eur(uses('good', [1, 2, 3, 4, 5, 6]), 0.5).map((u) => ({
+        ...u,
+        work: `${u.work}-old`,
+        at: '2026-06-24T09:00:00.000Z',
+        endAt: '2026-06-24T09:00:00.000Z',
+      }));
+      expect(became([...dear, ...old, ...cheap, ...rest])).toEqual([]);
+    });
+
+    it('says nothing when it was costly then', () => {
+      const then = [...dear, ...rest];
+      expect(wayState(null, then, PAGE, null, [], NOW)).toBe('costly');
+      expect(became([...then, ...cheap])).toEqual([]);
+    });
   });
 
   it('takes an end older than 7 days as known before', () => {
