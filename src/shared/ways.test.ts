@@ -263,7 +263,6 @@ describe('onePerWork', () => {
       end: 'good',
       endAt: done.endAt,
       ways: there.ways,
-      given: [OTHER],
       // The other followed steps, so somebody looked back.
       looked: true,
     });
@@ -302,9 +301,26 @@ describe('onePerWork', () => {
     ).toEqual(of(2));
   });
 
+  it('was given only what a computer that was looked back at was given', () => {
+    const unseen = { ...done, ways: [], given: [OTHER], looked: false };
+    const seen = { ...there, ways: [], given: [PAGE], looked: true };
+    const joined = one(unseen, seen);
+    expect(joined).toMatchObject({ given: [PAGE], looked: true });
+    const given = (page: string) =>
+      wayFigures(page, [], [unseen, seen], null, new Date(day(24))).given;
+    expect([given(PAGE), given(OTHER)]).toEqual([1, 0]);
+    // One without the field followed a step, so it was looked at too.
+    expect(one(unseen, there)).not.toHaveProperty('given');
+  });
+
   it('was not looked back at only when no side was', () => {
     const not = { ways: [], given: [PAGE], looked: false };
-    expect(one({ ...done, ...not }, { ...there, ...not }).looked).toBe(false);
+    const joined = one(
+      { ...done, ...not },
+      { ...there, ...not, given: [OTHER] },
+    );
+    expect(joined.looked).toBe(false);
+    expect([...(joined.given ?? [])].sort()).toEqual([PAGE, OTHER].sort());
     expect(one(done, there)).not.toHaveProperty('looked');
   });
 
@@ -454,7 +470,40 @@ describe('what cost and speed say of a way', () => {
     expect(figures([...own, ...rest, ...like]).cost).toBe(1.2);
   });
 
-  it('takes the middle of its groups', () => {
+  it('is not made costly by one expensive task of another size', () => {
+    const uses = [
+      ...cost(PAGE, [1, 1, 1, 1], { size: 's' }),
+      ...cost(PAGE, [10], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, five(1), { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBe(1);
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('is costly when most of its uses are, whatever their size', () => {
+    const uses = [
+      ...cost(PAGE, [1, 1, 2], { size: 's' }),
+      ...cost(PAGE, [8, 8], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, five(4), { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBe(2);
+    expect(state(uses)).toBe('costly');
+  });
+
+  it('counts no use without enough like work toward the five', () => {
+    const uses = [
+      ...cost(PAGE, [9, 9, 9, 9], { size: 's' }),
+      ...cost(PAGE, [9, 9, 9], { size: 'm' }),
+      ...cost(null, five(1), { size: 's' }),
+      ...cost(null, [1, 1, 1, 1], { size: 'm' }),
+    ];
+    expect(figures(uses).cost).toBeNull();
+    expect(state(uses)).toBe('proven');
+  });
+
+  it('takes the middle of its uses over all sizes', () => {
     const uses = (['s', 'm', 'l'] as const).flatMap((size, i) => [
       ...cost(PAGE, five([1, 2, 9][i]), { size }),
       ...cost(null, five(1), { size }),
@@ -574,6 +623,23 @@ describe('what cost and speed say of a way', () => {
     ).toMatchObject({ given: 6, followed: 1, neverFollowed: false });
     // One the released version wrote followed a step, so it was looked at.
     expect(figures(cost(PAGE, [1]))).toMatchObject({ given: 1, followed: 1 });
+  });
+
+  it('counts work that was given or followed a way folded into it', () => {
+    const given = { given: [OTHER], looked: true };
+    const not = cost(null, five(1), given);
+    expect(figures(not)).toMatchObject({ given: 0, neverFollowed: false });
+    expect(figures(not, null, [OTHER])).toMatchObject({
+      given: 5,
+      followed: 0,
+      neverFollowed: true,
+    });
+    const did = cost(OTHER, [1], given);
+    expect(figures([...not, ...did], null, [OTHER])).toMatchObject({
+      given: 6,
+      followed: 1,
+      neverFollowed: false,
+    });
   });
 
   it('is not never followed by work nobody looked back at, or that goes on', () => {

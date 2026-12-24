@@ -580,8 +580,8 @@ const isKnown = <T>(v: T): v is NonNullable<T> => v !== null && v !== undefined;
 
 /** The uses several computers kept of one piece of work as one; `sides`: the one that outranks the others first. */
 function joinSides(sides: readonly WayUse[]): WayUse {
-  const [first] = sides;
-  if (sides.length === 1) return first;
+  if (sides.length === 1) return sides[0];
+  const { given: _, ...first } = sides[0];
   /** What is known of a figure, by side; null when a side says it is not known, and none when no side has the field. */
   const figure = <K extends keyof WorkFigures>(
     key: K,
@@ -591,7 +591,11 @@ function joinSides(sides: readonly WayUse[]): WayUse {
     const known = sides.map((u) => u[key]).filter(isKnown);
     return { [key]: known.length ? of(known) : null } as Pick<WayUse, K>;
   };
-  const given = [...new Set(sides.flatMap((u) => u.given ?? []))];
+  const looked = sides.filter(wasLooked);
+  // What only a computer nobody looked back at was given cannot be said to be followed or not.
+  const given = [
+    ...new Set((looked.length ? looked : sides).flatMap((u) => u.given ?? [])),
+  ];
   return {
     ...first,
     // The first last: where both know how many steps a way had, it is the one that is believed.
@@ -601,7 +605,7 @@ function joinSides(sides: readonly WayUse[]): WayUse {
     ),
     ...(given.length ? { given } : {}),
     ...(sides.some((u) => u.looked !== undefined)
-      ? { looked: sides.some(wasLooked) }
+      ? { looked: looked.length > 0 }
       : {}),
     ...figure('size', ([size]) => size),
     ...figure('cost', (costs) => ({
@@ -615,7 +619,8 @@ function joinSides(sides: readonly WayUse[]): WayUse {
 
 /**
  * One use per piece of work, though several computers did parts of it: how it ended is what the one that outranks the
- * others says (the first of equals); the ways followed and given are those of all, and what each spent is added.
+ * others says (the first of equals); the ways followed are those of all, those given of all that were looked back at, and
+ * what each spent is added.
  */
 export function onePerWork(uses: readonly WayUse[]): WayUse[] {
   const byWork = new Map<string, WayUse[]>();
@@ -699,40 +704,42 @@ const eurOf = ({ cost }: WayUse): number | null =>
 
 /**
  * How many times the figure of like work that of a way's `own` uses is. Like work has the same size, or none either,
- * and was done by the same kind, a person or a bot: the medians are compared in each such group with enough `others`,
- * and the median of the groups is the answer. Null from too few uses, or without such a group.
+ * and was done by the same kind, a person or a bot. Each use is set beside the median of its like work, when there is
+ * enough of that among the `others`; the median of those uses is the answer, null when they are too few.
  */
 function ratioOf(
   own: readonly WayUse[],
   others: readonly WayUse[],
   figure: (u: WayUse) => number | null,
 ): number | null {
-  const groups = (uses: readonly WayUse[]) => {
-    const values = new Map<string, number[]>();
-    for (const u of uses) {
-      const value = figure(u);
-      if (value === null) continue;
-      const group = `${u.size ?? ''} ${u.by}`;
-      values.set(group, [...(values.get(group) ?? []), value]);
-    }
-    return values;
-  };
-  const mine = groups(own);
-  if ([...mine.values()].flat().length < WAY_FIGURES.uses) return null;
-  const like = groups(others);
-  const ratios = [...mine].flatMap(([group, values]) => {
-    const beside = like.get(group) ?? [];
-    if (beside.length < WAY_FIGURES.comparables) return [];
-    const middle = median(beside);
-    return middle > 0 ? [median(values) / middle] : [];
+  const groupOf = (u: WayUse) => `${u.size ?? ''} ${u.by}`;
+  const like = new Map<string, number[]>();
+  for (const u of others) {
+    const value = figure(u);
+    if (value === null) continue;
+    const values = like.get(groupOf(u));
+    if (values) values.push(value);
+    else like.set(groupOf(u), [value]);
+  }
+  const middles = new Map(
+    [...like]
+      .filter(([, values]) => values.length >= WAY_FIGURES.comparables)
+      .map(([group, values]) => [group, median(values)]),
+  );
+  const ratios = own.flatMap((u) => {
+    const value = figure(u);
+    const middle = middles.get(groupOf(u));
+    // Beside work that cost nothing, no number of times says anything.
+    return value === null || !middle ? [] : [value / middle];
   });
-  return ratios.length ? twoDecimals(median(ratios)) : null;
+  return ratios.length >= WAY_FIGURES.uses ? twoDecimals(median(ratios)) : null;
 }
 
 /**
  * The figures of the way on `page`, which last `changed` then. Its own work is that done since, also with the pages
  * `merged` into it; like work is all other work that followed none of these pages, though it was given one. Both ended
- * in the last `WAY_FIGURES.days` before `now`. Whether it is followed is asked of its own page and words alone.
+ * in the last `WAY_FIGURES.days` before `now`. A use names a way as it was given then, so one that was given or followed
+ * a merged page counts for this way.
  */
 export function wayFigures(
   page: string,
@@ -744,14 +751,15 @@ export function wayFigures(
   const ended = onePerWork(uses).filter((u) => u.end !== null);
   const from = now.getTime() - WAY_FIGURES.days * DAY_MS;
   const recent = ended.filter((u) => timeOf(u.endAt ?? u.at) >= from);
-  const follows = isOf([page, ...merged]);
+  const pages = [page, ...merged];
+  const follows = isOf(pages);
   const own = recent.filter((u) => follows(u) && isSince(u, changed));
   const others = recent.filter((u) => !follows(u));
   const rounds = own.map((u) => u.rounds).filter(isKnown);
   const looked = ended.filter((u) => wasLooked(u) && isSince(u, changed));
-  const followed = looked.filter(isOf([page])).length;
+  const followed = looked.filter(follows).length;
   const given = looked.filter(
-    (u) => isOf([page])(u) || u.given?.includes(page),
+    (u) => follows(u) || u.given?.some((p) => pages.includes(p)),
   ).length;
   return {
     cost: ratioOf(own, others, eurOf),
