@@ -378,6 +378,12 @@ describe('azurePulls.ended', () => {
       false,
     ],
     [
+      'a service’s comment, then a push',
+      [comment({ isService: true })],
+      [9, 12],
+      false,
+    ],
+    [
       'an early and a late comment with a push between',
       [comment({ publishedAt: at(14) }), comment()],
       [9, 12],
@@ -402,12 +408,18 @@ describe('azurePulls.ended', () => {
     expect(await ended()).toEqual({ status: 'completed', asked });
   });
 
+  it('merged with a service’s vote for changes', async () => {
+    merged([{ id: 'scan', vote: -5, isContainer: false, isService: true }]);
+    expect(await ended()).toEqual({ status: 'completed', asked: false });
+  });
+
   describe('when the author counts', () => {
     const counted = () => ended({ authorCounts: true });
     it.each([
       ['their comment, then a push', {}, [9, 12], true],
       ['their comment and no push after', {}, [9, 10], false],
       ['a Shellie bot’s comment', { byShellie: true }, [9, 12], false],
+      ['a service’s comment', { isService: true as const }, [9, 12], false],
     ])('merged with %s', async (_name, over, pushes, asked) => {
       merged();
       client.pullRequestComments.mockResolvedValue([
@@ -460,7 +472,7 @@ describe('azurePulls.reviewed', () => {
     client.pullRequestVersions.mockResolvedValue(
       hours.map((h, i) => version(i + 1, h)),
     );
-  const one = { text: 'Made-up words', file: '/src/made-up.ts' };
+  const one = { text: 'Made-up words', file: 'src/made-up.ts' };
 
   it('gives a comment a push followed, with its file', async () => {
     ending('completed');
@@ -485,6 +497,23 @@ describe('azurePulls.reviewed', () => {
     ending('active');
     expect(await reviewed()).toEqual([]);
     expect(client.pullRequestCommentTexts).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing for a vote that stood at the merge without a comment', async () => {
+    client.pullRequestDetail.mockResolvedValue(
+      detail({
+        status: 'completed',
+        reviewers: [{ id: 'ann', vote: -5, isContainer: false }],
+      }),
+    );
+    expect(await reviewed()).toEqual([]);
+  });
+
+  it('never gives a service’s comment', async () => {
+    ending('abandoned');
+    said(comment({ isService: true }));
+    expect(await reviewed()).toEqual([]);
+    expect(await reviewed({ authorCounts: true })).toEqual([]);
   });
 
   it('never gives a Shellie bot’s comment, the author’s only when they count', async () => {

@@ -300,7 +300,13 @@ export type RawPrDetail = {
   projectId: string;
   createdById: string | null;
   webUrl: string;
-  reviewers: { id: string; vote: number; isContainer: boolean }[];
+  reviewers: {
+    id: string;
+    vote: number;
+    isContainer: boolean;
+    /** As of a comment. */
+    isService?: true;
+  }[];
 };
 export type RawPolicyEvaluation = {
   status: string;
@@ -326,6 +332,8 @@ export type RawPrComment = {
   publishedAt: string;
   /** One of Shellie's bots wrote it, in a colleague's name. */
   byShellie: boolean;
+  /** A build or an app wrote it, not a person (`serviceOf`). */
+  isService?: true;
 };
 
 /** The same comment with its words and the file of its thread. The text stays on this computer: never log it. */
@@ -335,6 +343,12 @@ export type RawPrCommentText = RawPrComment & {
 };
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+
+/** Marks an identity that is a build service or an app (service principal), as its descriptor says; nothing for a person. */
+const serviceOf = (identity: unknown): { isService?: true } =>
+  /^(svc|aadsp)\./i.test(str((identity as Json | undefined)?.descriptor) ?? '')
+    ? { isService: true }
+    : {};
 
 /** An active pull request as the list API returns it; only the fields Home reads. */
 export type RawHomePr = {
@@ -1629,6 +1643,7 @@ export class AdoClient {
                 id: r.id,
                 vote: typeof r.vote === 'number' ? r.vote : 0,
                 isContainer: r.isContainer === true,
+                ...serviceOf(r),
               },
             ]
           : [],
@@ -2384,6 +2399,7 @@ export class AdoClient {
               authorId: str((c.author as Json | undefined)?.id) ?? '',
               publishedAt: str(c.publishedDate) ?? '',
               byShellie: isAnyBotComment(text),
+              ...serviceOf(c.author),
               text,
               file,
             };

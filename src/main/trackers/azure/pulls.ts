@@ -120,13 +120,13 @@ export function azurePulls(
     isDraft: raw.isDraft,
   });
 
-  /** The comments that count for `ended` and `reviewed`: by others than the author (or them too), never a bot's. */
+  /** The comments that count for `ended` and `reviewed`: by others than the author (or them too), never a bot's or a service's. */
   const countedOf = <T extends RawPrComment>(
     comments: T[],
     counts: (authorId: string) => boolean,
   ) =>
     comments
-      .filter((c) => !c.byShellie && counts(c.authorId))
+      .filter((c) => !c.byShellie && !c.isService && counts(c.authorId))
       .map((c) => ({ ...c, at: c.publishedAt }));
   const counting =
     (pr: { createdById: string | null }, authorCounts: boolean) =>
@@ -180,6 +180,7 @@ export function azurePulls(
       const stands = pr.reviewers.some(
         (r) =>
           !r.isContainer &&
+          !r.isService &&
           counts(r.id) &&
           ['changes-asked', 'rejected'].includes(voteOf(r.vote)),
       );
@@ -198,7 +199,11 @@ export function azurePulls(
         countedOf(
           await client.pullRequestCommentTexts(...at),
           counting(pr, authorCounts),
-        ),
+        ).map((c) => ({
+          ...c,
+          // Azure DevOps starts a path in the repository with a slash.
+          file: c.file?.replace(/^\//, '') ?? null,
+        })),
         pr.status === 'completed',
         () => client.pullRequestVersions(...at),
       );
