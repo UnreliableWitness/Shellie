@@ -583,7 +583,7 @@ export function createWaysActions(
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length) return { counts: null, left: left.size };
         // What is about a page that went is dropped by the look itself: nobody said no to it.
-        // Nor to a merge that could not be done any more.
+        // Nor to a merge that could not be done any more. Of a new way, its `when` is told to the next jobs.
         const rows = new Map(all.map((w) => [w.page, w]));
         const leftOut = dropped.filter((id) => {
           const { known = null, merge } = byId.get(id) ?? {};

@@ -422,19 +422,28 @@ export function sharperWhen(
     : null;
 }
 
-/** The first `max` ways that hold. */
+/**
+ * The first `max` ways that hold, without a new one for a situation of which a person left a way out (`refused`: the
+ * `when` of those), and how many of these there were.
+ */
 function firstOf(
   entries: readonly unknown[],
   judge: (entry: unknown) => LearnedWay | null,
   max: number,
-): LearnedWay[] {
+  refused: readonly string[] = [],
+): { ways: LearnedWay[]; notWanted: number } {
+  // The agent was given them as plain words.
+  const keyOf = (when: string) => whenKey(comparable(when));
+  const no = new Set(refused.map(keyOf));
   const ways: LearnedWay[] = [];
+  let notWanted = 0;
   for (const entry of entries) {
     if (ways.length === max) break;
     const way = judge(entry);
-    if (way) ways.push(way);
+    if (way?.known === null && no.has(keyOf(way.when))) notWanted += 1;
+    else if (way) ways.push(way);
   }
-  return ways;
+  return { ways, notWanted };
 }
 
 /**
@@ -444,7 +453,8 @@ function firstOf(
  * anything the person typed, or something between backticks in its `when` that nobody typed or ran (in its `ends`, only
  * those go). Eight such words that run on from one of its fields into the next cost it the step or the `ends` they end
  * in. A known way loses only what it proposes to change then, and is still seen again; so it
- * is when no step of it is new or changed. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
+ * is when no step of it is new or changed. A new way with a `when` of `o.notWanted`, what a person left out before, is
+ * dropped too, and counted in `notWanted` instead. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
  * the form's object.
  */
 export function waysAnswer(
@@ -453,8 +463,14 @@ export function waysAnswer(
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
     given?: ReadonlyMap<string, number>;
+    notWanted?: readonly string[];
   },
-): { ways: LearnedWay[]; dropped: number; used: UsedWay[] } | null {
+): {
+  ways: LearnedWay[];
+  dropped: number;
+  notWanted: number;
+  used: UsedWay[];
+} | null {
   const entries = (raw as { ways?: unknown } | null)?.ways;
   if (!Array.isArray(entries)) return null;
   const typed = o.lines.filter((l) => l.who === 'Developer');
@@ -478,13 +494,19 @@ export function waysAnswer(
     // Its commands were typed or ran: all but what is between backticks counts as words.
     counted: outsideBackticks,
   });
-  const ways = firstOf(
+  const { ways, notWanted } = firstOf(
     entries,
     (entry) => (isAsked(entry) ? judge(entry) : null),
     WAY_LIMITS.learned,
+    o.notWanted,
   );
   const used = o.given && usedAnswer(raw, { given: o.given, lines: o.lines });
-  return { ways, dropped: entries.length - ways.length, used: used ?? [] };
+  return {
+    ways,
+    dropped: entries.length - ways.length - notWanted,
+    notWanted,
+    used: used ?? [],
+  };
 }
 
 /**
@@ -498,8 +520,9 @@ export function reviewAnswer(
   o: {
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
+    notWanted?: readonly string[];
   },
-): LearnedWay[] | null {
+): { ways: LearnedWay[]; notWanted: number } | null {
   const { ways } = fieldsOf(raw);
   if (!Array.isArray(ways)) return null;
   const comments = o.lines.filter((l) => l.who === 'Reviewer');
@@ -512,5 +535,6 @@ export function reviewAnswer(
       counted: outsideQuoted,
     }),
     WAY_LIMITS.reviewed,
+    o.notWanted,
   );
 }

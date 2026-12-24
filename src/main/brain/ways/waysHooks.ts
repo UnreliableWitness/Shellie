@@ -15,6 +15,8 @@
  * Once a week it looks at all ways of the brain together (`only: 'reflect'`, `reflect.ts`): ways that say the same and a
  * `when` that could be sharper are proposed, and wait for a look too. That job commits nothing.
  *
+ * What a person left out of the look before is told to the first two, from skills 26 on, and not proposed again.
+ *
  * The person's and the reviewers' words stay out of the brain, the queue, the job's result, errors and logs. Shellie
  * writes only new pages and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and after a
  * stopped or failed run nothing is put back (`BrainJobRunner` calls no `discard` for this job).
@@ -27,6 +29,7 @@ import {
   isLive,
   isWayPath,
   joinUsed,
+  whenOf,
   withoutHidden,
   type WayRow,
   type WaysView,
@@ -556,6 +559,16 @@ export function createWaysHooks(d: {
         needs: withoutHidden(s.needs),
       })),
     }));
+  /** What a person left out of the look on this computer; none for skills that are not told what to do with it. */
+  const notWantedOf = (brainId: string): string[] =>
+    d.signalsReady?.(brainId) ? d.queue.notWanted(brainId) : [];
+  /** Those as the agent is given them. In the prompt alone: no job, brain file or event has them. */
+  const notWantedText = (brainId: string): { notWanted?: string[] } => {
+    const lines = notWantedOf(brainId).map(
+      (when) => `When ${whenOf(withoutHidden(when))}`,
+    );
+    return lines.length ? { notWanted: lines } : {};
+  };
   /** As a link job: no tools at all. On the brain's own model: what is a habit takes judgement. */
   const noTools = async (brainId: string): Promise<JobRights> => ({
     claudeTools: '',
@@ -614,6 +627,7 @@ export function createWaysHooks(d: {
     return waysPrompt({
       work: { title },
       known: knownText(known),
+      ...notWantedText(brainId),
       only: 'review',
       review: lines.map((l) => `[${l.n}] **${l.who}:** ${l.text}`).join('\n'),
     });
@@ -709,7 +723,8 @@ export function createWaysHooks(d: {
               })),
             }
           : {}),
-        ...(bot ? { only: 'used' } : {}),
+        // A bot's work teaches no way.
+        ...(bot ? { only: 'used' } : notWantedText(job.brainId)),
         session: digest.text,
       });
     },
@@ -748,17 +763,19 @@ export function createWaysHooks(d: {
       const known = new Map(
         [...b.known].map(([key, w]) => [key, isWayPath(key) ? w.steps : null]),
       );
+      // As it is now: a way left out while the job ran is not wanted either.
+      const notWanted = notWantedOf(job.brainId);
       let read: { ways: LearnedWay[]; used: UsedWay[] } | null;
       if (b.mode === 'review') {
-        const ways = reviewAnswer(raw, { known, lines });
-        read = ways && { ways, used: [] };
+        const found = reviewAnswer(raw, { known, lines, notWanted });
+        read = found && { ways: found.ways, used: [] };
       } else {
         const given = new Map([...b.given].map(([page, g]) => [page, g.shown]));
         if (b.work.by === 'bot') {
           // Ways it names all the same are not even read.
           const used = usedAnswer(raw, { given, lines });
           read = used && { ways: [], used };
-        } else read = waysAnswer(raw, { known, lines, given });
+        } else read = waysAnswer(raw, { known, lines, given, notWanted });
       }
       if (!read) throw new Error(WAYS_NO_ANSWER);
       // What the answer does not say of a known way is as it was.

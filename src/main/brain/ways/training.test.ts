@@ -1083,6 +1083,26 @@ describe('the look', () => {
     expect(t.queue.staged('b1')).toEqual([]);
   });
 
+  it('remembers the new ways a person left out, whatever showed them, on this computer only', async () => {
+    const t = await withA();
+    const finish = await stage(t, 'w1', [way('b'), way('c'), way('d', PAGE)]);
+    const trained = await stage(t, 'w2', [way('e')], 'training');
+    await t.queue.reviewDone('b1', 'w3', { title: 'w3', ways: [way('f')] });
+    const review = t.queue.staged('b1').at(-1)!.ways[0].id;
+    const [b, c, d] = finish;
+    await t.actions.accept(one(), as(b), [c, d, ...trained, review]);
+    const left = ['When c.', 'When e.', 'When f.'];
+    expect(t.queue.notWanted('b1')).toEqual(left);
+    expect(JSON.stringify(t.events)).not.toContain('When');
+    const said = await git.run(brainDir, ['log', '-p', '--format=%B']);
+    for (const when of ['c happens', ...left]) expect(said).not.toContain(when);
+    // By hand, or from another computer, such a way still goes in.
+    const [again] = await stage(t, 'w4', [way('c')]);
+    expect(await t.actions.accept(one(), as(again), [])).toMatchObject({
+      ways: 1,
+    });
+  });
+
   it('does nothing the second time', async () => {
     const t = setup([]);
     const [a, b] = await stage(t, 'w1', [way('a'), way('b')]);

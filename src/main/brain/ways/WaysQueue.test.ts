@@ -659,3 +659,80 @@ describe('the proposals of the weekly look', () => {
     expect(q.staged('b1')).toHaveLength(2);
   });
 });
+
+describe('the new ways a person left out', () => {
+  /** Stages these and leaves them out. */
+  const leaveOut = async (
+    q: WaysQueue,
+    ways: Parameters<WaysQueue['stageDone']>[1]['ways'],
+    brainId = 'b1',
+  ) => {
+    const s = { work: 'w1', title: 'One', from: 'finish' as const, ways };
+    await q.stageDone(brainId, s, []);
+    const ids = q.staged(brainId).flatMap((x) => x.ways.map((w) => w.id));
+    await q.clearStaged(brainId, ids, new Map(), ids);
+  };
+  const saying = (when: string) => ({ ...way, when });
+
+  it('are remembered by their when, per brain, over a restart', async () => {
+    const q = new WaysQueue(file);
+    expect(q.notWanted('b1')).toEqual([]);
+    await leaveOut(q, [saying('it is late'), saying('it is lost')]);
+    await leaveOut(q, [saying('it is odd')], 'b2');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.notWanted('b1')).toEqual(['it is late', 'it is lost']);
+    expect(next.notWanted('b2')).toEqual(['it is odd']);
+  });
+
+  it('are the 10 newest, each once', async () => {
+    const q = new WaysQueue(file);
+    const many = Array.from({ length: 10 }, (_, i) => `case ${i}`);
+    await leaveOut(q, many.map(saying));
+    expect(q.notWanted('b1')).toEqual(many);
+    // Left out again it is the newest.
+    await leaveOut(q, [saying('When  Case 0.')]);
+    expect(q.notWanted('b1')).toEqual([...many.slice(1), 'When  Case 0.']);
+    await leaveOut(q, [saying('case 10')]);
+    expect(q.notWanted('b1')).toEqual([
+      ...many.slice(2),
+      'When  Case 0.',
+      'case 10',
+    ]);
+  });
+
+  it('are neither a change, a sighting nor a merge, nor what was only taken off the list', async () => {
+    const q = new WaysQueue(file);
+    const A = 'wiki/way-a.md';
+    const merge = { keep: A, drop: ['wiki/way-b.md'] };
+    await leaveOut(q, [
+      { ...way, known: A },
+      { ...way, known: A, steps: [] },
+      { ...way, known: A, steps: [], merge },
+    ]);
+    await q.stageDone(
+      'b1',
+      { work: 'w2', title: 'Two', from: 'finish', ways: [way] },
+      [],
+    );
+    await q.clearStaged('b1', [q.staged('b1')[0].ways[0].id]);
+    expect(q.staged('b1')).toEqual([]);
+    expect(q.notWanted('b1')).toEqual([]);
+  });
+
+  it('are none in a file from before, or when they cannot be read; the rest stays', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    const { notWanted, ...before } = JSON.parse(
+      await fs.readFile(file, 'utf8'),
+    );
+    expect(notWanted).toEqual({});
+    for (const old of [before, { ...before, notWanted: 'x' }]) {
+      await fs.writeFile(file, JSON.stringify(old));
+      const next = new WaysQueue(file);
+      await next.load();
+      expect(next.notWanted('b1')).toEqual([]);
+      expect(next.pending()).toHaveLength(1);
+    }
+  });
+});

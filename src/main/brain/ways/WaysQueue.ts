@@ -11,6 +11,7 @@ import {
   StagedSchema,
   type Staged,
   type StagedWay,
+  WAY_FIGURES,
   whenKey,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
@@ -104,6 +105,11 @@ const FileSchema = z.object({
     .catch([]),
   /** Brain id -> the proposals of weekly looks that a person left out (`proposalKey`), the newest last. */
   leftOut: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /**
+   * Brain id -> the `when` of the new ways a person left out, whatever showed them, the newest last: one person's taste,
+   * which stays on this computer.
+   */
+  notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -211,6 +217,21 @@ function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
   });
 }
 
+/** Remembers the new ways among these, which a person left out, each `when` once. */
+function rememberNotWanted(
+  f: File,
+  brainId: string,
+  ways: readonly StagedWay[],
+): void {
+  for (const { known, merge, when } of ways) {
+    if (known !== null || merge) continue;
+    const others = (f.notWanted[brainId] ?? []).filter(
+      (x) => whenKey(x) !== whenKey(when),
+    );
+    f.notWanted[brainId] = [...others, when].slice(-WAY_FIGURES.leftOut);
+  }
+}
+
 /** What a proposal asks: to make one way of these pages, or this `when` for a page. Null for one only seen again. */
 function proposalKey(w: ToStage['ways'][number]): string | null {
   if (w.merge)
@@ -242,6 +263,7 @@ export class WaysQueue {
       watched: [],
       reviews: [],
       leftOut: {},
+      notWanted: {},
     }));
   }
 
@@ -574,6 +596,11 @@ export class WaysQueue {
     return this.store.value.staged[brainId] ?? [];
   }
 
+  /** The `when` of the newest new ways a person left out on this computer (`WAY_FIGURES.leftOut`), the newest last. */
+  notWanted(brainId: string): string[] {
+    return this.store.value.notWanted[brainId] ?? [];
+  }
+
   /** The page an accepted way became, by its `stagedKey`, since Shellie was started. */
   becamePage(key: string): string | undefined {
     return this.became.get(key);
@@ -583,7 +610,7 @@ export class WaysQueue {
    * Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. `pages`: the
    * page each kept way became, by its `stagedKey`, for those still waiting that say the same. One that only says a way
    * was seen again goes with that way when it became no page. `leftOut`: those of them a person said no to; what a
-   * weekly look proposed is not put aside again then.
+   * weekly look proposed is not put aside again then, and the `when` of a new way is kept (`notWanted`).
    */
   async clearStaged(
     brainId: string,
@@ -592,6 +619,13 @@ export class WaysQueue {
     leftOut: string[] = [],
   ): Promise<void> {
     await this.change((f) => {
+      rememberNotWanted(
+        f,
+        brainId,
+        (f.staged[brainId] ?? []).flatMap((s) =>
+          s.ways.filter((w) => leftOut.includes(w.id)),
+        ),
+      );
       const no = (f.staged[brainId] ?? [])
         .filter((s) => s.from === 'reflect')
         .flatMap((s) => s.ways.filter((w) => leftOut.includes(w.id)))

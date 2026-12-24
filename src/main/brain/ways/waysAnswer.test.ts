@@ -55,10 +55,11 @@ const ask = (ways: unknown[]) =>
       lines,
     },
   );
-const NONE = { ways: [], dropped: 1, used: [] };
+const NONE = { ways: [], dropped: 1, notWanted: 0, used: [] };
 const again = (known: string) => ({
   ways: [{ known, when: '', ends: '', steps: [] }],
   dropped: 0,
+  notWanted: 0,
   used: [],
 });
 /** The steps of the one way that is kept. */
@@ -91,6 +92,7 @@ describe('waysAnswer', () => {
         },
       ],
       dropped: 0,
+      notWanted: 0,
       used: [],
     });
   });
@@ -136,7 +138,12 @@ describe('waysAnswer', () => {
       { when: 'When … ?!' },
     ])
       expect(ask([way(over)]), JSON.stringify(over)).toEqual(NONE);
-    expect(ask(['x', null])).toEqual({ ways: [], dropped: 2, used: [] });
+    expect(ask(['x', null])).toEqual({
+      ways: [],
+      dropped: 2,
+      notWanted: 0,
+      used: [],
+    });
   });
 
   it('keeps needs whose every fragment is in a line of the step, `{…}` for any characters', () => {
@@ -441,6 +448,7 @@ describe('waysAnswer', () => {
         },
       ],
       dropped: 0,
+      notWanted: 0,
       used: [],
     });
   });
@@ -644,6 +652,7 @@ describe('waysAnswer', () => {
     expect(waysAnswer({ ways: [] }, o)).toEqual({
       ways: [],
       dropped: 0,
+      notWanted: 0,
       used: [],
     });
   });
@@ -715,7 +724,12 @@ describe('the steps of given ways that were followed', () => {
         { ways: [], used: [{ page: KNOWN, steps: [{ n: 1, lines: [3] }] }] },
         both,
       ),
-    ).toEqual({ ways: [], dropped: 0, used: [{ page: KNOWN, steps: [1] }] });
+    ).toEqual({
+      ways: [],
+      dropped: 0,
+      notWanted: 0,
+      used: [{ page: KNOWN, steps: [1] }],
+    });
   });
 });
 
@@ -749,7 +763,7 @@ describe('reviewAnswer', () => {
         ]),
         lines,
       },
-    );
+    )?.ways;
   const seen = (known: string) => ({ known, when: '', ends: '', steps: [] });
 
   it('keeps a way a comment backs, without a quote or line numbers', () => {
@@ -894,7 +908,7 @@ describe('words copied across the fields of a way', () => {
       reviewAnswer(
         { ways: [entry] },
         { ...o, lines: [{ n: 1, who: 'Reviewer', text: COPIED }] },
-      )?.[0],
+      )?.ways[0],
       waysAnswer(
         { ways: [entry] },
         { ...o, lines: [{ n: 1, who: 'Developer', text: COPIED }] },
@@ -946,5 +960,48 @@ describe('words copied across the fields of a way', () => {
   it('never take a step of the page out of a proposed change', () => {
     for (const way of both({ steps: [part(PAGE[0].do), good] }, true))
       expect(way?.steps.map((s) => s.do)).toEqual([PAGE[0].do, good.do]);
+  });
+});
+
+describe('a way a person did not want', () => {
+  const known = new Map<string, WayStep[] | null>([[KNOWN, PAGE]]);
+  const WHEN = 'An API is not in the repository.';
+
+  it('is dropped from a session and a review, counted apart, and takes no place', () => {
+    const notWanted = ['when an api  is not in the repository', 'x'];
+    const others = ['b', 'c', 'd'].map((when) => way({ when }));
+    const read = waysAnswer(
+      { ways: [way({ when: WHEN }), 'x', ...others] },
+      { known, lines, notWanted },
+    );
+    expect(read?.ways.map((w) => w.when)).toEqual(['b', 'c', 'd']);
+    expect(read).toMatchObject({ dropped: 1, notWanted: 1 });
+    const reviewer: DigestLine[] = [
+      { n: 3, who: 'Reviewer', text: 'Use `/api/orders/{id}/lines` here.' },
+    ];
+    const review = reviewAnswer(
+      { ways: [way({ when: WHEN }), ...others] },
+      { known, lines: reviewer, notWanted },
+    );
+    expect(review?.ways.map((w) => w.when)).toEqual(['b', 'c']);
+    expect(review?.notWanted).toBe(1);
+  });
+
+  it('is told by its when as the agent was given it', () => {
+    const run = 'you run `npm test` on @src/a.ts';
+    expect(
+      waysAnswer(
+        { ways: [way({ when: asPlainWords(run) })] },
+        { known, lines, notWanted: [run] },
+      ),
+    ).toMatchObject({ ways: [], notWanted: 1 });
+  });
+
+  it('does not touch a way the brain has', () => {
+    const o = { known, lines, notWanted: [WHEN] };
+    for (const steps of [[], [step()]])
+      expect(
+        waysAnswer({ ways: [way({ known: KNOWN, steps })] }, o),
+      ).toMatchObject({ ways: [{ known: KNOWN }], notWanted: 0 });
   });
 });

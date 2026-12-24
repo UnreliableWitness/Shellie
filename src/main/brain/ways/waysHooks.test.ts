@@ -1728,3 +1728,100 @@ describe('the weekly look at all ways', () => {
     ]);
   });
 });
+
+describe('what a person did not want', () => {
+  const signals = { signalsReady: () => true };
+  const LEFT = 'It looks odd.';
+  /** Leaves a new way with this `when` out of the look. */
+  const leaveOut = async (queue: WaysQueue, when = LEFT) => {
+    const { quote: _quote, ...words } = way({ when });
+    await queue.stageDone(
+      'b1',
+      { work: 'item-1', title: 'Before', from: 'finish', ways: [words] },
+      [],
+    );
+    const ids = queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id));
+    await queue.clearStaged('b1', ids, new Map(), ids);
+  };
+  const asked = (input: string) =>
+    (given(input) as { notWanted?: string[] }).notWanted;
+
+  it('is told to the next job of a session, whose answer with the same is dropped', async () => {
+    const events: unknown[] = [];
+    const t = setup(() => answer([way({ when: 'it looks  odd' }), way()]), {
+      hooks: { ...signals, event: (...e) => events.push(e) },
+    });
+    await leaveOut(t.queue);
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(asked(t.calls[0].input)).toEqual(['When It looks odd']);
+    expect(t.queue.staged('b1').flatMap((s) => s.ways)).toMatchObject([
+      { when: NO_API },
+    ]);
+    // Only in the queue's own list and what the agent was asked.
+    expect(await status()).toBe('');
+    expect(JSON.stringify([t.ended, t.seen, events])).not.toMatch(
+      /looks\s+odd/i,
+    );
+    expect(t.ended[0].input).toBe('{"work":"item-7"}');
+  });
+
+  it('is told to a review, and nothing left out while a job runs is staged', async () => {
+    const when = 'an export gets another column';
+    const steps = [
+      { do: 'Add it last.', needs: '', outside: false, lines: [1] },
+    ];
+    let queue: WaysQueue;
+    const t = setup(
+      async () => {
+        await leaveOut(queue, when);
+        return answer([{ known: null, when, ends: '', steps }]);
+      },
+      {
+        hooks: {
+          ...signals,
+          comments: async () => ({
+            comments: [{ text: 'Put the column at the end.', file: null }],
+            repoIds: [],
+          }),
+        },
+      },
+    );
+    queue = t.queue;
+    await leaveOut(t.queue);
+    const review: ReviewWork = {
+      brainId: 'b1',
+      work: 'item-7',
+      title: 'Orders import',
+      taskId: 't1',
+      buildId: null,
+      by: 'person',
+      since: '2026-12-20T09:00:00.000Z',
+    };
+    await t.queue.unwatch(review, review);
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(asked(t.calls[0].input)).toEqual(['When It looks odd']);
+    expect(t.ended[0].status).toBe('done');
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('is left out of the weekly look, of a prompt with none, and of skills from before 26', async () => {
+    await have(NO_API);
+    await have('Two');
+    const none = setup(() => answer([]), { hooks: signals });
+    await none.hooks.learn(work());
+    await none.done(1);
+    expect(asked(none.calls[0].input)).toBeUndefined();
+    await leaveOut(none.queue);
+    await none.hooks.reflectPass('b1');
+    await none.done(2);
+    expect(none.calls[1].input).not.toMatch(/looks odd/i);
+
+    const old = setup(() => answer([way({ when: LEFT })]));
+    await old.hooks.learn(work({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await old.done(1);
+    expect(asked(old.calls[0].input)).toBeUndefined();
+    expect(old.queue.staged('b1')).toHaveLength(1);
+  });
+});

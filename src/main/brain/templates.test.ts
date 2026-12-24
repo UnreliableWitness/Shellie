@@ -1015,6 +1015,7 @@ describe('templates v23: ways of working', () => {
         { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
       ],
       dropped: 0,
+      notWanted: 0,
       used: [{ page: 'wiki/way-correct-a-status.md', steps: [1, 3] }],
     });
   });
@@ -1060,7 +1061,7 @@ describe('templates v23: ways of working', () => {
             text: 'Do not round here: `formatMoney(cents)` does that when it is shown.',
           },
         ],
-      }),
+      })?.ways,
     ).toEqual([
       {
         ...ways[0],
@@ -1126,6 +1127,13 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('`costly`');
     expect(skill).toContain('`given` is 5 or more and `followed` is 0');
     expect(skill).toContain('keep the cheaper and faster');
+  });
+
+  it('is told what a person did not want', () => {
+    expect(skill).toContain('`notWanted`');
+    expect(skill).toContain(
+      'A person did not want these. Do not propose a way for the same situation.',
+    );
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {
