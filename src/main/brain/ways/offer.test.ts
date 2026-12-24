@@ -5,7 +5,7 @@ import {
   WAY_LIMITS,
   type WayRow,
 } from '../../../shared/ways';
-import { waysFor, waysText } from './offer';
+import { botWayPage, waysFor, waysText } from './offer';
 
 const steps = (what: string): WayRow['steps'] => [
   { do: what, needs: '', outside: false },
@@ -220,12 +220,12 @@ Ends well when the totals match.
     expect(text).not.toContain('reaches another system');
   });
 
-  it('marks what reaches another system for a bot, without what it needs', () => {
+  it('marks what reaches another system for a bot, without a word of it', () => {
     const text = waysText(given, { bot: true });
     expect(text).toContain(
-      '2. (Not yours to do: it reaches another system.) Compare with the invoices.\nEnds well when',
+      '2. (Not yours to do: this step reaches another system.)\nEnds well when',
     );
-    expect(text).not.toContain('GET /invoices');
+    expect(text).not.toMatch(/GET \/invoices|Compare/);
   });
 
   it('tells only a bot to leave every other system alone', () => {
@@ -264,7 +264,7 @@ Ends well when the totals match.
     );
     const text = waysText([w], { bot: true });
     expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Open ….\n3. Test.\n   Needs: `npm test`\n',
+      '1. (Not yours to do: this step reaches another system.)\n2. (Not yours to do: this step reaches another system.)\n3. Test.\n   Needs: `npm test`\n',
     );
     expect(waysText([w])).toContain('Needs: `curl https://billing.test/x`');
   });
@@ -291,7 +291,30 @@ Ends well when the totals match.
     expect(waysText(person, { bot: true })).toBe('');
   });
 
-  it("gives a bot no command of an outside step's text, nor what it needs", () => {
+  it.each([
+    [
+      'a command without backticks',
+      'Send *(reaches another system)* with curl -X POST https://api.test/x -d @f.',
+    ],
+    ['one that nobody marked', 'Send it with curl -X POST https://api.test/x.'],
+    [
+      'backticks in backticks',
+      'Send ``a `curl -X POST x` b`` now. *(reaches another system)*',
+    ],
+  ])('gives a bot no word of an outside step: %s', (_, what) => {
+    const [w] = waysFor(
+      fromPage(`1. ${what}\n2. Test.`),
+      ['the billing export'],
+      { bot: true },
+    );
+    const lines = `1. (Not yours to do: this step reaches another system.)\n2. Test.\n`;
+    expect(waysText([w], { bot: true })).toContain(lines);
+    expect(botWayPage(w)).toContain(lines);
+    for (const text of [waysText([w], { bot: true }), botWayPage(w)])
+      expect(text).not.toMatch(/curl|Send/);
+  });
+
+  it("gives a bot no word of an outside step's text, nor what it needs", () => {
     const hand = waysFor(
       fromPage(
         '1. Ask. Needs: `curl x` *(reaches another system)*\n2. Send *(reaches another system)* with `curl y`.',
@@ -301,7 +324,7 @@ Ends well when the totals match.
     );
     const text = waysText(hand, { bot: true });
     expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Send with ….\n',
+      '1. (Not yours to do: this step reaches another system.)\n2. (Not yours to do: this step reaches another system.)\n',
     );
     expect(text).not.toContain('curl');
   });

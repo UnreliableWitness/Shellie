@@ -131,7 +131,7 @@ const isBacked = (
 /** Whether a step reaches another system whatever its answer says: it was a fetch, or its words hold an address. */
 const reachesOut = (words: string, lines: readonly DigestLine[]): boolean =>
   words.includes('://') ||
-  lines.some((l) => l.who === 'Ran' && /^WebFetch\b/.test(l.text));
+  lines.some((l) => l.who === 'Ran' && /^webfetch\b/i.test(l.text));
 
 /** This many words in a row that the person typed are their sentence, not a way in general words. */
 const COPIED_WORDS = 8;
@@ -267,7 +267,8 @@ export function waysAnswer(
             ]
           : [{ step: had, own: false }];
       }
-      if (!holdsUp(s) || !isBacked(s.do, WAY_LIMITS.step, s.lines)) return [];
+      if (!holdsUp(s) || !isBacked(s.do, WAY_LIMITS.step, allBacking))
+        return [];
       const needs = backed ? s.needs : '';
       const step = {
         do: clip(s.do, WAY_LIMITS.step),

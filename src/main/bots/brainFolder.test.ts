@@ -99,7 +99,7 @@ describe('placeBrain', () => {
     });
     const text = await fs.readFile(path.join(dest, 'ways.md'), 'utf8');
     expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask the billing API.',
+      '1. (Not yours to do: this step reaches another system.)\n',
     );
     expect(text).not.toContain('GET /invoices');
   });
@@ -131,9 +131,9 @@ describe('placeBrain', () => {
       expect(text).toContain('title: The billing export changes\n');
       expect(text).toContain('When the billing export changes');
       expect(text).toContain(
-        '1. (Not yours to do: it reaches another system.)',
+        '1. (Not yours to do: this step reaches another system.)\n',
       );
-      expect(text).not.toMatch(/curl|\u200B|Old|\*\(/);
+      expect(text).not.toMatch(/curl|Ask|\u200B|Old|\*\(/);
       expect(text).toContain(
         '2. Run the tests.\n   Needs: `npm test`\nEnds well when the totals match.\n',
       );

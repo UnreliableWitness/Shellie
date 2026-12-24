@@ -293,7 +293,7 @@ describe('waysAnswer', () => {
     expect(r?.ways).toHaveLength(1);
   });
 
-  it('drops a step whose `do` holds a command that is not in its lines', () => {
+  it('drops a step whose `do` holds a command nobody typed or ran', () => {
     const kept = (what: string, over = {}) =>
       stepsFor(step({ do: what, needs: '', ...over }), step({ do: 'Stays.' }))
         ?.map((s) => s.do)
@@ -302,14 +302,16 @@ describe('waysAnswer', () => {
     expect(kept(ran)).toEqual([ran]);
     for (const what of [
       'Run `npm run deploy:prod` first.',
-      // In another line of the session, not one of the step.
-      'Run `npm test` first.',
+      // Only the agent said it.
+      'Run `git add -p` first.',
       'Run `curl -s first.',
       // The cut would go through the command.
       `${'d '.repeat(95)}\`curl -s https://shop.example.test\``,
     ])
       expect(kept(what), what).toEqual([]);
-    expect(kept('Run `npm test` first.', { lines: [4] })).toHaveLength(1);
+    // In another line than the step's own; the step still needs one.
+    expect(kept('Run `npm test` first.')).toHaveLength(1);
+    expect(kept('Run `npm test` first.', { lines: [2] })).toEqual([]);
   });
 
   it('drops a new way whose `when` holds a command nobody typed or ran', () => {
@@ -352,6 +354,8 @@ describe('waysAnswer', () => {
     const curl = 'Bash: curl -s https://shop.example.test/api/orders';
     expect(outside({}, fetched)).toBe(true);
     expect(outside({ lines: [1, 3], outside: undefined }, fetched)).toBe(true);
+    // As OpenCode names it, when it had no address to show.
+    expect(outside({}, 'webfetch')).toBe(true);
     const address = '`https://shop.example.test/api/{what}`';
     expect(outside({ needs: address }, curl)).toBe(true);
     expect(outside({ do: `Call ${address}.` }, curl)).toBe(true);

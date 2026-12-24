@@ -969,7 +969,7 @@ describe('the task of a build', () => {
     );
     await setup.setupDone(own.id, x.never);
     expect(x.taskMd(built.id)).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask the shop API.',
+      '1. (Not yours to do: this step reaches another system.)',
     );
     expect(x.taskMd(own.id)).toContain('1. Ask the shop API.');
   });

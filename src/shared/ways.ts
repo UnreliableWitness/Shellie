@@ -94,7 +94,7 @@ const MARKS = /\s*([*_]+)\(reaches another system\)\1(?:\.$)?/gi;
  * The mark anywhere in a step, with its emphasis or without. A step that holds it reaches another system, wherever it
  * stands: a person edits pages by hand.
  */
-export const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
+const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
 
 /** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
 export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>

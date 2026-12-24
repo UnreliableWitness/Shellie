@@ -224,7 +224,7 @@ describe('brain context', () => {
       expect(person).not.toContain('Not yours to do');
       const bot = (await run(taskMd, true)).md;
       expect(bot).toContain(
-        '1. (Not yours to do: it reaches another system.) Ask the billing API.\n',
+        '1. (Not yours to do: this step reaches another system.)\n',
       );
       expect(bot).not.toContain('GET /invoices');
     });
