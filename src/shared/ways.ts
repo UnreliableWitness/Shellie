@@ -81,11 +81,9 @@ export const whenOf = (s: string): string =>
 export const saysWhen = (when: string): boolean =>
   /[\p{L}\p{N}]/u.test(whenOf(withoutHidden(when)));
 
-/** Whether two `when`s say the same, whatever their case, spacing and end marks. */
-export const sameWhen = (a: string, b: string): boolean => {
-  const [x, y] = [a, b].map((s) => whenOf(withoutHidden(s)).toLowerCase());
-  return x === y;
-};
+/** A `when` as it is compared: whatever its case, spacing and end marks. */
+export const whenKey = (when: string): string =>
+  whenOf(withoutHidden(when)).toLowerCase();
 
 /** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
 export const wayLine = (s: string, max: number): string =>
@@ -447,6 +445,13 @@ const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
   timeOf(u.at) > timeOf(changed);
+
+/** The uses of these pages, each piece of work once, of work done since the way last `changed`. */
+export const usesSince = (
+  pages: readonly string[],
+  uses: readonly WayUse[],
+  changed: string | null,
+): WayUse[] => usesOf(pages, uses).filter((u) => isSince(u, changed));
 
 /**
  * The record of the way on `page`, which has `stepCount` steps now and last `changed` then. Uses of the pages `merged`

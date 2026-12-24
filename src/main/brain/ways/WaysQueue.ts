@@ -8,10 +8,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   joinGiven,
-  sameWhen,
   StagedSchema,
   type Staged,
   type StagedWay,
+  whenKey,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
@@ -94,6 +94,8 @@ const FileSchema = z.object({
   reviews: z
     .array(ReviewSchema.extend({ unread: z.number(), failures: z.number() }))
     .catch([]),
+  /** Brain id -> the proposals of weekly looks that a person left out (`proposalKey`), the newest last. */
+  leftOut: z.record(z.string(), z.array(z.string())).default({}).catch({}),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -101,6 +103,9 @@ type File = z.infer<typeof FileSchema>;
 const MAX_FAILURES = 2;
 /** After this many failed fetches of its comments a review is let go of. */
 const MAX_UNREAD = 3;
+
+/** So many left out proposals are remembered per brain. */
+const MAX_LEFT_OUT = 200;
 
 /** Whose sessions a piece of work is about. */
 export type WorkBy = NonNullable<WorkToLearn['by']>;
@@ -198,19 +203,17 @@ function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
   });
 }
 
-/** Whether two proposals ask the same: to make one way of the same pages, or the same `when` for a page. */
-function isSameProposal(a: ToStage['ways'][number], b: typeof a): boolean {
-  if (a.merge || b.merge)
-    return (
-      a.merge?.keep === b.merge?.keep &&
-      isDeepStrictEqual(new Set(a.merge?.drop), new Set(b.merge?.drop))
-    );
-  return (
-    a.known === b.known &&
-    a.steps.length > 0 &&
-    b.steps.length > 0 &&
-    sameWhen(a.when, b.when)
-  );
+/** What a proposal asks: to make one way of these pages, or this `when` for a page. Null for one only seen again. */
+function proposalKey(w: ToStage['ways'][number]): string | null {
+  if (w.merge)
+    return JSON.stringify([
+      'merge',
+      w.merge.keep,
+      ...[...new Set(w.merge.drop)].sort(),
+    ]);
+  return w.steps.length
+    ? JSON.stringify(['when', w.known, whenKey(w.when)])
+    : null;
 }
 
 export class WaysQueue {
@@ -230,6 +233,7 @@ export class WaysQueue {
       byHand: {},
       watched: [],
       reviews: [],
+      leftOut: {},
     }));
   }
 
@@ -507,7 +511,7 @@ export class WaysQueue {
 
   /**
    * Puts what a weekly look proposes aside for a person's look, under one entry per week, without what waits already,
-   * from any week or work; how many were added.
+   * from any week or work, and what a person left out before; how many were added.
    */
   async stageReflect(
     brainId: string,
@@ -516,12 +520,14 @@ export class WaysQueue {
     let added = 0;
     await this.change((f) => {
       const waiting = f.staged[brainId] ?? [];
-      const fresh = ways.filter(
-        (w) => !waiting.some((s) => s.ways.some((x) => isSameProposal(x, w))),
-      );
+      const had = new Set<string | null>([
+        ...(f.leftOut[brainId] ?? []),
+        ...waiting.flatMap((s) => s.ways.map(proposalKey)),
+      ]);
+      const fresh = ways.filter((w) => !had.has(proposalKey(w)));
       added = fresh.length;
-      const had = waiting.find((s) => s.from === 'reflect' && s.work === work);
-      if (had) had.ways.push(...fresh.map((w) => ({ ...w, id: shortId() })));
+      const week = waiting.find((s) => s.from === 'reflect' && s.work === work);
+      if (week) week.ways.push(...fresh.map((w) => ({ ...w, id: shortId() })));
       else stage(f, brainId, { work, title, from: 'reflect', ways: fresh });
     });
     return added;
@@ -539,14 +545,24 @@ export class WaysQueue {
   /**
    * Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. `pages`: the
    * page each kept way became, by its `stagedKey`, for those still waiting that say the same. One that only says a way
-   * was seen again goes with that way when it became no page.
+   * was seen again goes with that way when it became no page. `leftOut`: those of them a person said no to; what a
+   * weekly look proposed is not put aside again then.
    */
   async clearStaged(
     brainId: string,
     ids: string[],
     pages: ReadonlyMap<string, string> = new Map(),
+    leftOut: string[] = [],
   ): Promise<void> {
     await this.change((f) => {
+      const no = (f.staged[brainId] ?? [])
+        .filter((s) => s.from === 'reflect')
+        .flatMap((s) => s.ways.filter((w) => leftOut.includes(w.id)))
+        .flatMap((w) => proposalKey(w) ?? []);
+      if (no.length)
+        f.leftOut[brainId] = [
+          ...new Set([...(f.leftOut[brainId] ?? []), ...no]),
+        ].slice(-MAX_LEFT_OUT);
       const waiting = new Set<string>();
       f.staged[brainId] = (f.staged[brainId] ?? [])
         .filter((s) => !ids.includes(s.id))

@@ -11,9 +11,9 @@
 import { clip, oneLine } from '../../../shared/text';
 import {
   sameSteps,
-  sameWhen,
   saysWhen,
   WAY_LIMITS,
+  whenKey,
   withoutHidden,
   type WayRow,
   type WayStep,
@@ -413,7 +413,7 @@ export function sharperWhen(
     way.steps.length > 0 &&
     saysWhen(when) &&
     when.length <= WAY_LIMITS.when &&
-    !sameWhen(comparable(when), comparable(way.when)) &&
+    whenKey(comparable(when)) !== whenKey(comparable(way.when)) &&
     isBacked(when, WAY_LIMITS.when, own)
     ? when
     : null;

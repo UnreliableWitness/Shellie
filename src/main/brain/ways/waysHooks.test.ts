@@ -19,6 +19,7 @@ import {
   readWays,
   saveWay,
   setWay,
+  wayPageText,
 } from './store';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
 import { WaysQueue, type ReviewWork, type WorkToLearn } from './WaysQueue';
@@ -1534,6 +1535,41 @@ describe('the weekly look at all ways', () => {
     });
     await expect(t.hooks.reflectPass('b1')).rejects.toThrow('disk');
     expect(t.runner.jobs('b1')).toEqual([]);
+  });
+
+  it('of many ways only takes proposals about those it showed', async () => {
+    await fs.mkdir(path.join(dir, 'wiki'), { recursive: true });
+    const all = Array.from({ length: 60 }, (_, i) => `wiki/way-${100 + i}.md`);
+    const steps = Array.from({ length: 8 }, () => ({
+      do: 'd'.repeat(200),
+      needs: 'n'.repeat(300),
+      outside: false,
+    }));
+    for (const page of all)
+      await fs.writeFile(
+        path.join(dir, page),
+        wayPageText({ when: page, steps, ends: '', today: '2026-12-24' }),
+      );
+    let hidden = '';
+    const t = await looking((input) => {
+      const { ways } = JSON.parse(input.slice('/ways '.length)) as {
+        ways: { page: string }[];
+      };
+      const seen = ways.map((w) => w.page);
+      hidden = all.find((page) => !seen.includes(page))!;
+      return JSON.stringify({
+        merge: [{ keep: seen[0], drop: [hidden] }],
+        sharper: [hidden, seen[1]].map((page) => ({ page, when: 'it is so' })),
+      });
+    });
+    await t.hooks.reflectPass('b1');
+    await t.done(1);
+    expect(t.calls[0].input.length).toBeLessThanOrEqual(60_000);
+    expect(hidden).toMatch(/^wiki/);
+    const [entry] = t.queue.staged('b1');
+    expect(entry.ways).toHaveLength(1);
+    expect(entry.ways[0]).toMatchObject({ when: 'it is so' });
+    expect(entry.ways[0].known).not.toBe(hidden);
   });
 
   it('proposes nothing about a way that changed while it ran', async () => {

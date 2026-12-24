@@ -1072,6 +1072,7 @@ describe('templates v23: ways of working', () => {
   it('looks at all ways once a week, with an answer that Shellie keeps whole', () => {
     expect(skill).toContain('`"only":"reflect"`');
     expect(skill).toContain('At most 5 proposals');
+    expect(skill).toContain('only of work done since the way last changed');
     expect(skill).toContain('a way with `"stays":true` is never in `drop`');
     const json = [...skill.matchAll(/```json\n(.*)\n```/g)][2][1];
     const { merge, sharper } = JSON.parse(json) as {

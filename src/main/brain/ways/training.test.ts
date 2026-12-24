@@ -1235,6 +1235,26 @@ describe('the look', () => {
       ]);
     });
 
+    it('of the weekly look, left out, is not proposed again; one whose page was removed may be', async () => {
+      const t = await withThree();
+      const week = {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [
+          merge(PAGE, B),
+          { ...way('a', PAGE), when: 'a happens' },
+          { ...way('c', C), when: 'c happens' },
+        ],
+      };
+      await t.queue.stageReflect('b1', week);
+      // The look drops what is about a removed page by itself: nobody said no to it.
+      await t.actions.set(one(), C, 'removed');
+      await t.actions.accept(one(), [], waiting(t));
+      expect(waiting(t)).toEqual([]);
+      expect(await t.queue.stageReflect('b1', week)).toBe(1);
+      expect(t.queue.staged('b1')[0].ways).toMatchObject([{ known: C }]);
+    });
+
     it('left out, it changes nothing', async () => {
       const t = await withThree();
       const [m] = await stage(t, 'merges', [merge(PAGE, B)]);

@@ -563,7 +563,13 @@ export function createWaysActions(
         }
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length) return { counts: null, left: left.size };
-        await d.queue.clearStaged(b.id, cleared, became);
+        // What is about a page that went is dropped by the look itself: nobody said no to it.
+        const leftOut = dropped.filter((id) => {
+          const known = byId.get(id)?.known ?? null;
+          const state = known === null ? undefined : states.get(known);
+          return state !== 'removed' && state !== 'gone';
+        });
+        await d.queue.clearStaged(b.id, cleared, became, leftOut);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))

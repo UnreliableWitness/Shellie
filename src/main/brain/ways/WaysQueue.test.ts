@@ -556,6 +556,54 @@ describe('the proposals of the weekly look', () => {
     ]);
   });
 
+  it('are never put aside again once a person left them out, over a restart too', async () => {
+    const q = new WaysQueue(file);
+    const all = [
+      merge(A, B, C),
+      merge(B, C),
+      sharper(A, 'it is late'),
+      sharper(B, 'it is late'),
+    ];
+    await q.stageReflect('b1', { ...WEEK, ways: all });
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    // The first and the third left out, the others taken.
+    await q.clearStaged('b1', ids, new Map(), [ids[0], ids[2]]);
+    const next = new WaysQueue(file);
+    const later = { ...WEEK, work: 'reflect-2026-w53' };
+    expect(
+      await next.stageReflect('b1', {
+        ...later,
+        ways: [merge(A, C, B), sharper(A, 'It is late.'), ...all],
+      }),
+    ).toBe(2);
+    expect(next.staged('b1')[0].ways).toMatchObject([all[1], all[3]]);
+    // Another brain's are its own.
+    expect(await next.stageReflect('b2', { ...later, ways: all })).toBe(4);
+  });
+
+  it('remembers the 200 newest that were left out', async () => {
+    const q = new WaysQueue(file);
+    const many = Array.from({ length: 201 }, (_, i) => sharper(A, `case ${i}`));
+    await q.stageReflect('b1', { ...WEEK, ways: many });
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    await q.clearStaged('b1', ids, new Map(), ids);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: many })).toBe(1);
+    expect(q.staged('b1')[0].ways).toMatchObject([{ when: 'case 0' }]);
+  });
+
+  it('remembers nothing of what sessions showed', async () => {
+    const q = new WaysQueue(file);
+    const change = sharper(A, 'it is late');
+    await q.stageDone(
+      'b1',
+      { work: 'w1', title: 'One', from: 'finish', ways: [change] },
+      [],
+    );
+    const ids = q.staged('b1')[0].ways.map((w) => w.id);
+    await q.clearStaged('b1', ids, new Map(), ids);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: [change] })).toBe(1);
+  });
+
   it('are not the same as a way seen again, and leave what else waits alone', async () => {
     const q = new WaysQueue(file);
     await q.stageDone(

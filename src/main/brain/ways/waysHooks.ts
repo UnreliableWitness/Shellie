@@ -54,6 +54,7 @@ import {
   reflectAnswer,
   reflectPrompt,
   reflectWork,
+  weekOf,
 } from './reflect';
 import {
   joinUsed,
@@ -612,16 +613,16 @@ export function createWaysHooks(d: {
   ): Promise<JobPrompt> => {
     const dir = d.brainDir(job.brainId);
     const [ways, uses] = await Promise.all([readWays(dir), readUses(dir)]);
-    const prompt = reflectPrompt(ways, uses);
-    if (prompt === null) return { skip: TOO_FEW };
+    const look = reflectPrompt(ways, uses, weekOf(work));
+    if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
       mode: 'reflect',
       jobId: job.id,
       work,
-      shown: new Map(ways.map((w) => [w.page, w])),
+      shown: new Map(look.shown.map((w) => [w.page, w])),
       rights: await noTools(job.brainId),
     });
-    return prompt;
+    return look.prompt;
   };
 
   /** Reviews whose job failed or was stopped: not tried again before Shellie is started anew. */
