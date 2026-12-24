@@ -22,6 +22,7 @@ import {
 } from '../../../shared/ways';
 import { quoteWho } from '../../dreams/evidence';
 import type { DigestLine } from '../../sessions/workDigest';
+import { isFileLine, isLocalCommand, isLocalRun } from './localWork';
 import { isOutside } from './offer';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
@@ -39,7 +40,7 @@ export type LearnedWay = {
 /**
  * Why an entry of an answer was dropped, each entry once: nothing it may rest on backs it (also a page it was not
  * given), it repeats what a person wrote, it is past how many or how long there may be, it does not say when, or a
- * person left it out before.
+ * person left it out before or pinned the way it would change.
  */
 export type DropReason =
   | 'noBacking'
@@ -471,6 +472,33 @@ const hasOutside = (entry: unknown, lines: readonly DigestLine[]): boolean => {
   );
 };
 
+/**
+ * Whether an entry of a bot has a step that is not local work as answered: it reaches another system, names a line of
+ * what ran that `localWork.ts` does not know, or has something between backticks that is no such command.
+ */
+const leavesLocal = (entry: unknown, lines: readonly DigestLine[]): boolean => {
+  const ran = new Map(
+    lines.filter((l) => l.who === 'Ran').map((l) => [l.n, l]),
+  );
+  return (
+    hasOutside(entry, lines) ||
+    listOf(fieldsOf(entry).steps).some((step) => {
+      const s = fieldsOf(step);
+      return (
+        !isLocalText(plain(s.do)) ||
+        !isLocalText(plain(s.needs)) ||
+        listOf(s.lines).some((n) => {
+          const line = ran.get(wholeNumber(n) ?? 0);
+          return line !== undefined && !isLocalRun(line) && !isFileLine(line);
+        })
+      );
+    })
+  );
+};
+/** Whether all that stands between backticks in a text is a command that is local work. */
+const isLocalText = (text: string): boolean =>
+  isPaired(text) && fragmentsOf(text).every(isLocalCommand);
+
 /** What a situation is told apart by; the agent was given it as plain words. */
 const keyOf = (when: string): string => whenKey(comparable(when));
 
@@ -535,8 +563,10 @@ function firstOf(
  *
  * `own`: the agent was asked for its own routes too. One that says so needs no quote; each step rests on a line of what
  * ran instead, and so does what stands between backticks. It is a new way or a change: that the agent did by itself what
- * the brain has is no reason to count that way as seen. `bot`: the session is a bot's, of which no other way is read, and
- * none with a step that reaches another system.
+ * the brain has is no reason to count that way as seen. It repeats eight words in a row of nothing in `about` either, what
+ * the work item and the uncut instructions say, and there what stands between backticks counts as words. It never changes
+ * a way of `pinned`. `bot`: the session is a bot's, of which no other way is read; its route rests on commands that are
+ * local work (`localWork.ts`), and one with any step that is not is left out whole.
  */
 export function waysAnswer(
   raw: unknown,
@@ -547,6 +577,8 @@ export function waysAnswer(
     notWanted?: readonly string[];
     own?: boolean;
     bot?: boolean;
+    about?: readonly string[];
+    pinned?: ReadonlySet<string>;
   },
 ): {
   ways: LearnedWay[];
@@ -581,18 +613,29 @@ export function waysAnswer(
   });
   const judgeOwn = judgeOf({
     known: o.known,
-    backing: o.lines.filter((l) => l.who === 'Ran'),
-    written: typed,
-    counted: outsideBackticks,
+    backing: o.lines.filter((l) => (o.bot ? isLocalRun(l) : l.who === 'Ran')),
+    written: [
+      ...typed,
+      ...(o.about ?? []).map((text): DigestLine => ({
+        n: 0,
+        who: 'Developer',
+        text,
+      })),
+    ],
+    counted: (needs) => needs,
   });
   const ownWay = (entry: unknown): LearnedWay | DropReason => {
-    if (o.bot && hasOutside(entry, o.lines)) return 'noBacking';
+    if (o.bot && leavesLocal(entry, o.lines)) return 'noBacking';
     const found = judgeOwn(entry);
     if (typeof found === 'string') return found;
-    // Without steps it says only that a known way was seen; a step it keeps of that way's page may reach out too.
-    return !found.steps.length || (o.bot && found.steps.some(isOutside))
-      ? 'noBacking'
-      : { ...found, own: true };
+    // A step it keeps of a known way's page may reach out too.
+    const isLeaving = (s: WayStep) =>
+      isOutside(s) || !isLocalText(`${s.do} ${s.needs}`);
+    // Without steps it says only that a known way was seen.
+    if (!found.steps.length || (o.bot && found.steps.some(isLeaving)))
+      return 'noBacking';
+    if (found.known !== null && o.pinned?.has(found.known)) return 'notWanted';
+    return { ...found, own: true };
   };
   const found = firstOf(
     entries,

@@ -11,7 +11,8 @@
  *
  * From skills 27 on it also asks which route the agent took unasked (`own`), of a bot's work too. What it finds is held on
  * this computer until the work ended good (`ends.ts`), and only then waits for a look; so it is asked only of work whose
- * end can be asked, and not when a person said not to learn from it.
+ * end can be asked, and not when a person said not to learn from it. A pinned way is never changed by it, a bot's rests on
+ * local work alone (`localWork.ts`), and none repeats the work item's words.
  *
  * Of work whose reviewers asked for a change it is run once more, on their comments alone (`only: 'review'`): what they
  * asked becomes a way that waits for a look. The comments are fetched when the job is prepared.
@@ -243,6 +244,8 @@ type SessionRun = Prepared & {
   given: Map<string, { then: number; shown: number }>;
   /** The agent was asked for its own routes too. */
   own: boolean;
+  /** What none of those may repeat: the work item, and what was typed or asked by Shellie, uncut. In memory only. */
+  about: string[];
 };
 /** A run on what its reviewers wrote. */
 type ReviewRun = Prepared & { mode: 'review'; work: ReviewWork };
@@ -263,6 +266,8 @@ export function createWaysHooks(d: {
   queue: WaysQueue;
   /** The turns of the work's sessions, those that can no longer be found left out. */
   turns: (w: WorkToLearn) => Promise<WorkTurn[][]>;
+  /** What the brief of the work's task has of its work item, '' when it is gone (`itemTextOf`); absent: only its title. */
+  itemText?: (w: WorkToLearn) => Promise<string>;
   /** The stored secrets of these repositories; null when there are none. */
   matcher: (repoIds: string[]) => LeakMatcher | null;
   /** Whether the brain's skills say which steps of given ways were followed (`usesReady`). */
@@ -799,9 +804,8 @@ export function createWaysHooks(d: {
         await d.queue.done(work.brainId, work.work, idsOf(work), workBy(work));
         return { skip: why };
       };
-      const digest = await workDigest(work.title, await d.turns(work), mask, {
-        bot,
-      });
+      const turns = await d.turns(work);
+      const digest = await workDigest(work.title, turns, mask, { bot });
       if (digest === null) return skip(TOO_SHORT);
       const title = mask(work.title);
       const rights = await noTools(job.brainId);
@@ -840,6 +844,15 @@ export function createWaysHooks(d: {
           ]),
         ),
         own,
+        about: own
+          ? [
+              title,
+              (await d.itemText?.(work)) ?? '',
+              ...turns
+                .flat()
+                .flatMap((t) => (t.who === 'Developer' ? [t.text] : [])),
+            ]
+          : [],
         lines: digest.lines,
         rights,
       });
@@ -906,13 +919,20 @@ export function createWaysHooks(d: {
         read = found && { ...found, used: [] };
       } else {
         const given = new Map([...b.given].map(([page, g]) => [page, g.shown]));
-        const { own } = b;
+        const { own, about } = b;
+        // As they are now, as what is not wanted.
+        const pinned = new Set(
+          own
+            ? (await readWayPages(d.brainDir(job.brainId))).flatMap((w) =>
+                w.state === 'pinned' ? [w.page] : [],
+              )
+            : [],
+        );
+        const mine = { known, lines, notWanted, own, about, pinned };
         if (b.work.by === 'bot') {
           // Of the ways it names only its own routes are read, and only when it was asked for them.
           const used = usedAnswer(raw, { given, lines });
-          const found = own
-            ? waysAnswer(raw, { known, lines, notWanted, own, bot: true })
-            : null;
+          const found = own ? waysAnswer(raw, { ...mine, bot: true }) : null;
           const isRead = used ?? (given.size === 0 && found !== null);
           read = isRead
             ? {
@@ -921,7 +941,7 @@ export function createWaysHooks(d: {
                 dropped: found?.dropped ?? noneDropped(),
               }
             : null;
-        } else read = waysAnswer(raw, { known, lines, given, notWanted, own });
+        } else read = waysAnswer(raw, { ...mine, given });
       }
       if (!read) throw new Error(WAYS_NO_ANSWER);
       // What the answer does not say of a known way is as it was.

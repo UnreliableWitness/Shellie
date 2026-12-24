@@ -113,6 +113,8 @@ import { maskFor } from './main/sessions/workDigest';
 import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
+import { taskFileOf } from './main/docs/worktreeFiles';
+import { itemPartOf } from './shared/naming';
 import { workTurnsOf } from './main/brain/ways/workTurns';
 import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
@@ -1711,6 +1713,14 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       queue: waysQueue,
       turns: (w) => workTurns(w.sessions),
+      itemText: async (w) => {
+        const task = w.taskId === undefined ? undefined : taskOf(w.taskId);
+        if (!task) return '';
+        // It goes with its worktree.
+        return itemPartOf(
+          await fs.readFile(taskFileOf(task), 'utf8').catch(() => ''),
+        );
+      },
       matcher: matcherOf,
       usesReady: (id) => {
         const b = brains.get(id);

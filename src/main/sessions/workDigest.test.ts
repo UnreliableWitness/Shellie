@@ -306,6 +306,28 @@ describe('workDigest line numbers', () => {
     });
   });
 
+  it('marks a command that is not shown as it ran: cut, or of several lines', async () => {
+    const digest = (await workDigest(
+      't',
+      [
+        [
+          ...three,
+          ran('Bash: npm test\n'),
+          ran('Bash: npm test\ncurl example.test'),
+          ran(`Bash: npm test ${'x'.repeat(300)}`),
+          agent('a\nb'),
+        ],
+      ],
+      same,
+    ))!;
+    expect(digest.lines.map((l) => l.partial)).toEqual([
+      ...[undefined, undefined, undefined, undefined],
+      true,
+      true,
+      undefined,
+    ]);
+  });
+
   it('skips the number of a line left out for size, and never reuses it', async () => {
     const turns: WorkTurn[] = [...three];
     for (let i = 0; i < 150; i++)

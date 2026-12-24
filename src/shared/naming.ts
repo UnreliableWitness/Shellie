@@ -133,6 +133,15 @@ export function withStateLine(
   return taskMd.slice(0, from) + head + taskMd.slice(to);
 }
 
+/** The work item part of a task.md: its fields, texts and comments, without the brain's Context; '' when it has none. */
+export function itemPartOf(taskMd: string): string {
+  const at = taskMd.search(/^## Work item\r?$/m);
+  if (at < 0) return '';
+  // The last one: the item's own text may have such a heading.
+  const to = taskMd.lastIndexOf('\n## Context: ');
+  return taskMd.slice(at, to < at ? undefined : to);
+}
+
 /** The last line of task.md's head: what follows it (the work item, the brain's Context, notes) is kept on a rewrite. */
 export const TASK_MD_NOTE =
   'This file is written by Shellie and excluded from git. Put notes for the task here.';

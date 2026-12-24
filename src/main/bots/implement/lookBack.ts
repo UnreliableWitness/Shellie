@@ -9,7 +9,7 @@ import { sessionsOf } from './steps';
 /**
  * For `BuildStore.onSaved`: when a build ends for good, its sessions wait to be asked which steps of the ways its task
  * was given they followed and, from skills 27 on, which route of its own the bot took: that is asked of a build that was
- * given no ways too. Once per build, for one that ended never changes state again. The task is read at once: the
+ * given no ways too, when it has a pull request, which tells how that route did. Once per build, for one that ended never changes state again. The task is read at once: the
  * end may take it away. One that is discarded is gone before its build ends, so that is not looked back at. It never
  * fails the save.
  */
@@ -32,7 +32,7 @@ export function createBuildLookBack(d: {
       const ids = new Set([...(task.botSessions ?? []), ...sessionsOf(now)]);
       const brain = d.brainOf(task);
       if (!ids.size || !brain || !usesReady(brain)) return;
-      if (!task.ways?.length && !ownReady(brain)) return;
+      if (!task.ways?.length && !(ownReady(brain) && now.pulls.length)) return;
       const sessions = [...ids].map((id) => ({ agent: now.agent, id }));
       d.learn(
         taskWork(task, {

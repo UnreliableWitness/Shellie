@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  itemPartOf,
   branchType,
   claudeContext,
   NO_REPO_TASK_MD_NOTE,
@@ -446,6 +447,20 @@ describe('a task made from a dream', () => {
     expect(c).toContain("wait for the user's instructions");
     expect(c).not.toMatch(/["`]/);
     expect(claudeContext(task)).not.toContain('dream');
+  });
+});
+
+describe('itemPartOf', () => {
+  it('gives the work item with its comments, without the head and the brain', () => {
+    const item =
+      '## Work item\n\n### Description\n\nMade up.\n\n## Context: mine\n\n## Comments\n\nMore.';
+    expect(
+      itemPartOf(`# Task\n\nNotes.\n\n${item}\n\n## Context: Shop\n\nA way.\n`),
+    ).toBe(`${item}\n`);
+    expect(itemPartOf(`# Task\n\n## Work item\n\nText`)).toBe(
+      '## Work item\n\nText',
+    );
+    expect(itemPartOf('# Task\n\n## Context: Shop\n')).toBe('');
   });
 });
 

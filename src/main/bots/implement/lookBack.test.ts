@@ -8,6 +8,17 @@ import { testTask } from '../../test-helpers/task';
 import { createBuildLookBack } from './lookBack';
 
 const WAYS = [{ page: 'wiki/way-ask.md', steps: 2 }];
+const PULLS: Build['pulls'] = [
+  {
+    id: 1,
+    url: 'https://example.test/pr/1',
+    repositoryId: 'repo-1',
+    project: 'Shop',
+    repo: 'shop',
+    status: 'active',
+    isDraft: false,
+  },
+];
 const BEFORE = aBuild({ id: 'b1', taskId: 't1', state: 'ready' });
 
 function setup(
@@ -104,7 +115,10 @@ describe('looking back at a build', () => {
       task: { ways: undefined },
       brain: { templatesVersion: 27 },
     });
-    t.to('opened');
+    // Without a pull request nothing would tell how its route did.
+    t.to('let-go');
+    expect(t.learn).not.toHaveBeenCalled();
+    t.to('opened', { pulls: PULLS });
     expect(t.learn.mock.calls[0][0]).toMatchObject({ by: 'bot', taskId: 't1' });
     expect(t.learn.mock.calls[0][0]).not.toHaveProperty('given');
     for (const o of [
@@ -115,7 +129,7 @@ describe('looking back at a build', () => {
       },
     ]) {
       const none = setup(o);
-      none.to('opened');
+      none.to('opened', { pulls: PULLS });
       expect(none.learn).not.toHaveBeenCalled();
     }
   });

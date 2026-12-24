@@ -1142,7 +1142,7 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('at least one `**Ran:**` line');
     expect(skill).toContain('give it as a change of it: `known` is its page');
     expect(skill).toContain(
-      'a route with a step that reaches a system outside the repositories is left out whole',
+      'Leave a route with any other command, or with a step that reaches a system outside the repositories, out whole',
     );
     expect(skill).toContain('{"known":null,"own":true,"when":');
     // Each step it speaks of is there.
