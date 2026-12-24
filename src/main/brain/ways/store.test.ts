@@ -480,20 +480,32 @@ describe('how ways were used', () => {
     expect((await readUses(dir))[0].title).toBe('Bug one');
   });
 
-  it('keeps how the work ended, and when it was done, when it is finished once more', async () => {
-    await keepUse(git, dir, use());
-    await endUse(git, dir, 'item-1', LAPTOP, 'mixed', END_AT);
-    const ways = [{ page: ASK, steps: [1], of: 1 }];
-    await keepUse(git, dir, use({ at: NOW.at, ways }));
-    expect(await readUses(dir)).toEqual([
-      use({
-        install: 'aaaaaaaa',
-        ways,
-        end: 'mixed',
-        endAt: END_AT,
-      }),
-    ]);
-  });
+  it.each([
+    ['person', 'person'],
+    ['bot', 'person'],
+    ['person', 'bot'],
+  ] as const)(
+    "never changes a %s's use that ended when a %s's comes after",
+    async (first, second) => {
+      await keepUse(git, dir, use({ by: first }));
+      await endUse(git, dir, 'item-1', LAPTOP, 'mixed', END_AT);
+      const at = await head();
+      const ways = [
+        { page: SMALL, steps: [2], of: 1 },
+        { page: ASK, steps: [1], of: 1 },
+      ];
+      const again = use({ by: second, title: 'Other', at: NOW.at, ways });
+      expect(await keepUse(git, dir, again)).toBe(false);
+      expect(await head()).toBe(at);
+      expect(await readUses(dir)).toEqual([
+        use({ by: first, install: 'aaaaaaaa', end: 'mixed', endAt: END_AT }),
+      ]);
+      // Another computer's use of the work is its own.
+      expect(await keepUse(git, dir, { ...again, install: DESKTOP })).toBe(
+        true,
+      );
+    },
+  );
 
   it('an old end does not count against a way changed since, however late the work is finished again', async () => {
     const works = ['item-1', 'item-2', 'item-3'];
@@ -598,7 +610,8 @@ describe('how ways were used', () => {
     expect(await way(SMALL)).toMatchObject({
       state: 'trying',
       changed: NOW.at,
-      record,
+      // Which steps were followed says nothing of the steps as they are now.
+      record: { ...record, steps: [{ followed: 0, of: 0 }] },
     });
   });
 });

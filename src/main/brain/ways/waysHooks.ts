@@ -220,7 +220,7 @@ export function createWaysHooks(d: {
       end: null,
       endAt: null,
     });
-    // An end it had before was carried over. Work queued by an older Shellie names nothing to ask.
+    // One that had its end stays as it was. Work queued by an older Shellie names nothing to ask.
     const isOpen =
       (taskId !== null || buildId !== null) &&
       (await readUse(dir, work, install))?.end === null;

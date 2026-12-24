@@ -409,16 +409,22 @@ export function onePerWork(uses: readonly WayUse[]): WayUse[] {
 const usesOf = (page: string, uses: readonly WayUse[]): WayUse[] =>
   onePerWork(uses).filter((u) => u.ways.some((w) => w.page === page));
 
-/** The record of the way on `page`, which has `stepCount` steps now. */
+/** Whether the use is of work done after the way last `changed`. */
+const isSince = (u: WayUse, changed: string | null): boolean =>
+  timeOf(u.at) > timeOf(changed);
+
+/** The record of the way on `page`, which has `stepCount` steps now and last `changed` then. */
 export function wayRecord(
   page: string,
   stepCount: number,
   uses: readonly WayUse[],
+  changed: string | null,
 ): WayRecord {
   const own = usesOf(page, uses);
   const count = (end: WayEnd | null) => own.filter((u) => u.end === end).length;
-  // The step numbers of a use of a way with more or fewer steps are not those of the way as it is now.
+  // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
   const followed = own
+    .filter((u) => isSince(u, changed))
     .map((u) => u.ways.find((w) => w.page === page))
     .filter((w) => w?.of === stepCount)
     .map((w) => new Set(w?.steps));
@@ -448,7 +454,7 @@ export function wayState(
   if (set) return set;
   const ended = usesOf(page, uses).filter((u) => u.end !== null);
   const last = ended
-    .filter((u) => timeOf(u.at) > timeOf(changed))
+    .filter((u) => isSince(u, changed))
     .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))
     .slice(-WAY_RECORD.doubt);
   if (last.length === WAY_RECORD.doubt && last.every((u) => u.end === 'bad'))

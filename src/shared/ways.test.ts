@@ -106,9 +106,9 @@ describe('wayState', () => {
 describe('wayRecord', () => {
   it('counts uses by how they ended', () => {
     expect(
-      wayRecord(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null)),
+      wayRecord(PAGE, 0, ended('good', 'good', 'mixed', 'bad', null), null),
     ).toEqual({ used: 5, good: 2, mixed: 1, bad: 1, open: 1, steps: [] });
-    expect(wayRecord('wiki/way-other.md', 1, ended('good'))).toEqual({
+    expect(wayRecord('wiki/way-other.md', 1, ended('good'), null)).toEqual({
       used: 0,
       good: 0,
       mixed: 0,
@@ -122,7 +122,7 @@ describe('wayRecord', () => {
     const [done, open] = ended('good', null);
     const twice = [open, { ...done, work: open.work }];
     for (const uses of [twice, [...twice].reverse()])
-      expect(wayRecord(PAGE, 0, uses)).toMatchObject({
+      expect(wayRecord(PAGE, 0, uses, null)).toMatchObject({
         used: 1,
         good: 1,
         open: 0,
@@ -132,7 +132,7 @@ describe('wayRecord', () => {
       [older, open],
       [open, older],
     ])
-      expect(wayRecord(PAGE, 0, uses).used).toBe(1);
+      expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
   });
 
   it('counts steps only of uses of a way with as many steps', () => {
@@ -145,12 +145,30 @@ describe('wayRecord', () => {
         [{ page: PAGE, steps: [], of: 0 }],
       ][i],
     }));
-    expect(wayRecord(PAGE, 2, uses)).toMatchObject({
+    expect(wayRecord(PAGE, 2, uses, null)).toMatchObject({
       used: 4,
       steps: [
         { followed: 1, of: 2 },
         { followed: 2, of: 2 },
       ],
+    });
+  });
+
+  it('counts steps only of work done after the way last changed', () => {
+    const uses = ended('good', 'bad', null).map((u) => ({
+      ...u,
+      ways: [{ page: PAGE, steps: [1], of: 1 }],
+    }));
+    const of = (changed: string | null) => wayRecord(PAGE, 1, uses, changed);
+    const all = { used: 3, good: 1, bad: 1, open: 1 };
+    expect(of(null)).toMatchObject({ ...all, steps: [{ followed: 3, of: 3 }] });
+    expect(of(day(2))).toMatchObject({
+      ...all,
+      steps: [{ followed: 1, of: 1 }],
+    });
+    expect(of(day(3))).toMatchObject({
+      ...all,
+      steps: [{ followed: 0, of: 0 }],
     });
   });
 });

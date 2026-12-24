@@ -959,7 +959,7 @@ describe('which steps of the given ways were followed', () => {
     expect(await readUses(dir)).toEqual([]);
   });
 
-  it('a second Finish keeps how the work ended', async () => {
+  it('a second Finish changes nothing of a use that ended, and watches nothing', async () => {
     await have(NO_API);
     const t = setup(() => says([followed]));
     await t.hooks.learn(work({ given: GIVEN, taskId: 't1' }));
@@ -977,11 +977,10 @@ describe('which steps of the given ways were followed', () => {
     await t.queue.unwatch(watched);
     await t.hooks.learn(work({ given: GIVEN, title: 'Orders', taskId: 't1' }));
     await t.done(2);
-    // It has its end: nothing is watched.
+    expect(t.ended[1].status).toBe('done');
+    expect(t.queue.pending()).toEqual([]);
     expect(t.queue.watched()).toEqual([]);
-    expect(await readUses(dir)).toEqual([
-      { ...USE, title: 'Orders', end: 'good', endAt },
-    ]);
+    expect(await readUses(dir)).toEqual([{ ...USE, end: 'good', endAt }]);
   });
 
   it("asks of a bot's work only what it followed, and learns no way from it", async () => {

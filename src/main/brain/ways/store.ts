@@ -179,7 +179,7 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
       state: wayState(setOf(data), uses, page, changed),
-      record: wayRecord(page, steps.length, uses),
+      record: wayRecord(page, steps.length, uses, changed),
       changed,
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
@@ -417,10 +417,9 @@ function joinUsed(had: WayUse['ways'], now: WayUse['ways']): WayUse['ways'] {
 }
 
 /**
- * Keeps in which work ways were followed, in place of what this computer kept for that work before. How the work ended
- * stays, and with it when it was done: an old end never counts as one from after a way was changed. What a bot
- * followed is joined with what a person did in the same work, and stays a bot's: it began it. False when nothing
- * changed. Run with the brain's git held.
+ * Keeps in which work ways were followed, in place of what this computer kept for that work before. A use that has its
+ * end is never changed: what is followed after did not earn that end. What a bot followed is joined with what a person
+ * did in the same work, and stays a bot's: it began it. False when nothing was written. Run with the brain's git held.
  */
 export async function keepUse(
   git: Git,
@@ -430,11 +429,11 @@ export async function keepUse(
   const now = WayUseSchema.parse(use);
   const had = await readUse(dir, now.work, now.install);
   if (!had) return putUse(git, dir, now);
+  if (had.end !== null) return false;
   const isBots = had.by === 'bot' || now.by === 'bot';
   return putUse(git, dir, {
     ...now,
     ...(isBots ? { by: 'bot', ways: joinUsed(had.ways, now.ways) } : {}),
-    ...(had.end !== null ? { at: had.at, end: had.end, endAt: had.endAt } : {}),
   });
 }
 
