@@ -31,6 +31,7 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
   createdAt: '2026-11-01T09:00:00.000Z',
   lastRefreshAt: '2026-11-02T09:00:00.000Z',
   lastDigestAt: null,
+  lastReflectAt: null,
   archived: false,
   picturePass: null,
   bookPass: null,

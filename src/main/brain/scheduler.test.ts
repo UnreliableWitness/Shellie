@@ -704,3 +704,76 @@ describe('the one-time picture pass', () => {
     stop();
   });
 });
+
+describe('the weekly look at the ways', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  // Monday 2026-11-02 and the days around it, local.
+  const sunday = new Date(2026, 10, 1, 23, 0).toISOString();
+  const monday = new Date(2026, 10, 2, 0, 30).toISOString();
+  const run = async (
+    brains: Brain[],
+    o: {
+      now?: Date;
+      running?: (id: string) => boolean;
+      automatic?: (id: string) => boolean;
+      pending?: (id: string) => boolean;
+    } = {},
+  ) => {
+    const reflect = vi.fn(async (_id: string) => undefined);
+    const running = o.running ?? (() => false);
+    const stop = startBrainScheduler({
+      brains: () => brains,
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running,
+      passes: passes({
+        running,
+        reflect: { run: reflect, running: o.pending ?? (() => false) },
+      }),
+      automatic: o.automatic ?? (() => true),
+      now: () => o.now ?? new Date(2026, 10, 2, 9, 0),
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reflect).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    stop();
+    return reflect.mock.calls.map((c) => c[0]);
+  };
+
+  it('is due once a week from Monday, on skills 25, whatever the digest does', async () => {
+    const v = { templatesVersion: 25 };
+    const brains = [
+      brain({ id: 'never', ...v }),
+      brain({ id: 'before', ...v, lastReflectAt: sunday }),
+      brain({ id: 'done', ...v, lastReflectAt: monday }),
+      brain({ id: 'v24', templatesVersion: 24 }),
+      brain({ id: 'archived', ...v, archived: true }),
+    ];
+    expect(await run(brains)).toEqual(['never', 'before']);
+    // A Monday that was missed is made up for later that week.
+    expect(await run(brains, { now: new Date(2026, 10, 5, 9, 0) })).toEqual([
+      'never',
+      'before',
+    ]);
+    // On the Sunday before, last week's still counts.
+    expect(
+      await run([brains[1]], { now: new Date(2026, 10, 1, 23, 30) }),
+    ).toEqual([]);
+  });
+
+  it('waits while a job runs or one of its own is left, and is the keeper’s', async () => {
+    const brains = ['busy', 'pending', 'colleague', 'free'].map((id) =>
+      brain({ id, templatesVersion: 25 }),
+    );
+    expect(
+      await run(brains, {
+        running: (id) => id === 'busy',
+        pending: (id) => id === 'pending',
+        automatic: (id) => id !== 'colleague',
+      }),
+    ).toEqual(['free']);
+  });
+});

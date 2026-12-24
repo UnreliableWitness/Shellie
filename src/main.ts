@@ -1669,6 +1669,9 @@ async function boot(): Promise<void> {
         },
       }),
       canReview: wayEnds.canReview,
+      reflectedAt: (id, at) =>
+        brains.patch(id, { lastReflectAt: at.toISOString() }),
+      event: (name, props) => telemetry.event(name, props),
       installId: async () => installIdHere,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       canRun: (id) => {
@@ -3106,6 +3109,10 @@ async function boot(): Promise<void> {
           ontology: {
             run: ontologyPass.ontologyPass,
             running: ontologyPass.passRunning,
+          },
+          reflect: {
+            run: waysHooks.reflectPass,
+            running: waysHooks.reflectRunning,
           },
         }),
         azurePass: brainAzure.pass,

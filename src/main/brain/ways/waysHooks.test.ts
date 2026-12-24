@@ -1404,3 +1404,200 @@ describe('the look at a review', () => {
     expect(t.queue.pending()).toEqual([]);
   });
 });
+
+describe('the weekly look at all ways', () => {
+  const TWO = 'wiki/way-two.md';
+  const BOTH = JSON.stringify({
+    merge: [{ keep: TWO, drop: [ASK] }],
+    sharper: [{ page: TWO, when: 'an answer of another system is needed' }],
+  });
+  const looking = async (
+    agent: Parameters<typeof setup>[0],
+    hooks: NonNullable<Parameters<typeof setup>[1]>['hooks'] = {},
+  ) => {
+    const reflectedAt = vi.fn(async (_id: string, _at: Date) => undefined);
+    const events: unknown[] = [];
+    const turns = vi.fn(async () => [SESSION]);
+    const comments = vi.fn(async () => ({ comments: [], repoIds: [] }));
+    const t = setup(agent, {
+      hooks: {
+        reflectedAt,
+        turns,
+        comments,
+        event: (name, props) => events.push([name, props]),
+        ...hooks,
+      },
+    });
+    return { ...t, reflectedAt, events, turns, comments };
+  };
+
+  it('stages what it proposes for a look, and commits nothing', async () => {
+    await have(NO_API);
+    await have('Two');
+    const t = await looking(() => BOTH);
+    const before = await count();
+    await t.hooks.reflectPass('b1');
+    expect(t.reflectedAt.mock.calls).toEqual([['b1', NOW]]);
+    expect(t.hooks.reflectRunning('b1')).toBe(true);
+    await t.done(1);
+    expect(t.hooks.reflectRunning('b1')).toBe(false);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      background: true,
+      input: '{"work":"reflect-2026-w52","only":"reflect"}',
+      result: '2 wait for your look on the Ways of working tab.',
+    });
+    const asked = JSON.parse(t.calls[0].input.slice('/ways '.length));
+    expect(asked).toMatchObject({
+      only: 'reflect',
+      ways: [{ page: ASK }, { page: TWO }],
+    });
+    expect(Object.keys(asked)).toEqual(['only', 'ways']);
+    expect(t.turns).not.toHaveBeenCalled();
+    expect(t.comments).not.toHaveBeenCalled();
+    expect(await count()).toBe(before);
+    expect(await status()).toBe('');
+    const [two] = (await readWays(dir)).filter((w) => w.page === TWO);
+    expect(t.queue.staged('b1')).toEqual([
+      {
+        id: expect.any(String),
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        from: 'reflect',
+        ways: [
+          {
+            id: expect.any(String),
+            known: TWO,
+            when: two.when,
+            steps: [],
+            ends: '',
+            merge: { keep: TWO, drop: [ASK] },
+          },
+          {
+            id: expect.any(String),
+            known: TWO,
+            when: 'an answer of another system is needed',
+            steps: two.steps,
+            ends: two.ends,
+          },
+        ],
+      },
+    ]);
+    expect(t.changed).toEqual(['b1']);
+    expect(t.events).toEqual([
+      [
+        'brain.ways',
+        {
+          action: 'reflect',
+          work: 0,
+          ways: 0,
+          changes: 2,
+          dropped: 0,
+          fromReviews: 0,
+        },
+      ],
+    ]);
+
+    // Once more in that week: all of it waits already.
+    await t.hooks.reflectPass('b1');
+    await t.done(2);
+    expect(t.ended[1].result).toBe('Nothing new to propose.');
+    expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
+  });
+
+  it('runs nothing with fewer than two live ways, and is not asked again that week', async () => {
+    await have(NO_API);
+    await have('Old habit');
+    await setWay(git, dir, OLD, 'removed');
+    const t = await looking(() => BOTH);
+    await t.hooks.reflectPass('b1');
+    expect(t.reflectedAt).toHaveBeenCalledTimes(1);
+    expect(t.runner.jobs('b1')).toEqual([]);
+  });
+
+  it('leaves a brain alone whose skills do not know it', async () => {
+    await have(NO_API);
+    await have('Two');
+    const t = await looking(() => BOTH, { canReview: () => false });
+    await t.hooks.reflectPass('b1');
+    expect(t.reflectedAt).not.toHaveBeenCalled();
+    expect(t.runner.jobs('b1')).toEqual([]);
+  });
+
+  it('queues nothing when it cannot be kept that it did', async () => {
+    await have(NO_API);
+    await have('Two');
+    const t = await looking(() => BOTH, {
+      reflectedAt: async () => {
+        throw new Error('disk');
+      },
+    });
+    await expect(t.hooks.reflectPass('b1')).rejects.toThrow('disk');
+    expect(t.runner.jobs('b1')).toEqual([]);
+  });
+
+  it('proposes nothing about a way that changed while it ran', async () => {
+    await have(NO_API);
+    await have('Two');
+    const t = await looking(async () => {
+      await setWay(git, dir, ASK, 'pinned');
+      await saveWay(
+        git,
+        dir,
+        TWO,
+        {
+          when: 'Two or more',
+          steps: [{ do: 'Other.', needs: '', outside: false }],
+          ends: '',
+        },
+        AT,
+      );
+      return BOTH;
+    });
+    await t.hooks.reflectPass('b1');
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      result: 'Nothing new to propose.',
+    });
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it('fails on an answer that cannot be read or holds a secret, and leaves the sessions’ work alone', async () => {
+    await have(NO_API);
+    await have('Two');
+    const token = `ghp_${'a1B2'.repeat(9)}`;
+    const answers = ['no json', BOTH.replace('an answer', token)];
+    const t = await looking(() => answers.shift() ?? answer([]));
+    await t.hooks.reflectPass('b1');
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'failed',
+      error: WAYS_NO_ANSWER,
+      result: null,
+    });
+    await t.hooks.reflectPass('b1');
+    await t.done(2);
+    expect(t.ended[1].status).toBe('failed');
+    expect(t.ended[1].error).not.toContain(token);
+    expect(t.queue.staged('b1')).toEqual([]);
+    expect(t.queue.givenUp('b1')).toEqual([]);
+    expect(t.hooks.paused('b1')).toBeNull();
+  });
+
+  it('what it proposes is not given to a later job as a way that waits', async () => {
+    await have(NO_API);
+    await have('Two');
+    const t = await looking((input) =>
+      input.includes('"only":"reflect"') ? BOTH : answer([]),
+    );
+    await t.hooks.reflectPass('b1');
+    await t.done(1);
+    await t.hooks.learn(work());
+    await t.done(2);
+    expect(given(t.calls[1].input).known.map((k) => k.page)).toEqual([
+      ASK,
+      TWO,
+    ]);
+  });
+});

@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   joinGiven,
+  sameWhen,
   StagedSchema,
   type Staged,
   type StagedWay,
@@ -195,6 +196,21 @@ function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
     from: of.from,
     ways: ways.map((w) => ({ ...w, id: shortId() })),
   });
+}
+
+/** Whether two proposals ask the same: to make one way of the same pages, or the same `when` for a page. */
+function isSameProposal(a: ToStage['ways'][number], b: typeof a): boolean {
+  if (a.merge || b.merge)
+    return (
+      a.merge?.keep === b.merge?.keep &&
+      isDeepStrictEqual(new Set(a.merge?.drop), new Set(b.merge?.drop))
+    );
+  return (
+    a.known === b.known &&
+    a.steps.length > 0 &&
+    b.steps.length > 0 &&
+    sameWhen(a.when, b.when)
+  );
 }
 
 export class WaysQueue {
@@ -487,6 +503,28 @@ export class WaysQueue {
       startWatch(f, watch);
       stage(f, brainId, s);
     });
+  }
+
+  /**
+   * Puts what a weekly look proposes aside for a person's look, under one entry per week, without what waits already,
+   * from any week or work; how many were added.
+   */
+  async stageReflect(
+    brainId: string,
+    { work, title, ways }: Omit<ToStage, 'from'>,
+  ): Promise<number> {
+    let added = 0;
+    await this.change((f) => {
+      const waiting = f.staged[brainId] ?? [];
+      const fresh = ways.filter(
+        (w) => !waiting.some((s) => s.ways.some((x) => isSameProposal(x, w))),
+      );
+      added = fresh.length;
+      const had = waiting.find((s) => s.from === 'reflect' && s.work === work);
+      if (had) had.ways.push(...fresh.map((w) => ({ ...w, id: shortId() })));
+      else stage(f, brainId, { work, title, from: 'reflect', ways: fresh });
+    });
+    return added;
   }
 
   staged(brainId: string): Staged[] {

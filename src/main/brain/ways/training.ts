@@ -45,7 +45,7 @@ import {
   wayPageState,
   type LearnedWork,
 } from './store';
-import type { createWaysHooks } from './waysHooks';
+import { waysProps, type createWaysHooks } from './waysHooks';
 import {
   stagedKey,
   workBy,
@@ -212,25 +212,8 @@ export function createWaysActions(
     event: (name: string, props: TelemetryProps) => void;
   },
 ) {
-  const event = (
-    action: string,
-    n: {
-      work?: number;
-      ways?: number;
-      changes?: number;
-      dropped?: number;
-      fromReviews?: number;
-    } = {},
-  ) =>
-    d.event('brain.ways', {
-      action,
-      work: 0,
-      ways: 0,
-      changes: 0,
-      dropped: 0,
-      fromReviews: 0,
-      ...n,
-    });
+  const event = (action: string, n?: Parameters<typeof waysProps>[1]) =>
+    d.event('brain.ways', waysProps(action, n));
 
   /** The folders the last survey of each brain listed: only those can be given to it. */
   const offered = new Map<string, TrainingSurvey['notPlaced']>();
@@ -511,6 +494,8 @@ export function createWaysActions(
         // The page, or the way kept just now, that has these words already.
         const same = new Map(live.map((w) => [wordsOf(w), w.page]));
         const works = staged.flatMap(({ work, title, from, ways }) => {
+          // A weekly look is no work a way was seen in: its changes are made, and that is all.
+          if (from === 'reflect') return [];
           const chosen = ways.flatMap((w): LearnedWork['ways'] => {
             const sent = kept.get(w.id);
             // A merge is no work a way was seen in.

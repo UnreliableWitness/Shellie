@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SightingSchema,
+  StagedSchema,
   WAY_LIMITS,
   WayStepSchema,
   isWayPage,
@@ -541,5 +542,19 @@ describe('readsAsSteps', () => {
     expect(
       stepsOf('1. Ask.\n   Needs: `x` *(reaches another system)*')[0].outside,
     ).toBe(true);
+  });
+});
+
+describe('what a weekly look proposes', () => {
+  it('waits for a look, and is never a sighting', () => {
+    const work = { work: 'reflect-2026-w52', title: 'T', from: 'reflect' };
+    expect(StagedSchema.safeParse({ ...work, id: 'a', ways: [] }).success).toBe(
+      true,
+    );
+    const seen = { ...work, format: 1, at: 'x', install: 'y', ways: [] };
+    expect(SightingSchema.safeParse(seen).success).toBe(false);
+    expect(SightingSchema.safeParse({ ...seen, from: 'review' }).success).toBe(
+      true,
+    );
   });
 });

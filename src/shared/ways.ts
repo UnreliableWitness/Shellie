@@ -363,10 +363,11 @@ export const StagedSchema = z.object({
   id: z.string(),
   work: z.string(),
   title: z.string(),
-  from: WayFromSchema,
+  /** `reflect`: the weekly look at all ways; `work` and `title` are its week's then, and it is no sighting. */
+  from: z.enum([...WayFromSchema.options, 'reflect']),
   ways: z.array(StagedWaySchema),
 });
-/** What one piece of work showed that waits for a person's look. */
+/** What one piece of work, or a weekly look, showed that waits for a person's look. */
 export type Staged = z.infer<typeof StagedSchema>;
 
 /** What the training would read on this computer for a brain. Work is counted, not sessions, unless it says so. */

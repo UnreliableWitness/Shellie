@@ -11,22 +11,26 @@
  * Of work whose reviewers asked for a change it is run once more, on their comments alone (`only: 'review'`): what they
  * asked becomes a way that waits for a look. The comments are fetched when the job is prepared.
  *
+ * Once a week it looks at all ways of the brain together (`only: 'reflect'`, `reflect.ts`): ways that say the same and a
+ * `when` that could be sharper are proposed, and wait for a look too. That job commits nothing.
+ *
  * The person's and the reviewers' words stay out of the brain, the queue, the job's result, errors and logs. Shellie
  * writes only new pages and its own record (`keepLearned`), so a page somebody changes during a run is no reason to refuse it, and after a
  * stopped or failed run nothing is put back (`BrainJobRunner` calls no `discard` for this job).
  */
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import {
   isWayPath,
   withoutHidden,
-  type Staged,
   type WayRow,
   type WaysView,
   type WayUse,
 } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
 import { oneLine, plural } from '../../../shared/text';
+import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
@@ -45,19 +49,28 @@ import { findSecrets } from '../secrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import {
+  isLive,
+  REFLECT_TITLE,
+  reflectAnswer,
+  reflectPrompt,
+  reflectWork,
+} from './reflect';
+import {
   joinUsed,
   keepLearned,
   keepUse,
   liveInto,
   readUse,
+  readUses,
   readWays,
   wayPageState,
+  type LearnedWork,
 } from './store';
 import {
-  asPlainWords,
   reviewAnswer,
   usedAnswer,
   waysAnswer,
+  waysPrompt,
   type LearnedWay,
   type UsedWay,
 } from './waysAnswer';
@@ -78,6 +91,8 @@ const TOO_SHORT =
   'The sessions of this work are gone, or too short to learn from.';
 const NO_COMMENTS = 'No comment on this work led to a change.';
 const NOT_READ = 'What the reviewers wrote could not be read now.';
+const TOO_FEW = 'There are fewer than two ways to look at.';
+const NOTHING_NEW = 'Nothing new to propose.';
 const NONE_GIVEN = 'The ways this work was given are no longer in the brain.';
 
 /**
@@ -90,6 +105,7 @@ const secretSentence = (kind: string) =>
   `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown.`;
 /** Why nothing was kept when writing it failed: git's own words can name the agent's. */
 const NOT_KEPT = 'What this work showed could not be saved.';
+const NOT_PROPOSED = 'What the weekly look proposed could not be saved.';
 /** Failures that say nothing of the work and cost no tokens: they do not count against it. */
 const NOT_THE_WORK: ReadonlySet<BrainJob['reason']> = new Set([
   'not-signed-in',
@@ -106,11 +122,28 @@ const pausedBy = (reason: BrainJob['reason']): PausedBy =>
       ? 'usage'
       : 'other';
 
+/** What a `brain.ways` event tells: its action and counts, 0 for what the action does not have. */
+export const waysProps = (
+  action: string,
+  n: Partial<
+    Record<'work' | 'ways' | 'changes' | 'dropped' | 'fromReviews', number>
+  > = {},
+): TelemetryProps => ({
+  action,
+  work: 0,
+  ways: 0,
+  changes: 0,
+  dropped: 0,
+  fromReviews: 0,
+  ...n,
+});
+
 const InputSchema = z.object({
+  /** For `reflect` the week it is of (`reflectWork`). */
   work: z.string().min(1),
   by: z.enum(['person', 'bot']).default('person'),
-  /** The job reads what the work's reviewers wrote, not its sessions. */
-  only: z.enum(['review']).optional(),
+  /** The job reads what the work's reviewers wrote, not its sessions; or it looks at all ways of the brain. */
+  only: z.enum(['review', 'reflect']).optional(),
 });
 type WorkName = z.infer<typeof InputSchema>;
 const ENDED: ReadonlySet<BrainJob['status']> = new Set([
@@ -128,7 +161,7 @@ function inputNow(job: Pick<BrainJob, 'input'>): WorkName | null {
     return null;
   }
 }
-/** The work whose sessions a `ways` job reads; null for a job that reads a review. */
+/** The work whose sessions a `ways` job reads; null for a job that reads a review, or looks at the ways. */
 const workOf = (job: Pick<BrainJob, 'input'>): WorkName | null => {
   const about = inputNow(job);
   return about?.only ? null : about;
@@ -137,6 +170,12 @@ const workOf = (job: Pick<BrainJob, 'input'>): WorkName | null => {
 const reviewOf = (job: Pick<BrainJob, 'input'>): string | null => {
   const about = inputNow(job);
   return about?.only === 'review' ? about.work : null;
+};
+
+/** The week of a weekly look; null for any other `ways` job. */
+const reflectOf = (job: Pick<BrainJob, 'input'>): string | null => {
+  const about = inputNow(job);
+  return about?.only === 'reflect' ? about.work : null;
 };
 
 /** What came of an answer: `used` ways it was given, `again` ways the brain has, and `look` that wait for a person. */
@@ -158,16 +197,16 @@ const sentence = (used: number, again: number, look: number): string =>
 /** A page of the brain, or a way that still waits for a look. */
 type KnownWay = Pick<WayRow, 'when' | 'steps' | 'ends'>;
 
-/** What every prepared run has: what its answer is checked against. */
-type Prepared = {
-  jobId: string;
+/** What every prepared run has. */
+type Run = { jobId: string; rights: JobRights };
+/** A run on a piece of work: what its answer is checked against. */
+type Prepared = Run & {
   /** The work's title, masked: it goes into the brain. */
   title: string;
   /** The ways the agent was given, by what it names them with. */
   known: Map<string, KnownWay>;
   /** The lines of the digest or the comments, as the agent was given them. */
   lines: DigestLine[];
-  rights: JobRights;
 };
 /** A run on a piece of work's sessions, as the work was read. */
 type SessionRun = Prepared & {
@@ -178,7 +217,13 @@ type SessionRun = Prepared & {
 };
 /** A run on what its reviewers wrote. */
 type ReviewRun = Prepared & { mode: 'review'; work: ReviewWork };
-type Before = SessionRun | ReviewRun;
+/** The weekly look, with the ways as the agent was shown them, by page. */
+type ReflectRun = Run & {
+  mode: 'reflect';
+  work: string;
+  shown: Map<string, WayRow>;
+};
+type Before = SessionRun | ReviewRun | ReflectRun;
 
 export function createWaysHooks(d: {
   git: Pick<GitClient, 'run'>;
@@ -193,8 +238,11 @@ export function createWaysHooks(d: {
   usesReady: (brainId: string) => boolean;
   /** What the reviewers of the work wrote (`workComments`); throws when a tracker does. */
   comments: (w: ReviewWork) => Promise<WorkComments>;
-  /** Whether a review may be read for this brain now (it is there, awake, and its skills know it). */
+  /** Whether a review may be read for this brain now, or its ways looked at (it is there, awake, and its skills know it). */
   canReview: (brainId: string) => boolean;
+  /** Keeps on the brain's record when its weekly look was queued (`Brain.lastReflectAt`). */
+  reflectedAt?: (brainId: string, at: Date) => Promise<unknown>;
+  event?: (name: string, props: TelemetryProps) => void;
   installId: () => Promise<string>;
   now?: () => Date;
   /** Something was kept, in the brain or for a look: main broadcasts `brain:changed`. */
@@ -283,7 +331,7 @@ export function createWaysHooks(d: {
    */
   const keepSeen = async (
     brainId: string,
-    of: Pick<Staged, 'work' | 'title' | 'from'>,
+    of: Pick<LearnedWork, 'work' | 'title' | 'from'>,
     ways: LearnedWay[],
     install: string,
   ): Promise<{ again: number; look: LearnedWay[] }> => {
@@ -377,6 +425,48 @@ export function createWaysHooks(d: {
     });
   };
 
+  /**
+   * Puts what the weekly look proposes aside for a person's look. What changed since the agent was shown it is not
+   * proposed about. Null when the answer is not the form. With the brain's git held, so nothing is accepted meanwhile.
+   */
+  const keepReflect = (
+    brainId: string,
+    { work, shown }: ReflectRun,
+    answer: string,
+  ): Promise<string | null> =>
+    withBrainGit(d.brainDir(brainId), async () => {
+      const rows = (await readWays(d.brainDir(brainId))).filter((w) => {
+        const was = shown.get(w.page);
+        return (
+          was && was.when === w.when && isDeepStrictEqual(was.steps, w.steps)
+        );
+      });
+      const found = reflectAnswer(answer, rows);
+      if (!found) return null;
+      const byPage = new Map(rows.map((w) => [w.page, w]));
+      const added = await d.queue.stageReflect(brainId, {
+        work,
+        title: REFLECT_TITLE,
+        ways: [
+          ...found.merges.map(({ keep, drop }) => ({
+            known: keep,
+            when: byPage.get(keep)?.when ?? '',
+            steps: [],
+            ends: '',
+            merge: { keep, drop },
+          })),
+          ...found.sharper.map(({ page, when }) => ({
+            known: page,
+            when,
+            steps: byPage.get(page)?.steps ?? [],
+            ends: byPage.get(page)?.ends ?? '',
+          })),
+        ],
+      });
+      d.event?.('brain.ways', waysProps('reflect', { changes: added }));
+      return added ? sentence(0, 0, added) : NOTHING_NEW;
+    });
+
   const isSame = (
     a: Pick<WorkToLearn, 'work' | 'by'>,
     b: Pick<WorkToLearn, 'work' | 'by'> | null,
@@ -423,8 +513,11 @@ export function createWaysHooks(d: {
     merged: Map<string, WayRow>;
     all: Map<string, KnownWay>;
   }> => {
-    // Before the pages: one accepted in between is given as both, never as neither.
-    const waiting = d.queue.staged(brainId).flatMap((s) => s.ways);
+    // Before the pages: one accepted in between is given as both, never as neither. A weekly look proposes nothing but
+    // another `when` of a page, which is given itself.
+    const waiting = d.queue
+      .staged(brainId)
+      .flatMap((s) => (s.from === 'reflect' ? [] : s.ways));
     const rows = await readWays(d.brainDir(brainId));
     const byPage = (of: WayRow[]) => new Map(of.map((w) => [w.page, w]));
     const pages = byPage(rows.filter((w) => w.state !== 'removed'));
@@ -457,10 +550,6 @@ export function createWaysHooks(d: {
       await opencodeRulePatterns(configs(d.brainDir(brainId))),
     ),
   });
-  const promptOf = (argument: object): string =>
-    `/ways ${JSON.stringify(argument, (_key, v: unknown) =>
-      typeof v === 'string' ? asPlainWords(v) : v,
-    )}`;
 
   /** Reads what the work's reviewers wrote now, and prepares the run on it; the text is in memory only. */
   const reviewPrompt = async (
@@ -508,12 +597,31 @@ export function createWaysHooks(d: {
       lines,
       rights: await noTools(brainId),
     });
-    return promptOf({
+    return waysPrompt({
       work: { title },
       known: knownText(known),
       only: 'review',
       review: lines.map((l) => `[${l.n}] **${l.who}:** ${l.text}`).join('\n'),
     });
+  };
+
+  /** Prepares the weekly look at the brain's ways as they are now. */
+  const lookPrompt = async (
+    job: BrainJob,
+    work: string,
+  ): Promise<JobPrompt> => {
+    const dir = d.brainDir(job.brainId);
+    const [ways, uses] = await Promise.all([readWays(dir), readUses(dir)]);
+    const prompt = reflectPrompt(ways, uses);
+    if (prompt === null) return { skip: TOO_FEW };
+    before.set(job.brainId, {
+      mode: 'reflect',
+      jobId: job.id,
+      work,
+      shown: new Map(ways.map((w) => [w.page, w])),
+      rights: await noTools(job.brainId),
+    });
+    return prompt;
   };
 
   /** Reviews whose job failed or was stopped: not tried again before Shellie is started anew. */
@@ -527,6 +635,8 @@ export function createWaysHooks(d: {
       await d.queue.load();
       const review = reviewOf(job);
       if (review !== null) return reviewPrompt(job, review);
+      const week = reflectOf(job);
+      if (week !== null) return lookPrompt(job, week);
       const work = pendingWork(job.brainId, workOf(job));
       if (!work) return { skip: GONE };
       const mask = maskFor(d.matcher(work.repoIds));
@@ -564,7 +674,7 @@ export function createWaysHooks(d: {
         lines: digest.lines,
         rights,
       });
-      return promptOf({
+      return waysPrompt({
         work: { title },
         known: knownText(known),
         ...(givenNow.length
@@ -602,6 +712,18 @@ export function createWaysHooks(d: {
       // The whole answer first: nothing of one that holds a secret is read further, kept or shown.
       const secret = findSecrets(answer ?? '')[0];
       if (secret) throw new Error(secretSentence(secret.kind));
+      if (b.mode === 'reflect') {
+        const said = await keepReflect(job.brainId, b, answer ?? '').catch(
+          (e: unknown) => {
+            console.error('[brain] the weekly look could not be kept', e);
+            throw new Error(NOT_PROPOSED, { cause: e });
+          },
+        );
+        if (said === null) throw new Error(WAYS_NO_ANSWER);
+        job.result = said;
+        changed(job.brainId);
+        return;
+      }
       const raw = answerJson(answer);
       const { lines } = b;
       const known = new Map(
@@ -644,11 +766,12 @@ export function createWaysHooks(d: {
     /**
      * Forgets the job; a failure counts against its work, which is given up after the second. A stop does not. The
      * training tries its work again after the rest, so it comes to its end without a restart. A review is tried again
-     * after one.
+     * after one; a weekly look is not, the next one is next week's.
      */
     afterJob: (job: BrainJob): void => {
       if (job.kind !== 'ways') return;
       if (prepared(job)) before.delete(job.brainId);
+      if (reflectOf(job) !== null) return;
       const review = reviewOf(job);
       if (review !== null) {
         if (job.status === 'done') return;
@@ -707,6 +830,31 @@ export function createWaysHooks(d: {
         });
       }
     },
+
+    /**
+     * Queues the weekly look, when the brain has two ways or more. That it was this week is kept first, also when there
+     * is nothing to look at: when it cannot be, nothing is queued, so it never runs again on every check.
+     */
+    reflectPass: async (brainId: string): Promise<void> => {
+      if (!d.canReview(brainId)) return;
+      const live = (await readWays(d.brainDir(brainId))).filter(isLive);
+      const at = now();
+      await d.reflectedAt?.(brainId, at);
+      if (live.length < 2) return;
+      d.runner().enqueue(brainId, 'ways', null, {
+        input: JSON.stringify({ work: reflectWork(at), only: 'reflect' }),
+        background: true,
+      });
+    },
+    /** Whether a weekly look of the brain waits, runs or is paused. */
+    reflectRunning: (brainId: string): boolean =>
+      d
+        .runner()
+        .jobs(brainId)
+        .some(
+          (j) =>
+            j.kind === 'ways' && !ENDED.has(j.status) && reflectOf(j) !== null,
+        ),
 
     /**
      * Learns from past work, in this order, but what `WaysQueue.unread` leaves out, after the training's work that

@@ -497,3 +497,83 @@ describe('the reviews that wait', () => {
     expect(q.watched()).toEqual([watched]);
   });
 });
+
+describe('the proposals of the weekly look', () => {
+  const [A, B, C] = ['a', 'b', 'c'].map((x) => `wiki/way-${x}.md`);
+  const merge = (keep: string, ...drop: string[]) => ({
+    known: keep,
+    when: 'it is kept',
+    steps: [],
+    ends: '',
+    merge: { keep, drop },
+  });
+  const sharper = (page: string, when: string) => ({
+    ...way,
+    known: page,
+    when,
+  });
+  const WEEK = { work: 'reflect-2026-w52', title: 'The weekly look' };
+
+  it('wait under one entry per week, each once', async () => {
+    const q = new WaysQueue(file);
+    expect(
+      await q.stageReflect('b1', {
+        ...WEEK,
+        ways: [merge(A, B, C), sharper(A, 'It is late.')],
+      }),
+    ).toBe(2);
+    const first = structuredClone(q.staged('b1'));
+    expect(first).toMatchObject([{ ...WEEK, from: 'reflect' }]);
+    // The same again, said a little otherwise, and one more.
+    expect(
+      await q.stageReflect('b1', {
+        ...WEEK,
+        ways: [
+          merge(A, C, B),
+          sharper(A, 'it is  late'),
+          sharper(A, 'it is lost'),
+        ],
+      }),
+    ).toBe(1);
+    const [entry, ...others] = q.staged('b1');
+    expect(others).toEqual([]);
+    expect(entry.id).toBe(first[0].id);
+    expect(entry.ways.slice(0, 2)).toEqual(first[0].ways);
+    expect(entry.ways[2]).toMatchObject({ known: A, when: 'it is lost' });
+    // Over a restart, and in the next week.
+    const next = new WaysQueue(file);
+    const later = { ...WEEK, work: 'reflect-2026-w53' };
+    expect(
+      await next.stageReflect('b1', { ...later, ways: [merge(A, B, C)] }),
+    ).toBe(0);
+    expect(next.staged('b1')).toHaveLength(1);
+    expect(
+      await next.stageReflect('b1', { ...later, ways: [merge(A, B)] }),
+    ).toBe(1);
+    expect(next.staged('b1').map((s) => s.work)).toEqual([
+      WEEK.work,
+      later.work,
+    ]);
+  });
+
+  it('are not the same as a way seen again, and leave what else waits alone', async () => {
+    const q = new WaysQueue(file);
+    await q.stageDone(
+      'b1',
+      {
+        work: 'w1',
+        title: 'One',
+        from: 'finish',
+        ways: [{ ...sharper(A, 'it is late'), steps: [] }],
+      },
+      [],
+    );
+    const before = structuredClone(q.staged('b1'));
+    expect(
+      await q.stageReflect('b1', { ...WEEK, ways: [sharper(A, 'it is late')] }),
+    ).toBe(1);
+    expect(q.staged('b1')[0]).toEqual(before[0]);
+    expect(await q.stageReflect('b1', { ...WEEK, ways: [] })).toBe(0);
+    expect(q.staged('b1')).toHaveLength(2);
+  });
+});

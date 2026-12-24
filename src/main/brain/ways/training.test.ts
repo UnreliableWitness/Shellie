@@ -1185,6 +1185,32 @@ describe('the look', () => {
       expect(await worksOf(PAGE)).toEqual(['a', 'b', 'w9']);
     });
 
+    it('of the weekly look goes with its sharper when, which is no work a way was seen in either', async () => {
+      const t = await withThree();
+      const { when: _when, ...page } = way('a', PAGE);
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: [merge(PAGE, B), { ...page, when: 'a or b happens' }],
+      });
+      const before = await commits();
+      expect(await t.actions.accept(one(), as(...waiting(t)), [])).toEqual({
+        ways: 0,
+        changes: 1,
+        left: 0,
+      });
+      expect(await commits()).toBe(before + 2);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b']);
+      expect(
+        (await readWays(brainDir)).find((w) => w.page === PAGE),
+      ).toMatchObject({ when: 'a or b happens', steps: page.steps });
+      expect(waiting(t)).toEqual([]);
+      expect(t.events.at(-1)).toMatchObject([
+        'brain.ways',
+        { action: 'accepted', work: 0, ways: 0, changes: 1 },
+      ]);
+    });
+
     it('left out, it changes nothing', async () => {
       const t = await withThree();
       const [m] = await stage(t, 'merges', [merge(PAGE, B)]);
