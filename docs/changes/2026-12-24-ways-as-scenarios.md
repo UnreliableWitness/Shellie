@@ -23,23 +23,29 @@ A way that names systems can also name what should not be shared. So the first v
 - Each line of the digest has a number, and each step names the lines that show it. A step is kept only when one of them is something the person typed or something that ran. What the agent only talked about is no step, and a new way without steps is dropped.
 - The digest now also holds a fetch's address (without query, sign-in, or any address with an `@` in its path), and the path of a file read or searched inside the repository. A connected tool shows only its name. Never any output.
 - What stands between backticks in a step's needs must be in one of its lines. `{id}` stands for one value: no spaces, unless it stands between quotes. When one command is not found, the step loses all its needs and stays.
+- **Backticks are checked everywhere**, in the same way. A command in what a step says to do must be in that step's lines, else the step is dropped. One in the `when` must be somewhere in what was typed or ran, else a new way is dropped and a proposed change only counts as seen again. One in the ending costs the way its ending.
+- **Whether a step reaches another system is not only the agent's word.** A step shown by a fetch, or one that holds an address (`://`), is marked whatever the agent answered.
+- PowerShell commands are in the digest like Bash ones (`PowerShell: <command>`).
 - The person must have asked for the way or steered towards it, shown by a quote that is checked and stored nowhere, as before. Text that repeats **eight** words in a row that the person typed is dropped (it was six).
 - For a way the brain has, the job says it was seen again. When the route differed it proposes a change, in which a step the page already has stays exactly as it is on the page.
 
 ## The look
 
 - Only one thing goes into the brain by itself: that a way it has was seen in one more task, with no change to its words. A new way and a proposed change wait in `ways.json` on the computer that learned them, after Finish and after the training alike.
-- "Waits for your look" on the Ways of working tab lists New, Proposed changes (beside the way as it is, with what changed marked) and those seen again. The words can be changed first. What is ticked goes in and is shared; what is left unticked is gone.
-- **A way's title is made by Shellie from its `when`.** The agent's own title was not shown in the look, so it reaches no page.
-- **One proposed change per page goes in at a time.** The first one given wins, the others wait on.
-- **A row that arrives while the look is open starts unticked**, marked as new. It is also not thrown away with the unticked ones.
+- "Waits for your look" on the Ways of working tab lists New, Proposed changes (beside the way as it is, with what changed marked) and those seen again. The words can be changed first. What is ticked goes in and is shared.
+- **New ways and proposed changes start unticked**; only what was seen again starts ticked. A row nobody touched is neither added nor thrown away. To leave one out for good, tick it, untick it and press the button.
+- What a person ticked, unticked and typed is kept until it was sent, also when the list is empty for a moment because pages could not be read.
+- **A way's title is made by Shellie from its `when`.** The agent is not asked for one.
+- **One proposed change per page goes in at a time.** The first one given wins, the others wait on. A change that cannot be put in, because it says too little, waits on too and does not hold up the rest.
+- **A row that arrives while the look is open** is marked as new, and starts unticked whatever it is.
 - An accepted new way is committed as a person's work, so a clash with a colleague's page keeps it as a note. History says "added a way of working"; a change of words says "changed a way".
 - A `when` without a letter or digit is refused, on save and in the look.
 
 ## What agents and bots get
 
 - The three ways that fit best are given in full, up to five more in one line with their page. Pinned ones come first. The agent is told to walk the steps in order unless the person says otherwise, and to say which one it left out and why.
-- A bot gets a step that reaches another system as "Not yours to do", without what it needs. Its folder holds pages made from the cleaned way, not copies of the brain's pages.
+- A bot gets a step that reaches another system as "Not yours to do", without what it needs and with "…" for what stands between backticks. A step that holds an address counts as one, marked or not, so a colleague's edit is covered. Its folder holds pages made from the cleaned way, not copies of the brain's pages. A way's page whose top cannot be read is left out.
+- **The brief of a bot's build (`task.md`) names no way's page.** It gets the ways given in full; those that would only be named are left out, because a name without a page to open says nothing.
 - **A loose way never reaches a bot**, because what its text reaches cannot be told. The card says so. Saving it in the form solves it.
 
 ## Telemetry
@@ -54,7 +60,8 @@ A way that names systems can also name what should not be shared. So the first v
   - The second run passed: one way of four steps in the order of the session, the call in the needs with `{id}` for the invoice, the test command, and nothing of what was only talked about. Nothing was in the brain until it was accepted; then there was one page and one record of where it was seen. No typed sentence of eight words or more, and no such quote, was in the brain, its history, the queue or the job's result.
   - The second run took 9.7 seconds and 9,708 tokens: 7,749 in (649 of them from the cache) and 1,959 out. The first took 14.6 seconds and 10,122 tokens.
 - The whole suite ran once on the finished code, on macOS: 16,254 tests passed, 56 were skipped, none failed (923 test files passed, 14 skipped). The type check is clean. The lint has no errors; none of its 25 warnings is on a line this change wrote.
-- The tab as a page on made-up data (a fake API) in headless Chrome, 1280 wide: the cards, the form and the look.
+- **After the fixes of the last review** (the look that starts unticked, backticks checked everywhere, the mark for fetches and addresses, the bot's brief, PowerShell), on macOS: the whole suite ran again, 16,268 tests passed, 56 were skipped and one failed (922 test files passed, 14 skipped, 1 failed): "clears the OpenCode folders…" in `src/main/bots/startBots.test.ts`, known to fail under load. That file passed when it ran alone. The type check is clean and the lint has no errors, with the same number of warnings. **The real job was not run again** after these changes to the skill's text and the checks, and its test, which now wants four steps of their own, was only type-checked.
+- The tab as a page on made-up data (a fake API) in headless Chrome, 1280 wide: the cards, the form and the look. Not looked at again after the look began to start unticked.
 
 ## Not verified
 
@@ -66,12 +73,22 @@ A way that names systems can also name what should not be shared. So the first v
 
 ## Known gaps
 
+**What only the person's look guards**
+
+- A page the agent read can make it run a command, and that command then backs a step. The quote only shows that the person typed those words somewhere in the session, not that they asked for this way. So the person's look is the only guard before every agent is told to walk the steps.
+- Text a person pasted counts as typed. A command a person only mentioned counts as backing.
+- Plain words in a step or its needs, outside backticks, are checked against nothing but the rule on copied words.
+- Beyond fetches and addresses, whether a step reaches another system is the agent's or a person's word.
+- A fetch address keeps its whole path, ids included.
+- A sighting that goes in by itself holds the title of the task or work item, and its file name holds the branch or work item. Nobody looks at those first.
+- A name that slipped into a way cannot be fully taken out: Change keeps the file name and git history, Remove keeps the page.
+
 **Learning**
 
 - A real value inside a command passes the check, because it did run. The skill asks for `{id}`; the look is what stops the rest. The same goes for a name in plain words.
 - One command that is not found costs a step all its needs. So does a command with fewer than three letters or digits (`ls`), and a quoted value that holds `;`, `|` or `&`.
 - A step that repeats eight typed words is dropped without a word in the look: the route then lacks a step.
-- A way that was left unticked can come back with a later task.
+- A way that was left out can come back with a later task.
 - When a task walks a way that still waits by another route, that route is lost: it only counts as seen again. A route that only leaves out or reorders steps of the brain's way is no proposed change either.
 - Two pages can say the same. When two new ways with the same words are ticked together, an ending a person wrote for the second is lost.
 - A way's file name keeps the words of its first `when`, also when a person changes that later.
@@ -84,7 +101,9 @@ A way that names systems can also name what should not be shared. So the first v
 
 **The look**
 
-- In a long training most ways arrive while the tab is open, so somebody who keeps it open ticks them one by one.
+- Unticking a proposed change also loses that the way was seen in that task.
+- A card's unsaved words live as long as the window, and Save can then overwrite a colleague's later change.
+- New ways and changes are ticked one by one, also the many a long training finds. There is no button for all of them.
 - What is about a page that is gone or cannot be read is not shown. It stays in `ways.json` and comes back with the page.
 
 **Pages edited by hand**
@@ -94,8 +113,9 @@ A way that names systems can also name what should not be shared. So the first v
 
 **Giving**
 
-- Nothing but its instructions holds a bot to "Not yours to do" before release 4. The Implementer's builder can also open the brain's own pages, with what an outside step needs.
-- A bot still reads a command that stands in what an outside step says to do, marked as not its to do. A loose way that somebody saved without ticking "Reaches another system" reaches bots as an ordinary step.
+- Nothing but its instructions holds a bot to "Not yours to do" before release 4. The Implementer's builder can still open the brain's own pages by itself, with what an outside step needs: the lock is release 4.
+- A bot still reads a command that stands in what an outside step says to do without backticks, marked as not its to do, and whatever stands in the `when` and the ending. A loose way without an address that somebody saved without ticking "Reaches another system" reaches bots as an ordinary step.
+- A colleague on a Shellie from before this release has bots that read way pages as ordinary pages, outside needs included.
 - A task that a person took over from a bot keeps the bot's wording.
 - With the brain's context in `task.md` switched off, the Implementer's builder gets no ways.
 - An agent in a task reads the brain's folder itself, so it can come across a removed way when it searches there.
