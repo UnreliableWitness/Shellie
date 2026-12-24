@@ -111,7 +111,7 @@ Everything else is Claude's call; the ones worth a look are marked **(call)**.
 
 ### From notes to a page
 
-- One page per type of task: `wiki/way-<type>.md`, page type `way` in the ontology's core.
+- One page per type of task: `wiki/way-<type>.md` (see In the ontology).
 - The page is made again from all notes of its type whenever one is added. So two people finishing at the same time on
   a shared brain cannot lose anything: the notes are separate files, and the page is made again after the sync.
 - A step is followed once **two different tasks** showed it. Until then it stands under "Seen once, not followed yet".
@@ -123,6 +123,40 @@ Everything else is Claude's call; the ones worth a look are marked **(call)**.
   brain's Settle view asks which one it is. The answer becomes a step set by a person. It makes no decision page, as
   other settled conflicts do.
 - A step rests on its notes: removing a source from the brain takes its share away too.
+
+### In the ontology
+
+How the team works is part of the brain's graph, in a module of Shellie's own, `ontology/shellie-ways.yaml`:
+
+```yaml
+module: shellie-ways
+version: 1
+types:
+  way:
+    kind: page
+    description: 'How the team goes about one type of task.'
+    file: way-*
+  step:
+    kind: record
+    description: 'One thing the team does, or asks for, in that type of task.'
+    list: steps
+    in: [way]
+    fields:
+      text: { required: true }
+      part: { values: [approach, done, review] }
+      status: { values: [followed, seen-once, removed] }
+relations:
+  shownBy: { from: [step], to: text, cardinality: many }
+```
+
+- `part` puts a step under the approach, "Done when" or "Reviewers ask for". `shownBy` names the notes, as paths:
+  they are sources and not pages. A step a person set says so in its record.
+- **Existing relations do the rest.** `about` ties a step to the page of what it uses (the component whose API is
+  asked), and `livesInRepository` a page to a repository when that type of task goes differently there.
+- That makes the pages reachable from both sides: work on a component also finds the steps about it, and a component
+  page that is removed or renamed shows which steps need a look.
+- Shellie writes these pages itself, from the notes. Like the project pages, no brain job changes them; a person does.
+- A brain's own ontology can add to `way` with `extend:`, as to any type.
 
 ### Initial training
 
@@ -249,5 +283,5 @@ design left that for "a later step". It is not part of this one; it would be a r
 
 ## Left to the builder
 
-How a page marks a person's step, the exact form of a note, the words on screen, how the page is made again after a
-sync, and how the run gets the sessions of both agents.
+The exact fields of the module (how a person's step is marked among them), the exact form of a note, the words on
+screen, how the page is made again after a sync, and how the run gets the sessions of both agents.
