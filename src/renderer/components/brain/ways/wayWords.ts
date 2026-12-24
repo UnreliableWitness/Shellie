@@ -26,17 +26,13 @@ export const STATE_WORDS: Record<WayState, string> = {
   pinned: 'Pinned',
   proven: 'Proven',
   trying: 'Worth trying',
-  doubtful: 'Doubtful: not given to agents until someone changes it',
+  doubtful: 'Doubtful: not given to agents',
   removed: 'Removed',
 };
 
-/**
- * In how many tasks a way was used and how those ended. An end no task had is left out, but when none has ended yet all
- * are named: that says what is waited for.
- */
+/** In how many tasks a way was used and how those ended; an end no task had is left out. */
 export function recordLine(r: WayRecord): string {
   if (!r.used) return 'Not used in a task yet.';
-  const ended = r.good + r.mixed + r.bad > 0;
   const parts: [number, string][] = [
     [r.good, r.good === 1 ? 'accepted as it was' : 'accepted as they were'],
     [r.mixed, 'after changes'],
@@ -44,7 +40,7 @@ export function recordLine(r: WayRecord): string {
     [r.open, 'still open'],
   ];
   const said = parts
-    .filter(([n]) => n > 0 || !ended)
+    .filter(([n]) => n > 0)
     .map(([n, words]) => `${n} ${words}`);
   return `Used in ${plural(r.used, 'task')}: ${said.join(', ')}.`;
 }

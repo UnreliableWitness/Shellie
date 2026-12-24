@@ -154,7 +154,8 @@ export function waysText(
     const under = ways.filter((g) => g.as === as);
     if (!under.length) continue;
     blocks.push(`#### ${heading}`);
-    for (const w of under.filter((g) => g.full))
+    const full = under.filter((g) => g.full);
+    for (const w of full)
       blocks.push(
         [
           `##### When ${w.when}${o.pages ? ` (\`${w.page}\`)` : ''}`,
@@ -165,7 +166,9 @@ export function waysText(
     if (named.length)
       blocks.push(
         [
-          'Also, when you find yourself there:',
+          full.length
+            ? 'Also, when you find yourself there:'
+            : 'When you find yourself there:',
           ...named.map((w) => `- When ${w.when} (\`${w.page}\`)`),
         ].join('\n'),
       );

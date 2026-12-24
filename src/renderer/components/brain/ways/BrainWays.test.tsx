@@ -231,7 +231,7 @@ describe('BrainWays: the ways', () => {
     ['pinned', 'Pinned'],
     ['proven', 'Proven'],
     ['trying', 'Worth trying'],
-    ['doubtful', 'Doubtful: not given to agents until someone changes it'],
+    ['doubtful', 'Doubtful: not given to agents'],
     ['removed', 'Removed'],
   ] as const)('says on a %s card what it is', async (state, words) => {
     setup(view({ ways: [way('one', { state })] }));
@@ -259,10 +259,7 @@ describe('BrainWays: the ways', () => {
       'Used in 3 tasks: 2 accepted as they were, 1 not accepted.',
     ],
     [record(1, { good: 1 }), 'Used in 1 task: 1 accepted as it was.'],
-    [
-      record(2, { open: 2 }),
-      'Used in 2 tasks: 0 accepted as they were, 0 after changes, 0 not accepted, 2 still open.',
-    ],
+    [record(2, { open: 2 }), 'Used in 2 tasks: 2 still open.'],
   ])('says how the work it was used in ended (%#)', async (rec, line) => {
     setup(view({ ways: [way('one', { record: rec })] }));
     const one = within(await card('When it is one'));
@@ -274,10 +271,10 @@ describe('BrainWays: the ways', () => {
     }
     await userEvent.click(tip!);
     expect(screen.getByRole('tooltip')).toHaveTextContent(
-      "A task counts when at least one step was followed in it. How it ended is how its pull request ended: merged with no change asked, merged after a change was asked, or closed without merging. A bot's work that a person took over counts as not accepted. This is a hint, not proof: the whole task's end is counted for every way followed in it.",
+      "A task counts when at least one step was followed in it. How it ended is how its pull request ended: merged with no change asked, merged after a change was asked, or closed without merging. A bot's work that a person took over counts as not accepted. Still open also counts work whose end Shellie no longer looks for. This is a hint, not proof: the whole task's end is counted for every way followed in it.",
     );
     expect(screen.getByRole('tooltip')).toHaveTextContent(
-      /"followed 5 of 6" beside a step/,
+      /"followed 5 of 6" beside a step: it was followed in 5 of the 6 tasks since the way last changed where Shellie knows which steps were\.$/,
     );
   });
 

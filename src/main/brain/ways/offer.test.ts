@@ -313,7 +313,7 @@ Ends well when the totals match.
     );
     expect(how).not.toContain('way-w4');
     expect(trying).toBe(
-      '\n\nAlso, when you find yourself there:\n- When the billing export changes (`wiki/way-w4.md`)\n',
+      '\n\nWhen you find yourself there:\n- When the billing export changes (`wiki/way-w4.md`)\n',
     );
   });
 

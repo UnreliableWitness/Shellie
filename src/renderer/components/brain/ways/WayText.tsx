@@ -87,14 +87,15 @@ export function UsedIn({ record }: { record: WayRecord }) {
             A task counts when at least one step was followed in it. How it
             ended is how its pull request ended: merged with no change asked,
             merged after a change was asked, or closed without merging. A
-            bot&apos;s work that a person took over counts as not accepted. This
-            is a hint, not proof: the whole task&apos;s end is counted for every
-            way followed in it.
+            bot&apos;s work that a person took over counts as not accepted.
+            Still open also counts work whose end Shellie no longer looks for.
+            This is a hint, not proof: the whole task&apos;s end is counted for
+            every way followed in it.
           </p>
           <p>
             &quot;followed 5 of 6&quot; beside a step: it was followed in 5 of
-            the 6 tasks where Shellie knows which steps were. Tasks from when
-            the way had more or fewer steps are left out of it.
+            the 6 tasks since the way last changed where Shellie knows which
+            steps were.
           </p>
         </HelpTip>
       )}
