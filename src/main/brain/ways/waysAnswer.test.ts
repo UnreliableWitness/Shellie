@@ -1199,11 +1199,22 @@ describe("the agent's own route", () => {
     };
     const LEFT_OUT = { ways: [], dropped: why({ noBacking: 1 }) };
 
-    it('is all that is read of the ways it names', () => {
+    it('is every way it names, with the mark or without: nobody asks a bot for a route', () => {
+      // The first rests on what a person typed, which a bot's route never does.
       expect(bot([way(), own({ steps: [local] })])).toMatchObject({
+        ways: [{ own: true, steps: [{ do: 'Commit it by itself.' }] }],
+        dropped: why({ noBacking: 1 }),
+      });
+      const { own: _mark, ...unmarked } = own({ steps: [local] }) as Record<
+        string,
+        unknown
+      >;
+      expect(bot([unmarked])).toMatchObject({
         ways: [{ own: true, steps: [{ do: 'Commit it by itself.' }] }],
         dropped: why(),
       });
+      // Where own routes are not asked for, none is read.
+      expect(read([unmarked], { bot: true, own: false })?.ways).toEqual([]);
     });
 
     it.each([

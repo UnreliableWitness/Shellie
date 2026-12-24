@@ -16,9 +16,12 @@ const isText: Check = (w) =>
  * A path in the working folder, a branch, a name. Not one that leaves the folder, begins at a root or a drive, or has a
  * part that begins with a dot: git's own folder and files with secrets do.
  */
+/** A place a way leaves open, as `{page}`: how a way names what differs from one piece of work to the next. */
+const isOpen: Check = (w) => /^\{[a-z][a-z0-9_-]{0,30}\}$/.test(w);
 const isPlain: Check = (w) =>
-  /^[A-Za-z0-9_][A-Za-z0-9_.@/:=,-]*$/.test(w) &&
-  !/\.\.|\/\/|:\/\/|@latest|^[A-Za-z]:|[:=,]\/|[/:=,]\./.test(w);
+  isOpen(w) ||
+  (/^[A-Za-z0-9_][A-Za-z0-9_.@/:=,-]*$/.test(w) &&
+    !/\.\.|\/\/|:\/\/|@latest|^[A-Za-z]:|[:=,]\/|[/:=,]\./.test(w));
 const isGlob: Check = (w) =>
   /^[A-Za-z0-9_.*/-]+$/.test(w) && !/^[-/]|\.\.|\/\/|^\.[A-Za-z]|\/\./.test(w);
 const isOneOf =
@@ -115,10 +118,15 @@ const isTool = ([name = '', ...args]: readonly string[]): boolean =>
 /** The project's own tests and such scripts, never a package of the registry. */
 const isScript = ([what, ...rest]: readonly string[]): boolean =>
   what === 'test'
-    ? fits(rest, { arg: isScriptArg })
+    ? fits(afterDashes(rest), { arg: isScriptArg })
     : what === 'run' &&
       isCheck(rest[0] ?? '') &&
-      fits(rest.slice(1), { arg: isScriptArg });
+      fits(afterDashes(rest.slice(1)), { arg: isScriptArg });
+/** `npm test -- file`: one `--` may stand before the script's own arguments, which still take no flag. */
+const afterDashes = (args: readonly string[]): readonly string[] => {
+  const at = args.indexOf('--');
+  return at < 0 ? args : [...args.slice(0, at), ...args.slice(at + 1)];
+};
 
 /** A command whose first argument says what it does. */
 const byFirst =
@@ -257,7 +265,7 @@ const FILE_TOOLS: ReadonlySet<string> = new Set([
  * between quotes. A word is not glued to another piece: what a shell makes of that is not read here.
  */
 const PIECE =
-  /(?:(2>&1|2?>\/dev\/null)|(&&|\|\||;|\|)|"([A-Za-z0-9 _.,:/=*-]*)"|'([A-Za-z0-9 _.,:/=*-]*)'|([A-Za-z0-9_.@/:=,-]+))(?= |;|$)/y;
+  /(?:(2>&1|2?>\/dev\/null)|(&&|\|\||;|\|)|"([A-Za-z0-9 _.,:/=*-]*)"|'([A-Za-z0-9 _.,:/=*-]*)'|([A-Za-z0-9_.@/:=,-]+|\{[a-z][a-z0-9_-]{0,30}\}))(?= |;|$)/y;
 
 /** The commands of a line, each with its words and whether a pipe leads to it; null for what this does not read. */
 function partsOf(

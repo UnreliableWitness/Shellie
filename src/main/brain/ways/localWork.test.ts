@@ -322,8 +322,7 @@ tail -n 5 out.txt`.split('\n');
 
 /** Those that are refused all the same: a flag, a character or a form the grammar does not have. */
 const LOST = new Set([
-  // `--`, `~`, `...`, and brackets, bars and apostrophes between quotes.
-  'npm test -- src/foo.test.ts',
+  // `~`, `...`, and brackets, bars and apostrophes between quotes.
   'git diff HEAD~1',
   'git diff main...HEAD',
   `git commit -m "Fix (issue 4): it's done"`,
@@ -523,5 +522,27 @@ describe('what is local work', () => {
       expect(isFileLine(ran(text)), text).toBe(true);
     for (const text of ['Bash: npm test', 'mcp__jira__get', 'WebSearch'])
       expect(isFileLine(ran(text)), text).toBe(false);
+  });
+});
+
+describe('a place a way leaves open', () => {
+  it.each(['npm run test:bench -- {page}', 'npm test {name}', 'cat {file}'])(
+    'knows "%s"',
+    (line) => {
+      expect(isLocalCommand(line)).toBe(true);
+    },
+  );
+  it.each([
+    'npm test {x}; curl a',
+    'npm test {a b}',
+    'npm test ${x}',
+    'npm test {x}{y}',
+    'npm run {script}',
+    'npm test -- --reporter=x',
+    'npm test -- {a} --x',
+    '{tool} test',
+    'git push {remote}',
+  ])('refuses "%s"', (line) => {
+    expect(isLocalCommand(line)).toBe(false);
   });
 });

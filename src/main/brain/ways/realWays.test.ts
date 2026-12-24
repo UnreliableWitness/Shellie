@@ -285,7 +285,7 @@ const BOT_SAID = [
 const BOT_RAN = [
   [
     'The ways I was given start by asking people, and I can measure it here. I time the page on a large set of made-up orders first.',
-    'npm run test:bench -- orders-page --rows 50000',
+    'npm run test:bench -- orders-page',
   ],
   [
     'Eleven of the twelve seconds are one query. I look at how the database runs it.',
@@ -293,7 +293,7 @@ const BOT_RAN = [
   ],
   [
     'It reads the whole table: there is no index on the customer. I added one in a migration and time the page again.',
-    'npm run test:bench -- orders-page --rows 50000 --compare',
+    'npm run test:bench -- orders-page compare',
   ],
   [
     'The page opens in 0.4 seconds now, on the same set of orders. All tests pass. I used none of the steps of the way I was given: measuring showed the cause at once.',

@@ -26,19 +26,19 @@ A brain below skills 27 gets no own routes; the offer's words and the tab's line
 ## Verified
 
 - `npm test`: 17,464 passed, 61 skipped, 1 failed: `GitDirWatcher.test.ts`, not touched here and known to fail under load (it passed alone earlier today); typecheck clean; lint without errors.
-- A real model (Haiku on the Claude subscription, made-up content): a bot's session that was given a way, did not use it and reached the end by three commands gave one own route that passed the checks, and did not claim the given way, in 7 of 7 runs. In one earlier run the review case proposed a way that a check dropped; which check was not found out, and it did not happen again in 3 runs.
-- A reviewer attacked the allow list with 268 hostile command lines: 160 passed the first version; all 268 are refused by the grammar and are a test now. 27 of its 37 ordinary lines pass.
+- A real model (Haiku on the Claude subscription, made-up content): a bot's session that was given a way, did not use it and reached the end by three commands gave one own route that passed the checks, and did not claim the given way, in 5 of 5 runs on the final code. Before that it failed 4 of 7 runs on the strict grammar, for two reasons the runs showed and that were then put right: the model writes a way's commands with open places (`npm run test:bench -- {page}`), which the grammar refused, and it sometimes leaves the `own` mark out, so every way of a bot's session now counts as its own. In two runs the review case of an earlier release failed (once a proposed way was dropped by a check, once a way kept words about the one change); not looked into.
+- A reviewer attacked the allow list with 268 hostile command lines: 160 passed the first version; all 268 are refused by the grammar and are a test now. 28 of its 37 ordinary lines pass.
 - The same reviewer reproduced, and the fixes closed: a reopened task releasing a new route on its old merge; work item text coming back as a way; an own route rewriting a pinned way.
 - The tab and the look as screenshots, light.
 
 ## Not verified
 
 - The running app, OpenCode, Windows; a real bot build that ends in an own route; `otherWay` on real work.
-- The last fix round (the grammar, the item text read at queueing, pinning checked again) was not reviewed by a separate agent after it was made; its tests are the reviewer's own cases.
+- The last fix round (the grammar, the item text read at queueing, pinning checked again) and what followed it (one `--` before a script's own plain arguments, an open place such as `{page}` as an argument, a bot's way counting as its own without the mark) were not reviewed by a separate agent; the grammar's tests are the reviewer's own 268 cases.
 
 ## Known gaps
 
-- **The grammar refuses much ordinary work**: `git add .`, `./path`, `npm test -- file`, `CI=1 npm test`, `git diff HEAD~1`, quotes with brackets, placeholders such as `{name}`. A bot's route with such a step is lost whole. `npx <tool>` can still download a tool the project does not have.
+- **The grammar refuses much ordinary work**: `git add .`, `./path`, `CI=1 npm test`, `git diff HEAD~1`, quotes with brackets, a flag behind `--`. A bot's route with such a step is lost whole. `npx <tool>` can still download a tool the project does not have.
 - "Went another way" also counts work that simply did not fit the way's situation.
 - An own route is never asked from training on past sessions, as their end is not known.
 - "Accepted after changes" drops a held route.

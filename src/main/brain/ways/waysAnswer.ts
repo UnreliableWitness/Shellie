@@ -588,8 +588,9 @@ export function waysAnswer(
 } | null {
   const { ways } = fieldsOf(raw);
   if (!Array.isArray(ways)) return null;
+  // Nobody asks a bot for a route: whatever way its session shows is its own, with the mark or without.
   const isOwn = (entry: unknown): boolean =>
-    o.own === true && fieldsOf(entry).own === true;
+    o.own === true && (o.bot === true || fieldsOf(entry).own === true);
   const entries = o.bot ? ways.filter(isOwn) : ways;
   const typed = o.lines.filter((l) => l.who === 'Developer');
   const said = [
