@@ -135,6 +135,30 @@ describe('wayRecord', () => {
       expect(wayRecord(PAGE, 0, uses, null).used).toBe(1);
   });
 
+  it('counts the uses of a way merged into it, each work once, but not by step', () => {
+    const other = 'wiki/way-other.md';
+    const uses = ended('good', 'bad', 'good', 'good').map((u, i) => ({
+      ...u,
+      ways: [
+        [{ page: PAGE, steps: [1], of: 1 }],
+        [{ page: other, steps: [1], of: 1 }],
+        [
+          { page: other, steps: [1], of: 1 },
+          { page: PAGE, steps: [], of: 1 },
+        ],
+        [{ page: other, steps: [1], of: 1 }],
+      ][i],
+    }));
+    expect(wayRecord(PAGE, 1, uses, null, [other])).toMatchObject({
+      used: 4,
+      good: 3,
+      bad: 1,
+      steps: [{ followed: 1, of: 2 }],
+    });
+    expect(wayState(null, uses, PAGE, null)).toBe('trying');
+    expect(wayState(null, uses, PAGE, null, [other])).toBe('proven');
+  });
+
   it('counts steps only of uses of a way with as many steps', () => {
     const uses = ended('good', 'bad', null, null).map((u, i) => ({
       ...u,

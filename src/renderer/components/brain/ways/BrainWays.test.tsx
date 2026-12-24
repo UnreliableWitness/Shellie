@@ -41,6 +41,8 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   setByPerson: false,
   record: record(0),
   changed: null,
+  into: null,
+  merged: [],
   loose: false,
   seenIn: [
     { work: 'item-1', title: 'Login page' },

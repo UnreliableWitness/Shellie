@@ -1405,7 +1405,8 @@ export type Channels = {
    * The person's look, whatever the training does: the staged ways (by their own ids, not their work's) to put in the
    * brain, `way` with the words the person made of one (of the way itself, not of one that repeats it), and those to
    * drop. How many pages were made or seen again, and how many were changed; `left`: how many of
-   * those to keep still wait (a page that cannot be read now, a second change of one page, a repeat of a way that waits).
+   * those to keep still wait (a page that cannot be read now, a second change of one page, a repeat of a way that waits,
+   * a merge whose pages changed so that it cannot be done).
    */
   'brain:ways:accept': {
     args: [

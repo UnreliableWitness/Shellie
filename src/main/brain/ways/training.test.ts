@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../../shared/brain';
 import type { Repo, Task } from '../../../shared/types';
+import type { StagedWay } from '../../../shared/ways';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
@@ -645,7 +646,7 @@ describe('the look', () => {
   const stage = async (
     t: T,
     work: string,
-    ways: LearnedWay[],
+    ways: Omit<StagedWay, 'id'>[],
     from: 'finish' | 'training' = 'finish',
   ) => {
     await t.queue.stageDone('b1', { work, title: work, from, ways }, []);
@@ -1038,6 +1039,100 @@ describe('the look', () => {
     );
     expect(await commits()).toBe(before);
     expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
+  });
+
+  describe('a merge', () => {
+    const B = 'wiki/way-b.md';
+    const C = 'wiki/way-c.md';
+    /** A brain with the ways a, b and c, each seen in a work of its own. */
+    const withThree = async (actionsGit: Pick<GitClient, 'run'> = git) => {
+      const t = setup([], actionsGit);
+      for (const x of ['a', 'b', 'c'])
+        await t.actions.accept(one(), as(...(await stage(t, x, [way(x)]))), []);
+      return t;
+    };
+    const merge = (keep: string, ...drop: string[]): Omit<StagedWay, 'id'> => ({
+      ...seen(keep),
+      when: 'When kept.',
+      merge: { keep, drop },
+    });
+    const worksOf = async (page: string) =>
+      (await readWays(brainDir))
+        .find((w) => w.page === page)
+        ?.seenIn.map((s) => s.work);
+    const waiting = (t: T) =>
+      t.queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id));
+
+    it('makes one way of them, and is no work a way was seen in', async () => {
+      const t = await withThree();
+      const [m] = await stage(t, 'merges', [merge(PAGE, B, C)]);
+      // A quit between loses nothing of it.
+      const again = setup([]);
+      expect((await again.actions.view(one())).staged[0].ways).toEqual([
+        { id: m, ...merge(PAGE, B, C) },
+      ]);
+      const before = await commits();
+      expect(await again.actions.accept(one(), as(m), [])).toEqual({
+        ways: 0,
+        changes: 1,
+        left: 0,
+      });
+      expect(await commits()).toBe(before + 1);
+      expect(await subjects(1)).toEqual([WAY_CHANGED_MESSAGE]);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b', 'c']);
+      expect(waiting(again)).toEqual([]);
+      expect(again.events.at(-1)).toEqual([
+        'brain.ways',
+        { action: 'accepted', work: 0, ways: 0, changes: 1, dropped: 0 },
+      ]);
+    });
+
+    it('waits on when its pages changed meanwhile, and the rest is done', async () => {
+      const t = await withThree();
+      const [m, n] = await stage(t, 'merges', [merge(PAGE, B), way('n')]);
+      await t.actions.set(one(), B, 'pinned');
+      expect(await t.actions.accept(one(), as(m, n), [])).toEqual({
+        ways: 1,
+        changes: 0,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([m]);
+      expect(await t.actions.accept(one(), as(m), [])).toEqual({
+        ways: 0,
+        changes: 0,
+        left: 1,
+      });
+      await t.actions.set(one(), B, null);
+      expect(await t.actions.accept(one(), as(m), [])).toMatchObject({
+        changes: 1,
+        left: 0,
+      });
+    });
+
+    it('comes after what else was ticked, so a sighting of the way that goes counts', async () => {
+      const t = await withThree();
+      const [m, back] = await stage(t, 'merges', [
+        merge(PAGE, B),
+        merge(B, PAGE),
+      ]);
+      const [s] = await stage(t, 'w9', [seen(B)]);
+      // Of two that undo each other the first one is done.
+      expect(await t.actions.accept(one(), as(m, back, s), [])).toMatchObject({
+        changes: 1,
+        left: 1,
+      });
+      expect(waiting(t)).toEqual([back]);
+      expect(await worksOf(PAGE)).toEqual(['a', 'b', 'w9']);
+    });
+
+    it('left out, it changes nothing', async () => {
+      const t = await withThree();
+      const [m] = await stage(t, 'merges', [merge(PAGE, B)]);
+      const before = await commits();
+      expect(await t.actions.accept(one(), [], [m])).toMatchObject({ left: 0 });
+      expect(await commits()).toBe(before);
+      expect(waiting(t)).toEqual([]);
+    });
   });
 });
 

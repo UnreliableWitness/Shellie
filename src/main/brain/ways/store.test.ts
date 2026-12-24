@@ -18,10 +18,12 @@ import {
   WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { splitFrontmatter } from '../pages';
+import { waysFor } from './offer';
 import {
   endUse,
   keepLearned,
   keepUse,
+  mergeWays,
   readSightings,
   readUses,
   readWays,
@@ -198,6 +200,8 @@ describe('keepLearned', () => {
         ],
       },
       changed: null,
+      into: null,
+      merged: [],
       setByPerson: false,
       seenIn: [{ work: 'item-1', title: 'Bug 1: totals' }],
       loose: false,
@@ -613,6 +617,213 @@ describe('how ways were used', () => {
       // Which steps were followed says nothing of the steps as they are now.
       record: { ...record, steps: [{ followed: 0, of: 0 }] },
     });
+  });
+});
+
+describe('one way out of two', () => {
+  const [A, B, C, D] = ['a', 'b', 'c', 'd'].map((n) => `wiki/way-${n}.md`);
+  const page = (name: string, front = '') =>
+    `---\ntitle: ${name}\ntype: shellieWay\nwhen: the export of ${name} runs\n${front}---\n\n1. Do ${name}\n`;
+  const into = (target: string) => `set: removed\ninto: ${target}\n`;
+  const saw = (work: string, ways: string[], install = LAPTOP) =>
+    write(
+      sightingFile(work, install),
+      JSON.stringify({
+        format: 1,
+        work,
+        title: `Title of ${work}`,
+        at: NOW.at,
+        install: install.slice(0, 8),
+        from: 'finish',
+        ways,
+      }),
+    );
+  const used = (
+    work: string,
+    ways: string[],
+    end: WayUse['end'] = 'good',
+    install = LAPTOP,
+  ) =>
+    write(
+      useFile(work, install),
+      JSON.stringify({
+        format: 1,
+        work,
+        title: work,
+        at: NOW.at,
+        install: install.slice(0, 8),
+        by: 'person',
+        ways: ways.map((p) => ({ page: p, steps: [1], of: 1 })),
+        end,
+        endAt: end && NOW.at,
+      } satisfies WayUse),
+    );
+  const worksOf = async (p: string) =>
+    (await way(p))?.seenIn.map((s) => s.work).sort();
+  const merge = (keep: string, drop: string[]) =>
+    mergeWays(git, dir, keep, drop, NOW);
+
+  beforeEach(async () => {
+    for (const [n, p] of [
+      ['a', A],
+      ['b', B],
+      ['c', C],
+      ['d', D],
+    ])
+      await write(p, page(n));
+    await commitAll('Brain: ways');
+  });
+
+  it('keeps one page and marks the others, their words as they were, in one commit', async () => {
+    await write(B, page('b', 'changed: 2026-12-01T09:00:00.000Z\n'));
+    await commitAll('changed');
+    const kept = await read(A);
+    expect(await merge(A, [B, C, B])).toBe(true);
+    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
+    expect((await filesOfHead()).sort()).toEqual([B, C]);
+    expect(await read(A)).toBe(kept);
+    const { data, body } = splitFrontmatter(await read(B));
+    expect(data).toMatchObject({
+      when: 'the export of b runs',
+      set: 'removed',
+      setBy: 'person',
+      into: A,
+      changed: '2026-12-01T09:00:00.000Z',
+    });
+    expect(body.trim()).toBe('1. Do b');
+    expect(await way(A)).toMatchObject({ into: null, merged: [B, C] });
+    expect(await way(B)).toMatchObject({
+      state: 'removed',
+      into: A,
+      merged: [],
+    });
+    // Again: it is so already.
+    const at = await head();
+    expect(await merge(A, [B])).toBe(true);
+    expect(await head()).toBe(at);
+  });
+
+  it('counts for the kept way what was seen and used of the other, each work once, also what comes later', async () => {
+    await merge(A, [B]);
+    await saw('w1', [A, B]);
+    await saw('w2', [B]);
+    await saw('w2', [A], DESKTOP);
+    await saw('w3', [B]);
+    expect(await worksOf(A)).toEqual(['w1', 'w2', 'w3']);
+    await used('w1', [A, B]);
+    await used('w2', [B]);
+    await used('w3', [B], null);
+    await used('w3', [A], 'mixed', DESKTOP);
+    expect(await way(A)).toMatchObject({
+      state: 'trying',
+      // By step only what was followed of its own steps.
+      record: {
+        used: 3,
+        good: 2,
+        mixed: 1,
+        open: 0,
+        steps: [{ followed: 2, of: 2 }],
+      },
+    });
+    await used('w4', [B]);
+    expect((await way(A))?.state).toBe('proven');
+    for (const work of ['w5', 'w6', 'w7'])
+      await write(
+        useFile(work, LAPTOP),
+        (await read(useFile('w4', LAPTOP)))
+          .replaceAll('w4', work)
+          .replace('good', 'bad')
+          .replaceAll(NOW.at, '2026-12-25T09:00:00.000Z'),
+      );
+    expect((await way(A))?.state).toBe('doubtful');
+  });
+
+  it('follows a page that went on into another once more, and no further', async () => {
+    await write(A, page('a', into(B)));
+    await write(B, page('b', into(C)));
+    await saw('w1', [A]);
+    await saw('w2', [B]);
+    expect(await worksOf(C)).toEqual(['w1', 'w2']);
+    expect(await way(C)).toMatchObject({ merged: [A, B] });
+    expect(await way(A)).toMatchObject({ into: C });
+    expect(await way(B)).toMatchObject({ into: C, merged: [] });
+    await write(C, page('c', into(D)));
+    expect(await worksOf(D)).toEqual(['w2']);
+    expect(await way(D)).toMatchObject({ merged: [B, C] });
+    expect(await way(A)).toMatchObject({ state: 'removed', into: null });
+  });
+
+  it('counts for nobody when it goes round, or to no way or a removed one', async () => {
+    await write(A, page('a', into(B)));
+    await write(B, page('b', into(A)));
+    await write(C, page('c', into(C)));
+    await saw('w1', [A, B, C]);
+    for (const p of [A, B, C])
+      expect(await way(p)).toMatchObject({
+        state: 'removed',
+        into: null,
+        merged: [],
+        seenIn: [{ work: 'w1' }],
+      });
+    await write(D, page('d', 'set: removed\n'));
+    for (const target of ['wiki/way-gone.md', 'README.md', D, '[1]']) {
+      await write(A, page('a', into(target)));
+      expect(await way(A)).toMatchObject({ state: 'removed', into: null });
+    }
+    expect(await way(D)).toMatchObject({ merged: [], seenIn: [] });
+  });
+
+  it('refuses, and writes nothing', async () => {
+    await setWay(git, dir, B, 'pinned');
+    await setWay(git, dir, C, 'removed');
+    const at = await head();
+    const gone = 'wiki/way-gone.md';
+    for (const [keep, drop] of [
+      [C, [A]],
+      [gone, [A]],
+      [A, [D, A]],
+      [A, [D, B]],
+      [A, [D, gone]],
+      [A, [D, 'README.md']],
+      [A, []],
+    ] as const)
+      expect(await merge(keep, [...drop])).toBe(false);
+    await write(D, '---\ntitle: [oops\n---\nText.\n');
+    expect(await merge(A, [D])).toBe(false);
+    expect(await merge(D, [A])).toBe(false);
+    expect(await head()).toBe(at);
+    // A pinned way may be the one that stays.
+    expect(await merge(B, [A])).toBe(true);
+  });
+
+  it('put back, it is a way of its own again', async () => {
+    await saw('w1', [B]);
+    await merge(A, [B]);
+    // Removed once more says nothing new.
+    await setWay(git, dir, B, 'removed');
+    expect(await worksOf(A)).toEqual(['w1']);
+    await setWay(git, dir, B, null);
+    expect(splitFrontmatter(await read(B)).data).not.toHaveProperty('into');
+    expect(await way(B)).toMatchObject({ state: 'trying', into: null });
+    expect(await way(A)).toMatchObject({ merged: [], seenIn: [] });
+  });
+
+  it('an `into` an older Shellie left on a page it put back counts for nothing', async () => {
+    await write(B, page('b', `into: ${A}\n`));
+    await commitAll('older');
+    await saw('w1', [B]);
+    expect(await way(B)).toMatchObject({ state: 'trying', into: null });
+    expect(await worksOf(A)).toEqual([]);
+    await setWay(git, dir, B, 'removed');
+    expect(await way(B)).toMatchObject({ state: 'removed', into: null });
+  });
+
+  it('gives the kept way to agents, and never the other', async () => {
+    const given = async () =>
+      waysFor(await readWays(dir), ['The export runs']).map((w) => w.page);
+    expect((await given()).sort()).toEqual([A, B, C, D]);
+    await merge(A, [B, C, D]);
+    expect(await given()).toEqual([A]);
   });
 });
 

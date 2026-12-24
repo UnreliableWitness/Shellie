@@ -6,10 +6,14 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { joinGiven, StagedSchema, type Staged } from '../../../shared/ways';
+import {
+  joinGiven,
+  StagedSchema,
+  type Staged,
+  type StagedWay,
+} from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
-import type { LearnedWay } from './waysAnswer';
 
 export type { Staged };
 
@@ -384,7 +388,9 @@ export class WaysQueue {
    */
   async stageDone(
     brainId: string,
-    s: Pick<Staged, 'work' | 'title' | 'from'> & { ways: LearnedWay[] },
+    s: Pick<Staged, 'work' | 'title' | 'from'> & {
+      ways: Omit<StagedWay, 'id'>[];
+    },
     sessions: string[],
     watch: Watched | null = null,
   ): Promise<void> {

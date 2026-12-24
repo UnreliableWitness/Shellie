@@ -315,7 +315,12 @@ export type WayRow = {
   /** When a person last changed its words; null when nobody did, or before that was kept. */
   changed: string | null;
   setByPerson: boolean;
+  /** Where it was seen, or a way folded into it was; each piece of work once. */
   seenIn: { work: string; title: string }[];
+  /** Of a removed way: the live way that what was seen and used of it counts for; null when there is none. */
+  into: string | null;
+  /** The pages folded into this way: what was seen and used of them is in `seenIn`, `record` and `state`. */
+  merged: string[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
   loose: boolean;
 };
@@ -331,6 +336,11 @@ const StagedWaySchema = z.object({
   /** Empty for a way that was only seen again. */
   steps: z.array(WayStepSchema),
   ends: z.string(),
+  /**
+   * A proposal to make one way of these pages: `drop` go into `keep`, which is `known` too. It has no steps, and is no
+   * sighting.
+   */
+  merge: z.object({ keep: z.string(), drop: z.array(z.string()) }).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** A way's words as a person sends them. */
@@ -406,30 +416,34 @@ export function onePerWork(uses: readonly WayUse[]): WayUse[] {
   return [...byWork.values()];
 }
 
-const usesOf = (page: string, uses: readonly WayUse[]): WayUse[] =>
-  onePerWork(uses).filter((u) => u.ways.some((w) => w.page === page));
+const usesOf = (pages: readonly string[], uses: readonly WayUse[]): WayUse[] =>
+  onePerWork(uses).filter((u) => u.ways.some((w) => pages.includes(w.page)));
 
 /** Whether the use is of work done after the way last `changed`. */
 const isSince = (u: WayUse, changed: string | null): boolean =>
   timeOf(u.at) > timeOf(changed);
 
-/** The record of the way on `page`, which has `stepCount` steps now and last `changed` then. */
+/**
+ * The record of the way on `page`, which has `stepCount` steps now and last `changed` then. Uses of the pages `merged`
+ * into it count too, but not by step: those were steps of another way.
+ */
 export function wayRecord(
   page: string,
   stepCount: number,
   uses: readonly WayUse[],
   changed: string | null,
+  merged: readonly string[] = [],
 ): WayRecord {
-  const own = usesOf(page, uses);
-  const count = (end: WayEnd | null) => own.filter((u) => u.end === end).length;
+  const all = usesOf([page, ...merged], uses);
+  const count = (end: WayEnd | null) => all.filter((u) => u.end === end).length;
   // The step numbers of a use from before the way changed, or of more or fewer steps, are not those of the way as it is now.
-  const followed = own
+  const followed = all
     .filter((u) => isSince(u, changed))
     .map((u) => u.ways.find((w) => w.page === page))
     .filter((w) => w?.of === stepCount)
     .map((w) => new Set(w?.steps));
   return {
-    used: own.length,
+    used: all.length,
     good: count('good'),
     mixed: count('mixed'),
     bad: count('bad'),
@@ -443,16 +457,17 @@ export function wayRecord(
 
 /**
  * What a person set. Else doubtful when the last ends of work done since the way `changed` are all bad, proven when
- * enough work ended good, and being tried otherwise.
+ * enough work ended good, and being tried otherwise. Uses of the pages `merged` into it count as its own.
  */
 export function wayState(
   set: 'pinned' | 'removed' | null,
   uses: readonly WayUse[],
   page: string,
   changed: string | null,
+  merged: readonly string[] = [],
 ): WayState {
   if (set) return set;
-  const ended = usesOf(page, uses).filter((u) => u.end !== null);
+  const ended = usesOf([page, ...merged], uses).filter((u) => u.end !== null);
   const last = ended
     .filter((u) => isSince(u, changed))
     .sort((a, b) => timeOf(a.endAt ?? a.at) - timeOf(b.endAt ?? b.at))

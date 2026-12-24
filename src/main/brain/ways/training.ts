@@ -37,6 +37,7 @@ import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
+  mergeWays,
   readWays,
   saveWay,
   setWay,
@@ -423,10 +424,11 @@ export function createWaysActions(
 
     /**
      * Puts the kept ways into the brain and takes them and the dropped ones off the list: a proposed change on its
-     * page, then the new ways and where all of them were seen in one commit. When it fails nothing leaves the list,
-     * and accepting again finds what was written by its words. `left`: how many to keep still wait, untouched: what is
-     * about a page that cannot be read now, a change that says too little, every change of a page but the first given,
-     * and what repeats a way that waits on.
+     * page, then the new ways and where all of them were seen in one commit, then the merges. When it fails nothing
+     * leaves the list, and accepting again finds what was written by its words. `left`: how many to keep still wait,
+     * untouched: what is about a page that cannot be read now, a change that says too little, every change of a page
+     * but the first given, what repeats a way that waits on, and a merge `mergeWays` refuses. A merge counts as a
+     * change of the way it keeps.
      */
     accept: async (
       b: AboutBrain,
@@ -476,7 +478,7 @@ export function createWaysActions(
         };
         for (const [id, sent] of kept) {
           const w = byId.get(id);
-          if (!w) continue;
+          if (!w || w.merge) continue;
           if (w.known === null) {
             // The brain has these words, but a person says otherwise how it ends well.
             const ends = wayLine(sent?.ends ?? '', WAY_LIMITS.ends);
@@ -509,7 +511,8 @@ export function createWaysActions(
         const works = staged.flatMap(({ work, title, from, ways }) => {
           const chosen = ways.flatMap((w): LearnedWork['ways'] => {
             const sent = kept.get(w.id);
-            if (sent === undefined || left.has(w.id)) return [];
+            // A merge is no work a way was seen in.
+            if (sent === undefined || left.has(w.id) || w.merge) return [];
             const key = stagedKey(w.id);
             if (w.known !== null) {
               const root = rootOf(w, byKey);
@@ -548,12 +551,29 @@ export function createWaysActions(
             }),
           ),
         );
-        await d.queue.clearStaged(b.id, gone, became);
+        // Last: a page that goes takes no more sightings.
+        const merged = new Set<string>();
+        for (const id of kept.keys()) {
+          const merge = byId.get(id)?.merge;
+          if (!merge) continue;
+          const isDone = await mergeWays(
+            d.git,
+            b.path,
+            merge.keep,
+            merge.drop,
+            { today, at: at.toISOString() },
+          );
+          if (isDone) merged.add(merge.keep);
+          else left.add(id);
+        }
+        const cleared = gone.filter((id) => !left.has(id));
+        if (!cleared.length) return { counts: null, left: left.size };
+        await d.queue.clearStaged(b.id, cleared, became);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
-          changes: changes.size,
+          changes: new Set([...changes.keys(), ...merged]).size,
           dropped: dropped.length,
         };
         return { counts, left: left.size };
