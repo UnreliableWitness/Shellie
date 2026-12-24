@@ -542,7 +542,7 @@ export function createUseEnds(d: {
         // None when they cannot be read: then no state is told.
         const files =
           tells && named.size
-            ? await readWayFiles(dir).catch(() => null)
+            ? await readWayFiles(dir, { seen: false }).catch(() => null)
             : null;
         if (use === 'gone')
           await keepUse(d.git, dir, {

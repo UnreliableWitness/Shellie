@@ -11,7 +11,7 @@ import {
 } from '../../../shared/brainOntology';
 import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
 import { isWayPage } from '../../../shared/ways';
-import { readWays } from '../ways/store';
+import { readWayPages } from '../ways/store';
 import type { GitClient } from '../../services/GitClient';
 import {
   LINK_ANSWERED_MESSAGE,
@@ -375,7 +375,7 @@ export function createOntologyPass(d: {
     if (!b.options.proposeOntology) return false;
     // Shellie's own pages and the ways of working are not the brain's knowledge: saving them never brings a proposal
     // nearer.
-    const ways = new Set((await readWays(b.path)).map((w) => w.page));
+    const ways = new Set((await readWayPages(b.path)).map((w) => w.page));
     const pages = (await wikiPages(b.path)).filter(
       (p) => !isShelliePagePath(p) && !ways.has(p),
     ).length;

@@ -43,7 +43,7 @@ import { isBrainFolder } from '../scaffold';
 import {
   keepLearnedMany,
   mergeWays,
-  readWays,
+  readWayPages,
   readWaysAndRecords,
   saveWay,
   setWay,
@@ -224,7 +224,10 @@ const byStagedKey = (staged: readonly Staged[]): Map<string, StagedWay> =>
  * What waits, with each other `when` of a weekly look beside the steps and the end its page has now: only the `when` was
  * proposed, and the page may have changed since. One whose page has no steps to read stays as it was staged.
  */
-function onPagesNow(staged: Staged[], ways: readonly WayRow[]): Staged[] {
+function onPagesNow(
+  staged: Staged[],
+  ways: readonly Pick<WayRow, 'page' | 'steps' | 'ends'>[],
+): Staged[] {
   const byPage = new Map(ways.map((w) => [w.page, w]));
   return staged.map((s) =>
     s.from !== 'reflect'
@@ -479,7 +482,7 @@ export function createWaysActions(
       const at = d.now();
       const today = dayKey(at);
       const done = await withBrainGit(b.path, async () => {
-        const all = await readWays(b.path);
+        const all = await readWayPages(b.path);
         const live = all.filter(isLive);
         const staged = onPagesNow(d.queue.staged(b.id), all);
         const byKey = byStagedKey(staged);

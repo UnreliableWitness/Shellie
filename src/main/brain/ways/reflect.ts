@@ -7,7 +7,9 @@
 import { compareNames } from '../../../shared/text';
 import {
   canFold,
+  followedOn,
   isLive,
+  onePerWork,
   ratioWords,
   stays,
   WAY_LIMITS,
@@ -17,7 +19,9 @@ import {
   wayRecord,
   type WayEnd,
   type WayFigures,
+  type WayPageRow,
   type WayRow,
+  type WayState,
   type WayStep,
   type WayUse,
 } from '../../../shared/ways';
@@ -81,8 +85,12 @@ function shownFigures({ cost, time, rounds, given, followed }: WayFigures) {
 type Parts = { titles: boolean; figures: boolean };
 
 /** A way as the agent is shown it. How its work ended is that of the way as it is now: of work since it last changed. */
-function shownWay(w: WayRow, uses: readonly WayUse[], parts: Parts) {
-  const since = usesSince([w.page, ...w.merged], uses, w.changed);
+function shownWay(
+  w: WayRow,
+  followed: ReturnType<typeof followedOn>,
+  parts: Parts,
+) {
+  const since = usesSince(followed([w.page, ...w.merged]), w.changed);
   const { used, good, mixed, bad, open } = wayRecord(
     w.page,
     0,
@@ -151,11 +159,14 @@ export function reflectPrompt(
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
   if (live.length < 2) return null;
+  const followed = followedOn(onePerWork(uses));
   const full = lookOf(
-    live.map((w) => shownWay(w, uses, { titles: true, figures })),
+    live.map((w) => shownWay(w, followed, { titles: true, figures })),
   );
   if (full.length <= WORK_DIGEST.max) return { prompt: full, shown: live };
-  const bare = live.map((w) => shownWay(w, uses, { titles: false, figures }));
+  const bare = live.map((w) =>
+    shownWay(w, followed, { titles: false, figures }),
+  );
   const all = lookOf(bare);
   if (all.length <= WORK_DIGEST.max) return { prompt: all, shown: live };
   const empty = lookOf([]).length;
@@ -176,17 +187,20 @@ export type Reflected = {
   dropped: Dropped;
 };
 
+/** What a proposal is checked against: the page alone, whatever is known of its record. */
+type Checked = Omit<WayPageRow, 'state'> & { state: WayState | null };
+
 /**
  * The proposals that hold, `WAY_LIMITS.reflected` in all, merges first. A merge is dropped whole when one of its pages is
  * no live way or is in an earlier merge, when one of them cannot be folded into `keep` (`canFold`). A sharper `when`
  * is dropped for a page that is merged away or had one already, and by the rules of `sharperWhen`; the way a merge
  * keeps may get one. Null when it is not the form's object.
  */
-export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
+export function reflectAnswer(raw: string, ways: Checked[]): Reflected | null {
   const { merge, sharper: whens } = fieldsOf(answerJson(raw));
   if (!Array.isArray(merge) && !Array.isArray(whens)) return null;
   const live = new Map(ways.filter(isLive).map((w) => [w.page, w]));
-  const wayOf = (page: unknown): WayRow | undefined =>
+  const wayOf = (page: unknown): Checked | undefined =>
     typeof page === 'string' ? live.get(page) : undefined;
 
   const dropped = noneDropped();

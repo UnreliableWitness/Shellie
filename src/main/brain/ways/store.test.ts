@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   sightingFile,
   useFile,
+  waysWeek,
   type WayRow,
   type WayStep,
   type WayUse,
@@ -19,6 +20,7 @@ import {
 } from '../brainCommits';
 import { splitFrontmatter } from '../pages';
 import { waysFor } from './offer';
+import { reflectPrompt } from './reflect';
 import {
   endUse,
   keepLearned,
@@ -26,7 +28,10 @@ import {
   mergeWays,
   readSightings,
   readUses,
+  readWayFiles,
+  readWayPages,
   readWays,
+  readWaysAndRecords,
   saveWay,
   setWay,
   wayEditOf,
@@ -1058,5 +1063,128 @@ describe('wayEditOf', () => {
     expect(await wayEditOf(git, dir)).toBeNull();
     expect(await wayEditOf(git, dir, [SMALL])).toBe(sentence);
     expect(await wayEditOf(git, dir, ['wiki/a.md'])).toBeNull();
+  });
+});
+
+describe('how much is read', () => {
+  const useOf = (work: string, over: Partial<WayUse> = {}): WayUse => ({
+    format: 1,
+    work,
+    title: `Task ${work}`,
+    at: NOW.at,
+    install: LAPTOP,
+    by: 'person',
+    ways: [{ page: SMALL, steps: [1], of: 1 }],
+    end: 'good',
+    endAt: NOW.at,
+    ...over,
+  });
+  /** The files opened while `run` runs, by their path in the brain. */
+  const opened = async (run: () => Promise<unknown>) => {
+    const spy = vi.spyOn(fs, 'readFile');
+    try {
+      await run();
+      return spy.mock.calls.map(([f]) =>
+        path.relative(dir, String(f)).split(path.sep).join('/'),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const seed = async () => {
+    const [page] = await learn([ask]);
+    await learn([know(SMALL), know(page)], { work: 'item-2' });
+    await learn([ask], { work: 'item-3', from: 'review' });
+    await keepUse(git, dir, useOf('item-1'));
+    await keepUse(
+      git,
+      dir,
+      useOf('item-2', { ways: [{ page, steps: [2], of: 2 }], given: [SMALL] }),
+    );
+    await mergeWays(git, dir, SMALL, [page], NOW);
+    return page;
+  };
+
+  it('of pages alone gives what the whole read says of them, without opening a record', async () => {
+    await seed();
+    await setWay(git, dir, SMALL, 'pinned');
+    await write(
+      'wiki/way-loose.md',
+      '---\ntype: shellieWay\nset: removed\ninto: wiki/way-gone.md\n---\n\nJust text.\n',
+    );
+    let pages: Awaited<ReturnType<typeof readWayPages>> = [];
+    const files = await opened(async () => {
+      pages = await readWayPages(dir);
+    });
+    expect(files.filter((f) => f.startsWith('sources/'))).toEqual([]);
+    expect(pages.map((w) => w.state).sort()).toEqual([
+      null,
+      'pinned',
+      'removed',
+      'removed',
+    ]);
+    expect(pages).toEqual(
+      (await readWays(dir)).map(
+        ({ record: _r, figures: _f, seenIn: _s, ...w }) => ({
+          ...w,
+          // Without its record nothing is known but what a person set.
+          state: w.state === 'trying' ? null : w.state,
+        }),
+      ),
+    );
+  });
+
+  it('opens a file again only when it changed', async () => {
+    await seed();
+    const before = await readWays(dir);
+    expect(await opened(() => readWays(dir))).toEqual([]);
+    const file = useFile('item-1', LAPTOP);
+    await write(file, JSON.stringify(useOf('item-1', { end: 'mixed' })));
+    let after: WayRow[] = [];
+    expect(
+      await opened(async () => {
+        after = await readWays(dir);
+      }),
+    ).toEqual([file]);
+    const small = (ways: WayRow[]) => ways.find((w) => w.page === SMALL);
+    expect(small(before)?.record).toMatchObject({ good: 2, mixed: 0 });
+    expect(small(after)?.record).toMatchObject({ good: 1, mixed: 1 });
+    await fs.rm(abs(file));
+    expect(small(await readWays(dir))?.record.used).toBe(1);
+  });
+
+  it('leaves the sightings unread when nobody asks where a way was seen', async () => {
+    await seed();
+    const all = await readWays(dir);
+    await write(sightingFile('item-9', LAPTOP), '{}');
+    expect(
+      await opened(async () => {
+        expect(await readWays(dir, undefined, { seen: false })).toEqual(
+          all.map((w) => ({ ...w, seenIn: [] })),
+        );
+      }),
+    ).toEqual([]);
+  });
+
+  it('shares what it read with nobody who changes it', async () => {
+    await seed();
+    const freeze = (v: unknown): void => {
+      if (!v || typeof v !== 'object' || Object.isFrozen(v)) return;
+      Object.freeze(v);
+      Object.values(v).forEach(freeze);
+    };
+    const { pages, sightings, uses } = await readWayFiles(dir);
+    for (const { data } of pages) freeze(data);
+    sightings.forEach(freeze);
+    for (const [, u] of uses) freeze(u);
+    const now = new Date(NOW.at);
+    const read = await readWaysAndRecords(dir, now);
+    waysWeek(read.ways, read.uses, read.sightings, now);
+    waysFor(read.ways, ['A change is large']);
+    reflectPrompt(read.ways, read.uses, 1, true);
+    await setWay(git, dir, SMALL, 'pinned');
+    await endUse(git, dir, 'item-1', LAPTOP, 'bad', NOW.at);
+    await learn([know(SMALL)], { work: 'item-2' });
+    expect((await way(SMALL))?.state).toBe('pinned');
   });
 });

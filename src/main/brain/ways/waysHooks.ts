@@ -31,6 +31,7 @@ import {
   joinUsed,
   whenOf,
   withoutHidden,
+  type WayPageRow,
   type WayRow,
   type WaysView,
   type WayUse,
@@ -70,7 +71,7 @@ import {
   keepUse,
   liveIntoOf,
   readUse,
-  readWays,
+  readWayPages,
   readWaysAndRecords,
   wayPageState,
   type LearnedWork,
@@ -320,7 +321,7 @@ export function createWaysHooks(d: {
     const full = signals ? givenInFull(b.work.given) : [];
     if (!used.length && !full.length) return { followed: 0, watch: null };
     const dir = d.brainDir(b.work.brainId);
-    const all = used.length ? await readWays(dir) : [];
+    const all = used.length ? await readWayPages(dir) : [];
     const rows = new Map(all.map((w) => [w.page, w]));
     let ways: WayUse['ways'] = [];
     for (const { page, steps } of used) {
@@ -329,7 +330,7 @@ export function createWaysHooks(d: {
         ways = joinUsed(ways, [{ page: row.into, steps: [], of: 0 }]);
         continue;
       }
-      const state = row?.state ?? (await wayPageState(dir, page));
+      const state = row ? row.state : await wayPageState(dir, page);
       if (state === 'gone' || state === 'removed') continue;
       const { then, shown } = b.given.get(page) ?? {};
       const fits = then === shown && then === row?.steps.length;
@@ -483,7 +484,7 @@ export function createWaysHooks(d: {
     answer: string,
   ): Promise<string | null> =>
     withBrainGit(d.brainDir(brainId), async () => {
-      const rows = (await readWays(d.brainDir(brainId))).filter((w) => {
+      const rows = (await readWayPages(d.brainDir(brainId))).filter((w) => {
         const was = shown.get(w.page);
         return (
           was && was.when === w.when && isDeepStrictEqual(was.steps, w.steps)
@@ -567,8 +568,8 @@ export function createWaysHooks(d: {
   const waysNow = async (
     brainId: string,
   ): Promise<{
-    pages: Map<string, WayRow>;
-    merged: Map<string, WayRow>;
+    pages: Map<string, WayPageRow>;
+    merged: Map<string, WayPageRow>;
     all: Map<string, KnownWay>;
   }> => {
     // Before the pages: one accepted in between is given as both, never as neither. A weekly look proposes nothing but
@@ -576,8 +577,8 @@ export function createWaysHooks(d: {
     const waiting = d.queue
       .staged(brainId)
       .flatMap((s) => (s.from === 'reflect' ? [] : s.ways));
-    const rows = await readWays(d.brainDir(brainId));
-    const byPage = (of: WayRow[]) => new Map(of.map((w) => [w.page, w]));
+    const rows = await readWayPages(d.brainDir(brainId));
+    const byPage = (of: WayPageRow[]) => new Map(of.map((w) => [w.page, w]));
     const pages = byPage(rows.filter(isLive));
     const merged = byPage(rows.filter((w) => w.into !== null));
     const all = new Map<string, KnownWay>([
