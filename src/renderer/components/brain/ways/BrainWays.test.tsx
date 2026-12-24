@@ -534,6 +534,86 @@ describe('BrainWays: the ways', () => {
     expect(tip).toHaveTextContent('Export to Excel');
   });
 
+  it('says on a card which ways were folded into it, and on theirs where they went', async () => {
+    const into = 'wiki/way-kept.md';
+    setup(
+      view({
+        ways: [
+          way('kept', { merged: ['wiki/way-x.md', 'wiki/way-y.md'] }),
+          way('one', { merged: ['wiki/way-z.md'] }),
+          way('x', { state: 'removed', into }),
+          way('y', { state: 'removed', into }),
+          way('z', { state: 'removed', into: 'wiki/way-one.md' }),
+          way('plain', { state: 'removed' }),
+        ],
+      }),
+    );
+    const kept = within(await card('When it is kept'));
+    const line = 'Also counts what was seen of 2 other ways';
+    expect(kept.getByText(line)).toBeInTheDocument();
+    await userEvent.hover(kept.getByRole('button', { name: `Help: ${line}` }));
+    const tip = await screen.findByRole('tooltip');
+    expect(
+      within(tip)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['When it is x', 'When it is y']);
+    expect(
+      within(await card('When it is one')).getByText(
+        'Also counts what was seen of 1 other way',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Removed · 4' }));
+    expect(await card('When it is x')).toHaveTextContent(
+      'Folded into: When it is kept',
+    );
+    expect(await card('When it is plain')).not.toHaveTextContent('Folded');
+  });
+
+  it.each([
+    [
+      [1, 1, 1],
+      'This week: 1 way became proven, 1 became doubtful, feedback came back on 1 way.',
+    ],
+    [
+      [2, 3, 2],
+      'This week: 2 ways became proven, 3 became doubtful, feedback came back on 2 ways.',
+    ],
+    [[1, 0, 0], 'This week: 1 way became proven.'],
+    [[0, 1, 0], 'This week: 1 way became doubtful.'],
+    [
+      [0, 2, 1],
+      'This week: 2 ways became doubtful, feedback came back on 1 way.',
+    ],
+    [[0, 0, 2], 'This week: feedback came back on 2 ways.'],
+  ])('says what changed this week (%j)', async ([p, d, c], line) => {
+    const pages = (n: number) =>
+      Array.from({ length: n }, (_, i) => `wiki/way-${i}.md`);
+    setup(
+      view({
+        week: {
+          proven: pages(p),
+          doubtful: pages(d),
+          // How often is not in the figure: it counts ways.
+          cameBack: pages(c).map((page) => ({ page, times: 4 })),
+        },
+      }),
+    );
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await userEvent.hover(
+      screen.getByRole('button', { name: `Help: ${line}` }),
+    );
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      /^Proven and doubtful follow how tasks ended\. Feedback came back means a reviewer asked again for something a way already says\.$/,
+    );
+  });
+
+  it('says nothing of a week in which nothing changed', async () => {
+    setup();
+    await section('Pinned · 1');
+    expect(screen.queryByText(/This week/)).toBeNull();
+  });
+
   it('asks only for newer skills when the brain does not know ways', async () => {
     const { count } = setup(view({ ready: false, ways: [] }));
     expect(

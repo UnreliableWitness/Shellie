@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, type Ref } from 'react';
+import { plural } from '../../../../shared/text';
 import type { WayRow, WayState } from '../../../../shared/ways';
 import { api } from '../../../api';
+import { HelpTip } from '../../ui/HelpTip';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
 import { SeenIn, UsedIn, Worded, WayText } from './WayText';
@@ -18,6 +20,8 @@ const STATE_TAG: Record<WayState, string> = {
 export function WayCard({
   brainId,
   way,
+  into,
+  merged,
   draft,
   onDraft,
   reread,
@@ -25,6 +29,10 @@ export function WayCard({
 }: {
   brainId: string;
   way: WayRow;
+  /** The way this one was folded into; null when it was not. */
+  into: WayRow | null;
+  /** The ways folded into this one. */
+  merged: WayRow[];
   /** The words being changed; null when they are not. */
   draft: WayDraft | null;
   /** Changes the draft, or starts one; null ends it. */
@@ -74,6 +82,7 @@ export function WayCard({
     </button>
   );
 
+  const also = `Also counts what was seen of ${plural(merged.length, 'other way')}`;
   return (
     <li className="brain-way" aria-labelledby={id} tabIndex={-1}>
       <h3 id={id}>
@@ -86,6 +95,11 @@ export function WayCard({
       </p>
       {way.state === 'doubtful' && (
         <p className="small">Change it or pin it to give it to agents again.</p>
+      )}
+      {into && (
+        <p className="small">
+          Folded into: <Worded text={whenLine(into)} />
+        </p>
       )}
       {draft ? (
         <WayForm
@@ -113,6 +127,24 @@ export function WayCard({
             record={way.record.steps}
           />
           <UsedIn record={way.record} />
+          {merged.length > 0 && (
+            <p className="muted small">
+              <span>{also}</span>
+              <HelpTip label={also}>
+                <p>
+                  These ways were folded into this one. The tasks they were seen
+                  and used in count for it too.
+                </p>
+                <ul>
+                  {merged.map((w) => (
+                    <li key={w.page}>
+                      <Worded text={whenLine(w)} />
+                    </li>
+                  ))}
+                </ul>
+              </HelpTip>
+            </p>
+          )}
           {way.loose && (
             <p className="muted small">
               This page is not written as numbered steps, so bots do not get it.
