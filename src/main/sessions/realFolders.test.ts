@@ -15,10 +15,10 @@ describe('realFolders', () => {
     const link = path.join(root, 'link');
     symlinkSync(there, link, 'junction');
     const real = realFolders();
-    expect(await real(link)).toEqual({ real: there, exists: true });
+    expect(await real(link)).toEqual({ real: there, state: 'exists' });
     expect(await real(path.join(link, 'gone', 'src'))).toEqual({
       real: path.join(there, 'gone', 'src'),
-      exists: false,
+      state: 'gone',
     });
   });
 
@@ -35,6 +35,7 @@ describe('realFolders', () => {
         'Z:\\a\\c',
         'Z:\\a\\b',
       ]);
+      expect(found.map((f) => f.state)).toEqual(Array(3).fill('unknown'));
       expect(stat).toHaveBeenCalledTimes(1);
       expect(realpath).not.toHaveBeenCalled();
     } finally {
@@ -43,7 +44,7 @@ describe('realFolders', () => {
     }
   });
 
-  it('keeps the spelling of a folder that may not be read', async () => {
+  it('does not call a folder gone that may not be read', async () => {
     const realpath = vi
       .spyOn(fsp, 'realpath')
       .mockRejectedValue(Object.assign(new Error('no'), { code: 'EACCES' }));
@@ -51,7 +52,7 @@ describe('realFolders', () => {
       const folder = path.join(os.tmpdir(), 'closed');
       expect(await realFolders()(folder)).toEqual({
         real: folder,
-        exists: false,
+        state: 'unknown',
       });
     } finally {
       realpath.mockRestore();

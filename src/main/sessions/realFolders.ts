@@ -1,13 +1,16 @@
 import { promises as fs } from 'node:fs';
 import nodePath from 'node:path';
 
-/** A folder's real path, and whether the folder is there. */
-export type RealFolder = { real: string; exists: boolean };
+/** A folder's real path and whether it is there; `unknown`: it cannot be looked at (its drive, its permissions). */
+export type RealFolder = {
+  real: string;
+  state: 'exists' | 'gone' | 'unknown';
+};
 
 /**
- * Resolves folders through links, each once and without blocking the app. Of a folder that is gone, its nearest
- * parent that is there is resolved and the rest put back, so it still compares equal to another spelling of it. A
- * path that cannot be resolved for another reason keeps its spelling. A drive is asked first, and once: one that
+ * Resolves folders through links, each once and without blocking the app. Of a folder that does not resolve,
+ * its nearest parent that does is resolved and the rest put back, so it still compares equal to another spelling of
+ * it. A drive is asked first, and once: one that
  * cannot be reached takes many seconds per call, which would keep Node's few file threads busy.
  */
 export function realFolders(
@@ -28,16 +31,17 @@ export function realFolders(
   };
   const look = async (folder: string): Promise<RealFolder> => {
     if (!(await reachable(p.parse(folder).root)))
-      return { real: folder, exists: false };
+      return { real: folder, state: 'unknown' };
     try {
-      return { real: await fs.realpath(folder), exists: true };
+      return { real: await fs.realpath(folder), state: 'exists' };
     } catch (e) {
       const { code } = e as NodeJS.ErrnoException;
+      const state =
+        code === 'ENOENT' || code === 'ENOTDIR' ? 'gone' : 'unknown';
       const parent = p.dirname(folder);
-      if ((code !== 'ENOENT' && code !== 'ENOTDIR') || parent === folder)
-        return { real: folder, exists: false };
+      if (parent === folder) return { real: folder, state };
       const { real } = await resolve(parent);
-      return { real: p.join(real, p.basename(folder)), exists: false };
+      return { real: p.join(real, p.basename(folder)), state };
     }
   };
   const resolve = (folder: string): Promise<RealFolder> => {

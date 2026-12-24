@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  promises as fsp,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -330,6 +336,118 @@ describe('placeSessions', () => {
     ]);
   });
 
+  it('places a session in a worktree that is there by its task only where git agrees', async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'live');
+    run(shop, 'worktree', 'add', '-b', 'live', worktreePath);
+    const inside = (name: string, remote: string) =>
+      makeRepo(path.join('shop.worktrees', 'live', 'vendor', name), remote);
+    const stranger = inside('other', 'https://github.com/customer/other.git');
+    const clone = inside('api', 'https://github.com/acme/api.git');
+    // A path of two tasks, checked out again from another repository since.
+    const reused = path.join(root, 'shop.worktrees', 'reused');
+    run(api, 'worktree', 'add', '-b', 'reused', reused);
+    const taken = makeRepo(
+      path.join('shop.worktrees', 'taken'),
+      'https://github.com/customer/taken.git',
+    );
+    const r = await placeSessions(
+      [
+        session(path.join(worktreePath, 'vendor')),
+        session(path.join(stranger, 'src'), { branch: 'x' }),
+        session(clone, { branch: 'x' }),
+        session(reused, { branch: 'reused' }),
+        session(taken, { branch: 'x' }),
+      ],
+      {
+        tasks: [worktreePath, reused, taken].map((folder) =>
+          task({ worktreePath: folder, workItem: item }),
+        ),
+        repos: repos(),
+        topOf,
+      },
+    );
+    expect(r.placed.map((p) => [p.repoId, p.work, p.session.folder])).toEqual([
+      ['shop', 'item-412', path.join(worktreePath, 'vendor')],
+      ['api', 'branch-x', clone],
+      ['api', 'branch-reused', reused],
+    ]);
+    expect(r.notPlaced.map((n) => n.folder).sort()).toEqual(
+      [path.join(stranger, 'src'), taken].sort(),
+    );
+  });
+
+  it("does not place a session in a task's worktree when git fails there", async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'no-git');
+    mkdirSync(worktreePath, { recursive: true });
+    const r = await placeSessions([session(worktreePath)], {
+      tasks: [task({ worktreePath })],
+      repos: repos(),
+      topOf: noGit,
+    });
+    expect(r.placed).toEqual([]);
+  });
+
+  it("never gives by hand what lies in a registered repository or a task's worktree", async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'by-hand');
+    mkdirSync(worktreePath, { recursive: true });
+    const inShop = path.join(shop, 'src');
+    const free = path.join(root, 'free');
+    mkdirSync(free);
+    const r = await placeSessions(
+      [
+        session(inShop),
+        session(path.join(shop, 'gone')),
+        session(worktreePath),
+        session(free),
+      ],
+      {
+        tasks: [task({ worktreePath, repoId: 'removed' })],
+        repos: repos(),
+        topOf: noGit,
+        byHand: [
+          { folder: root, brainId: 'b1' },
+          { folder: inShop, brainId: 'b1' },
+        ],
+      },
+    );
+    expect(r.placed.map((p) => [p.session.folder, p.byHandBrainId])).toEqual([
+      [free, 'b1'],
+    ]);
+    expect(r.notPlaced).toHaveLength(3);
+  });
+
+  it('places a folder it cannot look at only by hand', async () => {
+    const worktreePath = path.join(root, 'shop.worktrees', 'closed');
+    const other = path.join(root, 'closed');
+    const real = fsp.realpath;
+    const spy = vi.spyOn(fsp, 'realpath').mockImplementation((async (
+      f: string,
+    ) => {
+      if (path.basename(f) === 'closed')
+        throw Object.assign(new Error('no'), { code: 'EACCES' });
+      return real(f);
+    }) as typeof fsp.realpath);
+    topOf.mockClear();
+    try {
+      const r = await placeSessions([session(worktreePath), session(other)], {
+        tasks: [task({ worktreePath })],
+        repos: [...repos(), repo('closed', other)],
+        topOf,
+      });
+      expect(r.placed).toEqual([]);
+      const byHand = await placeSessions([session(other)], {
+        tasks: [],
+        repos: repos(),
+        topOf,
+        byHand: [{ folder: root, brainId: 'b1' }],
+      });
+      expect(byHand.placed.map((p) => p.byHandBrainId)).toEqual(['b1']);
+      expect(topOf).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('goes on when git fails in a folder', async () => {
     const folder = path.join(shop, 'src');
     for (const failing of [noGit, () => Promise.reject(new Error('git'))]) {
@@ -386,6 +504,12 @@ describe('placeSessions', () => {
   });
 
   it('matches Windows paths in another case', async () => {
+    // A drive that is there, with nothing on it any more.
+    const gone = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    const stat = vi
+      .spyOn(fsp, 'stat')
+      .mockResolvedValue({} as Awaited<ReturnType<typeof fsp.stat>>);
+    const realpath = vi.spyOn(fsp, 'realpath').mockRejectedValue(gone);
     const r = await placeSessions(
       [
         session('c:/SRC/shop.worktrees/Basket/src'),
@@ -398,7 +522,10 @@ describe('placeSessions', () => {
         topOf: noGit,
         path: path.win32,
       },
-    );
+    ).finally(() => {
+      stat.mockRestore();
+      realpath.mockRestore();
+    });
     expect(r.placed.map((p) => p.work)).toEqual([
       'branch-feature-basket',
       'branch-x',
