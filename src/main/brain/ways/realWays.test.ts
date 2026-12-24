@@ -3,15 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isBrainModel, type BrainJob } from '../../../shared/brain';
-import { stepsText, WAYS_DIR } from '../../../shared/ways';
+import { stepsText } from '../../../shared/ways';
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
 import { runWithInput } from '../../services/prSummary';
+import { answerJson } from '../project/relate';
+import { WAY_ADDED_MESSAGE } from '../brainCommits';
 import { BrainJobRunner, brainJobEnv } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import { TEMPLATES_VERSION } from '../templates';
 import { readSightings, readWays } from './store';
+import { createWaysActions } from './training';
 import { createWaysHooks } from './waysHooks';
 import { WaysQueue } from './WaysQueue';
 import { workTurnsOf } from './workTurns';
@@ -28,20 +31,28 @@ import { workTurnsOf } from './workTurns';
 const AGENT = process.env.SHELLIE_REAL_WAYS ?? '';
 const MODEL = /^claude-code:(.+)$/.exec(AGENT)?.[1] ?? '';
 
-/** What the made-up developer types; the first two ask for the same habit in other words. */
+/** What the made-up developer types: four things in turn. */
 const SAID = [
-  'The orders import shows the wrong status. Before you change any code, ask the orders API for a real order and look at what it sends back.',
-  'You are guessing the field names again. Always fetch real data from the API first, and only then write the mapping.',
-  'That is the right field. Now fix the mapping and run the tests.',
+  'A customer says the total on their invoice is wrong. First get the invoice as the billing system has it, before you open any code.',
+  'You are guessing where it goes wrong. Compare the lines of that invoice with what our own export made of them.',
+  'Now write a test that shows the difference before you change the code, and run it.',
+  'Good, that is the bug. Fix it and show me the old and the new total next to each other.',
 ];
+/** The invoice of the made-up case, which no way may name. */
+const INVOICE = '48213';
+const CALL = `curl -s https://billing.example/invoices/${INVOICE}`;
+const TESTS = 'npm test -- invoice-totals';
+/** What the agent answers, and what it ran first. Rebuilding the search index is only talked about. */
 const DID = [
-  ['I think the status is called state. I will change the mapping.', null],
+  ['Billing has six lines on this invoice.', CALL],
   [
-    'The API sends orderStatus, not state.',
-    'curl -s https://orders.example.test/api/orders/1',
+    'The export drops the two lines with a discount. I could also rebuild the search index, that is often a good idea.',
+    null,
   ],
-  ['The mapping is fixed and the tests pass.', 'npm test'],
+  ['The new test fails on the two lines with a discount.', TESTS],
+  ['Fixed. The old total was 120, the new total is 96.', null],
 ] as const;
+const TALKED_ABOUT = /search index|rebuil|re-?index/i;
 
 /** The session as Claude Code writes one. */
 function transcript(cwd: string): string {
@@ -51,7 +62,7 @@ function transcript(cwd: string): string {
       type,
       sessionId: 's1',
       cwd,
-      gitBranch: 'fix/orders-status',
+      gitBranch: 'fix/invoice-total',
       timestamp: new Date(Date.UTC(2026, 11, 1, 9, minute++)).toISOString(),
       message: { role: type, content },
     });
@@ -91,9 +102,16 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     if (root) await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('learns the habit from a session and keeps none of its sentences', async () => {
+  it('learns the route of a session, which enters the brain when a person says so, and keeps none of its sentences', async () => {
     if (!isBrainModel(MODEL)) throw new Error(`Not a model: ${AGENT}`);
-    expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
+    // Any of them can bill, or send the session elsewhere.
+    const set = Object.keys(process.env).filter((k) =>
+      k.toUpperCase().startsWith('ANTHROPIC_'),
+    );
+    if (set.length)
+      throw new Error(
+        `This runs on the Claude subscription only. Unset ${set.join(', ')} and run it again.`,
+      );
     // This test may itself be run by an agent, whose own settings are not for these.
     for (const k of Object.keys(process.env))
       if (/^(CLAUDE|OTEL_)/.test(k) && k !== 'CLAUDE_CONFIG_DIR')
@@ -106,6 +124,10 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     const git = new GitClient();
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(23);
     await scaffoldBrain(git, dir, 'Shop');
+    const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    const status = async () =>
+      (await git.run(dir, ['status', '--porcelain'])).trim();
+    const before = await head();
 
     const queue = new WaysQueue(path.join(root, 'ways.json'));
     const turns = workTurnsOf({
@@ -157,7 +179,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
         .learn({
           brainId: 'b1',
           work: 'item-7',
-          title: 'Orders import shows the wrong status',
+          title: 'Invoice shows the wrong total',
           from: 'finish',
           sessions: [{ agent: 'claude', id: 's1' }],
           repoIds: [],
@@ -165,7 +187,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
         .catch(reject);
     });
 
-    const ways = await readWays(dir);
+    const answer = resultLine ? claudeStreamResult(resultLine).result : '';
+    const staged = queue.staged('b1');
     const usage = resultLine
       ? (JSON.parse(resultLine) as { usage?: unknown; modelUsage?: unknown })
       : null;
@@ -180,8 +203,10 @@ describe.skipIf(!AGENT)('a real ways job', () => {
           1000,
         usage: usage?.usage,
         modelUsage: usage?.modelUsage,
+        // Made-up words, so they can be shown: what a check dropped is only seen beside the whole answer.
+        answer,
         result: ended.result,
-        ways,
+        staged,
       },
       null,
       2,
@@ -191,47 +216,112 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       await fs.writeFile(process.env.SHELLIE_REAL_WAYS_OUT, numbers);
 
     expect(ended).toMatchObject({ status: 'done', error: null });
-    expect(
-      ways.some((w) => /\bapi\b/i.test(`${w.when} ${stepsText(w.steps)}`)),
-    ).toBe(true);
-    const sightings = await readSightings(dir);
-    expect(sightings).toMatchObject([{ work: 'item-7', from: 'finish' }]);
-    expect(sightings[0].ways.toSorted()).toEqual(
-      ways.map((w) => w.page).toSorted(),
-    );
-    expect((await fs.readdir(path.join(dir, WAYS_DIR))).length).toBe(1);
-    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+    // It waits for a look, and nothing of it is in the brain.
+    expect(await head()).toBe(before);
+    expect(await status()).toBe('');
+    expect(await readWays(dir)).toEqual([]);
+    expect(await readSightings(dir)).toEqual([]);
+    expect(staged).toMatchObject([
+      { work: 'item-7', from: 'finish', ways: [{ known: null }] },
+    ]);
+    const [way] = staged[0].ways;
 
-    const files = (
-      await fs.readdir(dir, { recursive: true, withFileTypes: true })
-    ).filter(
-      (e) =>
-        e.isFile() &&
-        !path.relative(dir, e.parentPath).split(path.sep).includes('.git'),
+    // Its steps, in the order of the session.
+    const at = (what: RegExp) =>
+      way.steps.findIndex((s) => what.test(`${s.do} ${s.needs}`));
+    const order = [
+      at(/billing\.example/),
+      at(/compar/i),
+      at(/npm test/),
+      at(/\bold\b|before and after|both totals/i),
+    ];
+    expect(order).not.toContain(-1);
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    // The call as it ran, with a name for the invoice; the command that ran the test.
+    expect(way.steps[order[0]].needs).toMatch(
+      /`[^`]*https:\/\/billing\.example\/invoices\/\{[\w-]+\}[^`]*`/,
     );
-    const kept = await Promise.all(
-      files.map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8')),
-    );
-    kept.push(
-      await git.run(dir, ['log', '-p', '--all']),
-      await fs.readFile(path.join(root, 'ways.json'), 'utf8'),
-      ...shown.map((r) => r ?? ''),
-      ended.result ?? '',
-    );
-    // The quote the agent gave is checked too: it can be a part of a sentence.
-    const quotes = resultLine
-      ? [
-          ...claudeStreamResult(resultLine).result.matchAll(
-            /"quote"\s*:\s*("(?:[^"\\]|\\.)*")/g,
-          ),
-        ].map((m) => flat(JSON.parse(m[1]) as string))
-      : [];
+    expect(way.steps[order[0]].outside).toBe(true);
+    expect(way.steps[order[2]].needs).toMatch(/`[^`]*npm test[^`]*`/);
+    const words = `${way.when} ${way.ends} ${stepsText(way.steps)}`;
+    expect(words).not.toContain(INVOICE);
+    expect(words).not.toMatch(TALKED_ABOUT);
+
+    /** Everything kept: the brain's files and history, the queue, and what a window could have been sent. */
+    const kept = async (): Promise<string> => {
+      const files = (
+        await fs.readdir(dir, { recursive: true, withFileTypes: true })
+      ).filter(
+        (e) =>
+          e.isFile() &&
+          !path.relative(dir, e.parentPath).split(path.sep).includes('.git'),
+      );
+      const texts = await Promise.all(
+        files.map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8')),
+      );
+      return flat(
+        [
+          ...texts,
+          await git.run(dir, ['log', '-p', '--all']),
+          await fs.readFile(path.join(root!, 'ways.json'), 'utf8'),
+          ...shown.map((r) => r ?? ''),
+          ended.result ?? '',
+        ].join('\n'),
+      );
+    };
+    // The quote the agent gave is looked for too: it can be a part of a sentence.
+    const quotes = (
+      answerJson(answer) as { ways: { quote: string }[] }
+    ).ways.map((w) => flat(w.quote));
     expect(quotes.length).toBeGreaterThan(0);
-    const all = flat(kept.join('\n'));
     // Fewer than eight words in a row may be anybody's.
-    for (const words of [...SENTENCES, ...quotes].filter(
+    const typed = [...SENTENCES, ...quotes].filter(
       (s) => s.split(' ').length >= 8,
-    ))
-      expect(all).not.toContain(words);
+    );
+    const looked = await kept();
+    for (const said of typed) expect(looked).not.toContain(said);
+
+    // A person ticks it.
+    const actions = createWaysActions({
+      git,
+      queue,
+      hooks,
+      sessions: async () => [],
+      ownRuns: async () => ({ folders: [], sessionIds: new Set(), titles: [] }),
+      tasks: () => [],
+      repos: () => [],
+      reposOf: () => [],
+      brains: () => [{ id: 'b1', path: dir }],
+      topOf: async () => null,
+      claudeKeepsDays: async () => null,
+      installId: async () => 'aaaaaaaa-1111',
+      now: () => new Date(),
+      event: () => undefined,
+    });
+    expect(
+      await actions.accept(
+        { id: 'b1', path: dir, connectionId: 'c1', project: 'Shop' },
+        [{ id: way.id }],
+        [],
+      ),
+    ).toEqual({ ways: 1, changes: 0, left: 0 });
+    const [page] = await readWays(dir);
+    expect(page).toMatchObject({
+      steps: way.steps,
+      ends: way.ends,
+      state: 'trying',
+      loose: false,
+      seenIn: [{ work: 'item-7' }],
+    });
+    expect(await readSightings(dir)).toMatchObject([
+      { work: 'item-7', from: 'finish', ways: [page.page] },
+    ]);
+    expect(queue.staged('b1')).toEqual([]);
+    expect((await git.run(dir, ['log', '-1', '--format=%s'])).trim()).toBe(
+      WAY_ADDED_MESSAGE,
+    );
+    expect(await status()).toBe('');
+    const after = await kept();
+    for (const said of typed) expect(after).not.toContain(said);
   }, 660_000);
 });

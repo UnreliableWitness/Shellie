@@ -951,6 +951,11 @@ describe('templates v23: ways of working', () => {
     );
     expect(skill).toContain('"steps":[{"do","needs"}]');
     expect(skill).toContain('at most 8.');
+    expect(skill).toContain('never cut a route into several ways');
+    expect(skill).toContain(
+      'eight words in a row as the person typed them make Shellie throw the step away',
+    );
+    expect(skill).toContain('never that something is missing or was not given');
     expect(skill).toContain(
       'Put only a whole command, path or address between backticks, never a bare tool name.',
     );
@@ -986,9 +991,10 @@ describe('templates v23: ways of working', () => {
         {
           n: 14,
           who: 'Ran',
-          text: 'Bash: curl -s https://billing.example.test/invoices/88',
+          text: 'Bash: curl -s https://carrier.example.test/parcels/88',
         },
-        { n: 17, who: 'Ran', text: 'Bash: npm run import:show -- 88' },
+        { n: 17, who: 'Ran', text: 'Bash: npm run parcel:show -- 88' },
+        { n: 19, who: 'Developer', text: 'Now correct it.' },
       ],
     });
     expect(read).toEqual({
