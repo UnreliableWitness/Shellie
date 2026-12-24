@@ -70,7 +70,7 @@ describe('placeBrain', () => {
   it('writes the ways that fit the work, each with its page', async () => {
     await fs.writeFile(
       path.join(brainDir, 'wiki', 'way-billing.md'),
-      '---\ntitle: Try the export\nwhen: the billing export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
+      '---\ntitle: Try the export\nwhen: the billing export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Run it once.\n',
     );
     const r = await placeBrain({
       brainDir,
@@ -123,7 +123,8 @@ describe('placeBrain', () => {
     });
     expect(r.given.filter((w) => !w.full).length).toBeGreaterThan(0);
     const pages = await fs.readdir(path.join(dest, 'wiki'));
-    expect(pages).toHaveLength(6);
+    // Not the one edited by hand: it does not read as steps.
+    expect(pages.toSorted()).toEqual(names.map((n) => `way-${n}.md`));
     for (const name of pages) {
       const text = await fs.readFile(path.join(dest, 'wiki', name), 'utf8');
       expect(text).toContain('type: shellieWay\n');
@@ -132,19 +133,21 @@ describe('placeBrain', () => {
       expect(text).toContain(
         '1. (Not yours to do: it reaches another system.)',
       );
-      expect(text).not.toMatch(/curl|More prose|\u200B|Old|\*\(/);
-      if (name !== 'way-billing-hand.md')
-        expect(text).toContain(
-          '2. Run the tests.\n   Needs: `npm test`\nEnds well when the totals match.\n',
-        );
+      expect(text).not.toMatch(/curl|\u200B|Old|\*\(/);
+      expect(text).toContain(
+        '2. Run the tests.\n   Needs: `npm test`\nEnds well when the totals match.\n',
+      );
     }
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toContain(
+      'billing-hand',
+    );
   });
 
   it('holds no page of a way that is not given: removed or about other work', async () => {
     const way = (name: string, when: string, set = '') =>
       fs.writeFile(
         path.join(brainDir, 'wiki', `way-${name}.md`),
-        `---\ntitle: ${name}\ntype: shellieWay\nwhen: ${when}\n${set}---\n\nRun it once.\n`,
+        `---\ntitle: ${name}\ntype: shellieWay\nwhen: ${when}\n${set}---\n\n1. Run it once.\n`,
       );
     await way('given', 'the billing export changes', 'set: pinned\n');
     await way('removed', 'the billing export changes', 'set: removed\n');

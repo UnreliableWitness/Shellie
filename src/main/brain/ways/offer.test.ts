@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { stepsOf, WAY_LIMITS, type WayRow } from '../../../shared/ways';
+import {
+  readsAsSteps,
+  stepsOf,
+  WAY_LIMITS,
+  type WayRow,
+} from '../../../shared/ways';
 import { waysFor, waysText } from './offer';
 
 const steps = (what: string): WayRow['steps'] => [
@@ -14,6 +19,7 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   seenIn: [],
+  loose: false,
   ...over,
 });
 const pagesOf = (ways: WayRow[], ...texts: string[]) =>
@@ -229,47 +235,40 @@ Ends well when the totals match.
     expect(waysText(given)).not.toContain(rule);
   });
 
-  it('finds the mark for a bot wherever a hand-edited page holds it', () => {
-    const page =
-      '- Ask the billing API. *(reaches another system)*\n  Needs: `curl https://billing.test/x`';
+  const fromPage = (page: string) => [
+    way('a', { steps: stepsOf(page), loose: !readsAsSteps(page) }),
+  ];
+
+  it.each([
+    [
+      'the mark past the limit',
+      `- Ask the billing API. ${'Read what it says. '.repeat(3)}\n  Needs: \`curl https://billing.test/x ${'-v '.repeat(60)}\`\n- Then ask again. *(reaches another system)*`,
+    ],
+    [
+      'the needs before the mark',
+      '- Ask.\n  Needs: `curl https://billing.test/x` *(reaches another system)*',
+    ],
+  ])('gives a bot no way that does not read as steps: %s', (_, page) => {
+    const bot = waysFor(fromPage(page), ['the billing export'], { bot: true });
+    expect(bot).toEqual([]);
+    const person = waysFor(fromPage(page), ['the billing export']);
+    expect(person[0].steps).toHaveLength(1);
+    expect(waysText(person)).toContain('curl');
+    expect(waysText(person, { bot: true })).toBe('');
+  });
+
+  it("cuts an outside step's text for a bot at the mark or at what it needs", () => {
     const hand = waysFor(
-      [way('a', { steps: stepsOf(page) })],
+      fromPage(
+        '1. Ask. Needs: `curl x` *(reaches another system)*\n2. Send *(reaches another system)* with `curl y`.',
+      ),
       ['the billing export'],
+      { bot: true },
     );
     const text = waysText(hand, { bot: true });
     expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) - Ask the billing API.\n',
+      '1. (Not yours to do: it reaches another system.) Ask.\n2. (Not yours to do: it reaches another system.) Send\n',
     );
     expect(text).not.toContain('curl');
-    expect(text).not.toContain('*(');
-    expect(waysText(hand)).toContain('curl');
-  });
-
-  it('leaves out what a step needs when the mark stands there', () => {
-    const hand = waysFor(
-      [
-        way('a', {
-          steps: [
-            {
-              do: 'Ask.',
-              needs: '`curl x` (Reaches another system)',
-              outside: false,
-            },
-          ],
-        }),
-      ],
-      ['the billing export'],
-    );
-    const text = waysText(hand, { bot: true });
-    expect(text).toContain(
-      '1. (Not yours to do: it reaches another system.) Ask.\n',
-    );
-    expect(text).not.toContain('curl');
-  });
-
-  it('names the pages of the full ways too when asked', () => {
-    expect(waysText(given, { pages: true })).toContain(
-      '#### When the billing export changes (`wiki/way-a.md`)\n',
-    );
   });
 });

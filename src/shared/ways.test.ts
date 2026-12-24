@@ -17,6 +17,7 @@ import {
   branchWork,
   workKey,
   type WayStep,
+  readsAsSteps,
 } from './ways';
 
 describe('wayState', () => {
@@ -116,7 +117,10 @@ describe('the steps of a way', () => {
       expect(read, mark).toEqual([step('Send it', { outside: true })]);
       expect(stepsText(read)).toBe('1. Send it *(reaches another system)*');
     }
-    expect(stepsOf('1. It (reaches another system)')[0].outside).toBe(false);
+    // Without its emphasis it is no mark to take off, but the step is not taken to stay inside.
+    expect(stepsOf('1. It (reaches another system)')).toEqual([
+      step('It (reaches another system)', { outside: true }),
+    ]);
   });
 
   it('are one step when the text is no list of steps', () => {
@@ -283,5 +287,24 @@ describe('workKey', () => {
 
   it("is the task's own name without a branch", () => {
     expect(workKey({ ...task, branch: '' })).toBe('branch-pay');
+  });
+});
+
+describe('readsAsSteps', () => {
+  it('tells real steps from text held as one step', () => {
+    expect(readsAsSteps('1. Ask.\n   Needs: `x`\n2. Run.')).toBe(true);
+    expect(readsAsSteps('- Ask.\n- Run.')).toBe(false);
+    expect(readsAsSteps('1. Ask.\n\nA stray note.')).toBe(false);
+  });
+
+  it('takes a step with the mark anywhere as outside, also past the limit', () => {
+    expect(
+      stepsOf('1. Ask *(reaches another system)* the API.')[0].outside,
+    ).toBe(true);
+    const far = `1. ${'x '.repeat(150)}(reaches another system) then.`;
+    expect(stepsOf(far)[0].outside).toBe(true);
+    expect(
+      stepsOf('1. Ask.\n   Needs: `x` *(reaches another system)*')[0].outside,
+    ).toBe(true);
   });
 });

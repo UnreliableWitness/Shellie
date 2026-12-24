@@ -147,7 +147,7 @@ relations:
     it('lays the ways that fit, which are pages while their list is not', async () => {
       fs.writeFileSync(
         path.join(brain, 'wiki', 'way-exports.md'),
-        '---\ntitle: Try the export\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
+        '---\ntitle: Try the export\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Run it once.\n',
       );
       fs.writeFileSync(
         path.join(brain, 'wiki', 'way-gone.md'),

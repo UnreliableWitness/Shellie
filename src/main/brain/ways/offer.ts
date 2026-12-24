@@ -3,6 +3,7 @@ import { stringify } from 'yaml';
 import { oneLine } from '../../../shared/text';
 import {
   cleanSteps,
+  OUTSIDE_MARK,
   WAY_LIMITS,
   WAY_TYPE,
   wayLine,
@@ -26,6 +27,8 @@ export type GivenWay = {
   ends: string;
   as: 'how' | 'try';
   full: boolean;
+  /** See `WayRow.loose`: never for a bot. */
+  loose: boolean;
 };
 
 /** How many ways a task is given. */
@@ -55,6 +58,7 @@ function fitting(
       steps,
       ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
       as: state === 'pinned' ? 'how' : 'try',
+      loose: w.loose,
     });
     docs.push({
       path: w.page,
@@ -71,11 +75,17 @@ function fitting(
 /**
  * The ways that fit the work described by `texts`: pinned ways first, then those being tried, each ranked by title,
  * `when` and steps. The first `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The two
- * states are ranked apart, so a strong match among the ways being tried never cuts a weaker pinned one.
+ * states are ranked apart, so a strong match among the ways being tried never cuts a weaker pinned one. A bot gets no
+ * way whose page was not read as steps: what such a text reaches cannot be told.
  */
-export function waysFor(ways: WayRow[], texts: string[]): GivenWay[] {
+export function waysFor(
+  ways: WayRow[],
+  texts: string[],
+  o: { bot?: boolean } = {},
+): GivenWay[] {
   const words = rankWords(texts);
-  return [...fitting(ways, words, 'pinned'), ...fitting(ways, words, 'trying')]
+  const read = o.bot ? ways.filter((w) => !w.loose) : ways;
+  return [...fitting(read, words, 'pinned'), ...fitting(read, words, 'trying')]
     .slice(0, GIVEN)
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
@@ -87,17 +97,13 @@ How this kind of work went well on this project. Walk the steps in order unless 
 const FOR_A_BOT =
   'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
 
-// The mark of `stepsText`, wherever it stands: a page edited by hand is read as one step that does not say `outside`.
-// A copy of the pattern in shared/ways.ts, which holds it to a step's end.
-const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
+/** Where an outside step's text stops for a bot: at the mark, or at what it needs, whichever comes first. */
+const CUT = new RegExp(`${OUTSIDE_MARK.source}|\\s*\\bneeds:`, 'i');
 
 /** A step's lines; for a bot, one that reaches another system says so and keeps what it needs to itself. */
 const stepLines = (s: WayStep, n: number, bot: boolean): string => {
-  if (bot) {
-    const mark = OUTSIDE_MARK.exec(s.do);
-    if (s.outside || mark || OUTSIDE_MARK.test(s.needs))
-      return `${n}. (Not yours to do: it reaches another system.) ${s.do.slice(0, mark?.index)}`.trimEnd();
-  }
+  if (bot && s.outside)
+    return `${n}. (Not yours to do: it reaches another system.) ${s.do.split(CUT, 1)[0]}`.trimEnd();
   return `${n}. ${s.do}${s.needs ? `\n   Needs: ${s.needs}` : ''}`;
 };
 
@@ -124,17 +130,18 @@ export function waysText(
   given: GivenWay[],
   o: { pages?: boolean; bot?: boolean } = {},
 ): string {
-  if (!given.length) return '';
   const bot = o.bot ?? false;
+  const ways = bot ? given.filter((w) => !w.loose) : given;
+  if (!ways.length) return '';
   const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
-  for (const w of given.filter((g) => g.full))
+  for (const w of ways.filter((g) => g.full))
     blocks.push(
       [
         `#### ${whenLine(w)}${o.pages ? ` (\`${w.page}\`)` : ''}`,
         ...wayLines(w, bot),
       ].join('\n'),
     );
-  const named = given.filter((g) => !g.full);
+  const named = ways.filter((g) => !g.full);
   if (named.length)
     blocks.push(
       [

@@ -65,7 +65,9 @@ export async function placeBrain(o: {
   await fsp
     .copyFile(path.join(o.brainDir, 'index.md'), path.join(o.dest, 'index.md'))
     .catch(() => undefined);
-  const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix);
+  const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix, {
+    bot: true,
+  });
   await copyMarkdown(
     path.join(o.brainDir, 'wiki'),
     path.join(o.dest, 'wiki'),

@@ -86,6 +86,12 @@ const OUTSIDE = '*(reaches another system)*';
 /** The mark at a step's end, also as a person may write it. */
 const OUTSIDE_AT_END = /\s*([*_])\(reaches another system\)\1\.?$/i;
 
+/**
+ * The mark anywhere in a step, with its emphasis or without. A step that holds it reaches another system, wherever it
+ * stands: a person edits pages by hand.
+ */
+export const OUTSIDE_MARK = /\s*[*_]*\(reaches another system\)[*_]*/i;
+
 /** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
 export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
   steps
@@ -97,10 +103,12 @@ export const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
         what = what.replace(OUTSIDE_AT_END, '');
         outside = true;
       }
+      const needs = oneLine(withoutHidden(s.needs));
       return {
         do: clip(what, WAY_LIMITS.step),
-        needs: wayLine(s.needs, WAY_LIMITS.needs),
-        outside,
+        needs: clip(needs, WAY_LIMITS.needs),
+        // Judged on the whole text: clipping may take the mark with it.
+        outside: outside || OUTSIDE_MARK.test(what) || OUTSIDE_MARK.test(needs),
       };
     })
     .filter((s) => s.do)
@@ -120,7 +128,7 @@ export const stepsText = (steps: readonly WayStep[]): string =>
  * may stand at any indentation, and an indented line goes on with the text above it. Any other text is one step, on
  * one line.
  */
-export function stepsOf(text: string): WayStep[] {
+function parseSteps(text: string): { steps: WayStep[]; read: boolean } {
   const steps: WayStep[] = [];
   /** What an indented line goes on with. */
   let at: 'do' | 'needs' = 'do';
@@ -137,10 +145,20 @@ export function stepsOf(text: string): WayStep[] {
       at = 'needs';
     } else if (needs === undefined && last && /^\s/.test(line))
       last[at] += ` ${line}`;
-    else return cleanSteps([{ do: text, needs: '', outside: false }]);
+    else
+      return {
+        steps: cleanSteps([{ do: text, needs: '', outside: false }]),
+        read: false,
+      };
   }
-  return cleanSteps(steps);
+  return { steps: cleanSteps(steps), read: true };
 }
+
+/** The steps of a way's page, as `parseSteps` reads them. */
+export const stepsOf = (text: string): WayStep[] => parseSteps(text).steps;
+
+/** Whether the text was read as steps; false when `stepsOf` gives it as one step, which may hold anything. */
+export const readsAsSteps = (text: string): boolean => parseSteps(text).read;
 
 /** Text as steps are compared: whatever its case, spacing and end marks. */
 const sameWords = (s: string): string =>
@@ -207,6 +225,8 @@ export type WayRow = {
   state: WayState;
   setByPerson: boolean;
   seenIn: { work: string; title: string }[];
+  /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
+  loose: boolean;
 };
 
 const StagedWaySchema = z.object({

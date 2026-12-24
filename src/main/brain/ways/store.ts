@@ -14,6 +14,7 @@ import {
   isWayPath,
   sightingFile,
   SightingSchema,
+  readsAsSteps,
   stepsOf,
   stepsText,
   WAY_LIMITS,
@@ -125,6 +126,7 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       state: wayState(setOf(data)),
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
+      loose: !readsAsSteps(body),
     };
   });
   return rows

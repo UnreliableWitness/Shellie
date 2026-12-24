@@ -176,6 +176,7 @@ describe('keepLearned', () => {
       state: 'trying',
       setByPerson: false,
       seenIn: [{ work: 'item-1', title: 'Bug 1: totals' }],
+      loose: false,
     });
   });
 

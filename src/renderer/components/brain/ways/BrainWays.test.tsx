@@ -25,6 +25,7 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   ends: '',
   state: 'trying',
   setByPerson: false,
+  loose: false,
   seenIn: [
     { work: 'item-1', title: 'Login page' },
     { work: 'item-2', title: 'Export to Excel' },

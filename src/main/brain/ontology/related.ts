@@ -293,7 +293,7 @@ export async function relatedFor(
     };
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
-    const given = waysFor(allWays, texts);
+    const given = waysFor(allWays, texts, o);
     return {
       ...build({ modules, nodes, edges, pages: known, starts, prefix }),
       ways: waysText(given, o),
