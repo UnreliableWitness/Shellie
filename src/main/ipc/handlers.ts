@@ -458,6 +458,7 @@ export type Services = {
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
+    ways?: BrainHandlerDeps['ways'];
     /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
     projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
@@ -1400,6 +1401,7 @@ export function createHandlers(s: Services): Handlers {
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,
+    ways: brain.ways,
     remoteUrl: 'remoteUrl' in brain ? brain.remoteUrl : undefined,
     // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
     // and save, and one it made is removed again when the join fails after.

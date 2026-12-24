@@ -86,6 +86,20 @@ const defaults: FakeHandlers = {
   'brain:conflicts': () => ({ open: [], parked: [], settled: [], answers: [] }),
   // The Project view asks for the agent's suggestions on every mount: none waiting, no pass yet.
   'brain:project:suggestions': () => ({ suggestions: null, lastPass: null }),
+  'brain:ways:view': () => ({
+    ready: false,
+    ways: [],
+    training: { state: 'idle', done: 0, of: 0 },
+    staged: [],
+  }),
+  'brain:ways:survey': () => ({
+    work: 0,
+    sessions: { claude: 0, opencode: 0 },
+    from: null,
+    notPlaced: [],
+    alreadyRead: 0,
+    claudeKeepsDays: null,
+  }),
   'budget:get': (_vendor, monthOffset) => ({
     monthOffset,
     startDay: '2026-10-01',

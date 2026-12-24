@@ -44,6 +44,7 @@ import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
+import type { TrainingSurvey, WaysView } from './ways';
 import type {
   AccessGiven,
   AccessList,
@@ -1373,6 +1374,34 @@ export type Channels = {
   'brain:links:answer': {
     args: [brainId: string, page: string, repository: string, yes: boolean];
     result: void;
+  };
+  /** The brain's ways of working, how its training goes, and the ways that wait for a person's look. */
+  'brain:ways:view': { args: [brainId: string]; result: WaysView };
+  /** Pins or removes a way, or takes that back (null). */
+  'brain:ways:set': {
+    args: [brainId: string, page: string, set: 'pinned' | 'removed' | null];
+    result: void;
+  };
+  /** Changes a way's words, one line each (`WAY_LIMITS`); Shellie never rewrites them after. */
+  'brain:ways:save': {
+    args: [brainId: string, page: string, text: { when: string; do: string }];
+    result: void;
+  };
+  /** What the training would read of the sessions on this computer. Nothing is read of what was said. */
+  'brain:ways:survey': { args: [brainId: string]; result: TrainingSurvey };
+  /** Starts the training: a background job per piece of work that was not read; how many. */
+  'brain:ways:train': { args: [brainId: string]; result: { work: number } };
+  /** Says that a folder the last survey listed (`notPlaced`) is this brain's project's, or takes that back. */
+  'brain:ways:place': {
+    args: [brainId: string, folder: string, mine: boolean];
+    result: void;
+  };
+  /** Stops the training; what waits for a look stays. */
+  'brain:ways:stop': { args: [brainId: string]; result: void };
+  /** The person's look: ids of staged ways (not of their work) to put in the brain and to drop; how many pages. */
+  'brain:ways:accept': {
+    args: [brainId: string, keep: string[], drop: string[]];
+    result: { ways: number };
   };
   /**
    * Fetches the connection's repositories, by identity, into its project's folder

@@ -89,6 +89,7 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
+import { claudeKeepsDays, type WaysDeps } from './main/brain/ways/training';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { workTurnsOf } from './main/brain/ways/workTurns';
@@ -119,6 +120,11 @@ import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
 import { sessionsOf } from './main/bots/implement/steps';
+import {
+  listClaudeSessions,
+  ownRunsOf,
+  type SessionCache,
+} from './main/sessions/allSessions';
 import type { TaskServices } from './main/tasks/taskServices';
 import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
@@ -126,6 +132,7 @@ import {
   BUILDS_ON,
   botRunsFor,
   botsDirOf,
+  buildsDirOf,
   repoBusyFor,
   startBots,
   type Bots,
@@ -157,6 +164,7 @@ import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
 import { runWithInput } from './main/services/prSummary';
 import {
+  claudeConfigDir,
   claudeProjectsDir,
   claudeSessionExists,
 } from './main/services/claudeSessions';
@@ -2307,6 +2315,64 @@ async function boot(): Promise<void> {
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
+    // The training's: every agent session on this computer, and which of them Shellie ran itself.
+    const claudeSessionsSeen: SessionCache = new Map();
+    const sessionIdsIn = (xs: readonly { sessionId?: string | null }[]) =>
+      xs.flatMap((x) => x.sessionId ?? []);
+    const waysTraining: WaysDeps = {
+      queue: waysQueue,
+      hooks: waysHooks,
+      sessions: async () => [
+        ...(await listClaudeSessions(claudeProjectsDir(), claudeSessionsSeen)),
+        // In the worker: it reads much of the database. One that cannot be read never holds up Claude Code's.
+        ...(await openCodeRemote
+          .reader(openCodeDbPath())
+          .allSessions()
+          .catch((e: unknown) => {
+            console.error('[brain] OpenCode sessions not listed', e);
+            return [];
+          })),
+      ],
+      ownRuns: async () => {
+        const all = brains.list();
+        const logged = await Promise.all(all.map((b) => runLog.read(b.id)));
+        const builds = [
+          ...store.state.tasks.flatMap((t) => buildStore?.ofTask(t.id) ?? []),
+          // Also those whose task was discarded.
+          ...connections.list().flatMap((c) => buildStore?.all(c.id) ?? []),
+        ];
+        const asked = () => {
+          try {
+            return askThreads.list();
+          } catch {
+            return [];
+          }
+        };
+        return ownRunsOf(
+          [botsDirOf(userData), buildsDirOf(userData), dreamsDir],
+          [
+            store.state.tasks.flatMap((t) => t.botSessions ?? []),
+            builds.flatMap(sessionsOf),
+            sessionIdsIn(botStore.allRuns()),
+            sessionIdsIn(logged.flat()),
+            // Those that run now are not in the log yet.
+            sessionIdsIn(all.flatMap((b) => brainRunner.jobs(b.id))),
+            all.flatMap((b) => capturedSessionIds(b.path)),
+            sessionIdsIn(
+              asked().flatMap((t) => t.exchanges.map((e) => e.answer ?? {})),
+            ),
+          ],
+        );
+      },
+      tasks: () => store.state.tasks,
+      repos: () => store.state.repos,
+      topOf: async (folder) => ({
+        commonDir: await git.commonDir(folder),
+        remote: await git.remoteUrl(folder, 'origin'),
+      }),
+      claudeKeepsDays: () =>
+        claudeKeepsDays(path.join(claudeConfigDir(), 'settings.json')),
+    };
     const handlers = createHandlers({
       githubReposOf,
       editorsQuiet: () => launchQuiet,
@@ -2457,6 +2523,7 @@ async function boot(): Promise<void> {
         runs: brainRuns,
         runLog,
         ontology: ontologyPass,
+        ways: waysTraining,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,

@@ -137,6 +137,45 @@ describe('WaysQueue', () => {
     expect(next.pending('b1')).toHaveLength(1);
   });
 
+  it('given-up work that is finished later keeps its earlier sessions and gets two new tries', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.failed('b1', 'item-7');
+    await q.failed('b1', 'item-7');
+    await q.add(
+      work({
+        from: 'finish',
+        sessions: [{ agent: 'claude', id: 's2' }],
+        repoIds: ['r2'],
+      }),
+    );
+    expect(q.givenUp('b1')).toEqual([]);
+    expect(q.pending('b1')).toEqual([
+      work({
+        from: 'finish',
+        sessions: [
+          { agent: 'claude', id: 's1' },
+          { agent: 'claude', id: 's2' },
+        ],
+        repoIds: ['r1', 'r2'],
+      }),
+    ]);
+    await q.failed('b1', 'item-7');
+    expect(q.pending('b1')).toHaveLength(1);
+  });
+
+  it('stages nothing of work whose finish is being written at that moment', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    const [, staged] = await Promise.all([
+      q.add(work({ from: 'finish' })),
+      q.stageDone('b1', { work: 'item-7', title: 'One', ways: [way] }, ['s1']),
+    ]);
+    expect(staged).toBe(false);
+    expect(q.staged('b1')).toEqual([]);
+    expect(q.pending('b1')).toHaveLength(1);
+  });
+
   it('moves a file it cannot read aside and starts empty', async () => {
     await fs.writeFile(file, '{"nope');
     const q = new WaysQueue(file);

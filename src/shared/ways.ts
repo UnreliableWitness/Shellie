@@ -63,6 +63,51 @@ export type WayRow = {
   seenIn: { work: string; title: string }[];
 };
 
+const StagedWaySchema = z.object({
+  id: z.string(),
+  /** The page that says the same, or `staged:<id>` for another way that waits; null for a new one. */
+  known: z.string().nullable(),
+  title: z.string(),
+  when: z.string(),
+  do: z.string(),
+});
+export const StagedSchema = z.object({
+  id: z.string(),
+  work: z.string(),
+  title: z.string(),
+  ways: z.array(StagedWaySchema),
+});
+/** What the training found in one piece of work, waiting for a person's look. */
+export type Staged = z.infer<typeof StagedSchema>;
+
+/** What the training would read on this computer for a brain. Work is counted, not sessions, unless it says so. */
+export type TrainingSurvey = {
+  /** Work with something to read, and the sessions in it that were not read. */
+  work: number;
+  sessions: { claude: number; opencode: number };
+  /** The day (`YYYY-MM-DD`) the oldest of those sessions began. */
+  from: string | null;
+  /** Folders with sessions that are in no repository Shellie knows, for a person to say whose they are. */
+  notPlaced: { folder: string; sessions: number }[];
+  /** Work with nothing left to read: read before, or given up. Work that waits to be read is in neither count. */
+  alreadyRead: number;
+  /** For how many days Claude Code keeps sessions; null when its settings do not say (about 30). */
+  claudeKeepsDays: number | null;
+};
+
+/** The ways of working of a brain and how its training goes. */
+export type WaysView = {
+  /** Whether the brain's skills know ways of working; everything else is empty when not. */
+  ready: boolean;
+  ways: WayRow[];
+  /** `running` while work of the training waits or is read; `review` when only a person's look is left. */
+  training: { state: 'idle' | 'running' | 'review'; done: number; of: number };
+  staged: Staged[];
+};
+
+export const WAYS_SKILLS_NOT_READY =
+  'Update skills to learn ways of working in this brain.';
+
 /** What a person set wins; else a way seen in two pieces of work or more is being tried. */
 export const wayState = (
   set: 'pinned' | 'removed' | null,

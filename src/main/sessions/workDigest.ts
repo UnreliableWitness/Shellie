@@ -123,7 +123,7 @@ export const WORK_DIGEST = {
 } as const;
 
 /** A session with fewer typed turns than this says too little about how somebody works. */
-const MIN_TYPED = 3;
+export const MIN_TYPED = 3;
 /** Room a "left out" line takes, at most. */
 const GAP = 40;
 

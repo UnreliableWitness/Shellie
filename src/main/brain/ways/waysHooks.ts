@@ -10,11 +10,15 @@
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
-import { NO_ANSWER, secretSentence } from '../../../shared/projectRelations';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
-import { maskFor, workDigest, type WorkTurn } from '../../sessions/workDigest';
+import {
+  maskFor,
+  MIN_TYPED,
+  workDigest,
+  type WorkTurn,
+} from '../../sessions/workDigest';
 import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
 import { withBrainGit } from '../gitMutex';
 import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
@@ -25,16 +29,29 @@ import { keepLearned, readWays } from './store';
 import { asPlainWords, waysAnswer, type LearnedWay } from './waysAnswer';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
-type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue'>;
+type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
 
 const GONE = 'There is nothing left to learn from in this work.';
 const TOO_SHORT =
   'The sessions of this work are gone, or too short to learn from.';
 
-/** As `workDigest`: a session with fewer typed turns is not in the digest, so nothing can be quoted from it. */
-const MIN_TYPED = 3;
+/**
+ * Why an answer was refused. As the relate pass's (`projectRelations.ts`), without its "Run it again": nobody starts
+ * this job by hand.
+ */
+export const WAYS_NO_ANSWER =
+  "The agent's answer could not be read. Nothing was kept.";
+const secretSentence = (kind: string) =>
+  `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown.`;
 /** Why nothing was kept when writing it failed: git's own words can name the agent's. */
-const NOT_KEPT = 'What this work showed could not be saved. Run it again.';
+const NOT_KEPT = 'What this work showed could not be saved.';
+/** Failures that say nothing of the work and cost no tokens: they do not count against it. */
+const NOT_THE_WORK: ReadonlySet<BrainJob['reason']> = new Set([
+  'not-signed-in',
+  'not-installed',
+  'out-of-usage',
+  'model-not-offered',
+] as const);
 
 const InputSchema = z.object({ work: z.string().min(1) });
 const inputOf = (work: string): string => JSON.stringify({ work });
@@ -138,12 +155,13 @@ export function createWaysHooks(d: {
     });
   };
 
-  /** Puts what the training found aside for a person's look. */
+  /** Puts what the training found aside for a person's look; null when the work was finished while it was read. */
   const stage = async (
     { work: w, title }: Before,
     ways: LearnedWay[],
-  ): Promise<string> => {
-    await d.queue.stageDone(w.brainId, { work: w.work, title, ways }, idsOf(w));
+  ): Promise<string | null> => {
+    const s = { work: w.work, title, ways };
+    if (!(await d.queue.stageDone(w.brainId, s, idsOf(w)))) return null;
     return sentence(
       'training',
       ways.length,
@@ -243,31 +261,43 @@ export function createWaysHooks(d: {
         known: b.known,
         sessions: b.typed,
       });
-      if (!read) throw new Error(NO_ANSWER);
-      // As the queue has it now: the work may have been finished while the training read it.
-      const { from } = pendingWork(job.brainId, b.work.work) ?? b.work;
-      let told: string;
+      if (!read) throw new Error(WAYS_NO_ANSWER);
       try {
-        if (from === 'finish') {
-          told = await keep(b, read.ways);
-          await d.queue.done(job.brainId, b.work.work, idsOf(b.work));
-        } else told = await stage(b, read.ways);
+        const staged =
+          b.work.from === 'training' ? await stage(b, read.ways) : null;
+        job.result = staged ?? (await keep(b, read.ways));
+        if (staged === null)
+          // The ways are in the brain: work that stays in the queue is only read once more.
+          await d.queue
+            .done(job.brainId, b.work.work, idsOf(b.work))
+            .catch((e: unknown) => console.error('[brain] ways queue', e));
       } catch (e) {
         console.error('[brain] ways could not be kept', e);
         throw new Error(NOT_KEPT, { cause: e });
       }
-      job.result = told;
       changed(job.brainId);
     },
 
-    /** Forgets the job; a failure counts against its work, which is given up after the second. A stop does not. */
+    /**
+     * Forgets the job; a failure counts against its work, which is given up after the second. A stop does not. The
+     * training tries its work again after the rest, so it comes to its end without a restart.
+     */
     afterJob: (job: BrainJob): void => {
       if (job.kind !== 'ways') return;
       if (prepared(job)) before.delete(job.brainId);
       const work = workOf(job);
-      if (job.status === 'failed' && work !== null)
+      if (
+        job.status === 'failed' &&
+        work !== null &&
+        !NOT_THE_WORK.has(job.reason)
+      )
         d.queue
           .failed(job.brainId, work)
+          .then(() => {
+            const w = pendingWork(job.brainId, work);
+            if (w?.from === 'training') enqueue(w);
+            else changed(job.brainId);
+          })
           .catch((e: unknown) => console.error('[brain] ways queue', e));
     },
 
@@ -275,6 +305,29 @@ export function createWaysHooks(d: {
     learn: async (w: WorkToLearn): Promise<void> => {
       await d.queue.add(w);
       enqueue(w);
+    },
+
+    /** Learns from past work, in this order, but what `WaysQueue.unread` leaves out; how much was queued. */
+    train: async (brainId: string, works: WorkToLearn[]): Promise<number> => {
+      const queued = await d.queue.train(brainId, works);
+      for (const w of queued) enqueue(w);
+      return queued.length;
+    },
+
+    /** Stops the training: its work that is not read yet, and the job that reads one; how much was left. */
+    stopTraining: async (brainId: string): Promise<number> => {
+      const gone = await d.queue.stopTraining(brainId);
+      const runner = d.runner();
+      for (const j of runner.jobs(brainId)) {
+        const work = j.kind === 'ways' ? workOf(j) : null;
+        if (
+          gone.some((w) => w.work === work) &&
+          // Finished meanwhile: that job reads it for the brain.
+          !pendingWork(brainId, work)
+        )
+          runner.stopJob(brainId, j.id);
+      }
+      return gone.length;
     },
 
     /** Queues a job for all work an earlier run of Shellie left waiting; once the queue's file is read. */

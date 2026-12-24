@@ -5,8 +5,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { StagedSchema, type Staged } from '../../../shared/ways';
+import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
 import type { LearnedWay } from './waysAnswer';
+
+export type { Staged };
 
 const WorkSchema = z.object({
   brainId: z.string(),
@@ -21,23 +25,6 @@ const WorkSchema = z.object({
 });
 export type WorkToLearn = z.infer<typeof WorkSchema>;
 
-const StagedSchema = z.object({
-  id: z.string(),
-  work: z.string(),
-  title: z.string(),
-  ways: z.array(
-    z.object({
-      id: z.string(),
-      known: z.string().nullable(),
-      title: z.string(),
-      when: z.string(),
-      do: z.string(),
-    }),
-  ),
-});
-/** What one piece of work showed, waiting for a person's look. */
-export type Staged = z.infer<typeof StagedSchema>;
-
 const FileSchema = z.object({
   format: z.literal(1),
   /** `failures`: how often its job failed since it was put here or got a new session. */
@@ -48,6 +35,10 @@ const FileSchema = z.object({
   read: z.record(z.string(), z.array(z.string())),
   /** Brain id -> what waits for a look. */
   staged: z.record(z.string(), z.array(StagedSchema)),
+  /** Brain id -> how many pieces of work its training is about, those already read included. */
+  trained: z.record(z.string(), z.number()).default({}),
+  /** Brain id -> the folders a person said are its project's. */
+  byHand: z.record(z.string(), z.array(z.string())).default({}),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -58,6 +49,38 @@ const isWork =
   (brainId: string, work: string) =>
   (w: WorkToLearn): boolean =>
     w.brainId === brainId && w.work === work;
+
+/** The sessions of both, each once. */
+const joined = (
+  a: WorkToLearn['sessions'],
+  b: WorkToLearn['sessions'],
+): WorkToLearn['sessions'] => [
+  ...a,
+  ...b.filter((s) => !a.some((x) => x.agent === s.agent && x.id === s.id)),
+];
+
+/** The work with sessions that were not read, without what waits already or was given up. */
+function unreadOf(
+  f: File,
+  brainId: string,
+  works: readonly WorkToLearn[],
+): WorkToLearn[] {
+  const read = new Set(f.read[brainId]);
+  const known = new Set(
+    [...f.pending, ...f.givenUp].flatMap((w) =>
+      w.brainId === brainId ? [w.work] : [],
+    ),
+  );
+  return works.flatMap((w) => {
+    const sessions = w.sessions.filter((s) => !read.has(s.id));
+    return sessions.length && !known.has(w.work) ? [{ ...w, sessions }] : [];
+  });
+}
+
+const isTraining =
+  (brainId: string) =>
+  (w: WorkToLearn): boolean =>
+    w.brainId === brainId && w.from === 'training';
 
 /** These sessions of the work were read; it leaves the queue when it has no others. */
 function markRead(
@@ -89,6 +112,8 @@ export class WaysQueue {
       givenUp: [],
       read: {},
       staged: {},
+      trained: {},
+      byHand: {},
     }));
   }
 
@@ -111,25 +136,91 @@ export class WaysQueue {
   }
 
   /**
-   * Puts work in the queue, also work that was given up. The same work of a brain has its sessions joined, and what was
-   * finished stays so.
+   * Puts work in the queue, also work that was given up, which gets its two tries again. The same work of a brain has
+   * its sessions joined, and what was finished stays so.
    */
   add(w: WorkToLearn): Promise<void> {
     return this.change((f) => {
       const it = isWork(w.brainId, w.work);
-      f.givenUp = f.givenUp.filter((g) => !it(g));
-      const had = f.pending.find(it);
+      let had = f.pending.find(it);
       if (!had) {
-        f.pending.push({ ...structuredClone(w), failures: 0 });
-        return;
+        const before = f.givenUp.find(it);
+        f.givenUp = f.givenUp.filter((g) => !it(g));
+        had = { ...(before ?? w), title: w.title, failures: 0 };
+        f.pending.push(had);
       }
       if (w.from === 'finish') had.from = 'finish';
-      for (const s of w.sessions)
-        if (!had.sessions.some((x) => x.agent === s.agent && x.id === s.id)) {
-          had.sessions.push({ ...s });
-          had.failures = 0;
-        }
+      const sessions = joined(had.sessions, w.sessions);
+      if (sessions.length > had.sessions.length) had.failures = 0;
+      had.sessions = sessions;
       had.repoIds = [...new Set([...had.repoIds, ...w.repoIds])];
+    });
+  }
+
+  /** The part of this work the training would read (`unreadOf`). */
+  unread(brainId: string, works: readonly WorkToLearn[]): WorkToLearn[] {
+    return unreadOf(this.store.value, brainId, works);
+  }
+
+  /**
+   * Puts the part of this work that `unread` gives in the queue, all in one write, and returns it: a quit leaves all
+   * of a training waiting or none, and asked for twice it is queued once.
+   */
+  async train(
+    brainId: string,
+    works: readonly WorkToLearn[],
+  ): Promise<WorkToLearn[]> {
+    let queued: WorkToLearn[] = [];
+    await this.change((f) => {
+      queued = unreadOf(f, brainId, works);
+      if (!queued.length) return;
+      f.pending.push(
+        ...structuredClone(queued).map((w) => ({ ...w, failures: 0 })),
+      );
+      f.trained[brainId] = f.pending.filter(isTraining(brainId)).length;
+    });
+    return queued;
+  }
+
+  /** Takes the training's work that still waits out of the queue, and returns it. */
+  async stopTraining(brainId: string): Promise<WorkToLearn[]> {
+    let gone: WorkToLearn[] = [];
+    await this.change((f) => {
+      const it = isTraining(brainId);
+      gone = f.pending.filter(it);
+      f.pending = f.pending.filter((w) => !it(w));
+      f.trained[brainId] = Math.max(0, (f.trained[brainId] ?? 0) - gone.length);
+    });
+    return gone;
+  }
+
+  /** How far the brain's training is, in pieces of work. */
+  training(brainId: string): { waiting: number; done: number; of: number } {
+    const { pending, trained } = this.store.value;
+    const waiting = pending.filter(isTraining(brainId)).length;
+    const of = Math.max(waiting, trained[brainId] ?? 0);
+    return { waiting, done: of - waiting, of };
+  }
+
+  /** The folders a person said are this brain's project's. */
+  placedByHand(brainId: string): string[] {
+    return this.store.value.byHand[brainId] ?? [];
+  }
+
+  /** Those of every brain, as `placeSessions` takes them. */
+  byHand(): { folder: string; brainId: string }[] {
+    return Object.entries(this.store.value.byHand).flatMap(
+      ([brainId, folders]) => folders.map((folder) => ({ folder, brainId })),
+    );
+  }
+
+  /** A person says a folder is this brain's project's (then it is no other brain's), or takes that back. */
+  place(brainId: string, folder: string, mine: boolean): Promise<void> {
+    return this.change((f) => {
+      for (const [id, folders] of Object.entries(f.byHand))
+        if (mine || id === brainId)
+          f.byHand[id] = folders.filter((x) => !samePath(x, folder));
+      if (mine) (f.byHand[brainId] ??= []).push(folder);
     });
   }
 
@@ -170,14 +261,18 @@ export class WaysQueue {
 
   /**
    * Keeps the ways these sessions of the work showed for a person's look (the entry and each way get an id), and marks
-   * the sessions read: one write, so a quit never leaves work staged and still to be read.
+   * the sessions read: one write, so a quit never leaves work staged and still to be read. False, and nothing is
+   * changed, when the work was finished meanwhile: then its ways go into the brain.
    */
-  stageDone(
+  async stageDone(
     brainId: string,
     s: { work: string; title: string; ways: LearnedWay[] },
     sessions: string[],
-  ): Promise<void> {
-    return this.change((f) => {
+  ): Promise<boolean> {
+    let finished = false;
+    await this.change((f) => {
+      finished = f.pending.find(isWork(brainId, s.work))?.from === 'finish';
+      if (finished) return;
       markRead(f, brainId, s.work, sessions);
       if (!s.ways.length) return;
       (f.staged[brainId] ??= []).push({
@@ -187,18 +282,34 @@ export class WaysQueue {
         ways: s.ways.map((w) => ({ ...w, id: shortId() })),
       });
     });
+    return !finished;
   }
 
   staged(brainId: string): Staged[] {
     return this.store.value.staged[brainId] ?? [];
   }
 
-  /** Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. */
-  clearStaged(brainId: string, ids: string[]): Promise<void> {
+  /**
+   * Takes out the ways with these ids, or all of an entry's by its id; an entry without ways goes too. `pages`: the
+   * page each kept way became, by its `stagedKey`, for those still waiting that say the same.
+   */
+  clearStaged(
+    brainId: string,
+    ids: string[],
+    pages: ReadonlyMap<string, string> = new Map(),
+  ): Promise<void> {
     return this.change((f) => {
       f.staged[brainId] = (f.staged[brainId] ?? [])
         .filter((s) => !ids.includes(s.id))
-        .map((s) => ({ ...s, ways: s.ways.filter((w) => !ids.includes(w.id)) }))
+        .map((s) => ({
+          ...s,
+          ways: s.ways
+            .filter((w) => !ids.includes(w.id))
+            .map((w) => ({
+              ...w,
+              known: (w.known !== null && pages.get(w.known)) || w.known,
+            })),
+        }))
         .filter((s) => s.ways.length > 0);
     });
   }

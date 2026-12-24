@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../shared/brain';
-import { NO_ANSWER } from '../../../shared/projectRelations';
 import { LeakMatcher } from '../../secrets/LeakMatcher';
 import { GitClient } from '../../services/GitClient';
 import type { WorkTurn } from '../../sessions/workDigest';
@@ -12,7 +11,7 @@ import { WAYS_LEARNED_MESSAGE } from '../brainCommits';
 import { discardJobOutput } from '../brainHandlers';
 import { BrainJobRunner, type BrainJobDeps, WAYS_RUN_FAILED } from '../jobs';
 import { readSightings, readWays, setWay } from './store';
-import { createWaysHooks } from './waysHooks';
+import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
 import { WaysQueue, type WorkToLearn } from './WaysQueue';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -294,7 +293,7 @@ describe('the ways job', () => {
     await t.done(2);
     expect(t.ended[1]).toMatchObject({
       status: 'failed',
-      error: NO_ANSWER,
+      error: WAYS_NO_ANSWER,
       result: null,
     });
     expect(await count()).toBe(before);
@@ -496,6 +495,64 @@ describe('the ways job', () => {
     expect(t.ended[0].status).toBe('done');
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
+  });
+
+  it('is done when the ways are kept but the queue cannot be written', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const t = setup(() => answer([way()]));
+    vi.spyOn(t.queue, 'done').mockRejectedValue(new Error('disk full'));
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0]).toMatchObject({
+      status: 'done',
+      result: 'Learned 1 new way of working.',
+    });
+    expect(await readWays(dir)).toHaveLength(1);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+  });
+
+  it('the training tries failed work once more by itself, then gives it up', async () => {
+    const t = setup(() => 'No JSON here.');
+    await t.hooks.train('b1', [work({ from: 'training' })]);
+    await t.done(2);
+    await vi.waitFor(() => expect(t.queue.givenUp('b1')).toHaveLength(1));
+    expect(t.ended[1].error).not.toContain('again');
+    expect(t.queue.training('b1')).toEqual({ waiting: 0, done: 1, of: 1 });
+  });
+
+  it('a usage limit does not count against the work', async () => {
+    const t = setup(() => {
+      throw new Error("You've hit your session limit · resets 3pm");
+    });
+    for (const n of [1, 2]) {
+      await t.hooks.learn(work());
+      await t.done(n);
+    }
+    expect(t.ended[0].reason).toBe('out-of-usage');
+    // The queue writes in order: after this one, what the failures wrote is there.
+    await t.queue.done('b2', 'item-1', []);
+    expect(t.queue.givenUp('b1')).toEqual([]);
+    expect(t.queue.pending('b1')).toHaveLength(1);
+  });
+
+  it('stops the job that reads for the training, not one of work finished meanwhile', async () => {
+    let t: ReturnType<typeof setup>;
+    // eslint-disable-next-line prefer-const -- the agent below needs it
+    t = setup(async () => {
+      if (t.calls.length === 1) {
+        await t.queue.add(work({ work: 'item-8' }));
+        expect(await t.hooks.stopTraining('b1')).toBe(1);
+      }
+      return answer([way()]);
+    });
+    await t.hooks.train('b1', [
+      work({ from: 'training' }),
+      work({ from: 'training', work: 'item-8' }),
+    ]);
+    await t.done(2);
+    expect(t.ended.map((j) => j.status)).toEqual(['stopped', 'done']);
+    expect((await readSightings(dir)).map((s) => s.work)).toEqual(['item-8']);
   });
 
   it('never runs without its own rights', async () => {

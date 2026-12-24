@@ -162,66 +162,110 @@ async function writeAndCommit(
   }
 }
 
+/** What one piece of work showed. */
+type LearnedWork = {
+  work: string;
+  title: string;
+  ways: {
+    /** The page that says the same, or the `key` of an earlier way of the same call. */
+    known: string | null;
+    title: string;
+    when: string;
+    do: string;
+    key?: string;
+  }[];
+};
+type LearnedHow = {
+  install: string;
+  from: Sighting['from'];
+  today: string;
+  at: string;
+};
+
 /**
- * Keeps what a piece of work showed: a page for each new way, and one sighting naming them and the known ones,
- * committed as WAYS_LEARNED_MESSAGE. A page that is there is never rewritten. A known way whose page is gone is new; one
- * a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this computer is
- * replaced, its ways joined. Returns the pages the sighting names (none: nothing was kept). Run with the brain's git held.
+ * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
+ * all in one commit (WAYS_LEARNED_MESSAGE). A page that is there is never rewritten. A known way whose page is gone is
+ * new; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
+ * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
+ * was dropped). Run with the brain's git held.
  */
-export async function keepLearned(
+export async function keepLearnedMany(
   git: Git,
   dir: string,
-  o: {
-    work: string;
-    title: string;
-    install: string;
-    from: Sighting['from'];
-    today: string;
-    at: string;
-    ways: { known: string | null; title: string; when: string; do: string }[];
-  },
-): Promise<string[]> {
-  const pages = new Map<string, string>();
+  o: LearnedHow & { works: LearnedWork[] },
+): Promise<{ ways: string[]; pages: (string | null)[] }[]> {
+  const written = new Map<string, string>();
+  const sightings = new Map<string, Sighting>();
   const taken = new Set(
     (await wayPages(dir)).map((p) =>
       p.slice('wiki/'.length, -'.md'.length).toLowerCase(),
     ),
   );
-  const kept: string[] = [];
-  for (const w of o.ways) {
+  const byKey = new Map<string, string | null>();
+  const pageOf = async (w: LearnedWork['ways'][number]) => {
+    const earlier = w.known === null ? undefined : byKey.get(w.known);
+    if (earlier !== undefined) return earlier;
     const known = w.known === null ? null : wayPath(w.known);
     const text = known === null ? null : await readText(dir, known);
     if (known !== null && text !== null) {
       const { data } = splitFrontmatter(text);
-      if (data !== null && setOf(data) !== 'removed') kept.push(known);
-      continue;
+      return data !== null && setOf(data) !== 'removed' ? known : null;
     }
     const slug = waySlug(w.title, taken);
     taken.add(slug);
     const page = `wiki/${slug}.md`;
-    pages.set(page, wayPageText({ ...w, today: o.today }));
-    kept.push(page);
-  }
-  const file = sightingFile(o.work, o.install);
-  const before = sightingOf(await readText(dir, file))?.ways ?? [];
-  if (!kept.length) return before;
-  const ways = [...new Set([...before, ...kept])];
-  const sighting: Sighting = {
-    format: 1,
-    work: o.work,
-    title: o.title,
-    at: o.at,
-    install: o.install,
-    from: o.from,
-    ways,
+    written.set(page, wayPageText({ ...w, today: o.today }));
+    return page;
   };
-  // The sighting first: when Shellie is closed halfway, it tells which new pages were its own (`putBackWays`).
+  const out: { ways: string[]; pages: (string | null)[] }[] = [];
+  for (const { work, title, ways: learned } of o.works) {
+    const pages: (string | null)[] = [];
+    for (const w of learned) {
+      const page = await pageOf(w);
+      if (w.key !== undefined) byKey.set(w.key, page);
+      pages.push(page);
+    }
+    const file = sightingFile(work, o.install);
+    const before =
+      (sightings.get(file) ?? sightingOf(await readText(dir, file)))?.ways ??
+      [];
+    const kept = pages.filter((p) => p !== null);
+    const ways = kept.length ? [...new Set([...before, ...kept])] : before;
+    if (kept.length)
+      sightings.set(file, {
+        format: 1,
+        work,
+        title,
+        at: o.at,
+        install: o.install,
+        from: o.from,
+        ways,
+      });
+    out.push({ ways, pages });
+  }
+  if (!sightings.size) return out;
+  // The sightings first: when Shellie is closed halfway, they tell which new pages were its own (`putBackWays`).
   const files = new Map([
-    [file, `${JSON.stringify(sighting, null, 2)}\n`],
-    ...pages,
+    ...[...sightings].map(
+      ([file, s]) => [file, `${JSON.stringify(s, null, 2)}\n`] as const,
+    ),
+    ...written,
   ]);
   await writeAndCommit(git, dir, files, WAYS_LEARNED_MESSAGE);
-  return ways;
+  return out;
+}
+
+/** `keepLearnedMany` for one piece of work; returns the pages its sighting names (none: nothing was kept). */
+export async function keepLearned(
+  git: Git,
+  dir: string,
+  { work, title, ways, ...how }: LearnedHow & LearnedWork,
+): Promise<string[]> {
+  const [kept] = await keepLearnedMany(git, dir, {
+    ...how,
+    works: [{ work, title, ways }],
+  });
+  return kept.ways;
 }
 
 /** Changes a way's page (its front matter, and its text when `change` returns one) and commits it alone. */
