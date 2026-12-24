@@ -50,7 +50,6 @@ import {
   askWithContext,
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
-import type { TelemetryProps } from '../../shared/telemetry';
 import type { GithubSignIn } from './share/githubSignIn';
 import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
@@ -149,6 +148,7 @@ import {
 } from './ontology/edit';
 import { pagesAddedSince, saveRecord } from './ontology/hooks';
 import { loadOntology } from './ontology/modules';
+import type { Telemetry } from '../telemetry/AppInsightsClient';
 import { PrivateMessageError } from '../telemetry/helpers';
 import {
   ontologyMapOf,
@@ -494,7 +494,7 @@ export type BrainHandlerDeps = {
   installId?: string;
   /** Telemetry scrubs these from now on (a brain's name and path). */
   remember: (values: string[]) => void;
-  event: (name: string, props?: TelemetryProps) => void;
+  event: Telemetry['event'];
   /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
   azure?: BrainAzure;
   /** Keeps shared brains in step with their server or Teams folder (SyncRouter); absent in tests that do not share. */

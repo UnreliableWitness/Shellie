@@ -1825,3 +1825,138 @@ describe('what a person did not want', () => {
     expect(old.queue.staged('b1')).toHaveLength(1);
   });
 });
+
+describe('what a job tells, from skills 26 on', () => {
+  type Sent = [string, unknown?, unknown?];
+  const REVIEW: ReviewWork = {
+    brainId: 'b1',
+    work: 'item-7',
+    title: 'Orders import',
+    taskId: 't1',
+    buildId: null,
+    by: 'person',
+    since: '2026-12-20T09:00:00.000Z',
+  };
+  const telling = (agent: Parameters<typeof setup>[0], isReady = true) => {
+    const sent: Sent[] = [];
+    const t = setup(agent, {
+      hooks: {
+        signalsReady: () => isReady,
+        event: (...e) => sent.push(e),
+        comments: async () => ({
+          comments: [{ text: 'Put the column at the end.', file: null }],
+          repoIds: [],
+        }),
+      },
+    });
+    const jobs = () => sent.filter(([name]) => name === 'brain.ways.job');
+    return { ...t, sent, jobs };
+  };
+  const counts = (over: Record<string, number>) => ({
+    held: 0,
+    noBacking: 0,
+    copied: 0,
+    limits: 0,
+    notWhen: 0,
+    notWanted: 0,
+    staged: 0,
+    seenAgain: 0,
+    ...over,
+  });
+
+  it('of a session: what its answer held, and what became of that', async () => {
+    await have(NO_API);
+    const t = telling(() =>
+      answer([
+        again(),
+        way({ when: 'It looks odd' }),
+        way({ quote: 'nobody ever said this' }),
+        way({ when: '…' }),
+      ]),
+    );
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.sent).toEqual([
+      [
+        'brain.ways.job',
+        { mode: 'session' },
+        counts({ held: 4, noBacking: 1, notWhen: 1, staged: 1, seenAgain: 1 }),
+      ],
+    ]);
+  });
+
+  it('of a review', async () => {
+    const t = telling(() =>
+      answer([
+        {
+          known: null,
+          when: 'an export gets another column',
+          ends: '',
+          steps: [
+            { do: 'Add it last.', needs: '', outside: false, lines: [1] },
+          ],
+        },
+        { known: null, when: 'x', ends: '', steps: [] },
+      ]),
+    );
+    await t.queue.unwatch(REVIEW, REVIEW);
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(t.sent).toEqual([
+      [
+        'brain.ways.job',
+        { mode: 'review' },
+        counts({ held: 2, noBacking: 1, staged: 1 }),
+      ],
+    ]);
+  });
+
+  it('of a weekly look', async () => {
+    await have(NO_API);
+    await have('Two');
+    const two = 'wiki/way-two.md';
+    const t = telling(() =>
+      JSON.stringify({
+        merge: [{ keep: two, drop: [ASK] }],
+        sharper: [{ page: two, when: '...' }],
+      }),
+    );
+    await t.hooks.reflectPass('b1');
+    await t.done(1);
+    expect(t.jobs()).toEqual([
+      [
+        'brain.ways.job',
+        { mode: 'reflect' },
+        counts({ held: 2, notWhen: 1, staged: 1 }),
+      ],
+    ]);
+  });
+
+  it('nothing of a failed job or an answer that is not the form, nor below 26', async () => {
+    const bad = telling(() => 'no json');
+    await bad.hooks.learn(work());
+    await bad.done(1);
+    expect(bad.ended[0].status).toBe('failed');
+    expect(bad.sent).toEqual([]);
+    const old = telling(() => answer([way()]), false);
+    await old.hooks.learn(work({ work: 'item-8' }));
+    await vi.waitFor(() => expect(old.queue.staged('b1')).toHaveLength(1), {
+      timeout: 30_000,
+    });
+    expect(old.sent).toEqual([]);
+  });
+
+  it('never fails on an event that cannot be sent', async () => {
+    const t = setup(() => answer([way()]), {
+      hooks: {
+        signalsReady: () => true,
+        event: () => {
+          throw new Error('offline');
+        },
+      },
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+  });
+});

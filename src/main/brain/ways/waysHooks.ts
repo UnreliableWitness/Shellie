@@ -41,6 +41,8 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
+import type { Telemetry } from '../../telemetry/AppInsightsClient';
+import { safeEvent } from '../../telemetry/helpers';
 import {
   maskFor,
   workDigest,
@@ -74,10 +76,12 @@ import {
   type LearnedWork,
 } from './store';
 import {
+  noneDropped,
   reviewAnswer,
   usedAnswer,
   waysAnswer,
   waysPrompt,
+  type Dropped,
   type LearnedWay,
   type UsedWay,
 } from './waysAnswer';
@@ -226,6 +230,8 @@ type ReflectRun = Run & {
   shown: Map<string, WayRow>;
 };
 type Before = SessionRun | ReviewRun | ReflectRun;
+/** What was kept of an answer: the sentence of it, how many ways wait for a look, and how many were seen again. */
+type Kept = { said: string; staged: number; seenAgain: number };
 
 export function createWaysHooks(d: {
   git: Pick<GitClient, 'run'>;
@@ -251,7 +257,7 @@ export function createWaysHooks(d: {
   knows: (brainId: string) => boolean;
   /** Keeps on the brain's record when its weekly look was queued (`Brain.lastReflectAt`). */
   reflectedAt?: (brainId: string, at: Date) => Promise<unknown>;
-  event?: (name: string, props: TelemetryProps) => void;
+  event?: Telemetry['event'];
   installId: () => Promise<string>;
   now?: () => Date;
   /** Something was kept, in the brain or for a look: main broadcasts `brain:changed`. */
@@ -277,6 +283,25 @@ export function createWaysHooks(d: {
     } catch (e) {
       console.error('[brain] ways changed', e);
     }
+  };
+
+  /** Tells what the answer of a finished job held (`kept` and what was dropped) and what came of it: counts alone. */
+  const tellJob = (
+    brainId: string,
+    mode: Before['mode'],
+    kept: number,
+    dropped: Dropped,
+    { staged, seenAgain }: Omit<Kept, 'said'>,
+  ): void => {
+    if (!d.signalsReady?.(brainId)) return;
+    const held = Object.values(dropped).reduce((sum, n) => sum + n, kept);
+    safeEvent(() =>
+      d.event?.(
+        'brain.ways.job',
+        { mode },
+        { held, ...dropped, staged, seenAgain },
+      ),
+    );
   };
 
   /**
@@ -399,7 +424,7 @@ export function createWaysHooks(d: {
     b: SessionRun,
     ways: LearnedWay[],
     used: UsedWay[],
-  ): Promise<string> => {
+  ): Promise<Kept> => {
     const { brainId, work } = b.work;
     return withBrainGit(d.brainDir(brainId), async () => {
       const install = await d.installId();
@@ -423,19 +448,27 @@ export function createWaysHooks(d: {
         await d.queue
           .done(brainId, work, idsOf(b.work), workBy(b.work), watch)
           .catch((e: unknown) => console.error('[brain] ways queue', e));
-      return sentence(followed, again, look.length);
+      return {
+        said: sentence(followed, again, look.length),
+        staged: look.length,
+        seenAgain: again,
+      };
     });
   };
 
   /** Keeps what a review showed, as `keep` does, and takes it out of the queue. */
-  const keepReview = (b: ReviewRun, ways: LearnedWay[]): Promise<string> => {
+  const keepReview = (b: ReviewRun, ways: LearnedWay[]): Promise<Kept> => {
     const { brainId, work } = b.work;
     return withBrainGit(d.brainDir(brainId), async () => {
       const of = { work, title: b.title, from: 'review' } as const;
       const install = await d.installId();
       const { again, look } = await keepSeen(brainId, of, ways, install);
       await d.queue.reviewDone(brainId, work, { title: b.title, ways: look });
-      return sentence(0, again, look.length);
+      return {
+        said: sentence(0, again, look.length),
+        staged: look.length,
+        seenAgain: again,
+      };
     });
   };
 
@@ -478,6 +511,13 @@ export function createWaysHooks(d: {
         ],
       });
       d.event?.('brain.ways', waysProps('reflect', { changes: added }));
+      tellJob(
+        brainId,
+        'reflect',
+        found.merges.length + found.sharper.length,
+        found.dropped,
+        { staged: added, seenAgain: 0 },
+      );
       return added ? sentence(0, 0, added) : NOTHING_NEW;
     });
 
@@ -765,16 +805,20 @@ export function createWaysHooks(d: {
       );
       // As it is now: a way left out while the job ran is not wanted either.
       const notWanted = notWantedOf(job.brainId);
-      let read: { ways: LearnedWay[]; used: UsedWay[] } | null;
+      let read: {
+        ways: LearnedWay[];
+        used: UsedWay[];
+        dropped: Dropped;
+      } | null;
       if (b.mode === 'review') {
         const found = reviewAnswer(raw, { known, lines, notWanted });
-        read = found && { ways: found.ways, used: [] };
+        read = found && { ...found, used: [] };
       } else {
         const given = new Map([...b.given].map(([page, g]) => [page, g.shown]));
         if (b.work.by === 'bot') {
           // Ways it names all the same are not even read.
           const used = usedAnswer(raw, { given, lines });
-          read = used && { ways: [], used };
+          read = used && { ways: [], used, dropped: noneDropped() };
         } else read = waysAnswer(raw, { known, lines, given, notWanted });
       }
       if (!read) throw new Error(WAYS_NO_ANSWER);
@@ -787,8 +831,9 @@ export function createWaysHooks(d: {
           ends: w.ends || (had?.ends ?? ''),
         };
       });
+      let kept: Kept;
       try {
-        job.result =
+        kept =
           b.mode === 'review'
             ? await keepReview(b, ways)
             : await keep(b, ways, read.used);
@@ -796,6 +841,8 @@ export function createWaysHooks(d: {
         console.error('[brain] ways could not be kept', e);
         throw new Error(NOT_KEPT, { cause: e });
       }
+      job.result = kept.said;
+      tellJob(job.brainId, b.mode, ways.length, read.dropped, kept);
       changed(job.brainId);
     },
 

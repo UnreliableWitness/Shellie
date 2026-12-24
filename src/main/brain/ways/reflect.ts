@@ -23,7 +23,14 @@ import {
 } from '../../../shared/ways';
 import { WORK_DIGEST } from '../../sessions/workDigest';
 import { answerJson } from '../project/relate';
-import { fieldsOf, listOf, sharperWhen, waysPrompt } from './waysAnswer';
+import {
+  fieldsOf,
+  listOf,
+  noneDropped,
+  sharperWhen,
+  waysPrompt,
+  type Dropped,
+} from './waysAnswer';
 
 /** The title of what waits from it; it is about no piece of work. */
 export const REFLECT_TITLE = 'The weekly look at the ways';
@@ -165,6 +172,8 @@ export function reflectPrompt(
 export type Reflected = {
   merges: { keep: string; drop: string[] }[];
   sharper: { page: string; when: string; steps: WayStep[] | null }[];
+  /** Why the others were dropped; one about a page it cannot be about has no backing. */
+  dropped: Dropped;
 };
 
 /**
@@ -180,16 +189,26 @@ export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
   const wayOf = (page: unknown): WayRow | undefined =>
     typeof page === 'string' ? live.get(page) : undefined;
 
+  const dropped = noneDropped();
   const merges: Reflected['merges'] = [];
   const inMerge = new Set<string>();
   for (const entry of listOf(merge)) {
-    if (merges.length === WAY_LIMITS.reflected) break;
+    if (merges.length === WAY_LIMITS.reflected) {
+      dropped.limits += 1;
+      continue;
+    }
     const { keep, drop } = fieldsOf(entry);
     const into = wayOf(keep);
     const gone = [...new Set(listOf(drop))].map(wayOf);
-    if (!into || !gone.length || inMerge.has(into.page)) continue;
-    if (!gone.every((w) => w && canFold(w, into) && !inMerge.has(w.page)))
+    if (
+      !into ||
+      !gone.length ||
+      inMerge.has(into.page) ||
+      !gone.every((w) => w && canFold(w, into) && !inMerge.has(w.page))
+    ) {
+      dropped.noBacking += 1;
       continue;
+    }
     const pages = gone.flatMap((w) => w?.page ?? []);
     for (const page of [into.page, ...pages]) inMerge.add(page);
     merges.push({ keep: into.page, drop: pages });
@@ -198,13 +217,23 @@ export function reflectAnswer(raw: string, ways: WayRow[]): Reflected | null {
   const sharper: Reflected['sharper'] = [];
   const done = new Set(merges.flatMap((m) => m.drop));
   for (const entry of listOf(whens)) {
-    if (merges.length + sharper.length === WAY_LIMITS.reflected) break;
+    if (merges.length + sharper.length === WAY_LIMITS.reflected) {
+      dropped.limits += 1;
+      continue;
+    }
     const { page, when: words } = fieldsOf(entry);
     const way = wayOf(page);
-    const when = way && !done.has(way.page) ? sharperWhen(words, way) : null;
-    if (!way || when === null) continue;
+    if (!way || done.has(way.page)) {
+      dropped.noBacking += 1;
+      continue;
+    }
+    const found = sharperWhen(words, way);
+    if ('no' in found) {
+      dropped[found.no] += 1;
+      continue;
+    }
     done.add(way.page);
-    sharper.push({ page: way.page, when, steps: null });
+    sharper.push({ page: way.page, when: found.when, steps: null });
   }
-  return { merges, sharper };
+  return { merges, sharper, dropped };
 }

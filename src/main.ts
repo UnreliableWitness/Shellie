@@ -1726,7 +1726,7 @@ async function boot(): Promise<void> {
       knows: (id) => brains.get(id) !== undefined,
       reflectedAt: (id, at) =>
         brains.patch(id, { lastReflectAt: at.toISOString() }),
-      event: (name, props) => telemetry.event(name, props),
+      event: (...e) => telemetry.event(...e),
       installId: async () => installIdHere,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       canRun: (id) => {

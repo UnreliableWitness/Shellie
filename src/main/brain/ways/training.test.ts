@@ -138,7 +138,7 @@ function setup(
     claudeKeepsDays: async () => 30,
     installId: async () => 'aaaaaaaa-1111',
     now: () => new Date(clock.now),
-    event: (name, props) => events.push([name, props]),
+    event: (...e) => events.push(e),
   });
   /** As the runner ends a job. */
   const fail = (job: BrainJob, reason: BrainJob['reason']) => {
@@ -823,6 +823,73 @@ describe('the look', () => {
         fromReviews: 0,
       },
     ]);
+  });
+
+  it('tells per source what was ticked, left out and reworded, from skills 26 on', async () => {
+    const t = await withA();
+    const at26 = { ...one(), templatesVersion: 26 };
+    const [b, c, d] = await stage(t, 'w1', [way('b'), way('c'), way('d')]);
+    const [e] = await stage(t, 'w2', [way('e')]);
+    const [f] = await stage(t, 'w3', [way('f')], 'training');
+    await t.queue.reviewDone('b1', 'w1', { title: 'w1', ways: [way('g')] });
+    const g = t.queue.staged('b1').at(-1)!.ways[0].id;
+    await t.queue.stageReflect('b1', {
+      work: 'reflect-2026-w52',
+      title: 'The weekly look at the ways',
+      ways: [{ ...way('a', PAGE), when: 'a sharper a' }],
+    });
+    const [w] = t.queue.staged('b1').at(-1)!.ways;
+    const { known: _known, ...same } = way('c');
+    const before = t.events.length;
+    await t.actions.accept(
+      at26,
+      [{ id: b, way: words('mine') }, { id: c, way: same }, { id: w.id }],
+      [d, e, f],
+    );
+    const [accepted, ...looks] = t.events.slice(before);
+    expect(accepted).toEqual([
+      'brain.ways',
+      {
+        action: 'accepted',
+        work: 1,
+        ways: 2,
+        changes: 1,
+        dropped: 3,
+        fromReviews: 0,
+      },
+    ]);
+    // The review's way was neither ticked nor left out: its source is not present.
+    expect(looks).toEqual([
+      [
+        'brain.ways.look',
+        { source: 'finish' },
+        { ticked: 2, leftOut: 2, reworded: 1 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'training' },
+        { ticked: 0, leftOut: 1, reworded: 0 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'weekly' },
+        { ticked: 1, leftOut: 0, reworded: 0 },
+      ],
+    ]);
+    await t.actions.accept(at26, as(g), []);
+    expect(t.events.at(-1)).toEqual([
+      'brain.ways.look',
+      { source: 'review' },
+      { ticked: 1, leftOut: 0, reworded: 0 },
+    ]);
+  });
+
+  it('tells no look below skills 26', async () => {
+    const t = await withA();
+    const [b] = await stage(t, 'w1', [way('b')]);
+    const before = t.events.length;
+    await t.actions.accept({ ...one(), templatesVersion: 25 }, as(b), []);
+    expect(t.events.slice(before)).toMatchObject([['brain.ways', {}]]);
   });
 
   it('a sharper when of the weekly look changes the when alone, whatever became of the page since', async () => {

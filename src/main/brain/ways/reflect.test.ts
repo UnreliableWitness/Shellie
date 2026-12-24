@@ -7,6 +7,7 @@ import {
   type WayUse,
 } from '../../../shared/ways';
 import { reflectAnswer, reflectPrompt, reflectWork } from './reflect';
+import { noneDropped } from './waysAnswer';
 
 const A = 'wiki/way-a.md';
 const B = 'wiki/way-b.md';
@@ -368,6 +369,7 @@ describe('reflectAnswer', () => {
     ).toEqual({
       merges: [{ keep: A, drop: [B] }],
       sharper: [{ page: C, when: 'a parcel is late', steps: null }],
+      dropped: noneDropped(),
     });
   });
 
@@ -377,6 +379,7 @@ describe('reflectAnswer', () => {
     expect(reflectAnswer('{"merge":[]}', ways)).toEqual({
       merges: [],
       sharper: [],
+      dropped: noneDropped(),
     });
   });
 
@@ -487,6 +490,30 @@ describe('reflectAnswer', () => {
       [],
     );
     expect(sharper('it is late', [row(A, { steps: [] }), row(B)])).toEqual([]);
+  });
+
+  it('counts why the others were dropped', () => {
+    expect(
+      read({
+        merge: [{ keep: A, drop: [B] }, { keep: A, drop: [C] }, null],
+        sharper: [
+          { page: C, when: '...' },
+          { page: C, when: 'x'.repeat(201) },
+          { page: C, when: '`rm -rf .` fails' },
+          { page: B, when: 'one' },
+          ...[A, C, D].map((page) => ({ page, when: 'two' })),
+        ],
+      })?.dropped,
+    ).toEqual({
+      noBacking: 4,
+      copied: 0,
+      limits: 1,
+      notWhen: 1,
+      notWanted: 0,
+    });
+    const six = Array.from({ length: 6 }, (_, i) => row(`wiki/way-${i}.md`));
+    const sharper = six.map((w) => ({ page: w.page, when: 'it is late' }));
+    expect(read({ sharper }, six)?.dropped.limits).toBe(1);
   });
 
   it('keeps five in all, merges first', () => {

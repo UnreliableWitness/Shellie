@@ -5,8 +5,7 @@
  */
 import path from 'node:path';
 import { z } from 'zod';
-import type { Brain } from '../../../shared/brain';
-import type { TelemetryProps } from '../../../shared/telemetry';
+import { signalsReady, type Brain } from '../../../shared/brain';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
@@ -37,6 +36,8 @@ import {
 import { placeSessions } from '../../sessions/placeSessions';
 import { realFolders } from '../../sessions/realFolders';
 import { MIN_TYPED } from '../../sessions/workDigest';
+import type { Telemetry } from '../../telemetry/AppInsightsClient';
+import { safeEvent } from '../../telemetry/helpers';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import {
@@ -81,7 +82,18 @@ const GIT_MS = 5_000;
 const TOP_KEPT_MS = 10 * 60_000;
 
 type TopOf = Parameters<typeof placeSessions>[1]['topOf'];
-type AboutBrain = Pick<Brain, 'id' | 'path' | 'connectionId' | 'project'>;
+type AboutBrain = Pick<
+  Brain,
+  'id' | 'path' | 'connectionId' | 'project' | 'templatesVersion'
+>;
+
+/** Where what waits for a look came from, as `brain.ways.look` names it. */
+const SOURCES = {
+  finish: 'finish',
+  training: 'training',
+  review: 'review',
+  reflect: 'weekly',
+} as const satisfies Record<Staged['from'], string>;
 
 /** What main gives: the queue and the job, and where the sessions of this computer are found. */
 export type WaysDeps = {
@@ -172,6 +184,12 @@ function inAnyBrain(): (folder: string) => Promise<boolean> {
 const wordsOf = (w: Pick<WayWords, 'when' | 'steps'>): string =>
   `${wayLine(w.when, WAY_LIMITS.when)}\n${stepsText(w.steps)}`;
 
+/** Whether a person changed the words of a way that waits. */
+const isReworded = (sent: WayWords | null | undefined, w: WayWords): boolean =>
+  !!sent &&
+  (wordsOf(sent) !== wordsOf(w) ||
+    wayLine(sent.ends, WAY_LIMITS.ends) !== wayLine(w.ends, WAY_LIMITS.ends));
+
 /** Whether words are enough for a way's page, as `saveWay` writes it. */
 const saysEnough = (w: WayWords): boolean =>
   saysWhen(wayLine(w.when, WAY_LIMITS.when)) && stepsText(w.steps) !== '';
@@ -235,7 +253,7 @@ export function createWaysActions(
     brains: () => Pick<Brain, 'id' | 'path'>[];
     installId: () => Promise<string>;
     now: () => Date;
-    event: (name: string, props: TelemetryProps) => void;
+    event: Telemetry['event'];
   },
 ) {
   const event = (action: string, n?: Parameters<typeof waysProps>[1]) =>
@@ -517,7 +535,7 @@ export function createWaysActions(
         const gone = ids.filter(
           (id) => (kept.has(id) && !left.has(id)) || dropped.includes(id),
         );
-        if (!gone.length) return { counts: null, left: left.size };
+        if (!gone.length) return { counts: null, looks: [], left: left.size };
         // The page, or the way kept just now, that has these words already.
         const same = new Map(live.map((w) => [wordsOf(w), w.page]));
         const works = staged.flatMap(({ work, title, from, ways }) => {
@@ -581,7 +599,8 @@ export function createWaysActions(
           else left.add(id);
         }
         const cleared = gone.filter((id) => !left.has(id));
-        if (!cleared.length) return { counts: null, left: left.size };
+        if (!cleared.length)
+          return { counts: null, looks: [], left: left.size };
         // What is about a page that went is dropped by the look itself: nobody said no to it.
         // Nor to a merge that could not be done any more. Of a new way, its `when` is told to the next jobs.
         const rows = new Map(all.map((w) => [w.page, w]));
@@ -603,12 +622,30 @@ export function createWaysActions(
             .flatMap((s) => s.ways)
             .filter((w) => kept.has(w.id) && cleared.includes(w.id)).length,
         };
-        return { counts, left: left.size };
+        const looks = Object.entries(SOURCES).flatMap(([from, source]) => {
+          const ways = staged
+            .filter((s) => s.from === from)
+            .flatMap((s) => s.ways);
+          const ticked = ways.filter(
+            (w) => kept.has(w.id) && cleared.includes(w.id),
+          );
+          const n = {
+            ticked: ticked.length,
+            leftOut: ways.filter((w) => leftOut.includes(w.id)).length,
+            reworded: ticked.filter((w) => isReworded(kept.get(w.id), w))
+              .length,
+          };
+          return n.ticked || n.leftOut ? [{ source, n }] : [];
+        });
+        return { counts, looks, left: left.size };
       });
-      const { counts, left } = done;
+      const { counts, looks, left } = done;
       // Nothing left the list: accepted before, in another window, or all of it waits on.
       if (!counts) return { ways: 0, changes: 0, left };
       event('accepted', counts);
+      if (signalsReady(b))
+        for (const { source, n } of looks)
+          safeEvent(() => d.event('brain.ways.look', { source }, n));
       return { ways: counts.ways, changes: counts.changes, left };
     },
 

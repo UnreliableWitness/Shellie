@@ -1,7 +1,7 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
 import { ratioWords, type WayRow, type WayStep } from '../../shared/ways';
 import { reflectAnswer } from './ways/reflect';
-import { reviewAnswer, waysAnswer } from './ways/waysAnswer';
+import { noneDropped, reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
@@ -1014,8 +1014,7 @@ describe('templates v23: ways of working', () => {
       ways: [
         { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
       ],
-      dropped: 0,
-      notWanted: 0,
+      dropped: noneDropped(),
       used: [{ page: 'wiki/way-correct-a-status.md', steps: [1, 3] }],
     });
   });
@@ -1114,6 +1113,7 @@ describe('templates v23: ways of working', () => {
     expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
       merges: merge,
       sharper: sharper.map((s) => ({ ...s, steps: null })),
+      dropped: noneDropped(),
     });
   });
 

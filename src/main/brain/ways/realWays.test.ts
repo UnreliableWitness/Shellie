@@ -521,7 +521,13 @@ describe.skipIf(!AGENT)('a real ways job', () => {
     });
     expect(
       await actions.accept(
-        { id: 'b1', path: dir, connectionId: 'c1', project: 'Shop' },
+        {
+          id: 'b1',
+          path: dir,
+          connectionId: 'c1',
+          project: 'Shop',
+          templatesVersion: 26,
+        },
         [{ id: way.id }],
         [],
       ),

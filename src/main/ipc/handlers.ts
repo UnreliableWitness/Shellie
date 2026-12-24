@@ -1384,7 +1384,7 @@ export function createHandlers(s: Services): Handlers {
     userData: brain.userData,
     installId: brain.installId,
     remember: (values) => s.rememberSensitive?.(values),
-    event: (n, p) => tel.event(n, p),
+    event: (...e) => tel.event(...e),
     sync: brain.sync,
     teams: brain.workDir &&
       brain.markers && {
