@@ -245,8 +245,12 @@ function shown(entries: Entry[]): string[] {
   return out;
 }
 
-/** A kept line of the digest; `text` as masked and clipped in it. */
-export type DigestLine = { n: number; who: WorkTurn['who']; text: string };
+/** A kept line of the digest, or a reviewer's comment numbered like one; `text` as masked and clipped in it. */
+export type DigestLine = {
+  n: number;
+  who: WorkTurn['who'] | 'Reviewer';
+  text: string;
+};
 
 const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
 

@@ -331,7 +331,7 @@ type LearnedHow = {
  * colleague's page must not lose it. A page that is there is never rewritten. A known way whose page is gone is
  * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
  * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
- * was dropped). Run with the brain's git held.
+ * was dropped). What a review showed is a sighting of its own (`sightingFile`). Run with the brain's git held.
  */
 export async function keepLearnedMany(
   git: Git,
@@ -374,7 +374,7 @@ export async function keepLearnedMany(
       if (w.key !== undefined) byKey.set(w.key, page);
       pages.push(page);
     }
-    const file = sightingFile(work, o.install);
+    const file = sightingFile(work, o.install, from);
     const before =
       (sightings.get(file) ?? sightingOf(await readText(dir, file)))?.ways ??
       [];

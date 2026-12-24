@@ -50,11 +50,12 @@ export const withoutHidden = (s: string): string =>
     .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 /**
- * How many ways are learned from a session, how many a task is given in `full` and how many only `named`, how many
+ * How many ways are learned from a session and how many from a review, how many a task is given in `full` and how many only `named`, how many
  * steps a way has, and how long its words may be.
  */
 export const WAY_LIMITS = {
   learned: 3,
+  reviewed: 2,
   full: 3,
   named: 5,
   steps: 8,
@@ -198,6 +199,12 @@ export const sameSteps = (
 /** `pinned` and `removed` are a person's word; the others follow from the way's record (`wayState`). */
 export type WayState = 'trying' | 'proven' | 'doubtful' | 'pinned' | 'removed';
 
+/**
+ * What showed a way: the sessions of finished work, those of the training, or what reviewers asked on the work's pull
+ * requests.
+ */
+const WayFromSchema = z.enum(['finish', 'training', 'review']);
+
 /** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
 export const SightingSchema = z.object({
   format: z.literal(1),
@@ -206,7 +213,7 @@ export const SightingSchema = z.object({
   at: z.string(),
   /** The first characters of the install id, as in the file's name (`installPart`): it tells computers apart, no more. */
   install: z.string(),
-  from: z.enum(['finish', 'training']),
+  from: WayFromSchema,
   /** The paths of the way pages seen in this work. */
   ways: z.array(z.string()),
 });
@@ -349,7 +356,7 @@ export const StagedSchema = z.object({
   id: z.string(),
   work: z.string(),
   title: z.string(),
-  from: z.enum(['finish', 'training']),
+  from: WayFromSchema,
   ways: z.array(StagedWaySchema),
 });
 /** What one piece of work showed that waits for a person's look. */
@@ -481,8 +488,16 @@ export function wayState(
 /** What a sighting keeps of the install id. */
 export const installPart = (install: string): string => install.slice(0, 8);
 
-export const sightingFile = (work: string, install: string): string =>
-  `${WAYS_DIR}${work}-${installPart(install)}.json`;
+/**
+ * What a review showed has a file of its own beside what the same work's sessions showed: only that one says of which
+ * ways a reviewer spoke. No work's key holds a dot.
+ */
+export const sightingFile = (
+  work: string,
+  install: string,
+  from: Sighting['from'] = 'finish',
+): string =>
+  `${WAYS_DIR}${work}-${installPart(install)}${from === 'review' ? '.review' : ''}.json`;
 
 export const useFile = (work: string, install: string): string =>
   `${WAY_USES_DIR}${work}-${installPart(install)}.json`;

@@ -314,6 +314,11 @@ export const USES_TEMPLATES = 24;
 /** Whether the brain's skills say how the given ways were used (templates v24 or later). */
 export const usesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= USES_TEMPLATES;
+/** The skills version whose `/ways` also learns from what reviewers asked on a pull request (v25). */
+export const REVIEW_TEMPLATES = 25;
+/** Whether the brain's skills learn ways from a review (templates v25 or later). */
+export const reviewReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= REVIEW_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

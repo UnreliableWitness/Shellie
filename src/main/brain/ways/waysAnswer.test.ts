@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { WAY_LIMITS, type WayStep } from '../../../shared/ways';
 import type { DigestLine } from '../../sessions/workDigest';
-import { asPlainWords, usedAnswer, waysAnswer } from './waysAnswer';
+import {
+  asPlainWords,
+  reviewAnswer,
+  usedAnswer,
+  waysAnswer,
+} from './waysAnswer';
 
 const SAID = 'call it first and look at what comes back';
 const TEXTS: [DigestLine['who'], string][] = [
@@ -711,5 +716,131 @@ describe('the steps of given ways that were followed', () => {
         both,
       ),
     ).toEqual({ ways: [], dropped: 0, used: [{ page: KNOWN, steps: [1] }] });
+  });
+});
+
+describe('reviewAnswer', () => {
+  const COMMENTS = [
+    'Please put a new column at the end of the export, or the import of the shop breaks. (on src/export.ts)',
+    'Run `npm run export:check -- 42` before you ask for a look.',
+    'This name has a typo.',
+  ].map((text, i): DigestLine => ({ n: i + 1, who: 'Reviewer', text }));
+  const step = (over: Record<string, unknown> = {}) => ({
+    do: 'Add the column after the existing ones.',
+    needs: '',
+    outside: false,
+    lines: [1],
+    ...over,
+  });
+  const way = (over: Record<string, unknown> = {}) => ({
+    known: null,
+    when: 'an export gets another column',
+    ends: 'the shop still reads the file',
+    steps: [step()],
+    ...over,
+  });
+  const read = (ways: unknown[], lines = COMMENTS) =>
+    reviewAnswer(
+      { ways },
+      {
+        known: new Map<string, WayStep[] | null>([
+          [KNOWN, PAGE],
+          [WAITING, null],
+        ]),
+        lines,
+      },
+    );
+  const seen = (known: string) => ({ known, when: '', ends: '', steps: [] });
+
+  it('keeps a way a comment backs, without a quote or line numbers', () => {
+    expect(read([way()])).toEqual([
+      {
+        known: null,
+        when: 'an export gets another column',
+        ends: 'the shop still reads the file',
+        steps: [
+          {
+            do: 'Add the column after the existing ones.',
+            needs: '',
+            outside: false,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('drops a step without a reviewer’s line, and a way without a step', () => {
+    for (const lines of [[], [9], undefined, ['x']])
+      expect(read([way({ steps: [step({ lines })] })])).toEqual([]);
+    expect(
+      read([way({ steps: [step(), step({ do: 'Another.', lines: [] })] })])?.[0]
+        .steps,
+    ).toHaveLength(1);
+    expect(read([way({ steps: [] })])).toEqual([]);
+    // Another kind of line backs nothing here.
+    expect(
+      read([way()], [{ n: 1, who: 'Developer', text: COMMENTS[0].text }]),
+    ).toEqual([]);
+  });
+
+  it('keeps a command only when a comment holds it', () => {
+    const needs = (text: string) =>
+      read([way({ steps: [step({ needs: text, lines: [2] })] })])?.[0].steps[0]
+        .needs;
+    expect(needs('`npm run export:check -- {id}`')).toBe(
+      '`npm run export:check -- {id}`',
+    );
+    expect(needs('`npm run export:all`')).toBe('');
+    expect(read([way({ when: 'you run `npm run other`' })])).toEqual([]);
+  });
+
+  it('drops eight words in a row of any comment, wherever they stand', () => {
+    const copied = 'put a new column at the end of the export';
+    expect(read([way({ when: copied })])).toEqual([]);
+    expect(read([way({ ends: copied })])).toEqual([]);
+    // Also when the step names another comment's line.
+    expect(read([way({ steps: [step({ do: copied, lines: [3] })] })])).toEqual(
+      [],
+    );
+    expect(
+      read([way({ steps: [step({ needs: copied, lines: [3] })] })])?.[0]
+        ?.steps ?? [],
+    ).toEqual([]);
+  });
+
+  it('says a step reaches outside when it names an address', () => {
+    expect(
+      read([
+        way({ steps: [step({ do: 'Look at https://shop.example.test.' })] }),
+      ])?.[0].steps[0].outside,
+    ).toBe(true);
+  });
+
+  it('takes a known way without steps as seen again, and with other steps as a change', () => {
+    expect(read([{ known: KNOWN, steps: [] }])).toEqual([seen(KNOWN)]);
+    expect(read([{ known: WAITING, steps: [] }])).toEqual([seen(WAITING)]);
+    expect(read([way({ known: 'wiki/way-other.md' })])).toEqual([]);
+    expect(read([way({ known: KNOWN })])).toMatchObject([
+      {
+        known: KNOWN,
+        steps: [{ do: 'Add the column after the existing ones.' }],
+      },
+    ]);
+  });
+
+  it('keeps two at most, and cuts nothing past the limits', () => {
+    expect(
+      read([way(), way({ when: 'b' }), way({ when: 'c' })])?.map((w) => w.when),
+    ).toEqual(['an export gets another column', 'b']);
+    const long = read([
+      way({ when: 'x'.repeat(500), steps: Array(20).fill(step()) }),
+    ])![0];
+    expect(long.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
+    expect(long.steps).toHaveLength(WAY_LIMITS.steps);
+  });
+
+  it('is null for what is not the form', () => {
+    for (const raw of [null, {}, { used: [] }, 'ways'])
+      expect(reviewAnswer(raw, { known: new Map(), lines: [] })).toBeNull();
   });
 });

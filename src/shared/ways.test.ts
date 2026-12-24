@@ -393,6 +393,10 @@ describe('the files of ways of working', () => {
     expect(sightingFile('item-412', 'abcdef0123456789')).toBe(
       'sources/ways/item-412-abcdef01.json',
     );
+    // What its review showed stands beside it.
+    expect(sightingFile('item-412', 'abcdef0123456789', 'review')).toBe(
+      'sources/ways/item-412-abcdef01.review.json',
+    );
   });
 });
 
@@ -444,6 +448,7 @@ describe('a sighting', () => {
   it('keeps the limits of a way', () => {
     expect(WAY_LIMITS).toEqual({
       learned: 3,
+      reviewed: 2,
       full: 3,
       named: 5,
       steps: 8,
