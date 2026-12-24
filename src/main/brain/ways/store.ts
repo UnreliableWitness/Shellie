@@ -694,14 +694,19 @@ export const setWay = (
 
 /**
  * A person changes a way's words, or takes a proposed change: Shellie never rewrites them after, and bad ends of work
- * done before `at` no longer make the way doubtful. Run with the brain's git held.
+ * done before `at` no longer make the way doubtful. `agents`: the words are an agent's own, which the person let in as
+ * they were, so they are not a person's (`setBy`). Run with the brain's git held.
  */
 export async function saveWay(
   git: Git,
   dir: string,
   page: string,
   w: WayWords,
-  { today, at }: Pick<LearnedHow, 'today' | 'at'>,
+  {
+    today,
+    at,
+    agents = false,
+  }: Pick<LearnedHow, 'today' | 'at'> & { agents?: boolean },
 ): Promise<void> {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -715,7 +720,8 @@ export async function saveWay(
     else front.delete('ends');
     front.set('last_updated', today);
     front.set('changed', at);
-    front.set('setBy', 'person');
+    if (agents) front.delete('setBy');
+    else front.set('setBy', 'person');
     return steps;
   });
 }

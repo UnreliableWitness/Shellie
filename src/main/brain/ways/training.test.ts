@@ -935,6 +935,47 @@ describe('the look', () => {
     expect(t.queue.notWanted('b1')).toEqual([way('d').when]);
   });
 
+  it("does not call an agent's own words a person's, unless the person changed them", async () => {
+    const t = await withA();
+    const own = (name: string, known: string | null = null) => ({
+      ...way(name, known),
+      own: true as const,
+    });
+    const setBy = async () =>
+      Object.fromEntries(
+        (await readWays(brainDir)).map((w) => [w.when, w.setByPerson]),
+      );
+    const asIs = ({ when, steps, ends }: ReturnType<typeof own>) => ({
+      when,
+      steps,
+      ends,
+    });
+    const [b, c, d] = await stage(t, 'w1', [own('b'), own('c'), own('d')]);
+    await t.actions.accept(
+      one(),
+      [
+        { id: b },
+        { id: c, way: asIs(own('c')) },
+        { id: d, way: words('mine') },
+      ],
+      [],
+    );
+    expect(await setBy()).toEqual({
+      [way('a').when]: false,
+      [way('b').when]: false,
+      [way('c').when]: false,
+      [words('mine').when]: true,
+    });
+    const change = { ...own('a2', PAGE) };
+    const [e] = await stage(t, 'w2', [change]);
+    await t.actions.accept(one(), as(e), []);
+    expect(await setBy()).toMatchObject({ [change.when]: false });
+    // One the person asked for is theirs, as before.
+    const [f] = await stage(t, 'w3', [way('a3', PAGE)]);
+    await t.actions.accept(one(), as(f), []);
+    expect(await setBy()).toMatchObject({ [way('a3').when]: true });
+  });
+
   it('tells no look below skills 26', async () => {
     const t = await withA();
     const [b] = await stage(t, 'w1', [way('b')]);

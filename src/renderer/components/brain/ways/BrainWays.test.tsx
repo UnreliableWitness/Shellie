@@ -2480,30 +2480,50 @@ describe('BrainWays: the look', () => {
     expect(s.args('brain:ways:accept')).toEqual(['b1', [{ id: 'k' }], ['p']]);
   });
 
-  it("says of an agent's own route what it is, and takes it as any other", async () => {
-    const line = "The agent's own route, in work that was accepted.";
-    const [first] = LOOK.staged;
-    const s = setup({
-      ...LOOK,
-      staged: [
-        { ...first, ways: [{ ...first.ways[0], own: true }, first.ways[1]] },
-      ],
-    });
-    const fresh = await row('New');
-    expect(fresh.getByText(line)).toHaveClass('muted', 'small');
-    expect((await row('Proposed changes')).queryByText(line)).toBeNull();
-    expect(fresh.getByRole('checkbox')).not.toBeChecked();
-    expect(
-      fresh.getByRole('button', { name: 'Change the words' }),
-    ).toBeInTheDocument();
-    await userEvent.click(fresh.getByRole('checkbox'));
-    await click('Add to the brain');
-    expect(s.args('brain:ways:accept')).toEqual([
-      'b1',
-      [{ id: first.ways[0].id }],
-      [],
-    ]);
-  });
+  it.each([
+    [
+      'person',
+      "The agent's own route. You did not ask for it; its pull request was merged without a change asked. Read each step.",
+    ],
+    [
+      'bot',
+      "A bot's own route. Nobody asked for it; its pull request was merged without a change asked. Read each step.",
+    ],
+  ] as const)(
+    "says of an own route of a %s's agent what it is, and takes it as any other",
+    async (ownBy, line) => {
+      const [first] = LOOK.staged;
+      const s = setup({
+        ...LOOK,
+        staged: [
+          {
+            ...first,
+            ways: [{ ...first.ways[0], own: true, ownBy }, first.ways[1]],
+          },
+        ],
+      });
+      const fresh = await row('New');
+      const label = fresh.getByText(line);
+      expect(label).not.toHaveClass('muted');
+      expect(label).not.toHaveClass('small');
+      expect(
+        label.compareDocumentPosition(fresh.getAllByRole('list')[0]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect((await row('Proposed changes')).queryByText(line)).toBeNull();
+      expect(fresh.getByRole('checkbox')).not.toBeChecked();
+      expect(
+        fresh.getByRole('button', { name: 'Change the words' }),
+      ).toBeInTheDocument();
+      await userEvent.click(fresh.getByRole('checkbox'));
+      await click('Add to the brain');
+      expect(s.args('brain:ways:accept')).toEqual([
+        'b1',
+        [{ id: first.ways[0].id }],
+        [],
+      ]);
+    },
+  );
 
   it('says of a way from a review, and of a sharper one, where it comes from', async () => {
     const [first] = LOOK.staged;

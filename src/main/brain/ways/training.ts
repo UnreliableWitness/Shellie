@@ -205,6 +205,10 @@ const isReworded = (sent: WayWords | null | undefined, w: WayWords): boolean =>
   (wordsOf(sent) !== wordsOf(w) ||
     wayLine(sent.ends, WAY_LIMITS.ends) !== wayLine(w.ends, WAY_LIMITS.ends));
 
+/** Whether the words of a way that is kept are an agent's own: nobody asked for its route, nor changed the words. */
+const isAgents = (sent: WayWords | null | undefined, w: StagedWay): boolean =>
+  w.own === true && !isReworded(sent, w);
+
 /** Whether words are enough for a way's page, as `saveWay` writes it. */
 const saysEnough = (w: WayWords): boolean =>
   saysWhen(wayLine(w.when, WAY_LIMITS.when)) && stepsText(w.steps) !== '';
@@ -522,10 +526,11 @@ export function createWaysActions(
         /** The ids to keep that wait on. */
         const left = new Set<string>();
         /** Page -> its new words: those of the first given. */
-        const changes = new Map<string, WayWords>();
-        const change = (page: string, words: WayWords, id: string) => {
-          if (changes.has(page)) left.add(id);
-          else changes.set(page, words);
+        const changes = new Map<string, { words: WayWords; agents: boolean }>();
+        const change = (page: string, sent: WayWords | null, w: StagedWay) => {
+          if (changes.has(page)) left.add(w.id);
+          else
+            changes.set(page, { words: sent ?? w, agents: isAgents(sent, w) });
         };
         for (const [id, sent] of kept) {
           const w = byId.get(id);
@@ -535,10 +540,10 @@ export function createWaysActions(
             const ends = wayLine(sent?.ends ?? '', WAY_LIMITS.ends);
             const row = live.find((x) => wordsOf(x) === wordsOf(sent ?? w));
             if (sent && row && ends && ends !== row.ends)
-              change(row.page, sent, id);
+              change(row.page, sent, w);
           } else if (states.get(w.known) === 'unreadable') left.add(id);
           else if (states.get(w.known) === 'live' && (sent || w.steps.length)) {
-            if (saysEnough(sent ?? w)) change(w.known, sent ?? w, id);
+            if (saysEnough(sent ?? w)) change(w.known, sent, w);
             else left.add(id);
           }
         }
@@ -578,15 +583,17 @@ export function createWaysActions(
             const words = wordsOf({ when, steps });
             const known = same.get(words) ?? null;
             if (known === null) same.set(words, key);
-            const setBy = sent ? { setBy: 'person' as const } : {};
+            const setBy =
+              sent && !isAgents(sent, w) ? { setBy: 'person' as const } : {};
             return [{ known, key, when, steps, ends, ...setBy }];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
-        for (const [page, words] of changes)
+        for (const [page, { words, agents }] of changes)
           await saveWay(d.git, b.path, page, words, {
             today,
             at: at.toISOString(),
+            agents,
           });
         const written = await keepLearnedMany(d.git, b.path, {
           install,

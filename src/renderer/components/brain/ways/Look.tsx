@@ -498,8 +498,10 @@ const LookRow = memo(function LookRow({
       </label>
       <div className="brain-ways-found">
         {row.own && (
-          <p className="muted small">
-            The agent&apos;s own route, in work that was accepted.
+          <p>
+            {row.own === 'bot'
+              ? "A bot's own route. Nobody asked for it; its pull request was merged without a change asked. Read each step."
+              : "The agent's own route. You did not ask for it; its pull request was merged without a change asked. Read each step."}
           </p>
         )}
         {noted && (
