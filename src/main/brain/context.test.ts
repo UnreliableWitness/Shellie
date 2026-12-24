@@ -211,7 +211,7 @@ describe('brain context', () => {
         '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
       );
       const { detail, md } = await run('# Task\n\nFix the invoice export\n');
-      expect(md).toContain('#### When an export changes\n1. Run it once.\n');
+      expect(md).toContain('##### When an export changes\n1. Run it once.\n');
       expect(md).not.toContain('way-export.md');
       expect(detail).toBe('context from Acme, 1 related page');
     });
@@ -252,7 +252,7 @@ describe('brain context', () => {
       const { md, ways } = await run(taskMd, true);
       // A way only named is not in a bot's brief, so the bot was not given it.
       expect(ways).toHaveLength(3);
-      expect(md).toContain('#### When an export changes');
+      expect(md).toContain('##### When an export changes');
       expect(md).not.toContain('wiki/way-');
     });
 

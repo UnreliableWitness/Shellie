@@ -3,7 +3,9 @@ import {
   readsAsSteps,
   stepsOf,
   WAY_LIMITS,
+  wayState,
   type WayRow,
+  type WayUse,
 } from '../../../shared/ways';
 import { botWayPage, waysFor, waysText } from './offer';
 
@@ -28,12 +30,59 @@ const pagesOf = (ways: WayRow[], ...texts: string[]) =>
   waysFor(ways, texts).map((w) => w.page);
 
 describe('waysFor', () => {
-  it('still gives a proven way', () => {
+  it('gives a proven way as how work goes well, before one being tried that fits better', () => {
     const given = waysFor(
-      [way('billing-export', { state: 'proven' })],
+      [
+        way('billing-export', { title: 'Billing export' }),
+        way('ledger', { when: 'the billing ledger moves', state: 'proven' }),
+      ],
       ['Fix the billing export'],
     );
-    expect(given.map((w) => w.as)).toEqual(['try']);
+    expect(given.map((w) => [w.page, w.as])).toEqual([
+      ['wiki/way-ledger.md', 'how'],
+      ['wiki/way-billing-export.md', 'try'],
+    ]);
+  });
+
+  it('gives the pinned before the proven, and those before the ones being tried', () => {
+    const ways = [
+      way('a-trying'),
+      way('b-proven', { state: 'proven' }),
+      way('c-pinned', { state: 'pinned' }),
+    ];
+    expect(pagesOf(ways, 'Fix the billing export')).toEqual([
+      'wiki/way-c-pinned.md',
+      'wiki/way-b-proven.md',
+      'wiki/way-a-trying.md',
+    ]);
+  });
+
+  it('gives a doubtful way to nobody', () => {
+    const ways = [way('a', { state: 'doubtful' })];
+    expect(pagesOf(ways, 'Fix the billing export')).toEqual([]);
+    expect(waysFor(ways, ['Fix the billing export'], { bot: true })).toEqual(
+      [],
+    );
+  });
+
+  it('still gives a pinned way whose last three uses ended bad', () => {
+    const page = 'wiki/way-a.md';
+    const bad: WayUse[] = [1, 2, 3].map((n) => ({
+      format: 1,
+      work: `item-${n}`,
+      title: 'Made up',
+      at: `2026-01-0${n}T00:00:00.000Z`,
+      install: 'abcdefgh',
+      by: 'person',
+      ways: [{ page, steps: [1], of: 1 }],
+      end: 'bad',
+      endAt: `2026-01-0${n}T00:00:00.000Z`,
+    }));
+    expect(wayState(null, bad, page, null)).toBe('doubtful');
+    const state = wayState('pinned', bad, page, null);
+    expect(pagesOf([way('a', { state })], 'Fix the billing export')).toEqual([
+      page,
+    ]);
   });
 
   it('gives a pinned way before one being tried that fits better', () => {
@@ -202,6 +251,8 @@ describe('waysText', () => {
     ['the billing export changes'],
   );
   const heads = (text: string) =>
+    text.split('\n').filter((l) => l.startsWith('##### '));
+  const kinds = (text: string) =>
     text.split('\n').filter((l) => l.startsWith('#### '));
 
   it('is nothing without ways', () => {
@@ -215,19 +266,69 @@ describe('waysText', () => {
 
 How this kind of work went well on this project. Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.
 
-#### When the billing export changes
+#### How work goes well here
+
+##### When the billing export changes
 1. Run it once on real data.
 2. Compare with the invoices.
    Needs: \`GET /invoices/{id}\` on the billing API.
 Ends well when the totals match.
 `);
     expect(heads(text)).toHaveLength(WAY_LIMITS.full);
-    expect(text).toContain('(worth trying)');
+    expect(kinds(text)).toEqual([
+      '#### How work goes well here',
+      '#### Worth trying',
+    ]);
+    expect(text).not.toContain('(worth trying)');
     expect(text).toMatch(
       /\n\nAlso, when you find yourself there:\n- When [^\n:]+ \(`wiki\/way-[b-d]\.md`\)\n$/,
     );
     expect(text).not.toContain('Not yours to do');
     expect(text).not.toContain('reaches another system');
+  });
+
+  const of = (states: WayRow['state'][]) =>
+    waysFor(
+      states.map((state, i) => way(`w${i}`, { state })),
+      ['Fix the billing export'],
+    );
+
+  it('writes no heading for a kind with no way', () => {
+    expect(kinds(waysText(of(['trying'])))).toEqual(['#### Worth trying']);
+    expect(kinds(waysText(of(['proven'])))).toEqual([
+      '#### How work goes well here',
+    ]);
+    expect(kinds(waysText(of(['pinned'])))).toEqual([
+      '#### How work goes well here',
+    ]);
+  });
+
+  it('names a way under the heading of its kind', () => {
+    const text = waysText(
+      of(['proven', 'proven', 'proven', 'proven', 'trying']),
+    );
+    const [, how, trying] = text.split(/^#### .+$/m);
+    expect(how).toContain(
+      'Also, when you find yourself there:\n- When the billing export changes (`wiki/way-w3.md`)',
+    );
+    expect(how).not.toContain('way-w4');
+    expect(trying).toBe(
+      '\n\nAlso, when you find yourself there:\n- When the billing export changes (`wiki/way-w4.md`)\n',
+    );
+  });
+
+  it('writes no heading for ways a bot is not told', () => {
+    const given = of(['proven', 'proven', 'proven', 'trying']);
+    expect(kinds(waysText(given, { bot: true }))).toEqual([
+      '#### How work goes well here',
+    ]);
+  });
+
+  it('says on the page a bot gets that a way is only worth trying', () => {
+    const [tried] = of(['trying']);
+    const [proven] = of(['proven']);
+    expect(botWayPage(tried)).toContain('(worth trying)');
+    expect(botWayPage(proven)).not.toContain('(worth trying)');
   });
 
   it('marks what reaches another system for a bot, without a word of it', () => {
