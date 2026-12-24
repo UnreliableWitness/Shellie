@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { ontologyFiles } from '../brain/ontology/modules';
 import { relatedFor } from '../brain/ontology/related';
+import { waysText, type GivenWay } from '../brain/ways/offer';
 
 /** Copies the `.md` files of `from`, folders and all, to `to`; a folder that cannot be read is skipped. */
 export async function copyMarkdown(from: string, to: string): Promise<void> {
@@ -20,14 +21,23 @@ export async function copyMarkdown(from: string, to: string): Promise<void> {
 }
 
 /** What of the brain a run folder holds beyond `index.md` and `wiki/`. */
-export type BrainFiles = { ontology: boolean; related: boolean };
+export type BrainFiles = {
+  ontology: boolean;
+  related: boolean;
+  ways: boolean;
+};
 
 /** A bot that does not read the brain. */
-export const NO_BRAIN_FILES: BrainFiles = { ontology: false, related: false };
+export const NO_BRAIN_FILES: BrainFiles = {
+  ontology: false,
+  related: false,
+  ways: false,
+};
 
 /**
- * Lays the brain in `dest` for a bot: `index.md`, `wiki/**.md`, `ontology/*.yaml`, and `related.md` (the pages
- * closest to the work described by `texts`). `prefix` is how the agent names `dest` from where it stands (`brain/`).
+ * Lays the brain in `dest` for a bot: `index.md`, `wiki/**.md`, `ontology/*.yaml`, `related.md` (the pages
+ * closest to the work described by `texts`) and `ways.md` (the ways of working that fit it, returned as `given`).
+ * `prefix` is how the agent names `dest` from where it stands (`brain/`).
  * A copy that fails is skipped; the list never fails or blocks a run.
  */
 export async function placeBrain(o: {
@@ -35,7 +45,7 @@ export async function placeBrain(o: {
   dest: string;
   texts: string[];
   prefix: string;
-}): Promise<BrainFiles> {
+}): Promise<BrainFiles & { given: GivenWay[] }> {
   await fsp.mkdir(o.dest, { recursive: true });
   await fsp
     .copyFile(path.join(o.brainDir, 'index.md'), path.join(o.dest, 'index.md'))
@@ -57,20 +67,21 @@ export async function placeBrain(o: {
     }
   }
 
-  let related = false;
-  const { text } = await relatedFor(o.brainDir, o.texts, o.prefix);
-  if (text.trim() !== '') {
-    try {
-      await fsp.writeFile(
-        path.join(o.dest, 'related.md'),
-        `# The brain pages closest to this work\n\n${text}`,
-      );
-      related = true;
-    } catch {
-      // Skipped.
-    }
-  }
-  return { ontology, related };
+  /** Whether the file is there now: none without text, and one that cannot be written is skipped. */
+  const write = async (name: string, text: string): Promise<boolean> => {
+    if (text.trim() === '') return false;
+    return fsp.writeFile(path.join(o.dest, name), text).then(
+      () => true,
+      () => false,
+    );
+  };
+  const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix);
+  const related = await write(
+    'related.md',
+    text.trim() && `# The brain pages closest to this work\n\n${text}`,
+  );
+  const ways = await write('ways.md', waysText(given, { pages: true }));
+  return { ontology, related, ways, given: ways ? given : [] };
 }
 
 /**
@@ -83,6 +94,9 @@ export function brainReading(
   startAtIndex = true,
 ): string {
   const head = `- \`${prefix}index.md\` and \`${prefix}wiki/\`: what the team knows and decided.`;
+  const ways = files.ways
+    ? ` Read \`${prefix}ways.md\` first: how people here work on this.`
+    : '';
   const start = files.related
     ? ` Start at \`${prefix}related.md\`: the pages closest to this work and what is connected to them.${startAtIndex ? ' Then the index.' : ''}`
     : startAtIndex
@@ -91,7 +105,7 @@ export function brainReading(
   const kinds = files.ontology
     ? ` The pages' front matter carries kinds and named connections; \`${prefix}ontology/\` says what each means.`
     : '';
-  return `${head}${start}${kinds}`;
+  return `${head}${ways}${start}${kinds}`;
 }
 
 /** The first `n` lines of a text: what describes the work to the list of pages. */

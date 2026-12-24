@@ -76,6 +76,9 @@ const RunSchema = z.object({
       criteria: z.array(z.object({ text: z.string(), from: z.string() })),
       repositories: z.array(z.string()),
       approach: z.string().nullable(),
+      ways: z
+        .array(z.object({ page: z.string(), when: z.string() }))
+        .optional(),
       questions: z.array(
         z.object({
           question: z.string(),

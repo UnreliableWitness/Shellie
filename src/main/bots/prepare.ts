@@ -19,7 +19,8 @@ import {
  *
  *   <root>/work/item.md          the item, as a task's agent gets it
  *   <root>/work/items.md         the project's recent items, one line each
- *   <root>/work/brain/           index.md and wiki/**.md, copied, with ontology/*.yaml and related.md (the pages closest to the item)
+ *   <root>/work/brain/           index.md and wiki/**.md, copied, with ontology/*.yaml, related.md (the pages closest to the item)
+ *                                and ways.md (the ways of working that fit it)
  *   <root>/work/prs/<id>.md      a Brain keeper's run only: each merged pull request with what it changed
  *                                (`<repo>-<id>.md` where numbers count per repository, GitHub)
  *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
@@ -36,6 +37,8 @@ export type RunFolder = {
   notes: string[];
   /** What of the brain is there beyond `index.md` and `wiki/`. */
   brain: BrainFiles;
+  /** The ways of working in `brain/ways.md`. */
+  ways: { page: string; when: string }[];
   hasPage: (page: string) => boolean;
   /** A brain page's text as the agent got it; null when there is no such page. */
   pageText: (page: string) => string | null;
@@ -269,8 +272,8 @@ export async function prepareRun(
 
   const brain = path.join(work, 'brain');
   await fsp.mkdir(brain, { recursive: true });
-  const brainFiles = o.noBrain
-    ? NO_BRAIN_FILES
+  const { given, ...brainFiles } = o.noBrain
+    ? { ...NO_BRAIN_FILES, given: [] }
     : await placeBrain({
         brainDir: o.brainDir,
         dest: brain,
@@ -368,9 +371,9 @@ ${diff}
   const page = (p: string) => {
     const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
     if (!real || !fs.statSync(real).isFile()) return null;
-    // The prepared list is not a page of the brain.
+    // The prepared lists are not pages of the brain.
     const rel = path.relative(fs.realpathSync.native(brain), real);
-    return rel.toLowerCase() === 'related.md' ? null : real;
+    return ['related.md', 'ways.md'].includes(rel.toLowerCase()) ? null : real;
   };
   return {
     work,
@@ -378,6 +381,7 @@ ${diff}
     repos: placed,
     notes,
     brain: brainFiles,
+    ways: given.map(({ page, when }) => ({ page, when })),
     hasPage: (p) => page(p) !== null,
     pageText: (p) => {
       const real = page(p);

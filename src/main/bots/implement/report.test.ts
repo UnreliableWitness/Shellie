@@ -10,6 +10,7 @@ const world = {
     repo === 'shop-api' && file === 'src/total.ts' ? 100 : null,
   hasItem: () => false,
   repos: ['shop-api', 'shop-web'],
+  ways: [{ page: 'wiki/way-vat.md', when: 'a total changes' }],
 };
 const criterion = { text: 'The total has VAT in it.', from: { item: true } };
 const question = (n = 1) => ({
@@ -53,8 +54,23 @@ describe('checking whether an item is clear', () => {
       repositories: ['shop-api'],
       approach: 'Add VAT in src/total.ts.',
       questions: [],
+      ways: [],
       dropped: 0,
     });
+  });
+
+  it('keeps the ways it was given, in Shellie’s words, and counts any other', () => {
+    expect(
+      ok({ ...clear, ways: ['wiki/way-vat.md', 'wiki/way-made-up.md'] }),
+    ).toMatchObject({
+      verdict: 'clear',
+      ways: [{ page: 'wiki/way-vat.md', when: 'a total changes' }],
+      dropped: 1,
+    });
+    expect(
+      ok({ ...clear, ways: ['wiki/way-vat.md', 'wiki/way-vat.md', 3] }),
+    ).toMatchObject({ ways: [{ page: 'wiki/way-vat.md' }], dropped: 2 });
+    expect(ok({ ...clear, ways: 'wiki/way-vat.md' }).ways).toEqual([]);
   });
 
   it('drops and counts a criterion that points at nothing that is there', () => {
@@ -254,6 +270,7 @@ describe('checking whether an item is clear', () => {
         repositories: [],
         approach: null,
         questions: [],
+        ways: [],
         dropped: 0,
       });
       expect(ok({ verdict, questions: [question()] })).toMatchObject({

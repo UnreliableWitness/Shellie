@@ -61,6 +61,19 @@ describe('brain context', () => {
     );
   });
 
+  it('contextSection puts the ways first, and they do not shorten the index', () => {
+    const index = Array.from({ length: 160 }, (_, i) => `- p${i}`).join('\n');
+    const ways = '### Ways of working that fit this work\n\n- When a: b\n';
+    const alone = contextSection('Acme', '/b', index, '', ways);
+    expect(alone).toContain('\n\n- When a: b\n\n### Index\n- p0\n');
+    expect(alone).toContain('- p149');
+    expect(alone).not.toContain('- p150');
+    const both = contextSection('Acme', '/b', index, '### Closest', ways);
+    expect(both).toContain('- When a: b\n\n### Closest\n\n### Index\n- p0');
+    expect(both).not.toContain('- p40');
+    expect(both.match(/### Index/g)).toHaveLength(1);
+  });
+
   it('contextSection points at the Azure files only when the index lists them', () => {
     const sentence =
       'For how the system is deployed and configured, read the Azure files listed in its index.md.';
@@ -182,6 +195,17 @@ describe('brain context', () => {
       expect(detail).toBe('context from Acme, 1 related page');
     });
 
+    it('gives the ways that fit, without their paths', async () => {
+      await fs.writeFile(
+        path.join(dir, 'brain', 'wiki', 'way-export.md'),
+        '---\ntitle: Try it\nwhen: an export changes\nset: pinned\n---\n\nRun it once.\n',
+      );
+      const { detail, md } = await run('# Task\n\nFix the invoice export\n');
+      expect(md).toContain('- When an export changes: Run it once.\n');
+      expect(md).not.toContain('way-export.md');
+      expect(detail).toBe('context from Acme, 1 related page');
+    });
+
     it('is as before when nothing is close', async () => {
       const taskMd = '# Task\n\nPaint the shed\n';
       const { detail, md } = await run(taskMd);
@@ -201,7 +225,10 @@ describe('brain context', () => {
       const detail = await appendBrainContext(b, file, '- index\n', null, {
         related: () =>
           new Promise((r) =>
-            setTimeout(() => r({ text: '### Closest\n', pages: 1 }), 1000),
+            setTimeout(
+              () => r({ text: '### Closest\n', pages: 1, ways: '', given: [] }),
+              1000,
+            ),
           ),
         timeoutMs: 20,
       });

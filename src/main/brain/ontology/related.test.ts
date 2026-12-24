@@ -612,6 +612,19 @@ relations:
     expect(r.text).not.toContain('How the brain');
   });
 
+  it('gives the ways that fit apart from the pages closest to the work', async () => {
+    await write('wiki/component-billing.md', pageFile('Billing'));
+    await write(
+      'wiki/way-billing.md',
+      pageFile('Billing first', 'when: billing changes\nset: pinned\n'),
+    );
+    const r = await relatedFor(dir, ['billing'], '');
+    expect(r.pages).toBe(1);
+    expect(r.text).not.toContain('way-billing');
+    expect(r.ways).toContain('- When billing changes: Body\n');
+    expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
+  });
+
   it('a module that is not YAML does not throw', async () => {
     await fs.mkdir(path.join(dir, 'ontology'));
     await write('ontology/own.yaml', ': : [not yaml\n\t{');
@@ -630,6 +643,8 @@ relations:
     expect(await relatedFor(path.join(dir, 'nope'), ['billing'], '')).toEqual({
       text: '',
       pages: 0,
+      ways: '',
+      given: [],
     });
     err.mockRestore();
   });
@@ -639,6 +654,8 @@ relations:
     expect(await relatedFor(dir, ['zebra giraffe'], '')).toEqual({
       text: '',
       pages: 0,
+      ways: '',
+      given: [],
     });
   });
 });

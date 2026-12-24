@@ -49,7 +49,12 @@ describe('placeBrain', () => {
       texts: ['Fix the billing export'],
       prefix: 'brain/',
     });
-    expect(r).toEqual({ ontology: true, related: true });
+    expect(r).toEqual({
+      ontology: true,
+      related: true,
+      ways: false,
+      given: [],
+    });
     expect(await exists(path.join(dest, 'index.md'))).toBe(true);
     expect(await exists(path.join(dest, 'wiki', 'component-billing.md'))).toBe(
       true,
@@ -60,6 +65,25 @@ describe('placeBrain', () => {
       related.startsWith('# The brain pages closest to this work\n\n'),
     ).toBe(true);
     expect(related).toContain('brain/wiki/component-billing.md');
+  });
+
+  it('writes the ways that fit the work, each with its page', async () => {
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing.md'),
+      '---\ntitle: Try the export\nwhen: the billing export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
+    );
+    const r = await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+    });
+    // The page of a way is no page "closest to this work": that list keeps its places for what the brain knows.
+    expect(r).toMatchObject({ related: false, ways: true });
+    expect(r.given.map((w) => w.page)).toEqual(['wiki/way-billing.md']);
+    expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).toContain(
+      '- When the billing export changes: Run it once. (`wiki/way-billing.md`)',
+    );
   });
 
   it('writes nothing more when there are no modules and no matching page', async () => {
@@ -73,7 +97,13 @@ describe('placeBrain', () => {
       texts: ['zebra giraffe'],
       prefix: 'brain/',
     });
-    expect(r).toEqual({ ontology: false, related: false });
+    expect(r).toEqual({
+      ontology: false,
+      related: false,
+      ways: false,
+      given: [],
+    });
+    expect(await exists(path.join(dest, 'ways.md'))).toBe(false);
     expect(await exists(path.join(dest, 'index.md'))).toBe(true);
     expect(await exists(path.join(dest, 'related.md'))).toBe(false);
     expect(await exists(path.join(dest, 'ontology'))).toBe(false);
@@ -88,24 +118,34 @@ describe('brainReading', () => {
   const onto =
     " The pages' front matter carries kinds and named connections; `brain/ontology/` says what each means.";
   it('says what is there', () => {
-    expect(brainReading('brain/', { ontology: false, related: false })).toBe(
-      `${base} Start at the index.`,
-    );
-    expect(brainReading('brain/', { ontology: false, related: true })).toBe(
-      `${base}${start}`,
-    );
-    expect(brainReading('brain/', { ontology: true, related: false })).toBe(
-      `${base} Start at the index.${onto}`,
-    );
-    expect(brainReading('brain/', { ontology: true, related: true })).toBe(
-      `${base}${start}${onto}`,
-    );
+    expect(
+      brainReading('brain/', { ontology: false, related: false, ways: false }),
+    ).toBe(`${base} Start at the index.`);
+    expect(
+      brainReading('brain/', { ontology: false, related: true, ways: false }),
+    ).toBe(`${base}${start}`);
+    expect(
+      brainReading('brain/', { ontology: true, related: false, ways: false }),
+    ).toBe(`${base} Start at the index.${onto}`);
+    expect(
+      brainReading('brain/', { ontology: true, related: true, ways: false }),
+    ).toBe(`${base}${start}${onto}`);
+  });
+  it('names the ways before everything else to start at', () => {
+    const first = ' Read `brain/ways.md` first: how people here work on this.';
+    expect(
+      brainReading('brain/', { ontology: false, related: true, ways: true }),
+    ).toBe(`${base}${first}${start}`);
   });
   it('fits the CI fixer: its own prefix, no index sentence', () => {
     const p = '.shellie-build/brain/';
     const b = `- \`${p}index.md\` and \`${p}wiki/\`: what the team knows and decided.`;
-    expect(brainReading(p, { ontology: false, related: false }, false)).toBe(b);
-    expect(brainReading(p, { ontology: false, related: true }, false)).toBe(
+    expect(
+      brainReading(p, { ontology: false, related: false, ways: false }, false),
+    ).toBe(b);
+    expect(
+      brainReading(p, { ontology: false, related: true, ways: false }, false),
+    ).toBe(
       `${b} Start at \`${p}related.md\`: the pages closest to this work and what is connected to them.`,
     );
   });

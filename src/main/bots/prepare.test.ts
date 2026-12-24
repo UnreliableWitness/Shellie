@@ -137,12 +137,29 @@ relations:
       expect(read(f.work, 'brain', 'related.md')).toContain(
         'brain/wiki/exports.md',
       );
-      expect(f.brain).toEqual({ ontology: true, related: true });
+      expect(f.brain).toEqual({ ontology: true, related: true, ways: false });
     });
     it('leaves them out for a bot that may not read the brain', async () => {
       const f = await prep({ noBrain: true });
       expect(fs.readdirSync(path.join(f.work, 'brain'))).toEqual([]);
-      expect(f.brain).toEqual({ ontology: false, related: false });
+      expect(f.brain).toEqual({ ontology: false, related: false, ways: false });
+    });
+    it('lays the ways that fit, which are pages while their list is not', async () => {
+      fs.writeFileSync(
+        path.join(brain, 'wiki', 'way-exports.md'),
+        '---\ntitle: Try the export\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\nRun it once.\n',
+      );
+      const f = await prep();
+      expect(read(f.work, 'brain', 'ways.md')).toContain('Run it once.');
+      expect(f.brain.ways).toBe(true);
+      expect(f.ways).toEqual([
+        { page: 'wiki/way-exports.md', when: 'an export changes' },
+      ]);
+      expect(f.hasPage('wiki/way-exports.md')).toBe(true);
+      expect(f.hasPage('ways.md')).toBe(false);
+      expect(f.hasPage('Ways.md')).toBe(false);
+      expect(f.pageText('ways.md')).toBeNull();
+      expect((await prep({ noBrain: true })).ways).toEqual([]);
     });
     it('is not a page a report may name', async () => {
       const f = await prep();
