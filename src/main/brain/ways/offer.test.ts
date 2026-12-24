@@ -29,7 +29,7 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
     rounds: null,
     given: 0,
     followed: 0,
-    neverFollowed: false,
+    otherWay: { n: 0, good: 0 },
   },
   changed: null,
   into: null,
@@ -42,7 +42,7 @@ const pagesOf = (ways: WayRow[], ...texts: string[]) =>
   waysFor(ways, texts).map((w) => w.page);
 
 describe('waysFor', () => {
-  it('gives a proven way as how work goes well, before one being tried that fits better', () => {
+  it('gives a proven way as what worked here, before one being tried that fits better', () => {
     const given = waysFor(
       [
         way('billing-export', { title: 'Billing export' }),
@@ -51,7 +51,7 @@ describe('waysFor', () => {
       ['Fix the billing export'],
     );
     expect(given.map((w) => [w.page, w.as])).toEqual([
-      ['wiki/way-ledger.md', 'how'],
+      ['wiki/way-ledger.md', 'worked'],
       ['wiki/way-billing-export.md', 'try'],
     ]);
   });
@@ -152,7 +152,7 @@ describe('waysFor', () => {
     for (const given of [inFull, named]) {
       const text = waysText(given);
       expect(text).toContain('#### Worth trying');
-      expect(text).not.toContain('#### How work goes well here');
+      expect(text).not.toContain('#### What worked here before');
       expect(text.indexOf('billing is dull')).toBeGreaterThan(
         text.lastIndexOf('the billing export changes'),
       );
@@ -198,7 +198,7 @@ describe('waysFor', () => {
       ['Fix the billing export'],
     );
     expect(given.map((w) => [w.page, w.as])).toEqual([
-      ['wiki/way-ledger.md', 'how'],
+      ['wiki/way-ledger.md', 'rule'],
       ['wiki/way-billing-export.md', 'try'],
     ]);
   });
@@ -356,6 +356,10 @@ describe('waysText', () => {
   );
   const heads = (text: string) =>
     text.split('\n').filter((l) => l.startsWith('##### '));
+  const IDEAS =
+    'Ideas from earlier work on this project, not orders. Use what helps. When you see a better route, take it, and say in a line what you did instead and why.';
+  const RULES =
+    'Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.';
   const kinds = (text: string) =>
     text.split('\n').filter((l) => l.startsWith('#### '));
 
@@ -368,9 +372,9 @@ describe('waysText', () => {
     const text = waysText(given);
     expect(text).toContain(`### Ways of working that fit this work
 
-How this kind of work went well on this project. Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.
+#### Rules on this project
 
-#### How work goes well here
+Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.
 
 ##### When the billing export changes
 1. Run it once on real data.
@@ -380,10 +384,11 @@ Ends well when the totals match.
 `);
     expect(heads(text)).toHaveLength(WAY_LIMITS.full);
     expect(kinds(text)).toEqual([
-      '#### How work goes well here',
+      '#### Rules on this project',
       '#### Worth trying',
     ]);
-    expect(text).not.toContain('(worth trying)');
+    expect(text).toContain(`#### Worth trying\n\n${IDEAS}\n\n##### When`);
+    expect(text).not.toContain('(worth trying');
     expect(text).toMatch(
       /\n\nAlso, when you find yourself there:\n- When [^\n:]+ \(`wiki\/way-[b-d]\.md`\)\n$/,
     );
@@ -400,11 +405,30 @@ Ends well when the totals match.
   it('writes no heading for a kind with no way', () => {
     expect(kinds(waysText(of(['trying'])))).toEqual(['#### Worth trying']);
     expect(kinds(waysText(of(['proven'])))).toEqual([
-      '#### How work goes well here',
+      '#### What worked here before',
     ]);
     expect(kinds(waysText(of(['pinned'])))).toEqual([
-      '#### How work goes well here',
+      '#### Rules on this project',
     ]);
+  });
+
+  it('says that a pinned way binds and that all others are ideas, once, each only when there are any', () => {
+    const times = (text: string, part: string) => text.split(part).length - 1;
+    const ideas = waysText(of(['proven', 'trying', 'costly']));
+    expect(times(ideas, IDEAS)).toBe(1);
+    expect(ideas).not.toMatch(/in order|which step you left out/);
+    const pinned = waysText(of(['pinned']));
+    expect(pinned).toContain(RULES);
+    expect(pinned).not.toContain('Ideas');
+    const all = waysText(of(['pinned', 'proven', 'trying']));
+    expect(kinds(all)).toEqual([
+      '#### Rules on this project',
+      '#### What worked here before',
+      '#### Worth trying',
+    ]);
+    // Under the ideas, never where it would seem to be about the rules.
+    expect(all).toContain(`#### What worked here before\n\n${IDEAS}`);
+    expect([times(all, IDEAS), times(all, RULES)]).toEqual([1, 1]);
   });
 
   it('names a way under the heading of its kind', () => {
@@ -424,15 +448,24 @@ Ends well when the totals match.
   it('writes no heading for ways a bot is not told', () => {
     const given = of(['proven', 'proven', 'proven', 'trying']);
     expect(kinds(waysText(given, { bot: true }))).toEqual([
-      '#### How work goes well here',
+      '#### What worked here before',
     ]);
   });
 
-  it('says on the page a bot gets that a way is only worth trying', () => {
-    const [tried] = of(['trying']);
-    const [proven] = of(['proven']);
-    expect(botWayPage(tried)).toContain('(worth trying)');
-    expect(botWayPage(proven)).not.toContain('(worth trying)');
+  it('says on the first line of the page a bot gets which kind it is', () => {
+    const first = (state: WayRow['state']) =>
+      botWayPage(of([state])[0])
+        .split('---\n\n')[1]
+        .split('\n')[0];
+    const when = 'When the billing export changes';
+    expect(first('pinned')).toBe(`${when} (a rule on this project)`);
+    expect(first('proven')).toBe(
+      `${when} (worked here before: an idea, not an order)`,
+    );
+    expect(first('trying')).toBe(
+      `${when} (worth trying: an idea, not an order)`,
+    );
+    expect(first('costly')).toBe(first('trying'));
   });
 
   it('marks what reaches another system for a bot, without a word of it', () => {
@@ -447,6 +480,10 @@ Ends well when the totals match.
     const rule =
       'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
     expect(waysText(given, { bot: true })).toContain(rule);
+    // In both kinds.
+    const both = waysText(of(['pinned', 'proven']), { bot: true });
+    expect(both).toContain(`${RULES} ${rule}`);
+    expect(both).toContain(`${IDEAS} ${rule}`);
     expect(waysText(given)).not.toContain(rule);
   });
 

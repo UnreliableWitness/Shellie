@@ -7,6 +7,14 @@
  * From skills 26 on (`signalsReady`) work is watched from the moment its task was given ways: when it ends and nobody
  * looked back at it, its use is written here, and every end comes with what the work cost (`figures.ts`). Not when a
  * person unticked learning from it at Finish (`Watched.unasked`).
+ *
+ * What an agent did by itself in the work is held in the queue until then (`WaysQueue`, skills 27 on): it waits for a
+ * person's look once the work ended good, and is gone after any other end, or when the work is let go of. A bot's waits
+ * only when a person let the work in: approved or completed its pull requests. When the work had an end already and was
+ * looked back at after it, only a merge after that end counts. No merge counts twice (`WaysQueue.usedMerge`): a look back
+ * may well come after the merge, so the time a route was held does not tell an old one. Nor does one without a date, which
+ * could not be told from the next: the route waits on, and goes after `NO_PULL_DAYS`. Work that was given no ways is
+ * watched for that alone, and nothing is written of it.
  */
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
@@ -44,6 +52,7 @@ import {
   findUse,
   keepUse,
   readUse,
+  readWayPages,
   readWayFiles,
   useFiles,
   waysOf,
@@ -133,7 +142,15 @@ type Found = {
   review: ReviewWork | null;
   task: Task | undefined;
   how: HowMerged;
+  /** A person approved or completed every pull request that was merged. */
+  byPerson: boolean;
+  /** The newest merge of its pull requests, also when it did not end well. */
+  lastMerge: string | null;
+  /** That merge has a date, later than any that own routes of the work were shown or dropped by. */
+  isNewMerge: boolean;
   fresh?: FreshUse;
+  /** There is no use to write it in: it only says what becomes of the own routes held for the work. */
+  isForHeld: boolean;
 };
 
 export function createEndsPass(d: {
@@ -178,6 +195,10 @@ export function createEndsPass(d: {
   canReview: (brainId: string) => boolean;
   /** Queues the jobs for the reviews that wait; after every pass, so one that could not be read is tried again. */
   startReviews: () => void;
+  /** The brain's ways that are pinned now: no own route that would change one is shown. */
+  pinned: (brainId: string) => Promise<ReadonlySet<string>>;
+  /** Own routes that were held for a work of the brain wait for a look now. */
+  staged?: (brainId: string) => void;
   /** What a brain that is `ready` for it also gets; absent: none is. */
   signals?: {
     ready: (brainId: string) => boolean;
@@ -233,10 +254,12 @@ export function createEndsPass(d: {
     const had = anew ? undefined : known.get(key);
     if (had) return { end: had, isKnown: true };
     const end = await d.ended(task, pull, opts);
-    // Without its rounds a part of the answer could not be read: that is asked again.
+    // Without its rounds or its date a part of the answer could not be read: that is asked again.
     if (
       end.status === 'abandoned' ||
-      (end.status === 'completed' && end.rounds !== null)
+      (end.status === 'completed' &&
+        end.rounds !== null &&
+        !Number.isNaN(Date.parse(end.mergedAt)))
     )
       known.set(key, end);
     else known.delete(key);
@@ -311,9 +334,18 @@ export function createEndsPass(d: {
     // The use says whose it is: one a bot and a person did together is a bot's, whoever's session was read last.
     const kept = await useNow(round, w.brainId, w.work);
     if (kept === 'unreadable') return orOver(w);
-    let use: FreshUse;
+    let use: Pick<FreshUse, 'by' | 'title'>;
     let fresh: FreshUse | undefined;
-    if (kept !== 'gone') {
+    const heldBy = d.queue.heldBy(w);
+    const wasGiven =
+      w.taskId !== null && givenInFull(d.task(w.taskId)?.ways).length > 0;
+    // An end that was written stays; what was done since is judged by its own pull requests.
+    const isForHeld =
+      heldBy !== null && (kept === 'gone' ? !wasGiven : kept.end !== null);
+    if (isForHeld) {
+      if (isOver(w.since)) return 'stop';
+      use = { by: heldBy, title: '' };
+    } else if (kept !== 'gone') {
       if (kept.end !== null) return 'stop';
       const going = w.taskId === null ? undefined : d.task(w.taskId);
       // A look back sets the watch at the time of its use: a newer one is from the setup of one more task on the work.
@@ -328,7 +360,7 @@ export function createEndsPass(d: {
       const made = signals ? await freshUse(w, signals, round) : 'stop';
       if (typeof made === 'string') return made;
       use = fresh = made.use;
-      w = { ...w, buildId: made.buildId, since: use.at };
+      w = { ...w, buildId: made.buildId, since: fresh.at };
     }
     const isBots = use.by === 'bot';
     const build = w.buildId === null ? undefined : d.build(w.buildId);
@@ -336,14 +368,23 @@ export function createEndsPass(d: {
     const { brainId, work, buildId, since } = w;
     const { title, by } = use;
     // Work nobody asked to learn from teaches nothing by its review either.
-    const review = fresh
-      ? null
-      : { brainId, work, title, taskId, buildId, by, since };
+    const review =
+      fresh || isForHeld
+        ? null
+        : { brainId, work, title, taskId, buildId, by, since };
     // It cannot be read now, or is no longer kept: only the build says whether a person took it over.
     if (w.buildId !== null && !build) return 'wait';
     // Read anew each time: a pull request may have been opened since.
     const task = taskId === null ? undefined : d.task(taskId);
-    const found = { review, task, ...(fresh ? { fresh } : {}) };
+    const found = {
+      review,
+      task,
+      isForHeld,
+      byPerson: false,
+      lastMerge: null,
+      isNewMerge: false,
+      ...(fresh ? { fresh } : {}),
+    };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
     // task was used: it goes by its pull requests, as a person's task. So does what only the person followed.
     if (isBots && build?.state === 'taken-over' && !build.usedReady)
@@ -371,6 +412,7 @@ export function createEndsPass(d: {
         : 'wait';
     let end: WayEnd = 'good';
     let mergedAt: string | null = null;
+    let byPerson = true;
     // Of the pull requests that were merged: one closed without merging does not say. Not known when one of them is not.
     const rounds: (number | null)[] = [];
     // A bot's pull request is opened as the person, whose review of it is a colleague's.
@@ -392,13 +434,30 @@ export function createEndsPass(d: {
       else {
         if (e.asked && end === 'good') end = 'mixed';
         rounds.push(e.rounds);
+        byPerson &&= e.byPerson;
         const at = Date.parse(e.mergedAt);
         if (at > (mergedAt === null ? -Infinity : Date.parse(mergedAt)))
           mergedAt = e.mergedAt;
       }
     }
+    // Looked back at after the end that was written: an old merge says nothing of what was done since, for which a pull
+    // request may still come. What was held before that end is only left from a quit.
+    const endAt = isForHeld && kept !== 'gone' ? kept.endAt : null;
+    const isAfter = (at: string | null) =>
+      mergedAt !== null &&
+      (at === null || Date.parse(mergedAt) > Date.parse(at));
+    const isNewMerge = isAfter(d.queue.usedMerge(watched));
+    const isOldEnd =
+      endAt !== null &&
+      Date.parse(w.since) > Date.parse(endAt) &&
+      !isAfter(endAt);
+    if (isForHeld && end === 'good' && (isOldEnd || !isNewMerge))
+      return ageOf(w.since) >= NO_PULL_DAYS * DAY_MS ? 'stop' : 'wait';
     return {
       ...found,
+      byPerson,
+      lastMerge: mergedAt,
+      isNewMerge,
       end,
       how: {
         mergedAt: end === 'bad' ? null : mergedAt,
@@ -423,7 +482,7 @@ export function createEndsPass(d: {
         const still = () => !signal?.aborted && d.queue.isWatched(w);
         if (found === 'wait' || !still()) continue;
         let answer: EndAnswer | 'stop' = 'stop';
-        if (found !== 'stop') {
+        if (found !== 'stop' && !found.isForHeld) {
           const { end, task, how, fresh } = found;
           const more: EndMore | undefined =
             figures && d.signals?.ready(w.brainId)
@@ -435,10 +494,27 @@ export function createEndsPass(d: {
         if (answer === 'ended') ended += 1;
         const isAsked =
           found !== 'stop' && answer === 'ended' && found.end !== 'good';
-        await d.queue.unwatch(
+        const isGoodEnd =
+          found !== 'stop' &&
+          found.end === 'good' &&
+          (found.isForHeld ||
+            answer === 'ended' ||
+            answer === 'done-already') &&
+          // Another task on the work says nothing of the route this one took.
+          (w.taskId === null || found.task?.id === w.taskId);
+        const isHeld = d.queue.heldBy(w) !== null;
+        // Its date may still come: from now on the work is watched for what is held alone.
+        if (isGoodEnd && isHeld && found.lastMerge === null) continue;
+        const isGood = isGoodEnd && found.isNewMerge;
+        const pinned = isGood && isHeld ? await d.pinned(w.brainId) : undefined;
+        const isStaged = await d.queue.unwatch(
           w,
           isAsked && d.canReview(w.brainId) ? found.review : null,
+          !isGood ? [] : found.byPerson ? ['person', 'bot'] : ['person'],
+          found === 'stop' ? null : found.lastMerge,
+          pinned,
         );
+        if (isStaged) d.staged?.(w.brainId);
       } catch (e) {
         console.error(
           '[brain] how work ended is asked again later:',
@@ -558,7 +634,7 @@ const statesOf = (
       .map((w) => [w.page, w.state]),
   );
 
-/** `use`, `kept`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
+/** `use`, `kept`, `pinned`, `end`, `canEnd` and `canReview` of the pass, and what `signals.ready` asks, on this computer's brains. */
 export function createUseEnds(d: {
   git: Pick<GitClient, 'run'>;
   brain: (id: string) => Brain | undefined;
@@ -591,6 +667,14 @@ export function createUseEnds(d: {
       const install = await d.installId();
       // Not while a sync or a job has its files half changed.
       return withBrainGit(dir, () => findUse(dir, work, install));
+    },
+    pinned: async (brainId: string): Promise<ReadonlySet<string>> => {
+      const dir = d.brain(brainId)?.path;
+      if (dir === undefined) return new Set();
+      const ways = await withBrainGit(dir, () => readWayPages(dir));
+      return new Set(
+        ways.flatMap((w) => (w.state === 'pinned' ? [w.page] : [])),
+      );
     },
     kept: async (
       brainId: string,

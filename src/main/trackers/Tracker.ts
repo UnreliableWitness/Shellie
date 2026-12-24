@@ -145,7 +145,7 @@ export type HomePrRow = {
 /**
  * How a pull request ended. `asked`: a change was asked before it was merged. `rounds`: how often one was asked and then
  * pushed (`askedRounds`); 0 also when a vote for changes only stood at the merge, null when only that vote could be read. `mergedAt`: '' when the tracker does not
- * say.
+ * say. `byPerson`: a person approved or completed it, not only an app or a service; false when nothing says so.
  */
 export type PullEnd =
   | { status: 'active' }
@@ -154,6 +154,7 @@ export type PullEnd =
       asked: boolean;
       rounds: number | null;
       mergedAt: string;
+      byPerson: boolean;
     }
   | { status: 'abandoned' };
 

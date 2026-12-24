@@ -53,6 +53,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  ownReady,
   usesReady,
   waysReady,
 } from './shared/brain';
@@ -112,6 +113,8 @@ import { maskFor } from './main/sessions/workDigest';
 import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
+import { taskFileOf } from './main/docs/worktreeFiles';
+import { itemPartOf } from './shared/naming';
 import { workTurnsOf } from './main/brain/ways/workTurns';
 import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
@@ -1710,12 +1713,26 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       queue: waysQueue,
       turns: (w) => workTurns(w.sessions),
+      itemText: async (w) => {
+        const task = w.taskId === undefined ? undefined : taskOf(w.taskId);
+        if (!task) return null;
+        if (!task.workItem) return '';
+        // It goes with its worktree.
+        const brief = await fs
+          .readFile(taskFileOf(task), 'utf8')
+          .catch(() => '');
+        return itemPartOf(brief) || null;
+      },
       matcher: matcherOf,
       usesReady: (id) => {
         const b = brains.get(id);
         return !!b && usesReady(b);
       },
       signalsReady: wayEnds.isSignals,
+      ownReady: (id) => {
+        const b = brains.get(id);
+        return !!b && ownReady(b);
+      },
       comments: workComments({
         task: taskOf,
         build: buildOf,
@@ -3152,6 +3169,7 @@ async function boot(): Promise<void> {
             return pulls.ended(repo, pull, opts);
           },
           startReviews: () => waysHooks.startReviews(),
+          staged: (brainId) => broadcast('brain:changed', { brainId }),
           signals: {
             ready: wayEnds.isSignals,
             tasks: () => store.state.tasks,

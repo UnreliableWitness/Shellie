@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
 import type { WayFigures, WayRecord, WayStep } from '../../../../shared/ways';
 import { HelpTip } from '../../ui/HelpTip';
-import { endsOf, figuresLine, recordLine } from './wayWords';
+import { endsOf, figuresLine, otherWayLine, recordLine } from './wayWords';
 
 /** Text of a way: what stands between backticks as code, all else as it is. */
 export const Worded = ({ text }: { text: string }) =>
@@ -103,10 +103,10 @@ export function UsedIn({ record }: { record: WayRecord }) {
   );
 }
 
-/** What the way's work cost and took beside like work, and that nobody follows it; nothing of what is not known. */
+/** What the way's work cost and took beside like work, and how work that went another way ended; nothing of what is not known. */
 export function Figures({ figures }: { figures: WayFigures }) {
   const line = figuresLine(figures);
-  const given = `Given to ${plural(figures.given, 'task')}, followed in none.`;
+  const other = otherWayLine(figures);
   return (
     <>
       {line && (
@@ -124,13 +124,15 @@ export function Figures({ figures }: { figures: WayFigures }) {
           </HelpTip>
         </p>
       )}
-      {figures.neverFollowed && (
+      {other && (
         <p className="muted small">
-          <span>{given}</span>
-          <HelpTip label={given}>
+          <span>{other}</span>
+          <HelpTip label={other}>
             <p>
-              Tasks that were given this way in full and were looked back at.
-              Its &quot;when&quot; may draw work it does not fit.
+              Tasks that were given this way in full, were looked back at, and
+              used none of its steps. It is a hint that the way&apos;s steps or
+              its situation may need a change; it does not change the way&apos;s
+              state.
             </p>
           </HelpTip>
         </p>
@@ -164,8 +166,9 @@ export function SeenIn({
       </span>
       <HelpTip label={seen}>
         <p>
-          How many different tasks a person asked their agent for this in, or a
-          reviewer asked for it in. What a bot was asked is not counted.
+          How many different tasks showed this: a person asked their agent for
+          it, a reviewer asked for it, or an agent took it by itself in work
+          that was accepted. What a bot was asked is not counted.
         </p>
         {list}
       </HelpTip>

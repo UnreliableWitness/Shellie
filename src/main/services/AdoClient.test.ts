@@ -2108,6 +2108,15 @@ describe('AdoClient pull request pulse reads', () => {
         (r) => r.isService,
       ),
     ).toEqual(services);
+    const closed = [];
+    for (const closedBy of [...who, undefined]) {
+      server.route('GET', `${PR}/9`, {
+        body: { pullRequestId: 9, status: 'completed', closedBy },
+      });
+      const pr = await client.pullRequestDetail('Shellie', 'r1', 9);
+      closed.push(pr.closedByPerson);
+    }
+    expect(closed).toEqual([undefined, undefined, true, true, undefined]);
   });
 
   it('names the Code scope when any of the four is denied', async () => {

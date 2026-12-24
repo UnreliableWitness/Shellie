@@ -95,6 +95,7 @@ const mergedOn = (
   asked: rounds > 0,
   rounds,
   mergedAt: `${day}T12:00:00.000Z`,
+  byPerson: true,
 });
 const merged = mergedOn('2026-12-02');
 const asked = mergedOn('2026-12-02', 1);
@@ -145,6 +146,7 @@ function setup(
     ): Promise<EndAnswer> => 'ended',
   );
   const startReviews = vi.fn();
+  const staged = vi.fn();
   const figures = vi.fn(
     async (_t: Task | undefined, how: HowMerged): Promise<WorkFigures> => ({
       size: 's',
@@ -154,8 +156,10 @@ function setup(
     }),
   );
   const tasks = () => [...(now.task ? [now.task] : []), ...(o.others ?? [])];
+  const pinned = vi.fn(async () => new Set<string>());
   const pass = createEndsPass({
     queue,
+    pinned,
     now: () => new Date(Date.parse(SINCE) + now.days * DAY),
     task: (id) => tasks().find((t) => t.id === id),
     build: (id) => (build?.id === id ? build : undefined),
@@ -165,6 +169,7 @@ function setup(
     canEnd: () => o.canEnd ?? true,
     canReview: () => o.canReview ?? true,
     startReviews,
+    staged,
     kept: o.kept,
     connection: o.connection,
     ...(o.signals
@@ -189,7 +194,19 @@ function setup(
     };
     return queue.done(w.brainId, w.work, [], 'person', w);
   };
-  return { now, build, use, ended, end, pass, watch, startReviews, figures };
+  return {
+    now,
+    build,
+    use,
+    ended,
+    end,
+    pass,
+    watch,
+    startReviews,
+    staged,
+    pinned,
+    figures,
+  };
 }
 
 /** One run over one watched work: the end written, or whether it is still watched. */
@@ -561,6 +578,319 @@ describe('how work ended', () => {
     });
     expect(await t.pass.run(stop.signal)).toEqual({ ended: 0, left: 1 });
     expect(t.end).not.toHaveBeenCalled();
+  });
+});
+
+describe("an agent's own route that is held for the end of its work", () => {
+  const OWN = {
+    known: null,
+    when: 'an import is slow',
+    steps: [{ do: 'Measure it.', needs: '', outside: false }],
+    ends: '',
+    own: true as const,
+  };
+  /** Before the work was looked back at. */
+  const EARLIER = '2026-11-28T13:00:00.000Z';
+  const waits = () => queue.staged('brain1').flatMap((s) => s.ways);
+  /** Work that is watched with an own route held for it. */
+  const held = async (
+    o: Parameters<typeof setup>[0] = {},
+    {
+      by = 'person',
+      ...over
+    }: Partial<Watched> & { by?: 'person' | 'bot' } = {},
+  ) => {
+    const t = setup({ signals: true, ...o });
+    const watch: Watched = {
+      brainId: 'brain1',
+      work: 'item-7',
+      taskId: 't1',
+      buildId: t.build ? 'b1' : null,
+      since: SINCE,
+      ...over,
+    };
+    await queue.done('brain1', watch.work, [], by, watch, {
+      title: 'Orders',
+      from: 'finish',
+      ways: [OWN],
+    });
+    expect(waits()).toEqual([]);
+    return { ...t, held: () => queue.heldBy(watch) };
+  };
+
+  it('waits for a look once the end of its work is written, and it is good', async () => {
+    const t = await held();
+    await t.pass.run();
+    expect(t.end).toHaveBeenCalledTimes(1);
+    expect(waits()).toMatchObject([OWN]);
+    expect(t.held()).toBeNull();
+    expect(t.staged.mock.calls).toEqual([['brain1']]);
+  });
+
+  it.each([
+    ['a change was asked', { pulls: { 1: asked } }],
+    ['it was not accepted', { pulls: { 1: abandoned } }],
+    ['its task was discarded', { task: null }],
+    ['it is watched for 60 days', { pulls: { 1: active }, days: 60 }],
+    ['no pull request came', { task: done(), days: 7 }],
+    [
+      'it has no use any more to write its end in',
+      { use: 'gone' as const, task: null },
+    ],
+  ])('is gone when %s', async (_name, o) => {
+    const t = await held(o);
+    expect((await t.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    expect(t.held()).toBeNull();
+    expect(t.staged).not.toHaveBeenCalled();
+  });
+
+  it('stays held while its pull request is open, or its end cannot be written', async () => {
+    const t = await held({ pulls: { 1: active } });
+    await t.pass.run();
+    expect(t.held()).toBe('person');
+    t.now.pulls = { 1: merged };
+    t.end.mockResolvedValueOnce('later');
+    await t.pass.run();
+    expect(t.held()).toBe('person');
+    await t.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['good', merged, 1],
+    ['after a change', asked, 0],
+  ] as const)(
+    'goes by the pull requests of work that was given no ways, and writes no end (%s)',
+    async (_name, end, n) => {
+      const t = await held({ use: 'gone', pulls: { 1: end } });
+      expect(await t.pass.run()).toEqual({ ended: 0, left: 0 });
+      expect(t.end).not.toHaveBeenCalled();
+      expect(t.figures).not.toHaveBeenCalled();
+      expect(waits()).toHaveLength(n);
+      expect(queue.reviews()).toEqual([]);
+    },
+  );
+
+  it('of work given no ways is let go of after 60 days too', async () => {
+    const t = await held({ use: 'gone', pulls: { 1: active }, days: 59 });
+    expect((await t.pass.run()).left).toBe(1);
+    t.now.days = 60;
+    expect((await t.pass.run()).left).toBe(0);
+    expect(t.held()).toBeNull();
+  });
+
+  it('is judged by its own pull requests when the use has an earlier end', async () => {
+    const t = await held({
+      use: { end: 'good', endAt: EARLIER },
+      pulls: { 1: abandoned },
+    });
+    await t.pass.run();
+    expect(t.ended).toHaveBeenCalledTimes(1);
+    expect(t.end).not.toHaveBeenCalled();
+    expect(waits()).toEqual([]);
+    const again = await held({ use: { end: 'bad', endAt: EARLIER } });
+    await again.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it('is not shown for a merge from before the end that was written: it was found after', async () => {
+    const t = await held({
+      use: { end: 'good', endAt: EARLIER },
+      pulls: { 1: mergedOn('2026-11-28') },
+      days: 6,
+    });
+    // A pull request of what was done since may still come.
+    expect((await t.pass.run()).left).toBe(1);
+    expect(t.held()).toBe('person');
+    t.now.days = 7;
+    expect((await t.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    const second = await held({
+      task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+      use: { end: 'good', endAt: EARLIER },
+      pulls: { 1: mergedOn('2026-11-28'), 2: merged },
+    });
+    await second.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it('is shown for a merge from before it was held, once: a later one needs a later merge', async () => {
+    const o = { use: 'gone' as const, pulls: { 1: mergedOn('2026-11-20') } };
+    const first = await held(o);
+    await first.pass.run();
+    expect(waits()).toHaveLength(1);
+    await queue.clearStaged(
+      'brain1',
+      queue.staged('brain1').map((s) => s.id),
+    );
+    // The task was reopened: its old pull request says nothing of what was done since.
+    const again = await held({ ...o, days: 6 });
+    expect((await again.pass.run()).left).toBe(1);
+    expect(again.held()).toBe('person');
+    again.now.days = 7;
+    expect((await again.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    const second = await held({
+      ...o,
+      task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+      pulls: { ...o.pulls, 2: merged },
+    });
+    await second.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'a bot, let in by nobody',
+      { pulls: { 1: { ...merged, byPerson: false } } },
+      'bot' as const,
+    ],
+    [
+      'work of which one pull request was closed',
+      {
+        task: done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] }),
+        pulls: { 1: merged, 2: abandoned },
+      },
+      'person' as const,
+    ],
+  ])(
+    'is not shown later for a merge by which one was dropped (%s)',
+    async (_name, o, by) => {
+      const first = await held({ use: 'gone', ...o }, { by });
+      expect((await first.pass.run()).left).toBe(0);
+      expect(waits()).toEqual([]);
+      const again = await held({ use: 'gone' });
+      expect((await again.pass.run()).left).toBe(1);
+      expect(waits()).toEqual([]);
+    },
+  );
+
+  it('is not shown for a used merge either when the work was given ways since', async () => {
+    const first = await held({ use: 'gone' });
+    await first.pass.run();
+    await queue.clearStaged(
+      'brain1',
+      queue.staged('brain1').map((s) => s.id),
+    );
+    const again = await held();
+    await again.pass.run();
+    expect(again.end).toHaveBeenCalledTimes(1);
+    expect(waits()).toEqual([]);
+  });
+
+  it('is shown after a quit between writing the end and letting go of the work', async () => {
+    const t = await held({
+      use: { end: 'good', endAt: '2026-12-03T12:00:00.000Z' },
+      days: 3,
+    });
+    await t.pass.run();
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['given no ways', { use: 'gone' as const }],
+    ['with a use', { use: {} }],
+  ])(
+    'of a bot is shown only when a person let its pull request in (work %s)',
+    async (_name, o) => {
+      const pulls = { 1: { ...merged, byPerson: false } };
+      const build = { state: 'opened' as const };
+      const bots = await held({ ...o, build, pulls }, { by: 'bot' });
+      expect((await bots.pass.run()).left).toBe(0);
+      expect(waits()).toEqual([]);
+      // By a later merge: the first one was used.
+      const later = { ...mergedOn('2026-12-03'), byPerson: false };
+      const persons = await held({ ...o, pulls: { 1: later }, days: 3 });
+      await persons.pass.run();
+      expect(waits()).toMatchObject([{ ownBy: 'person' }]);
+    },
+  );
+
+  it("of a bot goes by the build: taken over is no good end, and the author's words count", async () => {
+    const over = await held(
+      { use: 'gone', build: { state: 'taken-over' } },
+      { by: 'bot' },
+    );
+    await over.pass.run();
+    expect(waits()).toEqual([]);
+    const opened = await held(
+      { use: 'gone', build: { state: 'opened' } },
+      { by: 'bot' },
+    );
+    await opened.pass.run();
+    expect(opened.ended.mock.calls[0][2]).toEqual({ authorCounts: true });
+    expect(waits()).toHaveLength(1);
+  });
+
+  it.each([
+    ['given no ways', { use: 'gone' as const }, 0],
+    ['with a use', { use: {} }, 1],
+  ])(
+    'is not shown for a merge without a date: it waits seven days for one (work %s)',
+    async (_name, o, ends) => {
+      const undated = { ...merged, mergedAt: '' };
+      const first = await held({
+        ...o,
+        pulls: { 1: undated },
+        days: 6,
+        connection: () => 'c1',
+      });
+      expect((await first.pass.run()).left).toBe(1);
+      expect(first.end).toHaveBeenCalledTimes(ends);
+      // The end that was written stays.
+      if (ends)
+        first.use.mockResolvedValue({
+          ...USE,
+          end: 'good',
+          endAt: '2026-12-07T12:00:00.000Z',
+        });
+      expect((await first.pass.run()).left).toBe(1);
+      expect(first.held()).toBe('person');
+      expect(waits()).toEqual([]);
+      first.now.pulls = { 1: merged };
+      expect((await first.pass.run()).left).toBe(0);
+      expect(waits()).toHaveLength(1);
+      expect(first.end).toHaveBeenCalledTimes(ends);
+    },
+  );
+
+  it('is gone when a merge has no date after seven days', async () => {
+    const t = await held({
+      use: 'gone',
+      pulls: { 1: { ...merged, mergedAt: '' } },
+      days: 7,
+    });
+    expect((await t.pass.run()).left).toBe(0);
+    expect(waits()).toEqual([]);
+    expect(t.held()).toBeNull();
+  });
+
+  it('is not shown when it would change a way that was pinned since', async () => {
+    const PINNED = 'wiki/way-pinned.md';
+    const t = await held();
+    await queue.done('brain1', 'item-7', [], 'person', queue.watched()[0], {
+      title: 'Orders',
+      from: 'finish',
+      ways: [{ ...OWN, known: PINNED }],
+    });
+    t.pinned.mockResolvedValue(new Set([PINNED]));
+    await t.pass.run();
+    expect(waits()).toMatchObject([{ known: null }]);
+    expect(t.held()).toBeNull();
+  });
+
+  it('is not shown for the end of another task on the same work', async () => {
+    const work = 'branch-feature-1-x';
+    const t = await held(
+      {
+        task: null,
+        others: [done({ id: 't2', pullRequest: pull(1) })],
+      },
+      { work },
+    );
+    expect(await t.pass.run()).toEqual({ ended: 1, left: 0 });
+    expect(waits()).toEqual([]);
   });
 });
 

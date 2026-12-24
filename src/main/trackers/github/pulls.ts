@@ -16,6 +16,8 @@ type RestPull = {
   draft?: boolean;
   merged_at?: string | null;
   merged?: boolean;
+  /** Only on a pull request read by its number. */
+  merged_by?: RestUser;
   title?: string;
   body?: string | null;
   user?: { login: string } | null;
@@ -473,7 +475,7 @@ export function githubPulls(
   /**
    * What counts for `ended` and `reviewed` on an ended pull request: the reviews, and what was asked with when its
    * author could see it, never by a bot and by its author only with `authorCounts`. `standing`: the requests for
-   * changes that stood at the merge; they and their comments on lines count without a push.
+   * changes that stood at the merge; they and their comments on lines count without a push. `byPerson`: as `PullEnd`.
    */
   const askedOn = async (path: string, p: RestPull, authorCounts: boolean) => {
     const [allReviews, inline, talk] = await Promise.all([
@@ -516,7 +518,16 @@ export function githubPulls(
         stands: false,
       })),
     ].map((c) => ({ ...c, at: c.at ?? '', text: c.text ?? '' }));
-    return { standing, said };
+    const isPerson = (u?: RestUser) => !!u && u.type !== 'Bot';
+    const byPerson =
+      isPerson(p.merged_by) ||
+      allReviews.some(
+        (r) =>
+          r.state === 'APPROVED' &&
+          isPerson(r.user) &&
+          !isAnyBotComment(r.body ?? ''),
+      );
+    return { standing, said, byPerson };
   };
 
   return {
@@ -535,7 +546,7 @@ export function githubPulls(
       const p = await client.rest<RestPull>('GET', `${path}/pulls/${pull.id}`);
       const status = statusOf(p);
       if (status !== 'completed') return { status };
-      const { standing, said } = await askedOn(path, p, authorCounts);
+      const { standing, said, byPerson } = await askedOn(path, p, authorCounts);
       const rounds = await askedRounds(said, () =>
         versions(repo.place, repo.name, pull.id),
       ).catch(unlessStands(standing.length > 0));
@@ -544,6 +555,7 @@ export function githubPulls(
         asked: standing.length > 0 || rounds !== 0,
         rounds,
         mergedAt: p.merged_at ?? '',
+        byPerson,
       };
     },
     async reviewed(repo, pull, { authorCounts = false } = {}) {

@@ -1,5 +1,6 @@
 import {
   cleanSteps,
+  otherWayWords,
   ratioWords,
   sameSteps,
   WAY_LIMITS,
@@ -78,6 +79,12 @@ export function figuresLine({
   }
   return said.length ? said.join(' ') : null;
 }
+
+/** How work that was given the way and went another way ended; null when it is too little to say so. */
+export const otherWayLine = ({
+  otherWay,
+}: Pick<WayFigures, 'otherWay'>): string | null =>
+  otherWayWords(otherWay, (n) => `Given to ${plural(n, 'task')} that`);
 
 /** In how many tasks a way was used and how those ended; an end no task had is left out. */
 export function recordLine(r: WayRecord): string {

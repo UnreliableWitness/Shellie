@@ -99,6 +99,14 @@ describe('reviewRows', () => {
     expect(ids(staged('staged:1', 'staged:0')).flat()).toContain('0');
   });
 
+  it("tells the agent's own route apart", () => {
+    const s = staged(null, null);
+    s[1].ways[0].own = true;
+    expect(rowsOf(s).map((r) => r.own)).toEqual([null, 'person']);
+    s[1].ways[0].ownBy = 'bot';
+    expect(rowsOf(s).map((r) => r.own)).toEqual([null, 'bot']);
+  });
+
   it('counts a task once, however often the way was found in it', () => {
     const [one] = staged(null);
     const twice = {

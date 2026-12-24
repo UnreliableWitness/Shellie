@@ -299,6 +299,8 @@ export type RawPrDetail = {
   mergeStatus: string | null;
   projectId: string;
   createdById: string | null;
+  /** A person completed or closed it, not a service. */
+  closedByPerson?: true;
   webUrl: string;
   reviewers: {
     id: string;
@@ -1628,6 +1630,10 @@ export class AdoClient {
           ((d.repository as Json | undefined)?.project as Json | undefined)?.id,
         ) ?? '',
       createdById: str((d.createdBy as Json | undefined)?.id),
+      ...(str((d.closedBy as Json | undefined)?.id) !== null &&
+      !serviceOf(d.closedBy).isService
+        ? { closedByPerson: true as const }
+        : {}),
       webUrl:
         str(web) ??
         prWebUrl(

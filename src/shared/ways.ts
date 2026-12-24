@@ -248,8 +248,8 @@ export type WayEnd = 'good' | 'mixed' | 'bad';
 
 /**
  * The thresholds of what cost and speed say of a way: how many uses and comparable works it takes, how many times dearer
- * or slower counts and what part of the uses must be above like work, how many days back is looked, after how many uses a way never followed is noticed, and how many
- * left-out lines are kept.
+ * or slower counts and what part of the uses must be above like work, how many days back is looked, from how many pieces of
+ * work that went another way this is said, and how many left-out lines are kept.
  */
 export const WAY_FIGURES = {
   uses: 5,
@@ -257,7 +257,7 @@ export const WAY_FIGURES = {
   ratio: 1.5,
   steady: 0.75,
   days: 180,
-  neverFollowed: 5,
+  otherWay: 3,
   leftOut: 10,
 } as const;
 
@@ -335,7 +335,7 @@ export type WayRecord = {
   steps: { followed: number; of: number }[];
 };
 
-/** What the work a way was followed in cost beside like work, and whether the way is followed at all (`wayFigures`). */
+/** What the work a way was followed in cost beside like work, and how work went that did not follow it (`wayFigures`). */
 export type WayFigures = {
   /** How many times the euros of like work, and its days to the merge, to two decimals; null when not known. */
   cost: number | null;
@@ -348,7 +348,11 @@ export type WayFigures = {
   /** Ended work somebody looked back at that was given the way, and that followed it. */
   given: number;
   followed: number;
-  neverFollowed: boolean;
+  /**
+   * Of `given`, the work that was given the way in full and followed no step of it, and how much of that ended good. A
+   * hint, never a state.
+   */
+  otherWay: { n: number; good: number };
 };
 
 /** How a ratio of `WayFigures` is said, on a way's card and to the weekly look: words, never the number. */
@@ -364,6 +368,18 @@ export const ratioWords = (ratio: number): RatioWords => {
   if (ratio <= 1.75) return 'about one and a half times';
   return ratio <= 2.5 ? 'about twice' : 'more than twice';
 };
+
+/**
+ * How work that was given a way and went another way ended, for a way's card and the weekly look; `work`: what that many
+ * of it are called there. Null when it is too little to say so (`WAY_FIGURES.otherWay`).
+ */
+export const otherWayWords = (
+  { n, good }: WayFigures['otherWay'],
+  work: (n: number) => string,
+): string | null =>
+  n < WAY_FIGURES.otherWay
+    ? null
+    : `${work(n)} went another way; ${good || 'none'} of them ended well.`;
 
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
@@ -497,6 +513,10 @@ const StagedWaySchema = z.object({
    * sighting.
    */
   merge: z.object({ keep: z.string(), drop: z.array(z.string()) }).optional(),
+  /** The agent took this route unasked, in work that was accepted since. */
+  own: z.literal(true).optional(),
+  /** With `own`: whose agent took it, a bot's or a person's. */
+  ownBy: z.enum(['person', 'bot']).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** A way's words as a person sends them. */
@@ -914,8 +934,9 @@ export function wayFigures(
   const looked = usesSince(touched(pages), changed).filter(
     (u) => u.end !== null && wasLooked(u),
   );
-  const given = looked.length;
-  const followed = looked.filter(isOf(pages)).length;
+  const follows = isOf(pages);
+  // What none of these pages was followed in was given one, or it would not be here (`touched`).
+  const others = looked.filter((u) => !follows(u));
   const cost = ratioOf(own, mine, figures.cost);
   const time = ratioOf(own, mine, figures.time);
   return {
@@ -924,9 +945,12 @@ export function wayFigures(
     dear: cost.above,
     slow: time.above,
     rounds: rounds.length ? median(rounds) : null,
-    given,
-    followed,
-    neverFollowed: given >= WAY_FIGURES.neverFollowed && followed === 0,
+    given: looked.length,
+    followed: looked.length - others.length,
+    otherWay: {
+      n: others.length,
+      good: others.filter((u) => u.end === 'good').length,
+    },
   };
 }
 

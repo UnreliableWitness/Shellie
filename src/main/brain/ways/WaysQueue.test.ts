@@ -788,3 +788,165 @@ describe('the new ways a person left out', () => {
     }
   });
 });
+
+describe("an agent's own routes", () => {
+  const ANYBODY = ['person', 'bot'] as const;
+  const WATCH: Watched = {
+    brainId: 'b1',
+    work: 'item-7',
+    taskId: 't1',
+    buildId: null,
+    since: '2026-12-01T09:00:00.000Z',
+  };
+  const own = (when = way.when) => ({ ...way, when, own: true as const });
+  const hold = (
+    q: WaysQueue,
+    ways = [own()],
+    watch = WATCH,
+    by: 'person' | 'bot' = 'person',
+  ) =>
+    q.done(watch.brainId, watch.work, ['s1'], by, watch, {
+      title: 'Fix the import',
+      from: 'finish',
+      ways,
+    });
+  const waits = (q: WaysQueue) => q.staged('b1').flatMap((s) => s.ways);
+
+  it('is held out of the look, over a restart, until its work ended good', async () => {
+    await hold(new WaysQueue(file));
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.staged('b1')).toEqual([]);
+    expect(q.heldBy(WATCH)).toBe('person');
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(true);
+    expect(q.staged('b1')).toMatchObject([
+      {
+        work: 'item-7',
+        title: 'Fix the import',
+        from: 'finish',
+        ways: [{ own: true, when: way.when, id: expect.any(String) }],
+      },
+    ]);
+    expect(q.heldBy(WATCH)).toBeNull();
+    // And that over a restart too.
+    const again = new WaysQueue(file);
+    await again.load();
+    expect(waits(again)).toMatchObject([{ own: true }]);
+  });
+
+  it('is gone when its work ended otherwise or is let go of, and stays while it is watched anew', async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    const anew = { ...WATCH, since: '2026-12-02T09:00:00.000Z' };
+    await q.done('b1', 'item-7', ['s2'], 'person', anew);
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(false);
+    expect(q.heldBy(anew)).toBe('person');
+    expect(await q.unwatch(anew)).toBe(false);
+    expect(q.heldBy(anew)).toBeNull();
+    expect(q.staged('b1')).toEqual([]);
+    expect(await fs.readFile(file, 'utf8')).not.toContain(way.when);
+  });
+
+  it('goes with its task: another one on the same work does not tell how it ended', async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    const second = { ...WATCH, taskId: 't2' };
+    await q.watchGiven(second, () => false);
+    expect(q.heldBy(second)).toBeNull();
+    expect(await q.unwatch(second, null, ANYBODY)).toBe(false);
+    expect(waits(q)).toEqual([]);
+    expect(await fs.readFile(file, 'utf8')).not.toContain(way.when);
+  });
+
+  it("is a bot's when one of them is, and each situation is held once", async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    await hold(q, [own('a change is large'), own('It is slow')], WATCH, 'bot');
+    expect(q.heldBy(WATCH)).toBe('bot');
+    await q.unwatch(WATCH, null, ANYBODY);
+    // Each says whose agent took it.
+    expect(waits(q).map((w) => [w.when, w.ownBy])).toEqual([
+      [way.when, 'person'],
+      ['It is slow', 'bot'],
+    ]);
+  });
+
+  it("lets go of a bot's when only those of a person may be shown", async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    await hold(q, [own('It is slow')], WATCH, 'bot');
+    expect(await q.unwatch(WATCH, null, ['person'])).toBe(true);
+    expect(waits(q).map((w) => w.when)).toEqual([way.when]);
+    expect(q.heldBy(WATCH)).toBeNull();
+  });
+
+  it('keeps the newest merge that said what became of them, by the task, over a restart', async () => {
+    const q = new WaysQueue(file);
+    const M1 = '2026-12-02T12:00:00.000Z';
+    // Nothing was held: no merge was used.
+    await q.done('b1', 'item-7', ['s1'], 'person', WATCH);
+    await q.unwatch(WATCH, null, ANYBODY, M1);
+    expect(q.usedMerge(WATCH)).toBeNull();
+    await hold(q);
+    await q.unwatch(WATCH, null, ANYBODY, M1);
+    await hold(q);
+    // Dropped, by an older one.
+    await q.unwatch(WATCH, null, [], '2026-12-01T12:00:00.000Z');
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.usedMerge(WATCH)).toBe(M1);
+    // Its branch was renamed since.
+    expect(next.usedMerge({ ...WATCH, work: 'branch-new' })).toBe(M1);
+    expect(next.usedMerge({ ...WATCH, taskId: 't2' })).toBeNull();
+    expect(next.usedMerge({ ...WATCH, brainId: 'b2' })).toBeNull();
+  });
+
+  it('is not shown for a situation a person left out meanwhile', async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    await q.stageDone(
+      'b1',
+      { work: 'x', title: 'x', from: 'finish', ways: [way] },
+      [],
+    );
+    const [id] = waits(q).map((w) => w.id);
+    await q.clearStaged('b1', [id], new Map(), [id]);
+    expect(await q.unwatch(WATCH, null, ANYBODY)).toBe(false);
+    expect(q.staged('b1')).toEqual([]);
+  });
+
+  it('is not kept of work a person said not to learn from, before or after, until they say yes', async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    // Its branch was renamed since.
+    await q.dontLearn('b1', 'branch-new', 't1');
+    expect(q.heldBy(WATCH)).toBeNull();
+    const after = new WaysQueue(file);
+    await after.load();
+    expect(after.mayHold(WATCH)).toBe(false);
+    await hold(after);
+    expect(after.heldBy(WATCH)).toBeNull();
+    // A bot's own sessions are no yes.
+    await after.add(work({ from: 'finish', by: 'bot', taskId: 't1' }));
+    expect(after.mayHold(WATCH)).toBe(false);
+    await after.add(work({ from: 'finish', taskId: 't1' }));
+    expect(after.mayHold(WATCH)).toBe(true);
+  });
+
+  it('goes with its brain, and when nothing watches its work any more', async () => {
+    const q = new WaysQueue(file);
+    await hold(q);
+    await hold(q, [own()], { ...WATCH, work: 'item-8' });
+    await q.dropUnknown(() => true);
+    expect(q.heldBy(WATCH)).toBe('person');
+    const f = JSON.parse(await fs.readFile(file, 'utf8'));
+    f.watched = f.watched.slice(0, 1);
+    await fs.writeFile(file, JSON.stringify(f));
+    const next = new WaysQueue(file);
+    await next.dropUnknown(() => true);
+    expect(next.heldBy(WATCH)).toBe('person');
+    expect(next.heldBy({ ...WATCH, work: 'item-8' })).toBeNull();
+    await next.dropUnknown(() => false);
+    expect(next.heldBy(WATCH)).toBeNull();
+  });
+});

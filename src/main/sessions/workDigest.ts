@@ -309,6 +309,8 @@ export type DigestLine = {
   n: number;
   who: WorkTurn['who'] | 'Reviewer';
   text: string;
+  /** Not all of what ran is in `text`: it was cut, or had several lines, whose ends do not show in one. */
+  partial?: true;
 };
 
 const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
@@ -324,6 +326,7 @@ export async function workDigest(
   o: { bot?: boolean } = {},
 ): Promise<{ text: string; lines: DigestLine[] } | null> {
   let n = 0;
+  const partial = new Set<number>();
   const used: Entry[][] = [];
   for (const turns of sessions) {
     const isUsed = o.bot
@@ -339,11 +342,14 @@ export async function workDigest(
             ? WORK_DIGEST.ran
             : WORK_DIGEST.agent;
       // Masked before it is cut or put on one line: half a key, or a value of two lines, would not be found after.
+      const line = oneLine(mask(text));
       entries.push({
         who,
-        line: `[${++n}] **${who}:** ${clip(oneLine(mask(text)), max)}`,
+        line: `[${++n}] **${who}:** ${clip(line, max)}`,
         gap: 0,
       });
+      if (who === 'Ran' && (line.length > max || /[\r\n]/.test(text.trim())))
+        partial.add(n);
       if (n % TURNS_PER_TICK === 0) await tick();
     }
     used.push(entries);
@@ -374,6 +380,9 @@ export async function workDigest(
       n: Number(m[1]),
       who: m[2] as WorkTurn['who'],
       text: m[3],
+      ...(partial.has(Number(m[1])) || m[3].endsWith(CUT)
+        ? { partial: true as const }
+        : {}),
     })),
   };
 }

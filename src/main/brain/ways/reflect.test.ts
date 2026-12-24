@@ -37,7 +37,7 @@ const row = (page: string, over: Partial<WayRow> = {}): WayRow => ({
     rounds: null,
     given: 0,
     followed: 0,
-    neverFollowed: false,
+    otherWay: { n: 0, good: 0 },
   },
   changed: null,
   setByPerson: false,
@@ -83,8 +83,9 @@ const shown = (
   ways: WayRow[],
   uses: WayUse[] = [],
   withFigures = false,
+  otherWay = false,
 ): Shown | null => {
-  const made = reflectPrompt(ways, uses, 52, withFigures);
+  const made = reflectPrompt(ways, uses, 52, withFigures, otherWay);
   return made && read(made.prompt);
 };
 
@@ -184,7 +185,7 @@ describe('the figures of a way', () => {
           followed: 6,
         }),
       }),
-      row(B, { figures: figures({ given: 5, neverFollowed: true }) }),
+      row(B, { figures: figures({ given: 5 }) }),
     ];
     const uses = [use(1, 'good', A, { cost: { tokens: 91234, eur: 47.11 } })];
     const it = shown(ways, uses, true);
@@ -206,6 +207,28 @@ describe('the figures of a way', () => {
     ]);
     for (const n of ['2.13', '0.57', '47.11', '91234'])
       expect(JSON.stringify(it)).not.toContain(n);
+  });
+
+  it('say from skills 27 on how work went that went another way, and nothing of too little of it', () => {
+    const ways = [
+      row(A, { figures: figures({ given: 9, otherWay: { n: 6, good: 5 } }) }),
+      row(B, { figures: figures({ given: 9, otherWay: { n: 3, good: 0 } }) }),
+      row(D, { figures: figures({ given: 9, otherWay: { n: 2, good: 2 } }) }),
+    ];
+    const told = (otherWay: boolean) =>
+      shown(ways, [], true, otherWay)?.ways.map((w) => w.figures);
+    expect(told(true)).toMatchObject([
+      {
+        otherWay:
+          '6 pieces of work were given it and went another way; 5 of them ended well.',
+      },
+      {
+        otherWay:
+          '3 pieces of work were given it and went another way; none of them ended well.',
+      },
+      { otherWay: null },
+    ]);
+    for (const f of told(false) ?? []) expect(f).not.toHaveProperty('otherWay');
   });
 
   it('are not shown to skills from before 26, which know no costly way', () => {

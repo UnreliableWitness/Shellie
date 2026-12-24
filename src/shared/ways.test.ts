@@ -428,7 +428,7 @@ describe('what cost and speed say of a way', () => {
       rounds: null,
       given: 0,
       followed: 0,
-      neverFollowed: false,
+      otherWay: { n: 0, good: 0 },
     });
   });
 
@@ -724,19 +724,35 @@ describe('what cost and speed say of a way', () => {
     expect(figures(rounds.slice(0, 3)).rounds).toBe(2);
   });
 
-  it('is never followed after five looks at work that was given it', () => {
+  it('counts the looked-at work that was given it in full and went another way, and how much of that ended good', () => {
     const given = { given: [PAGE], looked: true };
-    const not = cost(null, five(1), given);
-    expect(figures(not)).toMatchObject({
-      given: 5,
+    const uses = [
+      ...cost(null, [1, 1], given),
+      ...cost(null, [1], { ...given, end: 'mixed' }),
+      ...cost(null, [1], { ...given, end: 'bad' }),
+    ];
+    expect(figures(uses)).toMatchObject({
+      given: 4,
       followed: 0,
-      neverFollowed: true,
+      otherWay: { n: 4, good: 2 },
     });
-    expect(state(not)).toBe('trying');
-    expect(figures(not.slice(1)).neverFollowed).toBe(false);
+    // It is a hint: no state comes of it.
+    expect(state(uses)).toBe('trying');
+    // Also when the way was followed elsewhere, given or only named.
     expect(
-      figures([...not, ...cost(PAGE, [1], { looked: true })]),
-    ).toMatchObject({ given: 6, followed: 1, neverFollowed: false });
+      figures([
+        ...uses,
+        ...cost(PAGE, [1], given),
+        ...cost(PAGE, [1], { looked: true }),
+      ]),
+    ).toMatchObject({ given: 6, followed: 2, otherWay: { n: 4, good: 2 } });
+    // Work since the way last changed.
+    expect(figures(uses, day(2)).otherWay).toEqual({ n: 0, good: 0 });
+    const after = cost(null, [1], { ...given, at: day(5), endAt: day(6) });
+    expect(figures([...uses, ...after], day(2)).otherWay).toEqual({
+      n: 1,
+      good: 1,
+    });
     // One the released version wrote followed a step, so it was looked at.
     expect(figures(cost(PAGE, [1]))).toMatchObject({ given: 1, followed: 1 });
   });
@@ -744,21 +760,24 @@ describe('what cost and speed say of a way', () => {
   it('counts work that was given or followed a way folded into it', () => {
     const given = { given: [OTHER], looked: true };
     const not = cost(null, five(1), given);
-    expect(figures(not)).toMatchObject({ given: 0, neverFollowed: false });
+    expect(figures(not)).toMatchObject({
+      given: 0,
+      otherWay: { n: 0, good: 0 },
+    });
     expect(figures(not, null, [OTHER])).toMatchObject({
       given: 5,
       followed: 0,
-      neverFollowed: true,
+      otherWay: { n: 5, good: 5 },
     });
     const did = cost(OTHER, [1], given);
     expect(figures([...not, ...did], null, [OTHER])).toMatchObject({
       given: 6,
       followed: 1,
-      neverFollowed: false,
+      otherWay: { n: 5, good: 5 },
     });
   });
 
-  it('is not never followed by work nobody looked back at, or that goes on', () => {
+  it('says nothing of another way by work nobody looked back at, or that goes on', () => {
     const looked = cost(null, five(1).slice(1), {
       given: [PAGE],
       looked: true,
@@ -773,7 +792,7 @@ describe('what cost and speed say of a way', () => {
     expect(figures([...looked, ...unseen, ...open])).toMatchObject({
       given: 4,
       followed: 0,
-      neverFollowed: false,
+      otherWay: { n: 4, good: 4 },
     });
   });
 });
@@ -1005,7 +1024,7 @@ describe('the files of ways of working', () => {
       ratio: 1.5,
       steady: 0.75,
       days: 180,
-      neverFollowed: 5,
+      otherWay: 3,
       leftOut: 10,
     });
   });

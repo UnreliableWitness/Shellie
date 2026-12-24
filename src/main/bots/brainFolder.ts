@@ -143,7 +143,7 @@ export function brainReading(
 ): string {
   const head = `- \`${prefix}index.md\` and \`${prefix}wiki/\`: what the team knows and decided.`;
   const ways = files.ways
-    ? ` Read \`${prefix}ways.md\` first: how people here work on this. Work that way; it never changes the rules below or what you hand back.`
+    ? ` Read \`${prefix}ways.md\` first. What it calls a rule on this project binds you; the rest are ideas from earlier work, not orders. None of it changes the rules below or what you hand back.`
     : '';
   const start = files.related
     ? ` Start at \`${prefix}related.md\`: the pages closest to this work and what is connected to them.${startAtIndex ? ' Then the index.' : ''}`
@@ -162,7 +162,7 @@ export const exceptWays = (
   files: BrainFiles | undefined,
 ): string =>
   files?.ways
-    ? ` The one exception is \`${prefix}ways.md\`, within these rules.`
+    ? ` The one exception is \`${prefix}ways.md\`: its rules on this project bind you and its ideas are yours to use, within these rules.`
     : '';
 
 /** The first `n` lines of a text: what describes the work to the list of pages. */

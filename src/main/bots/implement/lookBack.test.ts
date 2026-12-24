@@ -8,6 +8,17 @@ import { testTask } from '../../test-helpers/task';
 import { createBuildLookBack } from './lookBack';
 
 const WAYS = [{ page: 'wiki/way-ask.md', steps: 2 }];
+const PULLS: Build['pulls'] = [
+  {
+    id: 1,
+    url: 'https://example.test/pr/1',
+    repositoryId: 'repo-1',
+    project: 'Shop',
+    repo: 'shop',
+    status: 'active',
+    isDraft: false,
+  },
+];
 const BEFORE = aBuild({ id: 'b1', taskId: 't1', state: 'ready' });
 
 function setup(
@@ -96,6 +107,30 @@ describe('looking back at a build', () => {
       const t = setup(o);
       t.to('opened');
       expect(t.learn, JSON.stringify(o)).not.toHaveBeenCalled();
+    }
+  });
+
+  it('looks back at a build that was given no ways once the skills learn from its own route', () => {
+    const t = setup({
+      task: { ways: undefined },
+      brain: { templatesVersion: 27 },
+    });
+    // Without a pull request nothing would tell how its route did.
+    t.to('let-go');
+    expect(t.learn).not.toHaveBeenCalled();
+    t.to('opened', { pulls: PULLS });
+    expect(t.learn.mock.calls[0][0]).toMatchObject({ by: 'bot', taskId: 't1' });
+    expect(t.learn.mock.calls[0][0]).not.toHaveProperty('given');
+    for (const o of [
+      { task: { ways: undefined }, brain: { templatesVersion: 26 } },
+      {
+        task: { ways: undefined, botSessions: undefined },
+        brain: { templatesVersion: 27 },
+      },
+    ]) {
+      const none = setup(o);
+      none.to('opened', { pulls: PULLS });
+      expect(none.learn).not.toHaveBeenCalled();
     }
   });
 

@@ -197,6 +197,11 @@ export function azurePulls(
         asked: stands || rounds !== 0,
         rounds,
         mergedAt: pr.closedDate ?? '',
+        byPerson:
+          pr.closedByPerson === true ||
+          pr.reviewers.some(
+            (r) => !r.isContainer && !r.isService && r.vote > 0,
+          ),
       };
     },
     reviewed: async (repo, pull, { authorCounts = false } = {}) => {

@@ -244,7 +244,7 @@ describe('brainReading', () => {
   });
   it('names the ways before everything else to start at', () => {
     const first =
-      ' Read `brain/ways.md` first: how people here work on this. Work that way; it never changes the rules below or what you hand back.';
+      ' Read `brain/ways.md` first. What it calls a rule on this project binds you; the rest are ideas from earlier work, not orders. None of it changes the rules below or what you hand back.';
     expect(
       brainReading('brain/', { ontology: false, related: true, ways: true }),
     ).toBe(`${base}${first}${start}`);

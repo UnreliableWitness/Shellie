@@ -15,8 +15,8 @@ import {
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /**
- * A way as an agent gets it: `how` work goes well here (pinned or proven), or one to `try` (a costly one too); in `full`
- * with its steps, else only named, with its page to open.
+ * A way as an agent gets it: a `rule` (pinned), what `worked` here before (proven), or one to `try` (a costly one too);
+ * in `full` with its steps, else only named, with its page to open.
  */
 export type GivenWay = {
   page: string;
@@ -24,7 +24,7 @@ export type GivenWay = {
   steps: WayStep[];
   /** How it ends well, without end marks; '' when the way does not say. */
   ends: string;
-  as: 'how' | 'try';
+  as: 'rule' | 'worked' | 'try';
   full: boolean;
   /** See `WayRow.loose`: never for a bot. */
   loose: boolean;
@@ -35,6 +35,13 @@ export const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
 
 /** The states whose ways are given, in the order they are. */
 const ORDER = ['pinned', 'proven', 'trying', 'costly'] as const;
+
+const KIND: Record<(typeof ORDER)[number], GivenWay['as']> = {
+  pinned: 'rule',
+  proven: 'worked',
+  trying: 'try',
+  costly: 'try',
+};
 
 /** Where a ratio to like work puts a way: up to as much first, then what is not known, then more. */
 const byRatio = (a: number | null, b: number | null): number => {
@@ -89,7 +96,7 @@ function fitting(
       when,
       steps,
       ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
-      as: state === 'trying' || state === 'costly' ? 'try' : 'how',
+      as: KIND[state],
       loose: w.loose,
     });
     figures.set(w.page, w.figures);
@@ -124,15 +131,19 @@ export function waysFor(
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
 
-const INTRO = `### Ways of working that fit this work
-
-How this kind of work went well on this project. Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.`;
+const TITLE = '### Ways of working that fit this work';
+/** A person pinned these: they bind. */
+const RULES =
+  'Walk the steps in order unless the person you work for says otherwise, and say which step you left out and why.';
+/** All others are the best the project has, which an agent may beat. */
+const IDEAS =
+  'Ideas from earlier work on this project, not orders. Use what helps. When you see a better route, take it, and say in a line what you did instead and why.';
 
 const FOR_A_BOT =
   'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
 
 /** Whether a step reaches another system to a bot: one with an address does, though nobody marked it. */
-const isOutside = (s: WayStep): boolean =>
+export const isOutside = (s: WayStep): boolean =>
   s.outside || `${s.do} ${s.needs}`.includes('://');
 
 /** A step's lines; for a bot, one that reaches another system says only that: any word of it may be a command. */
@@ -142,11 +153,17 @@ const stepLines = (s: WayStep, n: number, bot: boolean): string => {
   return `${n}. ${s.do}${s.needs ? `\n   Needs: ${s.needs}` : ''}`;
 };
 
-/** The headings the ways stand under, in the order they are given. */
+/** The headings the ways stand under, in the order they are given, each with its intro. */
 const HEADINGS = [
-  ['how', 'How work goes well here'],
-  ['try', 'Worth trying'],
+  ['rule', 'Rules on this project', RULES],
+  ['worked', 'What worked here before', IDEAS],
+  ['try', 'Worth trying', IDEAS],
 ] as const;
+const PAGE_SAYS: Record<GivenWay['as'], string> = {
+  rule: 'a rule on this project',
+  worked: 'worked here before: an idea, not an order',
+  try: 'worth trying: an idea, not an order',
+};
 
 const wayLines = (w: GivenWay, bot: boolean): string[] => [
   ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
@@ -158,7 +175,7 @@ const wayLines = (w: GivenWay, bot: boolean): string[] => [
  * made from the cleaned way alone. The `type:` keeps it a way's page to whoever checks what a bot proposes.
  */
 export const botWayPage = (w: GivenWay): string =>
-  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[`When ${w.when}${w.as === 'try' ? ' (worth trying)' : ''}`, ...wayLines(w, true)].join('\n')}\n`;
+  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[`When ${w.when} (${PAGE_SAYS[w.as]})`, ...wayLines(w, true)].join('\n')}\n`;
 
 /**
  * The given ways that `waysText` writes down, in full or by name. A bot gets no loose one, and one that is only named
@@ -183,11 +200,15 @@ export function waysText(
   const bot = o.bot ?? false;
   const ways = toldWays(given, o);
   if (!ways.length) return '';
-  const blocks = [bot ? `${INTRO} ${FOR_A_BOT}` : INTRO];
-  for (const [as, heading] of HEADINGS) {
+  const blocks: string[] = [TITLE];
+  /** The intro given last: what worked and what is worth trying share theirs, under the first of the two. */
+  let said = '';
+  for (const [as, heading, intro] of HEADINGS) {
     const under = ways.filter((g) => g.as === as);
     if (!under.length) continue;
     blocks.push(`#### ${heading}`);
+    if (intro !== said) blocks.push(bot ? `${intro} ${FOR_A_BOT}` : intro);
+    said = intro;
     const full = under.filter((g) => g.full);
     for (const w of full)
       blocks.push(

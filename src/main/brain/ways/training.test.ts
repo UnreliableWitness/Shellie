@@ -102,6 +102,7 @@ function setup(
     }),
     queue,
     turns: async () => [],
+    itemText: async () => '',
     matcher: () => null,
     usesReady: () => true,
     comments: async () => ({ comments: [], repoIds: [] }),
@@ -905,6 +906,95 @@ describe('the look', () => {
       { source: 'review' },
       { ticked: 1, leftOut: 0, reworded: 0 },
     ]);
+  });
+
+  it("tells an agent's own route as a source of its own, and keeps it as any other", async () => {
+    const t = await withA();
+    const at27 = { ...one(), templatesVersion: 27 };
+    const own = (name: string) => ({ ...way(name), own: true as const });
+    const [b, c, d] = await stage(t, 'w1', [way('b'), own('c'), own('d')]);
+    const before = t.events.length;
+    await t.actions.accept(
+      at27,
+      [{ id: b }, { id: c, way: words('mine') }],
+      [d],
+    );
+    expect(t.events.slice(before + 1)).toEqual([
+      [
+        'brain.ways.look',
+        { source: 'finish' },
+        { ticked: 1, leftOut: 0, reworded: 0 },
+      ],
+      [
+        'brain.ways.look',
+        { source: 'own' },
+        { ticked: 1, leftOut: 1, reworded: 1 },
+      ],
+    ]);
+    expect(await readWays(brainDir)).toHaveLength(3);
+    // The one left out is not proposed again, whoever takes it.
+    expect(t.queue.notWanted('b1')).toEqual([way('d').when]);
+  });
+
+  it("does not call an agent's own words a person's, unless the person changed them", async () => {
+    const t = await withA();
+    const own = (name: string, known: string | null = null) => ({
+      ...way(name, known),
+      own: true as const,
+    });
+    const setBy = async () =>
+      Object.fromEntries(
+        (await readWays(brainDir)).map((w) => [w.when, w.setByPerson]),
+      );
+    const asIs = ({ when, steps, ends }: ReturnType<typeof own>) => ({
+      when,
+      steps,
+      ends,
+    });
+    const [b, c, d] = await stage(t, 'w1', [own('b'), own('c'), own('d')]);
+    await t.actions.accept(
+      one(),
+      [
+        { id: b },
+        { id: c, way: asIs(own('c')) },
+        { id: d, way: words('mine') },
+      ],
+      [],
+    );
+    expect(await setBy()).toEqual({
+      [way('a').when]: false,
+      [way('b').when]: false,
+      [way('c').when]: false,
+      [words('mine').when]: true,
+    });
+    const change = { ...own('a2', PAGE) };
+    const [e] = await stage(t, 'w2', [change]);
+    await t.actions.accept(one(), as(e), []);
+    expect(await setBy()).toMatchObject({ [change.when]: false });
+    // One the person asked for is theirs, as before.
+    const [f] = await stage(t, 'w3', [way('a3', PAGE)]);
+    await t.actions.accept(one(), as(f), []);
+    expect(await setBy()).toMatchObject({ [way('a3').when]: true });
+  });
+
+  it("does not let an agent's own route change a way that was pinned since", async () => {
+    const t = await withA();
+    const [b, c] = await stage(t, 'w1', [
+      { ...way('a2', PAGE), own: true as const },
+      { ...way('a'), own: true as const },
+    ]);
+    await t.actions.set(one(), PAGE, 'pinned');
+    const before = await readWays(brainDir);
+    const other = { ...way('a'), ends: 'It is otherwise.' };
+    expect(
+      await t.actions.accept(one(), [{ id: b }, { id: c, way: other }], []),
+    ).toEqual({ ways: 0, changes: 0, left: 2 });
+    expect(await readWays(brainDir)).toEqual(before);
+    // What a person asked for still may.
+    const [d] = await stage(t, 'w2', [way('a3', PAGE)]);
+    expect(await t.actions.accept(one(), as(d), [])).toMatchObject({
+      changes: 1,
+    });
   });
 
   it('tells no look below skills 26', async () => {

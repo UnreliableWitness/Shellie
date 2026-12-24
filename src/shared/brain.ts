@@ -329,6 +329,11 @@ export const SIGNALS_TEMPLATES = 26;
 /** Whether the brain keeps what was given and what the work cost (templates v26 or later). */
 export const signalsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= SIGNALS_TEMPLATES;
+/** The skills version whose `/ways` also gives a route the agent took unasked, a bot's too (v27). */
+export const OWN_TEMPLATES = 27;
+/** Whether the brain's skills learn from an agent's own route (templates v27 or later). */
+export const ownReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= OWN_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

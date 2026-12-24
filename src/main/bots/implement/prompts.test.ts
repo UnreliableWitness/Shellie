@@ -40,6 +40,7 @@ describe('what the Implementer is told for its check', () => {
     });
     expect(p).toContain('Read `brain/ways.md` first');
     expect(p).toContain('"ways": ["wiki/way-<file>.md"]');
+    expect(p).toContain('the rules it follows and the ideas it takes');
     expect(p).toContain('leave it empty when none fits');
   });
 

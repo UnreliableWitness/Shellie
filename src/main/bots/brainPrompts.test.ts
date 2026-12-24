@@ -63,14 +63,14 @@ describe('what each bot is told of the brain', () => {
     const p = prompts(both);
     for (const text of [p.triage, p.keeper, p.custom])
       expect(text).toContain(
-        'The one exception is `brain/ways.md`, within these rules.',
+        'The one exception is `brain/ways.md`: its rules on this project bind you and its ideas are yours to use, within these rules.',
       );
     expect(p.fix).toContain(
-      'The one exception is `.shellie-build/brain/ways.md`, within these rules.',
+      'The one exception is `.shellie-build/brain/ways.md`: its rules on this project bind you and its ideas are yours to use, within these rules.',
     );
     for (const text of Object.values(prompts({ ...both, ways: false }))) {
       expect(text).not.toContain('The one exception');
-      expect(text).not.toContain('Work that way');
+      expect(text).not.toContain('What it calls a rule');
     }
   });
   it('is what it was when they are not', () => {
