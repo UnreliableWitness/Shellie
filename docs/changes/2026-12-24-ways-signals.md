@@ -48,6 +48,7 @@ The owner, 2026-12-24: "Can we riddle the process with telemetry so that the fee
 - **Work without a work item has no cost and no size**; work nobody triaged is compared only with other work without a size.
 - **Work on a subscription has no euro price in the ledger**, so its cost ratio is unknown; the time ratio still works.
 - If the work item's tags cannot be read for 60 days, the work's end is not written at all.
+- **Unticking "Learn from how I worked" does not cover a bot's build.** On a task a bot built, the build's own look back still runs when the task is finished and writes its record, whatever the tick says. A task reopened and finished ticked but without new sessions keeps an earlier no.
 - A task that is never finished in Shellie leaves no record, even when its pull request merges.
 - The 8 best-fitting ways are chosen first and the proven ones among them ordered by cost, so a cheap way that fits loosely can take a full place from a closer one.
 - A way whose every step reaches another system can never be followed by a bot; five such builds mark it "never followed".
