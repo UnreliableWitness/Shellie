@@ -251,18 +251,21 @@ export type DigestLine = { n: number; who: WorkTurn['who']; text: string };
 const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
 
 /**
- * Null when no session has 3 Developer turns. `mask` is applied to the whole text last. Each turn's line starts
+ * Null when no session has 3 Developer turns; `bot`: when none has a turn, for nobody types in a bot's. `mask` is applied to the whole text last. Each turn's line starts
  * `[n] `, counted across sessions before any is left out for size.
  */
 export function workDigest(
   title: string,
   sessions: readonly (readonly WorkTurn[])[],
   mask: (text: string) => string,
+  o: { bot?: boolean } = {},
 ): { text: string; lines: DigestLine[] } | null {
   let n = 0;
   const used = sessions
-    .filter(
-      (turns) => turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
+    .filter((turns) =>
+      o.bot
+        ? turns.length > 0
+        : turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
     )
     .map((turns) =>
       turns.map(({ who, text }): Entry => {

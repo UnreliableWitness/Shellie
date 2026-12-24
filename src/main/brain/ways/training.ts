@@ -45,7 +45,12 @@ import {
   type LearnedWork,
 } from './store';
 import type { createWaysHooks } from './waysHooks';
-import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
+import {
+  stagedKey,
+  workBy,
+  type WaysQueue,
+  type WorkToLearn,
+} from './WaysQueue';
 
 const NOT_A_WAY = 'That page is not a way of working.';
 const NOT_OFFERED =
@@ -338,7 +343,11 @@ export function createWaysActions(
       for (const f of loose) if (!(await inBrain(f.folder))) notPlaced.push(f);
       offered.set(b.id, notPlaced);
       const unread = d.queue.unread(b.id, works);
-      const waiting = new Set(d.queue.pending(b.id).map((w) => w.work));
+      const waiting = new Set(
+        d.queue
+          .pending(b.id)
+          .flatMap((w) => (workBy(w) === 'person' ? [w.work] : [])),
+      );
       const sessions = unread.flatMap((w) =>
         w.sessions.flatMap((s) => byId.get(`${s.agent}:${s.id}`) ?? []),
       );

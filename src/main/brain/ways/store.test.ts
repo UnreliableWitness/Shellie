@@ -480,6 +480,55 @@ describe('how ways were used', () => {
     expect((await readUses(dir))[0].title).toBe('Bug one');
   });
 
+  it('keeps how the work ended when it is finished once more', async () => {
+    await keepUse(git, dir, use());
+    await endUse(git, dir, 'item-1', LAPTOP, 'mixed', END_AT);
+    const ways = [{ page: ASK, steps: [1], of: 1 }];
+    await keepUse(git, dir, use({ at: NOW.at, ways }));
+    expect(await readUses(dir)).toEqual([
+      use({
+        install: 'aaaaaaaa',
+        at: NOW.at,
+        ways,
+        end: 'mixed',
+        endAt: END_AT,
+      }),
+    ]);
+  });
+
+  it.each(['bot', 'person'] as const)(
+    "joins what a bot and a person followed in one work, the %s first: it stays a bot's",
+    async (first) => {
+      const bots = [
+        { page: SMALL, steps: [1, 3], of: 3 },
+        { page: ASK, steps: [1], of: 1 },
+      ];
+      const own = [
+        { page: SMALL, steps: [2, 3], of: 3 },
+        { page: ASK, steps: [], of: 0 },
+        { page: 'wiki/way-x.md', steps: [1], of: 2 },
+      ];
+      const second = first === 'bot' ? 'person' : 'bot';
+      const waysOf = { bot: bots, person: own };
+      await keepUse(git, dir, use({ by: first, ways: waysOf[first] }));
+      await keepUse(
+        git,
+        dir,
+        use({ by: second, at: NOW.at, ways: waysOf[second] }),
+      );
+      const [kept] = await readUses(dir);
+      expect(kept).toMatchObject({ by: 'bot', at: NOW.at });
+      expect(kept.ways).toHaveLength(3);
+      expect(kept.ways).toEqual(
+        expect.arrayContaining([
+          { page: SMALL, steps: [1, 2, 3], of: 3 },
+          { page: ASK, steps: [1], of: 1 },
+          { page: 'wiki/way-x.md', steps: [1], of: 2 },
+        ]),
+      );
+    },
+  );
+
   it('writes how the work ended once', async () => {
     const end = (work: string, install = LAPTOP) =>
       endUse(git, dir, work, install, 'good', END_AT);

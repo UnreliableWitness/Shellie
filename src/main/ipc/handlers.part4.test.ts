@@ -1184,6 +1184,17 @@ describe('handlers: finish with a brain', () => {
     expect(hx.asked[0].since).toBe(Date.parse(hx.t.createdAt));
   });
 
+  it('finish says which ways the task was given', async () => {
+    const learnWays = vi.fn(async (_w: { given?: unknown }) => {});
+    const hx = await waysTask({ learnWays });
+    const ways = [{ page: 'wiki/way-ask.md', steps: 2 }];
+    await hx.store.update((st) => {
+      st.tasks[0].ways = ways;
+    });
+    await hx.h['tasks:finish'](hx.t.id, { ...finish, learnWays: true });
+    expect(learnWays.mock.calls[0]?.[0].given).toEqual(ways);
+  });
+
   it("finish still learns from Claude Code's sessions when OpenCode's cannot be read", async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const learnWays = vi.fn(async (_w: { sessions: unknown }) => {});

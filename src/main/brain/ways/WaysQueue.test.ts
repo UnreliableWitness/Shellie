@@ -58,6 +58,66 @@ describe('WaysQueue', () => {
     expect(q.pending()).toHaveLength(2);
   });
 
+  it('joins the ways the same work was given, the newer number of steps first', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.add(work({ given: [{ page: 'a', steps: 1 }] }));
+    await q.add(
+      work({
+        given: [
+          { page: 'a', steps: 2 },
+          { page: 'b', steps: 3 },
+        ],
+      }),
+    );
+    await q.add(work());
+    expect(q.pending('b1')[0].given).toEqual([
+      { page: 'a', steps: 2 },
+      { page: 'b', steps: 3 },
+    ]);
+  });
+
+  it("keeps a bot's sessions apart from a person's of the same work", async () => {
+    const q = new WaysQueue(file);
+    const bots = work({
+      by: 'bot',
+      from: 'finish',
+      sessions: [{ agent: 'claude', id: 'bot1' }],
+    });
+    await q.add(bots);
+    // The training still reads what the person did there.
+    expect(q.unread('b1', [work()])).toEqual([work()]);
+    await q.add(work());
+    expect(q.pending('b1')).toEqual([bots, work()]);
+    await q.done('b1', 'item-7', ['s1']);
+    expect(q.pending('b1')).toEqual([bots]);
+    await q.add(work());
+    await q.failed('b1', 'item-7', 'bot');
+    await q.failed('b1', 'item-7', 'bot');
+    expect(q.pending('b1')).toEqual([work()]);
+    expect(q.givenUp('b1')).toEqual([bots]);
+    await q.add(bots);
+    await q.done('b1', 'item-7', ['bot1'], 'bot');
+    expect(q.pending('b1')).toEqual([work()]);
+  });
+
+  it('reads a file from before a work knew what it was given', async () => {
+    const old = work();
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [{ ...old, failures: 0 }],
+        givenUp: [],
+        read: {},
+        staged: {},
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.pending('b1')).toEqual([old]);
+  });
+
   it('survives a new instance on the same file, also when that one writes first', async () => {
     const q = new WaysQueue(file);
     await Promise.all([q.add(work()), q.add(work({ work: 'item-8' }))]);

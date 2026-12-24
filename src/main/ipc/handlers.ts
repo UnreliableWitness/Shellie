@@ -141,7 +141,6 @@ import {
   parseDocsTarget,
   UNSAVED_WORK,
 } from '../../shared/workspaces';
-import { workKey } from '../../shared/ways';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
@@ -316,6 +315,7 @@ import {
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
 import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
+import { taskWork } from '../brain/ways/taskWork';
 import type { WorkToLearn } from '../brain/ways/WaysQueue';
 import { claudeBrainUse } from '../brain/taskUse';
 import { useTokens } from '../../shared/brainUse';
@@ -2259,16 +2259,7 @@ export function createHandlers(s: Services): Handlers {
       ...opencode.map((id) => ({ agent: 'opencode' as const, id })),
     ].filter(({ id }) => !bots.has(id));
     if (!sessions.length) return;
-    await s.learnWays({
-      brainId: b.id,
-      work: workKey(task),
-      title: task.workItem?.title ?? task.name,
-      from: 'finish',
-      sessions,
-      repoIds: [
-        ...new Set(taskWorkspaces(task).flatMap((w) => w.repoId || [])),
-      ],
-    });
+    await s.learnWays(taskWork(task, { brainId: b.id, sessions }));
   };
 
   /**

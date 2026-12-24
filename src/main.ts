@@ -49,6 +49,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  usesReady,
   waysReady,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
@@ -1615,6 +1616,10 @@ async function boot(): Promise<void> {
       matcher: (repoIds) => {
         const stored = LeakMatcher.from(secrets.allValues(repoIds));
         return stored.empty ? null : stored;
+      },
+      usesReady: (id) => {
+        const b = brains.get(id);
+        return !!b && usesReady(b);
       },
       installId: async () => installIdHere,
       changed: (brainId) => broadcast('brain:changed', { brainId }),

@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { StagedSchema, type Staged } from '../../../shared/ways';
+import { joinGiven, StagedSchema, type Staged } from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
 import type { LearnedWay } from './waysAnswer';
@@ -27,6 +27,13 @@ const WorkSchema = z.object({
     }),
   ),
   repoIds: z.array(z.string()),
+  /** The ways the work was given (`Task.ways`); absent for none, and from before that was kept. */
+  given: z.array(z.object({ page: z.string(), steps: z.number() })).optional(),
+  /**
+   * `bot`: the sessions are a bot's. Only which of the given ways they followed is looked at, never what they could
+   * teach, so it is work of its own beside the person's with the same key. Absent is a person's.
+   */
+  by: z.enum(['person', 'bot']).optional(),
 });
 export type WorkToLearn = z.infer<typeof WorkSchema>;
 
@@ -50,10 +57,14 @@ type File = z.infer<typeof FileSchema>;
 /** After this many failed jobs the work is given up: each try costs tokens. */
 const MAX_FAILURES = 2;
 
+/** Whose sessions a piece of work is about. */
+export type WorkBy = NonNullable<WorkToLearn['by']>;
+export const workBy = (w: Pick<WorkToLearn, 'by'>): WorkBy => w.by ?? 'person';
+
 const isWork =
-  (brainId: string, work: string) =>
+  (brainId: string, work: string, by: WorkBy) =>
   (w: WorkToLearn): boolean =>
-    w.brainId === brainId && w.work === work;
+    w.brainId === brainId && w.work === work && workBy(w) === by;
 
 /** The sessions of both, each once. */
 const joined = (
@@ -76,7 +87,7 @@ function unreadOf(
   const read = new Set(f.read[brainId]);
   const known = new Set(
     [...f.pending, ...f.givenUp].flatMap((w) =>
-      w.brainId === brainId ? [w.work] : [],
+      w.brainId === brainId && workBy(w) === 'person' ? [w.work] : [],
     ),
   );
   const given = new Set(f.byHand[brainId]);
@@ -99,9 +110,10 @@ function markRead(
   brainId: string,
   work: string,
   sessions: string[],
+  by: WorkBy,
 ): void {
   f.read[brainId] = [...new Set([...(f.read[brainId] ?? []), ...sessions])];
-  const it = isWork(brainId, work);
+  const it = isWork(brainId, work, by);
   for (const w of f.pending.filter(it))
     w.sessions = w.sessions.filter((s) => !sessions.includes(s.id));
   f.pending = f.pending.filter((w) => !it(w) || w.sessions.length > 0);
@@ -151,11 +163,11 @@ export class WaysQueue {
 
   /**
    * Puts work in the queue, also work that was given up, which gets its two tries again. The same work of a brain has
-   * its sessions joined, and what was finished stays so.
+   * its sessions and given ways joined, and what was finished stays so.
    */
   add(w: WorkToLearn): Promise<void> {
     return this.change((f) => {
-      const it = isWork(w.brainId, w.work);
+      const it = isWork(w.brainId, w.work, workBy(w));
       let had = f.pending.find(it);
       if (!had) {
         const before = f.givenUp.find(it);
@@ -168,6 +180,7 @@ export class WaysQueue {
       if (sessions.length > had.sessions.length) had.failures = 0;
       had.sessions = sessions;
       had.repoIds = [...new Set([...had.repoIds, ...w.repoIds])];
+      if (w.given) had.given = joinGiven(had.given ?? [], w.given);
     });
   }
 
@@ -281,9 +294,9 @@ export class WaysQueue {
   }
 
   /** The work's job failed: it stays in the queue for one more try, then it is given up. */
-  failed(brainId: string, work: string): Promise<void> {
+  failed(brainId: string, work: string, by: WorkBy = 'person'): Promise<void> {
     return this.change((f) => {
-      const it = isWork(brainId, work);
+      const it = isWork(brainId, work, by);
       const w = f.pending.find(it);
       if (!w) return;
       const { failures, ...rest } = w;
@@ -295,8 +308,13 @@ export class WaysQueue {
   }
 
   /** These sessions of the work were read, and there is nothing to keep for a look. */
-  done(brainId: string, work: string, sessions: string[]): Promise<void> {
-    return this.change((f) => markRead(f, brainId, work, sessions));
+  done(
+    brainId: string,
+    work: string,
+    sessions: string[],
+    by: WorkBy = 'person',
+  ): Promise<void> {
+    return this.change((f) => markRead(f, brainId, work, sessions, by));
   }
 
   wasRead(brainId: string, session: string): boolean {
@@ -304,8 +322,8 @@ export class WaysQueue {
   }
 
   /**
-   * Keeps the ways these sessions of the work showed for a person's look (the entry and each way get an id), and marks
-   * the sessions read: one write, so a quit never leaves work staged and still to be read.
+   * Keeps the ways these sessions of a person's work showed for a person's look (the entry and each way get an id), and
+   * marks the sessions read: one write, so a quit never leaves work staged and still to be read.
    */
   async stageDone(
     brainId: string,
@@ -313,7 +331,7 @@ export class WaysQueue {
     sessions: string[],
   ): Promise<void> {
     await this.change((f) => {
-      markRead(f, brainId, s.work, sessions);
+      markRead(f, brainId, s.work, sessions, 'person');
       if (!s.ways.length) return;
       (f.staged[brainId] ??= []).push({
         id: shortId(),

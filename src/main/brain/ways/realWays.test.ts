@@ -141,6 +141,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       queue,
       turns: (w) => turns(w.sessions),
       matcher: () => null,
+      usesReady: () => true,
       installId: async () => 'aaaaaaaa-1111',
     });
     let resultLine = '';

@@ -13,6 +13,7 @@ import {
   SETTLE_TEMPLATES,
   TIDY_TEMPLATES,
   WRITE_TEMPLATES,
+  USES_TEMPLATES,
   WAYS_TEMPLATES,
   waysReady,
 } from '../../shared/brain';
@@ -47,7 +48,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(23);
+    expect(TEMPLATES_VERSION).toBe(24);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -740,7 +741,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(23);
+    expect(TEMPLATES_VERSION).toBe(24);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1001,14 +1002,28 @@ describe('templates v23: ways of working', () => {
         },
         { n: 17, who: 'Ran', text: 'Bash: npm run parcel:show -- 88' },
         { n: 19, who: 'Developer', text: 'Now correct it.' },
+        { n: 21, who: 'Ran', text: 'Bash: npm test' },
       ],
+      given: new Map([['wiki/way-correct-a-status.md', 3]]),
     });
     expect(read).toEqual({
       ways: [
         { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
       ],
       dropped: 0,
+      used: [{ page: 'wiki/way-correct-a-status.md', steps: [1, 3] }],
     });
+  });
+
+  it('asks which steps of the given ways were followed, of a bot only that', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(USES_TEMPLATES);
+    expect(skill).toContain(
+      '"given":[{"page","when","steps":[{"n","do","needs"}]}]',
+    );
+    expect(skill).toContain('the ways this work was given');
+    expect(skill).toContain('Leave out a step that was only talked about');
+    expect(skill).toContain('a `**Developer:**` line alone shows no step');
+    expect(skill).toContain('answer with `used` alone');
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {

@@ -370,12 +370,48 @@ async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
   return true;
 }
 
+/** The ways followed of both, each page once: the steps of both where they are of the same way as it is. */
+function joinUsed(had: WayUse['ways'], now: WayUse['ways']): WayUse['ways'] {
+  const ways = new Map(had.map((w) => [w.page, w]));
+  for (const w of now) {
+    const before = ways.get(w.page);
+    ways.set(
+      w.page,
+      !before || (w.of > 0 && w.of !== before.of)
+        ? w
+        : w.of === 0
+          ? before
+          : {
+              ...w,
+              steps: [...new Set([...before.steps, ...w.steps])].sort(
+                (a, b) => a - b,
+              ),
+            },
+    );
+  }
+  return [...ways.values()];
+}
+
 /**
- * Keeps in which work ways were followed, in place of what this computer kept for that work before. False when nothing
- * changed. Run with the brain's git held.
+ * Keeps in which work ways were followed, in place of what this computer kept for that work before. How the work ended
+ * stays. What a bot followed is joined with what a person did in the same work, and stays a bot's: it began it. False
+ * when nothing changed. Run with the brain's git held.
  */
-export const keepUse = (git: Git, dir: string, use: WayUse): Promise<boolean> =>
-  putUse(git, dir, WayUseSchema.parse(use));
+export async function keepUse(
+  git: Git,
+  dir: string,
+  use: WayUse,
+): Promise<boolean> {
+  const now = WayUseSchema.parse(use);
+  const had = useOf(await readText(dir, useFile(now.work, now.install)));
+  if (!had) return putUse(git, dir, now);
+  const isBots = had.by === 'bot' || now.by === 'bot';
+  return putUse(git, dir, {
+    ...now,
+    ...(isBots ? { by: 'bot', ways: joinUsed(had.ways, now.ways) } : {}),
+    ...(now.end === null ? { end: had.end, endAt: had.endAt } : {}),
+  });
+}
 
 /**
  * Writes how the work ended into the use this computer kept of it. False when there is none, or it has that end: the
