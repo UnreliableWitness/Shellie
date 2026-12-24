@@ -1,9 +1,11 @@
 import {
   cleanSteps,
+  ratioWords,
   sameSteps,
   WAY_LIMITS,
   wayLine,
   whenOf,
+  type RatioWords,
   type WayFigures,
   type WayRecord,
   type WayRow,
@@ -42,15 +44,24 @@ export function stateLine({
   return slow ? 'Accepted, but slow' : 'Accepted, but dear';
 }
 
-/** The words for a ratio to like work; the first whose bound it does not pass. */
-const ratioWord = <T>(
-  ratio: number,
-  [less, same, half, twice, more]: readonly [T, T, T, T, T],
-): T => {
-  if (ratio < 0.8) return less;
-  if (ratio <= 1.2) return same;
-  if (ratio <= 1.75) return half;
-  return ratio <= 2.5 ? twice : more;
+const COSTS: Record<RatioWords, string> = {
+  less: 'Costs less than similar work.',
+  'about the same': 'Costs about what similar work costs.',
+  'about one and a half times':
+    'Costs about one and a half times what similar work costs.',
+  'about twice': 'Costs about twice what similar work costs.',
+  'more than twice': 'Costs more than twice what similar work costs.',
+};
+/** Each with the word that goes before what it is compared with. */
+const TAKES: Record<RatioWords, readonly [string, string]> = {
+  less: ['Takes less time', 'than'],
+  'about the same': ['Takes about as long', 'as'],
+  'about one and a half times': [
+    'Takes about one and a half times as long',
+    'as',
+  ],
+  'about twice': ['Takes about twice as long', 'as'],
+  'more than twice': ['Takes more than twice as long', 'as'],
 };
 
 /** What the work of a way costs and how long it takes beside like work, a sentence each; null when neither is known. */
@@ -59,24 +70,9 @@ export function figuresLine({
   time,
 }: Pick<WayFigures, 'cost' | 'time'>): string | null {
   const said: string[] = [];
-  if (cost !== null)
-    said.push(
-      ratioWord(cost, [
-        'Costs less than similar work.',
-        'Costs about what similar work costs.',
-        'Costs about one and a half times what similar work costs.',
-        'Costs about twice what similar work costs.',
-        'Costs more than twice what similar work costs.',
-      ]),
-    );
+  if (cost !== null) said.push(COSTS[ratioWords(cost)]);
   if (time !== null) {
-    const [words, than] = ratioWord(time, [
-      ['Takes less time', 'than'],
-      ['Takes about as long', 'as'],
-      ['Takes about one and a half times as long', 'as'],
-      ['Takes about twice as long', 'as'],
-      ['Takes more than twice as long', 'as'],
-    ]);
+    const [words, than] = TAKES[ratioWords(time)];
     // After the cost it is clear what it is compared with.
     said.push(cost === null ? `${words} ${than} similar work.` : `${words}.`);
   }

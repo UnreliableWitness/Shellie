@@ -73,12 +73,17 @@ type Shown = {
     steps: unknown[];
     counts: Record<string, number>;
     ended?: Record<WayEnd, string[]>;
+    figures?: Record<string, string | number | null>;
   }[];
 };
 const read = (prompt: string) =>
   JSON.parse(prompt.slice('/ways '.length)) as Shown;
-const shown = (ways: WayRow[], uses: WayUse[] = []): Shown | null => {
-  const made = reflectPrompt(ways, uses, 52);
+const shown = (
+  ways: WayRow[],
+  uses: WayUse[] = [],
+  withFigures = false,
+): Shown | null => {
+  const made = reflectPrompt(ways, uses, 52, withFigures);
   return made && read(made.prompt);
 };
 
@@ -156,6 +161,58 @@ describe('reflectPrompt', () => {
     expect(prompt).toContain("Run 'rm' on @\u200Ba.ts now");
     for (const word of ['aaaaaaaa', 'bot', 'item-1', '`', '\u202e'])
       expect(prompt).not.toContain(word);
+  });
+});
+
+describe('the figures of a way', () => {
+  const figures = (over: Partial<WayRow['figures']>) => ({
+    ...row(A).figures,
+    ...over,
+  });
+
+  it('are words and small counts, never a ratio or an amount', () => {
+    const ways = [
+      row(A, {
+        state: 'costly',
+        figures: figures({
+          cost: 2.13,
+          time: 0.57,
+          dear: true,
+          rounds: 1,
+          given: 7,
+          followed: 6,
+        }),
+      }),
+      row(B, { figures: figures({ given: 5, neverFollowed: true }) }),
+    ];
+    const uses = [use(1, 'good', A, { cost: { tokens: 91234, eur: 47.11 } })];
+    const it = shown(ways, uses, true);
+    expect(it?.ways.map((w) => [w.state, w.figures])).toEqual([
+      [
+        'costly',
+        {
+          cost: 'about twice',
+          time: 'less',
+          rounds: 1,
+          given: 7,
+          followed: 6,
+        },
+      ],
+      [
+        'trying',
+        { cost: null, time: null, rounds: null, given: 5, followed: 0 },
+      ],
+    ]);
+    for (const n of ['2.13', '0.57', '47.11', '91234'])
+      expect(JSON.stringify(it)).not.toContain(n);
+  });
+
+  it('are not shown to skills from before 26, which know no costly way', () => {
+    const it = shown([row(A, { state: 'costly' }), row(B)]);
+    expect(it?.ways.map((w) => [w.state, w.figures])).toEqual([
+      ['proven', undefined],
+      ['trying', undefined],
+    ]);
   });
 });
 
@@ -260,6 +317,25 @@ describe('the size of the prompt', () => {
     expect(reflectPrompt(ways, uses, 10)!.shown.map((w) => w.page)).toEqual(
       weeks[0],
     );
+  });
+
+  it('counts the figures towards the limit', () => {
+    const ways = many(100, 200).map((w) => ({
+      ...w,
+      figures: { ...w.figures, cost: 1.5, time: 1.5, rounds: 1, given: 9 },
+    }));
+    const seen = new Set<string>();
+    for (const week of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) {
+      const made = reflectPrompt(ways, usesOfAll(100), week, true)!;
+      expect(made.prompt.length).toBeLessThanOrEqual(60_000);
+      const shown = read(made.prompt).ways;
+      expect(shown.length).toBeGreaterThan(10);
+      expect(
+        shown.every((w) => w.figures?.cost === 'about one and a half times'),
+      ).toBe(true);
+      for (const w of made.shown) seen.add(w.page);
+    }
+    expect(seen.size).toBe(100);
   });
 
   it('is within the limit also when somebody wrote a very long when', () => {

@@ -1585,6 +1585,18 @@ describe('the weekly look at all ways', () => {
     expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
   });
 
+  it('shows the figures only to skills that know them', async () => {
+    await have(NO_API);
+    await have('Two');
+    for (const signals of [true, false]) {
+      const t = await looking(() => BOTH, { signalsReady: () => signals });
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      const { ways } = JSON.parse(t.calls[0].input.slice('/ways '.length));
+      expect('figures' in ways[0]).toBe(signals);
+    }
+  });
+
   it('runs nothing with fewer than two live ways, and is not asked again that week', async () => {
     await have(NO_API);
     await have('Old habit');

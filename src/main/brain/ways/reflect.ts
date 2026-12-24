@@ -1,12 +1,14 @@
 /**
  * The weekly look at all ways of a brain (the `ways` job with `only: 'reflect'`): what the agent is shown, and what of
  * its answer is proposed. It sees the ways as their pages have them, how often each was followed and how that work
- * ended, with the titles the brain keeps of it; no session, no comment, no name. Whatever it proposes waits for a look.
+ * ended, with the titles the brain keeps of it and, from skills 26 on, what it cost and took beside like work, in words;
+ * no session, no comment, no name. Whatever it proposes waits for a look.
  */
 import { compareNames } from '../../../shared/text';
 import {
   canFold,
   isLive,
+  ratioWords,
   stays,
   WAY_LIMITS,
   withoutHidden,
@@ -14,6 +16,7 @@ import {
   wayLine,
   wayRecord,
   type WayEnd,
+  type WayFigures,
   type WayRow,
   type WayStep,
   type WayUse,
@@ -60,8 +63,18 @@ const titlesOf = (uses: readonly WayUse[], end: WayEnd): string[] => {
     .map((u) => wayLine(u.title, TITLE_MAX));
 };
 
+/** A way's figures as the agent is shown them: words and small counts, never an amount or a ratio. */
+function shownFigures({ cost, time, rounds, given, followed }: WayFigures) {
+  const words = (ratio: number | null) =>
+    ratio === null ? null : ratioWords(ratio);
+  return { cost: words(cost), time: words(time), rounds, given, followed };
+}
+
+/** Which parts of the ways are shown. `figures`: also whether one may be `costly`, which older skills do not know. */
+type Parts = { titles: boolean; figures: boolean };
+
 /** A way as the agent is shown it. How its work ended is that of the way as it is now: of work since it last changed. */
-function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
+function shownWay(w: WayRow, uses: readonly WayUse[], parts: Parts) {
   const since = usesSince([w.page, ...w.merged], uses, w.changed);
   const { used, good, mixed, bad, open } = wayRecord(
     w.page,
@@ -72,7 +85,7 @@ function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
   );
   return {
     page: w.page,
-    state: w.state,
+    state: w.state === 'costly' && !parts.figures ? 'proven' : w.state,
     ...(stays(w) ? { stays: true } : {}),
     // A page edited by hand may have one of any length.
     when: wayLine(w.when, WAY_LIMITS.when),
@@ -82,7 +95,8 @@ function shownWay(w: WayRow, uses: readonly WayUse[], withTitles: boolean) {
       needs: withoutHidden(s.needs),
     })),
     counts: { used, good, mixed, bad, open },
-    ...(withTitles
+    ...(parts.figures ? { figures: shownFigures(w.figures) } : {}),
+    ...(parts.titles
       ? {
           ended: {
             good: titlesOf(since, 'good'),
@@ -120,18 +134,21 @@ function weeksPart(sizes: readonly number[], room: number, week: number) {
 /**
  * The job's prompt on the live ways of a brain, and the ways it shows; null when there are fewer than two. It is no
  * longer than a session's digest may be: when it would be, all titles go first, then ways are left out, others each
- * `week` (the ISO week's number; `weeksPart`).
+ * `week` (the ISO week's number; `weeksPart`). `figures`: whether the brain's skills know them (`signalsReady`).
  */
 export function reflectPrompt(
   ways: WayRow[],
   uses: readonly WayUse[],
   week: number,
+  figures = false,
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
   if (live.length < 2) return null;
-  const full = lookOf(live.map((w) => shownWay(w, uses, true)));
+  const full = lookOf(
+    live.map((w) => shownWay(w, uses, { titles: true, figures })),
+  );
   if (full.length <= WORK_DIGEST.max) return { prompt: full, shown: live };
-  const bare = live.map((w) => shownWay(w, uses, false));
+  const bare = live.map((w) => shownWay(w, uses, { titles: false, figures }));
   const all = lookOf(bare);
   if (all.length <= WORK_DIGEST.max) return { prompt: all, shown: live };
   const empty = lookOf([]).length;

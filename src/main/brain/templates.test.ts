@@ -1,5 +1,5 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
-import type { WayRow, WayStep } from '../../shared/ways';
+import { ratioWords, type WayRow, type WayStep } from '../../shared/ways';
 import { reflectAnswer } from './ways/reflect';
 import { reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import {
   WRITE_TEMPLATES,
   REVIEW_TEMPLATES,
   reviewReady,
+  SIGNALS_TEMPLATES,
   USES_TEMPLATES,
   WAYS_TEMPLATES,
   waysReady,
@@ -51,7 +52,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(25);
+    expect(TEMPLATES_VERSION).toBe(26);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -744,7 +745,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(25);
+    expect(TEMPLATES_VERSION).toBe(26);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1113,6 +1114,18 @@ describe('templates v23: ways of working', () => {
       merges: merge,
       sharper: sharper.map((s) => ({ ...s, steps: null })),
     });
+  });
+
+  it('tells the weekly look what the figures of a way mean, at version 26', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(SIGNALS_TEMPLATES);
+    expect(skill).toContain(
+      '"figures":{"cost","time","rounds","given","followed"}',
+    );
+    for (const word of [0.5, 1, 1.5, 2, 3].map(ratioWords))
+      expect(skill).toContain(`\`${word}\``);
+    expect(skill).toContain('`costly`');
+    expect(skill).toContain('`given` is 5 or more and `followed` is 0');
+    expect(skill).toContain('keep the cheaper and faster');
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {

@@ -346,6 +346,20 @@ export type WayFigures = {
   neverFollowed: boolean;
 };
 
+/** How a ratio of `WayFigures` is said, on a way's card and to the weekly look: words, never the number. */
+export type RatioWords =
+  | 'less'
+  | 'about the same'
+  | 'about one and a half times'
+  | 'about twice'
+  | 'more than twice';
+export const ratioWords = (ratio: number): RatioWords => {
+  if (ratio < 0.8) return 'less';
+  if (ratio <= 1.2) return 'about the same';
+  if (ratio <= 1.75) return 'about one and a half times';
+  return ratio <= 2.5 ? 'about twice' : 'more than twice';
+};
+
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
 

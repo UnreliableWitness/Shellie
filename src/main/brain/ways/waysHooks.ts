@@ -235,7 +235,10 @@ export function createWaysHooks(d: {
   matcher: (repoIds: string[]) => LeakMatcher | null;
   /** Whether the brain's skills say which steps of given ways were followed (`usesReady`). */
   usesReady: (brainId: string) => boolean;
-  /** Whether the brain keeps what work was given, also when it followed nothing (`signalsReady`); absent: it does not. */
+  /**
+   * Whether the brain keeps what work was given, also when it followed nothing, and its skills know what a way's figures
+   * say (`signalsReady`); absent: not so.
+   */
   signalsReady?: (brainId: string) => boolean;
   /** What the reviewers of the work wrote (`workComments`); throws when a tracker does. */
   comments: (w: ReviewWork) => Promise<WorkComments>;
@@ -623,7 +626,12 @@ export function createWaysHooks(d: {
   ): Promise<JobPrompt> => {
     const dir = d.brainDir(job.brainId);
     const { ways, uses } = await readWaysAndRecords(dir, now());
-    const look = reflectPrompt(ways, uses, weekOf(work));
+    const look = reflectPrompt(
+      ways,
+      uses,
+      weekOf(work),
+      d.signalsReady?.(job.brainId),
+    );
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
       mode: 'reflect',
