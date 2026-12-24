@@ -236,7 +236,24 @@ export const WAY_RECORD = { proven: 3, doubt: 3, watchDays: 60 } as const;
  */
 export type WayEnd = 'good' | 'mixed' | 'bad';
 
-/** A piece of work ways were followed in, by its key (`workKey`), on one computer, and how it ended. */
+/**
+ * The thresholds of what cost and speed say of a way: how many uses and comparable works it takes, how many times dearer
+ * or slower counts, how many days back is looked, after how many uses a way never followed is noticed, and how many
+ * left-out lines are kept.
+ */
+export const WAY_FIGURES = {
+  uses: 5,
+  comparables: 5,
+  ratio: 1.5,
+  days: 180,
+  neverFollowed: 5,
+  leftOut: 10,
+} as const;
+
+/**
+ * A piece of work that was given ways or followed them, by its key (`workKey`), on one computer, and how it ended.
+ * What is not there is not known, never zero.
+ */
 export type WayUse = {
   format: 1;
   work: string;
@@ -253,7 +270,20 @@ export type WayUse = {
   /** Null while the work has not ended. */
   end: WayEnd | null;
   endAt: string | null;
+  /** The way pages given in full. */
+  given?: string[];
+  /** False when this was written without a look back at what was followed. */
+  looked?: boolean;
+  /** Written with the end, as `cost`, `days` and `rounds` are. */
+  size?: 's' | 'm' | 'l' | null;
+  cost?: { tokens: number; eur: number } | null;
+  /** Calendar days, to one decimal. */
+  days?: number | null;
+  /** How often a change was asked and then pushed. */
+  rounds?: number | null;
 };
+/** What the work cost, written with its end. */
+export type WorkFigures = Pick<WayUse, 'size' | 'cost' | 'days' | 'rounds'>;
 export const WayUseSchema: z.ZodType<WayUse> = z.object({
   format: z.literal(1),
   work: z.string(),
@@ -270,6 +300,12 @@ export const WayUseSchema: z.ZodType<WayUse> = z.object({
   ),
   end: z.enum(['good', 'mixed', 'bad']).nullable(),
   endAt: z.string().nullable(),
+  given: z.array(z.string()).optional(),
+  looked: z.boolean().optional(),
+  size: z.enum(['s', 'm', 'l']).nullable().optional(),
+  cost: z.object({ tokens: z.number(), eur: z.number() }).nullable().optional(),
+  days: z.number().nullable().optional(),
+  rounds: z.number().nullable().optional(),
 });
 
 /** How often a way was followed and how that work ended, each piece of work once. */

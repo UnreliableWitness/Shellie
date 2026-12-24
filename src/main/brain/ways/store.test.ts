@@ -555,6 +555,48 @@ describe('how ways were used', () => {
     },
   );
 
+  it('keeps a use that followed nothing only when ways were given', async () => {
+    const at = await head();
+    expect(await keepUse(git, dir, use({ ways: [] }))).toBe(false);
+    expect(await keepUse(git, dir, use({ ways: [], given: [] }))).toBe(false);
+    expect(await head()).toBe(at);
+    const given = use({ ways: [], given: ['wiki/way-a.md'], looked: true });
+    expect(await keepUse(git, dir, given)).toBe(true);
+    expect(await readUses(dir)).toEqual([{ ...given, install: 'aaaaaaaa' }]);
+  });
+
+  it('joins the pages given to a bot and a person in one work', async () => {
+    await keepUse(git, dir, use({ by: 'bot', given: [SMALL] }));
+    await keepUse(git, dir, use({ ways: [], given: [SMALL, ASK] }));
+    const [kept] = await readUses(dir);
+    expect(kept).toMatchObject({ by: 'bot', given: [SMALL, ASK] });
+    expect(kept.ways).toEqual(use().ways);
+  });
+
+  it('writes what the work cost with its end, and only then', async () => {
+    const figures = {
+      size: 's',
+      cost: { tokens: 900, eur: 0.31 },
+      days: 2.5,
+      rounds: 1,
+    } as const;
+    const end = (of: Parameters<typeof endUse>[6]) =>
+      endUse(git, dir, 'item-1', LAPTOP, 'good', END_AT, of);
+    await keepUse(git, dir, use());
+    expect(await end(figures)).toBe(true);
+    const ended = use({
+      install: 'aaaaaaaa',
+      end: 'good',
+      endAt: END_AT,
+      ...figures,
+    });
+    expect(await readUses(dir)).toEqual([ended]);
+    const after = await head();
+    expect(await end({ ...figures, rounds: 4 })).toBe(false);
+    expect(await head()).toBe(after);
+    expect(await readUses(dir)).toEqual([ended]);
+  });
+
   it('writes how the work ended once', async () => {
     const end = (work: string, install = LAPTOP) =>
       endUse(git, dir, work, install, 'good', END_AT);

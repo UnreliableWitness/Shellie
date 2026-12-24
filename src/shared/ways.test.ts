@@ -15,6 +15,7 @@ import {
   stepsText,
   useFile,
   WayUseSchema,
+  WAY_FIGURES,
   wayRecord,
   wayState,
   waySlug,
@@ -404,6 +405,43 @@ describe('the files of ways of working', () => {
     expect(WayUseSchema.parse(use)).toEqual(use);
     expect(WayUseSchema.safeParse({ ...use, format: 2 }).success).toBe(false);
     expect(WayUseSchema.safeParse({ ...use, end: 'fine' }).success).toBe(false);
+  });
+
+  it('reads a use without what was given and what the work cost, and with them', () => {
+    const [use] = ended('good');
+    // A released file has none of these.
+    expect(Object.keys(WayUseSchema.parse(use))).toEqual(Object.keys(use));
+    const full: WayUse = {
+      ...use,
+      ways: [],
+      given: ['wiki/way-a.md'],
+      looked: false,
+      size: 'm',
+      cost: { tokens: 1200, eur: 0.42 },
+      days: 1.5,
+      rounds: 2,
+    };
+    expect(WayUseSchema.parse(full)).toEqual(full);
+    const unknown: WayUse = {
+      ...use,
+      size: null,
+      cost: null,
+      days: null,
+      rounds: null,
+    };
+    expect(WayUseSchema.parse(unknown)).toEqual(unknown);
+    expect(WayUseSchema.safeParse({ ...use, size: 'xl' }).success).toBe(false);
+  });
+
+  it('has its thresholds', () => {
+    expect(WAY_FIGURES).toEqual({
+      uses: 5,
+      comparables: 5,
+      ratio: 1.5,
+      days: 180,
+      neverFollowed: 5,
+      leftOut: 10,
+    });
   });
 
   it('knows a way page by its name', () => {

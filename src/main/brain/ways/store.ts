@@ -38,6 +38,7 @@ import {
   type WayStep,
   type WayUse,
   type WayWords,
+  type WorkFigures,
 } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -498,9 +499,10 @@ export function joinUsed(
 }
 
 /**
- * Keeps in which work ways were followed, in place of what this computer kept for that work before. A use that has its
+ * Keeps in which work ways were given or followed, in place of what this computer kept for that work before. A use that has its
  * end is never changed: what is followed after did not earn that end. What a bot followed is joined with what a person
- * did in the same work, and stays a bot's: it began it. False when nothing was written. Run with the brain's git held.
+ * did in the same work, and stays a bot's: it began it. A use that followed nothing is kept only when it says what was
+ * given. False when nothing was written. Run with the brain's git held.
  */
 export async function keepUse(
   git: Git,
@@ -508,19 +510,24 @@ export async function keepUse(
   use: WayUse,
 ): Promise<boolean> {
   const now = WayUseSchema.parse(use);
+  if (!now.ways.length && !now.given?.length) return false;
   const had = await readUse(dir, now.work, now.install);
   if (!had) return putUse(git, dir, now);
   if (had.end !== null) return false;
   const isBots = had.by === 'bot' || now.by === 'bot';
+  if (!isBots) return putUse(git, dir, now);
+  const given = [...new Set([...(had.given ?? []), ...(now.given ?? [])])];
   return putUse(git, dir, {
     ...now,
-    ...(isBots ? { by: 'bot', ways: joinUsed(had.ways, now.ways) } : {}),
+    by: 'bot',
+    ways: joinUsed(had.ways, now.ways),
+    ...(given.length ? { given } : {}),
   });
 }
 
 /**
- * Writes how the work ended into the use this computer kept of it. An end is final: false when it has one, or when
- * there is no use. Run with the brain's git held.
+ * Writes how the work ended, and what it cost, into the use this computer kept of it. An end is final: false when it has
+ * one, or when there is no use. Run with the brain's git held.
  */
 export async function endUse(
   git: Git,
@@ -529,10 +536,18 @@ export async function endUse(
   install: string,
   end: WayEnd,
   at: string,
+  figures?: WorkFigures,
 ): Promise<boolean> {
   const use = await readUse(dir, work, install);
   if (!use || use.end !== null) return false;
-  return putUse(git, dir, { ...use, work, install, end, endAt: at });
+  return putUse(git, dir, {
+    ...use,
+    ...figures,
+    work,
+    install,
+    end,
+    endAt: at,
+  });
 }
 
 /** The top of a page's text, to be changed, and what is under it; null when it cannot be read. */
