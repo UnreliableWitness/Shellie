@@ -21,6 +21,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from './brainCommits';
 import { scaffoldBrain } from './scaffold';
 import { OUTSIDE_EDIT_MESSAGE } from './scrub';
@@ -100,7 +101,9 @@ describe('brainActivity', () => {
     await commit(WAYS_LEARNED_MESSAGE, { 'sources/ways/x.json': '{}\n' });
     await commit(WAY_SET_MESSAGE, { [page]: 'b\n' });
     await commit(WAY_CHANGED_MESSAGE, { [page]: 'c\n' });
-    expect((await lines()).slice(0, 4)).toEqual([
+    await commit(WAYS_USED_MESSAGE, { 'sources/way-uses/x.json': '{}\n' });
+    expect((await lines()).slice(0, 5)).toEqual([
+      'You recorded how work went',
       `You changed a way [${page}]`,
       `You pinned or removed a way [${page}]`,
       'You learned ways of working',

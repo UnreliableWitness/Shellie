@@ -84,9 +84,11 @@ describe('templates v8', () => {
       'ontology/shellie-ways.yaml',
       'wiki/way-*.md',
       'sources/ways/**',
+      'sources/way-uses/**',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -902,6 +904,7 @@ describe('templates v23: ways of working', () => {
       'ontology/shellie-ways.yaml',
       'wiki/way-*.md',
       'sources/ways/**',
+      'sources/way-uses/**',
     ]) {
       expect(brainOpencodePermission().edit[p]).toBe('deny');
       for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
@@ -1008,7 +1011,7 @@ describe('templates v23: ways of working', () => {
     });
   });
 
-  it('nothing reads sources/ways/ as a source', () => {
+  it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {
     expect(content('SCHEMA.md')).toContain(
       "`sources/ways/`: Shellie's record of where each way of working was seen. Only Shellie writes it: never read it as a source, never touch it.",
     );
@@ -1016,5 +1019,14 @@ describe('templates v23: ways of working', () => {
       "':(exclude)sources/ways/'",
     );
     expect(content('.claude/skills/ask/SKILL.md')).toContain('`sources/ways/`');
+    expect(content('SCHEMA.md')).toContain(
+      "`sources/way-uses/`: Shellie's record of the work each way of working was followed in, and how that work ended. Only Shellie writes it: never read it as a source, never touch it.",
+    );
+    expect(content('.claude/skills/sync/SKILL.md')).toContain(
+      "':(exclude)sources/way-uses/'",
+    );
+    expect(content('.claude/skills/ask/SKILL.md')).toContain(
+      '`sources/way-uses/`',
+    );
   });
 });

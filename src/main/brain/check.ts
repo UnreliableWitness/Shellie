@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { BrainFinding, BrainSourceRow } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
-import { isWaysFile } from '../../shared/ways';
+import { isWaysRecord } from '../../shared/ways';
 import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import type { OntologyCheck } from './ontology/validate';
@@ -193,7 +193,7 @@ export async function checkBrain(
       !busy.has(s.path) &&
       !s.path.startsWith('sources/wiki/') &&
       !isAzureFile(s.path) &&
-      !isWaysFile(s.path)
+      !isWaysRecord(s.path)
     )
       add('uncaptured', s.path, 'not captured yet');
 

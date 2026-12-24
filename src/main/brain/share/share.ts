@@ -7,7 +7,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainSharing } from '../../../shared/brain';
 import { sleep } from '../../async';
 import { AZURE_DIR } from '../../../shared/brainAzure';
-import { WAYS_DIR } from '../../../shared/ways';
+import { WAY_USES_DIR, WAYS_DIR } from '../../../shared/ways';
 import {
   isFolderHome,
   isKeeper,
@@ -138,12 +138,13 @@ export type ShareResult =
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
-/** What /sync reads: sources/ and wiki/, not the Azure files or the record of ways (Shellie's own, never folded in). */
+/** What /sync reads: sources/ and wiki/, not the Azure files or the records of ways (Shellie's own, never folded in). */
 const SYNC_PATHS = [
   'sources/',
   'wiki/',
   `:(exclude)${AZURE_DIR}/`,
   `:(exclude)${WAYS_DIR}`,
+  `:(exclude)${WAY_USES_DIR}`,
 ];
 
 /**

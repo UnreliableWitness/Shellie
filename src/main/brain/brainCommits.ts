@@ -104,12 +104,14 @@ export const MAIL_DECISIONS_MESSAGE = 'Brain: mail decisions noted';
 export const MAIL_ATTACHMENTS_MESSAGE = 'Brain: mail attachments noted';
 
 /**
- * Ways of working (`wiki/way-*.md`, `sources/ways/`). None is a job subject `parseJobSubject` reads back, so a clash
- * never runs a session's reading again. Where a way was seen is person-free; what a person set, changed or let in is
+ * Ways of working (`wiki/way-*.md`, `sources/ways/`, `sources/way-uses/`). None is a job subject `parseJobSubject` reads back, so a clash
+ * never runs a session's reading again. Where a way was seen or used is person-free; what a person set, changed or let in is
  * not: it must not be lost in a clash.
  */
 /** Shellie kept where ways the brain has were seen (`jobSubject` of a ways job). */
 export const WAYS_LEARNED_MESSAGE = 'Brain: ways learned';
+/** Shellie kept in which work ways were followed, or how that work ended. */
+export const WAYS_USED_MESSAGE = 'Brain: ways used';
 /** A person pinned or removed a way, or took that back. */
 export const WAY_SET_MESSAGE = 'Brain: way set';
 /** A person changed a way's words. */
@@ -262,8 +264,9 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   // Read from Azure, and the choice of what to read: no person's text in either.
   AZURE_MESSAGE,
   AZURE_CONFIG_MESSAGE,
-  // Where ways were seen: Shellie's own record, no page.
+  // Where ways were seen and used: Shellie's own record, no page.
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 ]);
 export const isPersonFree = (subject: string) =>
   PERSON_FREE.has(subject.trim()) ||

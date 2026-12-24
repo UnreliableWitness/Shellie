@@ -280,17 +280,20 @@ describe('brainHealth', () => {
     expect(tidy.setAside.map((f) => f.page)).toEqual(['wiki/way-ask.md']);
   });
 
-  it('never counts or lists a file under sources/ways/ as not captured', async () => {
-    await write('sources/ways/item-1-aaaaaaaa.json', '{"format":1}\n');
-    await write(
-      'sources/ways/notes.md',
-      '---\ntitle: Notes\nsource_url: notes\ningested_at: 2026-11-03T09:00:00.000Z\ncontent_type: note\nsha256: x\n---\n\nNotes\n',
-    );
-    await commit('Brain: ways learned');
-    const h = await brainHealth(dir, git, today, false);
-    expect(h.uncaptured).toBe(0);
-    expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
-  });
+  it.each(['sources/ways/', 'sources/way-uses/'])(
+    'never counts or lists a file under %s as not captured',
+    async (own) => {
+      await write(`${own}item-1-aaaaaaaa.json`, '{"format":1}\n');
+      await write(
+        `${own}notes.md`,
+        '---\ntitle: Notes\nsource_url: notes\ningested_at: 2026-11-03T09:00:00.000Z\ncontent_type: note\nsha256: x\n---\n\nNotes\n',
+      );
+      await commit('Brain: ways learned');
+      const h = await brainHealth(dir, git, today, false);
+      expect(h.uncaptured).toBe(0);
+      expect(h.findings.some((f) => f.kind === 'uncaptured')).toBe(false);
+    },
+  );
 
   it('a raised conflict shows in Health findings, once, until settled', async () => {
     const at = '2026-11-10T08:00:00.000Z';

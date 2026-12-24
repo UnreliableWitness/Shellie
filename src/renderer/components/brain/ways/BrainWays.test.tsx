@@ -25,6 +25,8 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   ends: '',
   state: 'trying',
   setByPerson: false,
+  record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+  changed: null,
   loose: false,
   seenIn: [
     { work: 'item-1', title: 'Login page' },
@@ -171,6 +173,22 @@ describe('BrainWays: the ways', () => {
     expect(screen.getByText('When it is gone')).toBeInTheDocument();
     // Pinned ways and the like have no empty sections, and the words for a brain without ways are not there.
     expect(screen.queryByText(/A way of working is/)).toBeNull();
+  });
+
+  it('shows proven and doubtful ways in sections of their own', async () => {
+    setup(
+      view({
+        ways: [
+          way('sure', { state: 'proven' }),
+          way('shaky', { state: 'doubtful' }),
+        ],
+      }),
+    );
+    for (const [name, title] of [
+      ['Proven · 1', 'When it is sure'],
+      ['Doubtful · 1', 'When it is shaky'],
+    ])
+      expect(within(await section(name)).getByText(title)).toBeInTheDocument();
   });
 
   it('offers what fits each state', async () => {

@@ -3,7 +3,7 @@
  * `type: shellieRepository`) and its project module are changed only by a person, through Shellie. The agents'
  * permission rules deny them by path during the run; this check is the second line, by type: a run that changed,
  * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back. So is a run that
- * touched a way of working: its page, or Shellie's record of where it was seen.
+ * touched a way of working: its page, or Shellie's records of where it was seen and used.
  */
 import fs from 'node:fs/promises';
 import {
@@ -16,8 +16,9 @@ import { RELATIONS_FILE } from '../../shared/projectRelations';
 import {
   isWayPage,
   isWayPath,
-  isWaysFile,
+  isWaysRecord,
   SightingSchema,
+  WAY_USES_DIR,
   WAYS_DIR,
 } from '../../shared/ways';
 import type { GitClient } from '../services/GitClient';
@@ -27,6 +28,9 @@ import { absPath, JOB_OUTPUT } from './paths';
 import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from './templates';
 
 type Git = Pick<GitClient, 'run'>;
+
+/** Shellie's records of ways: where each was seen, and the work it was followed in. */
+const WAY_RECORDS = [WAYS_DIR, WAY_USES_DIR];
 
 /** Shellie's kind of a page's text (by its `type:`), or null for any other page, a missing one or one with no front matter. */
 export function shellieKindOf(text: string | null): ShelliePageType | null {
@@ -168,14 +172,14 @@ export async function onlyWayPages(
 
 /**
  * The paths Shellie guards that differ from the last commit: the wiki, its project module, the suggestions file and
- * the record of where ways were seen.
+ * the records of where ways were seen and used.
  */
 const guarded = (git: Git, dir: string) =>
   changedUnder(git, dir, [
     'wiki',
     PROJECT_MODULE_PATH,
     RELATIONS_FILE,
-    WAYS_DIR,
+    ...WAY_RECORDS,
   ]);
 
 /**
@@ -216,19 +220,20 @@ export async function shellieEditOf(
 }
 
 /**
- * Why the run may not be kept: it changed, added or removed a way of working's page or anything in Shellie's record of
- * where ways were seen; null when it did not. A page is a way when the last commit or the file now says so: a brain's
- * own page with such a name is not guarded. `changed`: the paths that differ from the last commit (read when not
- * given).
+ * Why the run may not be kept: it changed, added or removed a way of working's page or anything in Shellie's records of
+ * where ways were seen and used; null when it did not. A page is a way when the last commit or the file now says so: a
+ * brain's own page with such a name is not guarded. `changed`: the paths that differ from the last commit (read when
+ * not given).
  */
 export async function wayEditOf(
   git: Git,
   dir: string,
   changed?: string[],
 ): Promise<string | null> {
-  const looked = changed ?? (await changedUnder(git, dir, ['wiki', WAYS_DIR]));
+  const looked =
+    changed ?? (await changedUnder(git, dir, ['wiki', ...WAY_RECORDS]));
   const pages = looked.filter((p) => isWayPath(p.toLowerCase()));
-  let touched = looked.some(isWaysFile);
+  let touched = looked.some(isWaysRecord);
   if (!touched) {
     const befores = await headTexts(git, dir, pages);
     for (const p of pages)
@@ -278,13 +283,14 @@ export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
   withBrainGit(dir, () => putBackSuggestionsHeld(git, dir));
 
 /**
- * A change under `sources/ways/` that is not committed is no one's to keep: only Shellie writes there, and commits at
- * once, so it is a write cut off (Shellie was closed) or a stray one. It is set aside in the brain's git (a stash), with
- * the new way pages such a sighting names (`keepLearned` writes the sighting first): they are not a person's edit. Run
- * before outside edits are committed, so the guard after a job judges only the job. Call under the brain's git lock.
+ * A change under `sources/ways/` or `sources/way-uses/` that is not committed is no one's to keep: only Shellie
+ * writes there, and commits at once, so it is a write cut off (Shellie was closed) or a stray one. It is set aside in
+ * the brain's git (a stash), with the new way pages such a sighting names (`keepLearned` writes the sighting first):
+ * they are not a person's edit. Run before outside edits are committed, so the guard after a job judges only the job.
+ * Call under the brain's git lock.
  */
 export async function putBackWays(git: Git, dir: string): Promise<void> {
-  const stray = await changedUnder(git, dir, [WAYS_DIR]);
+  const stray = await changedUnder(git, dir, WAY_RECORDS);
   if (!stray.length) return;
   const named = new Set<string>();
   for (const p of stray) {
@@ -303,8 +309,8 @@ export async function putBackWays(git: Git, dir: string): Promise<void> {
   // Unstaged first: a stash refuses a path whose deletion is staged, and one staged as new that is gone from disk.
   await git.run(dir, ['--literal-pathspecs', 'reset', '-q', '--', ...aside]);
   const own = new Set(aside);
-  const left = (await changedUnder(git, dir, ['wiki', WAYS_DIR])).filter((p) =>
-    own.has(p),
+  const left = (await changedUnder(git, dir, ['wiki', ...WAY_RECORDS])).filter(
+    (p) => own.has(p),
   );
   if (!left.length) return;
   await git.run(dir, [
@@ -324,7 +330,7 @@ export async function putBackWays(git: Git, dir: string): Promise<void> {
 
 /**
  * The runner's check before a job's commit: when the run touched one of Shellie's pages, its module or a way of
- * working, everything the run wrote (the job's output paths, the module and the record of ways) is set aside in the
+ * working, everything the run wrote (the job's output paths, the module and the records of ways) is set aside in the
  * brain's git (a stash, as a stopped job's output is, so a hand edit made meanwhile can be got back) and the job fails
  * with one sentence. Runs under the brain's git lock.
  */
@@ -341,7 +347,7 @@ export function refuseShellieEdits(git: Git, dir: string): Promise<void> {
     const changed = await changedUnder(git, dir, [
       ...JOB_OUTPUT,
       PROJECT_MODULE_PATH,
-      WAYS_DIR,
+      ...WAY_RECORDS,
     ]);
     if (changed.length)
       await git.run(dir, [

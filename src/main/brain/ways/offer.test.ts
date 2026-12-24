@@ -18,6 +18,8 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   ends: '',
   state: 'trying',
   setByPerson: false,
+  record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+  changed: null,
   seenIn: [],
   loose: false,
   ...over,
@@ -26,6 +28,14 @@ const pagesOf = (ways: WayRow[], ...texts: string[]) =>
   waysFor(ways, texts).map((w) => w.page);
 
 describe('waysFor', () => {
+  it('still gives a proven way', () => {
+    const given = waysFor(
+      [way('billing-export', { state: 'proven' })],
+      ['Fix the billing export'],
+    );
+    expect(given.map((w) => w.as)).toEqual(['try']);
+  });
+
   it('gives a pinned way before one being tried that fits better', () => {
     const given = waysFor(
       [

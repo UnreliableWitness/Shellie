@@ -193,6 +193,7 @@ describe('checkBrain', () => {
         row('sources/wiki/Page.md', '2026-11-01T00:00:00Z', false),
         row('sources/azure/prod/overview.md', '2026-11-01T00:00:00Z', false),
         row('sources/ways/item-1-aaaaaaaa.md', '2026-11-01T00:00:00Z', false),
+        row('sources/way-uses/item-1-a.md', '2026-11-01T00:00:00Z', false),
         row('sources/b.md', '2026-11-01T00:00:00Z', true),
       ],
       null,

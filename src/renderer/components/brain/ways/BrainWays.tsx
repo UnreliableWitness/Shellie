@@ -11,7 +11,9 @@ import { changeDraft } from './wayWords';
 
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
+  ['proven', 'Proven'],
   ['trying', 'Worth trying'],
+  ['doubtful', 'Doubtful'],
   ['removed', 'Removed'],
 ];
 

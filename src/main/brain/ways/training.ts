@@ -519,7 +519,10 @@ export function createWaysActions(
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
         for (const [page, words] of changes)
-          await saveWay(d.git, b.path, page, words, today);
+          await saveWay(d.git, b.path, page, words, {
+            today,
+            at: at.toISOString(),
+          });
         const written = await keepLearnedMany(d.git, b.path, {
           install,
           today,
@@ -568,8 +571,12 @@ export function createWaysActions(
     save: async (b: AboutBrain, page: string, way: WayWords): Promise<void> => {
       const rel = wayPage(page);
       const words = sentWords(way);
+      const at = d.now();
       await withBrainGit(b.path, () =>
-        saveWay(d.git, b.path, rel, words, dayKey(d.now())),
+        saveWay(d.git, b.path, rel, words, {
+          today: dayKey(at),
+          at: at.toISOString(),
+        }),
       );
       event('changed', { ways: 1 });
     },

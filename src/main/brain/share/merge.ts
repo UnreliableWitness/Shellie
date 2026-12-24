@@ -48,7 +48,8 @@ import {
 } from '../templates';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { MAIL_DECISIONS_FILE, mailDecisionsOf } from '../mailDecisions';
-import { isWaysFile } from '../../../shared/ways';
+import { isWaysFile, isWayUseFile, outranks } from '../../../shared/ways';
+import { useOf } from '../ways/store';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
 import { REDACTED, redactValues } from '../scrub';
@@ -318,6 +319,7 @@ const PATH_RULES: [
   // the next read rewrites the file from Azure; the read after a sync that merged puts it right.
   [isAzureFile, (_, c) => c.take('theirs')],
   [isWaysFile, resolveSighting],
+  [isWayUseFile, resolveUse],
   [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
@@ -535,6 +537,18 @@ async function resolveSighting(_: string, c: Conflict): Promise<void> {
   };
   const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
   await c.take(waysIn(ours) > waysIn(theirs) ? 'ours' : 'theirs');
+}
+
+/**
+ * Shellie's record of the work ways were followed in, one file per piece of work and computer: the side that says how
+ * the work ended, else the newer, the server's when they are equal. A side that cannot be read, or removed the file,
+ * loses.
+ */
+async function resolveUse(_: string, c: Conflict): Promise<void> {
+  const [ours, theirs] = (await Promise.all([c.stage(2), c.stage(3)])).map(
+    useOf,
+  );
+  await c.take(ours && (!theirs || outranks(ours, theirs)) ? 'ours' : 'theirs');
 }
 
 /** `ontology/<name>.yaml` of the brain's own: Shellie's modules are template files and have their own rule. */

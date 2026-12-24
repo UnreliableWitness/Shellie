@@ -234,6 +234,7 @@ describe('BrainPage', () => {
   it.each([
     'sources/azure/production/ca-orders-api.md',
     'sources/ways/notes.md',
+    'sources/way-uses/notes.md',
   ])(
     'with the rail: %s, a file Shellie keeps, cannot be removed',
     async (own) => {

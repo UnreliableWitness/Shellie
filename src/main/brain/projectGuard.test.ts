@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sightingFile, type Sighting } from '../../shared/ways';
+import { sightingFile, useFile, type Sighting } from '../../shared/ways';
 import { GitClient } from '../services/GitClient';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from './brainHandlers';
 import {
@@ -13,6 +13,7 @@ import {
 } from './projectGuard';
 import { scaffoldBrain } from './scaffold';
 import { PROJECT_MODULE_PATH } from './templates';
+import { keepUse } from './ways/store';
 
 const git = new GitClient();
 let dir: string;
@@ -101,6 +102,7 @@ describe('refuseShellieEdits', () => {
     for (const rel of [
       'wiki/way-ask.md',
       'sources/ways/item-1-aaaaaaaa.json',
+      'sources/way-uses/item-1-aaaaaaaa.json',
     ]) {
       await write(rel, '---\ntype: shellieWay\n---\nx\n');
       await write('wiki/subject-billing.md', ordinary('Billing', 'Changed.\n'));
@@ -111,7 +113,25 @@ describe('refuseShellieEdits', () => {
       expect(await read('wiki/subject-billing.md')).toBe(ordinary('Billing'));
       expect(await status()).toBe('');
     }
-    expect(await stashes()).toHaveLength(2);
+    expect(await stashes()).toHaveLength(3);
+  });
+
+  it("keeps Shellie's own commit of how a way was used", async () => {
+    await keepUse(git, dir, {
+      format: 1,
+      work: 'item-1',
+      title: 'Bug 1',
+      at: '2026-12-24T09:00:00.000Z',
+      install: 'aaaaaaaa-1111',
+      by: 'person',
+      ways: [{ page: 'wiki/way-ask.md', steps: [1], of: 2 }],
+      end: null,
+      endAt: null,
+    });
+    await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
+    expect(await exists(useFile('item-1', 'aaaaaaaa-1111'))).toBe(true);
+    expect(await status()).toBe('');
+    expect(await stashes()).toEqual([]);
   });
 
   it("keeps a run that changed a brain's own page with a way's name, or made one", async () => {
@@ -241,6 +261,14 @@ describe('a record of ways left uncommitted before a job', () => {
     await write('wiki/subject-billing.md', ordinary('Billing', 'New.\n'));
     await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
     expect(await read('wiki/subject-billing.md')).toContain('New.');
+  });
+
+  it('sets aside a record of how ways were used too', async () => {
+    const used = useFile('item-1', 'aaaaaaaa-1111');
+    await write(used, '{');
+    await beforeJob();
+    expect(await exists(used)).toBe(false);
+    expect(await stashes()).toHaveLength(1);
   });
 
   it('puts a changed and a removed record back as committed', async () => {

@@ -1,33 +1,41 @@
 /**
  * The ways of working a brain keeps: a page per way (`wiki/way-<slug>.md`) and Shellie's record of where each was seen
- * (`sources/ways/`, one file per piece of work and computer). How often a way was seen is counted when read, so two
- * computers never write the same file. What writes here commits its own files alone; run it with the brain's git held
+ * (`sources/ways/`) and of the work each was followed in (`sources/way-uses/`), one file per piece of work and computer.
+ * How often a way was seen and how its work ended is counted when read, so two computers never write the same file. What writes here commits its own files alone; run it with the brain's git held
  * (`withBrainGit`), which nothing here takes itself.
  */
 import fs from 'node:fs/promises';
 import { isMap, parseDocument, stringify, type Document } from 'yaml';
+import type { ZodType } from 'zod';
 import { split } from '../../../shared/projectPages';
 import { compareNames } from '../../../shared/text';
 import {
   installPart,
   isWayPage,
   isWayPath,
+  onePerWork,
   sightingFile,
   SightingSchema,
   readsAsSteps,
   saysWhen,
   stepsOf,
   stepsText,
+  useFile,
   WAY_LIMITS,
+  WAY_USES_DIR,
   wayLine,
   WAYS_DIR,
+  wayRecord,
   waySlug,
   wayState,
   wayTitle,
   WAY_TYPE,
+  WayUseSchema,
   type Sighting,
+  type WayEnd,
   type WayRow,
   type WayStep,
+  type WayUse,
   type WayWords,
 } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
@@ -36,6 +44,7 @@ import {
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
+  WAYS_USED_MESSAGE,
 } from '../brainCommits';
 import { mapAtOnce } from '../fileCache';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
@@ -78,32 +87,50 @@ const namesIn = (dir: string, rel: string): Promise<string[]> =>
 const wayPaths = async (dir: string): Promise<string[]> =>
   (await namesIn(dir, 'wiki')).map((n) => `wiki/${n}`).filter(isWayPath);
 
-/** The sighting in a file's text; null when it is none this Shellie can read. */
-function sightingOf(text: string | null): Sighting | null {
-  if (text === null) return null;
-  try {
-    return SightingSchema.safeParse(JSON.parse(text)).data ?? null;
-  } catch {
-    return null;
-  }
-}
+/** Reads a record from a file's text; null when it is none this Shellie can read. */
+const recordOf =
+  <T>(schema: ZodType<T>) =>
+  (text: string | null): T | null => {
+    if (text === null) return null;
+    try {
+      return schema.safeParse(JSON.parse(text)).data ?? null;
+    } catch {
+      return null;
+    }
+  };
+const sightingOf = recordOf(SightingSchema);
+/** The use in a file's text; null when it is none this Shellie can read. */
+export const useOf = recordOf(WayUseSchema);
 
-/** Where ways were seen, by file name; a file that cannot be read is skipped. */
-export async function readSightings(dir: string): Promise<Sighting[]> {
-  const names = (await namesIn(dir, WAYS_DIR).catch(() => []))
+/** The records in a folder, by file name; a file that cannot be read is skipped. */
+async function readRecords<T>(
+  dir: string,
+  folder: string,
+  of: (text: string | null) => T | null,
+): Promise<T[]> {
+  const names = (await namesIn(dir, folder).catch(() => []))
     .filter((n) => n.endsWith('.json'))
     .sort();
   const read = await mapAtOnce(names, async (n) =>
-    sightingOf(await readText(dir, `${WAYS_DIR}${n}`).catch(() => null)),
+    of(await readText(dir, `${folder}${n}`).catch(() => null)),
   );
-  return read.filter((s) => s !== null);
+  return read.filter((r) => r !== null);
 }
 
-/** The brain's ways, by path, each with the pieces of work it was seen in; a page that cannot be read is left out. */
+/** Where ways were seen, by file name; a file that cannot be read is skipped. */
+export const readSightings = (dir: string): Promise<Sighting[]> =>
+  readRecords(dir, WAYS_DIR, sightingOf);
+
+/** The work ways were followed in, each piece once (`onePerWork`); a file that cannot be read is skipped. */
+export const readUses = async (dir: string): Promise<WayUse[]> =>
+  onePerWork(await readRecords(dir, WAY_USES_DIR, useOf));
+
+/** The brain's ways, by path, each with the pieces of work it was seen in and its record; a page that cannot be read is left out. */
 export async function readWays(dir: string): Promise<WayRow[]> {
-  const [pages, sightings] = await Promise.all([
+  const [pages, sightings, uses] = await Promise.all([
     wayPaths(dir).catch(() => []),
     readSightings(dir),
+    readUses(dir),
   ]);
   // page -> work -> its title: one piece of work on two computers counts once.
   const seen = new Map<string, Map<string, string>>();
@@ -119,13 +146,17 @@ export async function readWays(dir: string): Promise<WayRow[]> {
     const { data, body } = splitFrontmatter(text);
     if (data === null || !isWay(page, data)) return null;
     const works = seen.get(page) ?? new Map<string, string>();
+    const steps = stepsOf(body);
+    const changed = str(data.changed);
     return {
       page,
       title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
       when: str(data.when) ?? '',
-      steps: stepsOf(body),
+      steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data)),
+      state: wayState(setOf(data), uses, page, changed),
+      record: wayRecord(page, steps.length, uses),
+      changed,
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
       loose: !readsAsSteps(body),
@@ -328,6 +359,41 @@ export async function keepLearned(
   return kept.ways;
 }
 
+/** Writes a use in a commit of its own; false when its file says the same. */
+async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
+  const file = useFile(use.work, use.install);
+  const text = (u: WayUse) => `${JSON.stringify(u, null, 2)}\n`;
+  const next = text({ ...use, install: installPart(use.install) });
+  const now = useOf(await readText(dir, file));
+  if (now && text(now) === next) return false;
+  await writeAndCommit(git, dir, new Map([[file, next]]), WAYS_USED_MESSAGE);
+  return true;
+}
+
+/**
+ * Keeps in which work ways were followed, in place of what this computer kept for that work before. False when nothing
+ * changed. Run with the brain's git held.
+ */
+export const keepUse = (git: Git, dir: string, use: WayUse): Promise<boolean> =>
+  putUse(git, dir, WayUseSchema.parse(use));
+
+/**
+ * Writes how the work ended into the use this computer kept of it. False when there is none, or it has that end: the
+ * first time stays. Run with the brain's git held.
+ */
+export async function endUse(
+  git: Git,
+  dir: string,
+  work: string,
+  install: string,
+  end: WayEnd,
+  at: string,
+): Promise<boolean> {
+  const use = useOf(await readText(dir, useFile(work, install)));
+  if (!use || use.end === end) return false;
+  return putUse(git, dir, { ...use, work, install, end, endAt: at });
+}
+
 /** Changes a way's page (its front matter, and its text when `change` returns one) and commits it alone. */
 async function changeWay(
   git: Git,
@@ -369,13 +435,16 @@ export const setWay = (
     else front.set('set', set);
   });
 
-/** A person changes a way's words, which Shellie never rewrites after. Run with the brain's git held. */
+/**
+ * A person changes a way's words, or takes a proposed change: Shellie never rewrites them after, and bad ends of work
+ * done before `at` no longer make the way doubtful. Run with the brain's git held.
+ */
 export async function saveWay(
   git: Git,
   dir: string,
   page: string,
   w: WayWords,
-  today: string,
+  { today, at }: Pick<LearnedHow, 'today' | 'at'>,
 ): Promise<void> {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -388,6 +457,7 @@ export async function saveWay(
     if (ends) front.set('ends', ends);
     else front.delete('ends');
     front.set('last_updated', today);
+    front.set('changed', at);
     front.set('setBy', 'person');
     return steps;
   });

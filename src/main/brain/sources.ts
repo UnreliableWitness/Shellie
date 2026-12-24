@@ -7,7 +7,7 @@ import type {
   SourceType,
 } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
-import { isWaysFile } from '../../shared/ways';
+import { isWaysRecord } from '../../shared/ways';
 import { errorMessage } from '../../shared/errors';
 import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
@@ -597,7 +597,7 @@ export async function removeSource(
     throw new Error('Only a source outside the wiki mirror can be removed');
   // Shellie writes and removes these by itself on each read; the environment is what a person removes.
   if (isAzureFile(rel)) throw new Error(AZURE_NOT_REMOVED);
-  if (isWaysFile(rel)) throw new Error(WAYS_NOT_REMOVED);
+  if (isWaysRecord(rel)) throw new Error(WAYS_NOT_REMOVED);
   if (!(await isFile(absPath(brainDir, rel))))
     throw new Error(`No source ${rel}`);
   const dir = path.posix.dirname(rel);
