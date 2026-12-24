@@ -1,15 +1,38 @@
 import type { BotPrVersion } from '../../shared/botTracker';
 
 /**
- * Whether a push came after one of the times something was asked on a pull request. The versions are read only when
+ * Those of `asked`, things asked on a pull request at a time, that a push came after. The versions are read only when
  * something was asked; when that read fails, so does this: the caller asks again later rather than take a guess.
  */
-export async function pushedAfter(
-  askedAt: string[],
+export async function followedByPush<T extends { at: string }>(
+  asked: T[],
   versions: () => Promise<BotPrVersion[]>,
-): Promise<boolean> {
-  const times = askedAt.map((t) => Date.parse(t)).filter((t) => !isNaN(t));
-  if (times.length === 0) return false;
-  const first = times.reduce((a, b) => Math.min(a, b));
-  return (await versions()).some((v) => Date.parse(v.createdAt) > first);
+): Promise<T[]> {
+  if (asked.every((a) => isNaN(Date.parse(a.at)))) return [];
+  const pushed = (await versions()).map((v) => Date.parse(v.createdAt));
+  return asked.filter((a) => pushed.some((t) => t > Date.parse(a.at)));
+}
+
+/** The most comments of a pull request given with their text, and the most of each. */
+const COMMENTS_MAX = 30;
+const TEXT_MAX = 1000;
+
+/**
+ * The comments as `PullsPart.reviewed` gives them: of `said`, those with words that led to a change, which of a
+ * merged pull request are the ones a push followed and of one closed without merging all of them. Oldest first.
+ * The text is private: never log it.
+ */
+export async function reviewedOf(
+  said: { at: string; text: string; file: string | null }[],
+  merged: boolean,
+  versions: () => Promise<BotPrVersion[]>,
+): Promise<{ text: string; file: string | null }[]> {
+  const worded = said
+    .map((c) => ({ ...c, text: c.text.trim() }))
+    .filter((c) => c.text);
+  const led = merged ? await followedByPush(worded, versions) : worded;
+  return led
+    .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0))
+    .slice(0, COMMENTS_MAX)
+    .map((c) => ({ text: c.text.slice(0, TEXT_MAX), file: c.file }));
 }

@@ -3,6 +3,7 @@ import {
   AdoError,
   type AdoClient,
   type RawPrComment,
+  type RawPrCommentText,
   type RawPrDetail,
 } from '../../services/AdoClient';
 import type { BotPrVersion } from '../../../shared/botTracker';
@@ -53,6 +54,7 @@ function makeClient() {
     pullRequestThreads: vi.fn(async () => [] as unknown[]),
     pullRequestDetail: vi.fn(async () => detail()),
     pullRequestComments: vi.fn(async () => [] as RawPrComment[]),
+    pullRequestCommentTexts: vi.fn(async () => [] as RawPrCommentText[]),
     pullRequestVersions: vi.fn(async () => [version(1, 9)]),
   };
 }
@@ -435,5 +437,82 @@ describe('azurePulls.ended', () => {
     const e = new AdoError('http', '/x', 'no', 500);
     client.pullRequestComments.mockRejectedValue(e);
     await expect(ended()).rejects.toBe(e);
+  });
+});
+
+describe('azurePulls.reviewed', () => {
+  const repo = { place: 'P', name: 'web' };
+  const reviewed = (o?: { authorCounts?: boolean }) =>
+    pulls.reviewed(repo, { id: 9, repositoryId: 'r1' }, o);
+  const comment = (over: Partial<RawPrCommentText> = {}): RawPrCommentText => ({
+    authorId: 'ann',
+    publishedAt: at(11),
+    byShellie: false,
+    text: 'Made-up words',
+    file: '/src/made-up.ts',
+    ...over,
+  });
+  const ending = (status: 'active' | 'completed' | 'abandoned') =>
+    client.pullRequestDetail.mockResolvedValue(detail({ status }));
+  const said = (...comments: RawPrCommentText[]) =>
+    client.pullRequestCommentTexts.mockResolvedValue(comments);
+  const pushedAt = (...hours: number[]) =>
+    client.pullRequestVersions.mockResolvedValue(
+      hours.map((h, i) => version(i + 1, h)),
+    );
+  const one = { text: 'Made-up words', file: '/src/made-up.ts' };
+
+  it('gives a comment a push followed, with its file', async () => {
+    ending('completed');
+    said(comment());
+    pushedAt(9, 12);
+    expect(await reviewed()).toEqual([one]);
+    expect(client.pullRequestCommentTexts).toHaveBeenCalledWith('P', 'r1', 9);
+  });
+
+  it('leaves out a comment no push followed, unless it was abandoned', async () => {
+    said(comment());
+    pushedAt(9, 11);
+    ending('completed');
+    expect(await reviewed()).toEqual([]);
+    client.pullRequestVersions.mockClear();
+    ending('abandoned');
+    expect(await reviewed()).toEqual([one]);
+    expect(client.pullRequestVersions).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing of an open pull request, without reading comments', async () => {
+    ending('active');
+    expect(await reviewed()).toEqual([]);
+    expect(client.pullRequestCommentTexts).not.toHaveBeenCalled();
+  });
+
+  it('never gives a Shellie bot’s comment, the author’s only when they count', async () => {
+    ending('abandoned');
+    said(
+      comment({ byShellie: true, authorId: 'author' }),
+      comment({ authorId: 'author', text: 'My own words', file: null }),
+    );
+    expect(await reviewed()).toEqual([]);
+    expect(await reviewed({ authorCounts: true })).toEqual([
+      { text: 'My own words', file: null },
+    ]);
+  });
+
+  it('gives the oldest 30, trimmed, cut at 1,000 characters, none empty', async () => {
+    ending('abandoned');
+    said(
+      comment({ publishedAt: at(20), text: 'last' }),
+      comment({ publishedAt: at(10), text: '  \n ' }),
+      comment({ publishedAt: at(11), text: ` ${'x'.repeat(1200)} ` }),
+      ...Array.from({ length: 29 }, (_, i) =>
+        comment({ publishedAt: at(12), text: `n${i}` }),
+      ),
+    );
+    const got = await reviewed();
+    expect(got).toHaveLength(30);
+    expect(got[0].text).toBe('x'.repeat(1000));
+    expect(got[1].text).toBe('n0');
+    expect(got[29].text).toBe('n28');
   });
 });

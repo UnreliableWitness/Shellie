@@ -328,6 +328,12 @@ export type RawPrComment = {
   byShellie: boolean;
 };
 
+/** The same comment with its words and the file of its thread. The text stays on this computer: never log it. */
+export type RawPrCommentText = RawPrComment & {
+  text: string;
+  file: string | null;
+};
+
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 /** An active pull request as the list API returns it; only the fields Home reads. */
@@ -2351,6 +2357,16 @@ export class AdoClient {
     repositoryId: string,
     prId: number,
   ): Promise<RawPrComment[]> {
+    const all = await this.pullRequestCommentTexts(project, repositoryId, prId);
+    return all.map(({ text: _t, file: _f, ...c }) => c);
+  }
+
+  /** The comments of `pullRequestComments`, with their text and file. */
+  async pullRequestCommentTexts(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<RawPrCommentText[]> {
     const data = await this.request<{ value?: Json[] }>(
       `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
       {},
@@ -2358,13 +2374,21 @@ export class AdoClient {
     );
     return (data.value ?? [])
       .filter((t) => t.isDeleted !== true)
-      .flatMap((t) => (Array.isArray(t.comments) ? (t.comments as Json[]) : []))
-      .filter((c) => c.isDeleted !== true && c.commentType !== 'system')
-      .map((c) => ({
-        authorId: str((c.author as Json | undefined)?.id) ?? '',
-        publishedAt: str(c.publishedDate) ?? '',
-        byShellie: isAnyBotComment(str(c.content) ?? ''),
-      }));
+      .flatMap((t) => {
+        const file = str((t.threadContext as Json | undefined)?.filePath);
+        return (Array.isArray(t.comments) ? (t.comments as Json[]) : [])
+          .filter((c) => c.isDeleted !== true && c.commentType !== 'system')
+          .map((c) => {
+            const text = str(c.content) ?? '';
+            return {
+              authorId: str((c.author as Json | undefined)?.id) ?? '',
+              publishedAt: str(c.publishedDate) ?? '',
+              byShellie: isAnyBotComment(text),
+              text,
+              file,
+            };
+          });
+      });
   }
 
   async createPullRequest(

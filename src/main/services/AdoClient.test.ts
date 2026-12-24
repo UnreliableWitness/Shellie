@@ -2047,6 +2047,38 @@ describe('AdoClient pull request pulse reads', () => {
     ]);
   });
 
+  it('gives the comments with their text and the thread’s file when asked', async () => {
+    server.route('GET', `${PR}/9/threads`, {
+      body: {
+        value: [
+          {
+            threadContext: { filePath: '/src/made-up.ts' },
+            comments: [
+              {
+                author: { id: 'ann' },
+                publishedDate: '2026-12-16T11:00:00Z',
+                commentType: 'text',
+                content: 'Made-up words',
+              },
+              { isDeleted: true, content: 'Gone' },
+              { commentType: 'system', content: 'Voted' },
+            ],
+          },
+          { isDeleted: true, comments: [{ content: 'Gone' }] },
+        ],
+      },
+    });
+    expect(await client.pullRequestCommentTexts('Shellie', 'r1', 9)).toEqual([
+      {
+        authorId: 'ann',
+        publishedAt: '2026-12-16T11:00:00Z',
+        byShellie: false,
+        text: 'Made-up words',
+        file: '/src/made-up.ts',
+      },
+    ]);
+  });
+
   it('names the Code scope when any of the four is denied', async () => {
     const reads: [string, () => Promise<unknown>][] = [
       [PR, () => client.pullRequestsForBranch('Shellie', 'r1', 'b')],

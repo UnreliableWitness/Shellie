@@ -3,13 +3,14 @@ import {
   type AdoClient,
   type RawHomePr,
   type RawPolicyEvaluation,
+  type RawPrComment,
   type RawPrStatus,
   type RawPrThread,
 } from '../../services/AdoClient';
 import { prWebUrl } from '../../services/azureRepos';
 import type { HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
-import { pushedAfter } from '../changeAsked';
+import { followedByPush, reviewedOf } from '../changeAsked';
 import { pickPr, toPrPulse } from './prPulse';
 
 /** Asks once and keeps the answer; a failed ask is dropped, so the next call asks again. */
@@ -119,6 +120,19 @@ export function azurePulls(
     isDraft: raw.isDraft,
   });
 
+  /** The comments that count for `ended` and `reviewed`: by others than the author (or them too), never a bot's. */
+  const countedOf = <T extends RawPrComment>(
+    comments: T[],
+    counts: (authorId: string) => boolean,
+  ) =>
+    comments
+      .filter((c) => !c.byShellie && counts(c.authorId))
+      .map((c) => ({ ...c, at: c.publishedAt }));
+  const counting =
+    (pr: { createdById: string | null }, authorCounts: boolean) =>
+    (id: string | null) =>
+      authorCounts || id !== pr.createdById;
+
   return {
     findOpen: (repo, branch) =>
       withRepositoryId(repo, async (id) => {
@@ -161,8 +175,7 @@ export function azurePulls(
       const at = [repo.place, pull.repositoryId, pull.id] as const;
       const pr = await client.pullRequestDetail(...at);
       if (pr.status !== 'completed') return { status: pr.status };
-      const counts = (id: string | null) =>
-        authorCounts || id !== pr.createdById;
+      const counts = counting(pr, authorCounts);
       // A group's vote repeats the vote of a member, who is a reviewer too.
       const stands = pr.reviewers.some(
         (r) =>
@@ -171,16 +184,24 @@ export function azurePulls(
           ['changes-asked', 'rejected'].includes(voteOf(r.vote)),
       );
       if (stands) return { status: 'completed', asked: true };
-      const asked = (await client.pullRequestComments(...at)).filter(
-        (c) => !c.byShellie && counts(c.authorId),
+      const asked = await followedByPush(
+        countedOf(await client.pullRequestComments(...at), counts),
+        () => client.pullRequestVersions(...at),
       );
-      return {
-        status: 'completed',
-        asked: await pushedAfter(
-          asked.map((c) => c.publishedAt),
-          () => client.pullRequestVersions(...at),
+      return { status: 'completed', asked: asked.length > 0 };
+    },
+    reviewed: async (repo, pull, { authorCounts = false } = {}) => {
+      const at = [repo.place, pull.repositoryId, pull.id] as const;
+      const pr = await client.pullRequestDetail(...at);
+      if (pr.status === 'active') return [];
+      return reviewedOf(
+        countedOf(
+          await client.pullRequestCommentTexts(...at),
+          counting(pr, authorCounts),
         ),
-      };
+        pr.status === 'completed',
+        () => client.pullRequestVersions(...at),
+      );
     },
     pulse: async (repo, branch, openedAt, now) => {
       const who = me();
