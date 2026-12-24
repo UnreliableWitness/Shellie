@@ -477,6 +477,7 @@ describe('a sighting', () => {
     expect(WAY_LIMITS).toEqual({
       learned: 3,
       reviewed: 2,
+      reflected: 5,
       full: 3,
       named: 5,
       steps: 8,

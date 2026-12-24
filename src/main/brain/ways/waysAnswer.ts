@@ -11,9 +11,11 @@
 import { clip, oneLine } from '../../../shared/text';
 import {
   sameSteps,
+  sameWhen,
   saysWhen,
   WAY_LIMITS,
   withoutHidden,
+  type WayRow,
   type WayStep,
 } from '../../../shared/ways';
 import { quoteWho } from '../../dreams/evidence';
@@ -38,6 +40,12 @@ const zeroWidth = new RegExp(ZERO_WIDTH, 'g');
  */
 export const asPlainWords = (s: string): string =>
   s.replace(/`/g, "'").replace(/(?<!\w)@/g, `@${ZERO_WIDTH}`);
+
+/** The `ways` job's prompt with this argument, its texts as plain words. */
+export const waysPrompt = (argument: object): string =>
+  `/ways ${JSON.stringify(argument, (_key, v: unknown) =>
+    typeof v === 'string' ? asPlainWords(v) : v,
+  )}`;
 
 /** Text as a quote or a command is compared: the same whether it went through `asPlainWords` or not. */
 const comparable = (s: string): string =>
@@ -197,8 +205,8 @@ const wholeNumber = (v: unknown): number | null => {
   return typeof n === 'number' && Number.isInteger(n) ? n : null;
 };
 
-const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const fieldsOf = (v: unknown): Record<string, unknown> =>
+export const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+export const fieldsOf = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
 
 /**
@@ -386,6 +394,29 @@ function judgeOf(o: {
       steps,
     };
   };
+}
+
+/**
+ * Another `when` for a way of the brain, as the weekly look proposes it; null when it says nothing or the same, is too
+ * long, or has something between backticks that is in neither the way's `when` nor its steps. Also null for a way
+ * whose page does not read as steps: taking the new `when` writes the page anew, and would cut its text.
+ */
+export function sharperWhen(
+  words: unknown,
+  way: Pick<WayRow, 'when' | 'steps' | 'loose'>,
+): string | null {
+  const when = plain(words);
+  const own = [way.when, ...way.steps.flatMap((s) => [s.do, s.needs])].map(
+    (text, i): DigestLine => ({ n: i + 1, who: 'Ran', text }),
+  );
+  return !way.loose &&
+    way.steps.length > 0 &&
+    saysWhen(when) &&
+    when.length <= WAY_LIMITS.when &&
+    !sameWhen(comparable(when), comparable(way.when)) &&
+    isBacked(when, WAY_LIMITS.when, own)
+    ? when
+    : null;
 }
 
 /** The first `max` ways that hold. */

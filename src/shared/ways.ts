@@ -50,12 +50,13 @@ export const withoutHidden = (s: string): string =>
     .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 /**
- * How many ways are learned from a session and how many from a review, how many a task is given in `full` and how many only `named`, how many
+ * How many ways are learned from a session and how many from a review, how many proposals one weekly look at them makes, how many a task is given in `full` and how many only `named`, how many
  * steps a way has, and how long its words may be.
  */
 export const WAY_LIMITS = {
   learned: 3,
   reviewed: 2,
+  reflected: 5,
   full: 3,
   named: 5,
   steps: 8,
@@ -79,6 +80,12 @@ export const whenOf = (s: string): string =>
 /** Whether a `when` says anything: punctuation alone would give a way without a name. */
 export const saysWhen = (when: string): boolean =>
   /[\p{L}\p{N}]/u.test(whenOf(withoutHidden(when)));
+
+/** Whether two `when`s say the same, whatever their case, spacing and end marks. */
+export const sameWhen = (a: string, b: string): boolean => {
+  const [x, y] = [a, b].map((s) => whenOf(withoutHidden(s)).toLowerCase());
+  return x === y;
+};
 
 /** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
 export const wayLine = (s: string, max: number): string =>

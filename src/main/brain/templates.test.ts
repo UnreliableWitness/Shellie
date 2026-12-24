@@ -1,5 +1,6 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
-import type { WayStep } from '../../shared/ways';
+import type { WayRow, WayStep } from '../../shared/ways';
+import { reflectAnswer } from './ways/reflect';
 import { reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -1066,6 +1067,41 @@ describe('templates v23: ways of working', () => {
       },
       { known, when: '', ends: '', steps: [] },
     ]);
+  });
+
+  it('looks at all ways once a week, with an answer that Shellie keeps whole', () => {
+    expect(skill).toContain('`"only":"reflect"`');
+    expect(skill).toContain('At most 5 proposals');
+    expect(skill).toContain('a way with `"stays":true` is never in `drop`');
+    const json = [...skill.matchAll(/```json\n(.*)\n```/g)][2][1];
+    const { merge, sharper } = JSON.parse(json) as {
+      merge: { keep: string; drop: string[] }[];
+      sharper: { page: string; when: string }[];
+    };
+    expect(merge.length && sharper.length).toBeTruthy();
+    const pages = [
+      ...merge.flatMap((m) => [m.keep, ...m.drop]),
+      ...sharper.map((s) => s.page),
+    ];
+    const row = (page: string): WayRow => ({
+      page,
+      title: page,
+      when: 'something is wrong',
+      steps: [{ do: 'Look.', needs: '', outside: false }],
+      ends: '',
+      state: 'trying',
+      record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+      changed: null,
+      setByPerson: false,
+      seenIn: [],
+      into: null,
+      merged: [],
+      loose: false,
+    });
+    expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
+      merges: merge,
+      sharper: sharper.map((s) => ({ ...s, steps: null })),
+    });
   });
 
   it('nothing reads sources/ways/ or sources/way-uses/ as a source', () => {
