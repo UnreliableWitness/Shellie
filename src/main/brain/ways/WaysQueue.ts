@@ -185,11 +185,11 @@ export class WaysQueue {
     await this.change((f) => {
       queued = unreadOf(f, brainId, works);
       if (!queued.length) return;
+      // Of a training that has not ended, the work already read still counts. Before the new work is put in.
+      const goesOn = f.pending.some(isTraining(brainId));
       f.pending.push(
         ...structuredClone(queued).map((w) => ({ ...w, failures: 0 })),
       );
-      // Of a training that has not ended, the work already read still counts.
-      const goesOn = f.pending.some(isTraining(brainId));
       f.trained[brainId] =
         (goesOn ? (f.trained[brainId] ?? 0) : 0) + queued.length;
     });

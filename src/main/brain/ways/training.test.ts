@@ -7,6 +7,7 @@ import type { Repo, Task } from '../../../shared/types';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
+import { scaffoldBrain } from '../scaffold';
 import { readSightings, readWays, setWay } from './store';
 import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
 import { createWaysHooks } from './waysHooks';
@@ -303,6 +304,59 @@ describe('the training', () => {
     t.fail(t.jobs[4], 'out-of-usage');
     t.fail(t.jobs[5], 'out-of-usage');
     expect((await t.actions.view(one)).training.reason).toBe('usage');
+  });
+
+  it('counts from nothing after a training that finished', async () => {
+    const t = setup([
+      session({ id: 'a', branch: 'a' }),
+      session({ id: 'b', branch: 'b' }),
+    ]);
+    const one = brain('b1');
+    await t.actions.train(one);
+    await t.queue.done('b1', 'branch-a', ['a']);
+    await t.queue.done('b1', 'branch-b', ['b']);
+    expect(t.queue.training('b1')).toEqual({ waiting: 0, done: 2, of: 2 });
+    t.sessions.push(session({ id: 'c', branch: 'c' }));
+    await t.actions.train(one);
+    expect(t.queue.training('b1')).toEqual({ waiting: 1, done: 0, of: 1 });
+  });
+
+  it('starts on git’s word of now, never on the survey’s', async () => {
+    const loose = path.join(data, 'loose');
+    await fs.mkdir(loose);
+    const t = setup([session({ folder: loose, branch: 'x' })]);
+    // At the survey it is a worktree of the shop; then something else took its place.
+    const real = gitTopOf(git);
+    let inShop = true;
+    t.topOf.mockImplementation((folder) =>
+      real(folder === loose && inShop ? shop : folder),
+    );
+    expect((await t.actions.survey(brain('b1'))).work).toBe(1);
+    inShop = false;
+    expect(await t.actions.train(brain('b1'))).toEqual({ work: 0 });
+  });
+
+  it('neither lists nor gives by hand a brain Shellie no longer has', async () => {
+    const old = path.join(data, 'old-brain');
+    await scaffoldBrain(git, old, 'Old');
+    const loose = path.join(data, 'loose');
+    await fs.mkdir(loose);
+    const t = setup([
+      session({ folder: old }),
+      session({ folder: path.join(old, 'wiki') }),
+      session({ folder: path.join(old, 'gone', 'deep') }),
+      session({ folder: loose }),
+    ]);
+    const s = await t.actions.survey(brain('b1'));
+    expect(s.notPlaced.map((f) => f.folder)).toEqual([loose]);
+    await expect(t.actions.place(brain('b1'), old, true)).rejects.toThrow(
+      'it cannot be given by hand',
+    );
+    // One that became a brain after the survey too.
+    await scaffoldBrain(git, loose, 'New');
+    await expect(t.actions.place(brain('b1'), loose, true)).rejects.toThrow(
+      'it cannot be given by hand',
+    );
   });
 
   it('asks git about a folder once in ten minutes, but again after a failure', async () => {

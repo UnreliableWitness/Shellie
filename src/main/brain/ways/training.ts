@@ -3,6 +3,7 @@
  * the past sessions on this computer of the project's work (`WaysQueue.train`, a `ways` job per piece of work) and
  * puts what they showed aside; nothing of it goes into the brain before the person looked (`accept`).
  */
+import path from 'node:path';
 import type { Brain } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { clip, oneLine } from '../../../shared/text';
@@ -26,6 +27,7 @@ import { placeSessions } from '../../sessions/placeSessions';
 import { realFolders } from '../../sessions/realFolders';
 import { MIN_TYPED } from '../../sessions/workDigest';
 import { withBrainGit } from '../gitMutex';
+import { isBrainFolder } from '../scaffold';
 import { keepLearnedMany, readWays, saveWay, setWay } from './store';
 import type { createWaysHooks } from './waysHooks';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
@@ -107,6 +109,31 @@ function keptTops(topOf: TopOf, now: () => Date): TopOf {
   };
 }
 
+/**
+ * Whether a folder is in a brain, also one Shellie no longer lists (deleted, its folder kept): Shellie's own runs in
+ * it cannot be told from a person's any more. Of a folder that is gone, what is left above it is looked at; one that
+ * cannot be reached is no brain. Each folder is looked at once.
+ */
+function inAnyBrain(): (folder: string) => Promise<boolean> {
+  const real = realFolders();
+  const known = new Map<string, Promise<boolean>>();
+  const look = (dir: string): Promise<boolean> => {
+    let found = known.get(dir);
+    if (!found) {
+      const parent = path.dirname(dir);
+      found = isBrainFolder(dir).then(
+        (yes) => yes || (parent !== dir && look(parent)),
+      );
+      known.set(dir, found);
+    }
+    return found;
+  };
+  return async (folder) => {
+    const { nearest } = await real(folder);
+    return nearest !== null && look(nearest);
+  };
+}
+
 /** A way's words, to tell whether two say the same. */
 const wordsOf = (w: { when: string; do: string }): string =>
   `${oneLine(w.when)}\n${oneLine(w.do)}`;
@@ -133,7 +160,7 @@ export function createWaysActions(
 
   /** The folders the last survey of each brain listed: only those can be given to it. */
   const offered = new Map<string, TrainingSurvey['notPlaced']>();
-  const topOf = keptTops(d.topOf, d.now);
+  const keptTopOf = keptTops(d.topOf, d.now);
   let listing: Promise<FoundSession[]> | null = null;
   /** People's sessions with enough in them; one listing at a time, which every question meanwhile shares. */
   const peoples = (): Promise<FoundSession[]> =>
@@ -147,7 +174,7 @@ export function createWaysActions(
     }));
 
   /** The work of the brain's project on this computer, newest first, and the folders nobody placed. */
-  const gather = async (b: AboutBrain) => {
+  const gather = async (b: AboutBrain, topOf: TopOf) => {
     await d.queue.load();
     const found = await peoples();
     const brains = d.brains();
@@ -228,10 +255,13 @@ export function createWaysActions(
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
-      const [{ works, notPlaced, byId }, keeps] = await Promise.all([
-        gather(b),
+      const [{ works, notPlaced: loose, byId }, keeps] = await Promise.all([
+        gather(b, keptTopOf),
         d.claudeKeepsDays(),
       ]);
+      const inBrain = inAnyBrain();
+      const notPlaced: TrainingSurvey['notPlaced'] = [];
+      for (const f of loose) if (!(await inBrain(f.folder))) notPlaced.push(f);
       offered.set(b.id, notPlaced);
       const unread = d.queue.unread(b.id, works);
       const waiting = new Set(d.queue.pending(b.id).map((w) => w.work));
@@ -259,7 +289,8 @@ export function createWaysActions(
     },
 
     train: async (b: AboutBrain): Promise<{ work: number }> => {
-      const { works } = await gather(b);
+      // Git is asked anew: a kept answer may be of a repository that is no longer there.
+      const { works } = await gather(b, d.topOf);
       // Never while ways are being accepted: a job would be told of waiting ways that are pages a moment later.
       const work = await withBrainGit(b.path, () => d.hooks.train(b.id, works));
       event('train', { work });
@@ -292,8 +323,9 @@ export function createWaysActions(
         await d.hooks.takeBack(b.id, own);
       } else if (own === undefined) {
         const brains = d.brains();
-        for (const { path } of brains)
-          if (isInside(await keyOf(path), key)) throw new Error(NOT_BY_HAND);
+        for (const x of brains)
+          if (isInside(await keyOf(x.path), key)) throw new Error(NOT_BY_HAND);
+        if (await inAnyBrain()(folder)) throw new Error(NOT_BY_HAND);
         const others = brains.filter((x) => x.id !== b.id);
         if (await find(others.flatMap((x) => d.queue.placedByHand(x.id))))
           throw new Error(TAKEN);

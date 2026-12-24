@@ -2349,7 +2349,8 @@ async function boot(): Promise<void> {
           try {
             return askThreads.list();
           } catch {
-            // Safe to go on: a question runs in its brain's folder, and no session there is ever read.
+            // Safe to go on: a question runs in its brain's folder. No session there is ever read, and the folder of a
+            // brain Shellie no longer has cannot be given by hand.
             console.error(
               '[brain] the kept questions were left out of the runs',
             );
