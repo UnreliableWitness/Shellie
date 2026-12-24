@@ -7,6 +7,7 @@
 import { clip, oneLine } from '../../../shared/text';
 import {
   sameSteps,
+  saysWhen,
   WAY_LIMITS,
   withoutHidden,
   type WayStep,
@@ -285,7 +286,8 @@ export function waysAnswer(
     // Of a way that still waits for a look there is no page to change.
     if (seenAgain && !has) return seenAgain;
 
-    const when = plain(e.when);
+    const words = plain(e.when);
+    const when = saysWhen(words) ? words : '';
     const title = plain(e.title) || (known === null ? when : '');
     const ends = plain(e.ends);
     const { steps, differs } = keptSteps(given, has ?? []);

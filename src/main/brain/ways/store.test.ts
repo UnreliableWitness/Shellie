@@ -5,6 +5,7 @@ import { sightingFile, type WayRow, type WayStep } from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import {
+  WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
@@ -153,7 +154,7 @@ describe('keepLearned', () => {
     const small = await read(SMALL);
     expect(await learn([ask, know(SMALL)])).toEqual([ASK, SMALL]);
     const file = sightingFile('item-1', LAPTOP);
-    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
+    expect(await subject()).toBe(WAY_ADDED_MESSAGE);
     expect((await filesOfHead()).sort()).toEqual([file, ASK].sort());
     expect(await status()).toEqual(['?? wiki/draft.md']);
     expect(await read(SMALL)).toBe(small);
@@ -183,7 +184,7 @@ describe('keepLearned', () => {
   it('counts pieces of work, not computers', async () => {
     await learn([ask]);
     // A person ticked the new page; that it was seen again is Shellie's own.
-    expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
+    expect(await subject()).toBe(WAY_ADDED_MESSAGE);
     await learn([know(ASK)], { install: DESKTOP });
     expect(await subject()).toBe(WAYS_LEARNED_MESSAGE);
     expect(await readSightings(dir)).toHaveLength(2);
@@ -391,6 +392,7 @@ describe('what a person does with a way', () => {
   it('refuses empty words, a page that is gone and a path that is no way', async () => {
     for (const words of [
       { when: ' ', steps: [step('x')], ends: '' },
+      { when: 'When … ?!', steps: [step('x')], ends: '' },
       { when: 'x', steps: [], ends: '' },
       { when: 'x', steps: [step(' \u200B', { needs: 'a key' })], ends: '' },
     ])

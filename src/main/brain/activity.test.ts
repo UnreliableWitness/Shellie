@@ -17,6 +17,7 @@ import {
   LINKS_NOTED_MESSAGE,
   MERGE_MESSAGE,
   SHARE_MESSAGE,
+  WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
@@ -95,7 +96,7 @@ describe('brainActivity', () => {
 
   it('words what happened to the ways of working', async () => {
     const page = 'wiki/way-ask.md';
-    await commit(WAYS_LEARNED_MESSAGE, { [page]: 'a\n' });
+    await commit(WAY_ADDED_MESSAGE, { [page]: 'a\n' });
     await commit(WAYS_LEARNED_MESSAGE, { 'sources/ways/x.json': '{}\n' });
     await commit(WAY_SET_MESSAGE, { [page]: 'b\n' });
     await commit(WAY_CHANGED_MESSAGE, { [page]: 'c\n' });
@@ -103,7 +104,7 @@ describe('brainActivity', () => {
       `You changed a way [${page}]`,
       `You pinned or removed a way [${page}]`,
       'You learned ways of working',
-      `You learned ways of working [+${page}]`,
+      `You added a way of working [+${page}]`,
     ]);
   });
 

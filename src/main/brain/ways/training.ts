@@ -11,6 +11,7 @@ import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
   isWayPath,
+  saysWhen,
   stepsText,
   WAY_LIMITS,
   wayLine,
@@ -164,8 +165,7 @@ const wordsOf = (w: Pick<WayWords, 'when' | 'steps'>): string =>
 function sentWords(v: unknown): WayWords {
   const w = WordsSchema.safeParse(v).data;
   if (!w) throw new Error(UNREADABLE);
-  if (!wayLine(w.when, WAY_LIMITS.when) || !stepsText(w.steps))
-    throw new Error(TOO_LITTLE);
+  if (!saysWhen(w.when) || !stepsText(w.steps)) throw new Error(TOO_LITTLE);
   return w;
 }
 
@@ -435,6 +435,12 @@ export function createWaysActions(
         const byKey = byStagedKey(staged);
         const ids = staged.flatMap((s) => s.ways.map((w) => w.id));
         const byId = new Map([...byKey.values()].map((w) => [w.id, w]));
+        // A way that waits, as it was found: one only seen again has no words.
+        for (const [id, sent] of kept) {
+          const w = byId.get(id);
+          if (w?.steps.length && !sent && !saysWhen(w.when))
+            throw new Error(TOO_LITTLE);
+        }
         const live = (await readWays(b.path)).filter(
           (w) => w.state !== 'removed',
         );

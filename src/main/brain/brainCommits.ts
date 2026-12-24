@@ -112,8 +112,10 @@ export const MAIL_ATTACHMENTS_MESSAGE = 'Brain: mail attachments noted';
 export const WAYS_LEARNED_MESSAGE = 'Brain: ways learned';
 /** A person pinned or removed a way, or took that back. */
 export const WAY_SET_MESSAGE = 'Brain: way set';
-/** A person changed a way's words, or let a new one in. */
+/** A person changed a way's words. */
 export const WAY_CHANGED_MESSAGE = 'Brain: way changed';
+/** A person let new ways in at the look, with where they were seen. */
+export const WAY_ADDED_MESSAGE = 'Brain: way added';
 
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';

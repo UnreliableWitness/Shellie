@@ -9,6 +9,7 @@ import {
   jobTarget,
   jobTargetOpts,
   parseJobSubject,
+  WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
@@ -69,6 +70,7 @@ describe('dream commits', () => {
     for (const s of [
       WAYS_LEARNED_MESSAGE,
       WAY_SET_MESSAGE,
+      WAY_ADDED_MESSAGE,
       WAY_CHANGED_MESSAGE,
     ]) {
       expect(parseJobSubject(s)).toBeNull();

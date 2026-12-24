@@ -40,6 +40,7 @@ import {
   PROJECT_PAGES_MESSAGE,
   SHARE_MESSAGE,
   SQUASH_MESSAGE,
+  WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
@@ -105,6 +106,7 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     [WAYS_LEARNED_MESSAGE]: 'waysLearned',
     [WAY_SET_MESSAGE]: 'waySet',
     [WAY_CHANGED_MESSAGE]: 'wayChanged',
+    [WAY_ADDED_MESSAGE]: 'wayAdded',
     'Brain: settle conflict': 'settled',
     'Brain: answer to a conflict': 'answered',
   };

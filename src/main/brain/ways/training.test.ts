@@ -7,7 +7,11 @@ import type { Repo, Task } from '../../../shared/types';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
-import { WAY_CHANGED_MESSAGE, WAYS_LEARNED_MESSAGE } from '../brainCommits';
+import {
+  WAY_ADDED_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
+} from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { keepLearned, readSightings, readWays, setWay } from './store';
 import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
@@ -700,7 +704,28 @@ describe('the look', () => {
       },
     ]);
     // Not as Shellie's own: a clash with a colleague's page would lose it.
-    expect(await subjects(1)).toEqual([WAY_CHANGED_MESSAGE]);
+    expect(await subjects(1)).toEqual([WAY_ADDED_MESSAGE]);
+  });
+
+  it('refuses a when without a word, a person’s or one that waits, before anything is written', async () => {
+    const t = setup([]);
+    const [a, b] = await stage(t, 'w1', [
+      way('a'),
+      { ...way('b'), when: '“…”' },
+    ]);
+    const before = await subjects(1);
+    for (const keep of [
+      [{ id: a, way: { ...words('Mine'), when: '?!' } }],
+      [{ id: a }, { id: b }],
+    ])
+      await expect(t.actions.accept(one(), keep, [])).rejects.toThrow(
+        'when it applies and what to do',
+      );
+    expect(await subjects(1)).toEqual(before);
+    expect(t.queue.staged('b1')[0].ways).toHaveLength(2);
+    // In a person's words it can go in.
+    await t.actions.accept(one(), [{ id: b, way: words('Mine') }], []);
+    expect(await readWays(brainDir)).toHaveLength(1);
   });
 
   it('puts a proposed change on its page, over what a person made of it meanwhile, and counts its work', async () => {

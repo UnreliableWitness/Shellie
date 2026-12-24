@@ -15,6 +15,7 @@ import {
   sightingFile,
   SightingSchema,
   readsAsSteps,
+  saysWhen,
   stepsOf,
   stepsText,
   WAY_LIMITS,
@@ -31,6 +32,7 @@ import {
 } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
 import {
+  WAY_ADDED_MESSAGE,
   WAY_CHANGED_MESSAGE,
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
@@ -231,7 +233,7 @@ type LearnedHow = {
 
 /**
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
- * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_CHANGED_MESSAGE with a new page, which a person let in: a clash with a
+ * all in one commit: WAYS_LEARNED_MESSAGE, or WAY_ADDED_MESSAGE with a new page, which a person let in: a clash with a
  * colleague's page must not lose it. A page that is there is never rewritten. A known way whose page is gone is
  * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
  * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
@@ -308,7 +310,7 @@ export async function keepLearnedMany(
     git,
     dir,
     files,
-    written.size ? WAY_CHANGED_MESSAGE : WAYS_LEARNED_MESSAGE,
+    written.size ? WAY_ADDED_MESSAGE : WAYS_LEARNED_MESSAGE,
   );
   return out;
 }
@@ -378,7 +380,7 @@ export async function saveWay(
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
   const steps = stepsText(w.steps);
-  if (!when || !steps) throw new Error(TOO_LITTLE);
+  if (!saysWhen(when) || !steps) throw new Error(TOO_LITTLE);
   await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front) => {
     front.set('title', wayTitle(when));
     front.set('when', when);

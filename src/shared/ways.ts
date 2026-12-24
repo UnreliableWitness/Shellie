@@ -61,6 +61,10 @@ export const whenOf = (s: string): string =>
     WAY_LIMITS.when,
   );
 
+/** Whether a `when` says anything: punctuation alone would give a way without a name. */
+export const saysWhen = (when: string): boolean =>
+  /[\p{L}\p{N}]/u.test(whenOf(withoutHidden(when)));
+
 /** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
 export const wayLine = (s: string, max: number): string =>
   clip(oneLine(withoutHidden(s)), max);

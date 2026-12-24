@@ -261,6 +261,14 @@ describe('ranText', () => {
     );
   });
 
+  it('gives the name alone for an address whose path holds an @: it can be a part of a sign-in', () => {
+    for (const url of [
+      'https://someone:12/34@example.test/v1',
+      'https://example.test/users/someone@example.test',
+    ])
+      expect(ranText('WebFetch', { url }, cwd)).toBe('WebFetch');
+  });
+
   it('keeps a read or search path inside the folder, never the pattern', () => {
     expect(ranText('Read', { file_path: '/w/repo/src/a.ts' }, cwd)).toBe(
       'Read: src/a.ts',

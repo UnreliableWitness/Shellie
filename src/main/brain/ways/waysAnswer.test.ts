@@ -128,6 +128,7 @@ describe('waysAnswer', () => {
       { steps: 'none' },
       { steps: undefined },
       { when: ' ' },
+      { when: 'When … ?!' },
     ])
       expect(ask([way(over)]), JSON.stringify(over)).toEqual(NONE);
     expect(ask(['x', null])).toEqual({ ways: [], dropped: 2 });

@@ -52,11 +52,14 @@ const PATH_TOOLS: Record<string, { label: string; keys: string[] }> = {
   glob: { label: 'Glob', keys: ['path'] },
 };
 
-/** A web address without its query, fragment and sign-in; null for anything else. */
+/**
+ * A web address without its query, fragment and sign-in; null for anything else, and for one whose path holds an `@`:
+ * of a sign-in with a `/` in it, a part is read as the path.
+ */
 function address(url: string): string | null {
   try {
     const u = new URL(url);
-    return u.protocol === 'http:' || u.protocol === 'https:'
+    return /^https?:$/.test(u.protocol) && !/@|%40/i.test(u.pathname)
       ? `${u.origin}${u.pathname}`
       : null;
   } catch {
