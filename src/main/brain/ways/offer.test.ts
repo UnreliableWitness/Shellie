@@ -21,6 +21,14 @@ const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   record: { used: 0, good: 0, mixed: 0, bad: 0, open: 0, steps: [] },
+  figures: {
+    cost: null,
+    time: null,
+    rounds: null,
+    given: 0,
+    followed: 0,
+    neverFollowed: false,
+  },
   changed: null,
   into: null,
   merged: [],
@@ -56,6 +64,16 @@ describe('waysFor', () => {
       'wiki/way-c-pinned.md',
       'wiki/way-b-proven.md',
       'wiki/way-a-trying.md',
+    ]);
+  });
+
+  it('still gives a costly way, as one that goes well', () => {
+    const ways = [way('a-trying'), way('b-costly', { state: 'costly' })];
+    expect(
+      waysFor(ways, ['Fix the billing export']).map((w) => [w.page, w.as]),
+    ).toEqual([
+      ['wiki/way-b-costly.md', 'how'],
+      ['wiki/way-a-trying.md', 'try'],
     ]);
   });
 

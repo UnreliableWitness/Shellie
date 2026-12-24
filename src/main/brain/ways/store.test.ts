@@ -199,6 +199,14 @@ describe('keepLearned', () => {
           { followed: 0, of: 0 },
         ],
       },
+      figures: {
+        cost: null,
+        time: null,
+        rounds: null,
+        given: 0,
+        followed: 0,
+        neverFollowed: false,
+      },
       changed: null,
       into: null,
       merged: [],
@@ -658,6 +666,33 @@ describe('how ways were used', () => {
       ['item-2', 'aaaaaaaa', null],
     ]);
     expect(await endUse(git, dir, 'broken', '', 'good', END_AT)).toBe(false);
+  });
+
+  it('shows what a way costs beside like work, as of the time asked for', async () => {
+    for (let n = 1; n <= 10; n++) {
+      const own = n <= 5;
+      await keepUse(
+        git,
+        dir,
+        use({
+          work: `item-${n}`,
+          end: 'good',
+          endAt: END_AT,
+          ...(own ? {} : { ways: [], given: [SMALL], looked: true }),
+          cost: { tokens: 1000, eur: own ? 6 : 2 },
+        }),
+      );
+    }
+    const at = async (now: Date) =>
+      (await readWays(dir, now)).find((w) => w.page === SMALL);
+    expect(await at(new Date(END_AT))).toMatchObject({
+      state: 'costly',
+      figures: { cost: 3, time: null, given: 10, followed: 5 },
+    });
+    expect(await at(new Date('2027-12-24T09:00:00.000Z'))).toMatchObject({
+      state: 'proven',
+      figures: { cost: null },
+    });
   });
 
   it('shows the record and the state of a way, until a person changes it', async () => {

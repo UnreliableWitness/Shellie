@@ -11,6 +11,7 @@ import { STATE_WORDS, whenLine, type WayDraft } from './wayWords';
 const STATE_TAG: Record<WayState, string> = {
   pinned: 'tag-muted',
   proven: 'tag-green',
+  costly: 'tag-green',
   trying: 'tag-muted',
   doubtful: 'tag-warn',
   removed: 'tag-muted',

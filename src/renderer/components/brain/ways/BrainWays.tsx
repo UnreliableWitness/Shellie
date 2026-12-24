@@ -18,6 +18,10 @@ const SECTIONS: readonly [WayState, string][] = [
   ['removed', 'Removed'],
 ];
 
+/** The section a way stands in: a costly one is with the proven. */
+const sectionOf = (w: WayRow): WayState =>
+  w.state === 'costly' ? 'proven' : w.state;
+
 /**
  * The Ways of working tab: what waits for a look, the training on past sessions, then the ways the brain knows, by
  * how sure they are.
@@ -57,7 +61,7 @@ export function BrainWays({
   useEffect(() => {
     const was = leaving.current;
     if (!was || !view) return;
-    const left = view.ways.filter((w) => w.state === was.state);
+    const left = view.ways.filter((w) => sectionOf(w) === was.state);
     if (left.some((w) => w.page === was.page)) return;
     leaving.current = null;
     const next = lists.current.get(was.state)?.children[
@@ -189,7 +193,7 @@ export function BrainWays({
         </p>
       )}
       {SECTIONS.map(([state, name]) => {
-        const rows = view.ways.filter((w) => w.state === state);
+        const rows = view.ways.filter((w) => sectionOf(w) === state);
         return rows.length > 0 && section(state, name, rows);
       })}
     </section>

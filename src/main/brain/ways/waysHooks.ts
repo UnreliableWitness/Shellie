@@ -622,7 +622,7 @@ export function createWaysHooks(d: {
     work: string,
   ): Promise<JobPrompt> => {
     const dir = d.brainDir(job.brainId);
-    const { ways, uses } = await readWaysAndRecords(dir);
+    const { ways, uses } = await readWaysAndRecords(dir, now());
     const look = reflectPrompt(ways, uses, weekOf(work));
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {

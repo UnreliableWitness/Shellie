@@ -33,7 +33,7 @@ export type GivenWay = {
 /** How many ways a task is given. */
 export const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
 
-/** The ways in one state that fit the words, closest first. */
+/** The ways in one state that fit the words, closest first; a costly one is with the proven. */
 function fitting(
   ways: WayRow[],
   words: string[],
@@ -42,7 +42,7 @@ function fitting(
   const given = new Map<string, Omit<GivenWay, 'full'>>();
   const docs: RankDoc[] = [];
   for (const w of ways) {
-    if (w.state !== state) continue;
+    if ((w.state === 'costly' ? 'proven' : w.state) !== state) continue;
     // The path is printed for the agent: one that would not read as it is, or ends its backticks, is not given.
     if (w.page !== oneLine(withoutHidden(w.page)) || w.page.includes('`'))
       continue;

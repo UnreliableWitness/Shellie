@@ -26,6 +26,7 @@ export const endsOf = (s: string): string =>
 export const STATE_WORDS: Record<WayState, string> = {
   pinned: 'Pinned',
   proven: 'Proven',
+  costly: 'Proven',
   trying: 'Worth trying',
   doubtful: 'Doubtful: not given to agents',
   removed: 'Removed',

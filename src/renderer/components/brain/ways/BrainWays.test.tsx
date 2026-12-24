@@ -40,6 +40,14 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   state: 'trying',
   setByPerson: false,
   record: record(0),
+  figures: {
+    cost: null,
+    time: null,
+    rounds: null,
+    given: 0,
+    followed: 0,
+    neverFollowed: false,
+  },
   changed: null,
   into: null,
   merged: [],
@@ -206,6 +214,13 @@ describe('BrainWays: the ways', () => {
       ['Doubtful · 1', 'When it is shaky'],
     ])
       expect(within(await section(name)).getByText(title)).toBeInTheDocument();
+  });
+
+  it('lists a costly way with the proven', async () => {
+    setup(view({ ways: [way('dear', { state: 'costly' })] }));
+    expect(
+      within(await section('Proven · 1')).getByText('When it is dear'),
+    ).toBeInTheDocument();
   });
 
   it('lists pinned, proven, trying, doubtful, then removed, whatever order they come in', async () => {

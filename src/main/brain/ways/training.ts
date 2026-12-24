@@ -317,8 +317,9 @@ export function createWaysActions(
   return {
     view: async (b: AboutBrain): Promise<WaysView> => {
       await d.queue.load();
-      const { ways, uses, sightings } = await readWaysAndRecords(b.path);
-      const week = waysWeek(ways, uses, sightings, d.now());
+      const now = d.now();
+      const { ways, uses, sightings } = await readWaysAndRecords(b.path, now);
+      const week = waysWeek(ways, uses, sightings, now);
       const waits = onPagesNow(d.queue.staged(b.id), ways);
       const byKey = byStagedKey(waits);
       const pages = new Set(ways.map((w) => w.page));

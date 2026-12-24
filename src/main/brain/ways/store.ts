@@ -25,6 +25,7 @@ import {
   useFile,
   WAY_LIMITS,
   WAY_USES_DIR,
+  wayFigures,
   wayLine,
   WAYS_DIR,
   wayRecord,
@@ -216,10 +217,12 @@ export const countLive = async (dir: string): Promise<number> =>
 
 /**
  * The brain's ways, by path, each with the pieces of work it was seen in and its record, those of the pages merged
- * into it included; a page that cannot be read is left out. With them the uses and the sightings that were read for it.
+ * into it included; a page that cannot be read is left out. What its work cost counts as of `now`. With them the uses
+ * and the sightings that were read for it.
  */
 export async function readWaysAndRecords(
   dir: string,
+  now: Date = new Date(),
 ): Promise<{ ways: WayRow[]; uses: WayUse[]; sightings: Sighting[] }> {
   const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
@@ -251,8 +254,9 @@ export async function readWaysAndRecords(
       when: str(data.when) ?? '',
       steps,
       ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
-      state: wayState(setOf(data), uses, page, changed, merged),
+      state: wayState(setOf(data), uses, page, changed, merged, now),
       record: wayRecord(page, steps.length, uses, changed, merged),
+      figures: wayFigures(page, merged, uses, changed, now),
       changed,
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
@@ -266,8 +270,8 @@ export async function readWaysAndRecords(
 }
 
 /** The ways of `readWaysAndRecords` alone. */
-export const readWays = async (dir: string): Promise<WayRow[]> =>
-  (await readWaysAndRecords(dir)).ways;
+export const readWays = async (dir: string, now?: Date): Promise<WayRow[]> =>
+  (await readWaysAndRecords(dir, now)).ways;
 
 /**
  * How a way's page is now, by its path. `gone`: no such page, or no way any more; `unreadable`: it is there, but its file
