@@ -51,6 +51,7 @@ describe('which pages a pass asks about', () => {
     );
     await write('wiki/digests/2026-12-01-task.md', page('A digest'));
     await write('wiki/glossary.md', page('Glossary'));
+    await write('wiki/way-ask-the-api.md', page('Ask the API'));
     await write(
       'wiki/linked.md',
       page('Linked', 'x', 'livesInRepository: [wiki/shellie-repo-api.md]'),
@@ -68,7 +69,7 @@ describe('which pages a pass asks about', () => {
     await write('wiki/component-cart.md', page('Cart', 'The cart.'));
   });
 
-  it('leaves out repository pages, the project page, digests, the glossary, linked, answered, removed and unwritable pages', async () => {
+  it('leaves out repository pages, the project page, digests, the glossary, ways of working, linked, answered, removed and unwritable pages', async () => {
     const got = await linkCandidates(
       dir,
       record({

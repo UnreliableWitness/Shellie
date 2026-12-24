@@ -1705,7 +1705,8 @@ async function boot(): Promise<void> {
           await putBackSuggestions(git, brainOf(id).path);
           return ontologyHooks.commit(job, message);
         }
-        // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
+        // Shellie's own pages and module and the ways of working are a person's: a run that touched one is refused,
+        // what it wrote put back.
         await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);

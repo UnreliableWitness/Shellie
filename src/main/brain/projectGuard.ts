@@ -2,7 +2,8 @@
  * The check after a brain job's run: Shellie's own pages (front matter `type: shellieProject` or
  * `type: shellieRepository`) and its project module are changed only by a person, through Shellie. The agents'
  * permission rules deny them by path during the run; this check is the second line, by type: a run that changed,
- * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back.
+ * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back. So is a run that
+ * touched a way of working: its page, or Shellie's record of where it was seen.
  */
 import fs from 'node:fs/promises';
 import {
@@ -12,6 +13,7 @@ import {
   type ShelliePageType,
 } from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
+import { isWayPage, isWaysFile, WAYS_DIR } from '../../shared/ways';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { splitFrontmatter } from './pages';
@@ -122,9 +124,17 @@ async function headTexts(
   return out;
 }
 
-/** The paths Shellie guards that differ from the last commit: the wiki, its project module and the suggestions file. */
+/**
+ * The paths Shellie guards that differ from the last commit: the wiki, its project module, the suggestions file and
+ * the record of where ways were seen.
+ */
 const guarded = (git: Git, dir: string) =>
-  changedUnder(git, dir, ['wiki', PROJECT_MODULE_PATH, RELATIONS_FILE]);
+  changedUnder(git, dir, [
+    'wiki',
+    PROJECT_MODULE_PATH,
+    RELATIONS_FILE,
+    WAYS_DIR,
+  ]);
 
 /**
  * Why the run may not be kept: the first of Shellie's pages or its module it touched, as a sentence; null when it
@@ -169,6 +179,22 @@ export async function shellieEditOf(
 }
 
 /**
+ * Why the run may not be kept: it changed, added or removed a way of working's page or anything in Shellie's record of
+ * where ways were seen; null when it did not. `changed`: the paths that differ from the last commit (read when not
+ * given).
+ */
+export async function wayEditOf(
+  git: Git,
+  dir: string,
+  changed?: string[],
+): Promise<string | null> {
+  const looked = changed ?? (await changedUnder(git, dir, ['wiki', WAYS_DIR]));
+  return looked.some((p) => isWayPage(p) || isWaysFile(p))
+    ? 'The job changed a way of working, which only a person or Shellie changes.'
+    : null;
+}
+
+/**
  * The suggestions for the project's repositories are written by Shellie alone, from a relate pass's answer: a change to
  * the file by any other job (or left there by anyone) is set aside in the brain's git (a stash, so nothing is lost) and
  * the file is as the last commit has it. Call under the brain's git lock.
@@ -203,25 +229,25 @@ export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
   withBrainGit(dir, () => putBackSuggestionsHeld(git, dir));
 
 /**
- * The runner's check before a job's commit: when the run touched one of Shellie's pages or its module, everything the
- * run wrote (the job's output paths and the module) is set aside in the brain's git (a stash, as a stopped job's
- * output is, so a hand edit made meanwhile can be got back) and the job fails with one sentence. Runs under the brain's
- * git lock.
+ * The runner's check before a job's commit: when the run touched one of Shellie's pages, its module or a way of
+ * working, everything the run wrote (the job's output paths, the module and the record of ways) is set aside in the
+ * brain's git (a stash, as a stopped job's output is, so a hand edit made meanwhile can be got back) and the job fails
+ * with one sentence. Runs under the brain's git lock.
  */
 export function refuseShellieEdits(git: Git, dir: string): Promise<void> {
   return withBrainGit(dir, async () => {
-    // One status for both checks: the suggestions file, and the wiki with the module.
+    // One status for every check: the suggestions file, the wiki with the module, and the ways.
     const guardedNow = await guarded(git, dir);
     await putBackSuggestionsHeld(git, dir, guardedNow);
-    const offence = await shellieEditOf(
-      git,
-      dir,
-      guardedNow.filter((p) => p !== RELATIONS_FILE),
-    );
+    const rest = guardedNow.filter((p) => p !== RELATIONS_FILE);
+    const offence =
+      (await shellieEditOf(git, dir, rest)) ??
+      (await wayEditOf(git, dir, rest));
     if (!offence) return;
     const changed = await changedUnder(git, dir, [
       ...JOB_OUTPUT,
       PROJECT_MODULE_PATH,
+      WAYS_DIR,
     ]);
     if (changed.length)
       await git.run(dir, [

@@ -8,6 +8,7 @@ import {
   REPOSITORY_PAGE_PATH,
   REPOSITORY_TYPE,
 } from '../../../shared/shelliePages';
+import { isWayPage } from '../../../shared/ways';
 import { pageType } from '../browse';
 import { fileCache, mapAtOnce } from '../fileCache';
 import { pageSummaryOrEmpty, pageTitle } from '../indexPage';
@@ -90,9 +91,9 @@ const hasRelation = (p: WikiPage): boolean => {
 };
 
 /**
- * The pages a pass asks about: not a repository page or the project page, not a digest or the glossary, no relation
- * yet, not answered by an earlier pass, not every repository removed or said no to, and front matter Shellie can
- * write the relation into (a page without it would never be answered).
+ * The pages a pass asks about: not a repository page or the project page, not a way of working, a digest or the
+ * glossary, no relation yet, not answered by an earlier pass, not every repository removed or said no to, and front
+ * matter Shellie can write the relation into (a page without it would never be answered).
  */
 export function candidatesOf(
   read: LinkPages,
@@ -102,7 +103,7 @@ export function candidatesOf(
   const repos = read.repositories.map((r) => r.page);
   const out: LinkCandidate[] = [];
   for (const { parsed: p, text, body } of read.pages.values()) {
-    if (isShelliePage(p)) continue;
+    if (isShelliePage(p) || isWayPage(p.path)) continue;
     const kind = pageType(p.path, p.type);
     if (kind === 'digest' || kind === 'glossary') continue;
     if (hasRelation(p) || answered.has(p.path)) continue;

@@ -2,6 +2,7 @@ import {
   PROJECT_PAGE,
   REPOSITORY_PAGE_PREFIX,
 } from '../../shared/projectPages';
+import { WAYS_DIR } from '../../shared/ways';
 
 /**
  * Bump when SCHEMA.md or a skill changes, so existing brains offer the update.
@@ -756,7 +757,7 @@ export const asMovedOwnModule = (text: string, name: string): string =>
     ? text.replace(/^module:.*$/m, `module: ${name}`)
     : `module: ${name}\n${text}`;
 
-/** The first line of Shellie's ways module. Never change it: it tells the file apart from any other of its name. */
+/** The first line of Shellie's ways module: says to a reader whose file it is. */
 export const WAYS_MODULE_MARK =
   "# Shellie's module for ways of working. Shellie keeps it up to date: never edit it.";
 
@@ -779,15 +780,17 @@ relations:
 export const WAYS_MODULE_PATH = 'ontology/shellie-ways.yaml';
 
 /**
- * What only a person changes, through Shellie: its project and ways modules, the project page and the repository
- * pages. Both agents are denied these paths; the check after a run refuses a change to a page by its `type:`
- * (projectGuard.ts).
+ * What only Shellie writes, or a person through it: its project and ways modules, the project page, the repository
+ * pages, the ways of working and the record of where they were seen. Both agents are denied these paths; the check after
+ * a run refuses a change to them (projectGuard.ts: a page by its `type:`, a way by its path).
  */
 export const SHELLIE_ONLY_PATHS = [
   PROJECT_MODULE_PATH,
   PROJECT_PAGE,
   `${REPOSITORY_PAGE_PREFIX}*.md`,
   WAYS_MODULE_PATH,
+  'wiki/way-*.md',
+  `${WAYS_DIR}**`,
 ];
 
 const SETTINGS = `${JSON.stringify(

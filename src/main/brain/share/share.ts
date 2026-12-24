@@ -7,6 +7,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainSharing } from '../../../shared/brain';
 import { sleep } from '../../async';
 import { AZURE_DIR } from '../../../shared/brainAzure';
+import { WAYS_DIR } from '../../../shared/ways';
 import {
   isFolderHome,
   isKeeper,
@@ -137,8 +138,13 @@ export type ShareResult =
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
-/** What /sync reads: sources/ and wiki/, not the Azure files (Shellie's own facts, never folded into pages). */
-const SYNC_PATHS = ['sources/', 'wiki/', `:(exclude)${AZURE_DIR}/`];
+/** What /sync reads: sources/ and wiki/, not the Azure files or the record of ways (Shellie's own, never folded in). */
+const SYNC_PATHS = [
+  'sources/',
+  'wiki/',
+  `:(exclude)${AZURE_DIR}/`,
+  `:(exclude)${WAYS_DIR}`,
+];
 
 /**
  * True when a /sync must run before the share: outside edits Health lists, or commits to sources/ or wiki/ since

@@ -80,9 +80,13 @@ describe('templates v8', () => {
       'wiki/shellie-project.md',
       'wiki/shellie-repo-*.md',
       'ontology/shellie-ways.yaml',
+      'wiki/way-*.md',
+      'sources/ways/**',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -680,7 +684,11 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
     const deny: string[] = JSON.parse(content('.claude/settings.json'))
       .permissions.deny;
     expect(deny.filter((d) => d.includes('(wiki/'))).toEqual(
-      ['wiki/shellie-project.md', 'wiki/shellie-repo-*.md'].flatMap((p) =>
+      [
+        'wiki/shellie-project.md',
+        'wiki/shellie-repo-*.md',
+        'wiki/way-*.md',
+      ].flatMap((p) =>
         ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
       ),
     );
@@ -688,7 +696,11 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
       Object.keys(brainOpencodePermission().edit).filter((k) =>
         k.startsWith('wiki/'),
       ),
-    ).toEqual(['wiki/shellie-project.md', 'wiki/shellie-repo-*.md']);
+    ).toEqual([
+      'wiki/shellie-project.md',
+      'wiki/shellie-repo-*.md',
+      'wiki/way-*.md',
+    ]);
   });
 
   it('capture, sync, settle and tidy say these pages are changed only by a person, through Shellie', () => {
@@ -879,9 +891,20 @@ describe('templates v23: ways of working', () => {
     expect(module()?.managed).toBe(true);
     expect(module()?.content.startsWith(WAYS_MODULE_MARK)).toBe(true);
     expect(SHELLIE_ONLY_PATHS).toContain('ontology/shellie-ways.yaml');
-    expect(brainOpencodePermission().edit['ontology/shellie-ways.yaml']).toBe(
-      'deny',
-    );
+    const { deny } = (
+      JSON.parse(content('.claude/settings.json')) as {
+        permissions: { deny: string[] };
+      }
+    ).permissions;
+    for (const p of [
+      'ontology/shellie-ways.yaml',
+      'wiki/way-*.md',
+      'sources/ways/**',
+    ]) {
+      expect(brainOpencodePermission().edit[p]).toBe('deny');
+      for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+        expect(deny).toContain(`${tool}(${p})`);
+    }
     const ways = ModuleSchema.parse(parse(module()!.content));
     expect(ways.types.shellieWay).toEqual({
       kind: 'page',

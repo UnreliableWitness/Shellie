@@ -462,6 +462,19 @@ describe('shareBrain', () => {
     expect(enqueued).toEqual([]);
   });
 
+  it('needs no sync for a record of where a way was seen after the last sync', async () => {
+    const synced = await head();
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));
+    await commit('Brain: sync');
+    await write('sources/ways/item-1-aaaaaaaa.json', '{}\n');
+    await commit('Brain: ways learned');
+    remoteUrl = path.join(root, 'nowhere.git');
+    await expect(
+      shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),
+    ).rejects.toThrow(/can be deleted/);
+    expect(enqueued).toEqual([]);
+  });
+
   it('runs a sync first when there are captures and never a sync', async () => {
     await writeState(dir, (s) => ({
       ...s,

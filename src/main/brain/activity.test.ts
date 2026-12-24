@@ -17,6 +17,9 @@ import {
   LINKS_NOTED_MESSAGE,
   MERGE_MESSAGE,
   SHARE_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from './brainCommits';
 import { scaffoldBrain } from './scaffold';
 import { OUTSIDE_EDIT_MESSAGE } from './scrub';
@@ -88,6 +91,20 @@ describe('brainActivity', () => {
     expect(got[0]).toBe(
       `You ${activityText({ kind: 'changed', subject: null } as never)} [+wiki/orders.md]`,
     );
+  });
+
+  it('words what happened to the ways of working', async () => {
+    const page = 'wiki/way-ask.md';
+    await commit(WAYS_LEARNED_MESSAGE, { [page]: 'a\n' });
+    await commit(WAYS_LEARNED_MESSAGE, { 'sources/ways/x.json': '{}\n' });
+    await commit(WAY_SET_MESSAGE, { [page]: 'b\n' });
+    await commit(WAY_CHANGED_MESSAGE, { [page]: 'c\n' });
+    expect((await lines()).slice(0, 4)).toEqual([
+      `You changed a way [${page}]`,
+      `You pinned or removed a way [${page}]`,
+      'You learned ways of working',
+      `You learned ways of working [+${page}]`,
+    ]);
   });
 
   it('shows Undo, Remove and an answer on a page as a change to it', async () => {

@@ -7,6 +7,7 @@ import {
 } from '../../shared/brain';
 import { anyPending, ENDED, kindPending } from './bookPass';
 import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
+import { isWayPage } from '../../shared/ways';
 import { NOTHING_TO_TIDY } from './jobResults';
 import { readPages } from './pages';
 import type { BrainJobRunner, JobPrompt } from './jobs';
@@ -54,7 +55,8 @@ export function createTidyHooks(d: {
 
   /**
    * The findings still to try and those set aside. A finding on one of Shellie's own pages (by its `type:`, or at
-   * Shellie's page paths, which the agents are denied) is never handed to a tidy: it is set aside.
+   * Shellie's page paths, which the agents are denied) or on a way of working (denied too) is never handed to a tidy: it
+   * is set aside.
    */
   const sorted = async (brain: Brain, findings: BrainFinding[]) => {
     const s = sortFindings(findings, await readTidy(brain.path));
@@ -63,7 +65,7 @@ export function createTidyHooks(d: {
       (await readPages(brain.path)).filter(isShelliePage).map((p) => p.path),
     );
     const closed = (f: BrainFinding) =>
-      shellie.has(f.page) || isShelliePagePath(f.page);
+      shellie.has(f.page) || isShelliePagePath(f.page) || isWayPage(f.page);
     return {
       fixable: s.fixable.filter((f) => !closed(f)),
       setAside: [...s.setAside, ...s.fixable.filter(closed)],

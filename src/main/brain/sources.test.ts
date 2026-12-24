@@ -901,6 +901,14 @@ describe('removeSource', () => {
       '# Azure: dev\n',
     );
   });
+
+  it("refuses a file of Shellie's record of ways", async () => {
+    await expect(
+      removeSource(git, dir, 'sources/ways/notes.md'),
+    ).rejects.toThrow(
+      'Shellie keeps this record of ways of working itself; it cannot be removed here',
+    );
+  });
 });
 
 describe('removeSource after review', () => {

@@ -8,6 +8,7 @@ import type {
 } from '../../shared/brain';
 import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
+import { isWaysFile } from '../../shared/ways';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
 import { keptAtHead } from './atHead';
@@ -292,6 +293,7 @@ export async function brainHealth(
         !s.captured &&
         !s.path.startsWith('sources/wiki/') &&
         !isAzureFile(s.path) &&
+        !isWaysFile(s.path) &&
         !answers.has(s.path),
     ).length,
     mirrorPages: mirror.length,

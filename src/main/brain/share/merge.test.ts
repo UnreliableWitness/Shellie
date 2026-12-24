@@ -15,6 +15,7 @@ import {
   SHARE_MESSAGE,
   SHARED_FACTS_MESSAGE,
   SQUASH_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { copyTemplate } from '../../test-helpers/gitTemplate';
@@ -665,6 +666,47 @@ describe('mergeServer', () => {
     await expect(
       read(a, 'sources/azure/prod/overview-local.md'),
     ).rejects.toThrow();
+    await expectCleanTree(a);
+  });
+
+  it.each([
+    ['ours has more ways', ['x', 'y'], ['z'], ['x', 'y']],
+    ['the server has more ways', ['x'], ['y', 'z'], ['y', 'z']],
+    ['a tie', ['x'], ['z'], ['z']],
+    ['ours cannot be read', null, ['z'], ['z']],
+    ['the server’s cannot be read', ['x'], null, ['x']],
+  ])(
+    'keeps one side of a clash on where a way was seen, with no local copy: %s',
+    async (_name, ours, theirs, kept) => {
+      const rel = 'sources/ways/item-1-aaaaaaaa.json';
+      const text = (ways: string[] | null) =>
+        ways ? `${JSON.stringify({ ways })}\n` : '{\n';
+      await write(a, rel, text(ours));
+      await commit(a, WAYS_LEARNED_MESSAGE);
+      await write(b, rel, text(theirs));
+      await commit(b, WAYS_LEARNED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+      expect((await json(a, rel)).ways).toEqual(kept);
+      expect(await fs.readdir(path.join(a, 'sources/ways'))).toEqual([
+        'item-1-aaaaaaaa.json',
+      ]);
+      await expectCleanTree(a);
+    },
+  );
+
+  it('keeps where a way was seen when one side removed the file', async () => {
+    const rel = 'sources/ways/item-1-aaaaaaaa.json';
+    await write(a, rel, '{"ways":["x"]}\n');
+    await commit(a, WAYS_LEARNED_MESSAGE);
+    await push(a);
+    await git.run(b, ['pull', '-q', 'origin', 'main']);
+    await write(a, rel, '{"ways":["x","y"]}\n');
+    await commit(a, WAYS_LEARNED_MESSAGE);
+    await fs.rm(path.join(b, rel));
+    await commit(b, 'Edited outside a capture');
+    await serverThenMerge();
+    expect((await json(a, rel)).ways).toEqual(['x', 'y']);
     await expectCleanTree(a);
   });
 

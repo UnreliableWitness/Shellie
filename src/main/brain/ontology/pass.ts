@@ -10,6 +10,7 @@ import {
   type OntologyRecord,
 } from '../../../shared/brainOntology';
 import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
+import { isWayPage } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
 import {
   LINK_ANSWERED_MESSAGE,
@@ -22,6 +23,9 @@ import {
   PROJECT_PAGES_MESSAGE,
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
+  WAY_CHANGED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
 } from '../brainCommits';
 import { keptAtHead } from '../atHead';
 import { anyPending, ENDED, PENDING } from '../bookPass';
@@ -109,17 +113,21 @@ function since(r: OntologyRecord): string | null {
 
 /**
  * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`, or at Shellie's page paths,
- * which the agents are denied), which count as tagged.
+ * which the agents are denied) nor the ways of working (denied too), which count as tagged.
  */
 export async function taggablePages(dir: string): Promise<string[]> {
   return (await readPages(dir))
-    .filter((p) => p.path !== 'wiki/index.md' && !isShelliePage(p))
+    .filter(
+      (p) =>
+        p.path !== 'wiki/index.md' && !isShelliePage(p) && !isWayPage(p.path),
+    )
     .map((p) => p.path);
 }
 
 /**
  * Commits that start with `Brain:` but are no job's work on a page: the fold of changes, a tidy taken back, a
- * person's save of the project and repository pages, and connecting pages to the parts (one front matter line).
+ * person's save of the project and repository pages, connecting pages to the parts (one front matter line), and the ways
+ * of working.
  */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
   SQUASH_MESSAGE,
@@ -131,6 +139,9 @@ const NOT_A_JOB: ReadonlySet<string> = new Set([
   LINKS_TAKEN_BACK_MESSAGE,
   LINK_REMOVED_MESSAGE,
   LINK_ANSWERED_MESSAGE,
+  WAYS_LEARNED_MESSAGE,
+  WAY_SET_MESSAGE,
+  WAY_CHANGED_MESSAGE,
 ]);
 
 /** The counts of `pagesChangedByJobs` per brain folder, by the HEAD and time they were counted for. */
@@ -358,9 +369,10 @@ export function createOntologyPass(d: {
   ): Promise<boolean> => {
     // The cheap reads first: most ticks end here.
     if (!b.options.proposeOntology) return false;
-    // Shellie's own pages are not the brain's knowledge: saving them never brings a proposal nearer.
+    // Shellie's own pages and the ways of working are not the brain's knowledge: saving them never brings a proposal
+    // nearer.
     const pages = (await wikiPages(b.path)).filter(
-      (p) => !isShelliePagePath(p),
+      (p) => !isShelliePagePath(p) && !isWayPage(p),
     ).length;
     if (pages < FIRST_AT) return false;
     return shouldPropose({

@@ -206,6 +206,13 @@ describe("findings on Shellie's own pages", () => {
     ]);
   });
 
+  it('a way of working is set aside too', async () => {
+    found = [finding(1), { ...finding(2), page: 'wiki/way-ask-the-api.md' }];
+    const { fixable, setAside } = await make().sorted(brain, found);
+    expect(fixable.map((f) => f.page)).toEqual(['wiki/p01.md']);
+    expect(setAside.map((f) => f.page)).toEqual(['wiki/way-ask-the-api.md']);
+  });
+
   it('alone leave nothing to tidy, and no tidy is queued by itself', async () => {
     found = [{ ...finding(1), page: 'wiki/shellie-repo-api.md' }];
     const h = make();
