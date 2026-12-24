@@ -206,7 +206,9 @@ const StagedWaySchema = z.object({
   known: z.string().nullable(),
   title: z.string(),
   when: z.string(),
-  do: z.string(),
+  /** Empty for a known way walked as the brain has it. */
+  steps: z.array(WayStepSchema),
+  ends: z.string(),
 });
 export const StagedSchema = z.object({
   id: z.string(),

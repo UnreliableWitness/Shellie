@@ -30,7 +30,6 @@ import { MIN_TYPED } from '../../sessions/workDigest';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import { keepLearnedMany, readWays, saveWay, setWay } from './store';
-import { asSteps } from './waysAnswer';
 import type { createWaysHooks } from './waysHooks';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
@@ -368,8 +367,7 @@ export function createWaysActions(
         const works = staged.flatMap(({ work, title, ways }) => {
           const chosen = ways
             .filter((w) => kept.has(w.id))
-            .map((found) => {
-              const w = { ...found, ...asSteps(found.do) };
+            .map((w) => {
               const key = stagedKey(w.id);
               const page =
                 w.known !== null && (isWayPath(w.known) || keys.has(w.known))
@@ -433,7 +431,11 @@ export function createWaysActions(
       const rel = wayPage(page);
       if (typeof text?.when !== 'string' || typeof text.do !== 'string')
         throw new Error(UNREADABLE);
-      const words = { when: text.when, ...asSteps(text.do) };
+      const words = {
+        when: text.when,
+        steps: [{ do: text.do, needs: '', outside: false }],
+        ends: '',
+      };
       await withBrainGit(b.path, () =>
         saveWay(d.git, b.path, rel, words, dayKey(d.now())),
       );

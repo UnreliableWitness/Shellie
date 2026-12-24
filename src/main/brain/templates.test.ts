@@ -1,4 +1,6 @@
 import { RelationsFileSchema } from '../../shared/projectRelations';
+import type { WayStep } from '../../shared/ways';
+import { waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
@@ -947,15 +949,45 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain(
       'no leading "When", no full stop, such as "the cause of a bug is not known"',
     );
-    expect(skill).toContain('"when":"code is written against an API');
+    expect(skill).toContain('"steps":[{"do","needs"}]');
+    expect(skill).toContain('at most 8.');
     expect(skill).toContain('at least 12 characters and 3 words');
     expect(skill).toContain(
-      'within 80 characters, `when` within 200 and `do` within 200',
+      'within 80 characters, `when`, `ends` and each `do` within 200 and each `needs` within 300',
     );
     expect(skill).not.toContain('allowed-tools');
     expect(content('.opencode/command/ways.md')).toContain(
       'Read only: never write, edit or run anything.',
     );
+  });
+
+  it('shows an answer that Shellie keeps whole', () => {
+    const json = /```json\n(.*)\n```/.exec(skill)![1];
+    const { quote, steps, ...way } = (
+      JSON.parse(json) as {
+        ways: (Record<string, unknown> & {
+          steps: (WayStep & { lines: number[] })[];
+        })[];
+      }
+    ).ways[0];
+    const read = waysAnswer(JSON.parse(json), {
+      known: new Map(),
+      lines: [
+        { n: 12, who: 'Developer', text: `No, ${String(quote)}.` },
+        {
+          n: 14,
+          who: 'Ran',
+          text: 'Bash: curl -s https://billing.example.test/invoices/88',
+        },
+        { n: 17, who: 'Ran', text: 'Bash: npm run import:show -- 88' },
+      ],
+    });
+    expect(read).toEqual({
+      ways: [
+        { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
+      ],
+      dropped: 0,
+    });
   });
 
   it('nothing reads sources/ways/ as a source', () => {

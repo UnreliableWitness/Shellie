@@ -7,7 +7,16 @@ const staged = (...known: (string | null)[]): Staged[] =>
     id: `s${i}`,
     work: `item-${i}`,
     title: `Task ${i}`,
-    ways: [{ id: `${i}`, known: k, title: '', when: `it is ${i}`, do: 'x' }],
+    ways: [
+      {
+        id: `${i}`,
+        known: k,
+        title: '',
+        when: `it is ${i}`,
+        steps: [],
+        ends: '',
+      },
+    ],
   }));
 const PAGE = 'wiki/way-tidy.md';
 const ids = (s: Staged[]) =>

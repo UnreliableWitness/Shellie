@@ -1,37 +1,82 @@
 import { describe, expect, it } from 'vitest';
-import { WAY_LIMITS } from '../../../shared/ways';
-import { waysAnswer } from './waysAnswer';
+import { WAY_LIMITS, type WayStep } from '../../../shared/ways';
+import type { DigestLine } from '../../sessions/workDigest';
+import { asPlainWords, waysAnswer } from './waysAnswer';
 
 const SAID = 'call it first and look at what comes back';
-const sessions = [
-  [
-    { who: 'Developer', text: `Please ${SAID}, then write the code.` },
-    { who: 'Claude', text: 'I will split the change into small commits.' },
-    { who: 'Ran', text: 'Bash: npm run the whole suite' },
-    { who: 'Developer', text: 'Run `npm test` on @src/a.ts before you stop.' },
-  ],
+const TEXTS: [DigestLine['who'], string][] = [
+  ['Developer', `Please ${SAID}, then write the code.`],
+  ['Claude', 'I will split the change into small commits with `git add -p`.'],
+  ['Ran', 'Bash: curl -s https://shop.example.test/api/orders/42/lines'],
+  ['Developer', 'Run `npm test` on @src/a.ts before you stop.'],
+  ['Ran', 'Read: src/orders/client.ts'],
+  ['Developer', 'Please run the tests before you commit'],
+  ['Ran', "Bash: git commit -m 'orders `client`'"],
 ];
+const lines = TEXTS.map(([who, text], i): DigestLine => ({
+  n: i + 1,
+  who,
+  text,
+}));
 const KNOWN = 'wiki/way-ask-the-api.md';
+const WAITING = 'staged:ab12';
+const PAGE: WayStep[] = [
+  { do: 'Ask the API once.', needs: 'The key `SHOP_KEY`', outside: true },
+  { do: 'Write the client.', needs: '', outside: false },
+];
+const step = (over: Record<string, unknown> = {}) => ({
+  do: 'Ask the API once.',
+  needs: 'The shop: `/api/orders/{id}/lines`',
+  outside: true,
+  lines: [3],
+  ...over,
+});
 const way = (over: Record<string, unknown> = {}) => ({
   known: null,
   title: 'Ask the API',
   when: 'An API is not in the repository.',
-  do: 'Ask it once, then write the code.',
+  ends: 'The client reads a real answer.',
   quote: SAID,
+  steps: [step()],
   ...over,
 });
 const ask = (ways: unknown[]) =>
-  waysAnswer({ ways }, { known: new Set([KNOWN, 'staged:ab12']), sessions });
+  waysAnswer(
+    { ways },
+    {
+      known: new Map<string, WayStep[] | null>([
+        [KNOWN, PAGE],
+        [WAITING, null],
+      ]),
+      lines,
+    },
+  );
+const NONE = { ways: [], dropped: 1 };
+const again = (known: string) => ({
+  ways: [{ known, title: '', when: '', ends: '', steps: [] }],
+  dropped: 0,
+});
+/** The steps of the one way that is kept. */
+const stepsFor = (...steps: unknown[]) => ask([way({ steps })])?.ways[0]?.steps;
+const needsFor = (needs: string, over: Record<string, unknown> = {}) =>
+  stepsFor(step({ needs, ...over }))?.[0]?.needs;
 
 describe('waysAnswer', () => {
-  it('keeps a way the person asked for, without the quote', () => {
+  it('keeps a way the person asked for, without the quote and the line numbers', () => {
     expect(ask([way()])).toEqual({
       ways: [
         {
           known: null,
           title: 'Ask the API',
           when: 'An API is not in the repository.',
-          do: 'Ask it once, then write the code.',
+          ends: 'The client reads a real answer.',
+          steps: [
+            {
+              do: 'Ask the API once.',
+              needs: 'The shop: `/api/orders/{id}/lines`',
+              outside: true,
+            },
+          ],
         },
       ],
       dropped: 0,
@@ -41,36 +86,213 @@ describe('waysAnswer', () => {
   it('drops a way quoted from the agent, from a command, from nowhere, or too short a quote', () => {
     for (const quote of [
       'split the change into small commits',
-      'npm run the whole suite',
+      'curl -s https://shop.example.test/api/orders/42/lines',
       'words that nobody typed here',
       'call it',
       undefined,
     ])
-      expect(ask([way({ quote })]), String(quote)).toEqual({
-        ways: [],
-        dropped: 1,
-      });
+      for (const known of [null, KNOWN])
+        expect(ask([way({ quote, known })]), String(quote)).toEqual(NONE);
   });
 
-  it('keeps a known page and a waiting way as named; drops one it was not given', () => {
-    const r = ask([
-      way({ known: KNOWN }),
-      way({ known: 'staged:ab12' }),
-      way({ known: 'wiki/way-made-up.md' }),
-      way({ known: 7 }),
-    ]);
-    expect(r?.ways.map((w) => w.known)).toEqual([KNOWN, 'staged:ab12']);
-    expect(r?.dropped).toBe(2);
+  it('finds a quote copied from text that was made safe for the prompt', () => {
+    const quote = "Run 'npm test' on @\u200Bsrc/a.ts before you stop";
+    expect(ask([way({ quote })])?.ways).toHaveLength(1);
   });
 
-  it('drops what is empty or no entry at all, and every way after the third', () => {
-    expect(ask([way({ when: ' ' }), way({ do: '' }), 'x', null])).toEqual({
-      ways: [],
-      dropped: 4,
+  it('keeps a step backed by what was typed or ran, not by the agent’s talk or no line', () => {
+    const steps = [
+      step({ do: 'Typed.', lines: [1] }),
+      step({ do: 'Ran.', lines: [99, 2, 3] }),
+      step({ do: 'Said.', lines: [2] }),
+      step({ do: 'Nowhere.', lines: [0, 99, '3', null] }),
+      step({ do: 'No lines.', lines: undefined }),
+      step({ do: ' ' }),
+      'x',
+      null,
+    ];
+    expect(stepsFor(...steps)?.map((s) => s.do)).toEqual(['Typed.', 'Ran.']);
+  });
+
+  it('drops a new way without a step that holds, or without a `when`', () => {
+    for (const over of [
+      { steps: [step({ lines: [2] })] },
+      { steps: [] },
+      { steps: 'none' },
+      { steps: undefined },
+      { when: ' ' },
+    ])
+      expect(ask([way(over)]), JSON.stringify(over)).toEqual(NONE);
+    expect(ask(['x', null])).toEqual({ ways: [], dropped: 2 });
+  });
+
+  it('keeps needs whose every fragment is in a line of the step, `{…}` for any characters', () => {
+    for (const needs of [
+      '',
+      'The name of the sign-in',
+      '`curl -s https://shop.example.test/api/orders/{id}/lines`',
+      '`https://{host}/api/orders/{id}/{what}`',
+      'First `/api/orders/{id}` and then ``/{id}/lines``',
+    ])
+      expect(needsFor(needs), needs).toBe(needs);
+  });
+
+  it('empties needs with one fragment that is not in a line of the step, and keeps the step', () => {
+    for (const needs of [
+      '`DELETE /api/orders/{id}`',
+      '`/api/orders/{id}` and `/api/invoices/{id}`',
+      // `{…}` stands for at least one character.
+      '`/api/orders/42{more}/lines`',
+      '`/api/orders/42/lines{more}`',
+      // In another line, not one this step names.
+      '`src/orders/client.ts`',
+      // A backtick without its pair.
+      'The shop: `/api/orders/{id}',
+    ])
+      expect(needsFor(needs), needs).toBe('');
+    // The agent only said it, also when the step names that line.
+    expect(needsFor('`git add -p`', { lines: [2, 3] })).toBe('');
+  });
+
+  it('finds a fragment whatever became of the backticks and `@` of its line', () => {
+    expect(needsFor("`git commit -m 'orders 'client''`", { lines: [7] })).toBe(
+      "`git commit -m 'orders 'client''`",
+    );
+    expect(needsFor(`\`${asPlainWords('@src/a.ts')}\``, { lines: [4] })).toBe(
+      '`@src/a.ts`',
+    );
+  });
+
+  it('is quick on a fragment of nothing but placeholders', () => {
+    const start = Date.now();
+    expect(needsFor(`\`${'{a}/'.repeat(500)}x\``)).toBe('');
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('drops a new way with eight typed words in a row in its title, when or ends', () => {
+    // Nine words in a row of the first line, and eight of the last typed one but for case, spacing and marks.
+    for (const text of [
+      `Always ${SAID.toUpperCase()}.`,
+      'It is: "call it first,  and look at what comes"',
+    ])
+      for (const key of ['title', 'when', 'ends'])
+        expect(ask([way({ [key]: text })]), `${key} ${text}`).toEqual(NONE);
+  });
+
+  it('drops only the step with eight typed words in a row in its do or needs', () => {
+    for (const over of [{ do: `Always ${SAID}.` }, { needs: `Then ${SAID}` }])
+      expect(
+        stepsFor(step(over), step({ do: 'Stays.' }))?.map((s) => s.do),
+        JSON.stringify(over),
+      ).toEqual(['Stays.']);
+  });
+
+  it('keeps seven typed words in a row, and what the agent said', () => {
+    for (const what of [
+      'Please run the tests before you commit.',
+      'Call it first and look at what is there.',
+      'I will split the change into small commits with care.',
+    ])
+      expect(stepsFor(step({ do: what }))?.[0].do).toBe(what);
+    // Also when the quote is that short sentence.
+    const quote = 'run the tests before you commit';
+    const r = ask([way({ quote, title: 'Run the tests before you commit' })]);
+    expect(r?.ways).toHaveLength(1);
+  });
+
+  it('does not count the words between backticks, and joins those around them', () => {
+    const run = (text: string, typed: string) =>
+      waysAnswer(
+        { ways: [way({ steps: [step({ do: text, needs: '', lines: [2] })] })] },
+        {
+          known: new Map(),
+          lines: [lines[0], { n: 2, who: 'Developer', text: typed }],
+        },
+      )?.ways.length;
+    const command = 'npm run check -- --all the big shared packages now';
+    expect(run(`Use \`${command}\` for it.`, `Do ${command}`)).toBe(1);
+    expect(run(`Use ${command}`, `Do ${command}`)).toBe(0);
+    const around = 'always start `npm run dev` in a new window of yours';
+    expect(run(around, around)).toBe(0);
+  });
+
+  it('sees a known page again when no steps are given or they are the page’s, with no words checked', () => {
+    const same = PAGE.map((s) => ({
+      do: ` ${s.do.toUpperCase()}`,
+      needs: asPlainWords(s.needs),
+      lines: [2],
+    }));
+    for (const steps of [undefined, [], same])
+      expect(
+        ask([way({ known: KNOWN, steps, title: SAID, when: SAID })]),
+      ).toEqual(again(KNOWN));
+  });
+
+  it('keeps the steps of a known page that differ as a proposed change', () => {
+    const steps = [step(), step({ do: 'Save the answer.', needs: '' })];
+    expect(
+      ask([
+        way({ known: KNOWN, steps, title: '', when: undefined, ends: null }),
+      ]),
+    ).toEqual({
+      ways: [
+        {
+          known: KNOWN,
+          title: '',
+          when: '',
+          ends: '',
+          steps: steps.map(({ lines: _lines, ...s }) => s),
+        },
+      ],
+      dropped: 0,
     });
+  });
+
+  it('falls back to seeing the page again when nothing of the change holds', () => {
+    for (const over of [
+      { steps: [step({ lines: [2] })] },
+      { steps: [step({ do: SAID })] },
+      { when: SAID },
+      // The page's steps once the needs that nothing backs are gone.
+      {
+        steps: [
+          step({ do: PAGE[0].do, needs: PAGE[0].needs, lines: [4] }),
+          step({ do: PAGE[1].do, needs: '`rm -rf x`' }),
+        ],
+        known: 'wiki/way-plain.md',
+      },
+    ]) {
+      const known = over.known ?? KNOWN;
+      const r = waysAnswer(
+        { ways: [way({ known, ...over })] },
+        {
+          known: new Map([
+            [KNOWN, PAGE],
+            ['wiki/way-plain.md', PAGE.map((s) => ({ ...s, needs: '' }))],
+          ]),
+          lines,
+        },
+      );
+      expect(r, JSON.stringify(over)).toEqual(again(known));
+    }
+  });
+
+  it('only sees a waiting way again, whatever steps are given; drops a page it was not given', () => {
+    expect(ask([way({ known: WAITING })])).toEqual(again(WAITING));
+    for (const known of ['wiki/way-made-up.md', 7])
+      expect(ask([way({ known })])).toEqual(NONE);
+  });
+
+  it('keeps at most three ways and eight steps', () => {
     const r = ask(Array.from({ length: 8 }, () => way()));
     expect(r?.ways).toHaveLength(WAY_LIMITS.learned);
     expect(r?.dropped).toBe(5);
+    const many = Array.from({ length: 12 }, (_, i) =>
+      step({ do: `Step ${i}.`, lines: [i === 0 ? 2 : 3] }),
+    );
+    const kept = stepsFor(...many)?.map((s) => s.do);
+    expect(kept).toHaveLength(WAY_LIMITS.steps);
+    expect(kept?.[0]).toBe('Step 1.');
   });
 
   it('makes texts one line and cuts them at their limits', () => {
@@ -78,59 +300,20 @@ describe('waysAnswer', () => {
       way({
         title: 't'.repeat(200),
         when: `a\n\u200Bb ${'w'.repeat(400)}`,
-        do: 'd '.repeat(900),
+        ends: 'e'.repeat(400),
+        steps: [step({ do: 'd '.repeat(900), needs: 'n '.repeat(900) })],
       }),
     ])!.ways[0];
     expect(w.title).toHaveLength(WAY_LIMITS.title);
     expect(w.when.startsWith('a b w')).toBe(true);
     expect(w.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
-    expect(w.do.length).toBeLessThanOrEqual(WAY_LIMITS.step);
-  });
-
-  it('drops a way that repeats the person’s words in any of its texts', () => {
-    for (const over of [
-      { do: `Always ${SAID.toUpperCase()}.` },
-      { when: `They say: ${SAID}` },
-      { title: SAID },
-      { quote: `"${SAID},"`, do: `Always ${SAID}.` },
-      { do: `${'d'.repeat(590)} ${SAID}` },
-    ])
-      expect(ask([way(over)])?.dropped, JSON.stringify(over)).toBe(1);
-  });
-
-  it('drops a way that holds six words in a row of anything the person typed, never for five', () => {
-    // Typed: "Run `npm test` on @src/a.ts before you stop.", another sentence than the quote.
-    for (const over of [
-      { do: 'Always RUN npm  test, on src/a first.' },
-      { when: 'It is time to run "npm test" on @\u200Bsrc/a.ts' },
-      { title: 'Test on src/a.ts before you leave' },
-    ])
-      expect(ask([way(over)]), JSON.stringify(over)).toEqual({
-        ways: [],
-        dropped: 1,
-      });
-    expect(ask([way({ do: 'Always run npm test on src first.' })])).toEqual({
-      ways: [
-        expect.objectContaining({ do: 'Always run npm test on src first.' }),
-      ],
-      dropped: 0,
-    });
-    // What the agent said is no one's own words.
-    expect(
-      ask([way({ do: 'I will split the change into small commits.' })])
-        ?.dropped,
-    ).toBe(0);
-  });
-
-  it('finds a quote copied from text that was made safe for the prompt', () => {
-    const r = ask([
-      way({ quote: "Run 'npm test' on @\u200Bsrc/a.ts before you stop" }),
-    ]);
-    expect(r?.ways).toHaveLength(1);
+    expect(w.ends).toHaveLength(WAY_LIMITS.ends);
+    expect(w.steps[0].do.length).toBeLessThanOrEqual(WAY_LIMITS.step);
+    expect(w.steps[0].needs.length).toBeLessThanOrEqual(WAY_LIMITS.needs);
   });
 
   it('is null for a wrong shape', () => {
-    const o = { known: new Set<string>(), sessions };
+    const o = { known: new Map<string, null>(), lines };
     for (const raw of [null, 'x', [], {}, { ways: 'none' }, { ways: {} }])
       expect(waysAnswer(raw, o)).toBeNull();
     expect(waysAnswer({ ways: [] }, o)).toEqual({ ways: [], dropped: 0 });

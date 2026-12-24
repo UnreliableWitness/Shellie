@@ -56,7 +56,7 @@ export function reviewRows(
         known: pages.has(key),
         title: w.title,
         when: w.when,
-        do: w.do,
+        do: w.steps.map((s) => s.do).join(' '),
         tasks: [],
       };
       rows.set(key, row);

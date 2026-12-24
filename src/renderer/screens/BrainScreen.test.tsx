@@ -122,7 +122,8 @@ describe('BrainScreen', () => {
         known: id === 'b' && n === '2' ? 'staged:a2' : null,
         title: 'A',
         when: `it is ${id}${n}`,
-        do: 'Do it.',
+        steps: [{ do: 'Do it.', needs: '', outside: false }],
+        ends: '',
       })),
     });
     const a = setup(brainView({ templatesVersion: 23 }), {

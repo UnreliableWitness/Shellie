@@ -205,6 +205,15 @@ describe('keepLearned', () => {
     ]);
   });
 
+  it('writes no page for a way only seen again whose page is gone', async () => {
+    const before = await head();
+    expect(await learn([{ ...know('wiki/way-gone.md'), steps: [] }])).toEqual(
+      [],
+    );
+    expect(await head()).toBe(before);
+    expect(await status()).toEqual([]);
+  });
+
   it('writes a new page for a known way whose page is gone, and for one that is no way page', async () => {
     expect(
       await learn([

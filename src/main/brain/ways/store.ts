@@ -202,7 +202,7 @@ type LearnedHow = {
 /**
  * Keeps what pieces of work showed: a page for each new way, and per work one sighting naming them and the known ones,
  * all in one commit (WAYS_LEARNED_MESSAGE). A page that is there is never rewritten. A known way whose page is gone is
- * new; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
+ * new when it has steps; one a person removed, or whose page cannot be read, is dropped. An earlier sighting of the same work on this
  * computer is replaced, its ways joined. Per work: the pages its sighting names, and the page of each way (null: it
  * was dropped). Run with the brain's git held.
  */
@@ -231,6 +231,8 @@ export async function keepLearnedMany(
       // The brain's own page has the name now: the way's is gone.
       if (isWay(known, data)) return setOf(data) !== 'removed' ? known : null;
     }
+    // Only seen again, and there is nothing left to have seen.
+    if (!w.steps.length) return null;
     const slug = waySlug(w.title, taken);
     taken.add(slug);
     const page = `wiki/${slug}.md`;

@@ -46,7 +46,15 @@ const way = (over: Record<string, unknown> = {}) => ({
   known: null,
   title: 'Ask the API',
   when: 'An API is not in the repository.',
-  do: 'Ask it once, then write the code.',
+  ends: 'The client works on a real answer.',
+  steps: [
+    {
+      do: 'Ask it once, then write the code.',
+      needs: 'The API: `curl https://example.test/{what}`',
+      outside: true,
+      lines: [2],
+    },
+  ],
   quote: SAID,
   ...over,
 });
@@ -164,7 +172,11 @@ function setup(
 const given = (input: string) =>
   JSON.parse(input.slice('/ways '.length)) as {
     work: { title: string };
-    known: { page: string; when: string; do: string }[];
+    known: {
+      page: string;
+      when: string;
+      steps: { do: string; needs: string }[];
+    }[];
     session: string;
   };
 
@@ -185,6 +197,14 @@ describe('the ways job', () => {
       {
         page: 'wiki/way-ask-the-api.md',
         when: 'An API is not in the repository.',
+        ends: 'The client works on a real answer.',
+        steps: [
+          {
+            do: 'Ask it once, then write the code.',
+            needs: 'The API: `curl https://example.test/{what}`',
+            outside: true,
+          },
+        ],
         seenIn: [{ work: 'item-7', title: 'Orders import' }],
       },
     ]);
@@ -234,7 +254,15 @@ describe('the ways job', () => {
       {
         work: 'item-1',
         title: 'Earlier',
-        ways: [{ known: null, title: 'T', when: 'W', do: 'D' }],
+        ways: [
+          {
+            known: null,
+            title: 'T',
+            when: 'W',
+            steps: [{ do: 'D', needs: 'N', outside: true }],
+            ends: 'E',
+          },
+        ],
       },
       [],
     );
@@ -259,7 +287,25 @@ describe('the ways job', () => {
       'wiki/way-look-twice.md',
       staged,
     ]);
-    expect(t.queue.staged('b1')[1].ways[0].known).toBe(staged);
+    expect(given(t.calls[2].input).known[0].steps).toEqual([
+      {
+        do: 'Ask it once, then write the code.',
+        needs: "The API: 'curl https://example.test/{what}'",
+      },
+    ]);
+    expect(given(t.calls[2].input).known[2]).toEqual({
+      page: staged,
+      when: 'W',
+      steps: [{ do: 'D', needs: 'N' }],
+    });
+    // Seen again: in the words it had, not in those of this answer.
+    expect(t.queue.staged('b1')[1].ways[0]).toMatchObject({
+      known: staged,
+      title: 'T',
+      when: 'W',
+      ends: 'E',
+      steps: [],
+    });
   });
 
   it('puts what the training found aside for a look and writes nothing in the brain', async () => {
@@ -280,7 +326,7 @@ describe('the ways job', () => {
   it('keeps nothing of an answer that holds a key, or that cannot be read', async () => {
     const key = `ghp_${'a1B2'.repeat(9)}`;
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    let next = answer([way(), way({ do: `Use ${key} for it.` })]);
+    let next = answer([way(), way({ ends: `Use ${key} for it.` })]);
     const t = setup(() => next);
     const before = await count();
     await t.hooks.learn(work());

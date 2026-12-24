@@ -10,14 +10,19 @@
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
-import { withoutHidden, type WaysView } from '../../../shared/ways';
+import {
+  isWayPath,
+  withoutHidden,
+  type WayRow,
+  type WaysView,
+} from '../../../shared/ways';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
 import type { GitClient } from '../../services/GitClient';
 import {
   maskFor,
-  MIN_TYPED,
   workDigest,
+  type DigestLine,
   type WorkTurn,
 } from '../../sessions/workDigest';
 import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
@@ -27,12 +32,7 @@ import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
 import { keepLearned, readWays } from './store';
-import {
-  asPlainWords,
-  asSteps,
-  waysAnswer,
-  type LearnedWay,
-} from './waysAnswer';
+import { asPlainWords, waysAnswer, type LearnedWay } from './waysAnswer';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
@@ -96,15 +96,19 @@ function sentence(from: WorkToLearn['from'], ways: number, fresh: number) {
   return `${did} ${ways} ways of working, ${fresh || 'none'} of them new.`;
 }
 
+/** A page of the brain, or a way that still waits for a look. */
+type KnownWay = Pick<WayRow, 'title' | 'when' | 'steps' | 'ends'>;
+
 /** A prepared run: the work as it was read, and what its answer is checked against. */
 type Before = {
   jobId: string;
   work: WorkToLearn;
   /** The work's title, masked: it goes into the brain. */
   title: string;
-  known: Set<string>;
-  /** What the person typed, masked as the agent was given it. */
-  typed: { who: string; text: string }[][];
+  /** The ways the agent was given, by what it names them with. */
+  known: Map<string, KnownWay>;
+  /** The digest's lines, as the agent was given them. */
+  lines: DigestLine[];
   rights: JobRights;
 };
 
@@ -167,7 +171,7 @@ export function createWaysHooks(d: {
         from: 'finish',
         today: dayKey(at),
         at: at.toISOString(),
-        ways: ways.map((w) => ({ ...w, ...asSteps(w.do) })),
+        ways,
       });
       const fresh = (await readWays(dir)).filter((r) => !had.has(r.page));
       return sentence('finish', again.size + fresh.length, fresh.length);
@@ -221,40 +225,28 @@ export function createWaysHooks(d: {
       if (!work) return { skip: GONE };
       const dir = d.brainDir(job.brainId);
       const mask = maskFor(d.matcher(work.repoIds));
-      const sessions = (await d.turns(work)).filter(
-        (turns) =>
-          turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED,
-      );
-      const digest = workDigest(work.title, sessions, mask);
+      const digest = workDigest(work.title, await d.turns(work), mask);
       if (digest === null) {
         await d.queue.done(work.brainId, work.work, idsOf(work));
         return { skip: TOO_SHORT };
       }
       const title = mask(work.title);
       const own = await opencodeRulePatterns(configs(dir));
-      const known = [
+      const known = new Map<string, KnownWay>([
         ...(await readWays(dir))
           .filter((w) => w.state !== 'removed')
-          .map((w) => ({ ...w, do: w.steps.map((s) => s.do).join(' ') })),
+          .map((w) => [w.page, w] as const),
         // Finished work goes into the brain at once: only a page there can be what it says again.
         ...(work.from === 'training' ? d.queue.staged(job.brainId) : [])
           .flatMap((s) => s.ways)
-          .map((w) => ({ ...w, page: stagedKey(w.id) })),
-      ].map((w) => ({
-        page: w.page,
-        when: withoutHidden(w.when),
-        do: withoutHidden(w.do),
-      }));
+          .map((w) => [stagedKey(w.id), w] as const),
+      ]);
       before.set(job.brainId, {
         jobId: job.id,
         work,
         title,
-        known: new Set(known.map((w) => w.page)),
-        typed: sessions.map((turns) =>
-          turns
-            .filter((t) => t.who === 'Developer')
-            .map((t) => ({ who: t.who, text: mask(t.text) })),
-        ),
+        known,
+        lines: digest.lines,
         rights: {
           // As a link job: no tools at all. On the brain's own model: what is a habit takes judgement.
           claudeTools: '',
@@ -263,7 +255,18 @@ export function createWaysHooks(d: {
         },
       });
       return `/ways ${JSON.stringify(
-        { work: { title }, known, session: digest.text },
+        {
+          work: { title },
+          known: [...known].map(([page, w]) => ({
+            page,
+            when: withoutHidden(w.when),
+            steps: w.steps.map((s) => ({
+              do: withoutHidden(s.do),
+              needs: withoutHidden(s.needs),
+            })),
+          })),
+          session: digest.text,
+        },
         (_key, v: unknown) => (typeof v === 'string' ? asPlainWords(v) : v),
       )}`;
     },
@@ -286,14 +289,28 @@ export function createWaysHooks(d: {
       const secret = findSecrets(answer ?? '')[0];
       if (secret) throw new Error(secretSentence(secret.kind));
       const read = waysAnswer(answerJson(answer), {
-        known: b.known,
-        sessions: b.typed,
+        known: new Map(
+          [...b.known].map(([key, w]) => [
+            key,
+            isWayPath(key) ? w.steps : null,
+          ]),
+        ),
+        lines: b.lines,
       });
       if (!read) throw new Error(WAYS_NO_ANSWER);
+      // What the answer does not say of a known way is as it was.
+      const ways = read.ways.map((w): LearnedWay => {
+        const had = w.known === null ? undefined : b.known.get(w.known);
+        return {
+          ...w,
+          title: w.title || (had?.title ?? ''),
+          when: w.when || (had?.when ?? ''),
+          ends: w.ends || (had?.ends ?? ''),
+        };
+      });
       try {
-        const staged =
-          b.work.from === 'training' ? await stage(b, read.ways) : null;
-        job.result = staged ?? (await keep(b, read.ways));
+        const staged = b.work.from === 'training' ? await stage(b, ways) : null;
+        job.result = staged ?? (await keep(b, ways));
         if (staged === null)
           // The ways are in the brain: work that stays in the queue is only read once more.
           await d.queue

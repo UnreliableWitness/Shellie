@@ -25,7 +25,8 @@ const way = {
   known: null,
   title: 'Small steps',
   when: 'A change is large.',
-  do: 'Split it.',
+  steps: [{ do: 'Split it.', needs: '', outside: false }],
+  ends: '',
 };
 
 describe('WaysQueue', () => {

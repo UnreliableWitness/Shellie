@@ -52,7 +52,8 @@ const way = (title: string, known: string | null = null) => ({
   known,
   title,
   when: `When ${title}.`,
-  do: `Do ${title}.`,
+  steps: [{ do: `Do ${title}.`, needs: '', outside: false }],
+  ends: '',
 });
 
 function setup(sessions: FoundSession[]) {

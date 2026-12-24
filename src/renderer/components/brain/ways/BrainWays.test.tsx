@@ -57,6 +57,11 @@ const survey = (over: Partial<TrainingSurvey> = {}): TrainingSurvey => ({
   claudeKeepsDays: null,
   ...over,
 });
+/** The words of a staged way of one step. */
+const steps = (what: string) => ({
+  steps: [{ do: what, needs: '', outside: false }],
+  ends: '',
+});
 const STAGED: WaysView = view({
   ways: [],
   training: { state: 'review', done: 2, of: 2, reason: null },
@@ -66,8 +71,20 @@ const STAGED: WaysView = view({
       work: 'item-1',
       title: 'Login page',
       ways: [
-        { id: 'a', known: null, title: 'A', when: 'it is a', do: 'Do a.' },
-        { id: 'b', known: null, title: 'B', when: 'it is b', do: 'Do b.' },
+        {
+          id: 'a',
+          known: null,
+          title: 'A',
+          when: 'it is a',
+          ...steps('Do a.'),
+        },
+        {
+          id: 'b',
+          known: null,
+          title: 'B',
+          when: 'it is b',
+          ...steps('Do b.'),
+        },
       ],
     },
     {
@@ -75,7 +92,13 @@ const STAGED: WaysView = view({
       work: 'item-2',
       title: 'Export to Excel',
       ways: [
-        { id: 'c', known: null, title: 'C', when: 'it is c', do: 'Do c.' },
+        {
+          id: 'c',
+          known: null,
+          title: 'C',
+          when: 'it is c',
+          ...steps('Do c.'),
+        },
       ],
     },
   ],
@@ -684,7 +707,7 @@ describe('BrainWays: the training', () => {
       known,
       title: id,
       when: `it is ${id}`,
-      do: `Do ${id}.`,
+      ...steps(`Do ${id}.`),
     });
     const { args } = setup(
       view({
@@ -751,7 +774,7 @@ describe('BrainWays: the training', () => {
       known,
       title: id,
       when: `it is ${id}`,
-      do: `Do ${id}.`,
+      ...steps(`Do ${id}.`),
     });
     const { args } = setup(
       view({
