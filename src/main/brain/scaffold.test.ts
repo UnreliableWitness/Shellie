@@ -187,14 +187,14 @@ describe('brain scaffold', () => {
   it('keeps each skill short, describes when to use it and ignores lock and mirror', () => {
     const files = templateFiles('Acme');
     const skills = files.filter((f) => f.path.endsWith('SKILL.md'));
-    expect(skills).toHaveLength(14);
+    expect(skills).toHaveLength(15);
     for (const s of skills) {
       expect(s.content.trimEnd().split('\n').length).toBeLessThanOrEqual(40);
       expect(s.content).toMatch(
         /^---\nname: [a-z]+\ndescription: .+\n(allowed-tools: .+\n)?---\n/,
       );
-      // The ask skill reads the index, and the link skill has no tools: neither reads the writers' contract.
-      if (!s.path.includes('/ask/') && !s.path.includes('/link/'))
+      // The ask skill reads the index, and the link and ways skills have no tools: none reads the writers' contract.
+      if (!['/ask/', '/link/', '/ways/'].some((k) => s.path.includes(k)))
         expect(s.content).toContain('SCHEMA.md');
     }
     const ignore = files.find((f) => f.path === '.gitignore')!.content;

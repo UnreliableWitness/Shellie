@@ -13,6 +13,7 @@ const TYPE_LABELS: Record<BrainPageType, string> = {
   decision: 'Decisions',
   meeting: 'Meetings',
   lesson: 'Lessons',
+  way: 'Ways of working',
   digest: 'Digests',
   other: 'Other pages',
 };

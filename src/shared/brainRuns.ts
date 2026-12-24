@@ -65,6 +65,7 @@ export function channelOfJob(
     case 'sync':
       return afterRefresh ? 'wiki' : 'files';
     case 'lessons':
+    case 'ways':
       return 'sessions';
     case 'tidy':
     case 'lint':

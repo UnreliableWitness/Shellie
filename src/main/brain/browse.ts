@@ -48,6 +48,7 @@ export function pageType(
     'decision',
     'meeting',
     'lesson',
+    'way',
   ] as const)
     if (name.startsWith(`${t}-`)) return t;
   return 'other';

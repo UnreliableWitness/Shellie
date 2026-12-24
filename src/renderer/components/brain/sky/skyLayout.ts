@@ -36,6 +36,7 @@ export const SKY_TYPE_COLOR: Record<BrainPageType, string> = {
   decision: '#ffc45c',
   meeting: '#ff86b8',
   lesson: '#ff9a6b',
+  way: '#a9dc6c',
   digest: '#9fb0c8',
   other: '#9fb0c8',
 };
@@ -52,6 +53,7 @@ export const SKY_TYPE_COLOR_LIGHT: Record<BrainPageType, string> = {
   decision: '#b87400',
   meeting: '#c8286f',
   lesson: '#cf5a1e',
+  way: '#4b8512',
   digest: '#5c6b82',
   other: '#5c6b82',
 };
