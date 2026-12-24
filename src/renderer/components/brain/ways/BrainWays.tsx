@@ -9,7 +9,6 @@ import { WayCard, type WayDraft } from './WayCard';
 const SECTIONS: readonly [WayState, string][] = [
   ['pinned', 'Pinned'],
   ['trying', 'Worth trying'],
-  ['new', 'Seen once'],
   ['removed', 'Removed'],
 ];
 
@@ -40,7 +39,7 @@ export function BrainWays({
         next.set(way.page, {
           ...(was.get(way.page) ?? {
             when: whenOf(way.when),
-            do: way.do,
+            do: way.steps.map((s) => s.do).join(' '),
             at: { field: 'when', caret: null },
           }),
           ...patch,

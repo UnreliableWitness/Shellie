@@ -6,13 +6,14 @@
 import path from 'node:path';
 import type { Brain } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
-import { clip, oneLine } from '../../../shared/text';
+import { oneLine } from '../../../shared/text';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
   isWayPath,
-  WAY_LIMITS,
+  stepsText,
   type TrainingSurvey,
+  type WayStep,
   type WaysView,
 } from '../../../shared/ways';
 import { readJson } from '../../fsRetry';
@@ -29,6 +30,7 @@ import { MIN_TYPED } from '../../sessions/workDigest';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import { keepLearnedMany, readWays, saveWay, setWay } from './store';
+import { asSteps } from './waysAnswer';
 import type { createWaysHooks } from './waysHooks';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
@@ -135,8 +137,8 @@ function inAnyBrain(): (folder: string) => Promise<boolean> {
 }
 
 /** A way's words, to tell whether two say the same. */
-const wordsOf = (w: { when: string; do: string }): string =>
-  `${oneLine(w.when)}\n${oneLine(w.do)}`;
+const wordsOf = (w: { when: string; steps: WayStep[] }): string =>
+  `${oneLine(w.when)}\n${stepsText(w.steps)}`;
 
 const isIds = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -366,7 +368,8 @@ export function createWaysActions(
         const works = staged.flatMap(({ work, title, ways }) => {
           const chosen = ways
             .filter((w) => kept.has(w.id))
-            .map((w) => {
+            .map((found) => {
+              const w = { ...found, ...asSteps(found.do) };
               const key = stagedKey(w.id);
               const page =
                 w.known !== null && (isWayPath(w.known) || keys.has(w.known))
@@ -430,11 +433,10 @@ export function createWaysActions(
       const rel = wayPage(page);
       if (typeof text?.when !== 'string' || typeof text.do !== 'string')
         throw new Error(UNREADABLE);
-      const words = {
-        when: clip(oneLine(text.when), WAY_LIMITS.when),
-        do: clip(oneLine(text.do), WAY_LIMITS.do),
-      };
-      await withBrainGit(b.path, () => saveWay(d.git, b.path, rel, words));
+      const words = { when: text.when, ...asSteps(text.do) };
+      await withBrainGit(b.path, () =>
+        saveWay(d.git, b.path, rel, words, dayKey(d.now())),
+      );
       event('changed', { ways: 1 });
     },
   };

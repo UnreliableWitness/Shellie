@@ -110,7 +110,7 @@ export function WayCard({
       ) : (
         <>
           <h3 id={id}>{whenLine(way)}</h3>
-          <p>{way.do}</p>
+          <p>{way.steps.map((s) => s.do).join(' ')}</p>
           <div className="brain-way-foot">
             <span className="muted small brain-way-seen">
               <SeenIn way={way} />
@@ -222,7 +222,7 @@ function WayWords({
           ref={what}
           className="field"
           rows={4}
-          maxLength={WAY_LIMITS.do}
+          maxLength={WAY_LIMITS.step}
           value={draft.do}
           onChange={(e) => onDraft({ do: e.target.value })}
           onSelect={(e) =>

@@ -21,7 +21,8 @@ const way = (page: string, over: Partial<WayRow> = {}): WayRow => ({
   page: `wiki/way-${page}.md`,
   title: `Title of ${page}`,
   when: `it is ${page}`,
-  do: `Do what ${page} asks.`,
+  steps: [{ do: `Do what ${page} asks.`, needs: '', outside: false }],
+  ends: '',
   state: 'trying',
   setByPerson: false,
   seenIn: [
@@ -35,7 +36,6 @@ const WAYS = [
   way('mockup'),
   way('names'),
   way('once', {
-    state: 'new',
     seenIn: [{ work: 'item-1', title: 'Login page' }],
   }),
   way('gone', { state: 'removed' }),
@@ -135,12 +135,12 @@ describe('BrainWays: the ways', () => {
       within(await section('Pinned · 1')).getByText('When it is tidy'),
     ).toBeInTheDocument();
     expect(
-      within(await section('Worth trying · 2')).getAllByRole('listitem', {
+      within(await section('Worth trying · 3')).getAllByRole('listitem', {
         name: /^When it is/,
       }),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     expect(
-      within(await section('Seen once · 1')).getByText('Do what once asks.'),
+      within(await section('Worth trying · 3')).getByText('Do what once asks.'),
     ).toBeInTheDocument();
     await section('Removed · 1');
     expect(screen.queryByText('When it is gone')).toBeNull();
@@ -287,11 +287,11 @@ describe('BrainWays: the ways', () => {
     await userEvent.type(what, 'Mine');
     now.view = view({
       ways: WAYS.map((w) =>
-        w.state === 'new' ? { ...w, state: 'trying' } : w,
+        w.page === 'wiki/way-once.md' ? { ...w, state: 'pinned' } : w,
       ),
     });
     act(() => emit('brain:changed', { brainId: 'b1' }));
-    await section('Worth trying · 3');
+    await section('Pinned · 2');
     const moved = screen.getByRole('textbox', { name: 'What to do' });
     expect(moved).toHaveValue('Mine');
     expect(moved).toHaveFocus();
@@ -335,7 +335,7 @@ describe('BrainWays: the ways', () => {
     );
     now.view = view({ ways: WAYS.filter((w) => !w.page.includes('mockup')) });
     act(() => emit('brain:changed', { brainId: 'b1' }));
-    await section('Worth trying · 1');
+    await section('Worth trying · 2');
     expect(document.body).toHaveFocus();
   });
 

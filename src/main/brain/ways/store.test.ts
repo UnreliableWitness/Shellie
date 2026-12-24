@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sightingFile, type WayRow } from '../../../shared/ways';
+import { sightingFile, type WayRow, type WayStep } from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import {
@@ -26,6 +26,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const git = new GitClient();
 const ASK = 'wiki/way-ask-the-api.md';
 const SMALL = 'wiki/way-small-steps.md';
+const TODAY = '2026-12-24';
 const LAPTOP = 'aaaaaaaa-1111';
 const DESKTOP = 'bbbbbbbb-2222';
 let dir: string;
@@ -49,11 +50,21 @@ const filesOfHead = async () =>
 const status = async () =>
   lines(await git.run(dir, ['status', '--porcelain', '-uall']));
 
+const step = (what: string, over: Partial<WayStep> = {}): WayStep => ({
+  do: what,
+  needs: '',
+  outside: false,
+  ...over,
+});
 const ask = {
   known: null,
   title: 'Ask the API',
   when: 'An API is not in the repository.',
-  do: 'Call it once, then write the code.',
+  steps: [
+    step('Call it once', { needs: '`npm run ask`', outside: true }),
+    step('Write the code'),
+  ],
+  ends: 'The code reads a real answer.',
 };
 const know = (page: string) => ({ ...ask, known: page });
 const learn = (
@@ -80,7 +91,8 @@ beforeEach(async () => {
     wayPageText({
       title: 'Small steps',
       when: 'A change is large.',
-      do: 'Commit each step.',
+      steps: [step('Commit each step.')],
+      ends: '',
       today: '2026-12-01',
     }),
   );
@@ -94,7 +106,8 @@ describe('wayPageText', () => {
       wayPageText({
         title: 'Ask: the API',
         when: 'An API\nis unknown.',
-        do: ' Call it. \n',
+        steps: [step(' Call\n it. '), step('Write it', { needs: 'a key' })],
+        ends: 'It\n works.',
         today: '2026-12-24',
         set: 'pinned',
         setBy: 'person',
@@ -108,10 +121,32 @@ describe('wayPageText', () => {
       confidence: 'medium',
       type: 'shellieWay',
       when: 'An API is unknown.',
+      ends: 'It works.',
       set: 'pinned',
       setBy: 'person',
     });
-    expect(body.trim()).toBe('Call it.');
+    expect(body.trim()).toBe('1. Call it.\n2. Write it\n   Needs: a key');
+  });
+
+  it('keeps every field short and without what a reader does not see, and no empty end', () => {
+    const long = 'w\u200B'.repeat(900);
+    const page = (ends: string) =>
+      splitFrontmatter(
+        wayPageText({
+          title: long,
+          when: long,
+          steps: Array.from({ length: 10 }, () => step(long)),
+          ends,
+          today: '2026-12-24',
+        }),
+      );
+    const { data, body } = page(long);
+    expect(String(data?.title)).toHaveLength(80);
+    expect(String(data?.when)).toHaveLength(200);
+    expect(String(data?.ends)).toHaveLength(200);
+    expect(body).not.toContain('\u200B');
+    expect(body.trim().split('\n')).toHaveLength(8);
+    expect(page(' ').data).not.toHaveProperty('ends');
   });
 });
 
@@ -139,8 +174,9 @@ describe('keepLearned', () => {
       page: ASK,
       title: ask.title,
       when: ask.when,
-      do: ask.do,
-      state: 'new',
+      steps: ask.steps,
+      ends: ask.ends,
+      state: 'trying',
       setByPerson: false,
       seenIn: [{ work: 'item-1', title: 'Bug 1: totals' }],
     });
@@ -151,7 +187,7 @@ describe('keepLearned', () => {
     await learn([know(ASK)], { install: DESKTOP });
     expect(await readSightings(dir)).toHaveLength(2);
     expect(await way(ASK)).toMatchObject({
-      state: 'new',
+      state: 'trying',
       seenIn: [{ work: 'item-1' }],
     });
     await learn([know(ASK)], { work: 'item-2', title: 'Bug 2' });
@@ -201,7 +237,13 @@ describe('keepLearned', () => {
       'no longer in the brain',
     );
     await expect(
-      saveWay(git, dir, OWN, { when: 'x', do: 'y' }),
+      saveWay(
+        git,
+        dir,
+        OWN,
+        { when: 'x', steps: [step('y')], ends: '' },
+        TODAY,
+      ),
     ).rejects.toThrow('no longer in the brain');
     expect(await read(OWN)).toBe(own);
   });
@@ -291,37 +333,57 @@ describe('what a person does with a way', () => {
     expect(await filesOfHead()).toEqual([SMALL]);
     expect((await way(SMALL))?.state).toBe('pinned');
     await setWay(git, dir, SMALL, null);
-    expect((await way(SMALL))?.state).toBe('new');
+    expect((await way(SMALL))?.state).toBe('trying');
     expect(await read(SMALL)).toBe(before);
   });
 
   it('changes its words, which learning then leaves alone', async () => {
     await setWay(git, dir, SMALL, 'pinned');
-    await saveWay(git, dir, SMALL, {
-      when: 'A change: more than a day.',
-      do: 'Split it.\n\n```\ngit add -p\n```',
-    });
+    const steps = [
+      step('Split it', { needs: '`git add -p`' }),
+      step('Send it', { outside: true }),
+    ];
+    await saveWay(
+      git,
+      dir,
+      SMALL,
+      {
+        when: 'A change: more\n than a day.',
+        steps: [...steps, step(' ')],
+        ends: 'Each part is in.',
+      },
+      TODAY,
+    );
     expect(await subject()).toBe(WAY_CHANGED_MESSAGE);
     const saved = await read(SMALL);
     expect(splitFrontmatter(saved).data).toMatchObject({
       title: 'Small steps',
       summary: 'A change: more than a day.',
+      last_updated: TODAY,
       setBy: 'person',
     });
     await learn([know(SMALL)]);
     expect(await read(SMALL)).toBe(saved);
     expect(await way(SMALL)).toMatchObject({
       when: 'A change: more than a day.',
-      do: 'Split it.\n\n```\ngit add -p\n```',
+      steps,
+      ends: 'Each part is in.',
       state: 'pinned',
       setByPerson: true,
     });
+    await saveWay(git, dir, SMALL, { when: 'x', steps, ends: '' }, TODAY);
+    expect(splitFrontmatter(await read(SMALL)).data).not.toHaveProperty('ends');
   });
 
   it('refuses empty words, a page that is gone and a path that is no way', async () => {
-    await expect(
-      saveWay(git, dir, SMALL, { when: ' ', do: 'x' }),
-    ).rejects.toThrow('when it applies and what to do');
+    for (const words of [
+      { when: ' ', steps: [step('x')], ends: '' },
+      { when: 'x', steps: [], ends: '' },
+      { when: 'x', steps: [step(' \u200B', { needs: 'a key' })], ends: '' },
+    ])
+      await expect(saveWay(git, dir, SMALL, words, TODAY)).rejects.toThrow(
+        'when it applies and what to do',
+      );
     for (const page of [
       'wiki/way-gone.md',
       'README.md',

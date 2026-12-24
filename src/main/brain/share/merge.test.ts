@@ -706,7 +706,13 @@ describe('mergeServer', () => {
         today: '2026-12-24',
         at: '2026-12-24T09:00:00.000Z',
         ways: [
-          { known: null, title: 'Ask the API', when: 'Always.', do: what },
+          {
+            known: null,
+            title: 'Ask the API',
+            when: 'Always.',
+            steps: [{ do: what, needs: '', outside: false }],
+            ends: '',
+          },
         ],
       });
     await learn(a, 'aaaaaaaa', 'Ours.');
@@ -717,8 +723,8 @@ describe('mergeServer', () => {
       notes: [],
     });
     const ways = await readWays(a);
-    expect(ways.map((w) => [w.page, w.do])).toEqual([
-      ['wiki/way-ask-the-api.md', 'Theirs.'],
+    expect(ways.map((w) => [w.page, w.steps.map((s) => s.do)])).toEqual([
+      ['wiki/way-ask-the-api.md', ['Theirs.']],
     ]);
     expect((await readSightings(a)).map((s) => s.install)).toEqual([
       'aaaaaaaa',

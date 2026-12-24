@@ -86,14 +86,13 @@ describe('placeBrain', () => {
     );
   });
 
-  it('holds no page of a way that is not given: new, removed or about other work', async () => {
+  it('holds no page of a way that is not given: removed or about other work', async () => {
     const way = (name: string, when: string, set = '') =>
       fs.writeFile(
         path.join(brainDir, 'wiki', `way-${name}.md`),
         `---\ntitle: ${name}\ntype: shellieWay\nwhen: ${when}\n${set}---\n\nRun it once.\n`,
       );
     await way('given', 'the billing export changes', 'set: pinned\n');
-    await way('new', 'the billing export changes');
     await way('removed', 'the billing export changes', 'set: removed\n');
     await way('other', 'a shed is painted', 'set: pinned\n');
     // The brain's own page, which only has such a name.
@@ -112,7 +111,7 @@ describe('placeBrain', () => {
       'way-of-working.md',
     ]);
     expect(await fs.readFile(path.join(dest, 'ways.md'), 'utf8')).not.toMatch(
-      /way-(new|removed|other)/,
+      /way-(removed|other)/,
     );
   });
 

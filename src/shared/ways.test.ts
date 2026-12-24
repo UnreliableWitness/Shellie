@@ -2,26 +2,111 @@ import { describe, expect, it } from 'vitest';
 import {
   SightingSchema,
   WAY_LIMITS,
+  WayStepSchema,
   isWayPage,
   isWayPath,
   isWaysFile,
+  sameSteps,
   sightingFile,
+  stepsOf,
+  stepsText,
   wayState,
   waySlug,
   whenOf,
   branchWork,
   workKey,
+  type WayStep,
 } from './ways';
 
 describe('wayState', () => {
-  it('is new after one piece of work and trying from the second', () => {
-    expect(wayState(null, 1)).toBe('new');
-    expect(wayState(null, 2)).toBe('trying');
+  it('is what a person set, else worth trying', () => {
+    expect(wayState(null)).toBe('trying');
+    expect(wayState('pinned')).toBe('pinned');
+    expect(wayState('removed')).toBe('removed');
+  });
+});
+
+describe('the steps of a way', () => {
+  const step = (what: string, over: Partial<WayStep> = {}): WayStep => ({
+    do: what,
+    needs: '',
+    outside: false,
+    ...over,
+  });
+  const read = (...steps: WayStep[]) => stepsOf(stepsText(steps));
+
+  it('are written one per line, with what each needs below it', () => {
+    expect(
+      stepsText([
+        step('Get the real answer', { needs: '`npm run ask`', outside: true }),
+        step('Write the code'),
+      ]),
+    ).toBe(
+      '1. Get the real answer *(reaches another system)*\n   Needs: `npm run ask`\n2. Write the code',
+    );
+    expect(stepsText([])).toBe('');
   });
 
-  it('is what a person set, whatever the count', () => {
-    expect(wayState('pinned', 0)).toBe('pinned');
-    expect(wayState('removed', 5)).toBe('removed');
+  it('are read back as they were written', () => {
+    const steps = [
+      step('Get the real answer', { needs: '`npm run ask`', outside: true }),
+      step('Write the code'),
+      step('Try it', { needs: 'The test shop, see Needs: above' }),
+      step('Put it live', { outside: true }),
+      step('Needs: a name'),
+    ];
+    expect(WayStepSchema.array().parse(read(...steps))).toEqual(steps);
+    expect(stepsOf(stepsText(steps).replaceAll('\n', '\r\n\r\n'))).toEqual(
+      steps,
+    );
+  });
+
+  it('stay one step each, whatever their text holds', () => {
+    expect(
+      read(
+        step('3. Ask\n4. Then\n\n   Needs: x', { needs: 'a\n2. b' }),
+        step('Next'),
+      ),
+    ).toEqual([
+      step('3. Ask 4. Then Needs: x', { needs: 'a 2. b' }),
+      step('Next'),
+    ]);
+  });
+
+  it('say that they reach another system once, also when the words said it', () => {
+    expect(read(step('Send it *(reaches another system)*'))).toEqual([
+      step('Send it', { outside: true }),
+    ]);
+  });
+
+  it('are at most 8, short, without empty ones and what a reader does not see', () => {
+    const many = Array.from({ length: 10 }, (_, i) => step(`Step ${i}`));
+    expect(read(...many)).toEqual(many.slice(0, 8));
+    const [long] = read(step('d'.repeat(900), { needs: 'n'.repeat(900) }));
+    expect(long.do).toHaveLength(WAY_LIMITS.step);
+    expect(long.needs).toHaveLength(WAY_LIMITS.needs);
+    expect(read(step(' \u200B\n'), step('Do\u202E it.\u0007'))).toEqual([
+      step('Do it.'),
+    ]);
+  });
+
+  it('are one step when the text is no list of steps', () => {
+    expect(stepsOf('free words\nmore')).toEqual([step('free words more')]);
+    expect(stepsOf('1. Ask\nand wait')).toEqual([step('1. Ask and wait')]);
+    expect(stepsOf('   Needs: x\n1. Ask')).toEqual([step('Needs: x 1. Ask')]);
+    expect(stepsOf('w'.repeat(900))[0].do).toHaveLength(WAY_LIMITS.step);
+    expect(stepsOf(' \n')).toEqual([]);
+  });
+
+  it('are the same whatever their case, spacing and end marks', () => {
+    const a = [step('Ask the  API.', { needs: 'A key' }), step('Write')];
+    expect(
+      sameSteps(a, [step('ask the API', { needs: 'a key.' }), step('Write!')]),
+    ).toBe(true);
+    expect(sameSteps(a, a.slice(0, 1))).toBe(false);
+    expect(sameSteps(a, [...a].reverse())).toBe(false);
+    expect(sameSteps(a, [step('Ask the API'), a[1]])).toBe(false);
+    expect(sameSteps(a, [a[0], step('Write', { outside: true })])).toBe(false);
   });
 });
 
@@ -108,10 +193,14 @@ describe('a sighting', () => {
 
   it('keeps the limits of a way', () => {
     expect(WAY_LIMITS).toEqual({
-      learned: 6,
-      given: 8,
+      learned: 3,
+      full: 3,
+      named: 5,
+      steps: 8,
       when: 200,
-      do: 600,
+      step: 200,
+      needs: 300,
+      ends: 200,
       title: 80,
       quoteMin: 12,
     });

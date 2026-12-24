@@ -576,7 +576,8 @@ describe('the training', () => {
       when: 'One two',
       setByPerson: true,
     });
-    expect(row.do.length).toBe(600);
+    expect(row.steps).toHaveLength(1);
+    expect(row.steps[0].do).toHaveLength(200);
     await expect(
       t.actions.set(brain('b1'), 'wiki/orders.md', 'removed'),
     ).rejects.toThrow();

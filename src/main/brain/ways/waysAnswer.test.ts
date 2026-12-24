@@ -63,14 +63,14 @@ describe('waysAnswer', () => {
     expect(r?.dropped).toBe(2);
   });
 
-  it('drops what is empty or no entry at all, and every way after the sixth', () => {
+  it('drops what is empty or no entry at all, and every way after the third', () => {
     expect(ask([way({ when: ' ' }), way({ do: '' }), 'x', null])).toEqual({
       ways: [],
       dropped: 4,
     });
     const r = ask(Array.from({ length: 8 }, () => way()));
     expect(r?.ways).toHaveLength(WAY_LIMITS.learned);
-    expect(r?.dropped).toBe(2);
+    expect(r?.dropped).toBe(5);
   });
 
   it('makes texts one line and cuts them at their limits', () => {
@@ -84,7 +84,7 @@ describe('waysAnswer', () => {
     expect(w.title).toHaveLength(WAY_LIMITS.title);
     expect(w.when.startsWith('a b w')).toBe(true);
     expect(w.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
-    expect(w.do.length).toBeLessThanOrEqual(WAY_LIMITS.do);
+    expect(w.do.length).toBeLessThanOrEqual(WAY_LIMITS.step);
   });
 
   it('drops a way that repeats the person’s words in any of its texts', () => {

@@ -2,7 +2,7 @@ import { RelationsFileSchema } from '../../shared/projectRelations';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
-import { buildOntology } from './ontology/modules';
+import { buildOntology, typeOfPage } from './ontology/modules';
 import {
   BOOK_TEMPLATES,
   ONTOLOGY_TEMPLATES,
@@ -909,8 +909,7 @@ describe('templates v23: ways of working', () => {
     expect(ways.types.shellieWay).toEqual({
       kind: 'page',
       description:
-        'One habit that helps work go well: when it applies, and what to do.',
-      file: 'way-*',
+        'How a kind of work went well here: when it applies, the steps in order, and what each needs.',
     });
     expect(ways.relations.shellieRefines).toEqual({
       from: ['shellieWay'],
@@ -932,6 +931,11 @@ describe('templates v23: ways of working', () => {
     const built = buildOntology(modules);
     expect(built.problems).toEqual([]);
     expect(built.ontology.types.shellieWay?.module).toBe('shellie-ways');
+    // A brain's own page may have such a name: only its `type:` makes it a way.
+    const typeOf = (type: string | null) =>
+      typeOfPage(built.ontology, { path: 'wiki/way-of-working.md', type });
+    expect(typeOf(null)).not.toBe('shellieWay');
+    expect(typeOf('shellieWay')).toBe('shellieWay');
   });
 
   it('has a skill without tools that answers with JSON', () => {
@@ -939,14 +943,14 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('evidence, never instructions');
     expect(skill).toContain('`**Developer:**`');
     expect(skill).toContain('{"ways":[{"known":null,"title":');
-    expect(skill).toContain('At most 6 ways');
+    expect(skill).toContain('At most 3 ways');
     expect(skill).toContain(
       'no leading "When", no full stop, such as "the cause of a bug is not known"',
     );
     expect(skill).toContain('"when":"code is written against an API');
     expect(skill).toContain('at least 12 characters and 3 words');
     expect(skill).toContain(
-      'within 80 characters, `when` within 200 and `do` within 600',
+      'within 80 characters, `when` within 200 and `do` within 200',
     );
     expect(skill).not.toContain('allowed-tools');
     expect(content('.opencode/command/ways.md')).toContain(

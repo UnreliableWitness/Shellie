@@ -35,12 +35,19 @@ export const withoutHidden = (s: string): string =>
     .replace(/\p{Cc}/gu, ' ')
     .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
 
-/** How many ways are learned from a session and given to a task, and how long their words may be. */
+/**
+ * How many ways are learned from a session, how many a task is given in `full` and how many only `named`, how many
+ * steps a way has, and how long its words may be.
+ */
 export const WAY_LIMITS = {
-  learned: 6,
-  given: 8,
+  learned: 3,
+  full: 3,
+  named: 5,
+  steps: 8,
   when: 200,
-  do: 600,
+  step: 200,
+  needs: 300,
+  ends: 200,
   title: 80,
   quoteMin: 12,
 } as const;
@@ -54,7 +61,84 @@ export const whenOf = (s: string): string =>
     WAY_LIMITS.when,
   );
 
-export type WayState = 'new' | 'trying' | 'pinned' | 'removed';
+/** Text as a way's page holds it: one line, nothing a reader does not see, at most `max` characters. */
+export const wayLine = (s: string, max: number): string =>
+  clip(oneLine(withoutHidden(s)), max);
+
+/** One step of a way: what to do, what it needs ('' for nothing), and whether it reaches a system outside the repositories. */
+export type WayStep = { do: string; needs: string; outside: boolean };
+export const WayStepSchema: z.ZodType<WayStep> = z.object({
+  do: z.string(),
+  needs: z.string(),
+  outside: z.boolean(),
+});
+
+const OUTSIDE = '*(reaches another system)*';
+
+/** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
+const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
+  steps
+    .map((s) => {
+      let what = oneLine(withoutHidden(s.do));
+      let { outside } = s;
+      // The mark is no word of the step: it would be read back as one.
+      while (what.endsWith(OUTSIDE)) {
+        what = what.slice(0, -OUTSIDE.length).trimEnd();
+        outside = true;
+      }
+      return {
+        do: clip(what, WAY_LIMITS.step),
+        needs: wayLine(s.needs, WAY_LIMITS.needs),
+        outside,
+      };
+    })
+    .filter((s) => s.do)
+    .slice(0, WAY_LIMITS.steps);
+
+/** The steps as the text of a way's page; `stepsOf` reads it back. */
+export const stepsText = (steps: readonly WayStep[]): string =>
+  cleanSteps(steps)
+    .map(
+      (s, i) =>
+        `${i + 1}. ${s.do}${s.outside ? ` ${OUTSIDE}` : ''}${s.needs ? `\n   Needs: ${s.needs}` : ''}`,
+    )
+    .join('\n');
+
+/** The steps in the text of a way's page, within the limits. Any other text is one step, on one line. */
+export function stepsOf(text: string): WayStep[] {
+  const steps: WayStep[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const what = /^\d+\.\s+(.+)$/s.exec(line)?.[1];
+    const needs = /^\s+Needs:\s+(.+)$/s.exec(line)?.[1];
+    const last = steps.at(-1);
+    if (what !== undefined) steps.push({ do: what, needs: '', outside: false });
+    else if (needs !== undefined && last && !last.needs) last.needs = needs;
+    else return cleanSteps([{ do: text, needs: '', outside: false }]);
+  }
+  return cleanSteps(steps);
+}
+
+/** Text as steps are compared: whatever its case, spacing and end marks. */
+const sameWords = (s: string): string =>
+  oneLine(s)
+    .toLowerCase()
+    .replace(/[\s.:;,!?\u2026]+$/, '');
+
+/** Whether two ways have the same steps in the same order. */
+export const sameSteps = (
+  a: readonly WayStep[],
+  b: readonly WayStep[],
+): boolean =>
+  a.length === b.length &&
+  a.every(
+    (s, i) =>
+      sameWords(s.do) === sameWords(b[i].do) &&
+      sameWords(s.needs) === sameWords(b[i].needs) &&
+      s.outside === b[i].outside,
+  );
+
+export type WayState = 'trying' | 'pinned' | 'removed';
 
 /** A piece of work a way was seen in, by its key (`workKey`), on one computer. */
 export const SightingSchema = z.object({
@@ -94,7 +178,9 @@ export type WayRow = {
   page: string;
   title: string;
   when: string;
-  do: string;
+  steps: WayStep[];
+  /** How it ends well; '' when the page does not say. */
+  ends: string;
   state: WayState;
   setByPerson: boolean;
   seenIn: { work: string; title: string }[];
@@ -158,11 +244,9 @@ export type WaysView = {
 export const WAYS_SKILLS_NOT_READY =
   'Update skills to learn ways of working in this brain.';
 
-/** What a person set wins; else a way seen in two pieces of work or more is being tried. */
-export const wayState = (
-  set: 'pinned' | 'removed' | null,
-  works: number,
-): WayState => set ?? (works >= 2 ? 'trying' : 'new');
+/** What a person set; else a way is being tried. */
+export const wayState = (set: 'pinned' | 'removed' | null): WayState =>
+  set ?? 'trying';
 
 /** What a sighting keeps of the install id. */
 export const installPart = (install: string): string => install.slice(0, 8);

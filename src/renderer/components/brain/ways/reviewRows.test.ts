@@ -11,7 +11,7 @@ const staged = (...known: (string | null)[]): Staged[] =>
   }));
 const PAGE = 'wiki/way-tidy.md';
 const ids = (s: Staged[]) =>
-  reviewRows(s, [{ page: PAGE, state: 'new' }]).rows.map((r) => [
+  reviewRows(s, [{ page: PAGE, state: 'trying' }]).rows.map((r) => [
     r.known,
     ...r.ids,
   ]);

@@ -7,20 +7,24 @@
 import fs from 'node:fs/promises';
 import { isMap, parseDocument, stringify, type Document } from 'yaml';
 import { split } from '../../../shared/projectPages';
-import { compareNames, oneLine } from '../../../shared/text';
-import { dayKey } from '../../../shared/time';
+import { compareNames } from '../../../shared/text';
 import {
   installPart,
   isWayPage,
   isWayPath,
   sightingFile,
   SightingSchema,
+  stepsOf,
+  stepsText,
+  WAY_LIMITS,
+  wayLine,
   WAYS_DIR,
   waySlug,
   wayState,
   WAY_TYPE,
   type Sighting,
   type WayRow,
+  type WayStep,
 } from '../../../shared/ways';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -111,8 +115,9 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       page,
       title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
       when: str(data.when) ?? '',
-      do: body.replaceAll('\r\n', '\n').trim(),
-      state: wayState(setOf(data), works.size),
+      steps: stepsOf(body),
+      ends: str(data.ends) ?? '',
+      state: wayState(setOf(data)),
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),
     };
@@ -126,24 +131,27 @@ export async function readWays(dir: string): Promise<WayRow[]> {
 export function wayPageText(w: {
   title: string;
   when: string;
-  do: string;
+  steps: WayStep[];
+  ends: string;
   today: string;
   set?: 'pinned' | 'removed';
   setBy?: 'person';
 }): string {
-  const when = oneLine(w.when);
+  const when = wayLine(w.when, WAY_LIMITS.when);
+  const ends = wayLine(w.ends, WAY_LIMITS.ends);
   const front = {
-    title: oneLine(w.title),
+    title: wayLine(w.title, WAY_LIMITS.title),
     summary: when,
     sources: [],
     last_updated: w.today,
     confidence: 'medium',
     type: WAY_TYPE,
     when,
+    ...(ends ? { ends } : {}),
     ...(w.set ? { set: w.set } : {}),
     ...(w.setBy ? { setBy: w.setBy } : {}),
   };
-  return `---\n${stringify(front, { lineWidth: 0 })}---\n\n${w.do.trim()}\n`;
+  return `---\n${stringify(front, { lineWidth: 0 })}---\n\n${stepsText(w.steps)}\n`;
 }
 
 /** Writes the files and commits them alone; when that fails they are put back as they were. */
@@ -179,7 +187,8 @@ type LearnedWork = {
     known: string | null;
     title: string;
     when: string;
-    do: string;
+    steps: WayStep[];
+    ends: string;
     key?: string;
   }[];
 };
@@ -325,17 +334,21 @@ export async function saveWay(
   git: Git,
   dir: string,
   page: string,
-  text: { when: string; do: string },
+  w: { when: string; steps: WayStep[]; ends: string },
+  today: string,
 ): Promise<void> {
-  const when = oneLine(text.when);
-  const what = text.do.replaceAll('\r\n', '\n').trim();
-  if (!when || !what)
+  const when = wayLine(w.when, WAY_LIMITS.when);
+  const ends = wayLine(w.ends, WAY_LIMITS.ends);
+  const steps = stepsText(w.steps);
+  if (!when || !steps)
     throw new Error('A way of working says when it applies and what to do.');
   await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front) => {
     front.set('when', when);
     front.set('summary', when);
-    front.set('last_updated', dayKey(new Date()));
+    if (ends) front.set('ends', ends);
+    else front.delete('ends');
+    front.set('last_updated', today);
     front.set('setBy', 'person');
-    return what;
+    return steps;
   });
 }

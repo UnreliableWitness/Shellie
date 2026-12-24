@@ -3,7 +3,7 @@
  * own. The quote shows that the person asked for it. It is used here only and is in nothing this returns.
  */
 import { clip, oneLine } from '../../../shared/text';
-import { WAY_LIMITS, withoutHidden } from '../../../shared/ways';
+import { WAY_LIMITS, withoutHidden, type WayStep } from '../../../shared/ways';
 import { cleanQuote, quoteWho } from '../../dreams/evidence';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
@@ -13,6 +13,12 @@ export type LearnedWay = {
   when: string;
   do: string;
 };
+
+/** What was learned as one line, as a way's steps. */
+export const asSteps = (what: string): { steps: WayStep[]; ends: string } => ({
+  steps: [{ do: what, needs: '', outside: false }],
+  ends: '',
+});
 
 const ZERO_WIDTH = '\u200B';
 const zeroWidth = new RegExp(ZERO_WIDTH, 'g');
@@ -103,7 +109,7 @@ export function waysAnswer(
       known,
       title: clip(title, WAY_LIMITS.title),
       when: clip(when, WAY_LIMITS.when),
-      do: clip(what, WAY_LIMITS.do),
+      do: clip(what, WAY_LIMITS.step),
     };
   };
   const ways: LearnedWay[] = [];

@@ -27,7 +27,12 @@ import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
 import { keepLearned, readWays } from './store';
-import { asPlainWords, waysAnswer, type LearnedWay } from './waysAnswer';
+import {
+  asPlainWords,
+  asSteps,
+  waysAnswer,
+  type LearnedWay,
+} from './waysAnswer';
 import { stagedKey, type WaysQueue, type WorkToLearn } from './WaysQueue';
 
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
@@ -162,7 +167,7 @@ export function createWaysHooks(d: {
         from: 'finish',
         today: dayKey(at),
         at: at.toISOString(),
-        ways,
+        ways: ways.map((w) => ({ ...w, ...asSteps(w.do) })),
       });
       const fresh = (await readWays(dir)).filter((r) => !had.has(r.page));
       return sentence('finish', again.size + fresh.length, fresh.length);
@@ -228,7 +233,9 @@ export function createWaysHooks(d: {
       const title = mask(work.title);
       const own = await opencodeRulePatterns(configs(dir));
       const known = [
-        ...(await readWays(dir)).filter((w) => w.state !== 'removed'),
+        ...(await readWays(dir))
+          .filter((w) => w.state !== 'removed')
+          .map((w) => ({ ...w, do: w.steps.map((s) => s.do).join(' ') })),
         // Finished work goes into the brain at once: only a page there can be what it says again.
         ...(work.from === 'training' ? d.queue.staged(job.brainId) : [])
           .flatMap((s) => s.ways)

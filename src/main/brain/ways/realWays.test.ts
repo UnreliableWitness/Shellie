@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isBrainModel, type BrainJob } from '../../../shared/brain';
-import { WAYS_DIR } from '../../../shared/ways';
+import { stepsText, WAYS_DIR } from '../../../shared/ways';
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
@@ -191,7 +191,9 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       await fs.writeFile(process.env.SHELLIE_REAL_WAYS_OUT, numbers);
 
     expect(ended).toMatchObject({ status: 'done', error: null });
-    expect(ways.some((w) => /\bapi\b/i.test(`${w.when} ${w.do}`))).toBe(true);
+    expect(
+      ways.some((w) => /\bapi\b/i.test(`${w.when} ${stepsText(w.steps)}`)),
+    ).toBe(true);
     const sightings = await readSightings(dir);
     expect(sightings).toMatchObject([{ work: 'item-7', from: 'finish' }]);
     expect(sightings[0].ways.toSorted()).toEqual(

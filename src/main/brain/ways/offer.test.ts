@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { WAY_LIMITS, type WayRow } from '../../../shared/ways';
-import { waysFor, waysText } from './offer';
+import { GIVEN, waysFor, waysText } from './offer';
 
+const steps = (what: string): WayRow['steps'] => [
+  { do: what, needs: '', outside: false },
+];
 const way = (name: string, over: Partial<WayRow> = {}): WayRow => ({
   page: `wiki/way-${name}.md`,
   title: name,
   when: 'the billing export changes',
-  do: 'Run it once on real data.',
+  steps: steps('Run it once on real data.'),
+  ends: '',
   state: 'trying',
   setByPerson: false,
   seenIn: [],
@@ -59,12 +63,9 @@ describe('waysFor', () => {
     ]);
   });
 
-  it('never gives a new or a removed one', () => {
+  it('never gives a removed one', () => {
     expect(
-      pagesOf(
-        [way('a', { state: 'new' }), way('b', { state: 'removed' })],
-        'Fix the billing export',
-      ),
+      pagesOf([way('b', { state: 'removed' })], 'Fix the billing export'),
     ).toEqual([]);
   });
 
@@ -74,7 +75,7 @@ describe('waysFor', () => {
       [...many, way('z-pinned', { state: 'pinned' })],
       'Fix the billing export',
     );
-    expect(given).toHaveLength(WAY_LIMITS.given);
+    expect(given).toHaveLength(GIVEN);
     expect(given[0]).toBe('wiki/way-z-pinned.md');
   });
 
@@ -88,7 +89,7 @@ describe('waysFor', () => {
   it('leaves out a page that does not say when or what', () => {
     expect(
       pagesOf(
-        [way('billing', { when: '' }), way('export', { do: ' \n' })],
+        [way('billing', { when: '' }), way('export', { steps: steps(' \n') })],
         'Fix the billing export',
       ),
     ).toEqual([]);
@@ -100,7 +101,7 @@ describe('waysFor', () => {
       [
         way('a', {
           when: `the bil\u200Bling export\u202E changes${tag}`,
-          do: `Run\u2060 it\u00AD once.\u0007 Really.${tag}`,
+          steps: steps(`Run\u2060 it\u00AD once.\u0007 Really.${tag}`),
         }),
       ],
       ['billing'],
@@ -111,11 +112,11 @@ describe('waysFor', () => {
 
   it('keeps each way on one line and short', () => {
     const [w] = waysFor(
-      [way('a', { do: `One.\n\n## Two\n${'x'.repeat(2000)}` })],
+      [way('a', { steps: steps(`One.\n\n## Two\n${'x'.repeat(2000)}`) })],
       ['billing'],
     );
     expect(w.do.startsWith('One. ## Two x')).toBe(true);
-    expect(w.do).toHaveLength(WAY_LIMITS.do);
+    expect(w.do).toHaveLength(WAY_LIMITS.step);
   });
 });
 
@@ -123,7 +124,10 @@ describe('waysText', () => {
   const given = waysFor(
     [
       way('a', { state: 'pinned' }),
-      way('b', { when: 'When billing is slow.', do: 'Measure first.' }),
+      way('b', {
+        when: 'When billing is slow.',
+        steps: steps('Measure first.'),
+      }),
     ],
     ['the billing export'],
   );
