@@ -74,6 +74,8 @@ export const WayStepSchema: z.ZodType<WayStep> = z.object({
 });
 
 const OUTSIDE = '*(reaches another system)*';
+/** The mark at a step's end, also as a person may write it. */
+const OUTSIDE_AT_END = /\s*([*_])\(reaches another system\)\1\.?$/i;
 
 /** The steps as a page holds them: those that say what to do, each text within its limit, no more than there may be. */
 const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
@@ -82,8 +84,8 @@ const cleanSteps = (steps: readonly WayStep[]): WayStep[] =>
       let what = oneLine(withoutHidden(s.do));
       let { outside } = s;
       // The mark is no word of the step: it would be read back as one.
-      while (what.endsWith(OUTSIDE)) {
-        what = what.slice(0, -OUTSIDE.length).trimEnd();
+      while (OUTSIDE_AT_END.test(what)) {
+        what = what.replace(OUTSIDE_AT_END, '');
         outside = true;
       }
       return {
@@ -104,16 +106,28 @@ export const stepsText = (steps: readonly WayStep[]): string =>
     )
     .join('\n');
 
-/** The steps in the text of a way's page, within the limits. Any other text is one step, on one line. */
+/**
+ * The steps in the text of a way's page, within the limits. A person may have edited it: `1)` counts as `1.`, `Needs:`
+ * may stand at any indentation, and an indented line goes on with the text above it. Any other text is one step, on
+ * one line.
+ */
 export function stepsOf(text: string): WayStep[] {
   const steps: WayStep[] = [];
+  /** What an indented line goes on with. */
+  let at: 'do' | 'needs' = 'do';
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const what = /^\d+\.\s+(.+)$/s.exec(line)?.[1];
-    const needs = /^\s+Needs:\s+(.+)$/s.exec(line)?.[1];
+    const what = /^\d+[.)]\s+(.+)$/s.exec(line)?.[1];
+    const needs = /^\s*Needs:(.*)$/s.exec(line)?.[1];
     const last = steps.at(-1);
-    if (what !== undefined) steps.push({ do: what, needs: '', outside: false });
-    else if (needs !== undefined && last && !last.needs) last.needs = needs;
+    if (what !== undefined) {
+      steps.push({ do: what, needs: '', outside: false });
+      at = 'do';
+    } else if (needs !== undefined && last && at === 'do') {
+      last.needs = needs;
+      at = 'needs';
+    } else if (needs === undefined && last && /^\s/.test(line))
+      last[at] += ` ${line}`;
     else return cleanSteps([{ do: text, needs: '', outside: false }]);
   }
   return cleanSteps(steps);

@@ -396,6 +396,15 @@ describe('what a person does with a way', () => {
 });
 
 describe('reading', () => {
+  it('gives how it ends on one short line, without what a reader does not see', async () => {
+    const page = (ends: string) =>
+      `---\ntype: shellieWay\nwhen: x\nends: ${JSON.stringify(ends)}\n---\n\n1. Ask\n`;
+    await write(ASK, page('It\n wo\u200Brks.'));
+    expect((await way(ASK))?.ends).toBe('It works.');
+    await write(ASK, page('w'.repeat(900)));
+    expect((await way(ASK))?.ends).toHaveLength(200);
+  });
+
   it('skips a sighting it cannot read, and is empty for a folder that is not there', async () => {
     await learn([ask]);
     await write('sources/ways/broken.json', '{');

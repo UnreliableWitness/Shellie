@@ -116,7 +116,7 @@ export async function readWays(dir: string): Promise<WayRow[]> {
       title: str(data.title) ?? page.slice('wiki/'.length, -'.md'.length),
       when: str(data.when) ?? '',
       steps: stepsOf(body),
-      ends: str(data.ends) ?? '',
+      ends: wayLine(str(data.ends) ?? '', WAY_LIMITS.ends),
       state: wayState(setOf(data)),
       setByPerson: data.setBy === 'person',
       seenIn: [...works].map(([work, title]) => ({ work, title })),

@@ -90,7 +90,42 @@ describe('the steps of a way', () => {
     ]);
   });
 
+  it('are still read when a person wrapped or indented them otherwise', () => {
+    expect(
+      stepsOf(
+        '1. Ask the API\n   once, with a\n\tkey\n   Needs: `npm run ask`\n   and a key\n2) Write it\nNeeds: the answer\n3. Send it\n   on *(reaches another\n   system)*\n  Needs:\n  a name',
+      ),
+    ).toEqual([
+      step('Ask the API once, with a key', {
+        needs: '`npm run ask` and a key',
+      }),
+      step('Write it', { needs: 'the answer' }),
+      step('Send it on', { needs: 'a name', outside: true }),
+    ]);
+  });
+
+  it('know the outside mark as a person may write it, and write one form', () => {
+    for (const mark of [
+      '*(reaches another system)*',
+      '_(reaches another system)_',
+      '*(Reaches another SYSTEM)*',
+      '_(reaches another system)_.',
+    ]) {
+      const read = stepsOf(`1. Send it ${mark}`);
+      expect(read, mark).toEqual([step('Send it', { outside: true })]);
+      expect(stepsText(read)).toBe('1. Send it *(reaches another system)*');
+    }
+    expect(stepsOf('1. It (reaches another system)')[0].outside).toBe(false);
+  });
+
   it('are one step when the text is no list of steps', () => {
+    for (const text of [
+      '- Ask\n- Write',
+      '1. Ask\n- Write',
+      '# Ask\n1. Write',
+      '1. Ask\n   Needs: a\n   Needs: b',
+    ])
+      expect(stepsOf(text), text).toEqual([step(text.replace(/\s+/g, ' '))]);
     expect(stepsOf('free words\nmore')).toEqual([step('free words more')]);
     expect(stepsOf('1. Ask\nand wait')).toEqual([step('1. Ask and wait')]);
     expect(stepsOf('   Needs: x\n1. Ask')).toEqual([step('Needs: x 1. Ask')]);
