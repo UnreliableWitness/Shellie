@@ -951,9 +951,12 @@ describe('templates v23: ways of working', () => {
     );
     expect(skill).toContain('"steps":[{"do","needs"}]');
     expect(skill).toContain('at most 8.');
+    expect(skill).toContain(
+      "in one of the step's `**Developer:**` or `**Ran:**` lines",
+    );
     expect(skill).toContain('at least 12 characters and 3 words');
     expect(skill).toContain(
-      'within 80 characters, `when`, `ends` and each `do` within 200 and each `needs` within 300',
+      'within 80 characters, `when` within 200, `ends` within 200, each `do` within 200 and each `needs` within 300',
     );
     expect(skill).not.toContain('allowed-tools');
     expect(content('.opencode/command/ways.md')).toContain(

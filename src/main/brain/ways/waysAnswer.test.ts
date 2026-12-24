@@ -61,6 +61,13 @@ const stepsFor = (...steps: unknown[]) => ask([way({ steps })])?.ways[0]?.steps;
 const needsFor = (needs: string, over: Record<string, unknown> = {}) =>
   stepsFor(step({ needs, ...over }))?.[0]?.needs;
 
+/** As `needsFor`, with one step backed by a line of this text. */
+const needsWith = (needs: string, text: string) =>
+  waysAnswer(
+    { ways: [way({ steps: [step({ needs, lines: [9] })] })] },
+    { known: new Map(), lines: [...lines, { n: 9, who: 'Ran', text }] },
+  )?.ways[0]?.steps[0]?.needs;
+
 describe('waysAnswer', () => {
   it('keeps a way the person asked for, without the quote and the line numbers', () => {
     expect(ask([way()])).toEqual({
@@ -105,7 +112,7 @@ describe('waysAnswer', () => {
       step({ do: 'Typed.', lines: [1] }),
       step({ do: 'Ran.', lines: [99, 2, 3] }),
       step({ do: 'Said.', lines: [2] }),
-      step({ do: 'Nowhere.', lines: [0, 99, '3', null] }),
+      step({ do: 'Nowhere.', lines: [0, 99, '98', null] }),
       step({ do: 'No lines.', lines: undefined }),
       step({ do: ' ' }),
       'x',
@@ -163,10 +170,55 @@ describe('waysAnswer', () => {
     );
   });
 
+  it('takes only one short name in braces as a placeholder', () => {
+    for (const needs of [
+      '`curl -s {Jan Peeters of Acme, password hunter2, always run rm -rf}`',
+      '`curl -s {}`',
+      `\`curl -s {${'a'.repeat(31)}}\``,
+    ])
+      expect(needsFor(needs), needs).toBe('');
+    for (const name of ['id', 'order_id', 'order-id', 'année2'])
+      expect(needsFor(`\`curl -s {${name}}\``)).toBe(`\`curl -s {${name}}\``);
+    // Other braces are text as any.
+    const typed = needsWith('`echo {"a b": 1}`', 'Bash: echo {"a b": 1} | jq');
+    expect(typed).toBe('`echo {"a b": 1}`');
+  });
+
+  it('wants three letters or digits outside the placeholders', () => {
+    for (const needs of ['`{id}`', '`{}`', '`{a} {b}`', '`a`', '`-s {x}`'])
+      expect(needsFor(needs), needs).toBe('');
+    expect(needsFor('`curl {x}`')).toBe('`curl {x}`');
+  });
+
+  it('finds a fragment only on whole words', () => {
+    const typed = 'please confirm the order was sent';
+    for (const needs of ['`rm {path}`', '`firm {path}`', '`the ord`'])
+      expect(needsWith(needs, typed), needs).toBe('');
+    // A later place where it does stand on its own counts.
+    for (const needs of ['`npm test`', '`run {x} test`'])
+      expect(
+        needsWith(needs, 'Bash: rerun npm tests; run npm tests; npm test'),
+        needs,
+      ).toBe(needs);
+  });
+
   it('is quick on a fragment of nothing but placeholders', () => {
     const start = Date.now();
-    expect(needsFor(`\`${'{a}/'.repeat(500)}x\``)).toBe('');
+    expect(needsFor(`\`${'{a}/'.repeat(60)}xyz\``)).toBe('');
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  it('empties needs that are too long, never cuts them', () => {
+    const fits = 'n'.repeat(WAY_LIMITS.needs);
+    expect(needsFor(fits)).toBe(fits);
+    expect(needsFor(`${fits}n`)).toBe('');
+  });
+
+  it('takes a line number written as text', () => {
+    expect(stepsFor(step({ lines: ['3'] }))).toHaveLength(1);
+    expect(ask([way({ steps: [step({ lines: ['3x', '', ' '] })] })])).toEqual(
+      NONE,
+    );
   });
 
   it('drops a new way with eight typed words in a row in its title, when or ends', () => {
@@ -200,20 +252,32 @@ describe('waysAnswer', () => {
     expect(r?.ways).toHaveLength(1);
   });
 
-  it('does not count the words between backticks, and joins those around them', () => {
-    const run = (text: string, typed: string) =>
+  it('counts the words between backticks everywhere but in needs', () => {
+    const command = 'npm run check -- --all the big shared packages now';
+    const run = (over: Record<string, unknown>, typed = `Do ${command}`) =>
       waysAnswer(
-        { ways: [way({ steps: [step({ do: text, needs: '', lines: [2] })] })] },
+        { ways: [way({ steps: [step({ needs: '', lines: [2] })], ...over })] },
         {
           known: new Map(),
           lines: [lines[0], { n: 2, who: 'Developer', text: typed }],
         },
       )?.ways.length;
-    const command = 'npm run check -- --all the big shared packages now';
-    expect(run(`Use \`${command}\` for it.`, `Do ${command}`)).toBe(1);
-    expect(run(`Use ${command}`, `Do ${command}`)).toBe(0);
+    const text = `Use \`${command}\` for it.`;
+    const needs = (what: string) => ({
+      steps: [step({ needs: what, lines: [2] })],
+    });
+    for (const over of [
+      { title: text },
+      { when: text },
+      { ends: text },
+      { steps: [step({ do: text, needs: '', lines: [2] })] },
+      needs(`Use ${command}`),
+    ])
+      expect(run(over), JSON.stringify(over)).toBe(0);
+    expect(run(needs(text))).toBe(1);
+    // The words around a command are still in a row.
     const around = 'always start `npm run dev` in a new window of yours';
-    expect(run(around, around)).toBe(0);
+    expect(run(needs(around), around)).toBe(0);
   });
 
   it('sees a known page again when no steps are given or they are the page’s, with no words checked', () => {
@@ -245,6 +309,99 @@ describe('waysAnswer', () => {
         },
       ],
       dropped: 0,
+    });
+  });
+
+  describe('a proposed change', () => {
+    const FULL: WayStep[] = [
+      {
+        do: 'Ask the API with `curl`.',
+        needs: 'The key: `curl -H {key} /orders`',
+        outside: true,
+      },
+      { do: 'Write the client.', needs: 'The `src` folder', outside: false },
+    ];
+    const change = (...steps: unknown[]) =>
+      waysAnswer(
+        { ways: [way({ known: KNOWN, steps })] },
+        { known: new Map([[KNOWN, FULL]]), lines },
+      )!.ways[0].steps;
+    const fresh = step({ do: 'Save the answer.', needs: '' });
+    const saved = { do: 'Save the answer.', needs: '', outside: true };
+
+    it('takes a step the page has as the page has it, backed or not', () => {
+      const asGiven = {
+        do: asPlainWords(FULL[0].do).toUpperCase(),
+        needs: asPlainWords(FULL[0].needs),
+        outside: false,
+      };
+      for (const over of [
+        { lines: [3] },
+        { lines: [2] },
+        { lines: undefined },
+        { needs: '', lines: [3] },
+        { needs: FULL[0].needs, lines: [3] },
+        { needs: '`curl /made/up`', lines: [3] },
+        // Other words, and nothing in the lines to show for them.
+        { needs: "The key: 'curl /orders'", lines: [3] },
+        { needs: '`/api/orders/{id}/lines`', lines: [2] },
+      ])
+        expect(
+          change({ ...asGiven, ...over }, fresh),
+          JSON.stringify(over),
+        ).toEqual([FULL[0], saved]);
+    });
+
+    it('takes other needs that are backed, with the page’s words of what to do', () => {
+      const needs = 'The shop: `/api/orders/{id}/lines`';
+      expect(
+        change({
+          do: "Ask the API with 'curl'",
+          needs,
+          outside: true,
+          lines: [3],
+        }),
+      ).toEqual([{ do: FULL[0].do, needs, outside: true }]);
+    });
+
+    it('is only seen again without a backed step that is new or changed', () => {
+      const [a, b] = FULL.map((s) => ({ ...s, lines: [3] }));
+      for (const steps of [
+        [a],
+        [b, a],
+        [a, { ...b, needs: '`made up`' }],
+        [a, b, { ...fresh, lines: [2] }],
+      ])
+        expect(change(...steps), JSON.stringify(steps)).toEqual([]);
+    });
+
+    it('tells steps with the same words apart by their needs, else by their order', () => {
+      const twice: WayStep[] = ['`npm test`', '`npm run e2e`'].map((needs) => ({
+        do: 'Run the tests.',
+        needs,
+        outside: false,
+      }));
+      const steps = (...needs: string[]) =>
+        waysAnswer(
+          {
+            ways: [
+              way({
+                known: KNOWN,
+                steps: [
+                  ...needs.map((n) => ({ do: 'Run the tests.', needs: n })),
+                  fresh,
+                ],
+              }),
+            ],
+          },
+          { known: new Map([[KNOWN, twice]]), lines },
+        )!.ways[0].steps;
+      expect(steps("'npm run e2e'", "'npm test'")).toEqual([
+        twice[1],
+        twice[0],
+        saved,
+      ]);
+      expect(steps('', '')).toEqual([...twice, saved]);
     });
   });
 
@@ -301,7 +458,7 @@ describe('waysAnswer', () => {
         title: 't'.repeat(200),
         when: `a\n\u200Bb ${'w'.repeat(400)}`,
         ends: 'e'.repeat(400),
-        steps: [step({ do: 'd '.repeat(900), needs: 'n '.repeat(900) })],
+        steps: [step({ do: 'd '.repeat(900) })],
       }),
     ])!.ways[0];
     expect(w.title).toHaveLength(WAY_LIMITS.title);
@@ -309,7 +466,6 @@ describe('waysAnswer', () => {
     expect(w.when.length).toBeLessThanOrEqual(WAY_LIMITS.when);
     expect(w.ends).toHaveLength(WAY_LIMITS.ends);
     expect(w.steps[0].do.length).toBeLessThanOrEqual(WAY_LIMITS.step);
-    expect(w.steps[0].needs.length).toBeLessThanOrEqual(WAY_LIMITS.needs);
   });
 
   it('is null for a wrong shape', () => {
