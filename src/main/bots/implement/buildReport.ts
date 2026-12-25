@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { ASK_LIMITS } from '../../../shared/botAsked';
 import {
   BUILD_LIMITS,
   type Build,
@@ -188,6 +189,8 @@ export function readBuildReport(
   criteria: Build['criteria'],
   repositories: Build['repositories'],
   ideas: readonly BuildIdea[] = [],
+  /** How many comments on the pull request it is to answer. */
+  asks = 0,
 ): BuildReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
@@ -221,6 +224,15 @@ export function readBuildReport(
       };
     done.push({ criterion: i + 1, did, proof });
   }
+  const asked = list(r.asked).flatMap((x) => {
+    const a = obj(x);
+    const ask = counted(a?.ask);
+    const says = short(a?.says, ASK_LIMITS.says);
+    return ask && ask <= asks && says ? [{ ask, says }] : [];
+  });
+  for (let n = 1; n <= asks; n++)
+    if (!asked.some((a) => a.ask === n))
+      return { failed: `The report does not answer comment ${n}.` };
   const summary = text(r.summary);
   if (!summary)
     return { failed: 'The report does not say what changed and why.' };
@@ -273,6 +285,9 @@ export function readBuildReport(
         return finding && reason ? { finding, reason } : [];
       })
       .slice(0, BUILD_LIMITS.answers),
+    asked: asked.filter(
+      (a, i) => asked.findIndex((x) => x.ask === a.ask) === i,
+    ),
     leftAlone,
   };
 }

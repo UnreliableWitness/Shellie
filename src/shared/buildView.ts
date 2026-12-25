@@ -1,3 +1,4 @@
+import { openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
   answeredFindings,
@@ -738,6 +739,8 @@ const sumEur = (xs: (number | null)[]): number | null =>
 /** The tags the build has on its item, as far as Shellie set them. */
 function tagsOf(b: Build): string[] {
   if (b.practising || b.state === 'let-go' || b.state === 'failed') return [];
+  // The item was done when its pull request opened, and stays so while that is changed.
+  if (openAsked(b)) return [IMPLEMENTER_TAGS.done];
   if (b.state === 'stuck') return [IMPLEMENTER_TAGS.failed];
   return b.state === 'opened' || b.state === 'taken-over'
     ? [IMPLEMENTER_TAGS.done]

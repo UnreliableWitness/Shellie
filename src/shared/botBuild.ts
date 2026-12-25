@@ -3,6 +3,7 @@
  * It is kept on this computer (`BuildStore`) and written after every step, so a build goes on after a restart.
  */
 
+import { AskedSchema, type Ask } from './botAsked';
 import { z } from 'zod';
 import type { ImplementResult } from './botImplement';
 import { BOT_AGENTS } from './bots';
@@ -209,6 +210,8 @@ const BuildReportSchema = z.discriminatedUnion('result', [
     summary: z.string(),
     /** The findings of earlier reviews it did not follow, by `Finding.id`, with the reason. */
     answers: z.array(z.object({ finding: z.string(), reason: z.string() })),
+    /** What it says to each comment on its pull request, counted from 1 (`Asked.asks`). */
+    asked: z.array(z.object({ ask: count, says: z.string() })).default([]),
     leftAlone: LeftAloneSchema,
   }),
   z.object({
@@ -528,6 +531,8 @@ export const BuildSchema = z.object({
   linkedPulls: z.array(z.string()).default([]),
   /** The bot opened its pull requests by itself, or tried to: once, whatever came of it. Else a person pressed. */
   byItself: z.literal(true).optional(),
+  /** What was asked on its pull requests, a round at a time, oldest first. One that cannot be read costs only itself. */
+  asked: z.array(AskedSchema).optional().catch(undefined),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
 });
@@ -613,6 +618,16 @@ export const again = (b: Build, replies: string[]): Build => ({
   failures: null,
   roundsBefore: b.rounds.length,
   replies,
+});
+
+/** A build whose pull requests are open as it goes on with what was asked there: new rounds in the same task. */
+export const withAsked = (b: Build, asks: Ask[], at: string): Build => ({
+  ...again(b, []),
+  step: 'build',
+  asked: [
+    ...(b.asked ?? []),
+    { at, asks, end: null, reason: null, tries: 0, seen: false, taken: false },
+  ],
 });
 
 /** A waiting build after a person said to go on: what failed before no longer counts. It is to be advanced then. */
