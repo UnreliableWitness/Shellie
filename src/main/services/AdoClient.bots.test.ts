@@ -704,6 +704,77 @@ describe('pull requests for a bot', () => {
     });
   });
 
+  it('reads open threads only, and answers in one', async () => {
+    const c = (id: number, over = {}) => ({
+      id,
+      content: 'Made-up words',
+      publishedDate: '2026-12-16T10:00:00Z',
+      author: { id: 'ann' },
+      commentType: 'text',
+      ...over,
+    });
+    server.route('GET', `${PR}/threads`, {
+      body: {
+        value: [
+          {
+            id: 31,
+            status: 'active',
+            threadContext: { filePath: '/a.ts', rightFileStart: { line: 4 } },
+            comments: [c(1), c(2, { isDeleted: true })],
+          },
+          { id: 32, status: 'closed', comments: [c(1)] },
+          { id: 33, status: 'fixed', comments: [c(1)] },
+          { id: 34, comments: [c(1, { commentType: 'system' })] },
+        ],
+      },
+    });
+    expect(await client.openPrThreads('Shellie', 'r1', 9)).toEqual([
+      {
+        id: 31,
+        file: '/a.ts',
+        line: 4,
+        comments: [
+          {
+            id: 1,
+            authorId: 'ann',
+            publishedAt: '2026-12-16T10:00:00Z',
+            byShellie: false,
+            text: 'Made-up words',
+          },
+        ],
+      },
+      { id: 34, file: null, line: null, comments: [] },
+    ]);
+    server.route('POST', `${PR}/threads/31/comments`, { body: { id: 2 } });
+    await client.answerPrThread('Shellie', 'r1', 9, 31, 'Done.');
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual({
+      parentCommentId: 1,
+      content: 'Done.',
+      commentType: 1,
+    });
+  });
+
+  it('takes nobody for someone who pushed without a push of theirs', async () => {
+    const ann = '11111111-1111-4111-8111-111111111111';
+    const since = '2026-09-26T00:00:00.000Z';
+    const pushed = (id: string) =>
+      client.pushedSince('Shellie', 'r1', id, since);
+    const answer = (value: unknown[]) =>
+      server.route('GET', `${ORG}/Shellie/_apis/git/repositories/r1/pushes`, {
+        body: { value },
+      });
+    answer([{ pushedBy: { id: ann } }]);
+    expect(await pushed(ann)).toBe(true);
+    answer([]);
+    expect(await pushed(ann)).toBe(false);
+    // The filter was not obeyed.
+    answer([{ pushedBy: { id: 'someone' } }]);
+    expect(await pushed(ann)).toBe(false);
+    const before = server.requests.length;
+    expect(await pushed('')).toBe(false);
+    expect(server.requests).toHaveLength(before);
+  });
+
   it('reads the first comment of each thread that is still there', async () => {
     server.route('GET', `${PR}/threads`, {
       body: {

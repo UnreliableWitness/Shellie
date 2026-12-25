@@ -2,6 +2,7 @@ import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { PullInfo, PullPulse, RepoRef } from '../../../shared/tracker';
 import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { isAnyBotComment } from '../../../shared/botImplement';
+import { askedIn, whoMayPush } from '../pullAsks';
 import { askedRounds, reviewedOf, unlessStands } from '../changeAsked';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
@@ -744,6 +745,107 @@ export function githubPulls(
           line: null,
         })),
       ];
+    },
+    async asks(_place, repositoryId, prId) {
+      const path = restPath(repositoryId);
+      const p = await client.rest<RestPull>('GET', `${path}/pulls/${prId}`);
+      const status = statusOf(p);
+      if (status !== 'active') return { status, asks: [] };
+      const [reviews, inline, talk] = await Promise.all([
+        client.restAll<RestReview>(`${path}/pulls/${prId}/reviews`),
+        client.restAll<RestComment>(`${path}/pulls/${prId}/comments`),
+        client.restAll<RestComment>(`${path}/issues/${prId}/comments`),
+      ]);
+      const isPerson = (c: { user?: RestUser }) =>
+        !!c.user && c.user.type !== 'Bot';
+      const mayPush = await whoMayPush(
+        [...reviews, ...inline, ...talk]
+          .filter(isPerson)
+          .map((c) => c.user?.login ?? ''),
+        async (login) => {
+          try {
+            // A maintainer has `write` here, and who may only triage has `read`. "Member" beside a name says neither.
+            const { permission } = await client.rest<{ permission?: unknown }>(
+              'GET',
+              `${path}/collaborators/${encodeURIComponent(login)}/permission`,
+            );
+            return permission === 'admin' || permission === 'write';
+          } catch (e) {
+            if (e instanceof TrackerError && e.kind === 'not-found')
+              return false;
+            throw e;
+          }
+        },
+      );
+      const counts = (c: { user?: RestUser }) =>
+        isPerson(c) && mayPush.has(c.user?.login ?? '');
+      const said = (id: string, c: RestComment, at = c.created_at) => ({
+        id,
+        at: at ?? '',
+        text: c.body ?? '',
+        byBot: isAnyBotComment(c.body ?? ''),
+      });
+      // One that is not sent yet is seen by its writer only, and that is who Shellie signs in as.
+      const sentAt = new Map(
+        reviews.flatMap((r) =>
+          r.submitted_at ? [[r.id, r.submitted_at] as const] : [],
+        ),
+      );
+      const sent = inline.flatMap((c) => {
+        const at = c.pull_request_review_id
+          ? sentAt.get(c.pull_request_review_id)
+          : c.created_at;
+        return at ? [{ c, at }] : [];
+      });
+      const firsts = new Map(
+        sent
+          .filter(({ c }) => c.in_reply_to_id === undefined)
+          .map(({ c }) => [c.id, c]),
+      );
+      const whole = { thread: null, file: null, line: null };
+      return {
+        status,
+        asks: askedIn([
+          ...[...firsts].map(([id, first]) => ({
+            thread: id,
+            file: first.path ?? null,
+            line: first.line ?? first.original_line ?? null,
+            said: sent
+              .filter(({ c }) => (c.in_reply_to_id ?? c.id) === id && counts(c))
+              .map(({ c, at }) => said(`line-${c.id}`, c, at)),
+          })),
+          ...reviews
+            .filter(
+              (r) =>
+                r.submitted_at &&
+                counts(r) &&
+                (r.state === 'CHANGES_REQUESTED' || r.state === 'COMMENTED'),
+            )
+            .map((r) => ({
+              ...whole,
+              said: [
+                said(
+                  `review-${r.id}`,
+                  { id: r.id, body: r.body },
+                  r.submitted_at ?? '',
+                ),
+              ],
+            })),
+          ...talk
+            .filter(counts)
+            .map((c) => ({ ...whole, said: [said(`talk-${c.id}`, c)] })),
+        ]),
+      };
+    },
+    async answer(_place, repositoryId, prId, thread, content) {
+      const path = restPath(repositoryId);
+      await client.rest<unknown>(
+        'POST',
+        thread === null
+          ? `${path}/issues/${prId}/comments`
+          : `${path}/pulls/${prId}/comments/${thread}/replies`,
+        { body: content },
+      );
     },
     // GitHub has no open or closed comments: `closed` says nothing there.
     async addThread(_place, repositoryId, prId, thread) {

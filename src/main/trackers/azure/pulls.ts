@@ -10,6 +10,7 @@ import {
 import { prWebUrl } from '../../services/azureRepos';
 import type { HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
+import { askedIn, PUSHED_WITHIN_MS, whoMayPush } from '../pullAsks';
 import { askedRounds, reviewedOf, unlessStands } from '../changeAsked';
 import { pickPr, toPrPulse } from './prPulse';
 
@@ -284,6 +285,48 @@ export function azurePulls(
       })),
     threadTexts: (...a) => client.prThreadTexts(...a),
     addThread: (...a) => client.addPrThread(...a),
+    asks: async (place, repositoryId, prId) => {
+      const { status } = await client.pullRequest(place, repositoryId, prId);
+      if (status !== 'active') return { status, asks: [] };
+      const threads = await client.openPrThreads(place, repositoryId, prId);
+      // By default somebody who can only read may comment here. What they may do cannot be asked with a token that has
+      // code access only, so it is told by what they did.
+      const since = new Date(Date.now() - PUSHED_WITHIN_MS).toISOString();
+      const mayPush = await whoMayPush(
+        threads.flatMap((t) =>
+          t.comments.flatMap((c) => (c.isService ? [] : [c.authorId])),
+        ),
+        (id) => client.pushedSince(place, repositoryId, id, since),
+      );
+      return {
+        status,
+        asks: askedIn(
+          threads.map((t) => ({
+            thread: t.id,
+            // Azure DevOps starts a path in the repository with a slash.
+            file: t.file?.replace(/^\//, '') ?? null,
+            line: t.line,
+            said: t.comments
+              .filter((c) => !c.isService && mayPush.has(c.authorId))
+              .map((c) => ({
+                id: `${t.id}-${c.id}`,
+                at: c.publishedAt,
+                text: c.text,
+                byBot: c.byShellie,
+              })),
+          })),
+        ),
+      };
+    },
+    answer: async (place, repositoryId, prId, thread, content) => {
+      if (thread === null)
+        await client.addPrThread(place, repositoryId, prId, {
+          content,
+          closed: true,
+        });
+      else
+        await client.answerPrThread(place, repositoryId, prId, thread, content);
+    },
     active: async (place, criteria) =>
       (await client.activePullRequests(place, criteria)).flatMap((r) => {
         const row = adoHomeRow(r, organizationUrl, place);
