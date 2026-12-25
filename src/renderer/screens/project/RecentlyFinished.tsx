@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { tasksOfProject } from '../../../shared/projectGraph';
+import { tasksOfProject } from '../../../shared/projectRepos';
 import type { Connection } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
 import { Band } from '../../components/home/Band';

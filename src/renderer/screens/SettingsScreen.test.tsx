@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '../../shared/usage';
 import type { Connection, Repo } from '../../shared/types';
 import { useStore } from '../store';
+import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi, noOverrides } from '../test-helpers/fakeApi';
 import { useWorkItemTypes } from '../workItemTypes';
 import { SettingsScreen } from './SettingsScreen';
@@ -1189,43 +1190,41 @@ describe('SettingsScreen', () => {
       },
     );
 
-    it('the project-brains-new deep link opens Project > Brains with the create form focused', async () => {
-      installFakeApi();
-      const proto = Element.prototype as unknown as {
-        scrollIntoView?: () => void;
-      };
-      const original = proto.scrollIntoView;
-      const scrolled: string[] = [];
-      proto.scrollIntoView = function (this: Element) {
-        scrolled.push(this.id);
-      };
-      try {
-        useStore.setState({
-          connections: [shop, platform],
-          connectionId: 'c1',
-          screen: {
-            kind: 'settings',
-            scope: 'project',
-            connectionId: 'c2',
-            section: 'project-brains-new',
-          },
-        });
-        render(<SettingsScreen />);
-        expect(screen.getByRole('tab', { name: 'Project' })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        );
-        const form = screen.getByRole('form', { name: 'New brain' });
-        await waitFor(() =>
-          expect(within(form).getByLabelText('Name')).toHaveFocus(),
-        );
-        expect(within(form).getByLabelText('Name')).toHaveValue(
-          'Platform brain',
-        );
-        expect(scrolled).toContain('project-brains-new');
-      } finally {
-        proto.scrollIntoView = original;
-      }
+    it('the Project scope says the brain defines the project, and leads there', async () => {
+      const go = vi.fn();
+      installFakeApi({
+        'brain:list': () => [
+          brainView({ id: 'b2', connectionId: 'c2', project: 'Platform' }),
+        ],
+      });
+      useStore.setState({
+        connections: [shop, platform],
+        connectionId: 'c1',
+        go,
+        screen: { kind: 'settings', scope: 'project', connectionId: 'c2' },
+      });
+      render(<SettingsScreen />);
+      expect(
+        await screen.findByText(
+          /The brain says what this project is, for everyone/,
+        ),
+      ).toBeVisible();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Open in the brain' }),
+      );
+      expect(go).toHaveBeenLastCalledWith({
+        kind: 'brain',
+        brainId: 'b2',
+        focus: 'project',
+      });
+      // The one form to make a brain is a page of its own.
+      expect(screen.queryByRole('form', { name: 'New brain' })).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'New brain' }));
+      expect(go).toHaveBeenLastCalledWith({
+        kind: 'brain-new',
+        from: 'settings',
+        connectionId: 'c2',
+      });
     });
 
     it('a project deep link opens the Project scope on that project', () => {

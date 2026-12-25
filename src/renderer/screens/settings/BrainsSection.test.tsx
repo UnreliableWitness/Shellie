@@ -94,7 +94,7 @@ describe('BrainsForConnection', () => {
       ],
       'brain:create': () => brain,
     });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const user = userEvent.setup();
     expect(screen.getByLabelText('Name')).toHaveValue('Acme brain');
     await user.selectOptions(
@@ -139,7 +139,7 @@ describe('BrainsForConnection', () => {
 
   it('disables the wiki picker until the typed project settles', async () => {
     installFakeApi({ 'brain:wikis': () => [wiki] });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const user = userEvent.setup();
     const picker = await screen.findByLabelText('Wiki');
     await waitFor(() => expect(picker).toBeEnabled());
@@ -164,7 +164,7 @@ describe('BrainsForConnection', () => {
       'confluence:spaces': () => [{ id: '1', key: 'HB', name: 'Handbook' }],
       'confluence:pages': () => [],
     });
-    render(<BrainsForConnection connection={gh} />);
+    render(<CreateBrainForm connection={gh} />);
     const user = userEvent.setup();
     expect(await screen.findByRole('radio', { name: 'No wiki' })).toBeChecked();
     expect(
@@ -189,7 +189,7 @@ describe('BrainsForConnection', () => {
       'brain:pickFolder': () => '/my/folder',
       'brain:create': () => brain,
     });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const user = userEvent.setup();
     expect(await screen.findByText(/Missing Code scope/)).toBeInTheDocument();
     expect(screen.getByText('Default location')).toBeInTheDocument();
@@ -371,7 +371,7 @@ describe('BrainsForConnection', () => {
 
   it('queries wikis once after the project field settles', async () => {
     const { calls } = installFakeApi({ 'brain:wikis': () => [wiki] });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     await waitFor(() =>
       expect(calls.filter((c) => c.channel === 'brain:wikis')).toHaveLength(1),
     );
@@ -430,7 +430,7 @@ describe('archiving', () => {
 
   it('pre-selects Claude Code when it is found, labelling what was found', async () => {
     installFakeApi({ 'agents:detect': () => detected(true, true) });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const agent = await screen.findByLabelText('Agent');
     await waitFor(() => expect(agent).toHaveValue('claude'));
     expect(
@@ -444,7 +444,7 @@ describe('archiving', () => {
 
   it('pre-selects OpenCode when only it is found', async () => {
     installFakeApi({ 'agents:detect': () => detected(false, true) });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const agent = await screen.findByLabelText('Agent');
     await waitFor(() => expect(agent).toHaveValue('opencode'));
     expect(
@@ -455,7 +455,7 @@ describe('archiving', () => {
 
   it('pre-selects Claude Code and says so when neither is found', async () => {
     installFakeApi({ 'agents:detect': () => detected(false, false) });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     expect(await screen.findByText(NEITHER)).toBeInTheDocument();
     expect(screen.getByLabelText('Agent')).toHaveValue('claude');
   });
@@ -465,7 +465,7 @@ describe('archiving', () => {
       'agents:detect': () => detected(true, true),
       'brain:create': () => brain,
     });
-    render(<BrainsForConnection connection={conn} />);
+    render(<CreateBrainForm connection={conn} />);
     const user = userEvent.setup();
     await user.selectOptions(await screen.findByLabelText('Agent'), 'opencode');
     await user.click(screen.getByRole('button', { name: 'Create brain' }));
@@ -479,9 +479,7 @@ describe('archiving', () => {
   it('calls onCreated with the new brain', async () => {
     installFakeApi({ 'brain:create': () => brain });
     const onCreated = vi.fn();
-    render(
-      <CreateBrainForm connection={conn} focus={null} onCreated={onCreated} />,
-    );
+    render(<CreateBrainForm connection={conn} onCreated={onCreated} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Create brain' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(brain));

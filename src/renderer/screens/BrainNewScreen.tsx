@@ -11,16 +11,22 @@ import { JoinSharedBrain } from '../components/brain/join/JoinChoice';
 import { CreateBrainForm } from './settings/BrainsSection';
 
 /**
- * First-run step 4: the create-brain form as a page, with the step strip and Back / Skip for now. A team's brain is
- * offered above it, and a link button switches to joining one instead (`way: 'join'` opens on that).
+ * The one page that makes a brain. In the first start it is step 4, with the step strip and Back / Skip for now; from
+ * Settings and elsewhere (`from: 'settings'`) it stands on its own and ends on the new brain's Project tab. A team's
+ * brain is offered above the form, and a link button switches to joining one instead (`way: 'join'` opens on that).
  */
 export function BrainNewScreen({
+  from = 'get-started',
   way,
   connectionId: firstConnectionId,
 }: {
+  from?: 'get-started' | 'settings';
   way?: 'join';
   connectionId?: string;
 }) {
+  const first = from === 'get-started';
+  // The join screens keep the first start going only when told so.
+  const joinFrom = first ? 'get-started' : undefined;
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
   const notify = useStore((s) => s.notify);
@@ -44,7 +50,7 @@ export function BrainNewScreen({
     go(nextStep(stepsFrom({ ...useStore.getState(), brains: made }), 'brain'));
 
   // A brain made elsewhere (or before) already finishes this step.
-  const hasBrain = loaded && brains.length > 0;
+  const hasBrain = first && loaded && brains.length > 0;
   useEffect(() => {
     if (hasBrain) goOn();
     // goOn reads the store when it runs; only a brain appearing matters here.
@@ -52,7 +58,7 @@ export function BrainNewScreen({
   }, [hasBrain]);
 
   const goBack = () => {
-    track('onboarding.step', { step: 'brain', outcome: 'back' });
+    if (first) track('onboarding.step', { step: 'brain', outcome: 'back' });
     back();
   };
 
@@ -70,13 +76,15 @@ export function BrainNewScreen({
   };
 
   const created = (brain: Brain) => {
+    if (!first)
+      return go({ kind: 'brain', brainId: brain.id, focus: 'project' });
     track('onboarding.step', { step: 'brain', outcome: 'continued' });
     goOn([brain]);
   };
 
   return (
     <div className="page">
-      <StepStrip current="brain" steps={steps} />
+      {first && <StepStrip current="brain" steps={steps} />}
       <PageHeader title="A brain for your project" />
       <div className="page-body add-repo">
         <p className="muted">
@@ -109,12 +117,12 @@ export function BrainNewScreen({
             key={c.id}
             connectionId={c.id}
             project={c.project}
-            from="get-started"
+            from={joinFrom}
           />
         ))}
         {joining && (
           <>
-            <JoinSharedBrain from="get-started" />
+            <JoinSharedBrain from={joinFrom} />
             <button
               type="button"
               className="link"
@@ -131,7 +139,7 @@ export function BrainNewScreen({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => go({ kind: 'connect', from: 'get-started' })}
+                onClick={() => go({ kind: 'connect', from })}
               >
                 Connect
               </button>
@@ -144,7 +152,6 @@ export function BrainNewScreen({
             <CreateBrainForm
               key={connection.id}
               connection={connection}
-              focus={null}
               onCreated={created}
             />
           </div>
@@ -162,9 +169,11 @@ export function BrainNewScreen({
           <button type="button" className="btn" onClick={goBack}>
             Back
           </button>
-          <button type="button" className="link" onClick={() => void skip()}>
-            Skip for now
-          </button>
+          {first && (
+            <button type="button" className="link" onClick={() => void skip()}>
+              Skip for now
+            </button>
+          )}
         </div>
       </div>
     </div>

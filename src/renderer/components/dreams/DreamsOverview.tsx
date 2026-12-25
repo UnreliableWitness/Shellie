@@ -20,6 +20,7 @@ import { SwitchedOffNotice } from './SwitchedOffNotice';
 import { UsageBar } from './UsageBar';
 import { ConfirmBar, HelpTip } from '../ui';
 import { plural } from '../../format';
+import { newBrain } from '../../newBrain';
 import { useStore } from '../../store';
 
 const NOTE_MS = 10_000;
@@ -126,14 +127,7 @@ export function DreamsOverview({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() =>
-                go({
-                  kind: 'settings',
-                  scope: 'project',
-                  connectionId: project,
-                  section: 'project-brains-new',
-                })
-              }
+              onClick={() => go(newBrain(project))}
             >
               Make a brain
             </button>

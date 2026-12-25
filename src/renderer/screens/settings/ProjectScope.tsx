@@ -2,7 +2,7 @@ import type { Connection } from '../../../shared/types';
 import { BrainsCategory } from './project/BrainsCategory';
 import { ConnectionCategory } from './project/ConnectionCategory';
 import { DangerCategory } from './project/DangerCategory';
-import { ProjectPagesCategory } from './project/ProjectPagesCategory';
+import { ProjectHead } from './project/ProjectHead';
 import { ReposCategory } from './project/ReposCategory';
 import { WorkItemsCategory } from './project/WorkItemsCategory';
 import { DreamingSection } from './DreamingSection';
@@ -14,7 +14,6 @@ export const PROJECT_CATEGORIES: SettingsCategoryInfo[] = [
   { id: 'project-repos', title: 'Repositories' },
   { id: 'project-workitems', title: 'Work items on start' },
   { id: 'project-brains', title: 'Brains' },
-  { id: 'project-pages', title: 'Project in the brain' },
   { id: 'project-dreaming', title: 'Dreaming' },
   { id: 'project-danger', title: 'Danger zone' },
 ];
@@ -32,6 +31,7 @@ export function ProjectScope({
 }) {
   return (
     <>
+      <ProjectHead connection={connection} active={active} />
       <ConnectionCategory
         connection={connection}
         title={title('project-connection')}
@@ -46,11 +46,6 @@ export function ProjectScope({
         connection={connection}
         active={active}
         title={title('project-brains')}
-      />
-      <ProjectPagesCategory
-        connection={connection}
-        active={active}
-        title={title('project-pages')}
       />
       <DreamingSection
         connection={connection}

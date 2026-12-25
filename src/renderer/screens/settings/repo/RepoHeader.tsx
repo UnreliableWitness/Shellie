@@ -31,6 +31,8 @@ export function RepoHeader({
           <span className="tag tag-warn">Settings could not be read</span>
         ) : hasFile ? (
           <span className="tag tag-green">.shellie.yml found</span>
+        ) : settings.openCard ? (
+          <span className="tag">Shellie&rsquo;s defaults</span>
         ) : (
           <span className="tag tag-warn">No .shellie.yml, using defaults</span>
         )}
@@ -46,7 +48,7 @@ export function RepoHeader({
           >
             Open .shellie.yml
           </button>
-        ) : fromProject || pageUnread ? null : (
+        ) : fromProject || pageUnread || settings.openCard ? null : (
           <button
             type="button"
             className="link"

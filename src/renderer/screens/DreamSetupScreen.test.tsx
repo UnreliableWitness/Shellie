@@ -157,7 +157,10 @@ describe('DreamSetupScreen: switching on', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Make a brain' }),
     );
-    expect(useStore.getState().screen).toMatchObject({ kind: 'settings' });
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'brain-new',
+      connectionId: PROJECT_ID,
+    });
   });
 
   it('is disabled with all of it done until the box is ticked, and the box starts empty', async () => {

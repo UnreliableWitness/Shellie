@@ -38,7 +38,8 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
     case 'brain-new':
       return (
         <pages.BrainNewScreen
-          key={`${screen.way ?? ''}/${screen.connectionId ?? ''}`}
+          key={`${screen.from}/${screen.way ?? ''}/${screen.connectionId ?? ''}`}
+          from={screen.from}
           way={screen.way}
           connectionId={screen.connectionId}
         />

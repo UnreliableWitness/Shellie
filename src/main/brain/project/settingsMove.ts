@@ -8,6 +8,7 @@ import { fieldOf } from './pages';
 import type { RepositorySettings } from '../../../shared/commandsReview';
 import { SETTINGS_KEYS, type PageSettings } from '../../../shared/projectPages';
 import {
+  OVERRIDE_KEYS,
   PAGE_FIELD,
   pageCommandsOf,
   type OverrideKey,
@@ -316,6 +317,9 @@ export async function repositorySettings(
       page && file.state === 'found'
         ? SETTINGS_KEYS.filter((k) => !sameExact(page[k], file.settings[k]))
         : [],
+    here: OVERRIDE_KEYS.filter((k) => t.repo.overrides[k] !== undefined).map(
+      (k) => PAGE_FIELD[k],
+    ),
   };
 }
 

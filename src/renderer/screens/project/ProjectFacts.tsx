@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { tasksOfProject } from '../../../shared/projectGraph';
+import { tasksOfProject } from '../../../shared/projectRepos';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { waitingCount } from '../../components/dreams/dreamWords';

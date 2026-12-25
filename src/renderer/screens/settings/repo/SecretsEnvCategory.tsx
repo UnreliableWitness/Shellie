@@ -137,6 +137,63 @@ export function SecretsEnvCategory({
     (s) => !list.includes(s),
   );
 
+  /** The files with what became of each; `editable` adds Remove. */
+  const copyList = (editable: boolean) => (
+    <>
+      <ul
+        className="settings-copy-list"
+        aria-label="Files copied into each worktree"
+      >
+        {(copy?.entries ?? []).map((e) => (
+          <li key={e.path}>
+            <span className="mono">{e.path}</span>
+            <span className={`tag ${STATE[e.state].tag}`}>
+              {STATE[e.state].label}
+            </span>
+            {e.state === 'holdsSecrets' && (
+              <button
+                type="button"
+                className="link"
+                onClick={() => go({ kind: 'secrets', repoId: repo.id })}
+              >
+                Manage
+              </button>
+            )}
+            <span className="settings-copy-actions">
+              <button
+                type="button"
+                className="btn btn-subtle btn-sm"
+                aria-label={`Reveal ${e.path}`}
+                disabled={e.state === 'missing' || e.state === 'outside'}
+                onClick={() =>
+                  void tryInvoke(
+                    () => api().invoke('repos:reveal', repo.id, e.path),
+                    notify,
+                  )
+                }
+              >
+                Reveal
+              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="btn btn-subtle btn-sm"
+                  aria-label={`Remove ${e.path}`}
+                  onClick={() => setCopyList(list.filter((p) => p !== e.path))}
+                >
+                  Remove
+                </button>
+              )}{' '}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {copy && copy.entries.length === 0 && (
+        <div className="muted">No files are copied.</div>
+      )}
+    </>
+  );
+
   return (
     <SettingsCategory id="repo-secrets" title={title}>
       <SettingRow
@@ -202,64 +259,12 @@ export function SecretsEnvCategory({
         keywords={['copy', '.env', 'env', 'appsettings', 'local', 'worktree']}
         {...yamlRow(settings, 'copy')}
       >
-        <PageField settings={settings} k="copy">
+        <PageField settings={settings} k="copy" reading={copyList(false)}>
           {!settings.config ? (
             <Loading />
           ) : (
             <>
-              <ul
-                className="settings-copy-list"
-                aria-label="Files copied into each worktree"
-              >
-                {(copy?.entries ?? []).map((e) => (
-                  <li key={e.path}>
-                    <span className="mono">{e.path}</span>
-                    <span className={`tag ${STATE[e.state].tag}`}>
-                      {STATE[e.state].label}
-                    </span>
-                    {e.state === 'holdsSecrets' && (
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => go({ kind: 'secrets', repoId: repo.id })}
-                      >
-                        Manage
-                      </button>
-                    )}
-                    <span className="settings-copy-actions">
-                      <button
-                        type="button"
-                        className="btn btn-subtle btn-sm"
-                        aria-label={`Reveal ${e.path}`}
-                        disabled={
-                          e.state === 'missing' || e.state === 'outside'
-                        }
-                        onClick={() =>
-                          void tryInvoke(
-                            () => api().invoke('repos:reveal', repo.id, e.path),
-                            notify,
-                          )
-                        }
-                      >
-                        Reveal
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-subtle btn-sm"
-                        aria-label={`Remove ${e.path}`}
-                        onClick={() =>
-                          setCopyList(list.filter((p) => p !== e.path))
-                        }
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {copy && copy.entries.length === 0 && (
-                <div className="muted">No files are copied.</div>
-              )}
+              {copyList(true)}
               <span ref={setAddAnchor}>
                 <button
                   type="button"

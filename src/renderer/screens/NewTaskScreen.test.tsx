@@ -1429,7 +1429,14 @@ describe('NewTaskScreen: where the setup comes from', () => {
   it.each([
     [
       'the project',
-      { page: { commands: pageCommands, defaults: pageCommands, waits: [] } },
+      {
+        page: {
+          settings: {},
+          commands: pageCommands,
+          defaults: pageCommands,
+          waits: [],
+        },
+      },
     ],
     ['.shellie.yml', {}],
     ["Shellie's defaults", { config: { ...config.config, found: false } }],
@@ -1439,6 +1446,7 @@ describe('NewTaskScreen: where the setup comes from', () => {
       {
         config: { ...config.config, setup: ['npm ci'] },
         page: {
+          settings: { setupCommands: ['make bootstrap'] },
           commands: { ...pageCommands, setup: ['make bootstrap'] },
           defaults: pageCommands,
           waits: ['setup' as const],
@@ -1459,6 +1467,7 @@ describe('NewTaskScreen: where the setup comes from', () => {
         config: { ...config.config, setup: ['make mine'] },
         sources: { ...noOverrides.sources, setup: 'override' as const },
         page: {
+          settings: { setupCommands: ['make bootstrap'] },
           commands: { ...pageCommands, setup: ['make bootstrap'] },
           defaults: pageCommands,
           waits: [],
@@ -1471,6 +1480,7 @@ describe('NewTaskScreen: where the setup comes from', () => {
       {
         config: { ...config.config, setup: ['make old'] },
         page: {
+          settings: { setupCommands: ['make bootstrap'] },
           commands: { ...pageCommands, setup: ['make bootstrap'] },
           defaults: pageCommands,
           waits: ['setup' as const],

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
-import { NEW_BRAIN_SECTION } from '../../screens/settings/BrainsSection';
+import { newBrain } from '../../newBrain';
 import type { BotAction } from './botWords';
 
 const said = (e: unknown): string =>
@@ -40,12 +40,7 @@ export function useBotActions(project: string | null) {
       if (project === null) return;
       switch (kind) {
         case 'new-brain':
-          return go({
-            kind: 'settings',
-            scope: 'project',
-            connectionId: project,
-            section: NEW_BRAIN_SECTION,
-          });
+          return go(newBrain(project));
         case 'share-brain':
           return go({
             kind: 'settings',

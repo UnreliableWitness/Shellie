@@ -4,6 +4,7 @@ import type {
   ShellieConfig,
   Task,
 } from '../../shared/types';
+import type { PageSettings } from '../../shared/projectPages';
 import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
 import {
   mergeConfig,
@@ -35,6 +36,8 @@ export type EffectiveConfig = ShellieConfig & {
   fromPage: boolean;
   /** The commands the page gives (before any override), for the yes per computer; null when not from the page. */
   pageCommands: PageCommands | null;
+  /** The settings as the page has them (before any override); null when not from the page. */
+  page: PageSettings | null;
 };
 
 type EffectiveConfigDeps = {
@@ -101,6 +104,7 @@ export async function loadEffectiveConfig(
       pageUnread: true,
       fromPage: false,
       pageCommands: null,
+      page: null,
     };
   }
   if (settings) {
@@ -122,6 +126,7 @@ export async function loadEffectiveConfig(
       pageUnread: false,
       fromPage: true,
       pageCommands: pageCommandsOf(settings),
+      page: settings,
     };
   }
   const load = deps.load ?? loadShellieFile;
@@ -152,6 +157,7 @@ export async function loadEffectiveConfig(
     pageUnread: false,
     fromPage: false,
     pageCommands: null,
+    page: null,
   };
 }
 

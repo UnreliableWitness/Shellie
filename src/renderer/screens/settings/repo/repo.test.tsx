@@ -110,7 +110,7 @@ describe('RepoScope categories', () => {
       'repos:setOverride': () => webshop,
     });
     render(<RepoScope repo={webshop} active />);
-    await screen.findByText('From this computer');
+    await screen.findByText('This computer only');
     await userEvent.click(
       screen.getByLabelText('More actions for Setup commands'),
     );
@@ -557,6 +557,11 @@ describe('RepoScope: settings from the project', () => {
       config: { base: 'develop', setup: ['old'], run: {} },
       sourceOf: { base: 'page', setup: 'page', run: 'override' },
       page: {
+        settings: {
+          baseBranch: 'develop',
+          setupCommands: ['new'],
+          runCommands: { dev: 'theirs' },
+        },
         commands: { setup: ['new'], run: { dev: 'theirs' }, apm: null },
         defaults: { setup: ['npm ci'], run: {}, apm: null },
         waits,
@@ -571,13 +576,15 @@ describe('RepoScope: settings from the project', () => {
     const setup = row('repo-setup-commands');
     expect(setup).toHaveTextContent('From the project');
     expect(setup).not.toHaveTextContent('old');
-    expect(setup).toHaveTextContent('Review them in the Project view.');
+    expect(setup).toHaveTextContent('Review them in the brain.');
     expect(screen.queryByLabelText('Setup commands item 1')).toBeNull();
     expect(row('repo-general-base')).toHaveTextContent('develop');
     expect(screen.queryByLabelText('Base branch')).toBeNull();
     // This computer's own value is edited as ever.
-    expect(row('repo-run-commands')).toHaveTextContent('From this computer');
-    expect(row('repo-run-commands')).not.toHaveTextContent('theirs');
+    expect(row('repo-run-commands')).toHaveTextContent('This computer only');
+    expect(row('repo-run-commands')).toHaveTextContent(
+      /The project says.*theirs/,
+    );
   });
 
   it('a command field the page no longer sets shows Shellie’s default, not the old accepted one', async () => {
@@ -588,6 +595,7 @@ describe('RepoScope: settings from the project', () => {
           config: { setup: ['old'], run: { dev: 'old run' }, apm: ['claude'] },
           sourceOf: { base: 'page' },
           page: {
+            settings: { baseBranch: 'main' },
             commands: { setup: null, run: null, apm: null },
             defaults: { setup: ['npm ci'], run: {}, apm: null },
             waits: ['setup'],
@@ -600,7 +608,7 @@ describe('RepoScope: settings from the project', () => {
     );
     expect(row('repo-setup-commands')).toHaveTextContent('Default');
     expect(row('repo-setup-commands')).toHaveTextContent(
-      'Review them in the Project view.',
+      'Review them in the brain.',
     );
     expect(screen.queryByDisplayValue(/^old/)).toBeNull();
     expect(screen.getByLabelText('Agent packages')).toHaveValue('auto');
@@ -641,7 +649,7 @@ describe('RepoScope: settings from the project', () => {
     );
   });
 
-  it('Edit in the Project view opens the repository’s card', async () => {
+  it('Change for everyone opens the repository’s card', async () => {
     const go = vi.fn();
     const repo = { ...webshop, connectionId: 'c1' };
     useStore.setState({ repos: [repo], connections: [conn], go });
@@ -657,7 +665,7 @@ describe('RepoScope: settings from the project', () => {
       .then(() => row('repo-setup-commands'));
     await userEvent.click(
       await within(setup).findByRole('button', {
-        name: 'Edit in the Project view',
+        name: 'Change for everyone',
       }),
     );
     expect(go).toHaveBeenCalledWith({
@@ -666,5 +674,51 @@ describe('RepoScope: settings from the project', () => {
       focus: 'project',
       repoId: 'r1',
     });
+  });
+
+  it('Use the project’s takes this computer’s own value away', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => fromPage([]),
+      'repos:setOverride': () => webshop,
+    });
+    render(<RepoScope repo={webshop} active />);
+    await screen.findByText('new');
+    await userEvent.click(
+      within(row('repo-run-commands')).getByRole('button', {
+        name: 'Use the project’s',
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'repos:setOverride')?.args,
+      ).toEqual(['r1', 'run', null]),
+    );
+  });
+
+  it('a project with a brain asks where to change a value that is still in .shellie.yml', async () => {
+    const repo = { ...webshop, connectionId: 'c1', configFound: false };
+    useStore.setState({ repos: [repo], connections: [conn] });
+    installFakeApi({
+      'repos:config': () =>
+        configResult({
+          config: { setup: ['make'] },
+          sourceOf: { setup: 'file' },
+        }),
+      'brain:list': () => [
+        brainView({ id: 'b1', connectionId: 'c1', project: 'Shellie' }),
+      ],
+    });
+    render(<RepoScope repo={repo} active />);
+    await screen.findByText('make');
+    const setup = row('repo-setup-commands');
+    await within(setup).findByRole('button', { name: 'Change for everyone' });
+    expect(screen.queryByLabelText('Setup commands item 1')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Create .shellie.yml' }),
+    ).toBeNull();
+    await userEvent.click(
+      within(setup).getByRole('button', { name: 'Change on this computer' }),
+    );
+    expect(screen.getByLabelText('Setup commands item 1')).toHaveValue('make');
   });
 });

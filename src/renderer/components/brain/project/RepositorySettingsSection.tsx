@@ -8,6 +8,7 @@ import {
 import { PAGE_COMMAND_KEYS, PAGE_FIELD } from '../../../../shared/repoConfig';
 import { keepUntouched, written } from '../../../../shared/settingsEdit';
 import { api } from '../../../api';
+import { useStore } from '../../../store';
 import { Failed } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { CommandsWaitLine } from './CommandsReviewPanel';
@@ -77,6 +78,7 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
   } | null>(null);
   const lastRead = useRef<RepositorySettings | null>(null);
   const [showDifference, setShowDifference] = useState(false);
+  const go = useStore((s) => s.go);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,7 +94,7 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
   if (value?.settings) lastRead.current = value.settings;
   const settings = value?.settings ?? (edit || preview ? last : null);
   if (!settings) return null;
-  const { page, file, differs } = settings;
+  const { page, file, differs, here } = settings;
 
   const notRead = `${name}'s page in the project could not be read.`;
   const run = async (work: () => Promise<void>) => {
@@ -282,6 +284,19 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
         </>
       )}
 
+      {here.length > 0 && (
+        <p className="muted small">
+          This computer has its own{' '}
+          {here.map((k) => settingWords(k).toLowerCase()).join(', ')}.{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => go({ kind: 'settings', scope: 'repo', repoId })}
+          >
+            Open this computer&rsquo;s settings
+          </button>
+        </p>
+      )}
       {page && file.state !== 'none' && (
         <p className="muted small">
           Shellie no longer reads .shellie.yml in {name}. You can delete it in a

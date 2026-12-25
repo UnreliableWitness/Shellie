@@ -265,15 +265,15 @@ const fake = (over: FakeHandlers = {}) =>
 
 const band = (name: string) => screen.findByRole('region', { name });
 
-describe('Project page', () => {
+describe('Overview', () => {
   it('shows the sprint band with whole-sprint counts and my items', async () => {
     const a = fake();
     render(<Shell />);
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Shellie' }),
+      await screen.findByRole('heading', { level: 1, name: 'Overview' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('uw · dev.azure.com · Connected as D'),
+      screen.getByText('Shellie · uw · dev.azure.com · Connected as D'),
     ).toBeInTheDocument();
     const s = await band('Sprint');
     expect(await within(s).findByText('Sprint 1')).toBeInTheDocument();
@@ -386,7 +386,7 @@ describe('Project page', () => {
     });
   });
 
-  it('+ New brain opens Settings with the create form', async () => {
+  it('+ New brain opens the page that makes one', async () => {
     fake();
     render(<Shell />);
     const b = await band('Brains');
@@ -394,10 +394,9 @@ describe('Project page', () => {
       within(b).getByRole('button', { name: '+ New brain' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      scope: 'project',
+      kind: 'brain-new',
+      from: 'settings',
       connectionId: 'c1',
-      section: 'project-brains-new',
     });
   });
 
@@ -453,7 +452,7 @@ describe('Project page', () => {
     ).toBeNull();
   });
 
-  it('lists the repositories with their tasks and setup, and keeps the graph behind a switch', async () => {
+  it('lists the repositories with their tasks and setup, and leads to the brain’s map', async () => {
     fake();
     render(<Shell />);
     const r = await band('Repositories');
@@ -469,15 +468,18 @@ describe('Project page', () => {
     act(() => useStore.setState({ screen: { kind: 'project' } }));
     const r2 = await band('Repositories');
     expect(
-      within(r2).queryByRole('button', { name: 'Repository design-system' }),
-    ).toBeNull();
-    await userEvent.click(
-      within(r2).getByRole('button', { name: 'Show as a graph' }),
-    );
-    expect(
-      within(r2).getByRole('button', { name: 'Repository design-system' }),
+      within(r2).getByText('2 linked · 1 used from elsewhere'),
     ).toBeInTheDocument();
-    expect(localStorage.getItem('shellie.project.reposView')).toBe('graph');
+    await userEvent.click(
+      await within(r2).findByRole('button', {
+        name: 'See how they fit together',
+      }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'project',
+    });
   });
 
   it('the facts say their values: sprint, tasks, cost, pages, and dreams off as Set up', async () => {
@@ -555,53 +557,12 @@ describe('Project page', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'sprint' });
   });
 
-  it('repositories band meta counts linked and elsewhere', async () => {
-    fake();
-    localStorage.setItem('shellie.project.reposView', 'graph');
-    render(<Shell />);
-    const r = await band('Repositories');
-    expect(
-      within(r).getByText('2 linked · 1 used from elsewhere'),
-    ).toBeInTheDocument();
-    expect(
-      within(r).getByRole('button', { name: 'Repository design-system' }),
-    ).toBeInTheDocument();
-    await userEvent.click(
-      within(r).getByRole('button', {
-        name: '1 task in webshop and design-system',
-      }),
-    );
-    const menu = await screen.findByRole('menu');
-    await userEvent.click(
-      within(menu).getByRole('menuitem', {
-        name: /#2 Estimated delivery date/,
-      }),
-    );
-    expect(useStore.getState().selectedTaskId).toBe('t1');
-    expect(useStore.getState().screen).toEqual({ kind: 'task' });
-  });
-
-  it('clicking a repository opens its settings', async () => {
-    localStorage.setItem('shellie.project.reposView', 'graph');
-    fake();
-    render(<Shell />);
-    const r = await band('Repositories');
-    await userEvent.click(
-      within(r).getByRole('button', { name: 'Repository api' }),
-    );
-    expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      scope: 'repo',
-      repoId: 'r2',
-    });
-  });
-
   it('New task opens with the project preselected', async () => {
     fake();
     render(<Shell />);
     const title = await screen.findByRole('heading', {
       level: 1,
-      name: 'Shellie',
+      name: 'Overview',
     });
     const head = title.closest('header') as HTMLElement;
     await userEvent.click(
@@ -692,7 +653,7 @@ describe('Project page', () => {
   });
 });
 
-describe('Project page for a GitHub project', () => {
+describe('Overview for a GitHub project', () => {
   const gh = (iterationFieldId: string | null): Connection => ({
     ...connection,
     organizationUrl: 'https://github.com/acme',

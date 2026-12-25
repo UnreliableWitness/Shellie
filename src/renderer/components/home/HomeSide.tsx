@@ -105,7 +105,7 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
             },
             {
               key: 'project',
-              name: 'Project',
+              name: 'Overview',
               line: connection.project,
               go: () => {
                 go({ kind: 'project' });

@@ -1,7 +1,7 @@
 import { brainRunsOn } from '../../components/models/BrainModels';
 import { LimitLine } from '../../components/cost/LimitLine';
 import { healthUsed } from '../../components/cost/limitWords';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { AgentsDetected } from '../../../shared/agents';
 import {
   agentReady,
@@ -30,6 +30,7 @@ import {
 import { WikiKindPicker } from '../../components/brain/confluence/WikiKindPicker';
 import { useReaderStatus } from '../../components/PhoneSection';
 import { useBrains } from '../../hooks/useBrains';
+import { newBrain } from '../../newBrain';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
 
@@ -81,29 +82,19 @@ const TOGGLES: {
   },
 ];
 
-/** The section a deep link ("+ New brain" on the project page) opens with this form focused. */
-export const NEW_BRAIN_SECTION = 'project-brains-new';
-
 const BRAIN_AGENTS: BrainAgent[] = ['claude', 'opencode'];
 const NO_AGENT_NOTE =
   "Neither Claude Code nor OpenCode was found on this machine; the brain's jobs will fail until one is installed.";
 
-/** The create form; `onCreated` runs after a brain was created (the onboarding page embeds this form). */
+/** The create form; `onCreated` runs after a brain was created (`BrainNewScreen` is the one page with this form). */
 export function CreateBrainForm({
   connection,
-  focus,
   onCreated,
 }: {
   connection: Connection;
-  /** Changes (a new deep link) to focus the name field again; null leaves focus alone. */
-  focus: object | null;
   onCreated?: (brain: Brain) => void;
 }) {
   const id = useId();
-  const nameRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (focus) nameRef.current?.focus({ preventScroll: true });
-  }, [focus]);
   const [name, setName] = useState(`${connection.project} brain`);
   const [project, setProject] = useState(connection.project);
   const [path, setPath] = useState<string | null>(null);
@@ -168,7 +159,6 @@ export function CreateBrainForm({
 
   return (
     <form
-      id={NEW_BRAIN_SECTION}
       className="conn-form"
       aria-label="New brain"
       onSubmit={(e) => {
@@ -178,7 +168,6 @@ export function CreateBrainForm({
     >
       <label htmlFor={`${id}-name`}>Name</label>
       <input
-        ref={nameRef}
         id={`${id}-name`}
         className="field"
         value={name}
@@ -538,18 +527,14 @@ function BrainCard({ brain }: { brain: BrainView }) {
   );
 }
 
-/** One project's brains: active ones, archived ones apart, and the form to create one. */
+/** One project's brains: active ones, archived ones apart, and the way to a new one. */
 export function BrainsForConnection({
   connection,
 }: {
   connection: Connection;
 }) {
   const brains = useBrains().filter((b) => b.connectionId === connection.id);
-  const focusNew = useStore((s) =>
-    s.screen.kind === 'settings' && s.screen.section === NEW_BRAIN_SECTION
-      ? s.screen
-      : null,
-  );
+  const go = useStore((s) => s.go);
   const archived = brains.filter((b) => b.archived);
   return (
     <>
@@ -571,7 +556,15 @@ export function BrainsForConnection({
           ))}
         </div>
       )}
-      <CreateBrainForm connection={connection} focus={focusNew} />
+      <div className="actions actions-start">
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => go(newBrain(connection.id))}
+        >
+          New brain
+        </button>
+      </div>
       <JoinSharedBrain />
     </>
   );

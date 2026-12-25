@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RepositorySettings } from '../../../../shared/commandsReview';
+import { useStore } from '../../../store';
 import {
   installFakeApi,
   type FakeHandlers,
@@ -43,11 +44,13 @@ const inFile: RepositorySettings = {
   page: null,
   file: { state: 'found', settings: FILE },
   differs: [],
+  here: [],
 };
 const moved: RepositorySettings = {
   page: FILE,
   file: { state: 'found', settings: FILE },
   differs: [],
+  here: [],
 };
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const GONE =
@@ -113,6 +116,7 @@ describe('a repository’s settings: the move', () => {
       page: null,
       file: { state: 'broken', error: '/x/.shellie.yml: not valid YAML: bad' },
       differs: [],
+      here: [],
     });
     expect(await t.section()).toHaveTextContent('not valid YAML: bad');
     expect(screen.queryByRole('button', { name: /Move/ })).toBeNull();
@@ -141,6 +145,7 @@ describe('a repository’s settings: after the move', () => {
       page: FILE,
       file: { state: 'found', settings: { setupCommands: ['npm install'] } },
       differs: ['setupCommands', 'runCommands'],
+      here: [],
     });
     await t.section();
     expect(
@@ -237,7 +242,12 @@ describe('a repository’s settings: the edit', () => {
 
   it('shows a character that cannot be seen under the command being edited', async () => {
     const s = { setupCommands: ['npm\u202E ci'] };
-    const t = setup({ page: s, file: { state: 'none' }, differs: [] });
+    const t = setup({
+      page: s,
+      file: { state: 'none' },
+      differs: [],
+      here: [],
+    });
     expect(await t.section()).toHaveTextContent('npm<U+202E> ci');
     await userEvent.click(button('Edit settings'));
     expect(screen.getByText('<U+202E>')).toBeTruthy();
@@ -264,7 +274,7 @@ describe('a repository’s settings: the edit', () => {
       agentPackages: ['claude', ''],
     };
     const t = setup(
-      { page, file: { state: 'none' }, differs: [] },
+      { page, file: { state: 'none' }, differs: [], here: [] },
       { 'project:saveSettings': () => ({ ok: true }) },
     );
     await t.section();
@@ -288,6 +298,7 @@ describe('a repository’s settings: the edit', () => {
       page: { runCommands: { 'dev\u200B': 'x' } },
       file: { state: 'none' },
       differs: [],
+      here: [],
     });
     await t.section();
     await userEvent.click(button('Edit settings'));
@@ -299,6 +310,7 @@ describe('a repository’s settings: the edit', () => {
       page: null,
       file: { state: 'found', settings: {} },
       differs: [],
+      here: [],
     });
     await t.section();
     expect(button('Add settings')).toBeTruthy();
@@ -352,7 +364,12 @@ describe('a repository’s settings: the edit', () => {
   });
 
   it('settings can be added to a repository with no file', async () => {
-    const t = setup({ page: null, file: { state: 'none' }, differs: [] });
+    const t = setup({
+      page: null,
+      file: { state: 'none' },
+      differs: [],
+      here: [],
+    });
     await t.section();
     await userEvent.click(button('Add settings'));
     await userEvent.click(screen.getByLabelText('Setup commands'));
@@ -407,5 +424,20 @@ describe('a repository’s settings: how often they are read', () => {
     expect([reads('project:settings'), reads('project:commands')]).toEqual(
       second.map((n) => n + 1),
     );
+  });
+
+  it('names what this computer changed for itself, with the way to it', async () => {
+    const go = vi.fn();
+    useStore.setState({ go });
+    const t = setup({ ...moved, here: ['baseBranch', 'setupCommands'] });
+    expect(await t.section()).toHaveTextContent(
+      'This computer has its own base branch, setup commands.',
+    );
+    await userEvent.click(button('Open this computer’s settings'));
+    expect(go).toHaveBeenCalledWith({
+      kind: 'settings',
+      scope: 'repo',
+      repoId: 'r1',
+    });
   });
 });

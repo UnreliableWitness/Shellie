@@ -182,10 +182,13 @@ export type Screen =
   /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
   /** `job`: from a failed brain job's fix, or the line before a job; Continue goes back there, as Back does. */
   | { kind: 'computer'; from: 'get-started' | 'home' | 'job' }
-  /** The brain step as a page (from Get started); `way: 'join'` opens it on joining, `connectionId` on that project. */
+  /**
+   * Making a brain: the first start's step, or on its own (`from: 'settings'`). `way: 'join'` opens it on joining,
+   * `connectionId` on that project.
+   */
   | {
       kind: 'brain-new';
-      from: 'get-started';
+      from: 'get-started' | 'settings';
       way?: 'join';
       connectionId?: string;
     }
@@ -227,7 +230,7 @@ export type Screen =
   | { kind: 'week' }
   /** What AI cost, and with `limits` what may be spent without a person (out of Home since 2026-11-29). */
   | { kind: 'cost'; tab?: 'limits' }
-  /** The active project's overview page. */
+  /** The active project's Overview: what goes on in it. What the project is stands in its brain. */
   | { kind: 'project' }
   /** A brain: the local knowledge folder of one Azure DevOps project. */
   | {
