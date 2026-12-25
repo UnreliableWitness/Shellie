@@ -1,7 +1,8 @@
 # The factory line
 
-Date: 2026-12-25. Step 8, the last, of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: for the owner to
-look at; three questions at the end. Nothing of it is built.
+Date: 2026-12-25. Step 8, the last, of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: approved
+2026-12-25 ("Yes" to the three questions at the end: the line on top of the Overview, a record per kind of work, merging
+stays with a person). Built in releases A to D.
 
 ## Why
 
