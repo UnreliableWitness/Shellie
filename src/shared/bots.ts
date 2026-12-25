@@ -784,6 +784,8 @@ export const BotsSettingsSchema = z.object({
   tidies: z.array(z.string()).default([]),
   /** Bot id to what a person answered per kind of work: whether it opens its pull requests by itself (`kindRecords`). */
   opens: z.record(z.string(), z.array(OpensSchema)).default({}),
+  /** Bot id to since when it answers comments on its pull requests by itself; absent, it does not. */
+  answers: z.record(z.string(), z.string()).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -886,6 +888,7 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
     agents: without(s.agents, botId),
     tidies: s.tidies.filter((id) => id !== botId),
     opens: without(s.opens, botId),
+    answers: without(s.answers, botId),
     off: s.off.filter((id) => id !== botId),
     accepted: without(s.accepted, botId),
     acceptedSince: without(s.acceptedSince, botId),
@@ -903,6 +906,7 @@ export const keptBots = (s: BotsSettings): string[] => [
       s.accepted,
       s.acceptedSince,
       s.opens,
+      s.answers,
     ].flatMap((kept) => Object.keys(kept)),
     ...s.off,
     ...s.tidies,

@@ -14,6 +14,7 @@ import {
 } from '../components/bots/botWords';
 import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
+import { AnswersComments } from '../components/bots/cockpit/AnswersComments';
 import { OpensItself } from '../components/bots/cockpit/OpensItself';
 import { PastTests } from '../components/bots/cockpit/PastTests';
 import { Figures } from '../components/bots/cockpit/Figures';
@@ -367,6 +368,11 @@ function Cockpit({
               {bot.kind === 'implementer' && (
                 <>
                   <OpensItself project={project} view={view} botId={bot.id} />
+                  <AnswersComments
+                    project={project}
+                    view={view}
+                    botId={bot.id}
+                  />
                   <PastTests project={project} view={view} botId={bot.id} />
                 </>
               )}

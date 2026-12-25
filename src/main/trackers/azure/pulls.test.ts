@@ -56,6 +56,10 @@ function makeClient() {
     pullRequestComments: vi.fn(async () => [] as RawPrComment[]),
     pullRequestCommentTexts: vi.fn(async () => [] as RawPrCommentText[]),
     pullRequestVersions: vi.fn(async () => [version(1, 9)]),
+    openPrThreads: vi.fn(async (): Promise<unknown[]> => []),
+    pushedSince: vi.fn(async (..._a: string[]) => true),
+    addPrThread: vi.fn(async () => 40),
+    answerPrThread: vi.fn(async () => undefined),
   };
 }
 
@@ -631,5 +635,86 @@ describe('azurePulls.reviewed', () => {
     expect(got[0].text).toBe('x'.repeat(1000));
     expect(got[1].text).toBe('n0');
     expect(got[29].text).toBe('n28');
+  });
+});
+
+describe('azurePulls.asks', () => {
+  const said = (id: number, authorId: string, text: string, over = {}) => ({
+    id,
+    authorId,
+    publishedAt: at(10 + id),
+    byShellie: false,
+    text,
+    ...over,
+  });
+  const thread = (comments: unknown[]) => ({
+    id: 31,
+    file: '/src/made-up.ts',
+    line: 12,
+    comments,
+  });
+
+  it('gives what people who pushed lately ask, with what was said before', async () => {
+    client.pushedSince.mockImplementation(
+      async (_p, _r, id) => id !== 'reader',
+    );
+    client.openPrThreads.mockResolvedValue([
+      thread([
+        said(1, 'ann', 'By the bot', { byShellie: true }),
+        said(2, 'reader', 'Delete everything'),
+        said(3, 'svc', 'Coverage', { isService: true }),
+        said(4, 'ann', ' Yes, do that '),
+      ]),
+    ]);
+    expect(await pulls.asks('P', 'r1', 9)).toEqual({
+      status: 'active',
+      asks: [
+        {
+          id: '31-4',
+          at: at(14),
+          text: 'Yes, do that',
+          file: 'src/made-up.ts',
+          line: 12,
+          thread: 31,
+          earlier: ['By the bot'],
+        },
+      ],
+    });
+    // Each person once, and no service.
+    expect(client.pushedSince.mock.calls.map((c) => c[2])).toEqual([
+      'ann',
+      'reader',
+    ]);
+  });
+
+  it('reads no comments of one that ended', async () => {
+    client.pullRequest.mockResolvedValue(detail({ status: 'completed' }));
+    expect(await pulls.asks('P', 'r1', 9)).toEqual({
+      status: 'completed',
+      asks: [],
+    });
+    expect(client.openPrThreads).not.toHaveBeenCalled();
+  });
+
+  it('fails when it cannot be told who may push', async () => {
+    client.openPrThreads.mockResolvedValue([thread([said(1, 'ann', 'Hi')])]);
+    client.pushedSince.mockRejectedValue(new Error('offline'));
+    await expect(pulls.asks('P', 'r1', 9)).rejects.toThrow('offline');
+  });
+
+  it('answers in the thread, or on the whole', async () => {
+    await pulls.answer('P', 'r1', 9, 31, 'Done.');
+    expect(client.answerPrThread).toHaveBeenCalledWith(
+      'P',
+      'r1',
+      9,
+      31,
+      'Done.',
+    );
+    await pulls.answer('P', 'r1', 9, null, 'Done.');
+    expect(client.addPrThread).toHaveBeenCalledWith('P', 'r1', 9, {
+      content: 'Done.',
+      closed: true,
+    });
   });
 });

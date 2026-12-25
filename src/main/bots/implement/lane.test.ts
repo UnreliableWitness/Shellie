@@ -1,3 +1,4 @@
+import type { PullsPart } from '../../trackers/Tracker';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -117,6 +118,15 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       review: aReview(),
       /** A person lets the bot open its pull requests of this kind by itself. */
       opens: false,
+      answers: null as string | null,
+      unchanged: true,
+      pulls: {
+        asks: vi.fn(async (): ReturnType<PullsPart['asks']> => ({
+          status: 'active',
+          asks: [],
+        })),
+        answer: vi.fn(async (..._a: unknown[]) => undefined),
+      },
     };
     const order: string[] = [];
     const events: Record<string, unknown>[] = [];
@@ -199,7 +209,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         return flags.build(heard, signal);
       },
       check: async () => [aCheck({ what: 'clean' }), aCheck()],
-      unchanged: async () => true,
+      unchanged: async () => flags.unchanged,
       reviewWorld: async () => ({
         changedFiles: { 'shop-api': ['src/basket.ts'] },
         trackedFiles: { 'shop-api': new Set(['src/basket.ts']) },
@@ -279,6 +289,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       blocked: async () => flags.block,
       modelOf: () => 'claude-code:haiku',
       opensItself: async () => flags.opens,
+      answersSince: () => flags.answers,
+      askedPulls: () => ({ place: P, pulls: flags.pulls }),
       mayBuild: () => flags.allowed,
       room,
       usage: { setBillable: billable },
@@ -1595,6 +1607,239 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       expect(s.builds.get('b1')).toMatchObject({
         state: 'opened',
         linkedPulls: [ref.url],
+      });
+    });
+
+    describe('comments on its open pull request', () => {
+      const said =
+        (id: string, minutesAgo: number, over = {}) =>
+        (now: number) => ({
+          id,
+          at: new Date(now - minutesAgo * MIN).toISOString(),
+          text: `Words of ${id}`,
+          file: 'src/basket.ts',
+          line: 4,
+          thread: 10,
+          earlier: [],
+          ...over,
+        });
+      const answers =
+        (...says: string[]) =>
+        async (): Promise<AgentEnd> => ({
+          end: 'report',
+          text: JSON.stringify(
+            aDone({ asked: says.map((x, i) => ({ ask: i + 1, says: x })) }),
+          ),
+        });
+      /** A build whose pull request is open, with the switch on since before anything was said. */
+      const opened = async () => {
+        const s = await ready();
+        opens(s);
+        await s.lane.openPulls('b1');
+        s.flags.answers = new Date(s.k.now - 60 * MIN).toISOString();
+        s.k.tasks[0].pullRequest = ref;
+        s.openAll.mockClear();
+        return s;
+      };
+      const ask = (s: Shellie, ...asks: ReturnType<typeof said>[]) => {
+        const list = asks.map((a) => a(s.k.now));
+        s.flags.pulls.asks.mockResolvedValue({ status: 'active', asks: list });
+      };
+      const last = (s: Shellie) => s.builds.get('b1')?.asked?.at(-1);
+      /** Until the round that was begun is over. */
+      const round = async (s: Shellie) => {
+        await s.later(11 * MIN);
+        await until(() => !s.lane.busy() && last(s)?.end != null);
+      };
+
+      it('changes it, pushes, and answers each comment, without the item', async () => {
+        const s = await opened();
+        const tags = world.tags();
+        ask(s, said('a', 30), said('b', 20, { thread: null, file: null }));
+        s.flags.build = answers('It counts once now.', 'The docs say so too.');
+        const seen: string[] = [];
+        s.openAll.mockImplementation(async () => {
+          seen.push('pushed');
+          return [{ workspaceId: 'w', result: { ok: true, error: null } }];
+        });
+        s.flags.pulls.answer.mockImplementation(async (...a) => {
+          seen.push(String(a[4]));
+        });
+        await round(s);
+        expect(s.state()).toBe('opened');
+        expect(last(s)).toMatchObject({ end: 'answered', seen: false });
+        expect(seen[0]).toBe('pushed');
+        expect(seen[1]).toBe('It counts once now.\n\nImplementer, by Shellie');
+        expect(seen[2]).toContain('> Words of b\n\nThe docs say so too.');
+        expect(
+          s.flags.pulls.answer.mock.calls.map((c) => c.slice(0, 4)),
+        ).toEqual([
+          [P, ref.repositoryId, ref.id, 10],
+          [P, ref.repositoryId, ref.id, null],
+        ]);
+        expect(world.tags()).toEqual(tags);
+        // What was answered is not asked again.
+        await s.later(11 * MIN);
+        expect(s.builds.get('b1')?.asked).toHaveLength(1);
+      });
+
+      it('does nothing without the switch, or with what was said before it', async () => {
+        const s = await opened();
+        ask(s, said('a', 30));
+        s.flags.answers = null;
+        await s.later(11 * MIN);
+        expect(s.flags.pulls.asks).not.toHaveBeenCalled();
+        s.flags.answers = new Date(s.k.now - 5 * MIN).toISOString();
+        await s.later(11 * MIN);
+        expect(s.flags.pulls.asks).toHaveBeenCalled();
+        expect(s.builds.get('b1')?.asked).toBeUndefined();
+      });
+
+      it('waits until it was quiet for a while', async () => {
+        const s = await opened();
+        ask(s, said('a', 30), said('b', 2));
+        await s.later();
+        expect(s.builds.get('b1')?.asked).toBeUndefined();
+        s.flags.build = answers('One.', 'Two.');
+        await round(s);
+        expect(last(s)?.asks).toHaveLength(2);
+      });
+
+      it('leaves it to a person after two rounds, and says that once', async () => {
+        const s = await opened();
+        s.flags.build = answers('Done.');
+        for (const id of ['a', 'b']) {
+          ask(s, said(id, 20));
+          await round(s);
+          expect(last(s)?.end).toBe('answered');
+        }
+        s.flags.pulls.answer.mockClear();
+        ask(s, said('c', 20));
+        await s.later(11 * MIN);
+        await s.later();
+        expect(last(s)).toMatchObject({ end: 'person', seen: false });
+        expect(s.flags.pulls.answer).toHaveBeenCalledTimes(1);
+        expect(s.flags.pulls.answer.mock.calls[0][4]).toContain('2 times');
+        ask(s, said('d', 20));
+        await s.later(11 * MIN);
+        expect(s.flags.pulls.answer).toHaveBeenCalledTimes(1);
+        // It is not asked of the person any more once it is merged.
+        s.flags.pulls.asks.mockResolvedValue({ status: 'completed', asks: [] });
+        await s.later(11 * MIN);
+        expect(last(s)?.seen).toBe(true);
+      });
+
+      it('says on the pull request that a person is needed when it is stuck', async () => {
+        const s = await opened();
+        const tags = world.tags();
+        ask(s, said('a', 20), said('b', 20));
+        s.flags.build = async () => ({
+          end: 'report',
+          text: JSON.stringify({
+            result: 'stuck',
+            reason: 'The two comments ask for opposite things.',
+            question: 'Which of the two?',
+            leftAlone: [],
+          }),
+        });
+        await round(s);
+        expect(last(s)).toMatchObject({
+          end: 'person',
+          reason: 'Which of the two?',
+        });
+        expect(s.state()).toBe('opened');
+        expect(s.openAll).not.toHaveBeenCalled();
+        expect(s.flags.pulls.answer).toHaveBeenCalledTimes(1);
+        expect(world.tags()).toEqual(tags);
+      });
+
+      it('does not say twice what it said before it was cut off', async () => {
+        const s = await opened();
+        ask(s, said('a', 20), said('b', 20));
+        s.flags.build = answers('One.', 'Two.');
+        s.flags.pulls.answer
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new Error('offline'));
+        await s.later(11 * MIN);
+        await until(() => !s.lane.busy() && last(s)?.tries === 1);
+        expect(s.state()).toBe('opened');
+        await s.later(6 * MIN);
+        expect(last(s)?.end).toBe('answered');
+        expect(
+          s.flags.pulls.answer.mock.calls.map((c) => String(c[4]).slice(0, 4)),
+        ).toEqual(['One.', 'Two.', 'Two.']);
+      });
+
+      it('keeps what went wrong off the pull request, and shows it here', async () => {
+        const s = await opened();
+        ask(s, said('a', 20));
+        s.flags.build = answers('Done.');
+        s.openAll.mockRejectedValue(new Error('/Users/me/shop: no network'));
+        await s.later(11 * MIN);
+        await until(() => !s.lane.busy() && last(s)?.tries === 1);
+        for (let i = 0; i < 4 && last(s)?.end === null; i += 1)
+          await s.later(16 * MIN);
+        expect(last(s)?.end).toBe('person');
+        const posted = s.flags.pulls.answer.mock.calls.map((c) => String(c[4]));
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).not.toContain('/Users/me');
+        expect(s.builds.get('b1')?.reason).toContain('no network');
+      });
+
+      it('stays away from a branch that somebody else changed', async () => {
+        const s = await opened();
+        ask(s, said('a', 20));
+        s.flags.unchanged = false;
+        await s.later(11 * MIN);
+        await s.later();
+        expect(last(s)).toMatchObject({ end: 'person', taken: true });
+        ask(s, said('b', 20));
+        await s.later(11 * MIN);
+        expect(s.builds.get('b1')?.asked).toHaveLength(1);
+        expect(s.flags.pulls.answer).toHaveBeenCalledTimes(1);
+        expect(s.openAll).not.toHaveBeenCalled();
+      });
+
+      it('pushes nothing when the pull request ended meanwhile', async () => {
+        const s = await opened();
+        ask(s, said('a', 20));
+        s.flags.build = async () => {
+          s.flags.pulls.asks.mockResolvedValue({
+            status: 'completed',
+            asks: [],
+          });
+          return answers('Done.')();
+        };
+        await round(s);
+        expect(s.openAll).not.toHaveBeenCalled();
+        expect(s.flags.pulls.answer).not.toHaveBeenCalled();
+        expect(last(s)).toMatchObject({ end: 'person', seen: true });
+      });
+
+      it('leaves it alone once a person took it over', async () => {
+        const s = await opened();
+        const agent = endless(s);
+        ask(s, said('a', 20));
+        await s.later(11 * MIN);
+        await until(() => agent.calls === 1);
+        expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+        expect(s.state()).toBe('opened');
+        ask(s, said('b', 20));
+        await s.later(11 * MIN);
+        expect(s.builds.get('b1')?.asked).toHaveLength(1);
+        expect(agent.calls).toBe(1);
+      });
+
+      it('goes on with it after a restart, though its item is not held', async () => {
+        const s = await opened();
+        const agent = endless(s);
+        ask(s, said('a', 20));
+        await s.later(11 * MIN);
+        await until(() => agent.calls === 1);
+        await s.lane.putRight(P);
+        expect(s.state()).not.toBe('let-go');
+        expect(s.lane.current()?.id).toBe('b1');
+        await s.lane.quit();
       });
     });
 

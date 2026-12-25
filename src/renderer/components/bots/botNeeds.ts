@@ -130,6 +130,21 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
         runId: b.runId,
       };
     }),
+    ...view.builds
+      .filter((b) => b.asked?.state === 'person')
+      .map((b): BotNeed => {
+        const name = card(b.bot)?.bot.name ?? implementer.name;
+        return {
+          key: `asked:${b.id}:${b.asked?.round}`,
+          creature: card(b.bot)?.creature ?? implementer.creature,
+          name,
+          tone: 'warn',
+          text: `${name} · a comment on its pull request needs you: ${itemName(b.item.itemId, null, b.item.repo)} ${b.item.title}`,
+          sub: b.asked?.reason ?? undefined,
+          holds: null,
+          runId: b.runId,
+        };
+      }),
     ...Object.entries(view.records).flatMap(([botId, records]) =>
       records
         .filter((r) => r.asks)

@@ -1,9 +1,11 @@
+import { openAsked, type Ask } from '../../../shared/botAsked';
 import { addUsed, type Used } from '../../../shared/dayLimit';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   again,
+  withAsked,
   BuildSchema,
   holdsLane,
   isEnded,
@@ -288,6 +290,20 @@ export class BuildStore {
       if (holdsLane(was)) throw new Error('This build is going already.');
       if (this.current()) throw new Error(ANOTHER);
       return { next: again(was, replies) };
+    });
+  }
+
+  /**
+   * A build whose pull requests are open goes on with what people asked there (`Build.asked`). It throws when the
+   * build is somewhere else by now, or another one holds the lane.
+   */
+  reopenAsked(id: string, asks: Ask[]): Promise<Build> {
+    return this.change(id, (was) => {
+      if (was?.state !== 'opened' || openAsked(was))
+        throw new Error('The pull requests of this build are not open.');
+      if (this.current()) throw new Error(ANOTHER);
+      const at = new Date(this.now()).toISOString();
+      return { next: withAsked(was, asks, at) };
     });
   }
 

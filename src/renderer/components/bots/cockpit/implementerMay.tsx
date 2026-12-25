@@ -11,7 +11,7 @@ export const BUILD_MAY = [
 
 export const BUILD_NEVER = [
   'Merges, or pushes to the main branch',
-  'Pushes or opens a pull request by itself, unless you switched that on for the kind of work, on its Overview',
+  'Pushes or opens a pull request by itself, unless you switched that on, on its Overview',
   'Builds more than one item at a time',
   'Works on something a colleague has',
 ];

@@ -1,3 +1,4 @@
+import { openAsked } from '../../../shared/botAsked';
 import { holdsLane, isOpenBuild, type Build } from '../../../shared/botBuild';
 import {
   CHECK_MARKS,
@@ -355,7 +356,8 @@ export async function putRight(
     d.tracker.items.forBot(d.place, b.item.itemId, b.item.repo);
   const gone: Build[] = [];
 
-  for (const b of mine.filter(holdsLane)) {
+  // One that changes its open pull request holds no item any more.
+  for (const b of mine.filter((x) => holdsLane(x) && !openAsked(x))) {
     const item = await read(b);
     if (item && holds(b, item.tags)) continue;
     if (b.step === 'task' && b.taskId === null && !taskOf(b.id)) {

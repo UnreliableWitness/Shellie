@@ -524,6 +524,22 @@ describe('opening pull requests by itself', () => {
   });
 });
 
+describe('answering comments', () => {
+  it('is switched on from now, keeps that, and goes off', async () => {
+    const { handlers } = make();
+    await handlers['bot:answersOf'](P, 'implementer', true);
+    const since = botsOf(all, P).answers.implementer;
+    expect(Date.parse(since)).not.toBeNaN();
+    await handlers['bot:answersOf'](P, 'implementer', true);
+    expect(botsOf(all, P).answers.implementer).toBe(since);
+    await handlers['bot:answersOf'](P, 'implementer', false);
+    expect(botsOf(all, P).answers).toEqual({});
+    await expect(handlers['bot:answersOf'](P, 'triage', true)).rejects.toThrow(
+      BUILD_REFUSALS.bot,
+    );
+  });
+});
+
 describe('the limit of a day', () => {
   it('is kept for the Implementer, and null takes it off', async () => {
     const { handlers } = make();

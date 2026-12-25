@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { openAsked } from '../../../shared/botAsked';
 import {
   holdsLane,
   isOpenBuild,
@@ -25,6 +26,7 @@ import { isUnsettled, type Builder } from './handOver';
 import { stepCounter, type ImplementEvent } from './implementTelemetry';
 import type { ItemDeps } from './item';
 import { createLaneActs } from './laneActs';
+import { createLaneAsked, type AskedPulls } from './laneAsked';
 import { createLaneEnds, type End } from './laneEnds';
 import type { TaskRemoval } from './laneTasks';
 import { taskBlocked, type RepositoryPlaces } from './look';
@@ -83,6 +85,9 @@ export type LaneDeps = {
   modelOf: (project: string, bot: string) => string | null;
   /** Whether a person lets the bot open the pull requests of this kind of work by itself (`opensNow`). */
   opensItself: (build: Build) => Promise<boolean>;
+  /** Since when a person lets the bot answer comments on its pull requests, on this computer; null when they do not. */
+  answersSince: (project: string, bot: string) => string | null;
+  askedPulls: (project: string) => AskedPulls | null;
   /** Whether the person's OK on this computer covers building, with this model or the bot's own. */
   mayBuild: (project: string, bot: BotPage, model?: string) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
@@ -165,6 +170,8 @@ export type LaneCore = {
   taken: () => boolean;
   /** The build goes on as soon as it may. */
   proceed: (id: string) => void;
+  /** The person has a build from here on that was changing its open pull requests. */
+  askedToPerson: (build: Build, reason: string) => Promise<Build>;
   opened: (build: Build, ok: boolean) => void;
 };
 
@@ -304,6 +311,11 @@ export function createLane(d: LaneDeps) {
       if (b.taskLeaves) await ends.leave(b);
       if (!isOpenBuild(b) || (holdsLane(b) && !b.discarded)) continue;
       const task = taskOf(b);
+      if (openAsked(b) && !holdsLane(b)) {
+        if (!task || task.status === 'done')
+          await asked.toPerson(b, 'Its task is gone or was finished.');
+        continue;
+      }
       if (task && task.status !== 'done') {
         // The discard did not get to the task.
         if (b.discarded) await builds.save({ ...b, discarded: undefined });
@@ -340,6 +352,8 @@ export function createLane(d: LaneDeps) {
 
   /** Where a call of `advance` left the build. */
   const left = async (b: Build): Promise<void> => {
+    if (openAsked(b) && (b.state === 'ready' || b.state === 'stuck'))
+      return asked.settle(b.id);
     const count = b.failures?.count ?? 1;
     switch (b.state) {
       case 'waiting':
@@ -498,7 +512,8 @@ export function createLane(d: LaneDeps) {
     const run = (async () => {
       const silent: Build[] = [];
       for (const b of builds.all(project))
-        if (b.state === 'stuck' && (await isPractising(b))) silent.push(b);
+        if (b.state === 'stuck' && !openAsked(b) && (await isPractising(b)))
+          silent.push(b);
       const gone = await d.putRight(
         project,
         silent.map((b) => b.id),
@@ -566,6 +581,7 @@ export function createLane(d: LaneDeps) {
     for (const { id } of d.projects().flatMap((p) => builds.all(p))) {
       const b = builds.get(id);
       if (b?.state !== 'ready' || b.practising || b.byItself) continue;
+      if (openAsked(b)) continue;
       if (isOff() || acting.has(id) || !d.connected(b.project)) continue;
       const may = await d.opensItself(b).catch(() => false);
       if (!may || (await d.blocked(b))) continue;
@@ -598,6 +614,7 @@ export function createLane(d: LaneDeps) {
     await ends.pay((id) => acting.has(id));
     await tidy();
     await openThem();
+    await asked.look((id) => acting.has(id) || going?.id === id);
     if (isOff() || going) return;
     const isFree = (b: Build | null): b is Build =>
       b !== null && mine.has(b.id) && !acting.has(b.id);
@@ -701,7 +718,9 @@ export function createLane(d: LaneDeps) {
       notBefore.delete(id);
     },
     opened: counter.opened,
+    askedToPerson: (b, reason) => asked.toPerson(b, reason),
   };
+  const asked = createLaneAsked(core, isOff);
   const acts = createLaneActs(core);
 
   const whyNot: NonNullable<Builder['whyNot']> = ({
@@ -924,8 +943,17 @@ export function createLane(d: LaneDeps) {
             console.warn('[builds] a discard was not kept', errorMessage(e)),
           );
           resolve();
+          const gone = await told;
+          const now = builds.get(b.id);
+          if (gone && now && openAsked(now)) {
+            await asked.toPerson(
+              { ...now, discarded: true },
+              'Its task was discarded.',
+            );
+            return;
+          }
           const kept = await change(
-            (await told)
+            gone
               ? {
                   state: 'let-go',
                   waitsFor: null,

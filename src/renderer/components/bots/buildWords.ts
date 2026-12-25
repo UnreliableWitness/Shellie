@@ -86,6 +86,9 @@ export const pullsToOpen = (b: BuildView): number =>
   Math.max(1, b.repositories.filter((r) => r.changed).length - b.pulls.length);
 
 /** The pull requests of a build whose work is done: how many are open still, else merged, else closed. */
+const commentsWords = (n: number): string =>
+  n === 1 ? 'a comment' : `${n} comments`;
+
 function openedHead(b: BuildView): string {
   const all = b.pulls.length;
   const count = (status: BuildView['pulls'][number]['status']) =>
@@ -137,13 +140,15 @@ export function buildHead(b: BuildView): BuildHead {
       if (!waits)
         return say(
           'work',
-          b.steps.task !== 'done'
-            ? 'Making the task'
-            : isLooking(b)
-              ? 'Finding out what is going on'
-              : b.steps.build !== 'done'
-                ? 'Building'
-                : 'Reviewing',
+          b.asked?.state === 'working'
+            ? `Changing it after ${commentsWords(b.asked.comments)}`
+            : b.steps.task !== 'done'
+              ? 'Making the task'
+              : isLooking(b)
+                ? 'Finding out what is going on'
+                : b.steps.build !== 'done'
+                  ? 'Building'
+                  : 'Reviewing',
           [
             'It works in a task of its own. You can keep working; it goes on by itself and waits when you close Shellie.',
             b.practising && PRACTISING,
@@ -222,7 +227,11 @@ export function buildHead(b: BuildView): BuildHead {
         },
       );
     case 'opened':
-      return say('on', openedHead(b), ['The bot is done with this item.']);
+      return say('on', openedHead(b), [
+        'The bot is done with this item.',
+        b.asked?.state === 'answered' &&
+          `It changed it after ${commentsWords(b.asked.comments)}, and answered on the pull request.`,
+      ]);
     case 'taken-over':
       return say(
         'calm',

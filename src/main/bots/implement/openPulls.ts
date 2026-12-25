@@ -1,3 +1,4 @@
+import { openAsked } from '../../../shared/botAsked';
 import { isUnbilled, type Build } from '../../../shared/botBuild';
 import type { PullRequestRef } from '../../../shared/types';
 import {
@@ -39,7 +40,9 @@ export async function openPulls(
   const blocked = await lookBlocked(item, place);
   if (blocked) return no(blocked);
   // One that practised has no item yet: it is taken below.
-  const held = b.practising ? null : await isHeld(item, b);
+  // Nor has one whose pull requests are open already: it was done then.
+  const isAsked = openAsked(b) !== null;
+  const held = b.practising || isAsked ? null : await isHeld(item, b);
   if (held?.held === false) return no(held.reason);
   const task = core.taskOf(b);
   if (!task) return no('Its task is gone.');
@@ -153,7 +156,7 @@ export async function openPulls(
       if (bad) {
         const reason = bad.result.error ?? 'A pull request was not opened.';
         await save({ pulls: made, linkedPulls, reason });
-        core.opened(kept, false);
+        if (!isAsked) core.opened(kept, false);
         return { ...no(reason), ...(bad.result.leak ? { leak: true } : {}) };
       }
       await save({
@@ -163,7 +166,7 @@ export async function openPulls(
         reason: null,
         endedAt: new Date(d.now()).toISOString(),
       });
-      core.opened(kept, true);
+      if (!isAsked) core.opened(kept, true);
       await core.end(kept, 'opened');
       return { ok: true as const, pulls: made };
     },

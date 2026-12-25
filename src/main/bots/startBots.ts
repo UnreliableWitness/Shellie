@@ -707,6 +707,12 @@ export async function startBots(d: StartBotsDeps): Promise<
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
+      answersSince: (project, bot) => settingsOf(project).answers[bot] ?? null,
+      askedPulls: (project) => {
+        const place = connection(project)?.project;
+        const pulls = tracker(project)?.pulls;
+        return place && pulls ? { place, pulls } : null;
+      },
       opensItself: async (build) => {
         const answers = settingsOf(build.project).opens[build.bot] ?? [];
         const kind = kindOf(build.item.type, sizeOf(build.itemTags ?? []));

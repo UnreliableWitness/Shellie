@@ -260,6 +260,24 @@ export interface PullsPart {
   ): Promise<
     { id: number; text: string; file: string | null; line: number | null }[]
   >;
+  /**
+   * What people ask on an open pull request, oldest first; nothing on one that ended. Only of people who may push to
+   * the repository (on a public one anybody can write), never of a bot or a service, nothing of a thread somebody
+   * closed. Someone of whom that cannot be told is left out. The text is private: never log it.
+   */
+  asks(
+    place: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<{ status: PullRequestRef['status']; asks: PullAskedFor[] }>;
+  /** Answers in the thread of an ask, or on the pull request as a whole where there is none. */
+  answer(
+    place: string,
+    repositoryId: string,
+    prId: number,
+    thread: number | null,
+    content: string,
+  ): Promise<void>;
   /** Adds a comment thread; with `at`, on a line of a version's file. The thread's id. */
   addThread(
     place: string,
@@ -281,6 +299,20 @@ export interface PullsPart {
     criteria: { reviewerId: string } | { creatorId: string },
   ): Promise<HomePrRow[]>;
 }
+
+/** One comment of a person on an open pull request (`PullsPart.asks`). */
+export type PullAskedFor = {
+  /** The same at every read, and of no other comment of the pull request. */
+  id: string;
+  at: string;
+  text: string;
+  file: string | null;
+  line: number | null;
+  /** What to answer in; null: the pull request as a whole. */
+  thread: number | null;
+  /** What was said before it in its thread, by people who may push and by the bots that run in their name. */
+  earlier: string[];
+};
 
 /** Where a pull request a bot made or read stands. */
 export type BotPrState = {

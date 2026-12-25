@@ -62,6 +62,8 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'workItems',
     'threadTexts',
     'addThread',
+    'asks',
+    'answer',
     'active',
     'updateDescription',
   ],

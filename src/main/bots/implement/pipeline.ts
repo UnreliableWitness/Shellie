@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { openAsked } from '../../../shared/botAsked';
 import {
   BUILD_LIMITS,
   failedChecks,
@@ -803,7 +804,13 @@ function clockOf(run: Run, leftMs: number) {
 
 async function takeBuildReport(run: Run, text: string): Promise<void> {
   const { criteria, repositories, ideas } = run.build;
-  const report = readBuildReport(text, criteria, repositories, ideas);
+  const report = readBuildReport(
+    text,
+    criteria,
+    repositories,
+    ideas,
+    openAsked(run.build)?.asks.length,
+  );
   if ('failed' in report) {
     // An agent that was stopped had no time to write a good one.
     run.signal.throwIfAborted();

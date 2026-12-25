@@ -2297,6 +2297,91 @@ export class AdoClient {
     return data.id;
   }
 
+  /** The threads of a pull request that nobody closed, with their comments, for `PullsPart.asks`. */
+  async openPrThreads(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<
+    {
+      id: number;
+      file: string | null;
+      line: number | null;
+      comments: (RawPrComment & { id: number; text: string })[];
+    }[]
+  > {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((t) => {
+      if (typeof t.id !== 'number' || t.isDeleted === true) return [];
+      if (/^(fixed|wontFix|closed|byDesign)$/.test(str(t.status) ?? ''))
+        return [];
+      const comments = (
+        Array.isArray(t.comments) ? (t.comments as Json[]) : []
+      ).flatMap((c) => {
+        if (typeof c.id !== 'number' || c.isDeleted === true) return [];
+        if (c.commentType === 'system') return [];
+        const text = str(c.content) ?? '';
+        return [
+          {
+            id: c.id,
+            authorId: str((c.author as Json | undefined)?.id) ?? '',
+            publishedAt: str(c.publishedDate) ?? '',
+            byShellie: isAnyBotComment(text),
+            ...serviceOf(c.author),
+            text,
+          },
+        ];
+      });
+      return [
+        {
+          id: t.id,
+          file: str((t.threadContext as Json | undefined)?.filePath),
+          line: lineOf(t.threadContext),
+          comments,
+        },
+      ];
+    });
+  }
+
+  /** Whether this person pushed to the repository since; completing a pull request is a push too. */
+  async pushedSince(
+    project: string,
+    repositoryId: string,
+    personId: string,
+    since: string,
+  ): Promise<boolean> {
+    // Without a valid id Azure DevOps could leave the filter out, and anybody would be somebody who pushed.
+    if (!GUID.test(personId)) return false;
+    const data = await this.request<{ value?: { pushedBy?: Json }[] }>(
+      `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pushes?searchCriteria.pusherId=${personId}&searchCriteria.fromDate=${encodeURIComponent(since)}&$top=1&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).some(
+      (p) => str(p.pushedBy?.id)?.toLowerCase() === personId.toLowerCase(),
+    );
+  }
+
+  /** Answers in a thread of a pull request. */
+  async answerPrThread(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    threadId: number,
+    content: string,
+  ): Promise<void> {
+    await this.send<Json>(
+      'POST',
+      `${prPath(project, repositoryId)}/${prId}/threads/${threadId}/comments?${API}`,
+      { parentCommentId: 1, content, commentType: 1 },
+      { write: true, code: true },
+    );
+  }
+
   async policyEvaluations(
     project: string,
     projectId: string,

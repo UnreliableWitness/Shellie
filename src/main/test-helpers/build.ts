@@ -97,6 +97,7 @@ export const aDone = (
     { criterion: 1, did: 'Recalculates the total.', proof: 'A new test.' },
     { criterion: 2, did: 'Keeps the code.', proof: 'A new test.' },
   ],
+  asked: [],
   commands: ['npm test'],
   evidence: [{ ran: 'npm test', saw: 'All 4 tests pass.' }],
   route: [],

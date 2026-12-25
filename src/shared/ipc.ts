@@ -2127,6 +2127,16 @@ export type Channels = {
     args: [connectionId: string, botId: string, kind: string, on: boolean];
     result: void;
   };
+  /** A person's word: whether the bot changes its open pull requests after a comment, on this computer. */
+  'bot:answersOf': {
+    args: [connectionId: string, botId: string, on: boolean];
+    result: void;
+  };
+  /** The person has the comment that the bot left to them. */
+  'build:askedSeen': {
+    args: [connectionId: string, buildId: string];
+    result: BuildActed;
+  };
   'build:openPulls': {
     args: [connectionId: string, buildId: string];
     result:

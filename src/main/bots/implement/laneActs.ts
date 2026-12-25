@@ -1,3 +1,4 @@
+import { askedOfYou, changeAsked, openAsked } from '../../../shared/botAsked';
 import { goOn, holdsLane, isEnded, type Build } from '../../../shared/botBuild';
 import { YOU_STOPPED } from '../../../shared/buildView';
 import { errorMessage } from '../../../shared/errors';
@@ -61,6 +62,14 @@ export function createLaneActs(core: LaneCore) {
         const task = taskOf(b);
         if (!task || b.state === 'failed')
           return no('There is no task to take over. Let go of the item.');
+        if (openAsked(b)) {
+          await core.askedToPerson(b, 'A person took it over.');
+          return {
+            ok: true as const,
+            taskId: task.id,
+            session: b.rounds.findLast((r) => r.session)?.session ?? null,
+          };
+        }
         const kept = await over(
           { ...b, ...(await countUsed(d, b, task)) },
           'taken-over',
@@ -93,6 +102,10 @@ export function createLaneActs(core: LaneCore) {
       | { ok: false; reason: string }
     > =>
       on(id, async (b) => {
+        if (openAsked(b)) {
+          await core.askedToPerson(b, 'A person stopped it.');
+          return { ok: true as const, taskStays: true, removedLater: false };
+        }
         const kept = await over(b, 'let-go', 'A person let go of the item.');
         await end(kept, 'letGo');
         const isThere = taskOf(b) !== null;
@@ -109,6 +122,7 @@ export function createLaneActs(core: LaneCore) {
     tryAgain: (id: string): Promise<Acted> =>
       on(id, async (b) => {
         if (holdsLane(b)) return no('This build is going already.');
+        if (openAsked(b)) return no('Its pull requests are open already.');
         if (core.taken()) return no('Another build is going on this computer.');
         // It would take the item again, and then stand still with it.
         if ((await d.blocked(b))?.wait === 'practising') return no(PRACTISES);
@@ -144,6 +158,19 @@ export function createLaneActs(core: LaneCore) {
         }
         await core.forget(id);
         core.proceed(id);
+        return { ok: true as const };
+      }),
+
+    /** A person saw that a comment on its pull requests needs them. */
+    askedSeen: (id: string): Promise<Acted> =>
+      alone(id, async () => {
+        const b = builds.get(id);
+        if (!b) return no(GONE);
+        if (askedOfYou(b))
+          await builds.save({
+            ...b,
+            asked: changeAsked(b.asked ?? [], { seen: true }),
+          });
         return { ok: true as const };
       }),
 

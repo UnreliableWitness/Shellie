@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { openAsked } from '../../../shared/botAsked';
 import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import {
   holdsLane,
@@ -660,6 +661,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     build: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');
       const { criteria, ideas = [], understanding } = b;
+      const asks = openAsked(b)?.asks;
       const last = ask.last ?? undefined;
       const refused = ask.refused ?? undefined;
       const { cutOff, replies } = ask;
@@ -681,6 +683,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           refused,
           cutOff,
           replies,
+          asks,
         });
       else
         prompt = buildPrompt({
@@ -691,6 +694,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           last,
           refused,
           replies,
+          asks,
         });
       return builderCall(b, 'agent', ask, { prompt, out }, heard, signal);
     },
@@ -818,6 +822,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         baseline: b.baseline,
         checks: b.rounds.at(-1)?.checks ?? [],
         rounds: b.rounds,
+        asks: openAsked(b)?.asks,
       });
       return during(
         b,
