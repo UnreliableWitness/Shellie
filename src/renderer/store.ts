@@ -236,7 +236,7 @@ export type Screen =
       /**
        * Where the page opens: `ask` Home's answers with the cursor in their box, `wiki` Read, `drop` Add, `explore`
        * and `home` Home, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view,
-       * `ways` its Ways of working.
+       * `dreams` its Dreams (what waits for a look), `ways` its Ways of working.
        */
       focus?:
         | 'ask'
@@ -246,6 +246,7 @@ export type Screen =
         | 'sources'
         | 'ontology'
         | 'project'
+        | 'dreams'
         | 'ways'
         | 'home';
       /** With `focus: 'sources'`: the source selected on open. */
@@ -563,6 +564,8 @@ function shownWith(
 
 /** Pages that are a step, not a place: Back never returns to them. */
 const TRANSIENT = new Set<Screen['kind']>([
+  // It leads on to the brain's Dreams tab: Back must not come here again.
+  'dreams',
   'new-task',
   'finish',
   'add-repo',

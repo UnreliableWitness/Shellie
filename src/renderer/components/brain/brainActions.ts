@@ -61,12 +61,13 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Sources, Ontology, Project or Ways of working view chosen; Home shown (chosen, or opened by a route). */
+  /** The Read, Add, Sources, Ontology, Project, Dreams or Ways of working view chosen; Home shown (chosen, or opened by a route). */
   | 'view-read'
   | 'view-add'
   | 'view-sources'
   | 'view-ontology'
   | 'view-project'
+  | 'view-dreams'
   | 'view-ways'
   | 'view-home'
   /**

@@ -5,6 +5,7 @@ import {
 } from '../../../shared/bots';
 import { itemName } from '../../../shared/botPr';
 import type { BotsView } from '../../../shared/botView';
+import { plural } from '../../../shared/text';
 import { buildsForYou, buildWaitsWords } from './buildHere';
 import { holdsRepositoryWords } from './buildWords';
 import {
@@ -30,8 +31,11 @@ export type BotNeed = {
   holds: string | null;
   /** The run whose page is where it is read and answered. */
   runId?: string;
+  /** Answered in the brain, on its Dreams tab. */
+  dreamsOf?: string;
+  /** The Brain keeper's: Home's list has it as the brain's. */
+  keeper?: true;
   fix?: BotsView['fixes'][number];
-  proposal?: BotsView['proposals'][number];
   question?: BotsView['questions'][number];
 };
 
@@ -68,15 +72,21 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
         fix: f,
       };
     }),
-    ...view.proposals.map((p): BotNeed => ({
-      key: `proposal:${p.id}`,
-      creature: 'snail',
-      name: keeperName,
-      tone: 'warn',
-      text: `${keeperName} · ${p.before === '' ? 'a new page' : 'a change to'} ${p.pageTitle ?? pageName(p.page)}`,
-      holds: null,
-      proposal: p,
-    })),
+    // One row for all of them: they are decided about in the brain, with everything else dreaming proposes.
+    ...(view.proposals.length > 0
+      ? [
+          {
+            key: 'proposals',
+            creature: 'snail' as const,
+            name: keeperName,
+            tone: 'warn' as const,
+            text: `${keeperName} · ${plural(view.proposals.length, 'change')} proposed for the brain`,
+            holds: null,
+            keeper: true as const,
+            ...(view.brain ? { dreamsOf: view.brain.id } : {}),
+          },
+        ]
+      : []),
     ...view.questions.map((q): BotNeed => ({
       key: `question:${q.id}`,
       creature: 'snail',
@@ -84,6 +94,7 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
       tone: 'warn',
       text: `${keeperName} · a question about #${q.itemId}`,
       holds: null,
+      keeper: true,
       question: q,
     })),
     ...view.asks.map((r): BotNeed => ({
@@ -137,5 +148,5 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
  */
 export const botNeedsForList = (view: BotsView): BotNeed[] =>
   botNeeds(view, view.settings.enabled ? waitingForYou(view) : []).filter(
-    (n) => !n.proposal && !n.question && n.tone !== 'calm',
+    (n) => !n.keeper && n.tone !== 'calm',
   );

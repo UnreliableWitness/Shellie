@@ -834,6 +834,20 @@ describe('several projects', () => {
     });
   });
 
+  it('a repo without a brain never dreams, not even when asked, and the project says so', async () => {
+    sessions = [task('t1')];
+    let brain: string | null = null;
+    start({ brainIdOf: () => brain });
+    await vi.advanceTimersByTimeAsync(DREAM_TICK_MS);
+    expect(fake.calls).toHaveLength(0);
+    expect(scheduler!.status(P).wait).toBe('no-brain');
+    expect(await scheduler!.dreamNow('r1')).toEqual({ wait: 'no-brain' });
+    // With a brain it goes on by itself.
+    brain = 'b1';
+    await vi.advanceTimersByTimeAsync(DREAM_TICK_MS);
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('another model answering switches off every project on that model, each with its own record, and no other', async () => {
     setBlock(blockFor('r2'), Q);
     setBlock(

@@ -733,6 +733,8 @@ export type DreamSwitchedOff = z.infer<typeof DreamSwitchedOffSchema>;
 /** Why no dream starts (`nextDream`, `src/main/dreams/ready.ts`), in the order the waits are checked. */
 export type DreamWait =
   | 'off'
+  /** No repository of the project has a brain on this computer: a dream has nowhere to put what it concludes. */
+  | 'no-brain'
   | 'model-missing'
   | 'active'
   | 'battery'

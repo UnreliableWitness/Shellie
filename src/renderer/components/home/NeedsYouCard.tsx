@@ -5,7 +5,6 @@ import { useNeedAct } from '../../home/useNeedAct';
 import { useNeeds } from '../../home/useNeeds';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
-import { writeHidden } from '../dreams/dreamHidden';
 import { NeedsList } from './NeedsList';
 
 /** How many dismissed sets of failing checks are remembered; the oldest goes first. */
@@ -17,7 +16,7 @@ const MAX_NOTES = 8;
 /** Home's Needs you: the one list of what waits for the owner (`useNeeds`), and what its buttons do. */
 export function NeedsYouCard() {
   const notify = useStore((s) => s.notify);
-  const { rows, active, news, setNews, hidden, setHidden, dreams } = useNeeds();
+  const { rows, active, news, setNews } = useNeeds();
   const connections = useStore((s) => s.connections);
   const [opened, setOpened] = useState<string | null>(null);
 
@@ -38,17 +37,7 @@ export function NeedsYouCard() {
   };
   const dismiss = (r: NeedRow) => {
     const to = r.to;
-    if (to.kind === 'dream' && dreams) {
-      setHidden(
-        writeHidden(
-          {
-            ...hidden,
-            [to.repoId]: [...(hidden[to.repoId] ?? []), to.hideKey],
-          },
-          dreams,
-        ),
-      );
-    } else if (to.kind === 'computer') {
+    if (to.kind === 'computer') {
       // Until a different set of checks fails.
       void tryInvoke(
         () =>

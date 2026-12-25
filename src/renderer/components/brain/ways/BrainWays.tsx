@@ -14,7 +14,6 @@ import type { WaysView } from '../../../../shared/ways';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui/HelpTip';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
-import { Look } from './Look';
 import { OlderSessions, TrainingStep, useTraining } from './Training';
 import { useProposals } from './useProposals';
 import { useWaysAct, type Ways } from './useWays';
@@ -23,8 +22,8 @@ import { Beside } from './WayText';
 import { givenLine, weekLine } from './wayWords';
 
 /**
- * The Ways of working tab: what a way is, the three steps and whose turn it is, what waits for a look one at a time,
- * then the ways the brain knows as rows. It stays mounted behind the other tabs: it renders only when what it shows
+ * The Ways of working tab: what a way is, the three steps and whose turn it is, then the ways the brain knows as rows.
+ * What waits for a look is asked on the Dreams tab. It stays mounted behind the other tabs: it renders only when what it shows
  * changes.
  */
 export const BrainWays = memo(function BrainWays({
@@ -33,6 +32,7 @@ export const BrainWays = memo(function BrainWays({
   agent,
   shown,
   onUpdateSkills,
+  onLook,
 }: {
   brainId: string;
   ways: Ways;
@@ -40,6 +40,8 @@ export const BrainWays = memo(function BrainWays({
   /** The tab is in front: only then are the sessions on this computer looked at. */
   shown: boolean;
   onUpdateSkills: () => void;
+  /** To the Dreams tab, where they are looked at. */
+  onLook: () => void;
 }) {
   const { value: view, error, reload, reread } = ways;
   const proposals = useProposals(brainId, view, shown);
@@ -110,7 +112,7 @@ export const BrainWays = memo(function BrainWays({
           />
         </Stage>
         <Stage name="2 · You look" turn={rows.length > 0}>
-          <Waiting rows={rows.length} toDo={toDo.length} />
+          <Waiting rows={rows.length} toDo={toDo.length} onLook={onLook} />
         </Stage>
         <Stage name="3 · Agents use them">
           <Given view={view} />
@@ -122,13 +124,6 @@ export const BrainWays = memo(function BrainWays({
           how I worked&quot; ticked.
         </p>
       )}
-      <Look
-        brainId={brainId}
-        proposals={proposals}
-        ways={view.ways}
-        reread={reread}
-        onDone={toBody}
-      />
       {view.ways.length > 0 && (
         <WayList
           brainId={brainId}
@@ -178,7 +173,15 @@ function Stage({
 }
 
 /** The second step: how many proposals a person has still to look at. */
-function Waiting({ rows, toDo }: { rows: number; toDo: number }) {
+function Waiting({
+  rows,
+  toDo,
+  onLook,
+}: {
+  rows: number;
+  toDo: number;
+  onLook: () => void;
+}) {
   const line =
     toDo > 0
       ? `${plural(toDo, 'way waits', 'ways wait')} for your look`
@@ -204,6 +207,13 @@ function Waiting({ rows, toDo }: { rows: number; toDo: number }) {
       <p className="muted small">
         Nothing goes into the brain without your yes.
       </p>
+      {rows > 0 && (
+        <div className="actions actions-start">
+          <button type="button" className="btn btn-sm" onClick={onLook}>
+            {rows === 1 ? 'Look at it in Dreams' : 'Look at them in Dreams'}
+          </button>
+        </div>
+      )}
     </>
   );
 }

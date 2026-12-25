@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { HomeSnapshot } from '../../shared/home';
+import { projectBrainOf } from '../../shared/brain';
 import type { WhatsNew } from '../../shared/ipc';
 import { ENVIRONMENT_LABEL } from '../../shared/secrets';
 import { summarize } from '../../shared/setup';
@@ -16,16 +17,15 @@ import { api } from '../api';
 import { botNeedsForList } from '../components/bots/botNeeds';
 import { COMPUTER_LIMIT_LINE } from '../components/bots/botWords';
 import { useBots } from '../components/bots/useBots';
-import { hideKey, readHidden } from '../components/dreams/dreamHidden';
 import {
   openedResults,
-  openResults,
-  untaken,
+  proposalsWaiting,
 } from '../components/dreams/dreamWords';
 import { useDreams } from '../components/dreams/useDreams';
 import { fixText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
 import { taskLabel } from '../format';
+import { useActiveBrainsLoaded } from '../hooks/useBrains';
 import { usePendingRuns } from '../hooks/usePendingRuns';
 import { useReading, useReadingNudges } from '../hooks/useReadingFeed';
 import { useCaptureOff } from '../hooks/useReceiverStatus';
@@ -69,12 +69,19 @@ function useGathered() {
   const tasks = useStore((s) => s.tasks);
   const { brains: projectBrains } = useProjectBrains();
   const active = useStore((s) => activeConnection(s)?.id ?? null);
-  const brainNeeds = useBrainNeeds(projectBrains, active);
   const captureOff = useCaptureOff();
   const { signal } = useSignals();
   const botWork = useStore((s) => s.botWork);
   const dreams = useDreams();
-  const [hidden, setHidden] = useState(readHidden);
+  const dreamt = dreams ? proposalsWaiting(dreams) : 0;
+  const project = useStore((s) => activeConnection(s)?.project);
+  const { loaded } = useActiveBrainsLoaded();
+  /** Where the dreams are looked at. */
+  const dreamBrain = projectBrainOf(projectBrains, active, project)?.id ?? null;
+  const brainNeeds = useBrainNeeds(projectBrains, active, {
+    of: dreamBrain,
+    proposals: dreamt,
+  });
   const nudges = useReadingNudges();
   const reading = useReading();
   const [news, setNews] = useState<WhatsNew | null>(null);
@@ -153,22 +160,10 @@ function useGathered() {
           project: c.connectionId,
         })),
       ),
-    dreams: dreams
-      ? openResults(dreams).flatMap((r) => {
-          const res = r.state.result;
-          if (!res || hidden[r.id]?.includes(hideKey(res))) return [];
-          return [
-            {
-              repoId: r.id,
-              repoName: r.name,
-              proposals: untaken(res).length,
-              at: res.at,
-              hideKey: hideKey(res),
-              project: repos.find((x) => x.id === r.id)?.connectionId ?? null,
-            },
-          ];
-        })
-      : [],
+    dreams:
+      dreamt > 0 && loaded && !dreamBrain
+        ? { proposals: dreamt, project: active }
+        : null,
     // One nudge at most, for the active project's brains: Home is not a reading list.
     reading: nudges
       ? reading
@@ -268,7 +263,7 @@ function useGathered() {
     })),
   });
 
-  return { rows, active, news, setNews, hidden, setHidden, dreams };
+  return { rows, active, news, setNews };
 }
 
 type Needs = ReturnType<typeof useGathered>;
@@ -278,9 +273,6 @@ const NONE: Needs = {
   active: null,
   news: null,
   setNews: () => undefined,
-  hidden: {},
-  setHidden: () => undefined,
-  dreams: null,
 };
 const NeedsContext = createContext<Needs>(NONE);
 
@@ -299,8 +291,6 @@ export function NeedsProvider({ children }: { children: ReactNode }) {
   if (
     was.active !== now.active ||
     was.news !== now.news ||
-    was.hidden !== now.hidden ||
-    was.dreams !== now.dreams ||
     !sameRows(was.rows, now.rows)
   )
     kept.current = now;

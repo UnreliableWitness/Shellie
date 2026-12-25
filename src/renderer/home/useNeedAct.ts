@@ -29,8 +29,6 @@ export function useNeedAct(): (r: NeedRow) => void {
           () => api().invoke('shell:openExternal', to.url),
           notify,
         );
-      case 'dream':
-        return go({ kind: 'dream', repoId: to.repoId });
       case 'dreams':
         return go({ kind: 'dreams' });
       case 'brain':

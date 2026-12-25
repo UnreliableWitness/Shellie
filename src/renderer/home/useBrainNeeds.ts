@@ -8,7 +8,10 @@ import type { BrainNeeds } from './needsYou';
 /** A burst of `brain:changed` (a job writes many times) asks once. */
 const SETTLE_MS = 2_000;
 
-type Counted = Pick<BrainNeeds, 'conflicts' | 'structure' | 'links' | 'ways'>;
+type Counted = Pick<BrainNeeds, 'conflicts' | 'structure' | 'links'> & {
+  /** Ways of working that wait for a look: a part of what dreaming proposes. */
+  ways: number;
+};
 
 /** One brain's open questions, from the calls its own page makes; a call that fails counts as nothing. */
 async function count(b: BrainView): Promise<Counted> {
@@ -46,6 +49,8 @@ async function count(b: BrainView): Promise<Counted> {
 export function useBrainNeeds(
   brains: BrainView[],
   project: string | null,
+  /** What the project's dreams propose, and the one brain that comes to: the project's. */
+  dreams: { of: string | null; proposals: number },
 ): BrainNeeds[] {
   const [counted, setCounted] = useState<Record<string, Counted>>({});
   const bots = useBots(project);
@@ -84,13 +89,16 @@ export function useBrainNeeds(
       proposals: 0,
       questions: 0,
     };
+    const { ways, ...rest } = c;
     return [
       {
         brainId: b.id,
         name: b.name,
         project: b.connectionId,
-        ...c,
-        ...keeper,
+        ...rest,
+        questions: keeper.questions,
+        dreams:
+          ways + keeper.proposals + (dreams.of === b.id ? dreams.proposals : 0),
       },
     ];
   });

@@ -1041,7 +1041,7 @@ describe('keeper row', () => {
     expect(r.needs).toEqual({
       text: '2 proposed page changes wait for your yes or no.',
       button: 'Review 2 proposals',
-      action: 'open-bots',
+      action: 'open-dreams',
     });
   });
 

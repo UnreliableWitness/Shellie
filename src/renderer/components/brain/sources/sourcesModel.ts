@@ -831,7 +831,7 @@ function keeperRow(input: SourcesInput, log: Log): SourceRow {
       needs: {
         text: `${plural(open, 'proposed page change')} ${open === 1 ? 'waits' : 'wait'} for your yes or no.`,
         button: `Review ${plural(open, 'proposal')}`,
-        action: 'open-bots',
+        action: 'open-dreams',
       },
     };
   return base;

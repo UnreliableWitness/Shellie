@@ -65,6 +65,8 @@ export function waitLine(wait: DreamWait, model: string | null): string {
   switch (wait) {
     case 'off':
       return 'Dreams are off';
+    case 'no-brain':
+      return 'Waiting for a brain: this project has none here';
     case 'model-missing':
       return `${model ?? 'The model'} is not available in OpenCode`;
     case 'active':
@@ -337,3 +339,13 @@ export function dreamTaskName(
     if (!names.has(name) && !folders.has(taskSlug(null, name))) return name;
   }
 }
+
+/**
+ * How many proposals of the open results a person has still to decide about: those not left out and not sent. A result
+ * whose proposals were all left out counts as one, as it still has to be closed.
+ */
+export const proposalsWaiting = (view: DreamView): number =>
+  openResults(view).reduce((n, r) => {
+    const left = r.state.result ? untaken(r.state.result) : [];
+    return n + Math.max(1, left.filter((p) => !p.dropped).length);
+  }, 0);

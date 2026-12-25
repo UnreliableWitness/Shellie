@@ -247,6 +247,9 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   });
 
   const all = (): DreamingAll => d.settings.get().dreaming;
+  /** A repo dreams only with a brain here, which is where what it concludes is kept and decided about. */
+  const hasBrain = (repoId: string): boolean =>
+    !d.brainIdOf || d.brainIdOf(repoId) !== null;
   const projectOf = (repoId: string): string | null =>
     d.repos().find((r) => r.id === repoId)?.connectionId ?? null;
 
@@ -262,6 +265,10 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       return { wait: 'off' };
     }
     const s = dreamingOf(all(), project);
+    const own = d.repos().filter((r) => r.connectionId === project);
+    const asked = manual ? own.filter((r) => r.id === manual.repoId) : own;
+    if (s.enabled && asked.length > 0 && !asked.some((r) => hasBrain(r.id)))
+      return { wait: 'no-brain' };
     // The list as known, without asking: a known list without the model says so first (the order of `nextDream`);
     // an unknown one is asked for only once the cheap checks pass, so OpenCode is not started while the owner works.
     const listedNow = d.models.known();
@@ -291,6 +298,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         r.connectionId === project &&
         cfg?.on &&
         cfg.folders.length > 0 &&
+        hasBrain(r.id) &&
         (!manual || r.id === manual.repoId) &&
         d.store.repo(r.id).result === null &&
         !d.repoHeld?.(r.id)

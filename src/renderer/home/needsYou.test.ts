@@ -6,7 +6,7 @@ const none: NeedsInput = {
   captureOff: null,
   tasks: [],
   reviews: [],
-  dreams: [],
+  dreams: null,
   reading: [],
   news: null,
 };
@@ -41,15 +41,7 @@ describe('needsYou', () => {
           createdAt: '2026-11-26T10:00:00Z',
         },
       ],
-      dreams: [
-        {
-          repoId: 'r1',
-          repoName: 'shellie',
-          proposals: 3,
-          at: '2026-11-28T03:00:00Z',
-          hideKey: 'd1@x',
-        },
-      ],
+      dreams: { proposals: 3, project: 'c1' },
       reading: [{ brainId: 'b1', name: 'Shellie', count: 2 }],
       news: { version: '1.140.0' },
     });
@@ -86,9 +78,9 @@ describe('needsYou', () => {
       ],
       [
         'dream',
-        'shellie’s sessions taught 3 things',
-        'Review',
-        { kind: 'dream', repoId: 'r1', hideKey: 'd1@x' },
+        '3 things from dreaming to look at',
+        'Look',
+        { kind: 'dreams' },
       ],
       [
         'brain',
@@ -107,7 +99,6 @@ describe('needsYou', () => {
       '2026-11-26T10:00:00Z',
     );
     expect(rows.filter((r) => r.dismissable).map((r) => r.kind)).toEqual([
-      'dream',
       'news',
     ]);
   });
@@ -142,13 +133,11 @@ describe('needsYou', () => {
   it('says one thing for a single proposal and a single read', () => {
     const rows = needsYou({
       ...none,
-      dreams: [
-        { repoId: 'r1', repoName: 'shop', proposals: 1, at: 'x', hideKey: 'k' },
-      ],
+      dreams: { proposals: 1, project: 'c1' },
       reading: [{ brainId: 'b1', name: 'Shop', count: 1 }],
     });
     expect(rows.map((r) => r.text)).toEqual([
-      'shop’s sessions taught 1 thing',
+      '1 thing from dreaming to look at',
       'A long read to read in Shop',
     ]);
   });
@@ -171,37 +160,27 @@ describe('needsYou', () => {
     const rows = needsYou({
       ...none,
       tasks: [{ id: 't1', label: 'A', story: 'waits', since: null }],
-      dreams: [
-        {
-          repoId: 'r1',
-          repoName: 'shop',
-          proposals: 1,
-          at: '2026-11-28T03:00:00Z',
-          hideKey: 'k',
-        },
-      ],
+      dreams: { proposals: 1, project: 'c1' },
       brains: [
         {
           brainId: 'b1',
           name: 'Shop',
           project: 'c1',
           conflicts: 3,
-          proposals: 2,
+          dreams: 4,
           questions: 1,
           structure: true,
           links: 1,
-          ways: 2,
         },
         {
           brainId: 'b2',
           name: 'Quiet',
           project: 'c1',
           conflicts: 0,
-          proposals: 0,
+          dreams: 0,
           questions: 0,
           structure: false,
           links: 0,
-          ways: 0,
         },
       ],
     });
@@ -215,7 +194,7 @@ describe('needsYou', () => {
       ],
       [
         'proposal:b1',
-        '2 changes suggested and 1 question asked for Shop after finished work',
+        '1 question about finished work for Shop',
         'Answer',
         { kind: 'bots' },
       ],
@@ -232,16 +211,16 @@ describe('needsYou', () => {
         { kind: 'brain', brainId: 'b1', focus: 'home' },
       ],
       [
-        'ways:b1',
-        '2 ways of working to look at in Shop',
+        'dream:b1',
+        '4 things from dreaming to look at in Shop',
         'Look',
-        { kind: 'brain', brainId: 'b1', focus: 'ways' },
+        { kind: 'brain', brainId: 'b1', focus: 'dreams' },
       ],
       [
-        'dream:r1',
-        'shop’s sessions taught 1 thing',
-        'Review',
-        { kind: 'dream', repoId: 'r1', hideKey: 'k' },
+        'dream:no-brain',
+        '1 thing from dreaming to look at',
+        'Look',
+        { kind: 'dreams' },
       ],
     ]);
     expect(rows.some((r) => r.key.endsWith(':b2'))).toBe(false);

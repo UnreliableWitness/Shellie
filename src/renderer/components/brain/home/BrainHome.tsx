@@ -83,7 +83,7 @@ export function BrainHome({
   pages,
   conflicts,
   ontologyWaits,
-  waysWaiting,
+  toLook,
   keeper,
   offersProject,
   links,
@@ -98,7 +98,7 @@ export function BrainHome({
   onRead,
   onProject,
   onOntology,
-  onWays,
+  onDreams,
   onBots,
   onSettle,
   onAdd,
@@ -114,8 +114,8 @@ export function BrainHome({
   conflicts: BrainConflicts;
   /** An ontology proposal waits. */
   ontologyWaits: boolean;
-  /** Ways of working that wait for a look. */
-  waysWaiting: number;
+  /** What dreaming proposes, of every kind. */
+  toLook: number;
   /** Changes and questions of the Brain keeper that nobody answered; the screen counts them for the Home tab too. */
   keeper: { proposals: number; questions: number };
   /** Shellie found parts of the project the brain does not describe. */
@@ -139,7 +139,7 @@ export function BrainHome({
   onRead(): void;
   onProject(): void;
   onOntology(): void;
-  onWays(): void;
+  onDreams(): void;
   onBots(): void;
   /** At one conflict, or their list. */
   onSettle(id: string | null): void;
@@ -323,11 +323,10 @@ export function BrainHome({
   }, [asked]);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
-    proposals: keeper.proposals,
+    dreams: toLook,
     asked: keeper.questions,
     ontology: ontologyWaits,
     links: links.view?.unsure.length ?? 0,
-    ways: waysWaiting,
     files: badgeCount(sources, brain.jobs, conflicts.answers),
     limit: brain.health?.queuePaused === 'cap',
   });
@@ -340,8 +339,8 @@ export function BrainHome({
         return onBots();
       case 'ontology':
         return onOntology();
-      case 'ways':
-        return onWays();
+      case 'dreams':
+        return onDreams();
       case 'links':
         return setAsked(true);
       case 'add':
