@@ -176,10 +176,10 @@ function titleOf(file: string, fallback: string): string {
  * What a merged pull request changed, from whichever of the project's repos has both commits; null when none has
  * (the repo is not on this computer, or the commits were not fetched).
  */
-async function prDiff(
+export async function prDiff(
   git: Git,
   repoPaths: string[],
-  pr: ItemPullRequest,
+  pr: Pick<ItemPullRequest, 'base' | 'head'>,
 ): Promise<string | null> {
   if (!pr.base || !pr.head) return null;
   for (const repo of repoPaths) {
@@ -239,6 +239,8 @@ export async function prepareRun(
     prsByRepo?: boolean;
     /** A bot that may not read the brain: the folder gets none. */
     noBrain?: boolean;
+    /** Every repo at this commit, which is there already, instead of at its base branch. */
+    at?: string;
     /** Sleep, quit or Stop: no further repo is placed. */
     signal?: AbortSignal;
   },
@@ -290,7 +292,9 @@ export async function prepareRun(
     const name = repoFolder(repo.name, placed);
     if (o.signal?.aborted) throw new Error('stopped');
     try {
-      const at = await baseOf(d.git, repo.path, await d.baseBranch(repo));
+      const at = o.at
+        ? { sha: o.at, fetched: true }
+        : await baseOf(d.git, repo.path, await d.baseBranch(repo));
       if (!at) throw new Error('no commit');
       await placeRepo(
         d.git,

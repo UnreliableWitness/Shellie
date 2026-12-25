@@ -112,7 +112,7 @@ const IDEA_AS: Record<BuildIdea['as'], string> = {
 };
 
 /** The ways of `task.md` with the names a report calls them by; empty when it was given none. */
-const ideasNamed = (ideas: BuildIdea[]): string =>
+export const ideasNamed = (ideas: BuildIdea[]): string =>
   ideas.length > 0
     ? `
 The ways of working in \`task.md\`, by the names your report calls them by:
@@ -388,7 +388,7 @@ Do not build yet. Find out what is going on, so that the change puts right the c
 - ${NO_OTHER_SYSTEMS}
 - ${STOP_YOURS}`;
 
-const understandingAsked = (o: {
+export const understandingAsked = (o: {
   out: string;
   ideas?: BuildIdea[];
 }): string => `## What you hand back

@@ -163,5 +163,8 @@ Built in parts: first Understand, evidence and the route; then tidying up as a p
   on without it.
 - A bot is given at most one way that is worth trying. That holds for every bot, not only the Implementer.
 - The route is the builder's own word, and the Bot tab says so.
+- The test on the past is a card on the Implementer's page that a person starts. It takes the last five closed items with
+  exactly one merged pull request that the bot had no part in, and a second call of the same model judges. It can be done
+  again on the same items, to compare before and after training.
 - Tidying up is the page `wiki/way-tidy-up-before-the-review.md` with `at: review`. As a rule in the brain it holds for
   the whole team, where the setting was for one computer.

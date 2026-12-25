@@ -14,6 +14,7 @@ import {
 } from '../components/bots/botWords';
 import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
+import { PastTests } from '../components/bots/cockpit/PastTests';
 import { Figures } from '../components/bots/cockpit/Figures';
 import { HowItWorks } from '../components/bots/cockpit/HowItWorks';
 import { JobTab, type JobEdit } from '../components/bots/cockpit/JobTab';
@@ -362,6 +363,9 @@ function Cockpit({
                     : null
                 }
               />
+              {bot.kind === 'implementer' && (
+                <PastTests project={project} view={view} botId={bot.id} />
+              )}
               <Figures view={view} card={card} />
               <RunList project={project} view={view} card={card} />
             </>

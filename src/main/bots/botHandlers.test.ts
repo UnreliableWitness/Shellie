@@ -1,3 +1,4 @@
+import { NO_PAST } from '../../shared/botPast';
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { NEWER_CHECKED, NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
@@ -90,6 +91,8 @@ const fakeScheduler = () => {
     held: {} as Record<string, ReturnType<Bots['holdOfBot']>>,
     forgotten: [] as Parameters<Bots['forget']>[2][],
     dropped: [] as string[],
+    /** The tests on finished items that were started and stopped. */
+    past: [] as string[],
     stopped: 0,
     stoppedBy: [] as unknown[],
     tries: [] as {
@@ -133,6 +136,15 @@ const fakeScheduler = () => {
       target: Parameters<Bots['forget']>[2],
     ) => {
       s.forgotten.push(target);
+    },
+    past: {
+      view: async () => NO_PAST,
+      start: async (project: string, o: { bot: BotPage; again: boolean }) => {
+        s.past.push(`${project} ${o.bot.id} ${o.again}`);
+      },
+      stop: (project: string) => {
+        s.past.push(`stop ${project}`);
+      },
     },
     busy: () => s.busy,
     alone: async <T>(
@@ -2835,6 +2847,23 @@ describe('the Brain keeper on the screens', () => {
     expect(store.itemFailures(P, 23)).toBeNull();
     expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
     expect(scheduler.s.looked).toEqual([P]);
+  });
+
+  it('is tested on finished items, with a model that is chosen, and no other bot is', async () => {
+    await h()['bot:add'](P, 'implementer');
+    await h()['bot:add'](P, 'triage');
+    set({ model: null, testedModel: null });
+    await expect(
+      h()['bot:pastTest'](P, 'implementer', false),
+    ).rejects.toThrow();
+    tested();
+    await expect(h()['bot:pastTest'](P, 'triage', false)).rejects.toThrow(
+      /Only a bot that builds/,
+    );
+    expect(scheduler.s.past).toEqual([]);
+    await h()['bot:pastTest'](P, 'implementer', true);
+    await h()['bot:pastStop'](P);
+    expect(scheduler.s.past).toEqual([`${P} implementer true`, `stop ${P}`]);
   });
 
   it('shows its builds only when they are on, and a build on the page of its run', async () => {

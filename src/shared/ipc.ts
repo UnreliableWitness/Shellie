@@ -2104,6 +2104,15 @@ export type Channels = {
     args: [connectionId: string, botId: string, on: boolean];
     result: void;
   };
+  /**
+   * Tests the Implementer on items people finished (`BotsView.past`): it writes its approach, and a second agent holds
+   * it beside what was merged. `again`: the items of the last test. It goes on after this answers.
+   */
+  'bot:pastTest': {
+    args: [connectionId: string, botId: string, again: boolean];
+    result: void;
+  };
+  'bot:pastStop': { args: [connectionId: string]; result: void };
   /** What the Implementer does in the tasks of this computer, over all projects; later changes come as `bot:work`. */
   'bot:work': { args: []; result: BotWork };
   /**
