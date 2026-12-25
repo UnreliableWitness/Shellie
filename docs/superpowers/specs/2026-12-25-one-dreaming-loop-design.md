@@ -90,3 +90,17 @@ moves under the look.
    go. Today a dream can only run on OpenCode, whose permissions keep it inside its folders; the same lock has to be
    built for Claude Code first.
 3. **Lessons no longer go into the brain without a yes** ("yes").
+
+## Found while building release A (2026-12-25)
+
+The Dreams tab is merged (PR #665). The lessons part of release A is not built, for a reason in the code:
+
+- Finish writes the digest of the task's sessions into the brain's `sources/` for the lessons job, so a shared brain
+  sends it to colleagues. Behind a tick that is on by default, that would share session text nobody chose to share,
+  and it goes against "Session text never goes into the brain" above.
+- So lessons cannot keep their engine and only gain a yes. They need what the ways job has: the digest in the prompt,
+  no tools, a JSON answer, proposals kept on this computer. That is release B's one read.
+
+Two ways on: a lessons job of its own now, replaced by the one read in release B; or the one read now, for lessons and
+ways together, with rules following later. Until then the two ticks at Finish stay as they are: ways of working on,
+lessons off.
