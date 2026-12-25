@@ -189,7 +189,7 @@ function world(plan: {
       return turn('review', plan.review ?? [reviewed()], signal);
     },
     tidy: {
-      wanted: () => plan.tidy !== undefined,
+      wanted: async () => plan.tidy !== undefined,
       run: async (_, ask, heard, signal) => {
         w.log.push('tidy');
         w.tidyAsks.push(ask);
@@ -1509,7 +1509,7 @@ describe('a run that is cut off at any moment', () => {
           () => tidies === 'off' || lastOf(b).checks[0]?.test?.commit === head,
         ),
       tidy: {
-        wanted: () => tidies !== 'off',
+        wanted: async () => tidies !== 'off',
         run: (b, _ask, heard, signal) =>
           at(() =>
             agent('tidy', heard, signal, () => {
@@ -1849,7 +1849,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
           return badEnd() ?? done();
         },
         tidy: {
-          wanted: () => i % 3 !== 0,
+          wanted: async () => i % 3 !== 0,
           run: async (b, _ask, heard) => {
             begins('a tidier');
             expect(
@@ -2173,7 +2173,7 @@ describe('tidying up before the review', () => {
           },
           reviewed(),
         ],
-        tidySteps: { wanted: () => on },
+        tidySteps: { wanted: async () => on },
       },
       false,
     );
@@ -2288,7 +2288,7 @@ describe('tidying up before the review', () => {
     let on = true;
     const w = tidying({
       tidy: [{ end: 'no-room' }, TIDIED],
-      tidySteps: { wanted: () => on },
+      tidySteps: { wanted: async () => on },
     });
     await w.go();
     on = false;

@@ -31,7 +31,7 @@ import { createLiveLogs } from './liveLog';
  *   SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/implement/realBuild.test.ts
  *   SHELLIE_REAL_BOT=claude-code:haiku SHELLIE_REAL_TRACKER=github npx vitest run src/main/bots/implement/realBuild.test.ts
  *
- * With `SHELLIE_REAL_TIDY=1` the setting is on that has the agent tidy up its change before the review.
+ * With `SHELLIE_REAL_TIDY=1` the setting of before is on, so the build makes tidying up a rule in the brain and goes by it.
  *
  * It makes one item, has it checked and built in a throwaway clone of the test repository, quits halfway, goes on, and
  * opens the pull request once the build is ready. A second item is let go of while it is built. In the end both items

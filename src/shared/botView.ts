@@ -216,6 +216,8 @@ export type BotsView = {
   /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
   brainOutdated: boolean;
   settings: BotsSettings;
+  /** The ways the Implementer goes by between Shellie's check and the review: the brain's rules for that; none: it does nothing then. */
+  beforeReview: string[];
   /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */
   euroLimitOffered: boolean;
   wait: BotWait;

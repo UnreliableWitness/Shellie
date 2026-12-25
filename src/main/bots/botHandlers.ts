@@ -1,3 +1,4 @@
+import { beforeReview, TIDY_WORDS } from '../brain/ways/beforeReview';
 import { readDayLimit, type DayLimit, type Used } from '../../shared/dayLimit';
 import type { BotWork } from '../../shared/buildView';
 import {
@@ -846,6 +847,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
+      beforeReview: !brain
+        ? []
+        : s.tidies.length > 0
+          ? // The setting of before, until the next build moves it into the brain.
+            [TIDY_WORDS.when]
+          : (await beforeReview(brain.dir).catch(() => [])).map((w) => w.when),
       euroLimitOffered: allPriced(s, bots),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),

@@ -2165,26 +2165,36 @@ describe('the Implementer', () => {
       ).toBeVisible();
     });
 
-    it('has a tick to tidy up before the review, off, for this computer', async () => {
+    it('has a tick to tidy up before the review, off, for the whole team', async () => {
       const api = at();
       render(<BotScreen botId="implementer" />);
       const tick = await screen.findByRole('checkbox', {
         name: 'Tidy up the change before the review',
       });
       expect(tick).not.toBeChecked();
-      expect(screen.queryByText(/Then the agent tidies up/)).toBeNull();
+      expect(
+        screen.queryByText(/Then the agent goes over its change/),
+      ).toBeNull();
       await userEvent.click(tick);
       expect(tick).toBeChecked();
       expect(callsOf(api.calls, 'bot:tidyOf')).toEqual([['implementer', true]]);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'See or change what it does' }),
+      );
+      expect(useStore.getState().screen).toMatchObject({
+        kind: 'brain',
+        brainId: 'b1',
+        focus: 'ways',
+      });
     });
 
     it('says in how it builds that the agent tidies up, once that is on', async () => {
-      at({ settings: { ...defaultBots(), tidies: ['implementer'] } });
+      at({ beforeReview: ['a change is ready for review'] });
       render(<BotScreen botId="implementer" />);
       const how = await region('How it builds');
       expect(how.getAllByRole('listitem')).toHaveLength(6);
       expect(
-        how.getByText(/Then the agent tidies up its change/),
+        how.getByText(/Then the agent goes over its change once/),
       ).toBeVisible();
     });
 

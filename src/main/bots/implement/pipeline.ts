@@ -98,7 +98,7 @@ export type TidyAsk = {
 
 type TidySteps = {
   /** Whether the person wants it, by the setting of this moment. */
-  wanted: (build: Build) => boolean;
+  wanted: (build: Build) => Promise<boolean>;
   run: (
     build: Build,
     ask: TidyAsk,
@@ -256,7 +256,7 @@ export async function advance(
 }
 
 /** The one thing to do next, told from what was saved and from nothing else. */
-function nextStep(run: Run): Promise<void> {
+async function nextStep(run: Run): Promise<void> {
   const b = run.build;
   if (b.step === 'task') {
     if (b.taskId === null) return makeTask(run);
@@ -279,7 +279,7 @@ function nextStep(run: Run): Promise<void> {
     case 'back':
       return goBack(run);
     default:
-      return wantsTidy(run) ? beginTidy(run) : review(run);
+      return (await wantsTidy(run)) ? beginTidy(run) : review(run);
   }
 }
 
@@ -877,13 +877,13 @@ function listed(files: string[]): string {
   return `${files.slice(0, BUILD_LIMITS.files).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
-// Between the check and the review: the agent tidies up its change, once, when the person wants that
+// Between the check and the review: the agent tidies up its change, once, when that is a rule in the brain
 
 /** Before the first review of the build, and never a second time. */
-const wantsTidy = (run: Run): boolean =>
+const wantsTidy = async (run: Run): Promise<boolean> =>
   run.build.tidy === undefined &&
   run.build.rounds.every((r) => !r.review && r.reviewSession === null) &&
-  run.steps.tidy.wanted(run.build);
+  (await run.steps.tidy.wanted(run.build));
 
 const tidyOf = (run: Run): Tidy => {
   const tidy = openTidy(run.build);
@@ -923,8 +923,8 @@ async function asLeft(run: Run): Promise<boolean> {
 
 async function tidyUp(run: Run): Promise<void> {
   const { workedMs, begun, shared } = tidyOf(run);
-  // The setting may be off by now.
-  if (!begun && !run.steps.tidy.wanted(run.build))
+  // It may be no rule any more by now.
+  if (!begun && !(await run.steps.tidy.wanted(run.build)))
     return save(run, { tidy: undefined });
   if (workedMs >= TIDY_MS) return undoTidy(run, 'time');
   // It begins from what was checked, also when that waited for a limit.

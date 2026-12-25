@@ -1,3 +1,4 @@
+import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TestOutcome } from '../../../shared/botBuild';
@@ -473,6 +474,7 @@ describe('what the agent is told to tidy up', () => {
       fresh: null,
       cutOff: false,
       minutes: 20,
+      rules: [TIDY_WAY_GIVEN],
       ...o,
     });
 
@@ -485,6 +487,28 @@ describe('what the agent is told to tidy up', () => {
     expect(p).not.toContain('You are the Implementer bot');
     expect(p).not.toContain('cut off');
     expect(p).not.toContain('/simplify');
+  });
+
+  it('goes by the rules of the project, without what reaches another system', () => {
+    const p = tidy({
+      rules: [
+        {
+          ...TIDY_WAY_GIVEN,
+          when: 'a change is ready',
+          steps: [
+            { do: 'Add a line to the changelog.', needs: '', outside: false },
+            { do: 'Tell the team in the chat.', needs: '', outside: true },
+          ],
+          ends: 'the changelog names it',
+        },
+      ],
+    });
+    expect(p).toContain(
+      'When a change is ready, a rule on this project:\n\n1. Add a line to the changelog.\n2. (Not yours to do: this step reaches another system.)\nEnds well when the changelog names it.',
+    );
+    expect(p).not.toContain('Tell the team');
+    expect(p).not.toContain('codebase has already');
+    expect(tidy()).toContain('1. Use what the codebase has already');
   });
 
   it('has every rule of the builder, word for word', () => {

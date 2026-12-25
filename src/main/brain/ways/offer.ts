@@ -10,6 +10,7 @@ import {
   wayTitle,
   whenOf,
   withoutHidden,
+  type WayPageRow,
   type WayRow,
   type WayStep,
 } from '../../../shared/ways';
@@ -73,6 +74,36 @@ export const closestWays = (
     ways.length,
   );
 
+/** A way's words as an agent may get them; null when there is nothing to tell. The page may be edited by hand. */
+function readable(
+  w: Pick<WayRow, 'page' | 'when' | 'steps' | 'ends'>,
+): Pick<GivenWay, 'page' | 'when' | 'steps' | 'ends'> | null {
+  // The path is printed for the agent: one that would not read as it is, or ends its backticks, is not given.
+  if (w.page !== oneLine(withoutHidden(w.page)) || w.page.includes('`'))
+    return null;
+  // What a person does not see on the page reaches no agent.
+  const when = whenOf(withoutHidden(w.when));
+  const steps = cleanSteps(w.steps);
+  if (!when || !steps.length) return null;
+  return {
+    page: w.page,
+    when,
+    steps,
+    ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
+  };
+}
+
+/**
+ * The rules a bot that builds goes by between Shellie's check and the review (`WayPageRow.at`); one whose page was not
+ * read as steps is none for a bot.
+ */
+export const reviewRules = (ways: readonly WayPageRow[]): GivenWay[] =>
+  ways.flatMap((w) => {
+    if (w.at !== 'review' || w.state !== 'pinned' || w.loose) return [];
+    const read = readable(w);
+    return read ? [{ ...read, as: 'rule', full: true, loose: false }] : [];
+  });
+
 /** The ways in one state that fit the words, closest first; of the proven, the closest by what their work costs. */
 function fitting(
   ways: WayRow[],
@@ -84,24 +115,11 @@ function fitting(
   const docs: RankDoc[] = [];
   for (const w of ways) {
     if (w.state !== state) continue;
-    // The path is printed for the agent: one that would not read as it is, or ends its backticks, is not given.
-    if (w.page !== oneLine(withoutHidden(w.page)) || w.page.includes('`'))
-      continue;
-    // The page may be edited by hand: what a person does not see there reaches no agent.
-    const when = whenOf(withoutHidden(w.when));
-    const steps = cleanSteps(w.steps);
-    // Without both there is nothing to tell an agent.
-    if (!when || !steps.length) continue;
-    given.set(w.page, {
-      page: w.page,
-      when,
-      steps,
-      ends: wayLine(w.ends, WAY_LIMITS.ends).replace(/[\s.:;,]+$/, ''),
-      as: KIND[state],
-      loose: w.loose,
-    });
+    const read = readable(w);
+    if (!read) continue;
+    given.set(w.page, { ...read, as: KIND[state], loose: w.loose });
     figures.set(w.page, w.figures);
-    docs.push(rankDoc({ page: w.page, title: w.title, when, steps }));
+    docs.push(rankDoc({ ...read, title: w.title }));
   }
   const fits = rankPages(docs, words, GIVEN);
   if (state === 'proven')
@@ -118,7 +136,7 @@ function fitting(
  * fit best then go by the cost of their work beside like work, and by its time where that is the same. The first
  * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong
  * match never cuts a weaker one of an earlier state. A bot gets no way whose page was not read as steps: what such a
- * text reaches cannot be told, and at most one that is worth trying.
+ * text reaches cannot be told, none that is for the review (`reviewRules`), and at most one that is worth trying.
  */
 export function waysFor(
   ways: WayRow[],
@@ -126,7 +144,7 @@ export function waysFor(
   o: { bot?: boolean } = {},
 ): GivenWay[] {
   const words = rankWords(texts);
-  const read = o.bot ? ways.filter((w) => !w.loose) : ways;
+  const read = o.bot ? ways.filter((w) => !w.loose && !w.at) : ways;
   const fits = ORDER.flatMap((state) => fitting(read, words, state));
   // Without trying one a new way never gets a record; with more at once nobody could tell which of them did it.
   const tried = fits.find((w) => w.as === 'try');
@@ -190,7 +208,8 @@ const PAGE_SAYS: Record<GivenWay['as'], string> = {
   try: 'worth trying: an idea, not an order',
 };
 
-const wayLines = (w: GivenWay, bot: boolean): string[] => [
+/** A way's steps and how it ends well. */
+export const wayLines = (w: GivenWay, bot: boolean): string[] => [
   ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
   ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
 ];

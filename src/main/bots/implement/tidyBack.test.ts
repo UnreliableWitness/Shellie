@@ -102,7 +102,7 @@ const goOn = async () => {
       return { end: 'failed', reason: 'Far enough.' };
     },
     tidy: {
-      wanted: () => true,
+      wanted: async () => true,
       left: (b: Build, s: AbortSignal) => tidyLeft(deps, b, s),
       files: (b: Build, s: AbortSignal) => tidiedFiles(deps, b, s),
       aside: (b: Build, s: AbortSignal) => setAside(deps, b, s),

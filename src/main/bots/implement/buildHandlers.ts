@@ -1,3 +1,6 @@
+import { dayKey } from '../../../shared/time';
+import type { GitClient } from '../../services/GitClient';
+import { setTidy } from '../../brain/ways/beforeReview';
 import { botModelPriced } from '../limit';
 import { readDayLimit, type DayLimit } from '../../../shared/dayLimit';
 import { isDeepStrictEqual } from 'node:util';
@@ -100,6 +103,8 @@ type Deps = BuildHandlerNeeds & {
   ) => Promise<unknown>;
   changed: () => void;
   now: () => number;
+  git: Pick<GitClient, 'run'>;
+  brainOf: (project: string) => { dir: string } | null;
 };
 
 const no = (reason: string) => ({ ok: false as const, reason });
@@ -538,13 +543,11 @@ export function createBuildHandlers(d: Deps) {
       d.connectionOf(project);
       if (!d.builds) throw new Error(BUILD_REFUSALS.off);
       await mustBuild(project, botId);
-      await d.update(project, (s) => ({
-        ...s,
-        tidies: [
-          ...s.tidies.filter((id) => id !== botId),
-          ...(on ? [botId] : []),
-        ],
-      }));
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.gone);
+      await setTidy(d.git, brain.dir, on, dayKey(new Date(d.now())));
+      // The setting it was before; this also tells the windows.
+      await d.update(project, (s) => ({ ...s, tidies: [] }));
     },
 
     'build:openPulls': (project, buildId) =>

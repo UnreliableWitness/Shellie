@@ -1642,6 +1642,9 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
+.bot-own-limit > .link {
+  align-self: flex-start;
+}
 .bot-own-limit-row {
   display: flex;
   align-items: center;
@@ -1650,8 +1653,14 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-own-limit-row > .field {
   width: 110px;
 }
-.bot-steps.is-five {
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+/* Full rows of the six steps at every width. */
+.bot-steps.is-six {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (min-width: 1500px) {
+  .bot-steps.is-six {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 .bot-how-builds {
   display: flex;

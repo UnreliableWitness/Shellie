@@ -2099,7 +2099,7 @@ export type Channels = {
     args: [connectionId: string, botId: string, limit: DayLimit | null];
     result: void;
   };
-  /** Whether the bot's agent tidies up its change before the review, in this project on this computer. */
+  /** Makes tidying up a change before its review a rule in the project's brain, or an idea again (`BotsView.beforeReview`). */
   'bot:tidyOf': {
     args: [connectionId: string, botId: string, on: boolean];
     result: void;
