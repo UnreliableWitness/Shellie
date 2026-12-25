@@ -18,7 +18,6 @@ export type NeedKind =
   | 'proposal'
   | 'structure'
   | 'links'
-  | 'ways'
   | 'answer'
   | 'dream'
   | 'brain'
@@ -29,11 +28,10 @@ type NeedTo =
   | { kind: 'task'; taskId: string }
   | { kind: 'finish'; taskId: string }
   | { kind: 'url'; url: string }
-  | { kind: 'dream'; repoId: string; hideKey: string }
   | {
       kind: 'brain';
       brainId: string;
-      focus?: 'home' | 'ontology' | 'ways' | 'drop' | 'project';
+      focus?: 'home' | 'ontology' | 'dreams' | 'drop' | 'project';
       /** With `focus: 'project'`: the repository whose card is shown. */
       repoId?: string;
     }
@@ -86,15 +84,8 @@ export type NeedsInput = {
     createdAt: string;
     project?: string | null;
   }[];
-  /** Open dream results that were not put away. */
-  dreams: {
-    repoId: string;
-    repoName: string;
-    proposals: number;
-    at: string;
-    hideKey: string;
-    project?: string | null;
-  }[];
+  /** What was dreamt for a project that has no brain (any more), so no brain's row counts it; null when nothing. */
+  dreams: { proposals: number; project: string | null } | null;
   /** Brains with long reads up next for the owner. */
   reading: {
     brainId: string;
@@ -157,15 +148,14 @@ export type BrainNeeds = {
   project: string | null;
   /** Places where its documents disagree. */
   conflicts: number;
-  /** Changes the Brain keeper suggests, and questions it asks. */
-  proposals: number;
+  /** What dreaming proposes, of every kind: what its Dreams tab asks about. */
+  dreams: number;
+  /** Questions the Brain keeper asks. */
   questions: number;
   /** A proposal for what the brain keeps track of waits. */
   structure: boolean;
   /** Pages Shellie could not place with a part. */
   links: number;
-  /** Ways of working that wait for a look. */
-  ways: number;
 };
 
 /** The rows of one brain's questions. */
@@ -187,7 +177,6 @@ function brainRows(b: BrainNeeds): NeedRow[] {
     dismissable: false,
   });
   const home: NeedTo = { kind: 'brain', brainId: b.brainId, focus: 'home' };
-  const keeper = b.proposals + b.questions;
   return [
     ...(b.conflicts > 0
       ? [
@@ -201,15 +190,21 @@ function brainRows(b: BrainNeeds): NeedRow[] {
           ),
         ]
       : []),
-    ...(keeper > 0
+    ...(b.dreams > 0
+      ? [
+          row(
+            'dream',
+            `${plural(b.dreams, 'thing')} from dreaming to look at in ${b.name}`,
+            'Look',
+            { kind: 'brain', brainId: b.brainId, focus: 'dreams' },
+          ),
+        ]
+      : []),
+    ...(b.questions > 0
       ? [
           row(
             'proposal',
-            b.questions === 0
-              ? `${plural(b.proposals, 'change')} suggested for ${b.name} after finished work`
-              : b.proposals === 0
-                ? `${plural(b.questions, 'question')} about finished work for ${b.name}`
-                : `${plural(b.proposals, 'change')} suggested and ${plural(b.questions, 'question')} asked for ${b.name} after finished work`,
+            `${plural(b.questions, 'question')} about finished work for ${b.name}`,
             'Answer',
             { kind: 'bots' },
           ),
@@ -235,18 +230,6 @@ function brainRows(b: BrainNeeds): NeedRow[] {
           ),
         ]
       : []),
-    ...(b.ways > 0
-      ? [
-          row(
-            'ways',
-            b.ways === 1
-              ? `A way of working to look at in ${b.name}`
-              : `${b.ways} ways of working to look at in ${b.name}`,
-            'Look',
-            { kind: 'brain', brainId: b.brainId, focus: 'ways' },
-          ),
-        ]
-      : []),
   ];
 }
 
@@ -262,7 +245,6 @@ const ORDER: NeedKind[] = [
   'proposal',
   'structure',
   'links',
-  'ways',
   'dream',
   'answer',
   // It goes on by itself tomorrow, so of what stands still it is the last to look at.
@@ -422,17 +404,21 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       to: { kind: 'answer', key: a.key },
       dismissable: false,
     })),
-    ...i.dreams.map((d): NeedRow => ({
-      key: `dream:${d.repoId}`,
-      kind: 'dream',
-      project: d.project ?? null,
-      holds: null,
-      text: `${d.repoName}’s sessions taught ${plural(d.proposals, 'thing')}`,
-      since: d.at,
-      action: 'Review',
-      to: { kind: 'dream', repoId: d.repoId, hideKey: d.hideKey },
-      dismissable: true,
-    })),
+    ...(i.dreams
+      ? [
+          {
+            key: 'dream:no-brain',
+            kind: 'dream' as const,
+            project: i.dreams.project,
+            holds: null,
+            text: `${plural(i.dreams.proposals, 'thing')} from dreaming to look at`,
+            since: null,
+            action: 'Look',
+            to: { kind: 'dreams' as const },
+            dismissable: false,
+          },
+        ]
+      : []),
     ...i.reading.map((b): NeedRow => ({
       key: `read:${b.brainId}`,
       kind: 'brain',

@@ -718,7 +718,6 @@ const NEED_ICON: Partial<Record<NeedKind, ReactNode>> = {
   proposal: <Brain20Regular aria-hidden="true" />,
   structure: <Brain20Regular aria-hidden="true" />,
   links: <Brain20Regular aria-hidden="true" />,
-  ways: <Brain20Regular aria-hidden="true" />,
 };
 
 export function TaskNav() {

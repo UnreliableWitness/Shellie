@@ -21,6 +21,7 @@ import {
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
+import { BrainDreams } from '../dreams/BrainDreams';
 import { BrainWays } from './BrainWays';
 import { useWays } from './useWays';
 
@@ -139,15 +140,22 @@ const STAGED: WaysView = view({
 });
 
 const onUpdateSkills = vi.fn();
+const onLook = vi.fn();
 function Host({ shown }: { shown: boolean }) {
+  const ways = useWays('b1', true);
+  // The look is on the Dreams tab: both are here, as one page for these tests.
   return (
-    <BrainWays
-      brainId="b1"
-      ways={useWays('b1', true)}
-      shown={shown}
-      agent="claude"
-      onUpdateSkills={onUpdateSkills}
-    />
+    <>
+      <BrainWays
+        brainId="b1"
+        ways={ways}
+        shown={shown}
+        agent="claude"
+        onUpdateSkills={onUpdateSkills}
+        onLook={onLook}
+      />
+      <BrainDreams brainId="b1" project={null} ways={ways} shown={shown} />
+    </>
   );
 }
 /** The view over a brain that keeps what is set, as main does. */
@@ -630,7 +638,7 @@ describe('BrainWays: the ways', () => {
         "Update this brain's skills to learn ways of working.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /way/i })).toBeNull();
     expect(count('brain:ways:survey')).toBe(0);
     await userEvent.click(
       screen.getByRole('button', { name: 'Update skills' }),
@@ -2047,9 +2055,7 @@ describe('BrainWays: the look', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('Your look')).toBeNull();
     await waitFor(() =>
-      expect(
-        screen.getByRole('region', { name: 'Ways of working' }),
-      ).toHaveFocus(),
+      expect(screen.getByRole('region', { name: 'To look at' })).toHaveFocus(),
     );
   });
 

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultDreaming, type DreamView } from '../../shared/dreams';
+import { defaultDreaming, type DreamView } from '../../../shared/dreams';
 import {
   emptyState,
   journalEntry,
@@ -9,11 +9,14 @@ import {
   settings,
   viewOf,
   withResults,
-} from '../test-helpers/dreamFixtures';
-import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { DreamsScreen } from './DreamsScreen';
-import { activateProject, PROJECT_ID } from '../test-helpers/project';
+} from '../../test-helpers/dreamFixtures';
+import { useStore } from '../../store';
+import { listedBrain } from '../../test-helpers/brainFixture';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { DreamsScreen } from '../../screens/DreamsScreen';
+import { DreamsOverview } from './DreamsOverview';
+import { useDreams } from './useDreams';
+import { activateProject, PROJECT_ID } from '../../test-helpers/project';
 
 beforeEach(() => {
   useStore.setState({
@@ -22,6 +25,12 @@ beforeEach(() => {
     notices: [],
   });
 });
+
+/** The overview over the project's view, as the brain's Dreams tab shows it, with the results listed. */
+function Overview() {
+  const view = useDreams();
+  return view && <DreamsOverview view={view} project={PROJECT_ID} />;
+}
 
 const open = (
   view: DreamView,
@@ -56,7 +65,7 @@ describe('DreamsScreen: off', () => {
 
   it('shows the invitation, no status strip and only the journal below', async () => {
     open(off());
-    render(<DreamsScreen />);
+    render(<Overview />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Set up dreaming' }),
     );
@@ -80,7 +89,7 @@ describe('DreamsScreen: off', () => {
         },
       }),
     );
-    render(<DreamsScreen />);
+    render(<Overview />);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('github-copilot/gpt-5');
     expect(alert).toHaveTextContent('zai/glm-5.3');
@@ -99,7 +108,7 @@ describe('DreamsScreen: a re-test that another model answered', () => {
         switchedOff: { answered: 'a/b', chosen: 'zai/glm-5.3', repoId: '' },
       }),
     );
-    render(<DreamsScreen />);
+    render(<Overview />);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(
       'The test call was answered by a/b instead of zai/glm-5.3. Nothing was changed.',
@@ -110,7 +119,7 @@ describe('DreamsScreen: a re-test that another model answered', () => {
 describe('DreamsScreen: the brain notice', () => {
   it('shows the line with a link to the setup only while brainNotice', async () => {
     open(viewOf({ brainNotice: true }));
-    render(<DreamsScreen />);
+    render(<Overview />);
     expect(
       await screen.findByText(/Dreams can now update the brain\./),
     ).toBeInTheDocument();
@@ -122,7 +131,7 @@ describe('DreamsScreen: the brain notice', () => {
 
   it('shows nothing once the setup was opened', async () => {
     open(viewOf({ brainNotice: false }));
-    render(<DreamsScreen />);
+    render(<Overview />);
     await screen.findByRole('region', { name: 'Status' });
     expect(screen.queryByText(/Dreams can now update the brain/)).toBeNull();
   });
@@ -131,7 +140,7 @@ describe('DreamsScreen: the brain notice', () => {
 describe('DreamsScreen: on', () => {
   it('shows four status cells with the usage as a progress bar', async () => {
     open(viewOf());
-    render(<DreamsScreen />);
+    render(<Overview />);
     const strip = await screen.findByRole('region', { name: 'Status' });
     expect(within(strip).getByText('zai/glm-5.3')).toBeInTheDocument();
     expect(
@@ -151,14 +160,14 @@ describe('DreamsScreen: on', () => {
 
   it('has no bar without a limit', async () => {
     open(viewOf({ settings: settings({ limit: { kind: 'none' } }) }));
-    render(<DreamsScreen />);
+    render(<Overview />);
     await screen.findByText('1.2 million tokens · no limit');
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
   it('lists a Review row per open result and opens it', async () => {
     open(withResults());
-    render(<DreamsScreen />);
+    render(<Overview />);
     const waiting = await screen.findByRole('region', {
       name: 'Needs you',
     });
@@ -186,7 +195,7 @@ describe('DreamsScreen: on', () => {
       target: 'brain',
     });
     open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     const waiting = await screen.findByRole('region', {
       name: 'Needs you',
     });
@@ -198,7 +207,7 @@ describe('DreamsScreen: on', () => {
     const v = viewOf();
     v.repos[0].state = emptyState({ opened: OPENED });
     open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     const waiting = await screen.findByRole('region', {
       name: 'Needs you',
     });
@@ -223,7 +232,7 @@ describe('DreamsScreen: on', () => {
     const v = viewOf();
     v.repos[0].state = emptyState({ opened: OPENED });
     const { calls } = open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Leave the branch' }),
     );
@@ -243,7 +252,7 @@ describe('DreamsScreen: on', () => {
     const v = viewOf({ settings: defaultDreaming() });
     v.repos[0].state = emptyState({ opened: OPENED });
     open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     await screen.findByRole('button', { name: 'Make the task' });
     expect(screen.queryByRole('region', { name: 'Status' })).toBeNull();
   });
@@ -257,7 +266,7 @@ describe('DreamsScreen: on', () => {
         ],
       }),
     );
-    render(<DreamsScreen />);
+    render(<Overview />);
     const journal = await screen.findByRole('region', { name: 'Journal' });
     expect(journal).toHaveTextContent('shop');
     expect(journal).toHaveTextContent('a removed repo');
@@ -276,7 +285,7 @@ describe('DreamsScreen: on', () => {
         },
       }),
     });
-    render(<DreamsScreen />);
+    render(<Overview />);
     const repos = await screen.findByRole('region', { name: 'Repos' });
     const buttons = within(repos).getAllByRole('button', { name: 'Dream now' });
     expect(buttons[0]).toBeDisabled();
@@ -287,7 +296,7 @@ describe('DreamsScreen: on', () => {
 
   it('says in words why a dream did not start', async () => {
     open(viewOf(), { 'dream:now': () => ({ wait: 'battery' }) });
-    render(<DreamsScreen />);
+    render(<Overview />);
     const repos = await screen.findByRole('region', { name: 'Repos' });
     await userEvent.click(
       within(repos).getAllByRole('button', { name: 'Dream now' })[0],
@@ -299,7 +308,7 @@ describe('DreamsScreen: on', () => {
 
   it('offers Add for a repo that is off, which opens setup', async () => {
     open(viewOf());
-    render(<DreamsScreen />);
+    render(<Overview />);
     const repos = await screen.findByRole('region', { name: 'Repos' });
     expect(
       within(repos).getByText('Its sessions are never read'),
@@ -310,7 +319,7 @@ describe('DreamsScreen: on', () => {
 
   it('Change setup goes to setup', async () => {
     open(viewOf());
-    render(<DreamsScreen />);
+    render(<Overview />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Change setup' }),
     );
@@ -319,7 +328,7 @@ describe('DreamsScreen: on', () => {
 
   it('Switch off asks first, then calls dream:switchOff', async () => {
     const { calls } = open(viewOf());
-    render(<DreamsScreen />);
+    render(<Overview />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Switch off' }),
     );
@@ -344,7 +353,7 @@ describe('DreamsScreen: on', () => {
     v.repos[0].state.result!.proposals[0].title =
       '<img src=x onerror=alert(1)>';
     open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     const waiting = await screen.findByRole('region', {
       name: 'Needs you',
     });
@@ -373,7 +382,7 @@ describe('DreamsScreen: on', () => {
         ],
       }),
     );
-    render(<DreamsScreen />);
+    render(<Overview />);
     const journal = await screen.findByRole('region', { name: 'Journal' });
     expect(journal).toHaveTextContent('Nothing to propose');
     expect(journal).toHaveTextContent('220 000');
@@ -391,12 +400,27 @@ describe('DreamsScreen: on', () => {
     });
     v.repos[1].state.result!.id = v.repos[0].state.result!.id;
     open(v);
-    render(<DreamsScreen />);
+    render(<Overview />);
     await screen.findByRole('region', { name: 'Journal' });
     expect(
       error.mock.calls.some((c) => String(c[0]).includes('same key')),
     ).toBe(false);
     error.mockRestore();
+  });
+
+  it('is the Dreams tab of the project’s brain when it has one', async () => {
+    installFakeApi({
+      'dream:get': () => viewOf(),
+      'brain:list': () => [listedBrain({ id: 'b1', connectionId: PROJECT_ID })],
+    });
+    render(<DreamsScreen />);
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'brain',
+        brainId: 'b1',
+        focus: 'dreams',
+      }),
+    );
   });
 
   it('offers Try again when the first load fails', async () => {
@@ -412,7 +436,7 @@ describe('DreamsScreen: on', () => {
       await screen.findByRole('button', { name: 'Try again' }),
     );
     expect(
-      await screen.findByRole('region', { name: 'Status' }),
+      await screen.findByRole('region', { name: 'Dreaming needs a brain' }),
     ).toBeInTheDocument();
   });
 });
@@ -422,7 +446,7 @@ describe('DreamsScreen: a repo without a project', () => {
     const v = withResults();
     v.repos[0] = { ...v.repos[0], orphan: true };
     installFakeApi({ 'dream:get': () => v });
-    render(<DreamsScreen />);
+    render(<Overview />);
     const repos = await screen.findByRole('region', { name: 'Repos' });
     expect(within(repos).queryByText(v.repos[0].name)).toBeNull();
     expect(within(repos).getByText(v.repos[1].name)).toBeInTheDocument();

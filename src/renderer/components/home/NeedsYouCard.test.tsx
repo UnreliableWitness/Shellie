@@ -123,13 +123,13 @@ describe('NeedsYouCard', () => {
       await screen.findByText('2 places where documents disagree in Shop'),
     ).toBeInTheDocument();
     const way = (
-      await screen.findByText('A way of working to look at in Shop')
+      await screen.findByText('1 thing from dreaming to look at in Shop')
     ).closest('li')!;
     await userEvent.click(within(way).getByRole('button', { name: 'Look' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'brain',
       brainId: 'b1',
-      focus: 'ways',
+      focus: 'dreams',
     });
   });
 

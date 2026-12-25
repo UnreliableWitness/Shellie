@@ -432,7 +432,7 @@ describe('the quiet nav', () => {
     });
     const { container } = render(<TaskNav />, withNeeds);
     const line = await screen.findByRole('button', {
-      name: /portal’s sessions taught/,
+      name: /from dreaming to look at/,
     });
     // Not in the scrolling list, and not a sibling that takes height from it: both sit in one box, the block on top.
     const list = container.querySelector('.leftnav-scroll')!;
@@ -463,9 +463,9 @@ describe('the quiet nav', () => {
     });
     render(<TaskNav />, withNeeds);
     const line = await screen.findByRole('button', {
-      name: /portal’s sessions taught/,
+      name: /from dreaming to look at/,
     });
-    expect(line.title).toMatch(/portal’s sessions taught/);
+    expect(line.title).toMatch(/from dreaming to look at/);
     expect(line).toHaveTextContent('');
     useStore.setState({ navCollapsed: false });
   });
@@ -479,15 +479,15 @@ describe('the quiet nav', () => {
     });
     render(<TaskNav />, withNeeds);
     const line = await screen.findByRole('button', {
-      name: /portal’s sessions taught/,
+      name: /from dreaming to look at/,
     });
     expect(needsYou()).toContainElement(line);
     await userEvent.click(line);
-    expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r1' });
+    expect(useStore.getState().screen).toEqual({ kind: 'dreams' });
     expect(needsYou()).toHaveAccessibleName('Needs you');
     act(() => useStore.setState({ screen: { kind: 'home' } }));
     expect(
-      screen.queryByRole('button', { name: /sessions taught/ }),
+      screen.queryByRole('button', { name: /from dreaming to look at/ }),
     ).toBeNull();
   });
 });

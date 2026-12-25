@@ -23,7 +23,7 @@ const conflict = (id: string, question?: string): BrainConflictRow => ({
 });
 const NOTHING = {
   conflicts: [],
-  proposals: 0,
+  dreams: 0,
   ontology: false,
   files: 0,
   limit: false,
@@ -37,14 +37,14 @@ describe('homeWaiting', () => {
   it('lists what waits in one order, each with where it is answered', () => {
     const rows = homeWaiting({
       conflicts: [conflict('1'), conflict('2'), conflict('3')],
-      proposals: 2,
+      dreams: 2,
       ontology: true,
       files: 4,
       limit: true,
     });
     expect(rows.map((r) => [r.id, r.text, r.action])).toEqual([
       ['conflicts', '3 places where your documents disagree', 'settle'],
-      ['keeper', '2 changes suggested after finished work', 'bots'],
+      ['dreams', '2 things from dreaming to look at', 'dreams'],
       ['ontology', 'Shellie suggests what to keep track of', 'ontology'],
       ['files', '4 files are not read yet', 'add'],
       ['limit', "Today's limit is reached. Shellie goes on tomorrow.", 'add'],
@@ -57,12 +57,12 @@ describe('homeWaiting', () => {
     const rows = homeWaiting({
       ...NOTHING,
       conflicts: [conflict('1', 'How long can a customer return an order?')],
-      proposals: 1,
+      dreams: 1,
       files: 1,
     });
     expect(rows.map((r) => r.text)).toEqual([
       'Two of your documents disagree',
-      '1 change suggested after finished work',
+      '1 thing from dreaming to look at',
       '1 file is not read yet',
     ]);
     expect(rows[0].detail).toBe('How long can a customer return an order?');
@@ -95,32 +95,13 @@ describe('homeWaiting, the pages Shellie was unsure about', () => {
   });
 });
 
-describe('homeWaiting, the ways of working to look at', () => {
-  it('is one row of questions, opening the Ways tab', () => {
-    const rows = homeWaiting({ ...NOTHING, ways: 2 });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      text: '2 ways of working to look at',
-      action: 'ways',
-      questions: 2,
-    });
-  });
-});
-
 describe('homeWaiting, what the Brain keeper asks', () => {
-  const keeper = (proposals: number, asked: number) =>
-    homeWaiting({ ...NOTHING, proposals, asked })[0];
-  it('is one row with its proposed changes, each counted', () => {
-    expect(keeper(0, 1)).toMatchObject({
-      id: 'keeper',
-      text: '1 question about finished work',
-      action: 'bots',
-      questions: 1,
-    });
-    expect(keeper(2, 1)).toMatchObject({
-      text: '2 changes suggested and 1 question asked after finished work',
-      questions: 3,
-    });
+  it('is a row of its own beside what dreaming proposes, each counted', () => {
+    const rows = homeWaiting({ ...NOTHING, dreams: 2, asked: 1 });
+    expect(rows.map((r) => [r.id, r.text, r.action, r.questions])).toEqual([
+      ['dreams', '2 things from dreaming to look at', 'dreams', 2],
+      ['keeper', '1 question about finished work', 'bots', 1],
+    ]);
   });
 });
 
@@ -129,13 +110,13 @@ describe('homeQuestions', () => {
     expect(
       homeQuestions({
         conflicts: [conflict('a'), conflict('b')],
-        proposals: 3,
+        dreams: 3,
         asked: 2,
         ontology: true,
       }),
     ).toBe(8);
-    expect(
-      homeQuestions({ conflicts: [], proposals: 0, ontology: false }),
-    ).toBe(0);
+    expect(homeQuestions({ conflicts: [], dreams: 0, ontology: false })).toBe(
+      0,
+    );
   });
 });

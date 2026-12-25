@@ -60,13 +60,17 @@ import {
 } from '../components/brain/project/ProjectOffer';
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
+import { BrainDreams } from '../components/brain/dreams/BrainDreams';
 import { BrainWays } from '../components/brain/ways/BrainWays';
+import { proposalsWaiting } from '../components/dreams/dreamWords';
+import { useDreams } from '../components/dreams/useDreams';
 import { useWays, useWaysWaiting } from '../components/brain/ways/useWays';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { TerminalView } from '../components/TerminalView';
-import { useBrainState } from '../hooks/useBrains';
+import { useActiveBrains, useBrainState } from '../hooks/useBrains';
+import { projectBrainOf } from '../../shared/brain';
 import { local } from '../localStorage';
 import { askFocusCommand } from '../components/ask';
 import { useContributeCommands } from '../commands/registry';
@@ -82,6 +86,7 @@ type View =
   | 'add'
   | 'sources'
   | 'ontology'
+  | 'dreams'
   | 'ways';
 type Focus =
   | 'ask'
@@ -91,6 +96,7 @@ type Focus =
   | 'sources'
   | 'ontology'
   | 'project'
+  | 'dreams'
   | 'ways'
   | 'home';
 
@@ -123,6 +129,7 @@ const FOCUS_VIEW: Record<Focus, View> = {
   ontology: 'ontology',
   project: 'project',
   ways: 'ways',
+  dreams: 'dreams',
 };
 
 /**
@@ -206,10 +213,15 @@ export function BrainScreen({
   // is opened, and only while it is in front: until then its tab asks for no more than how many wait.
   const [waysOpened, setWaysOpened] = useState<string | null>(null);
   if (view === 'ways' && waysOpened !== brainId) setWaysOpened(brainId);
-  const waysShown = view === 'ways';
+  // The Dreams tab asks about the ways that wait, so it reads them too.
+  const dreamsShown = view === 'dreams';
+  const [dreamsOpened, setDreamsOpened] = useState<string | null>(null);
+  if (dreamsShown && dreamsOpened !== brainId) setDreamsOpened(brainId);
+  const waysShown = view === 'ways' || dreamsShown;
   const ways = useWays(
     brainId,
-    !!brain && (waysShown || waysOpened === brainId),
+    !!brain &&
+      (waysShown || waysOpened === brainId || dreamsOpened === brainId),
     waysShown,
   );
   const waysWaiting = useWaysWaiting(brainId, !!brain, ways.value, waysShown);
@@ -254,6 +266,15 @@ export function BrainScreen({
   // for a brain with parts (repository pages): without them there is nothing to connect, ask or explain.
   const hasParts = pages.rows.some((r) => r.repository !== null);
   const links = usePageLinks(brainId, !!brain && hasParts);
+  // Dreams belong to the project, and come to the one brain that is the project's.
+  const all = useActiveBrains();
+  const dreamProject =
+    brain &&
+    connectionHere &&
+    projectBrainOf(all, brain.connectionId, brain.project)?.id === brain.id
+      ? brain.connectionId
+      : null;
+  const dreams = useDreams(dreamProject ?? undefined);
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),
@@ -355,7 +376,7 @@ export function BrainScreen({
     // Home is counted where it shows (above).
     if (next !== 'home') trackBrain(`view-${next}`);
     setView(next);
-    // Sources, Ontology, Project and Ways of working are never the remembered view.
+    // Sources, Ontology, Project, Dreams and Ways of working are never the remembered view.
     if (next !== 'home' && next !== 'read' && next !== 'add') return;
     try {
       local()?.setItem(VIEW(brain.id), next);
@@ -472,7 +493,8 @@ export function BrainScreen({
         setSettle(null);
         return choose('add');
       case 'open-dreams':
-        return openForProject({ kind: 'dreams' });
+        setSettle(null);
+        return choose('dreams');
       case 'open-bots':
         return openForProject({ kind: 'bots' });
       case 'sync':
@@ -492,13 +514,17 @@ export function BrainScreen({
   const proposalWaits =
     ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
+  /** What dreaming concluded and a person decides about: the ways, the Brain keeper's changes and the dreams' own. */
+  const toLook =
+    waysWaiting +
+    keeper.proposals +
+    (dreamProject !== null && dreams ? proposalsWaiting(dreams) : 0);
   const questions = homeQuestions({
     conflicts: conflicts.open,
-    proposals: keeper.proposals,
+    dreams: toLook,
     asked: keeper.questions,
     ontology: proposalWaits,
     links: links.view?.unsure.length ?? 0,
-    ways: waysWaiting,
   });
 
   const tab = (to: View, label: ReactNode, name?: string) => (
@@ -577,17 +603,16 @@ export function BrainScreen({
                 proposalWaits ? 'Ontology, a proposal waits' : 'Ontology',
               )}
               {tab(
-                'ways',
+                'dreams',
                 <>
-                  Ways of working
-                  {waysWaiting > 0 && (
-                    <span className="brain-switch-badge">{waysWaiting}</span>
+                  Dreams
+                  {toLook > 0 && (
+                    <span className="brain-switch-badge">{toLook}</span>
                   )}
                 </>,
-                waysWaiting > 0
-                  ? `Ways of working, ${waysWaiting} to look at`
-                  : 'Ways of working',
+                toLook > 0 ? `Dreams, ${toLook} to look at` : 'Dreams',
               )}
+              {tab('ways', 'Ways of working')}
             </div>
           </div>
           <div className="commandbar">
@@ -738,8 +763,8 @@ export function BrainScreen({
               onRead={() => choose('read')}
               onProject={() => choose('project')}
               onOntology={() => choose('ontology')}
-              onWays={() => choose('ways')}
-              waysWaiting={waysWaiting}
+              onDreams={() => choose('dreams')}
+              toLook={toLook}
               onBots={() => openForProject({ kind: 'bots' })}
               onSettle={(id) => openSettle(id, 'home')}
               onAdd={(files) => {
@@ -844,8 +869,20 @@ export function BrainScreen({
               brainId={brain.id}
               ways={ways}
               agent={brain.options.agent}
-              shown={waysShown}
+              shown={view === 'ways'}
               onUpdateSkills={openBrainSettings}
+              onLook={() => choose('dreams')}
+            />
+          </div>
+        )}
+        {(dreamsShown || dreamsOpened === brain.id) && (
+          <div className="brain-view brain-view-ways" hidden={!dreamsShown}>
+            <BrainDreams
+              key={brain.id}
+              brainId={brain.id}
+              project={dreamProject}
+              ways={ways}
+              shown={dreamsShown}
             />
           </div>
         )}

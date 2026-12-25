@@ -74,7 +74,7 @@ const fns = {
   onRead: vi.fn(),
   onProject: vi.fn(),
   onOntology: vi.fn(),
-  onWays: vi.fn(),
+  onDreams: vi.fn(),
   onBots: vi.fn(),
   onSettle: vi.fn(),
   onAdd: vi.fn(),
@@ -102,7 +102,7 @@ async function show(props: Props = {}, handlers: FakeHandlers = {}) {
     pages: pagesOf(SHOP),
     conflicts: NO_CONFLICTS,
     ontologyWaits: false,
-    waysWaiting: 0,
+    toLook: 0,
     keeper: { proposals: 0, questions: 0 },
     offersProject: false,
     activity: { entries: [], failed: false, reload: vi.fn() },
@@ -535,7 +535,7 @@ describe('BrainHome, beside the sky', () => {
       }),
       conflicts: { ...NO_CONFLICTS, open: [conflict] },
       ontologyWaits: true,
-      keeper: { proposals: 2, questions: 0 },
+      toLook: 2,
       pages: pagesOf(SHOP, {
         sources: [
           {
@@ -557,9 +557,11 @@ describe('BrainHome, beside the sky', () => {
     ).toBeVisible();
     expect(scene().names(scene().ringed)).toEqual(['Refunds', 'Returns']);
     await userEvent.click(
-      card('2 changes suggested after finished work Say yes or no to each'),
+      card(
+        '2 things from dreaming to look at Say whether they are worth keeping',
+      ),
     );
-    expect(fns.onBots).toHaveBeenCalled();
+    expect(fns.onDreams).toHaveBeenCalled();
     await userEvent.click(screen.getByText('Two of your documents disagree'));
     expect(fns.onSettle).toHaveBeenCalledWith(null);
     await userEvent.click(

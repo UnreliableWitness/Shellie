@@ -17,7 +17,7 @@ import { useBots } from '../components/bots/useBots';
 import { shortcutCommands } from '../commands/registry';
 import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
-import { brainJob, brainView } from '../test-helpers/brainFixture';
+import { listedBrain, brainJob, brainView } from '../test-helpers/brainFixture';
 import { sample as ontologySample } from '../test-helpers/ontologySample';
 import { projectView, viewRepo } from '../test-helpers/projectViewFixture';
 import { forgetShareWaiting } from '../components/brain/share/shareWait';
@@ -112,7 +112,7 @@ describe('BrainScreen', () => {
     expect(screen.getByText(/12 pages/)).toBeInTheDocument();
   });
 
-  it('has a tab for the ways of working, which counts what waits for a look', async () => {
+  it('has a tab for what dreaming proposes, which counts what waits for a look', async () => {
     const staged = (id: string) => ({
       id,
       work: `item-${id}`,
@@ -140,34 +140,34 @@ describe('BrainScreen', () => {
     });
     render(<BrainScreen brainId="b1" />);
     const tab = await screen.findByRole('tab', {
-      name: 'Ways of working, 3 to look at',
+      name: 'Dreams, 3 to look at',
     });
-    expect(tab).toHaveTextContent('Ways of working3');
-    // The number follows the brain; the ways themselves are read once their tab is opened.
+    expect(tab).toHaveTextContent('Dreams3');
+    // The number follows the brain; the ways themselves are read once the tab is opened.
     waits = 4;
     act(() => a.emit('brain:changed', { brainId: 'b1' }));
-    await waitFor(() => expect(tab).toHaveTextContent('Ways of working4'));
+    await waitFor(() => expect(tab).toHaveTextContent('Dreams4'));
     const reads = () => names(a).filter((c) => c === 'brain:ways:view').length;
     expect(reads()).toBe(0);
     await userEvent.click(tab);
     // Now it is the length of the list.
-    await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
+    await waitFor(() => expect(tab).toHaveTextContent('Dreams3'));
     expect(await screen.findByText('When it is a1')).toBeInTheDocument();
-    expect(JSON.stringify(a.tracked)).toContain('"view-ways"');
+    expect(JSON.stringify(a.tracked)).toContain('"view-dreams"');
     // What was kept survives a look elsewhere.
     await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     expect(screen.getByText('Proposal 2 of 3')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Sources' }));
     waits = 5;
     act(() => a.emit('brain:changed', { brainId: 'b1' }));
-    await waitFor(() => expect(tab).toHaveTextContent('Ways of working5'));
+    await waitFor(() => expect(tab).toHaveTextContent('Dreams5'));
     expect(reads()).toBe(1);
-    await userEvent.click(screen.getByRole('tab', { name: /^Ways/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Dreams/ }));
     expect(screen.getByText('Proposal 2 of 3')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByText(/You kept this\./)).toBeInTheDocument();
     // What changed meanwhile is read once.
-    await waitFor(() => expect(tab).toHaveTextContent('Ways of working3'));
+    await waitFor(() => expect(tab).toHaveTextContent('Dreams3'));
     expect(reads()).toBe(2);
   });
 
@@ -721,7 +721,7 @@ describe('BrainScreen', () => {
       }).textContent;
     const sky = () => screen.findByRole('region', { name: 'The brain' });
 
-    it('has seven tabs, Home first, and opens a brain not opened before on Home', async () => {
+    it('has eight tabs, Home first, and opens a brain not opened before on Home', async () => {
       const a = withPages();
       render(<BrainScreen brainId="b1" />);
       await sky();
@@ -736,6 +736,7 @@ describe('BrainScreen', () => {
         'Add',
         'Sources',
         'Ontology',
+        'Dreams',
         'Ways of working',
       ]);
       expect(selected()).toBe('Home');
@@ -1243,6 +1244,8 @@ describe('BrainScreen sharing', () => {
     let done: (r: { status: 'shared'; joinLink: string }) => void = () =>
       undefined;
     const a = setup(brainView(), {
+      // A list without the brain would say that it is gone, and end the share.
+      'brain:list': () => [listedBrain({ id: 'b1' })],
       'brain:share': () =>
         new Promise<{ status: 'shared'; joinLink: string }>((r) => (done = r)),
     });

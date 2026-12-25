@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WayRow, WaysView } from '../../../../shared/ways';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { BrainDreams } from '../dreams/BrainDreams';
 import { BrainWays } from './BrainWays';
 import { resetLooks } from './lookStore';
 import { useWays } from './useWays';
@@ -66,15 +67,22 @@ const VIEW: WaysView = {
   week: { proven: [], doubtful: [], cameBack: [] },
   notWanted: 0,
 };
-const Host = () => (
-  <BrainWays
-    brainId="b1"
-    ways={useWays('b1', true)}
-    shown
-    agent="claude"
-    onUpdateSkills={() => undefined}
-  />
-);
+const Host = () => {
+  const ways = useWays('b1', true);
+  return (
+    <>
+      <BrainWays
+        brainId="b1"
+        ways={ways}
+        shown
+        agent="claude"
+        onLook={() => undefined}
+        onUpdateSkills={() => undefined}
+      />
+      <BrainDreams brainId="b1" project={null} ways={ways} shown />
+    </>
+  );
+};
 
 const rowOf = (when: string) =>
   screen.getByRole('button', { name: RegExp(`^When ${when}`) });

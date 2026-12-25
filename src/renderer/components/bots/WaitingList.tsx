@@ -7,7 +7,7 @@ import { BotAvatar } from './BotAvatar';
 import { botNeeds } from './botNeeds';
 import type { BotAction, BotLine } from './botWords';
 import { FixCard } from './FixCards';
-import { ProposalCard, QuestionCard } from './KeeperCards';
+import { QuestionCard } from './KeeperCards';
 
 /** One thing that waits for the person, as a row: who, what in one line, and either an action or the card behind it. */
 type Waiting = {
@@ -30,7 +30,7 @@ export function waitingItems(
   lines: BotLine[],
 ): Waiting[] {
   return botNeeds(view, lines).map((n): Waiting => {
-    const { key, creature, text, sub, tone, action, runId } = n;
+    const { key, creature, text, sub, tone, action, runId, dreamsOf } = n;
     return {
       key,
       creature,
@@ -38,7 +38,17 @@ export function waitingItems(
       sub,
       tone,
       action,
-      ...(runId ? { open: { kind: 'bot-run', runId } as const } : {}),
+      ...(runId
+        ? { open: { kind: 'bot-run', runId } as const }
+        : dreamsOf
+          ? {
+              open: {
+                kind: 'brain',
+                brainId: dreamsOf,
+                focus: 'dreams',
+              } as const,
+            }
+          : {}),
       card: n.fix ? (
         <FixCard
           project={project}
@@ -47,8 +57,6 @@ export function waitingItems(
           name={n.name}
           inRow
         />
-      ) : n.proposal ? (
-        <ProposalCard project={project} p={n.proposal} inRow />
       ) : n.question ? (
         <QuestionCard project={project} q={n.question} inRow />
       ) : undefined,

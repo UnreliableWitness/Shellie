@@ -8,12 +8,12 @@ export type HomeWait = {
     | 'keeper'
     | 'ontology'
     | 'links'
-    | 'ways'
+    | 'dreams'
     | 'files'
     | 'limit';
   text: string;
   detail: string;
-  action: 'settle' | 'bots' | 'ontology' | 'links' | 'ways' | 'add';
+  action: 'settle' | 'bots' | 'ontology' | 'links' | 'dreams' | 'add';
   /** How many questions it holds; 0 for what is only told. */
   questions: number;
 };
@@ -21,25 +21,22 @@ export type HomeWait = {
 /** What waits, in the order it is shown; what has nothing to say is left out. */
 export function homeWaiting({
   conflicts,
-  proposals,
+  dreams = 0,
   asked = 0,
   ontology,
   links = 0,
-  ways = 0,
   files,
   limit,
 }: {
   conflicts: BrainConflictRow[];
-  /** Changes the Brain keeper suggests. */
-  proposals: number;
+  /** What dreaming proposes, of every kind (the Dreams tab). */
+  dreams?: number;
   /** Questions the Brain keeper asks. */
   asked?: number;
   /** Whether an ontology proposal waits. */
   ontology: boolean;
   /** Questions about which part a page belongs with (a page may have one per part). */
   links?: number;
-  /** Ways of working that wait for a look. */
-  ways?: number;
   /** Files no job has read or is reading. */
   files: number;
   /** Whether today's limit stopped the queue. */
@@ -59,22 +56,21 @@ export function homeWaiting({
       action: 'settle',
       questions: conflicts.length,
     });
-  const keeper = proposals + asked;
-  if (keeper > 0)
+  if (dreams > 0)
+    rows.push({
+      id: 'dreams',
+      text: `${plural(dreams, 'thing')} from dreaming to look at`,
+      detail: `Say whether ${dreams === 1 ? 'it is' : 'they are'} worth keeping`,
+      action: 'dreams',
+      questions: dreams,
+    });
+  if (asked > 0)
     rows.push({
       id: 'keeper',
-      text:
-        asked === 0
-          ? `${plural(proposals, 'change')} suggested after finished work`
-          : proposals === 0
-            ? `${plural(asked, 'question')} about finished work`
-            : `${plural(proposals, 'change')} suggested and ${plural(asked, 'question')} asked after finished work`,
-      detail:
-        asked === 0
-          ? `Say yes or no to ${proposals === 1 ? 'it' : 'each'}`
-          : `Answer ${keeper === 1 ? 'it' : 'each'}`,
+      text: `${plural(asked, 'question')} about finished work`,
+      detail: `Answer ${asked === 1 ? 'it' : 'each'}`,
       action: 'bots',
-      questions: keeper,
+      questions: asked,
     });
   if (ontology)
     rows.push({
@@ -91,14 +87,6 @@ export function homeWaiting({
       detail: 'Shellie was not sure',
       action: 'links',
       questions: links,
-    });
-  if (ways > 0)
-    rows.push({
-      id: 'ways',
-      text: `${plural(ways, 'way')} of working to look at`,
-      detail: `Say whether ${ways === 1 ? 'it is' : 'they are'} worth keeping`,
-      action: 'ways',
-      questions: ways,
     });
   if (files > 0)
     rows.push({
@@ -125,28 +113,25 @@ export const questionCount = (rows: HomeWait[]): number =>
 /** The questions Home's list holds, for the Home tab: what only tells (files, the limit) is no question. */
 export const homeQuestions = ({
   conflicts,
-  proposals,
+  dreams,
   asked,
   ontology,
   links = 0,
-  ways = 0,
 }: {
   conflicts: BrainConflictRow[];
-  proposals: number;
+  dreams?: number;
   asked?: number;
   ontology: boolean;
   /** Questions about which part a page belongs with. */
   links?: number;
-  ways?: number;
 }): number =>
   questionCount(
     homeWaiting({
       conflicts,
-      proposals,
+      dreams,
       asked,
       ontology,
       links,
-      ways,
       files: 0,
       limit: false,
     }),

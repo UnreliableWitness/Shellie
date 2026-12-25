@@ -178,6 +178,12 @@
   flex-direction: column;
   gap: 24px;
 }
+.dream-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .dream-section {
   display: flex;
   flex-direction: column;

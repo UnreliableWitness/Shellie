@@ -1156,7 +1156,7 @@ describe('what waits for a person', () => {
     );
     const first = render(<BotScreen botId="keeper" />);
     const needs = await region('Needs you');
-    expect(needs.getByRole('article', { name: /Proposal/ })).toBeVisible();
+    expect(needs.getByText(/1 change proposed for the brain/)).toBeVisible();
     const answers = await region('What the team answered');
     expect(answers.getByText('3 accepted')).toBeVisible();
     expect(answers.getByText('1 declined')).toBeVisible();

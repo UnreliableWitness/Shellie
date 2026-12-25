@@ -5731,3 +5731,53 @@ button.brain-reads-row:hover {
 .brain-ways-beside h5 {
   font-weight: 600;
 }
+
+/* The Dreams tab: what waits for a look by kind, one proposal at a time, then how dreaming stands. */
+.brain-dreams,
+.brain-dreams-look,
+.brain-dream-send {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.brain-dreams {
+  gap: 24px;
+}
+.brain-dreams-look:focus,
+.brain-dream-look h3:focus {
+  outline: none;
+}
+.brain-dreams-look p,
+.brain-dream-send p {
+  margin: 0;
+}
+.brain-dream-send {
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.brain-dream-steps {
+  margin-left: auto;
+  display: flex;
+  gap: 16px;
+}
+/* The card has the padding already. */
+.brain-dream-look .dream-detail {
+  flex: none;
+  padding: 0;
+}
+.brain-dream-look .keeper-card {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.brain-dream-look .dream-ask {
+  position: static;
+  max-height: none;
+  margin: 0;
+  padding: 12px 0 0;
+  background: none;
+}
