@@ -62,6 +62,8 @@ export function useBotActions(project: string | null) {
           return go({ kind: 'bots' });
         case 'change-limit':
           return go({ kind: 'bots', panel: 'limit' });
+        case 'open-cost':
+          return go({ kind: 'cost' });
         case 'carry-on':
           return void run(() => api().invoke('bot:pause', project, false));
         case 'resume-team':

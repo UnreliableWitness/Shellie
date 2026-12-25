@@ -88,6 +88,8 @@ export function waitLine(wait: DreamWait, by: DreamView['with']): string {
       return 'Another project is dreaming';
     case 'limit':
       return "Waiting: the brain has too little of today's limit left";
+    case 'budget':
+      return 'Waiting: the monthly budget is used up';
     case 'nothing-ready':
       return 'Nothing new to dream about';
   }

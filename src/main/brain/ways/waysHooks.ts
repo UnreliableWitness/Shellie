@@ -664,19 +664,29 @@ export function createWaysHooks(d: {
       .runner()
       .jobs(brainId)
       .filter((j) => j.kind === 'ways' && !ENDED.has(j.status));
-  const queueJob = (brainId: string, input: z.input<typeof InputSchema>) =>
+  const queueJob = (
+    brainId: string,
+    input: z.input<typeof InputSchema>,
+    /** A person started the training it is part of. */
+    byHand = false,
+  ) =>
     d.runner().enqueue(brainId, 'ways', null, {
       input: JSON.stringify(input),
       background: true,
+      ...(byHand ? { byHand } : {}),
     });
   /** Those that read the sessions of this work. */
   const jobsOf = (brainId: string, work: string, by: WorkBy = 'person') =>
     liveJobs(brainId).filter((j) => isSame({ work, by }, workOf(j)));
   const queueWork = (w: WorkToLearn): void => {
-    queueJob(w.brainId, {
-      work: w.work,
-      ...(w.by === 'bot' ? { by: w.by } : {}),
-    });
+    queueJob(
+      w.brainId,
+      {
+        work: w.work,
+        ...(w.by === 'bot' ? { by: w.by } : {}),
+      },
+      w.from === 'training',
+    );
   };
   /** Queues the job for work in the queue, unless one that has not begun waits for it already. */
   const enqueue = (w: WorkToLearn): void => {

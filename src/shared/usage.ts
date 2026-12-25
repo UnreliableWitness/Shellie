@@ -127,6 +127,10 @@ export const AppSettingsSchema = z.object({
   claudeBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
   /** The developer's monthly Copilot budget (Copilot CLI and OpenCode through GitHub Copilot). */
   copilotBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
+  /** Budgets a person let unattended work pass: the first day of the period it holds for. */
+  budgetGoOn: z
+    .object({ claude: z.string().optional(), copilot: z.string().optional() })
+    .optional(),
   /** Prices for models without an official rate, and the dollar-to-euro rate (Settings › AI cost › Prices). */
   prices: z
     .object({

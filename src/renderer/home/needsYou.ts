@@ -1,3 +1,6 @@
+import type { Vendor } from '../../shared/budget';
+import type { UsedUpBudget } from '../../shared/unattended';
+import { shortDay, VENDOR_NAMES } from '../components/cost/unattendedWords';
 import { plural } from '../../shared/text';
 
 /**
@@ -36,6 +39,9 @@ type NeedTo =
       repoId?: string;
     }
   | { kind: 'bots'; panel?: 'limit' }
+  | { kind: 'cost' }
+  /** Lets unattended work go on past the used-up budget, at once. */
+  | { kind: 'budget-go-on'; vendor: Vendor }
   | { kind: 'bot-run'; runId: string }
   | { kind: 'dreams' }
   | { kind: 'answer'; key: string }
@@ -129,6 +135,8 @@ export type NeedsInput = {
     | { of: 'brain'; brainId: string; name: string; project: string }
     | { of: 'bots'; text: string; project: string }
   )[];
+  /** Monthly budgets that are used up and stop unattended work. */
+  budgets?: UsedUpBudget[];
   /** Results that became a branch and have no task yet. */
   branches?: {
     repoId: string;
@@ -380,6 +388,19 @@ export function needsYou(i: NeedsInput): NeedRow[] {
         l.of === 'brain'
           ? { kind: 'brain', brainId: l.brainId, focus: 'drop' }
           : { kind: 'bots', panel: 'limit' },
+      dismissable: false,
+    })),
+    ...(i.budgets ?? []).map((b): NeedRow => ({
+      key: `budget:${b.vendor}`,
+      kind: 'limit',
+      project: null,
+      holds: `Bots, dreams and the brain’s own jobs on it wait until ${shortDay(b.nextDay)}`,
+      text: `The monthly ${VENDOR_NAMES[b.vendor]} budget is used up`,
+      since: null,
+      action: b.company ? 'Look' : 'Go on this month',
+      to: b.company
+        ? { kind: 'cost' }
+        : { kind: 'budget-go-on', vendor: b.vendor },
       dismissable: false,
     })),
     ...(i.branches ?? []).map((b): NeedRow => ({

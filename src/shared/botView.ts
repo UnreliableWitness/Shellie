@@ -48,6 +48,7 @@ export type BotHold =
   | 'agent-waits'
   | 'no-price'
   | 'bot-limit'
+  | 'budget'
   | 'repository-unread';
 
 /** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */

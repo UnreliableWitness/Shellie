@@ -1,7 +1,7 @@
 # AI and cost: limits and models in one place
 
-Date: 2026-12-25. Step 5 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: draft, waits for the owner's
-answers under Open.
+Date: 2026-12-25. Step 5 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: approved by the owner
+on 2026-12-25 ("1 yes 2 yes 3 yes", see Decided).
 
 ## Why
 
@@ -32,7 +32,7 @@ Anti-goal: a brake that stops without saying so. Whatever it stops is on "Needs 
 
 ## Approaches
 
-1. **The Cost page becomes "AI and cost", with two tabs** (proposed): "What it cost" is today's page, "Limits and
+1. **The Cost page becomes "AI and cost", with two tabs** (chosen): "What it cost" is today's page, "Limits and
    models" is new. One place for money, no new place in the nav.
 2. A page of its own beside Cost. Clean, but two places about money, which this plan is there to end.
 3. Leave every limit where it is and add an overview that only links. Least work, but a limit then has two homes.
@@ -132,10 +132,10 @@ The trial of Haiku for checking and structure (2026-12-21) is not part of it: it
 - One seeded ledger: the page's figures equal the Cost report's.
 - A walk of the page in the dev app at 960 x 600, dark and light.
 
-## Open
+## Decided (owner, 2026-12-25)
 
-1. **Where it lives.** Proposed: approach 1, the Cost page becomes "AI and cost" with two tabs.
-2. **Euros or tokens to start with.** Proposed: euros, because the budget, the forecast and the invoice are in euros.
+1. **Where it lives.** Approach 1: the Cost page becomes "AI and cost" with two tabs.
+2. **Euros or tokens to start with.** Euros, because the budget, the forecast and the invoice are in euros.
    Limits already set stay exactly as they are and read "about €…".
-3. **May a person let unattended work go on past the budget until the period ends?** Proposed: yes for a budget they
+3. **May a person let unattended work go on past the budget until the period ends?** Yes for a budget they
    set themselves ("Go on this month" on the row in "Needs you"), no for one the company's cost server set.

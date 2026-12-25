@@ -272,7 +272,8 @@ describe('why one bot is held', () => {
     o = { ...o, now: SETUP_BACKOFF_MS };
     expect(holdOf(o)).toBe('no-price');
     o = { ...o, priced: true };
-    expect(holdOf(o)).toBe('bot-limit');
+    expect(holdOf({ ...o, budgetUsedUp: true })).toBe('bot-limit');
+    expect(holdOf({ ...o, own: null, budgetUsedUp: true })).toBe('budget');
   });
 });
 
@@ -3737,6 +3738,31 @@ describe('what a person starts on an item', () => {
       release();
       await running;
     });
+  });
+
+  it('a used-up monthly budget holds what starts by itself, not what a person starts', async () => {
+    const s = start({ budgetUsedUp: (m) => m === 'claude-code:haiku' });
+    const model = 'claude-code:haiku';
+    settings.c1 = both({ model, testedModel: model });
+    implementFinds = { found: [{ itemId: 9, takeOver: false }] };
+    await tick();
+    expect(s.status('c1').wait).toBe('held');
+    expect(new Set(s.status('c1').held.map((h) => h.hold))).toEqual(
+      new Set(['budget']),
+    );
+    expect(implementJobs).toEqual([]);
+    const o = {
+      project: 'c1',
+      bot: 'implementer',
+      model,
+      practising: false,
+      claim: 'c0c0c0',
+    };
+    // A build under way ends its step and begins no other.
+    expect(await s.buildBlock(o)).toEqual({ wait: 'held', stops: false });
+    expect(await s.buildBlock({ ...o, person: true })).toBeNull();
+    await s.tryItem('c1', 'implementer', 7);
+    expect(tryImplementJobs).toMatchObject([{ itemId: 7 }]);
   });
 
   it('its build goes on beside an agent at work and on the battery', async () => {

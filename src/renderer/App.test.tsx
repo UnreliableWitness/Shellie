@@ -128,6 +128,7 @@ describe('App', () => {
         'brain:list',
         'brain:pendingJoin',
         'brainAsk:load',
+        'budget:unattended',
         'connections:list',
         'home:get',
         'pulse:get',

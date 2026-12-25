@@ -29,6 +29,8 @@ const newestFirst = (a: BrainJob, b: BrainJob) =>
 function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
   switch (job.status) {
     case 'queued':
+      if (job.waitsFor === 'budget')
+        return { kind: 'queued', text: 'waits: monthly budget used up' };
       return queuePaused === 'cap' ? CAP : { kind: 'queued', text: 'queued' };
     case 'running':
       return {

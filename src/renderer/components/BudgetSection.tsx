@@ -19,9 +19,9 @@ const NAMES: Record<Vendor, string> = { claude: 'Claude', copilot: 'Copilot' };
 const KEYS = { claude: 'claudeBudget', copilot: 'copilotBudget' } as const;
 const HELP: Record<Vendor, string> = {
   claude:
-    'Your monthly Claude budget from your company. Home and the Cost page show the spend of Claude Code and OpenCode (Anthropic) on this computer against it.',
+    'Your monthly Claude budget from your company. Home and the Cost page show the spend of Claude Code and OpenCode (Anthropic) on this computer against it. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.',
   copilot:
-    'Your monthly GitHub Copilot budget. Home and the Cost page show the spend of Copilot CLI and OpenCode (GitHub Copilot) on this computer against it, including Claude models used through Copilot.',
+    'Your monthly GitHub Copilot budget. Home and the Cost page show the spend of Copilot CLI and OpenCode (GitHub Copilot) on this computer against it, including Claude models used through Copilot. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.',
 };
 
 const toDraft = (b: BudgetSettings): Draft => ({

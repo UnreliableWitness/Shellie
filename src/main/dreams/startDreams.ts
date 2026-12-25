@@ -311,6 +311,7 @@ export async function startDreams(
     | 'brainDirs'
     | 'repoHeld'
     | 'dreamsWith'
+    | 'budgetUsedUp'
   > &
     Pick<DreamRunnerDeps, 'git' | 'platform' | 'run' | 'onUsed'> & {
       store: DreamStore;

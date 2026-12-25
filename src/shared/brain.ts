@@ -637,6 +637,8 @@ export type BrainJob = {
   failedIn?: 'start' | 'agent' | 'output';
   /** Why a failed job failed, set by main (`brainJobReason`); the window shows its words, never the raw error. */
   reason?: BrainJobReason;
+  /** What a queued job waits for besides its turn: a monthly budget that is used up. */
+  waitsFor?: 'budget';
   /** The job's own rights fixed its Claude Code model (a relate pass: Haiku); the brain's model setting does not change it. */
   modelFixed?: boolean;
 };
