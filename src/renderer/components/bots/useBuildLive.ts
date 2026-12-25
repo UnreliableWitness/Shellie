@@ -71,8 +71,8 @@ export type ChangedSoFar = { files: number; added: number; removed: number };
 
 /**
  * The files and lines the task changed in each worktree that could be counted; null until that is known. Counted
- * when `stamp` changes and, while `ticks`, every `COUNT_MS` that the window is to be seen. A failed count keeps
- * the last numbers.
+ * when `stamp` changes and, while `ticks`, every `COUNT_MS` that the window is to be seen. Without `ticks` nothing
+ * would count again, so it counts even when the window is hidden. A failed count keeps the last numbers.
  */
 export function useChangedCounts(
   taskId: string | null,
@@ -85,7 +85,7 @@ export function useChangedCounts(
     let isHere = true;
     let isBusy = false;
     const count = () => {
-      if (isBusy || document.visibilityState === 'hidden') return;
+      if (isBusy || (ticks && document.visibilityState === 'hidden')) return;
       isBusy = true;
       api()
         .invoke('review:counts', taskId)

@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuildLive, BuildLiveChange } from '../../../shared/buildLive';
@@ -13,7 +20,7 @@ import {
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BuildSteps } from './BuildSteps';
 import { counted, quietWords } from './liveWords';
-import { COUNT_MS } from './useBuildLive';
+import { COUNT_MS, useChangedCounts } from './useBuildLive';
 
 const P = 'c1';
 const COUNTS = [
@@ -397,6 +404,17 @@ describe('what was done so far', () => {
     seen.mockReturnValue('hidden');
     await act(async () => void vi.advanceTimersByTime(COUNT_MS * 3));
     expect(counts()).toBe(2);
+    seen.mockRestore();
+  });
+
+  it('counts once without ticks even when the window is hidden', async () => {
+    installFakeApi({ 'review:counts': () => COUNTS });
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    seen.mockReturnValue('hidden');
+    const { result } = renderHook(() =>
+      useChangedCounts('t1', '2:done', false),
+    );
+    await waitFor(() => expect(result.current).toEqual(COUNTS));
     seen.mockRestore();
   });
 });
