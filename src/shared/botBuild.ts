@@ -18,6 +18,14 @@ export const BUILD_LIMITS = {
   proof: 300,
   command: 200,
   commands: 20,
+  /** What the builder ran and what it saw, each; and how many of those. */
+  saw: 400,
+  evidence: 12,
+  cause: 1200,
+  /** A part of the plan or of the route, and how many. */
+  part: 300,
+  parts: 12,
+  leftOut: 10,
   unchecked: 300,
   uncheckeds: 10,
   summary: 2000,
@@ -142,6 +150,47 @@ const LeftAloneSchema = z
   )
   .default([]);
 
+/** Something the builder ran or opened, and what it saw there: its own words, not checked. */
+const EvidenceSchema = z.object({ ran: z.string(), saw: z.string() });
+export type Evidence = z.infer<typeof EvidenceSchema>;
+
+/** A way of working the builder was given, as the pages name it: the way can change or go after the build. */
+const BuildIdeaSchema = z.object({
+  /** Its page in the brain. */
+  page: z.string(),
+  when: z.string(),
+  /** `rule`: pinned. `worked`: proven here. `try`: worth trying. */
+  as: z.enum(['rule', 'worked', 'try']),
+  /** How often work that followed it ended, and ended well, when the build began. */
+  ended: count.default(0),
+  good: count.default(0),
+});
+export type BuildIdea = z.infer<typeof BuildIdeaSchema>;
+
+/** A part of the plan. `idea`: the page of the idea it came from; null for the builder's own way. */
+const PlanPartSchema = z.object({
+  do: z.string(),
+  idea: z.string().nullable(),
+});
+export type PlanPart = z.infer<typeof PlanPartSchema>;
+
+/** A part of the route it took. `instead`: which idea it left for it and why, in its words. */
+const RoutePartSchema = z.object({
+  did: z.string(),
+  idea: z.string().nullable(),
+  instead: z.string().nullable(),
+});
+export type RoutePart = z.infer<typeof RoutePartSchema>;
+
+/** A step of a rule on this project that the builder did not walk. */
+const LeftOutSchema = z.object({
+  /** The page of the pinned way. */
+  idea: z.string(),
+  step: count,
+  why: z.string(),
+});
+export type LeftOut = z.infer<typeof LeftOutSchema>;
+
 const BuildReportSchema = z.discriminatedUnion('result', [
   z.object({
     result: z.literal('done'),
@@ -151,6 +200,10 @@ const BuildReportSchema = z.discriminatedUnion('result', [
     ),
     /** The commands it ran to prove it. */
     commands: z.array(z.string()),
+    /** What it ran and saw that shows the change works; empty in a report from before it was asked. */
+    evidence: z.array(EvidenceSchema).default([]),
+    route: z.array(RoutePartSchema).default([]),
+    leftOut: z.array(LeftOutSchema).default([]),
     unchecked: z.array(z.string()),
     /** The pull request's "what changed and why"; may have more than one line. */
     summary: z.string(),
@@ -238,6 +291,8 @@ const BuildRoundSchema = z.object({
    * How long the builder worked on it: the time of a round is for all its calls. One that failed does not count.
    */
   workedMs: z.number().nonnegative().default(0),
+  /** How long it looked for the cause in this round, before it built; that has a limit of its own. */
+  understandMs: z.number().nonnegative().optional(),
   /** The same for the reviewers. It is told, and limits nothing. */
   reviewMs: z.number().nonnegative().default(0),
   /** When the agent call that is not in those two yet began; it says nothing while no step of the build runs. */
@@ -319,6 +374,23 @@ const TidySchema = z.object({
 /** The one time the agent goes over its own change, after the first good check and before its review. */
 export type Tidy = z.infer<typeof TidySchema>;
 
+const UnderstandingSchema = z.object({
+  /** `working`: also while the build is stuck on it, for it goes on there. */
+  at: z.enum(['working', 'over']),
+  /** Null while it goes on. `time`, `refused`: it came to nothing, and the build went on without. */
+  came: z.enum(['understood', 'time', 'refused']).nullable(),
+  /** The round it was over in, counted from 1 over all rounds: that round builds in the same session. */
+  round: count,
+  /** Why its last report was not taken; it is asked once more. */
+  refused: z.string().nullable(),
+  /** What causes the bug, or how it is today and where the change belongs. */
+  cause: z.string().nullable(),
+  saw: z.array(EvidenceSchema),
+  plan: z.array(PlanPartSchema),
+});
+/** What the builder found before it built. */
+export type Understanding = z.infer<typeof UnderstandingSchema>;
+
 export const BuildSchema = z.object({
   id: z.string(),
   /** The project it belongs to, by the same key as the bot's runs (`BotStore`). */
@@ -396,6 +468,13 @@ export const BuildSchema = z.object({
   /** The repositories to change, the task's home first. */
   repositories: z.array(z.string()),
   approach: z.string().nullable(),
+  /** The ways of working its task was given that the builder is to say it used or not; the order names them. */
+  ideas: z.array(BuildIdeaSchema).optional().catch(undefined),
+  /**
+   * Absent before it begins, and in a build from before there was such a step. An older Shellie keeps it and builds
+   * without it.
+   */
+  understanding: UnderstandingSchema.optional().catch(undefined),
   /** The tests on the untouched worktree. */
   baseline: z.array(TestOutcomeSchema),
   /** What was in the worktrees before the builder began, so that it is not taken for the builder's. */
@@ -464,6 +543,10 @@ export const openTidy = (
   !b.rounds.at(-1)?.review
     ? b.tidy
     : null;
+
+/** Whether the builder still looks for the cause, or got stuck on that; nothing is built yet. */
+export const isUnderstanding = (b: Pick<Build, 'understanding'>): boolean =>
+  b.understanding?.at === 'working';
 
 /** How many rounds this try may have. */
 export const roundsOf = (b: Pick<Build, 'tidy' | 'roundsBefore'>): number =>

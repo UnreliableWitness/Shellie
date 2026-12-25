@@ -129,6 +129,10 @@ const BUILD_STEPS = [
     says: 'It reads the item, the brain and the code. What is not clear it asks on the item, before anything is built.',
   },
   {
+    title: 'It finds out what is going on',
+    says: 'Before it changes anything, it looks for the cause, makes a plan, and says what it saw. When it cannot tell, it asks on the item. The project’s ways of working are its ideas.',
+  },
+  {
     title: 'It builds',
     says: 'An agent works in a task of its own on this computer, as you would: it changes the code, runs the tests and commits.',
   },

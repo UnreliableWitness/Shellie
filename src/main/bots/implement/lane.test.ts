@@ -8,7 +8,13 @@ import type { Brain } from '../../../shared/brain';
 import type { BotPage } from '../../../shared/bots';
 import { finishWaitsWords } from '../../../shared/buildView';
 import type { Repo, Task } from '../../../shared/types';
-import { aBuild, aCheck, aDone, aReview } from '../../test-helpers/build';
+import {
+  aBuild,
+  aCheck,
+  aDone,
+  aReview,
+  FOUND,
+} from '../../test-helpers/build';
 import { testTask } from '../../test-helpers/task';
 import {
   trackedItem,
@@ -181,6 +187,11 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       isStarted: async () => false,
       startItem: async () => ({ ok: true }),
       baseline: async () => ({ baseline: [], before: [] }),
+      ideas: async () => [],
+      understand: async () => ({
+        end: 'report',
+        text: JSON.stringify(FOUND),
+      }),
       build: (_b, _a, heard, signal) => {
         order.push('built');
         return flags.build(heard, signal);
@@ -372,6 +383,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(s.lane.current()).toBeNull();
     expect(s.events.map((e) => [e.step, e.outcome])).toEqual([
       ['task', 'ok'],
+      ['understand', 'understood'],
       ['build', 'done'],
       ['check', 'ok'],
       ['review', 'ok'],

@@ -349,6 +349,36 @@ describe('what is behind the steps', () => {
     ).toBeNull();
   });
 
+  it('says what it found before it built, and where its plan comes from', async () => {
+    await open(sampleBuild('ready'));
+    await press('Open Understood');
+    const plan = within(screen.getByRole('region', { name: 'Its plan' }));
+    expect(plan.getByText('Prove it with a test.')).toBeVisible();
+    expect(
+      plan.getByText(/Worked here before · 5 of 6 ended well/),
+    ).toBeVisible();
+    expect(plan.getByText('Its own way')).toBeVisible();
+  });
+
+  it('says that nothing is built while it still looks', async () => {
+    await open(sampleBuild('understanding'));
+    expect(
+      screen.getByRole('heading', { name: /Understanding, going on now/ }),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Open Building' })).toBeNull();
+  });
+
+  it('shows what it ran, its route, and the step of a rule it left out', async () => {
+    await open(sampleBuild('ready'));
+    expect(
+      screen.getByRole('region', { name: 'What shows that it works' }),
+    ).toHaveTextContent(/failed before the change/);
+    const route = screen.getByRole('region', { name: 'The route it took' });
+    expect(route).toHaveTextContent(/The way fixes the screen/);
+    expect(route).toHaveTextContent(/Left out step 3: There is no invoice/);
+    expect(route).toHaveTextContent(/A rule on this project/);
+  });
+
   it('explains the minutes of a step by that step', async () => {
     await open(sampleBuild('stopped'));
     await press('Help: the minutes of Building');

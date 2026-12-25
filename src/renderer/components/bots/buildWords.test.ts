@@ -35,6 +35,12 @@ describe('where a build stands', () => {
     [string, BuildButton | null, BuildButton[], BuildButton[]]
   > = {
     building: ['Building', null, [], ['task', 'takeOver', 'stop']],
+    understanding: [
+      'Finding out what is going on',
+      null,
+      [],
+      ['task', 'takeOver', 'stop'],
+    ],
     settingUp: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     settingUpAgain: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
     testingBefore: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
@@ -352,6 +358,10 @@ describe('the steps', () => {
     ).toEqual([
       ['Clear', '3 points to check · shop-api, shop-web'],
       ['Task made', 'fix/1423-discount-lost'],
+      [
+        'Understood',
+        'Editing a line makes a new basket, and its code is not copied.',
+      ],
       ['Built', '2 rounds · 502 tests pass'],
       ['Reviewed', '1 thing to fix in round 1, fixed · 1 note left'],
       ['Pull request', 'Waiting for you'],
@@ -536,6 +546,7 @@ it('says on a finished step how long it took, and nothing for a build that does 
   expect(tookOf(sampleBuild('ready'))).toEqual({
     clear: null,
     task: null,
+    understand: null,
     build: 'built 38 min',
     review: 'reviewed 10 min',
     pullRequest: null,

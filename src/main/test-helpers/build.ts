@@ -6,6 +6,7 @@ import type {
   Finding,
   ReviewReport,
   TestOutcome,
+  Understanding,
 } from '../../shared/botBuild';
 
 /** A build of the Implementer for tests: running, at its build step, without a round. */
@@ -97,10 +98,34 @@ export const aDone = (
     { criterion: 2, did: 'Keeps the code.', proof: 'A new test.' },
   ],
   commands: ['npm test'],
+  evidence: [{ ran: 'npm test', saw: 'All 4 tests pass.' }],
+  route: [],
+  leftOut: [],
   unchecked: [],
   summary: 'The basket keeps its code.',
   answers: [],
   leftAlone: [],
+  ...over,
+});
+
+/** What the builder's report says of what it found, before it builds. */
+export const FOUND = {
+  result: 'understood',
+  cause: 'The mapper drops the code when the basket is empty.',
+  saw: [{ ran: 'npm test', saw: 'The code is null.' }],
+  plan: [{ do: 'Keep the code.', idea: null }],
+};
+/** That, as the build keeps it. */
+export const anUnderstanding = (
+  over: Partial<Understanding> = {},
+): Understanding => ({
+  at: 'over',
+  came: 'understood',
+  round: 1,
+  refused: null,
+  cause: FOUND.cause,
+  saw: FOUND.saw,
+  plan: FOUND.plan,
   ...over,
 });
 

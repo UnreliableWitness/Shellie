@@ -2013,6 +2013,35 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   flex: 1 1 140px;
   min-width: 0;
 }
+/* What was run above what was seen: a command can be long. */
+.build-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.build-evidence > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.build-body .build-shown {
+  padding: 14px 16px;
+}
+.build-body .build-route {
+  padding: 6px 16px;
+  list-style: none;
+}
+.build-route > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 260px);
+  gap: 12px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.build-route > li + li {
+  border-top: 1px solid var(--line);
+}
 .build-findings > li {
   display: flex;
   flex-direction: column;

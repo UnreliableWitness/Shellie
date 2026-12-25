@@ -507,6 +507,17 @@ export function marksOf(was: Build, now: Build): Mark[] {
   if (now.rounds.length > was.rounds.length)
     say(`Round ${round} of at most ${roundsOf(now)} begins`);
   const [a, b] = [was.rounds.at(now.rounds.length - 1), now.rounds.at(-1)];
+  const looked = now.understanding;
+  if (looked?.came && !was.understanding?.came) {
+    if (looked.came === 'understood')
+      say('The builder found what is going on, and has a plan', 'good');
+    else if (looked.came === 'time')
+      say('It was not found out in the time for that; it builds now', 'warn');
+    else say('What it found was not said well; it builds now', 'warn');
+  }
+  const refused = looked?.refused;
+  if (refused && refused !== was.understanding?.refused)
+    say(`The builder’s report was not taken: ${refused}`, 'warn');
   if (a && b) {
     if (!a.report && b.report?.result === 'done')
       say('The builder says it is done', 'good');

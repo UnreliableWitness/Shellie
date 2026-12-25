@@ -2155,11 +2155,11 @@ describe('the Implementer', () => {
       ).toBeNull();
     });
 
-    it('explains how it builds, in five steps', async () => {
+    it('explains how it builds, in six steps', async () => {
       at();
       render(<BotScreen botId="implementer" />);
       const how = await region('How it builds');
-      expect(how.getAllByRole('listitem')).toHaveLength(5);
+      expect(how.getAllByRole('listitem')).toHaveLength(6);
       expect(
         how.getByText(/not billed until the result is used/),
       ).toBeVisible();
@@ -2182,7 +2182,7 @@ describe('the Implementer', () => {
       at({ settings: { ...defaultBots(), tidies: ['implementer'] } });
       render(<BotScreen botId="implementer" />);
       const how = await region('How it builds');
-      expect(how.getAllByRole('listitem')).toHaveLength(5);
+      expect(how.getAllByRole('listitem')).toHaveLength(6);
       expect(
         how.getByText(/Then the agent tidies up its change/),
       ).toBeVisible();

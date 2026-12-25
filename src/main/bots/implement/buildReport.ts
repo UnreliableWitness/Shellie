@@ -2,8 +2,11 @@ import path from 'node:path';
 import {
   BUILD_LIMITS,
   type Build,
+  type BuildIdea,
   type BuildReport,
+  type Evidence,
   type Finding,
+  type Understanding,
   type ReviewReport,
 } from '../../../shared/botBuild';
 import { clip, oneLine } from '../../../shared/text';
@@ -99,17 +102,92 @@ export function readTidyReport(
   return typeof r === 'string' ? null : leftAloneOf(r, repositories);
 }
 
+/** What was run and what was seen, only where both are said. */
+const evidenceOf = (v: unknown): Evidence[] =>
+  list(v)
+    .flatMap((x) => {
+      const e = obj(x);
+      const ran = short(e?.ran, BUILD_LIMITS.command);
+      const saw = short(e?.saw, BUILD_LIMITS.saw);
+      return ran && saw ? [{ ran, saw }] : [];
+    })
+    .slice(0, BUILD_LIMITS.evidence);
+
+/** The idea an agent names, as `ideaName` gave it or by its page; null for none, and for one it was not given. */
+function ideaOf(v: unknown, ideas: readonly BuildIdea[]): BuildIdea | null {
+  const said = text(v)?.replace(/^[`\s]+|[`\s]+$/g, '');
+  if (!said) return null;
+  const n = /^W(\d+)$/i.exec(said)?.[1];
+  return (
+    (n ? ideas[Number(n) - 1] : ideas.find((i) => i.page === said)) ?? null
+  );
+}
+
+/** A report that says the agent cannot go on. */
+function stuckOf(
+  r: Said,
+  leftAlone: BuildReport['leftAlone'],
+): Extract<BuildReport, { result: 'stuck' }> | Unread {
+  const reason = short(r.reason, BUILD_LIMITS.reason);
+  if (!reason) return { failed: 'The report says stuck without a reason.' };
+  return {
+    result: 'stuck',
+    reason,
+    tried: short(r.tried, BUILD_LIMITS.tried),
+    question: short(r.question, BUILD_LIMITS.question),
+    leftAlone,
+  };
+}
+
+/** What the builder found before it builds: what it says of the cause, with what it saw, and its plan. */
+export function readUnderstanding(
+  report: string,
+  repositories: Build['repositories'],
+  ideas: readonly BuildIdea[],
+):
+  | ({ result: 'understood' } & Pick<Understanding, 'cause' | 'saw' | 'plan'>)
+  | Extract<BuildReport, { result: 'stuck' }>
+  | Unread {
+  const r = parsed(report);
+  if (typeof r === 'string') return { failed: r };
+  if (r.result === 'stuck') return stuckOf(r, leftAloneOf(r, repositories));
+  if (r.result !== 'understood')
+    return { failed: 'The report says neither understood nor stuck.' };
+  const cause = text(r.cause);
+  if (!cause) return { failed: 'The report does not say what you found.' };
+  const saw = evidenceOf(r.saw);
+  if (saw.length === 0)
+    return { failed: 'The report does not say what you looked at and saw.' };
+  const plan = list(r.plan)
+    .flatMap((x) => {
+      const p = obj(x);
+      const part = short(p ? p.do : x, BUILD_LIMITS.part);
+      return part
+        ? [{ do: part, idea: ideaOf(p?.idea, ideas)?.page ?? null }]
+        : [];
+    })
+    .slice(0, BUILD_LIMITS.parts);
+  if (plan.length === 0) return { failed: 'The report has no plan.' };
+  return {
+    result: 'understood',
+    cause: clip(oneLine(cause), BUILD_LIMITS.cause),
+    saw,
+    plan,
+  };
+}
+
 /**
  * What the builder handed back at the end of a round: the text of its report file. It only says what the builder
  * claims; Shellie's own check and the review come after it.
  *
  * `repositories` are the build's: with one, a file left alone is in that one. Else a file named without its repository
- * has no `repo`: it is not known.
+ * has no `repo`: it is not known. `ideas` are the ways it was given: no other is taken for the source of a part.
  */
 export function readBuildReport(
   report: string,
   criteria: Build['criteria'],
   repositories: Build['repositories'],
+  ideas: readonly BuildIdea[] = [],
 ): BuildReport | Unread {
   const r = parsed(report);
   if (typeof r === 'string') return { failed: r };
@@ -118,23 +196,14 @@ export function readBuildReport(
   const unnamed = missingList(r, ['leftAlone']);
   if (unnamed) return { failed: unnamed };
   const leftAlone = leftAloneOf(r, repositories);
-  if (r.result === 'stuck') {
-    const reason = short(r.reason, BUILD_LIMITS.reason);
-    if (!reason) return { failed: 'The report says stuck without a reason.' };
-    return {
-      result: 'stuck',
-      reason,
-      tried: short(r.tried, BUILD_LIMITS.tried),
-      question: short(r.question, BUILD_LIMITS.question),
-      leftAlone,
-    };
-  }
+  if (r.result === 'stuck') return stuckOf(r, leftAlone);
   if (r.result !== 'done')
     return { failed: 'The report says neither done nor stuck.' };
 
   const missing = missingList(r, [
     'criteria',
-    'commands',
+    // A session from before `evidence` was asked was told of `commands`.
+    Array.isArray(r.commands) ? 'commands' : 'evidence',
     'unchecked',
     'answers',
   ]);
@@ -155,10 +224,41 @@ export function readBuildReport(
   const summary = text(r.summary);
   if (!summary)
     return { failed: 'The report does not say what changed and why.' };
+  const evidence = evidenceOf(r.evidence);
   return {
     result: 'done',
     criteria: done,
-    commands: shorts(r.commands, BUILD_LIMITS.command, BUILD_LIMITS.commands),
+    // An older Shellie knows only these.
+    commands: Array.isArray(r.commands)
+      ? shorts(r.commands, BUILD_LIMITS.command, BUILD_LIMITS.commands)
+      : evidence.map((e) => e.ran),
+    evidence,
+    route: list(r.route)
+      .flatMap((x) => {
+        const p = obj(x);
+        const did = short(p ? p.did : x, BUILD_LIMITS.part);
+        return did
+          ? [
+              {
+                did,
+                idea: ideaOf(p?.idea, ideas)?.page ?? null,
+                instead: short(p?.instead, BUILD_LIMITS.part),
+              },
+            ]
+          : [];
+      })
+      .slice(0, BUILD_LIMITS.parts),
+    leftOut: list(r.leftOut)
+      .flatMap((x) => {
+        const l = obj(x);
+        const idea = ideaOf(l?.idea, ideas);
+        const step = counted(l?.step);
+        const why = short(l?.why, BUILD_LIMITS.part);
+        return idea?.as === 'rule' && step && why
+          ? [{ idea: idea.page, step, why }]
+          : [];
+      })
+      .slice(0, BUILD_LIMITS.leftOut),
     unchecked: shorts(
       r.unchecked,
       BUILD_LIMITS.unchecked,

@@ -32,7 +32,7 @@ export const stepOfNow = (
 ): BuildStepKey | null =>
   now?.what === 'pulls'
     ? 'pullRequest'
-    : ((['task', 'build', 'review'] as const).find(
+    : ((['task', 'understand', 'build', 'review'] as const).find(
         (k) => b.steps[k] === 'busy',
       ) ?? null);
 
@@ -59,6 +59,7 @@ export function quietWords(n: BuildNow, at: number): string | null {
       return limit
         ? `${head} They may take ${limit}; then Shellie ends them and goes on.`
         : head;
+    case 'understand':
     case 'agent':
     case 'review': {
       if (n.quietMs !== null)
@@ -83,7 +84,8 @@ export function lastOfAgent(
     did: null,
     said: null,
   };
-  if (!['agent', 'tidy', 'review'].includes(now.what)) return last;
+  if (!['understand', 'agent', 'tidy', 'review'].includes(now.what))
+    return last;
   for (const l of lines.toReversed()) {
     if (l.who === 'shellie' || l.at === null || l.at < now.since) break;
     if (l.kind === 'did' || l.kind === 'said') last[l.kind] ??= l.text;

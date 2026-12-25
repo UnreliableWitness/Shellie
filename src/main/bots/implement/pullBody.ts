@@ -13,6 +13,8 @@ export const MADE_BY = 'Made by the Implementer, by Shellie.';
 const PART = 260;
 const SUMMARY = 700;
 const LINES = 5;
+/** What was run is shorter than what it showed. */
+const RAN = 120;
 
 /** A list of at most `LINES`, and how many more there are. */
 const listed = (xs: string[]): string[] => [
@@ -58,6 +60,9 @@ export function pullBody(
       (f) =>
         `${f.file ? `${plain(f.file, 120)}${f.line ? ` line ${f.line}` : ''}: ` : ''}${plain(f.says, PART)}`,
     );
+  const evidence = (report?.evidence ?? []).map(
+    (e) => `${plain(e.ran, RAN)}: ${plain(e.saw, PART)}`,
+  );
   const unchecked = (report?.unchecked ?? []).map((u) => plain(u, PART));
 
   /** In the order they are read; `keep` is the order in which they get room. */
@@ -74,17 +79,23 @@ export function pullBody(
         : '',
     },
     {
+      keep: 4,
+      text: evidence.length
+        ? `## What was run and seen\n${listed(evidence).join('\n')}`
+        : '',
+    },
+    {
       keep: 3,
       text: unchecked.length
         ? `## Not checked\n${listed(unchecked).join('\n')}`
         : '',
     },
     {
-      keep: 4,
+      keep: 5,
       text: tests.length ? `## Tests\n${listed(tests).join('\n')}` : '',
     },
     {
-      keep: 5,
+      keep: 6,
       text: notes.length
         ? `## Notes of the review\n${listed(notes).join('\n')}`
         : '',

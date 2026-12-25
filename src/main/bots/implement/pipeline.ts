@@ -4,21 +4,29 @@ import {
   failedChecks,
   holdsLane,
   isUnbilled,
+  isUnderstanding,
   mustFix,
   openTidy,
   roundsOf,
   uncheckedHere,
   uncommitted,
   type Build,
+  type BuildIdea,
   type BuildRound,
   type CheckOutcome,
   type ReviewReport,
   type Tidy,
   type TidyLeft,
+  type Understanding,
 } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
-import { readBuildReport, readReview, readTidyReport } from './buildReport';
+import {
+  readBuildReport,
+  readReview,
+  readTidyReport,
+  readUnderstanding,
+} from './buildReport';
 import type { NotAside } from './tidyBack';
 
 /** How a step ended, with the reason in plain words when it did not end well. */
@@ -52,8 +60,19 @@ export type Heard = {
   used: (total: { tokens: number; eur: number | null }) => Promise<void>;
 };
 
-/** What the builder is asked: `nextRoundPrompt` when it goes on in a session, else `buildPrompt`. */
+/** What the builder is asked before it builds: `understandOnPrompt` when it goes on in a session, else `understandPrompt`. */
+export type UnderstandAsk = Pick<
+  BuildAsk,
+  'resume' | 'refused' | 'cutOff' | 'replies' | 'timeLeftMs'
+>;
+
+/**
+ * What the builder is asked: `buildOnPrompt` in the session that just looked for the cause, `nextRoundPrompt` when it
+ * goes on in another, else `buildPrompt`.
+ */
 export type BuildAsk = {
+  /** The session knows what is going on, and is to build now. */
+  begins: boolean;
   /** The session to go on in; null starts a new one. */
   resume: string | null;
   /** The round with what is left to do: the one before this, or for a new session the last one that was checked. */
@@ -145,6 +164,15 @@ export interface PipelineSteps {
     build: Build,
     signal: AbortSignal,
   ) => Promise<Pick<Build, 'baseline' | 'before'>>;
+  /** The ways of working the task was given, as the reports name them. None when they cannot be read. */
+  ideas: (build: Build) => Promise<BuildIdea[]>;
+  /** The builder looks for the cause and makes a plan, in the session it then builds in. */
+  understand: (
+    build: Build,
+    ask: UnderstandAsk,
+    heard: Heard,
+    signal: AbortSignal,
+  ) => Promise<AgentEnd>;
   build: (
     build: Build,
     ask: BuildAsk,
@@ -182,6 +210,8 @@ type Run = {
 
 /** How long the builder may work on one round, over all its calls. */
 export const BUILD_ROUND_MS = 90 * 60_000;
+/** How long it may look for the cause before that, over all its calls in a round. */
+export const UNDERSTAND_MS = 30 * 60_000;
 /** How long one review may take. */
 export const REVIEW_MS = 20 * 60_000;
 /** How long the agent may tidy up its change, over all its calls. */
@@ -237,7 +267,8 @@ function nextStep(run: Run): Promise<void> {
   const round = b.rounds.at(-1);
   if (b.step === 'build') {
     if (!round || round.endedAt !== null) return beginRound(run);
-    return round.report ? check(run) : buildRound(run);
+    if (round.report) return check(run);
+    return looksFirst(b) ? understand(run) : buildRound(run);
   }
   if (round?.review) return finish(run, round.review);
   switch (openTidy(b)?.at) {
@@ -343,6 +374,7 @@ const stuck = (
   run: Run,
   why: { reason: string; question: string | null },
   round: Partial<BuildRound> = {},
+  change: Partial<Build> = {},
 ): Promise<void> => {
   const at = nowOf(run);
   return saveRound(
@@ -350,6 +382,7 @@ const stuck = (
     { ...round, endedAt: lastRound(run).endedAt ?? at },
     {
       ...MOVED,
+      ...change,
       state: 'stuck',
       stuck: {
         reason: clip(why.reason, BUILD_LIMITS.reason),
@@ -506,6 +539,135 @@ function whatFailed(r: BuildRound): string {
   return says.join(' ');
 }
 
+// Before the first change: the builder looks for the cause and makes a plan
+
+/** Once per build, before its first round builds; a build from before there was such a step goes on without it. */
+function looksFirst(b: Build): boolean {
+  if (b.understanding) return isUnderstanding(b);
+  const [round, ...later] = b.rounds;
+  return later.length === 0 && round.session === null && round.workedMs === 0;
+}
+
+const NOT_KNOWN: Understanding = {
+  at: 'working',
+  came: null,
+  round: 0,
+  refused: null,
+  cause: null,
+  saw: [],
+  plan: [],
+};
+
+async function understand(run: Run): Promise<void> {
+  if (!run.build.understanding) {
+    const ideas = await run.steps.ideas(run.build);
+    run.signal.throwIfAborted();
+    await save(run, { ideas, understanding: NOT_KNOWN });
+  }
+  const { session, failedResumes, understandMs = 0 } = lastRound(run);
+  if (understandMs >= UNDERSTAND_MS) return buildAnyway(run, 'time');
+  const anew = session !== null && failedResumes >= FAILED_RESUMES;
+  let resumed = !anew && session !== null;
+  let end = await callToUnderstand(run, anew ? null : session);
+  if (end.end === 'session-gone' && !run.signal.aborted) {
+    resumed = false;
+    end = await callToUnderstand(run, null);
+  }
+  if (end.end !== 'report') run.signal.throwIfAborted();
+  switch (end.end) {
+    case 'report':
+      run.cutOff = false;
+      return takeUnderstanding(run, end.text);
+    case 'timeout':
+      return buildAnyway(run, 'time');
+    case 'failed':
+      return saveRound(
+        run,
+        resumed ? { failedResumes: failedResumes + 1 } : {},
+        failed(run, end.reason),
+      );
+    default:
+      return otherEnd(run, end);
+  }
+}
+
+/** It is over, and the same round goes on to build. */
+const understood = (run: Run, found: Partial<Understanding>): Promise<void> => {
+  run.cutOff = false;
+  return saveRound(
+    run,
+    { failedResumes: 0 },
+    {
+      ...MOVED,
+      understanding: {
+        ...(run.build.understanding ?? NOT_KNOWN),
+        ...found,
+        at: 'over',
+        round: run.build.rounds.length,
+        refused: null,
+      },
+    },
+  );
+};
+/** Looking came to nothing: that is no reason not to build. */
+const buildAnyway = (run: Run, came: 'time' | 'refused'): Promise<void> =>
+  understood(run, { came });
+
+async function takeUnderstanding(run: Run, text: string): Promise<void> {
+  const { repositories, ideas = [], understanding = NOT_KNOWN } = run.build;
+  const found = readUnderstanding(text, repositories, ideas);
+  if ('failed' in found) {
+    // An agent that was stopped had no time to write a good one.
+    run.signal.throwIfAborted();
+    if (understanding.refused !== null) return buildAnyway(run, 'refused');
+    return saveRound(
+      run,
+      { failedResumes: 0 },
+      {
+        fullLimits: 0,
+        understanding: { ...understanding, refused: found.failed },
+      },
+    );
+  }
+  if (found.result === 'stuck')
+    return stuck(
+      run,
+      found,
+      { report: found, failedResumes: 0 },
+      { understanding: { ...understanding, refused: null } },
+    );
+  const { cause, saw, plan } = found;
+  return understood(run, { came: 'understood', cause, saw, plan });
+}
+
+async function callToUnderstand(
+  run: Run,
+  resume: string | null,
+): Promise<AgentEnd> {
+  const { understandMs = 0 } = lastRound(run);
+  const ask: UnderstandAsk = {
+    resume,
+    refused: run.build.understanding?.refused ?? null,
+    cutOff: run.cutOff,
+    replies: run.build.replies,
+    timeLeftMs: Math.max(0, UNDERSTAND_MS - understandMs),
+  };
+  const clock = clockOf(run, ask.timeLeftMs);
+  const end = await callAgent(
+    run,
+    'build',
+    (session) =>
+      resume === null ? { session, failedResumes: 0 } : { session },
+    (heard, signal) =>
+      run.steps.understand(run.build, ask, clock.listen(heard), signal),
+  );
+  await saveRound(run, {
+    understandMs: understandMs + clock.worked(end),
+    callAt: null,
+  });
+  return end;
+}
+
 async function buildRound(run: Run): Promise<void> {
   const { session, failedResumes, workedMs } = lastRound(run);
   if (workedMs >= BUILD_ROUND_MS) return timeOver(run);
@@ -570,7 +732,13 @@ async function callBuilder(
       : round.refused === null
         ? previous
         : null;
+  const { understanding } = run.build;
   const ask: BuildAsk = {
+    begins:
+      resume !== null &&
+      round.refused === null &&
+      understanding?.at === 'over' &&
+      understanding.round === rounds.length,
     resume,
     last,
     refused: round.refused ?? previous?.refused ?? null,
@@ -634,8 +802,8 @@ function clockOf(run: Run, leftMs: number) {
 }
 
 async function takeBuildReport(run: Run, text: string): Promise<void> {
-  const { criteria, repositories } = run.build;
-  const report = readBuildReport(text, criteria, repositories);
+  const { criteria, repositories, ideas } = run.build;
+  const report = readBuildReport(text, criteria, repositories, ideas);
   if ('failed' in report) {
     // An agent that was stopped had no time to write a good one.
     run.signal.throwIfAborted();

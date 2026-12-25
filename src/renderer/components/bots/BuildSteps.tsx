@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/buildView';
 import { plural } from '../../format';
 import { HelpTip } from '../ui';
+import { EvidenceList, IdeaOf } from './BuildRoute';
 import { inSentence } from './botWords';
 import {
   buildStepRows,
@@ -81,6 +82,15 @@ const StepMinutesTip = ({
   tidied: boolean;
 }) => {
   const isReview = row.key === 'review';
+  if (row.key === 'understand')
+    return (
+      <HelpTip label={`the minutes of ${row.name}`}>
+        <p>
+          <strong>Minutes</strong> are how long the builder looked for what is
+          going on before it built. The time the build waited is not in it.
+        </p>
+      </HelpTip>
+    );
   return (
     <HelpTip label={`the minutes of ${row.name}`}>
       <p>
@@ -151,6 +161,32 @@ const BEFORE: Record<BuildTestView['result'], string> = {
   'no-command': 'Shellie knows no test command here.',
   'not-run': 'The tests were not run.',
 };
+
+/** What it found before it built, what shows that, and its plan. */
+function UnderstoodDetails({ b }: { b: BuildView }) {
+  const u = b.understanding;
+  if (!u?.cause) return null;
+  return (
+    <>
+      <p className="build-says">{u.cause}</p>
+      <section aria-label="What it ran and saw" className="build-part">
+        <h4>What it ran and saw</h4>
+        <EvidenceList of={u.saw} />
+      </section>
+      <section aria-label="Its plan" className="build-part">
+        <h4>Its plan</h4>
+        <ol className="build-list">
+          {u.plan.map((p, i) => (
+            <li key={i}>
+              <span>{p.do}</span>
+              <IdeaOf idea={p.idea} />
+            </li>
+          ))}
+        </ol>
+      </section>
+    </>
+  );
+}
 
 /** Every round, the latest first: what the builder said and what Shellie found when it looked for itself. */
 function BuiltDetails({ b }: { b: BuildView }) {
@@ -359,7 +395,7 @@ function SoFar({ b, hasUse }: { b: BuildView; hasUse: boolean }) {
 }
 
 /**
- * The five steps of a build with what goes on now, and the log of it, on its run's page and in its task. While this is
+ * The steps of a build with what goes on now, and the log of it, on its run's page and in its task. While this is
  * on screen, what goes on comes in by itself.
  */
 export function BuildSteps({
@@ -391,7 +427,11 @@ export function BuildSteps({
   const more: Record<BuildStepKey, ReactNode> = {
     clear,
     task: b.steps.task === 'done' ? <TaskDetails b={b} /> : null,
-    build: b.rounds.length > 0 ? <BuiltDetails b={b} /> : null,
+    understand: b.understanding?.cause ? <UnderstoodDetails b={b} /> : null,
+    build:
+      b.rounds.length > 0 && b.steps.build !== 'todo' ? (
+        <BuiltDetails b={b} />
+      ) : null,
     review: b.rounds.some((r) => r.review.finished) ? (
       <ReviewedDetails b={b} />
     ) : null,

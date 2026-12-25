@@ -154,3 +154,12 @@ C can be built before there is a record; it stays switched off until there is on
 - An item's figures have no part for dreaming: that cost is filed under the project, not under the item.
 - An item the tracker says is started counts as being built, also without a task here.
 - Open items count when they were made in the last 90 days.
+
+## As built, release B
+
+Built in parts: first Understand, evidence and the route; then tidying up as a pinned way; then the test on the past.
+
+- Understand is a call of its own in the session that then builds. When it comes to nothing in 30 minutes, the build goes
+  on without it.
+- A bot is given at most one way that is worth trying. That holds for every bot, not only the Implementer.
+- The route is the builder's own word, and the Bot tab says so.

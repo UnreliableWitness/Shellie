@@ -18,6 +18,7 @@ import {
   aReview,
   aRound,
   aTest,
+  anUnderstanding,
 } from '../../main/test-helpers/build';
 import { implementerCard, implementRun, botsView } from './botFixtures';
 
@@ -127,6 +128,27 @@ const REPORT = aDone({
       proof: 'Read in the code, no test',
     },
   ],
+  evidence: [
+    {
+      ran: 'npx vitest run src/basket.test.ts',
+      saw: 'The new test failed before the change (discount null) and passes now, with 12 others.',
+    },
+  ],
+  route: [
+    {
+      did: 'Wrote a test that fails first.',
+      idea: 'wiki/way-basket.md',
+      instead: null,
+    },
+    {
+      did: 'Kept the code on the basket and worked the discount out there.',
+      idea: null,
+      instead: 'The way fixes the screen; the total is wrong in the API too.',
+    },
+  ],
+  leftOut: [
+    { idea: 'wiki/way-money.md', step: 3, why: 'There is no invoice here.' },
+  ],
   summary:
     'The discount was dropped because editing a line made a new basket without its code. The basket now keeps the code and works the discount out again.',
   unchecked: [
@@ -202,7 +224,39 @@ const ROUNDS = [
     review: REVIEW,
   }),
 ];
+const LOOKED: Partial<Build> = {
+  ideas: [
+    {
+      page: 'wiki/way-money.md',
+      when: 'an amount changes',
+      as: 'rule',
+      ended: 0,
+      good: 0,
+    },
+    {
+      page: 'wiki/way-basket.md',
+      when: 'the basket shows a wrong total',
+      as: 'worked',
+      ended: 6,
+      good: 5,
+    },
+  ],
+  understanding: anUnderstanding({
+    cause: 'Editing a line makes a new basket, and its code is not copied.',
+    saw: [
+      {
+        ran: 'src/basket.ts',
+        saw: 'editLine() returns a basket without code.',
+      },
+    ],
+    plan: [
+      { do: 'Prove it with a test.', idea: 'wiki/way-basket.md' },
+      { do: 'Keep the code on the basket.', idea: null },
+    ],
+  }),
+};
 const READY: Partial<Build> = {
+  ...LOOKED,
   step: 'pull-request',
   state: 'ready',
   rounds: ROUNDS,
@@ -293,6 +347,19 @@ const TIDYING: NonNullable<Build['tidy']> = {
 const SAMPLES = {
   /** Board 1 and 4. */
   building: () => sample({ rounds: [OPEN_ROUND] }),
+  /** It looks for the cause; nothing is built yet. */
+  understanding: () =>
+    sample({
+      ...LOOKED,
+      understanding: anUnderstanding({
+        at: 'working',
+        came: null,
+        cause: null,
+        saw: [],
+        plan: [],
+      }),
+      rounds: [OPEN_ROUND],
+    }),
   settingUp: () =>
     sample({ step: 'task', setUp: false, started: false, baseline: [] }),
   /** Its setup was cut off by a pause after some minutes, and goes on. */

@@ -1,5 +1,6 @@
 /** Which of a brain's ways of working an agent is given for a piece of work, and the words it gets them in. */
 import { stringify } from 'yaml';
+import type { BuildIdea } from '../../../shared/botBuild';
 import { oneLine } from '../../../shared/text';
 import {
   cleanSteps,
@@ -117,7 +118,7 @@ function fitting(
  * fit best then go by the cost of their work beside like work, and by its time where that is the same. The first
  * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong
  * match never cuts a weaker one of an earlier state. A bot gets no way whose page was not read as steps: what such a
- * text reaches cannot be told.
+ * text reaches cannot be told, and at most one that is worth trying.
  */
 export function waysFor(
   ways: WayRow[],
@@ -126,10 +127,34 @@ export function waysFor(
 ): GivenWay[] {
   const words = rankWords(texts);
   const read = o.bot ? ways.filter((w) => !w.loose) : ways;
-  return ORDER.flatMap((state) => fitting(read, words, state))
+  const fits = ORDER.flatMap((state) => fitting(read, words, state));
+  // Without trying one a new way never gets a record; with more at once nobody could tell which of them did it.
+  const tried = fits.find((w) => w.as === 'try');
+  return (o.bot ? fits.filter((w) => w.as !== 'try' || w === tried) : fits)
     .slice(0, GIVEN)
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
+
+/** The ways a bot's task was given, as its pages and its reports name them; one that is gone by now is left out. */
+export const ideasOf = (
+  ways: readonly Pick<WayRow, 'page' | 'when' | 'state' | 'record'>[],
+  given: readonly { page: string }[],
+): BuildIdea[] =>
+  given.flatMap(({ page }) => {
+    const w = ways.find((x) => x.page === page);
+    const state = ORDER.find((s) => s === w?.state);
+    if (!w || !state) return [];
+    const { good, mixed, bad } = w.record;
+    return [
+      {
+        page,
+        when: whenOf(withoutHidden(w.when)),
+        as: KIND[state],
+        ended: good + mixed + bad,
+        good,
+      },
+    ];
+  });
 
 const TITLE = '### Ways of working that fit this work';
 /** A person pinned these: they bind. */

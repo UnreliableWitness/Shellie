@@ -13,7 +13,7 @@ import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import { finishWaitsWords } from '../../../shared/buildView';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
-import { aDone, aReview } from '../../test-helpers/build';
+import { aDone, aReview, FOUND } from '../../test-helpers/build';
 import { buildApp, waitUntil } from '../../test-helpers/buildApp';
 import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
 import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
@@ -71,7 +71,7 @@ describe('the lane in the app', () => {
     await server.close();
   });
 
-  type Kind = 'clear' | 'build' | 'tidy' | 'review';
+  type Kind = 'clear' | 'understand' | 'build' | 'tidy' | 'review';
   const app = async (
     o: {
       shadow?: boolean;
@@ -104,7 +104,9 @@ describe('the lane in the app', () => {
         : report.includes(`${path.sep}build${path.sep}`)
           ? x.input.includes('go over the change once and tidy it up')
             ? 'tidy'
-            : 'build'
+            : x.input.includes('Do not build yet')
+              ? 'understand'
+              : 'build'
           : 'clear';
       seen.calls.push({ kind, cwd: x.cwd, env: { ...x.env } });
       const text = {
@@ -115,6 +117,7 @@ describe('the lane in the app', () => {
           approach: 'A new file.',
           questions: [],
         },
+        understand: FOUND,
         build: aDone({
           criteria: [
             { criterion: 1, did: 'Adds total.mjs.', proof: 'A new test.' },
@@ -235,7 +238,7 @@ describe('the lane in the app', () => {
     );
     const [b] = s.builds.all('c1');
     const task = a.taskOf(b)!;
-    expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+    expect(kinds(a)).toEqual(['clear', 'understand', 'build', 'review']);
     expect(git(task.worktreePath!, 'log', '--format=%s', '-1').trim()).toBe(
       'Add the total',
     );
@@ -245,7 +248,7 @@ describe('the lane in the app', () => {
     expect(task.botSessions).toEqual(
       expect.arrayContaining([b.rounds[0].session, b.rounds[0].reviewSession]),
     );
-    expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(2000);
+    expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(3000);
     expect(s.store.runs('c1')).toHaveLength(1);
     expect(s.store.runs('c1')[0].tokens).toBe(1000);
     // The agents work outside the bots' folder, whose use is counted by the folder.
@@ -308,7 +311,13 @@ describe('the lane in the app', () => {
       const [b] = s.builds.all('c1');
       const wt = a.taskOf(b)!.worktreePath!;
       // The stand-in keeps no sessions, so it is a new one: with what that needs to know.
-      expect(kinds(a)).toEqual(['clear', 'build', 'tidy', 'review']);
+      expect(kinds(a)).toEqual([
+        'clear',
+        'understand',
+        'build',
+        'tidy',
+        'review',
+      ]);
       expect(b.tidy).toMatchObject({ at: 'over', came, stayed: null });
       expect(git(wt, 'log', '--format=%s', '-1').trim()).toBe(last);
       expect(git(wt, 'status', '--porcelain')).toBe('');
@@ -320,7 +329,7 @@ describe('the lane in the app', () => {
       );
       expect(tidied.cwd).toBe(built.cwd);
       expect(a.taskOf(b)?.botSessions).toContain(b.rounds[0].session);
-      expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(3000);
+      expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(4000);
       await s.bots.quit();
     },
     60_000,
@@ -375,10 +384,13 @@ describe('the lane in the app', () => {
       'Starting the work item',
       'The tests before the change in web: ',
       'Round 1 of at most 3 begins',
+      'The builder looks for what is going on',
+      'The builder found what is going on',
+      // The stand-in keeps none.
+      'Its conversation is gone',
       'The builder works, stopped',
       'It was stopped, and goes on later',
       'It goes on',
-      // The stand-in keeps none.
       'Its conversation is gone',
       'The builder works',
       'The builder says it is done',
@@ -604,12 +616,12 @@ describe('the lane in the app', () => {
   it('runs a check beside a build, and what the build used is not in the limit of the project', async () => {
     const a = await app();
     a.held.on = true;
-    // The first check used 1000 and the build 900 by now; together they would leave nothing.
+    // The first check used 1000 and the build 1900 by now; together they would leave nothing.
     a.settings.bots.projects.c1.limit = { kind: 'tokens', perDay: 1500 };
     const s = await a.start();
     await s.tick();
     await waitUntil(
-      () => s.builds.usedToday('implementer', 'c1').tokens === 900,
+      () => s.builds.usedToday('implementer', 'c1').tokens === 1900,
     );
     ado.add(8, { 'System.Tags': 'size-l' });
     expect(s.lane.busy()).toBe(true);
@@ -754,7 +766,7 @@ describe('the lane in the app', () => {
     const two = await a.start();
     await waitUntil(() => two.builds.get(id)?.waitsFor === 'person');
     expect(two.builds.get(id)?.reason).toContain('web is public');
-    expect(kinds(a)).toEqual(['clear', 'build']);
+    expect(kinds(a)).toEqual(['clear', 'understand', 'build']);
     await two.bots.quit();
   }, 60_000);
 
@@ -843,7 +855,7 @@ describe('the lane in the app', () => {
         { itemId: 8, state: 'busy', does: 'checks it' },
       ]);
       await ready(s, 8);
-      expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+      expect(kinds(a)).toEqual(['clear', 'understand', 'build', 'review']);
       const [b] = s.builds.all('c1');
       expect(b).toMatchObject({ practising: false, person: true });
       expect(ado.tags(8)).toContain(`implementer-working-${markOf(b.runId)}`);
@@ -1012,7 +1024,7 @@ describe('the lane in the app', () => {
       ).catch(() => {
         throw new Error(`After the settings changed: ${went()}`);
       });
-      expect(kinds(a)).toEqual(['clear', 'build', 'review']);
+      expect(kinds(a)).toEqual(['clear', 'understand', 'build', 'review']);
       await s.bots.quit();
     }, 240_000);
   });

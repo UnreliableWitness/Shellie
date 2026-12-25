@@ -7,7 +7,7 @@ import {
   type WayRow,
   type WayUse,
 } from '../../../shared/ways';
-import { botWayPage, waysFor, waysText } from './offer';
+import { botWayPage, ideasOf, waysFor, waysText } from './offer';
 
 const steps = (what: string): WayRow['steps'] => [
   { do: what, needs: '', outside: false },
@@ -107,7 +107,32 @@ describe('waysFor', () => {
       waysFor(ways, ['Fix the billing export'], { bot: true }).map(
         (w) => w.page,
       ),
-    ).toEqual(order);
+      // A bot tries one at a time.
+    ).toEqual(order.slice(0, -1));
+  });
+
+  it('names the ways a bot was given, without one that is gone', () => {
+    const ways = [
+      way('a', {
+        state: 'pinned',
+        record: { ...way('x').record, good: 5, mixed: 1, bad: 0, open: 2 },
+      }),
+      way('b', { state: 'removed' }),
+    ];
+    expect(
+      ideasOf(
+        ways,
+        ['a', 'b', 'c'].map((n) => ({ page: `wiki/way-${n}.md` })),
+      ),
+    ).toEqual([
+      {
+        page: 'wiki/way-a.md',
+        when: ways[0].when,
+        as: 'rule',
+        ended: 6,
+        good: 5,
+      },
+    ]);
   });
 
   it('gives the faster first of proven ways that cost the same', () => {

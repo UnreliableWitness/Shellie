@@ -1012,15 +1012,15 @@ describe('the task of a build', () => {
       { build: 'b1' },
     );
     await setup.setupDone(built.id, x.never);
-    for (const id of [own.id, built.id]) {
-      expect(x.task(id).ways).toHaveLength(2);
-      expect(x.task(id).ways).toEqual(
-        expect.arrayContaining([
-          { page: 'wiki/way-coupon.md', steps: 2, full: true },
-          { page: 'wiki/way-refund.md', steps: 1, full: true },
-        ]),
-      );
-    }
+    const both = [
+      { page: 'wiki/way-coupon.md', steps: 2, full: true },
+      { page: 'wiki/way-refund.md', steps: 1, full: true },
+    ];
+    expect(x.task(own.id).ways).toHaveLength(2);
+    expect(x.task(own.id).ways).toEqual(expect.arrayContaining(both));
+    // Nobody knows yet how these do: a bot tries one at a time.
+    expect(x.task(built.id).ways).toHaveLength(1);
+    expect(both).toContainEqual(x.task(built.id).ways?.[0]);
   });
 
   /** The only task has these ways from an earlier setup by the time its brief is written. */
