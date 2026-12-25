@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DELETED_HASH } from '../../shared/review';
@@ -300,6 +300,29 @@ describe('listFiles edge cases', () => {
     expect(files).toHaveLength(1);
     expect(files[0]).toMatchObject({ path: 'sub', binary: true });
     expect(files[0].hash).toBe(git(sub, 'rev-parse', 'HEAD').trim());
+  });
+
+  it('does not ask git to hash what is no file: a link to nowhere', async () => {
+    const repo = makeRepo();
+    const base = git(repo, 'rev-parse', 'HEAD').trim();
+    writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    writeFileSync(path.join(repo, 'b.txt'), 'b\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'two files');
+    writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+    rmSync(path.join(repo, 'b.txt'));
+    symlinkSync('nowhere', path.join(repo, 'b.txt'));
+    const spy = vi.spyOn(client, 'run');
+    const files = await listFiles(client, repo, { from: base, to: null });
+    const hashed = spy.mock.calls
+      .filter(([, args]) => args.includes('hash-object'))
+      .map(([, args]) => args.slice(args.indexOf('--') + 1));
+    spy.mockRestore();
+    expect(files.map((f) => [f.path, f.hash === ''])).toEqual([
+      ['a.txt', false],
+      ['b.txt', true],
+    ]);
+    expect(hashed).toEqual([['a.txt']]);
   });
 
   it('survives a file that cannot be hashed', async () => {

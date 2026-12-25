@@ -144,6 +144,22 @@ it('has no head before the first commit', async () => {
   expect(await headOfFolder(git, empty)).toBe('');
 });
 
+it('has no head in a folder that is in no repository, without asking git', async () => {
+  // a brain shared through a synced folder, or not shared at all
+  const plain = path.join(root, 'plain');
+  await fs.mkdir(plain);
+  const run = vi.spyOn(git, 'run');
+  expect(await headOfFolder(git, plain)).toBe('');
+  expect(await headOfFolder(git, path.join(root, 'gone'))).toBe('');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('asks git for the head of a folder inside a repository, as git would find it', async () => {
+  const inside = path.join(dir, 'pages');
+  await fs.mkdir(inside);
+  expect(await headOfFolder(git, inside)).toBe(await head(dir));
+});
+
 it('asks git in a repo that keeps its refs as a reftable', async (ctx) => {
   const rt = path.join(root, 'reftable');
   const made = await git

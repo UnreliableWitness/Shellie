@@ -58,6 +58,18 @@ function gitSamples(): [string, string, number][] {
   return out;
 }
 
+/** The `git.ms` samples recorded since the last call, as their properties (op, outcome, errorClass). */
+function gitReasons(): unknown[] {
+  const out: unknown[] = [];
+  perf.report({
+    ...NoopTelemetry,
+    metric: (name, _value, props) => {
+      if (name === 'git.ms') out.push(props);
+    },
+  });
+  return out;
+}
+
 describe('GitClient', () => {
   it('returns toplevel and commonDir in native path form', async () => {
     const c = new GitClient();
@@ -69,51 +81,26 @@ describe('GitClient', () => {
     spy.mockRestore();
   });
 
-  it('worktreeRemove retries while Windows still holds the folder', async () => {
+  it('worktreeRemove asks git once: it drops a held folder’s registration, so a second try could only say "is not a working tree"', async () => {
     const waits: number[] = [];
     const c = new GitClient(async (ms) => {
       waits.push(ms);
     });
     let calls = 0;
     const spy = vi.spyOn(c, 'run').mockImplementation(async (_cwd, args) => {
+      if (args.includes('list')) return 'worktree /repo\n\n';
       calls++;
-      if (calls === 1)
-        throw new GitError(
-          args,
-          "error: failed to delete 'C:/w': Permission denied",
-          128,
-        );
-      if (calls === 2)
-        throw new GitError(
-          args,
-          "error: failed to delete 'C:/w': Directory not empty",
-          128,
-        );
-      return '';
-    });
-    await c.worktreeRemove('/repo', '/w', true);
-    expect(calls).toBe(3);
-    expect(waits).toEqual([50, 100]);
-    spy.mockRestore();
-  });
-
-  it('worktreeRemove keeps retrying for about 5 s before giving up', async () => {
-    const waits: number[] = [];
-    const c = new GitClient(async (ms) => {
-      waits.push(ms);
-    });
-    const spy = vi.spyOn(c, 'run').mockImplementation(async (_cwd, args) => {
       throw new GitError(
         args,
         "error: failed to delete 'C:/w': Permission denied",
-        128,
+        255,
       );
     });
     await expect(c.worktreeRemove('/repo', '/w', true)).rejects.toThrow(
       /Permission denied/,
     );
-    expect(waits).toEqual([50, 100, 200, 400, 800, 1600, 1850]);
-    expect(waits.reduce((a, b) => a + b, 0)).toBe(5000);
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
     spy.mockRestore();
   });
 
@@ -132,14 +119,9 @@ describe('GitClient', () => {
     spy.mockRestore();
   });
 
-  it('worktreeRemove counts one git.ms sample per call, not per retry', async () => {
+  it('worktreeRemove counts one git.ms sample per call', async () => {
     const c = new GitClient(async () => undefined);
-    let calls = 0;
-    const spy = vi.spyOn(c, 'run').mockImplementation(async (_cwd, args) => {
-      if (++calls <= 2)
-        throw new GitError(args, 'error: Permission denied', 128);
-      return '';
-    });
+    const spy = vi.spyOn(c, 'run').mockResolvedValue('');
     gitSamples();
     await c.worktreeRemove('/repo', '/w', true);
     expect(gitSamples()).toEqual([['worktree remove', 'ok', 1]]);
@@ -150,6 +132,61 @@ describe('GitClient', () => {
     await expect(c.worktreeRemove('/repo', '/w', true)).rejects.toThrow();
     expect(gitSamples()).toEqual([['worktree remove', 'failed', 1]]);
     spy.mockRestore();
+  });
+
+  it('worktreeRemove of a held folder fails and counts as that, not as git no longer knowing the folder', async () => {
+    // Real git drops the registration even when it could not delete the folder: a later try says this.
+    const c = new GitClient(async () => undefined);
+    let calls = 0;
+    const spy = vi.spyOn(c, 'run').mockImplementation(async (_cwd, args) => {
+      if (args.includes('list')) return 'worktree /repo\n\n';
+      throw ++calls === 1
+        ? new GitError(
+            args,
+            "error: failed to delete 'C:/w': Permission denied",
+            255,
+          )
+        : new GitError(args, "fatal: 'C:/w' is not a working tree", 128);
+    });
+    gitReasons();
+    await expect(c.worktreeRemove('/repo', '/w', true)).rejects.toThrow(
+      /Permission denied/,
+    );
+    expect(calls).toBe(1);
+    expect(gitReasons()).toEqual([
+      { op: 'worktree remove', outcome: 'failed', errorClass: 'ebusy' },
+    ]);
+
+    // A later removal of what is left: git never knew of a held folder then, and says only that.
+    await expect(c.worktreeRemove('/repo', '/w', true)).rejects.toThrow(
+      /not a working tree/,
+    );
+    expect(gitReasons()).toEqual([
+      {
+        op: 'worktree remove',
+        outcome: 'failed',
+        errorClass: 'not-a-worktree',
+      },
+    ]);
+    spy.mockRestore();
+  });
+
+  it('toplevel outside a repository is an answer in git.ms, a config key that is not set too', async () => {
+    const outside = os.tmpdir();
+    const repo = makeRepo();
+    gitReasons();
+    expect(await client.toplevel(outside)).toBeNull();
+    await expect(
+      client.run(repo, ['config', '--get', 'shellie.never-set']),
+    ).rejects.toThrow();
+    await expect(
+      client.run(outside, ['rev-parse', '--git-dir']),
+    ).rejects.toThrow();
+    expect(gitReasons()).toEqual([
+      { op: 'rev-parse', outcome: 'expected', errorClass: 'not-a-repo' },
+      { op: 'config', outcome: 'expected', errorClass: 'no' },
+      { op: 'rev-parse', outcome: 'failed', errorClass: 'not-a-repo' },
+    ]);
   });
 
   it('currentBranch on a missing folder records no failed git.ms', async () => {
@@ -880,10 +917,69 @@ describe('GitClient worktree helpers', () => {
     rmSync(path.join(wt, '.git'));
     git(repo, 'worktree', 'prune');
     expect(await client.worktreeList(repo)).toHaveLength(1);
+    gitReasons();
     await client.worktreeRemove(repo, wt, true);
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(`${repo}.worktrees`)).toBe(true);
+    // Git is not asked to remove what it already let go of: it could only fail (#498).
+    expect(
+      (gitReasons() as { op: string }[]).filter(
+        (r) => r.op === 'worktree remove',
+      ),
+    ).toEqual([]);
   });
+
+  it('worktreeRemove deletes what git left in <repo>.worktrees with its .git file: git stops at the first entry it cannot delete (#498)', async () => {
+    const repo = makeRepo();
+    const wt = path.join(`${repo}.worktrees`, 'stub');
+    git(repo, 'worktree', 'add', '-q', '-b', 'stub', wt);
+    writeFileSync(path.join(wt, 'left.txt'), 'x');
+    // The registration is gone, the `.git` file that names it is not.
+    rmSync(path.join(repo, '.git', 'worktrees'), { recursive: true });
+    expect(await client.worktreeList(repo)).toHaveLength(1);
+    gitReasons();
+    await client.worktreeRemove(repo, wt, true);
+    expect(existsSync(wt)).toBe(false);
+    expect(
+      (gitReasons() as { op: string }[]).filter(
+        (r) => r.op === 'worktree remove',
+      ),
+    ).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'worktreeRemove of a folder git could not delete: one failed call, then the folder goes without git once it is free (#498)',
+    async () => {
+      const repo = makeRepo();
+      const wt = path.join(`${repo}.worktrees`, 'held');
+      git(repo, 'worktree', 'add', '-q', '-b', 'held', wt);
+      // The nearest thing to a file a process holds on Windows: a folder nothing may be deleted from.
+      const locked = path.join(wt, 'bin');
+      mkdirSync(locked);
+      writeFileSync(path.join(locked, 'app.dll'), 'x');
+      chmodSync(locked, 0o555);
+      const c = new GitClient(async () => undefined);
+      const removals = () =>
+        (gitReasons() as { op: string }[]).filter(
+          (r) => r.op === 'worktree remove',
+        );
+      try {
+        gitReasons();
+        await expect(c.worktreeRemove(repo, wt, true)).rejects.toThrow(
+          /Could not delete|Permission denied/,
+        );
+        expect(removals()).toEqual([
+          { op: 'worktree remove', outcome: 'failed', errorClass: 'ebusy' },
+        ]);
+        expect(await c.worktreeList(repo)).toHaveLength(1);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+      await c.worktreeRemove(repo, wt, true);
+      expect(existsSync(wt)).toBe(false);
+      expect(removals()).toEqual([]);
+    },
+  );
 
   it('worktreeRemove leaves a folder in <repo>.worktrees that is still a checkout', async () => {
     const repo = makeRepo();

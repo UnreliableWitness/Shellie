@@ -79,6 +79,19 @@ describe('scanBranch', () => {
     expect(await scanBranch(client, [repo], 'other')).toEqual([]);
   });
 
+  it('does not ask git about a repo whose folder is gone', async () => {
+    const { repo, wt, branch } = withWorktree();
+    const missing = path.join(path.dirname(repo), 'gone');
+    const run = vi.spyOn(client, 'run');
+    try {
+      const found = await scanBranch(client, [missing, repo], branch);
+      expect(found.map((c) => c.worktreePath)).toEqual([wt]);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
+
   it('finds what `git worktree list` finds without starting git, keeping the order', async () => {
     const a = withWorktree('feat/y');
     const b = withWorktree('feat/y');

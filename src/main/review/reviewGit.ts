@@ -9,6 +9,7 @@ import {
   type ReviewScope,
 } from '../../shared/review';
 import { resolveInWorktree } from '../docs/worktreeFiles';
+import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 
 /** Git's empty tree (SHA-1 repos): the "before" of a root commit. */
@@ -185,15 +186,22 @@ async function hashes(
   const m = new Map<string, string>();
   for (const part of chunks(paths)) {
     if (range.to === null) {
+      // Git hashes files only (through a link too): one that is gone or a folder now would fail the whole batch,
+      // and then again alone.
+      const isOne = await Promise.all(
+        part.map((p) => isFile(path.join(worktree, p))),
+      );
+      const files = part.filter((_, i) => isOne[i]);
+      if (files.length === 0) continue;
       try {
-        const out = await git.run(worktree, ['hash-object', '--', ...part]);
+        const out = await git.run(worktree, ['hash-object', '--', ...files]);
         out
           .trim()
           .split('\n')
-          .forEach((h, i) => m.set(part[i], h.trim()));
+          .forEach((h, i) => m.set(files[i], h.trim()));
       } catch {
         // A file vanished or cannot be hashed: hash one by one, '' for the ones that fail.
-        for (const p of part) {
+        for (const p of files) {
           const h = await git
             .run(worktree, ['hash-object', '--', p])
             .then((o) => o.trim())

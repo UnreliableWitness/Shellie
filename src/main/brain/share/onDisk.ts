@@ -95,9 +95,29 @@ export async function headOnDisk(gitDir: string): Promise<string | null> {
   }
 }
 
+/**
+ * Whether git could find a repository from `dir`: the folder or one above it has a `.git` entry (one that cannot be
+ * looked at counts). A brain that is not shared through git has none, and git would only say so, at every look.
+ */
+async function inARepo(dir: string): Promise<boolean> {
+  // Git looks from the real folder, not through a link to it.
+  let at = await fs.realpath(dir).catch(() => null);
+  while (at !== null) {
+    const found = await fs.lstat(path.join(at, '.git')).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => !NO_FILE.has(e.code ?? ''),
+    );
+    if (found) return true;
+    const up = path.dirname(at);
+    at = up === at ? null : up;
+  }
+  return false;
+}
+
 /** The commit the folder's HEAD is at: from git's own files, else from git; '' when there is none (no commit, no repo). */
 export async function headOfFolder(git: GitRun, dir: string): Promise<string> {
   const gitDir = await gitDirOnDisk(dir);
+  if (!gitDir && !(await inARepo(dir))) return '';
   return (
     (gitDir && (await headOnDisk(gitDir))) ||
     (await git.run(dir, ['rev-parse', '--verify', '-q', 'HEAD']).then(

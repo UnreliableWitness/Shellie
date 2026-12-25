@@ -1,14 +1,14 @@
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { GitSummary, TaskSummary } from '../../shared/types';
+import { pathExists, realWait, removeTree, type Wait } from '../fsRetry';
 import {
-  pathExists,
-  realWait,
-  removeTree,
-  withRetry,
-  type Wait,
-} from '../fsRetry';
-import { isInside, nativePath, samePath, worktreeRoot } from '../paths';
+  isInside,
+  nativePath,
+  sameFolder,
+  samePath,
+  worktreeRoot,
+} from '../paths';
 import {
   isGitAuthFailure,
   remoteHost,
@@ -19,7 +19,7 @@ import { GitAnswers, statusStamp } from './gitAnswers';
 import type { GitAuth, GitAuthEnv } from './gitAuth';
 import { GIT_MISSING, gitCommand } from './gitBinary';
 import { GitAbortedError, GitTimeoutError, runGitJob } from './gitRun';
-import { gitOperation, perf } from '../telemetry/perf';
+import { gitOperation, perf, type ErrorClass } from '../telemetry/perf';
 
 /** Long enough for an interactive Git Credential Manager sign-in, short enough that Finish never hangs. */
 const PUSH_TIMEOUT_MS = 120_000;
@@ -72,10 +72,78 @@ export const FOLDER_IN_USE =
   /Permission denied|Directory not empty|being used by another process|EBUSY/i;
 
 /**
- * Backoff for removing a worktree, about 5 s in total: with conpty.dll a killed terminal's pipe closes
- * before a child that handles CTRL_CLOSE (a dev server) has let go of the folder.
+ * What says git let go of folder `p`: null when it has surely no `.git` entry, else the git folder its `.git` file
+ * names when that is surely gone. Undefined when neither: a checkout, a link, or something that cannot be looked at.
  */
-const REMOVE_WAITS = [50, 100, 200, 400, 800, 1600, 1850];
+export async function goneGitDir(
+  p: string,
+): Promise<string | null | undefined> {
+  const gone = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
+  const dotGit = path.join(p, '.git');
+  try {
+    if (!(await fs.lstat(p)).isDirectory()) return undefined;
+    const st = await fs.lstat(dotGit).catch((e: unknown) => {
+      if (gone(e)) return null;
+      throw e;
+    });
+    if (!st) return null;
+    if (!st.isFile() || st.size > 4096) return undefined;
+    const named = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(dotGit, 'utf8'));
+    if (!named) return undefined;
+    const gitDir = path.resolve(p, named[1].trim());
+    return await fs.lstat(gitDir).then(
+      () => undefined,
+      (e: unknown) => (gone(e) ? gitDir : undefined),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether folder `p` is what git left of a worktree it let go of, and so no checkout of anything: it has surely no
+ * `.git` entry, or a `.git` file that names a worktree the repository with main checkout `main` surely no longer has
+ * (`<main>/.git/worktrees/<name>`, gone while that `.git` folder is there to look in). Git stops deleting at the
+ * first entry it cannot delete, which may come before the `.git` file, and drops the registration all the same.
+ * A link, a `.git` folder, and anything that cannot be looked at are a no.
+ */
+export async function gitLetGoOf(p: string, main: string): Promise<boolean> {
+  const named = await goneGitDir(p);
+  if (named === undefined) return false;
+  if (named === null) return true;
+  const worktrees = path.dirname(named);
+  const gitDir = path.join(main, '.git');
+  return (
+    path.basename(worktrees) === 'worktrees' &&
+    (await fs.lstat(gitDir).then(
+      (st) => st.isDirectory(),
+      () => false,
+    )) &&
+    sameFolder(path.dirname(worktrees), gitDir)
+  );
+}
+
+/**
+ * Deletes by hand what is left of a worktree git no longer keeps. A failure keeps the fs code (EPERM, EBUSY): Finish
+ * tells a held file from other failures by it. `cause`: git's own failure, when it was asked first.
+ */
+export async function deleteLeftover(
+  worktreePath: string,
+  remove: (dir: string) => Promise<void>,
+  cause?: unknown,
+): Promise<void> {
+  try {
+    await remove(worktreePath);
+  } catch (rm) {
+    throw Object.assign(
+      new Error(
+        `Could not delete ${worktreePath}: ${errorMessage(rm)}. Close what has files open there and try again.`,
+        { cause: cause ?? rm },
+      ),
+      { code: (rm as NodeJS.ErrnoException).code },
+    );
+  }
+}
 
 /**
  * How long a kept `summary` answers at most: a watcher can miss changes (Windows drops them when too many come at once),
@@ -198,6 +266,8 @@ export class GitClient {
       env?: Record<string, string>;
       /** false: the caller records `git.ms` itself, once for all its attempts. */
       timed?: boolean;
+      /** Failures that are an answer for this call (`git.ms` counts them as `expected`, not `failed`); it still throws. */
+      expected?: readonly ErrorClass[];
       /** What git writes to stderr while it runs (its progress lines); only with `timeoutMs`. */
       onStderr?: (text: string) => void;
       /**
@@ -219,8 +289,11 @@ export class GitClient {
     const ask = () =>
       opts.timed === false
         ? this.runGit(cwd, args, opts)
-        : perf.time('git.ms', gitOperation(args), () =>
-            this.runGit(cwd, args, opts),
+        : perf.time(
+            'git.ms',
+            gitOperation(args),
+            () => this.runGit(cwd, args, opts),
+            opts.expected,
           );
     // A call with its own environment, input or output form is its own question.
     if (opts.env || opts.input !== undefined || opts.encoding || opts.onStderr)
@@ -284,8 +357,11 @@ export class GitClient {
 
   async toplevel(dir: string): Promise<string | null> {
     try {
+      // Asked of any folder a session log or a person names: "in no repository" is an answer.
       const out = (
-        await this.run(dir, ['rev-parse', '--show-toplevel'])
+        await this.run(dir, ['rev-parse', '--show-toplevel'], {
+          expected: ['not-a-repo'],
+        })
       ).trim();
       return out ? nativePath(out) : null;
     } catch {
@@ -655,8 +731,6 @@ export class GitClient {
     worktreePath: string,
     force: boolean,
   ): Promise<void> {
-    // Just-killed terminals can hold the folder for a moment on Windows; retry those failures only.
-    // One `git.ms` sample for all the tries: a held folder is one failure, not eight.
     const args = [
       '-c',
       'core.longpaths=true',
@@ -665,53 +739,55 @@ export class GitClient {
       ...(force ? ['--force'] : []),
       worktreePath,
     ];
-    try {
-      await perf.time('git.ms', gitOperation(args), () =>
-        withRetry(
-          () => this.run(cwd, args, { timed: false }),
-          (e) => e instanceof GitError && FOLDER_IN_USE.test(e.stderr),
-          this.wait,
-          REMOVE_WAITS,
-        ),
-      );
-    } catch (e) {
-      if (!force || !(await this.isOwnLeftover(cwd, worktreePath))) throw e;
-      // Git stops at a name Windows will not delete (a `nul` file left by a shell's `2>nul`, #87) after it
-      // has removed the folder's .git file and its registration, so every later try fails too. Delete
-      // what is left here and drop any registration.
+    // Git is asked once, and not at all about a folder it already let go of. When it cannot delete a folder (on
+    // Windows a process holds a file there; a name Windows will not delete, #87) it has dropped the worktree's
+    // registration all the same, so another try could only say "is not a working tree" (#498). What is left is
+    // deleting the folder, and removeTree waits for short locks itself.
+    let failed: unknown;
+    if (
+      !force ||
+      (await goneGitDir(worktreePath)) === undefined ||
+      (await this.ownLeftover(cwd, worktreePath)) !== 'let-go'
+    ) {
       try {
-        await removeTree(worktreePath, this.wait);
-      } catch (rm) {
-        // The fs code (EPERM, EBUSY) stays on the error: Finish tells a held file from other failures by it.
-        throw Object.assign(
-          new Error(
-            `Could not delete ${worktreePath}: ${errorMessage(rm)}. Close what has files open there and try again.`,
-            { cause: e },
-          ),
-          { code: (rm as NodeJS.ErrnoException).code },
+        await perf.time('git.ms', gitOperation(args), () =>
+          this.run(cwd, args, { timed: false }),
         );
+        return;
+      } catch (e) {
+        if (!force || !(await this.ownLeftover(cwd, worktreePath))) throw e;
+        failed = e;
       }
-      await this.worktreePrune(cwd);
     }
+    await deleteLeftover(
+      worktreePath,
+      (dir) => removeTree(dir, this.wait),
+      failed,
+    );
+    await this.worktreePrune(cwd);
   }
 
   /**
-   * `p` may be deleted by hand: one of the repo's linked worktrees (never its main checkout), or what a
-   * failed removal left in the repo's `<repo>.worktrees` folder, no longer a working tree of anything.
+   * Whether `p` may be deleted by hand, null when not. `listed`: one of the repo's linked worktrees (never its main
+   * checkout). `let-go`: git let go of it and can only fail at removing it: a listed one that lost its `.git` file,
+   * or what a failed removal left in the repo's `<repo>.worktrees` folder, no longer a working tree of anything.
    */
-  private async isOwnLeftover(cwd: string, p: string): Promise<boolean> {
+  private async ownLeftover(
+    cwd: string,
+    p: string,
+  ): Promise<'listed' | 'let-go' | null> {
     const list = await this.worktreeList(cwd).catch(() => null);
-    if (!list) return false;
+    if (!list?.length) return null;
     // Never one that holds another checkout of the repo (the first entry is the main checkout).
     if (list.some((w) => !samePath(w.path, p) && isInside(p, w.path)))
-      return false;
-    if (list.slice(1).some((w) => samePath(w.path, p))) return true;
+      return null;
+    const letGo = () => gitLetGoOf(p, list[0].path);
+    if (list.slice(1).some((w) => samePath(w.path, p)))
+      return (await letGo()) ? 'let-go' : 'listed';
     const root = worktreeRoot(list[0].path);
-    return (
-      isInside(root, p) &&
-      !samePath(root, p) &&
-      !(await pathExists(path.join(p, '.git')))
-    );
+    return isInside(root, p) && !samePath(root, p) && (await letGo())
+      ? 'let-go'
+      : null;
   }
 
   async worktreePrune(cwd: string): Promise<void> {
