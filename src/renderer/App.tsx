@@ -9,6 +9,7 @@ import { invalidateRepoConfig } from './hooks/useRepoConfig';
 import { useAttention } from './hooks/useAttention';
 import { useTimeFocus } from './hooks/useTimeFocus';
 import { useShortcuts } from './hooks/useShortcuts';
+import { NeedsProvider } from './home/useNeeds';
 import { dreamAskEnded } from './dreamAskEnded';
 import { followJoins } from './components/brain/join/joinRun';
 import { useReadingFeed } from './hooks/useReadingFeed';
@@ -186,14 +187,16 @@ export function Shell() {
   useShortcuts();
   return (
     <div className={inFocus ? 'app in-focus' : 'app'}>
-      <div className="shell">
-        {(!inFocus || navCollapsed) && <TaskNav />}
-        <main className="content">
-          {!taskBar && <div className="titlestrip" />}
-          <Page pages={pages} failed={failed} />
-          {pages && <pages.TaskTerminals />}
-        </main>
-      </div>
+      <NeedsProvider>
+        <div className="shell">
+          {(!inFocus || navCollapsed) && <TaskNav />}
+          <main className="content">
+            {!taskBar && <div className="titlestrip" />}
+            <Page pages={pages} failed={failed} />
+            {pages && <pages.TaskTerminals />}
+          </main>
+        </div>
+      </NeedsProvider>
       <Notices />
       <CommandPalette />
       {/* The nav offers the palette its places; without the nav this does. */}

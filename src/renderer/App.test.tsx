@@ -120,6 +120,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(calls.map((c) => c.channel).sort()).toEqual([
         'activity:working',
+        'app:whatsNew',
         'attention:get',
         'attention:view',
         'bot:onItems',
@@ -128,14 +129,19 @@ describe('App', () => {
         'brain:pendingJoin',
         'brainAsk:load',
         'connections:list',
+        'home:get',
+        'pulse:get',
         'pulse:get',
         'reading:get',
         'repos:list',
+        'runs:pending',
         'settings:get',
+        'setup:cached',
         'tasks:list',
         'time:focus',
         'update:needsMove',
         'update:status',
+        'usage:receiverStatus',
       ]),
     );
     emit('notice', { level: 'warn', message: 'state.json was unreadable' });

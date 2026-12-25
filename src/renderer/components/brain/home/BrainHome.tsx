@@ -83,6 +83,7 @@ export function BrainHome({
   pages,
   conflicts,
   ontologyWaits,
+  waysWaiting,
   keeper,
   offersProject,
   links,
@@ -97,6 +98,7 @@ export function BrainHome({
   onRead,
   onProject,
   onOntology,
+  onWays,
   onBots,
   onSettle,
   onAdd,
@@ -112,6 +114,8 @@ export function BrainHome({
   conflicts: BrainConflicts;
   /** An ontology proposal waits. */
   ontologyWaits: boolean;
+  /** Ways of working that wait for a look. */
+  waysWaiting: number;
   /** Changes and questions of the Brain keeper that nobody answered; the screen counts them for the Home tab too. */
   keeper: { proposals: number; questions: number };
   /** Shellie found parts of the project the brain does not describe. */
@@ -135,6 +139,7 @@ export function BrainHome({
   onRead(): void;
   onProject(): void;
   onOntology(): void;
+  onWays(): void;
   onBots(): void;
   /** At one conflict, or their list. */
   onSettle(id: string | null): void;
@@ -322,6 +327,7 @@ export function BrainHome({
     asked: keeper.questions,
     ontology: ontologyWaits,
     links: links.view?.unsure.length ?? 0,
+    ways: waysWaiting,
     files: badgeCount(sources, brain.jobs, conflicts.answers),
     limit: brain.health?.queuePaused === 'cap',
   });
@@ -334,6 +340,8 @@ export function BrainHome({
         return onBots();
       case 'ontology':
         return onOntology();
+      case 'ways':
+        return onWays();
       case 'links':
         return setAsked(true);
       case 'add':

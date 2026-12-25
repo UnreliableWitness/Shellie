@@ -95,6 +95,18 @@ describe('homeWaiting, the pages Shellie was unsure about', () => {
   });
 });
 
+describe('homeWaiting, the ways of working to look at', () => {
+  it('is one row of questions, opening the Ways tab', () => {
+    const rows = homeWaiting({ ...NOTHING, ways: 2 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      text: '2 ways of working to look at',
+      action: 'ways',
+      questions: 2,
+    });
+  });
+});
+
 describe('homeWaiting, what the Brain keeper asks', () => {
   const keeper = (proposals: number, asked: number) =>
     homeWaiting({ ...NOTHING, proposals, asked })[0];

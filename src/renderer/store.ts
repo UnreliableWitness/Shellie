@@ -489,7 +489,7 @@ export type Store = {
   askUnseen: Record<string, AskSign>;
   /**
    * A run ended: unless its thread is on screen in the window in front, it is marked unseen and a notice with
-   * Show says so. Going there (the notice, a For you line) or showing the thread takes the mark away.
+   * Show says so. Going there (the notice, a Needs you line) or showing the thread takes the mark away.
    */
   askEnded(key: string, sign: AskSign): void;
   /** Goes to an unseen thread and takes its mark away. */

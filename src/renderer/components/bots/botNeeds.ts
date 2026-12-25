@@ -1,0 +1,141 @@
+import {
+  BOT_KINDS,
+  removedBotName,
+  type BotCreature,
+} from '../../../shared/bots';
+import { itemName } from '../../../shared/botPr';
+import type { BotsView } from '../../../shared/botView';
+import { buildsForYou, buildWaitsWords } from './buildHere';
+import { holdsRepositoryWords } from './buildWords';
+import {
+  implementSaid,
+  inSentence,
+  waitingForYou,
+  type BotLine,
+} from './botWords';
+
+export const pageName = (page: string) => page.replace(/^wiki\//, '');
+
+/** One thing of the bots that waits for the person, in words and data; the Bots page adds the cards. */
+export type BotNeed = {
+  key: string;
+  creature: BotCreature | null;
+  /** The bot's name. */
+  name: string;
+  text: string;
+  sub?: string;
+  tone: BotLine['tone'];
+  action?: BotLine['action'];
+  /** What stands still until it is answered, when that is known. */
+  holds: string | null;
+  /** The run whose page is where it is read and answered. */
+  runId?: string;
+  fix?: BotsView['fixes'][number];
+  proposal?: BotsView['proposals'][number];
+  question?: BotsView['questions'][number];
+};
+
+/**
+ * Everything of the bots that waits for the person, in one order: the state lines, the fixes, the keeper's, the
+ * Implementer's questions and builds. The Bots page and Home's list both come from here.
+ */
+export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
+  const card = (botId?: string) => view.bots.find((b) => b.bot.id === botId);
+  const keeperName =
+    view.bots.find((b) => b.bot.kind === 'keeper')?.bot.name ?? 'Brain keeper';
+  const asker = view.bots.find((b) => b.bot.kind === 'implementer');
+  const implementer = BOT_KINDS.implementer;
+  return [
+    ...lines.map((l): BotNeed => ({
+      key: `line:${l.text}`,
+      creature: card(l.action?.botId)?.creature ?? null,
+      name: card(l.action?.botId)?.bot.name ?? '',
+      text: l.text,
+      sub: l.sub,
+      tone: l.tone,
+      action: l.action,
+      holds: null,
+    })),
+    ...view.fixes.map((f): BotNeed => {
+      const name = card(f.botId)?.bot.name ?? removedBotName(f);
+      return {
+        key: `fix:${f.runId}`,
+        creature: card(f.botId)?.creature ?? 'shrimp',
+        name,
+        tone: 'warn',
+        text: `${name} · ${f.pipeline} ${f.buildNumber} failed at ${f.step} · ${f.state === 'stale' ? 'the branch moved since the fix' : 'a fix is ready'}`,
+        holds: null,
+        fix: f,
+      };
+    }),
+    ...view.proposals.map((p): BotNeed => ({
+      key: `proposal:${p.id}`,
+      creature: 'snail',
+      name: keeperName,
+      tone: 'warn',
+      text: `${keeperName} · ${p.before === '' ? 'a new page' : 'a change to'} ${p.pageTitle ?? pageName(p.page)}`,
+      holds: null,
+      proposal: p,
+    })),
+    ...view.questions.map((q): BotNeed => ({
+      key: `question:${q.id}`,
+      creature: 'snail',
+      name: keeperName,
+      tone: 'warn',
+      text: `${keeperName} · a question about #${q.itemId}`,
+      holds: null,
+      question: q,
+    })),
+    ...view.asks.map((r): BotNeed => ({
+      key: `questions:${r.id}`,
+      creature: asker?.creature ?? null,
+      name: asker?.bot.name ?? implementer.name,
+      tone: 'warn',
+      text: `${asker?.bot.name ?? implementer.name} · ${inSentence(implementSaid(r))} on ${itemName(r.itemId, null, r.repo)} ${r.itemTitle}`,
+      sub: asker?.bot.shadow
+        ? 'The bot is practising, so nothing was posted.'
+        : 'Nothing was posted yet.',
+      holds: null,
+      runId: r.id,
+    })),
+    ...buildsForYou(view).map((b): BotNeed => {
+      const name = card(b.bot)?.bot.name ?? implementer.name;
+      const { text, sub } = buildWaitsWords(b);
+      return {
+        key: `build:${b.id}`,
+        creature: card(b.bot)?.creature ?? implementer.creature,
+        name,
+        tone: 'warn',
+        text: `${name} · ${text}`,
+        sub,
+        holds:
+          b.holdsRepository !== null
+            ? holdsRepositoryWords(b.holdsRepository)
+            : (b.waits?.holds ?? null),
+        runId: b.runId,
+      };
+    }),
+    ...(view.keeperUnreadable
+      ? [
+          {
+            key: 'keeper-unreadable',
+            creature: 'snail' as const,
+            name: keeperName,
+            tone: 'calm' as const,
+            text: `${keeperName} · its proposals were written by a newer Shellie`,
+            sub: 'Update Shellie to see and answer them.',
+            holds: null,
+          },
+        ]
+      : []),
+  ];
+}
+
+/**
+ * The part of it for the one list: without the Brain keeper's (its brain has a row for those), and by the rule of the
+ * nav's mark: a state line only where the person runs bots, and none that is only told.
+ */
+export const botNeedsForList = (view: BotsView): BotNeed[] =>
+  botNeeds(view, view.settings.enabled ? waitingForYou(view) : []).filter(
+    (n) => !n.proposal && !n.question && n.tone !== 'calm',
+  );

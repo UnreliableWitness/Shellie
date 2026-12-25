@@ -565,14 +565,17 @@ describe('This computer page', () => {
   });
 });
 
-describe('Home setup line', () => {
-  const homeLine = () =>
-    screen.queryByRole('region', { name: 'This computer' });
+describe('This computer in Needs you', () => {
+  const TEXT = /on this computer\.|is signed out\./;
+  const list = () => screen.findByRole('region', { name: 'Needs you' });
+  const homeLine = () => screen.queryByText(TEXT)?.closest('li') ?? null;
+  const findLine = async () =>
+    (await within(await list()).findByText(TEXT)).closest('li')!;
 
   it('shows for a needed failure, and Fix opens the page', async () => {
     installFakeApi({ 'setup:cached': () => GIT_MISSING });
     render(<Shell />);
-    const region = await screen.findByRole('region', { name: 'This computer' });
+    const region = await findLine();
     expect(
       within(region).getByText('Git is missing on this computer.'),
     ).toBeTruthy();
@@ -634,9 +637,9 @@ describe('Home setup line', () => {
       },
     });
     render(<Shell />);
-    const region = await screen.findByRole('region', { name: 'This computer' });
+    const region = await findLine();
     await userEvent.click(
-      within(region).getByRole('button', { name: 'Dismiss' }),
+      within(region).getByRole('button', { name: /^Put away/ }),
     );
     await waitFor(() => expect(homeLine()).toBeNull());
     expect(current.onboarding.setupDismissed).toEqual([...old.slice(1), 'git']);
@@ -653,9 +656,9 @@ describe('Home setup line', () => {
       },
     });
     render(<Shell />);
-    const region = await screen.findByRole('region', { name: 'This computer' });
+    const region = await findLine();
     await userEvent.click(
-      within(region).getByRole('button', { name: 'Dismiss' }),
+      within(region).getByRole('button', { name: /^Put away/ }),
     );
     await waitFor(() => expect(homeLine()).toBeNull());
     expect(current.onboarding.setupDismissed).toEqual(['git']);

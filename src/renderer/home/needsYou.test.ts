@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  foldNeeds,
-  needsFrom,
-  needsOfBrain,
-  needsOfProject,
-  needsYou,
-  type NeedsInput,
-} from './needsYou';
+import { foldNeeds, navNeeds, needsYou, type NeedsInput } from './needsYou';
 
 const none: NeedsInput = {
   refused: [],
@@ -160,51 +153,6 @@ describe('needsYou', () => {
     ]);
   });
 
-  it('says whose work a row is about, its project and its brain, so a place can show its part of the one list', () => {
-    const rows = needsYou({
-      ...none,
-      refused: [{ id: 'c1', name: 'acme', project: 'Shop' }],
-      tasks: [
-        { id: 't1', label: 'A', story: 'waits', since: null, project: 'c1' },
-        {
-          id: 't2',
-          label: 'B',
-          story: 'The bot asks',
-          since: null,
-          project: 'c2',
-          bot: true,
-        },
-      ],
-      dreams: [
-        {
-          repoId: 'r1',
-          repoName: 'shop',
-          proposals: 1,
-          at: '2026-11-28T03:00:00Z',
-          hideKey: 'k',
-          project: 'c1',
-        },
-      ],
-      reading: [{ brainId: 'b1', name: 'Shop', count: 1, project: 'c1' }],
-      news: { version: '1.0.0' },
-    });
-    expect(rows.map((r) => [r.key, r.from, r.project, r.brainId])).toEqual([
-      ['refused:c1', 'shellie', 'c1', null],
-      ['task:t1', 'person', 'c1', null],
-      ['task:t2', 'bot', 'c2', null],
-      ['dream:r1', 'dream', 'c1', null],
-      ['read:b1', 'brain', 'c1', 'b1'],
-      ['news', 'shellie', null, null],
-    ]);
-    expect(needsOfProject(rows, 'c2').map((r) => r.key)).toEqual([
-      'task:t2',
-      'news',
-    ]);
-    expect(needsOfBrain(rows, 'b1').map((r) => r.key)).toEqual(['read:b1']);
-    expect(needsFrom(rows, 'bot').map((r) => r.key)).toEqual(['task:t2']);
-    expect(needsFrom(rows, 'dream').map((r) => r.key)).toEqual(['dream:r1']);
-  });
-
   it('puts what holds work up first, and says what stands still', () => {
     const rows = needsYou({
       ...none,
@@ -296,8 +244,7 @@ describe('needsYou', () => {
         { kind: 'dream', repoId: 'r1', hideKey: 'k' },
       ],
     ]);
-    expect(needsOfBrain(rows, 'b1')).toHaveLength(5);
-    expect(rows.every((r) => r.brainId !== 'b2')).toBe(true);
+    expect(rows.some((r) => r.key.endsWith(':b2'))).toBe(false);
   });
 
   it('folds nothing below nine rows; from nine on only the project in front, no project and what holds work up stay open', () => {
@@ -331,5 +278,104 @@ describe('needsYou', () => {
     expect(
       fold.folded.map((f) => [f.project, f.rows.map((r) => r.key)]),
     ).toEqual([['p2', ['task:t5', 'task:t6', 'task:t7', 'task:t8']]]);
+  });
+
+  it('says what holds unattended work up, those first, and a limit last of them', () => {
+    const rows = needsYou({
+      ...none,
+      tasks: [{ id: 't1', label: 'A', story: 'waits', since: null }],
+      limits: [
+        { of: 'brain', brainId: 'b1', name: 'Shop', project: 'c1' },
+        { of: 'bots', text: 'The bots reached their limit', project: 'c1' },
+      ],
+      approvals: [
+        {
+          id: 'r1',
+          taskId: 't2',
+          label: '7 Export',
+          command: 'test',
+          environment: 'Production',
+          project: 'c1',
+        },
+      ],
+      commands: [
+        {
+          repoId: 'api',
+          brainId: 'b1',
+          project: 'c1',
+          text: "api's commands changed.",
+        },
+      ],
+      bots: [
+        {
+          key: 'build:1',
+          text: 'Implementer · could not set up a task for #4',
+          holds: 'Nothing is built in api',
+          project: 'c1',
+          runId: 'run1',
+        },
+        {
+          key: 'fix:2',
+          text: 'CI fixer · a fix is ready',
+          holds: null,
+          project: 'c1',
+          runId: null,
+        },
+      ],
+      computer: { text: 'Git is missing', ids: 'git' },
+      branches: [
+        {
+          repoId: 'api',
+          repoName: 'api',
+          kept: 2,
+          at: '2026-12-01T10:00:00Z',
+          project: 'c1',
+        },
+      ],
+      answers: [{ key: 't1', label: 'Shop answered' }],
+    });
+    expect(rows.map((r) => [r.key, r.holds !== null, r.to])).toEqual([
+      ['approval:r1', true, { kind: 'task', taskId: 't2' }],
+      [
+        'command:api',
+        true,
+        { kind: 'brain', brainId: 'b1', focus: 'project', repoId: 'api' },
+      ],
+      ['bot:build:1', true, { kind: 'bot-run', runId: 'run1' }],
+      ['limit:b1', true, { kind: 'brain', brainId: 'b1', focus: 'drop' }],
+      ['limit:bots', true, { kind: 'bots', panel: 'limit' }],
+      ['computer', false, { kind: 'computer', ids: 'git' }],
+      ['task:t1', false, { kind: 'task', taskId: 't1' }],
+      ['bot:fix:2', false, { kind: 'bots' }],
+      ['branch:api', false, { kind: 'dreams' }],
+      ['answer:t1', false, { kind: 'answer', key: 't1' }],
+    ]);
+    expect(rows[0].text).toBe(
+      '7 Export: an agent asks to run test with Production secrets',
+    );
+    expect(rows[8].text).toBe(
+      '2 kept proposals for api on a branch without a task',
+    );
+  });
+
+  it('gives the nav three rows and how many more, without what the nav says elsewhere', () => {
+    const rows = needsYou({
+      ...none,
+      tasks: [{ id: 't1', label: 'A', story: 'waits', since: null }],
+      reading: [{ brainId: 'b1', name: 'Shop', count: 1 }],
+      news: { version: '1.0.0' },
+      answers: [1, 2, 3, 4, 5].map((n) => ({ key: `k${n}`, label: `A${n}` })),
+    });
+    const { shown, more } = navNeeds(rows);
+    expect(shown.map((r) => r.key)).toEqual([
+      'answer:k1',
+      'answer:k2',
+      'answer:k3',
+    ]);
+    expect(more).toBe(2);
+    expect(navNeeds(rows.filter((r) => r.kind !== 'answer'))).toEqual({
+      shown: [],
+      more: 0,
+    });
   });
 });

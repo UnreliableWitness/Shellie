@@ -1129,7 +1129,7 @@ button.navmark:hover {
   flex-direction: column;
 }
 .leftnav-main .leftnav-scroll {
-  padding-bottom: 160px;
+  padding-bottom: 232px;
 }
 .nav-foryou {
   position: absolute;
@@ -1150,7 +1150,7 @@ button.navmark:hover {
   flex-direction: column;
 }
 
-/* A For you line for an ask that ended unseen: one line, the whole text on hover. */
+/* A Needs you line: one line, the whole text on hover. */
 .navitem-one-line {
   min-width: 0;
   overflow: hidden;

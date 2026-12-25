@@ -311,7 +311,7 @@
 }
 .home-need-row {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 64px 96px 24px;
+  grid-template-columns: 84px minmax(0, 1fr) 64px 96px 24px;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;

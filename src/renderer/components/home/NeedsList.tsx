@@ -5,6 +5,12 @@ import { plural } from '../../../shared/text';
 
 const KIND: Record<NeedKind, string> = {
   shellie: 'Shellie',
+  approval: 'Agent',
+  command: 'Commands',
+  computer: 'Computer',
+  bot: 'Bot',
+  limit: 'Limit',
+  answer: 'Answer',
   task: 'Task',
   review: 'Review',
   conflict: 'Brain',

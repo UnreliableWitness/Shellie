@@ -7,6 +7,11 @@ import { plural } from '../../shared/text';
 
 export type NeedKind =
   | 'shellie'
+  | 'approval'
+  | 'command'
+  | 'computer'
+  | 'bot'
+  | 'limit'
   | 'task'
   | 'review'
   | 'conflict'
@@ -14,6 +19,7 @@ export type NeedKind =
   | 'structure'
   | 'links'
   | 'ways'
+  | 'answer'
   | 'dream'
   | 'brain'
   | 'news';
@@ -24,22 +30,25 @@ type NeedTo =
   | { kind: 'finish'; taskId: string }
   | { kind: 'url'; url: string }
   | { kind: 'dream'; repoId: string; hideKey: string }
-  | { kind: 'brain'; brainId: string; focus?: 'home' | 'ontology' | 'ways' }
-  | { kind: 'bots' }
+  | {
+      kind: 'brain';
+      brainId: string;
+      focus?: 'home' | 'ontology' | 'ways' | 'drop' | 'project';
+      /** With `focus: 'project'`: the repository whose card is shown. */
+      repoId?: string;
+    }
+  | { kind: 'bots'; panel?: 'limit' }
+  | { kind: 'bot-run'; runId: string }
+  | { kind: 'dreams' }
+  | { kind: 'answer'; key: string }
+  | { kind: 'computer'; ids: string }
   | { kind: 'news'; version: string };
-
-/** Whose work a row is about. */
-export type NeedFrom = 'person' | 'bot' | 'brain' | 'dream' | 'shellie';
 
 export type NeedRow = {
   key: string;
   kind: NeedKind;
-  /** Whose work it is about: a place that shows part of the list filters on this. */
-  from: NeedFrom;
   /** The project (connection id) it belongs to; null for this computer and the app. */
   project: string | null;
-  /** The brain it belongs to; null when it is not about one. */
-  brainId: string | null;
   /** What stands still until it is answered, in a few words; null when nothing does. Such rows come first. */
   holds: string | null;
   text: string;
@@ -67,8 +76,6 @@ export type NeedsInput = {
     merged?: boolean;
     /** The task's project (connection id), when it has one. */
     project?: string | null;
-    /** A bot's task: the row is about a bot's work. */
-    bot?: boolean;
   }[];
   /** Pull requests that wait for the owner's review. */
   reviews: {
@@ -99,6 +106,48 @@ export type NeedsInput = {
   news: { version: string } | null;
   /** What each brain asks: a row per brain and kind of question, so Home stays short and the brain keeps the detail. */
   brains?: BrainNeeds[];
+  /** What the bots of the project in front need, but for the Brain keeper's, which are its brain's. */
+  bots?: {
+    key: string;
+    text: string;
+    holds: string | null;
+    project: string;
+    /** The page of its run; null: the Bots page, where its card is. */
+    runId: string | null;
+  }[];
+  /** Commands an agent asks to run on UAT or Production. */
+  approvals?: {
+    id: string;
+    taskId: string;
+    label: string;
+    command: string;
+    environment: string;
+    project: string | null;
+  }[];
+  /** Repositories whose commands from the project wait for this computer's yes. */
+  commands?: {
+    repoId: string;
+    brainId: string;
+    project: string;
+    text: string;
+  }[];
+  /** What this computer misses, and the checks that failed; null when nothing does. */
+  computer?: { text: string; ids: string } | null;
+  /** Daily limits that stopped unattended work. */
+  limits?: (
+    | { of: 'brain'; brainId: string; name: string; project: string }
+    | { of: 'bots'; text: string; project: string }
+  )[];
+  /** Results that became a branch and have no task yet. */
+  branches?: {
+    repoId: string;
+    repoName: string;
+    kept: number;
+    at: string;
+    project: string | null;
+  }[];
+  /** Answers that came while nobody looked at their thread. */
+  answers?: { key: string; label: string }[];
 };
 
 /** How much of each kind of question one brain has open. */
@@ -129,9 +178,7 @@ function brainRows(b: BrainNeeds): NeedRow[] {
   ): NeedRow => ({
     key: `${kind}:${b.brainId}`,
     kind,
-    from: 'brain',
     project: b.project,
-    brainId: b.brainId,
     holds: null,
     text,
     since: null,
@@ -205,7 +252,11 @@ function brainRows(b: BrainNeeds): NeedRow[] {
 
 const ORDER: NeedKind[] = [
   'shellie',
+  'approval',
+  'computer',
+  'command',
   'task',
+  'bot',
   'review',
   'conflict',
   'proposal',
@@ -213,6 +264,9 @@ const ORDER: NeedKind[] = [
   'links',
   'ways',
   'dream',
+  'answer',
+  // It goes on by itself tomorrow, so of what stands still it is the last to look at.
+  'limit',
   'brain',
   'news',
 ];
@@ -222,9 +276,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.refused.map((c): NeedRow => ({
       key: `refused:${c.id}`,
       kind: 'shellie',
-      from: 'shellie',
       project: c.id,
-      brainId: null,
       holds: `Nothing of ${c.name}/${c.project} can be read or written`,
       text: `${c.github ? 'GitHub' : 'Azure DevOps'} refused the token for ${c.name}/${c.project}`,
       since: null,
@@ -237,9 +289,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
           {
             key: 'capture-off',
             kind: 'shellie' as const,
-            from: 'shellie' as const,
             project: null,
-            brainId: null,
             holds: null,
             text: i.captureOff,
             since: null,
@@ -252,9 +302,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.tasks.map((t): NeedRow => ({
       key: `task:${t.id}`,
       kind: 'task',
-      from: t.bot ? 'bot' : 'person',
       project: t.project ?? null,
-      brainId: null,
       holds: null,
       text: `${t.label}: ${t.story}`,
       since: t.since,
@@ -267,9 +315,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.reviews.map((r): NeedRow => ({
       key: `review:${r.key}`,
       kind: 'review',
-      from: 'person',
       project: r.project ?? null,
-      brainId: null,
       holds: null,
       text: `!${r.id} ${r.title} waits for your review`,
       since: r.createdAt,
@@ -278,12 +324,108 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       dismissable: false,
     })),
     ...(i.brains ?? []).flatMap(brainRows),
+    ...(i.approvals ?? []).map((a): NeedRow => ({
+      key: `approval:${a.id}`,
+      kind: 'approval',
+      project: a.project,
+      holds: 'The agent waits for your yes or no',
+      text: `${a.label}: an agent asks to run ${a.command} with ${a.environment} secrets`,
+      since: null,
+      action: 'Look',
+      to: { kind: 'task', taskId: a.taskId },
+      dismissable: false,
+    })),
+    ...(i.commands ?? []).map((c): NeedRow => ({
+      key: `command:${c.repoId}`,
+      kind: 'command',
+      project: c.project,
+      holds: 'Until you accept them, nothing runs them on this computer',
+      text: c.text,
+      since: null,
+      action: 'Review',
+      to: {
+        kind: 'brain',
+        brainId: c.brainId,
+        focus: 'project',
+        repoId: c.repoId,
+      },
+      dismissable: false,
+    })),
+    ...(i.computer
+      ? [
+          {
+            key: 'computer',
+            kind: 'computer' as const,
+            project: null,
+            holds: null,
+            text: i.computer.text,
+            since: null,
+            action: 'Fix',
+            to: { kind: 'computer' as const, ids: i.computer.ids },
+            dismissable: true,
+          },
+        ]
+      : []),
+    ...(i.bots ?? []).map((b): NeedRow => ({
+      key: `bot:${b.key}`,
+      kind: 'bot',
+      project: b.project,
+      holds: b.holds,
+      text: b.text,
+      since: null,
+      action: 'Open',
+      to:
+        b.runId === null
+          ? { kind: 'bots' }
+          : { kind: 'bot-run', runId: b.runId },
+      dismissable: false,
+    })),
+    ...(i.limits ?? []).map((l): NeedRow => ({
+      key: l.of === 'brain' ? `limit:${l.brainId}` : 'limit:bots',
+      kind: 'limit',
+      project: l.project,
+      holds:
+        l.of === 'brain'
+          ? 'Its jobs go on tomorrow, or when you let them'
+          : 'The bots start again tomorrow, or when you raise it',
+      text:
+        l.of === 'brain'
+          ? `${l.name} reached its daily limit on this computer`
+          : l.text,
+      since: null,
+      action: 'Look',
+      to:
+        l.of === 'brain'
+          ? { kind: 'brain', brainId: l.brainId, focus: 'drop' }
+          : { kind: 'bots', panel: 'limit' },
+      dismissable: false,
+    })),
+    ...(i.branches ?? []).map((b): NeedRow => ({
+      key: `branch:${b.repoId}`,
+      kind: 'dream',
+      project: b.project,
+      holds: null,
+      text: `${plural(b.kept, 'kept proposal')} for ${b.repoName} on a branch without a task`,
+      since: b.at,
+      action: 'Open',
+      to: { kind: 'dreams' },
+      dismissable: false,
+    })),
+    ...(i.answers ?? []).map((a): NeedRow => ({
+      key: `answer:${a.key}`,
+      kind: 'answer',
+      project: null,
+      holds: null,
+      text: a.label,
+      since: null,
+      action: 'Show',
+      to: { kind: 'answer', key: a.key },
+      dismissable: false,
+    })),
     ...i.dreams.map((d): NeedRow => ({
       key: `dream:${d.repoId}`,
       kind: 'dream',
-      from: 'dream',
       project: d.project ?? null,
-      brainId: null,
       holds: null,
       text: `${d.repoName}’s sessions taught ${plural(d.proposals, 'thing')}`,
       since: d.at,
@@ -294,9 +436,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.reading.map((b): NeedRow => ({
       key: `read:${b.brainId}`,
       kind: 'brain',
-      from: 'brain',
       project: b.project ?? null,
-      brainId: b.brainId,
       holds: null,
       text:
         b.count === 1
@@ -312,9 +452,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
           {
             key: 'news',
             kind: 'news' as const,
-            from: 'shellie' as const,
             project: null,
-            brainId: null,
             holds: null,
             text: `Shellie ${i.news.version} is installed: what is new`,
             since: null,
@@ -335,20 +473,6 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       (at(a) === at(b) ? 0 : at(a) < at(b) ? -1 : 1),
   );
 }
-
-/** The rows of one project (and those of no project: this computer, the app). */
-export const needsOfProject = (
-  rows: NeedRow[],
-  project: string | null,
-): NeedRow[] => rows.filter((r) => r.project === null || r.project === project);
-
-/** The rows about one brain. */
-export const needsOfBrain = (rows: NeedRow[], brainId: string): NeedRow[] =>
-  rows.filter((r) => r.brainId === brainId);
-
-/** The rows about the work of bots or of dreams. */
-export const needsFrom = (rows: NeedRow[], from: NeedFrom): NeedRow[] =>
-  rows.filter((r) => r.from === from);
 
 /** From this many rows on, Home folds the projects that are not in front. */
 export const FOLD_FROM = 9;
@@ -373,5 +497,19 @@ export function foldNeeds(
   return {
     open,
     folded: [...folded].map(([project, rows]) => ({ project, rows })),
+  };
+}
+
+/** What the nav says elsewhere already (the task's own row, the brain's dot), and news, which waits for nobody. */
+const NOT_IN_NAV: NeedKind[] = ['task', 'brain', 'news'];
+/** How many rows the nav shows before "n more". */
+const IN_NAV = 3;
+
+/** The nav's look at the list: the first rows of what it does not show elsewhere, and how many more Home has. */
+export function navNeeds(rows: NeedRow[]): { shown: NeedRow[]; more: number } {
+  const all = rows.filter((r) => !NOT_IN_NAV.includes(r.kind));
+  return {
+    shown: all.slice(0, IN_NAV),
+    more: Math.max(0, all.length - IN_NAV),
   };
 }

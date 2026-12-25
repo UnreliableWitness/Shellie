@@ -1,7 +1,8 @@
 import { Warning16Filled } from '@fluentui/react-icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ENVIRONMENT_LABEL, type PendingRun } from '../../../shared/secrets';
 import { api, tryInvoke } from '../../api';
+import { usePendingRuns } from '../../hooks/usePendingRuns';
 import { useStore } from '../../store';
 
 /** Bidi overrides and isolates (U+202A-U+202E, U+2066-U+2069) shown as `<U+202E>`: they can make text read differently. */
@@ -29,28 +30,8 @@ const commandLine = (r: PendingRun) =>
  */
 export function RunApproveBar({ taskId }: { taskId: string }) {
   const notify = useStore((s) => s.notify);
-  const [pending, setPending] = useState<PendingRun[]>([]);
+  const pending = usePendingRuns();
   const [busy, setBusy] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    let heard = false;
-    const off = api().on('runs:pending', (list) => {
-      heard = true;
-      setPending(list);
-    });
-    void api()
-      .invoke('runs:pending')
-      .then((list) => {
-        // An event that came first is newer than this answer.
-        if (live && !heard) setPending(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
 
   const mine = pending.filter((r) => r.taskId === taskId);
   if (mine.length === 0) return null;

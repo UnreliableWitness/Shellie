@@ -12,6 +12,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Repo, TaskView } from '../../shared/types';
 import { allCommands } from '../commands/registry';
+import { NeedsProvider } from '../home/useNeeds';
 import { useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { withResults } from '../test-helpers/dreamFixtures';
@@ -280,7 +281,9 @@ describe('the quiet nav', () => {
         stateOverrides: {},
       },
     }) as never;
-  const forYou = () => screen.queryByRole('group', { name: 'For you' });
+  const needsYou = () =>
+    screen.queryByRole('group', { name: /^(Needs you|Now)$/ });
+  const withNeeds = { wrapper: NeedsProvider };
 
   it('shows the palette field, Home, the tasks and New task, and of the places only Sprint, the brain, Bots and Settings', async () => {
     installFakeApi({ 'brain:list': () => [listedBrain()] });
@@ -298,7 +301,7 @@ describe('the quiet nav', () => {
     );
     for (const name of ['Week', 'Project', 'Dreams'])
       expect(screen.queryByRole('button', { name })).toBeNull();
-    expect(within(forYou()!).queryAllByRole('button')).toHaveLength(0);
+    expect(within(needsYou()!).queryAllByRole('button')).toHaveLength(0);
   });
 
   it('names the Sprint place Issues for a GitHub project', async () => {
@@ -407,7 +410,7 @@ describe('the quiet nav', () => {
     const line = await screen.findByRole('button', {
       name: 'Acme, something to read',
     });
-    expect(forYou()).not.toContainElement(line);
+    expect(needsYou()).not.toContainElement(line);
     await userEvent.click(line);
     expect(useStore.getState().screen).toEqual({
       kind: 'brain',
@@ -420,17 +423,21 @@ describe('the quiet nav', () => {
     expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
-  it('lays For you over the foot of the list, so a line coming or going moves no task', async () => {
+  it('lays Needs you over the foot of the list, so a line coming or going moves no task', async () => {
     installFakeApi({ 'dream:get': () => withResults() });
-    useStore.setState({ connections: [conn('c1', 'Shellie')], reading: [] });
-    const { container } = render(<TaskNav />);
+    useStore.setState({
+      connections: [conn('c1', 'Shellie')],
+      reading: [],
+      screen: { kind: 'sprint' },
+    });
+    const { container } = render(<TaskNav />, withNeeds);
     const line = await screen.findByRole('button', {
-      name: /dreams? to review/,
+      name: /portal’s sessions taught/,
     });
     // Not in the scrolling list, and not a sibling that takes height from it: both sit in one box, the block on top.
     const list = container.querySelector('.leftnav-scroll')!;
     expect(list).not.toContainElement(line);
-    expect(list.parentElement).toBe(forYou()!.parentElement);
+    expect(list.parentElement).toBe(needsYou()!.parentElement);
     expect(list.parentElement).toHaveClass('leftnav-main');
     const css = readFileSync(
       path.join(__dirname, '..', 'styles', 'shell.css'),
@@ -446,32 +453,42 @@ describe('the quiet nav', () => {
     );
   });
 
-  it('shows a For you line in the rail as an icon named by what waits', async () => {
+  it('shows a Needs you line in the rail as an icon named by what waits', async () => {
     installFakeApi({ 'dream:get': () => withResults() });
     useStore.setState({
       connections: [conn('c1', 'Shellie')],
       reading: [],
       navCollapsed: true,
+      screen: { kind: 'sprint' },
     });
-    render(<TaskNav />);
+    render(<TaskNav />, withNeeds);
     const line = await screen.findByRole('button', {
-      name: '2 dreams to review',
+      name: /portal’s sessions taught/,
     });
-    expect(line).toHaveAttribute('title', '2 dreams to review');
+    expect(line.title).toMatch(/portal’s sessions taught/);
     expect(line).toHaveTextContent('');
     useStore.setState({ navCollapsed: false });
   });
 
-  it('says under For you that dreams wait for review, and opens Dreams', async () => {
+  it('says under Needs you that a dream waits for review, opens it, and leaves the list to Home on Home', async () => {
     installFakeApi({ 'dream:get': () => withResults() });
-    useStore.setState({ connections: [conn('c1', 'Shellie')], reading: [] });
-    render(<TaskNav />);
-    const line = await screen.findByRole('button', {
-      name: /dreams? to review/,
+    useStore.setState({
+      connections: [conn('c1', 'Shellie')],
+      reading: [],
+      screen: { kind: 'sprint' },
     });
-    expect(forYou()).toContainElement(line);
+    render(<TaskNav />, withNeeds);
+    const line = await screen.findByRole('button', {
+      name: /portal’s sessions taught/,
+    });
+    expect(needsYou()).toContainElement(line);
     await userEvent.click(line);
-    expect(useStore.getState().screen).toEqual({ kind: 'dreams' });
+    expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r1' });
+    expect(needsYou()).toHaveAccessibleName('Needs you');
+    act(() => useStore.setState({ screen: { kind: 'home' } }));
+    expect(
+      screen.queryByRole('button', { name: /sessions taught/ }),
+    ).toBeNull();
   });
 });
 
