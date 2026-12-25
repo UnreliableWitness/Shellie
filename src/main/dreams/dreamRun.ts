@@ -1,9 +1,19 @@
 /**
- * A dream's OpenCode runs: the one call every run is (`dreamCall`), waiting on a run that was stopped, telling why a
- * run failed in a fixed phrase, finding the run's session, and naming the task a report's evidence points at.
+ * A dream's agent runs: the one call every run is (`dreamCall`, on Claude Code or OpenCode), waiting on a run that was
+ * stopped, telling why a run failed in a fixed phrase, finding the run's session, and naming the task a report's
+ * evidence points at.
  */
 
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { botAgentOf, claudeModelOf } from '../../shared/agentModel';
 import { withTimeout } from '../async';
+import {
+  claudeLineOf,
+  claudeRunOf,
+  messageMeter,
+  usedOf,
+} from '../bots/claudeBot';
 import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { Platform } from '../platform/Platform';
 import {
@@ -11,6 +21,14 @@ import {
   timedOut,
   type runWithInput,
 } from '../services/prSummary';
+import {
+  CLAUDE_DREAM_ENV,
+  claudeDreamArgs,
+  claudeDreamSettings,
+  clearStaged,
+  placeStaged,
+  stagedNote,
+} from './claudeDream';
 import type { TaskSessions } from './material';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 
@@ -56,10 +74,17 @@ export function settledWithin(p: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /** Why a run failed, as a fixed phrase: never the program's own output. */
-export function runReason(e: unknown, timeoutMs: number): string {
-  if (programMissing(e)) return 'OpenCode (opencode) was not found';
+export function runReason(
+  e: unknown,
+  timeoutMs: number,
+  agent = 'OpenCode',
+): string {
+  if (programMissing(e))
+    return agent === 'OpenCode'
+      ? 'OpenCode (opencode) was not found'
+      : `${agent} was not found`;
   if (timedOut(e)) return `timed out after ${timeoutMs / 60_000} min`;
-  return 'OpenCode stopped';
+  return `${agent} stopped`;
 }
 
 /** The run's session id, null when no event names one; throws `DreamFailed` for a run that printed an error. */
@@ -83,53 +108,48 @@ export function sessionOf(stdout: string): string | null {
   return null;
 }
 
-/**
- * One OpenCode run of a dream in its worktree, as every dream run is made: the dream's arguments and title, the
- * dream's environment (applied last: spawning spreads process.env, then the env given, then the command's own), the
- * prompt on stdin. Returns the models other than `model` that answered (empty: the model rule held). Throws
- * `DreamStopped` when `signal` aborted (after giving the process `RUN_GRACE_MS` to end), `DreamFailed` with a fixed
- * phrase for any other failure of the run.
- */
-export async function dreamCall(
-  d: {
-    platform: Pick<Platform, 'opencodeCommand'>;
-    /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
-    run: typeof runWithInput;
-    sessionModels: (sessionId: string) => string[];
-  },
-  o: {
-    model: string;
-    what: 'propose' | 'check' | 'adjust';
-    project: string;
-    worktree: string;
-    dataDir: string;
-    /** The check run: edits only in the data folder. */
-    readOnlyWorktree?: boolean;
-    /** The dream's brain worktree, when it dreams into a brain (`dreamEnv`). */
-    brainWorktree?: string;
-    /** An ask about a brain proposal: only the brain's pages may be written (`dreamEnv`). */
-    brainPagesOnly?: boolean;
-    prompt: string;
-    timeoutMs: number;
-    signal: AbortSignal;
-    /** Given each line the agent prints as it arrives (its events), to show what it is doing. */
-    onLine?: (line: string) => void;
-  },
-): Promise<string[]> {
-  const cmd = d.platform.opencodeCommand(
-    undefined,
-    dreamArgs(o.model, o.what, o.project),
-  );
-  const env = dreamEnv(cmd.env ?? {}, {
-    model: o.model,
-    worktree: o.worktree,
-    dataDir: o.dataDir,
-    readOnlyWorktree: o.readOnlyWorktree === true,
-    ...(o.brainWorktree === undefined
-      ? {}
-      : { brainWorktree: o.brainWorktree }),
-    ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
-  });
+/** What a run used, as Claude Code itself reports it (OpenCode's use is read from its database). */
+export type DreamUsed = { tokens: number; eur: number | null };
+
+export type DreamCallDeps = {
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+  /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
+  run: typeof runWithInput;
+  sessionModels: (sessionId: string) => string[];
+  /** What a Claude Code run used so far, with every message it prints; `done` once, when it ended, well or not. */
+  onUsed?: (project: string, used: DreamUsed, done: boolean) => void;
+  /** Another command line than plain `claude` (a fake in tests). */
+  claudeBase?: string;
+};
+
+export type DreamCall = {
+  /** `claude-code:<model>`, or OpenCode's `provider/model`. */
+  model: string;
+  what: 'propose' | 'check' | 'adjust';
+  project: string;
+  worktree: string;
+  dataDir: string;
+  /** The check run: edits only in the data folder. */
+  readOnlyWorktree?: boolean;
+  /** The dream's brain worktree, when it dreams into a brain (`dreamEnv`). */
+  brainWorktree?: string;
+  /** An ask about a brain proposal: only the brain's pages may be written (`dreamEnv`). */
+  brainPagesOnly?: boolean;
+  prompt: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+  /** Given each line the agent prints as it arrives (its events), to show what it is doing. */
+  onLine?: (line: string) => void;
+};
+
+/** The process of a run: its output, `DreamStopped` when it was stopped, `DreamFailed` for any other failure. */
+async function dreamProcess(
+  d: DreamCallDeps,
+  cmd: Parameters<typeof runWithInput>[0],
+  env: Record<string, string>,
+  agent: string,
+  o: Pick<DreamCall, 'worktree' | 'prompt' | 'timeoutMs' | 'signal' | 'onLine'>,
+): Promise<string> {
   const running = d.run(
     { ...cmd, env },
     {
@@ -150,11 +170,89 @@ export async function dreamCall(
       await settledWithin(running, RUN_GRACE_MS);
       throw new DreamStopped();
     }
-    throw new DreamFailed(runReason(e, o.timeoutMs));
+    throw new DreamFailed(runReason(e, o.timeoutMs, agent));
   }
   if (o.signal.aborted) throw new DreamStopped();
+  return stdout;
+}
+
+/**
+ * One agent run of a dream in its worktree, as every dream run is made, on the agent its model names: the dream's
+ * own rules, the prompt on stdin. Returns the models other than `model` that answered (empty: the model rule held).
+ * Throws `DreamStopped` when `signal` aborted (after giving the process `RUN_GRACE_MS` to end), `DreamFailed` with a
+ * fixed phrase for any other failure of the run.
+ */
+export const dreamCall = (d: DreamCallDeps, o: DreamCall): Promise<string[]> =>
+  botAgentOf(o.model) === 'claude' ? claudeCall(d, o) : opencodeCall(d, o);
+
+/** On OpenCode: its environment is applied last, as spawning spreads process.env, then the env given, then the command's own. */
+async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
+  const cmd = d.platform.opencodeCommand(
+    undefined,
+    dreamArgs(o.model, o.what, o.project),
+  );
+  const env = dreamEnv(cmd.env ?? {}, {
+    model: o.model,
+    worktree: o.worktree,
+    dataDir: o.dataDir,
+    readOnlyWorktree: o.readOnlyWorktree === true,
+    ...(o.brainWorktree === undefined
+      ? {}
+      : { brainWorktree: o.brainWorktree }),
+    ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
+  });
+  const stdout = await dreamProcess(d, cmd, env, 'OpenCode', o);
   const session = sessionOf(stdout);
   return otherModels(session ? d.sessionModels(session) : [], o.model);
+}
+
+/** On Claude Code (`claudeDream.ts`): what it used is said as it goes, so the day's limit stops a run under way. */
+async function claudeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
+  const model = claudeModelOf(o.model);
+  if (!model) throw new DreamFailed('Not a model of Claude Code');
+  // Beside the data folder, where the run itself cannot write.
+  const settingsFile = path.join(path.dirname(o.dataDir), 'claude-dream.json');
+  await clearStaged(o.dataDir);
+  await fs.writeFile(settingsFile, JSON.stringify(claudeDreamSettings(o)));
+  const cmd = d.platform.claudeCommand(
+    null,
+    claudeDreamArgs(model, settingsFile, o),
+    d.claudeBase,
+  );
+  const meter = messageMeter();
+  let stdout: string;
+  try {
+    stdout = await dreamProcess(
+      d,
+      cmd,
+      { ...cmd.env, ...CLAUDE_DREAM_ENV },
+      'Claude Code',
+      {
+        ...o,
+        prompt: o.prompt + stagedNote(o),
+        onLine: (line) => {
+          if (line.includes('"assistant"')) {
+            const e = claudeLineOf(line);
+            if (e) {
+              meter.add(e);
+              d.onUsed?.(o.project, usedOf(meter.byModel()), false);
+            }
+          }
+          o.onLine?.(line);
+        },
+      },
+    );
+  } catch (e) {
+    d.onUsed?.(o.project, usedOf(meter.byModel()), true);
+    throw e;
+  }
+  const r = claudeRunOf(stdout);
+  d.onUsed?.(o.project, usedOf(r.byModel), true);
+  // Never the program's own words: they can hold the sessions'.
+  if (r.failed) throw new DreamFailed('Claude Code stopped');
+  await placeStaged(o);
+  // A model's full name carries its family: `claude-sonnet-5-5` is the chosen `sonnet`.
+  return Object.keys(r.byModel).filter((m) => !m.includes(model));
 }
 
 /** The task a report names: by id (or its digest file, `tasks/<id>.md`), else by label, else the name as given. */

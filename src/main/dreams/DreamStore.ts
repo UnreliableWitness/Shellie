@@ -37,6 +37,20 @@ const FileSchema = z.object({
    * the project is switched on again.
    */
   switchedOffBy: z.record(z.string(), DreamSwitchedOffSchema).default({}),
+  /**
+   * By connection id: what the project's Claude Code runs said they used on one local day. (OpenCode's use is read
+   * from its database.)
+   */
+  reported: z
+    .record(
+      z.string(),
+      z.object({
+        day: z.string(),
+        tokens: z.number(),
+        eur: z.number().nullable(),
+      }),
+    )
+    .default({}),
 });
 type DreamFile = z.infer<typeof FileSchema>;
 
@@ -46,6 +60,7 @@ const emptyFile = (): DreamFile => ({
   journal: [],
   switchedOff: null,
   switchedOffBy: {},
+  reported: {},
 });
 const emptyRepo = (): DreamRepoState => ({
   covered: {},
@@ -60,6 +75,7 @@ const emptyRepo = (): DreamRepoState => ({
   opened: null,
   brainSince: null,
   merged: {},
+  overLimit: 0,
 });
 
 /** What dreams remember between runs: covered sessions, sightings, rejections, failures, the open result and a journal. */
@@ -112,6 +128,41 @@ export class DreamStore {
   /** The projects that switched themselves off. */
   switchedOffProjects(): string[] {
     return Object.keys(this.store.value.switchedOffBy);
+  }
+
+  /** What the project's Claude Code runs used on `day`: nothing when the count is of another day. */
+  reportedOn(
+    project: string,
+    day: string,
+  ): { tokens: number; eur: number | null } {
+    const c = this.store.value.reported[project];
+    return c?.day === day
+      ? { tokens: c.tokens, eur: c.eur }
+      : { tokens: 0, eur: 0 };
+  }
+
+  /** Adds what one run used; a use without a price leaves the day's euros unknown. */
+  addReported(
+    project: string,
+    day: string,
+    used: { tokens: number; eur: number | null },
+  ): Promise<void> {
+    return this.write((f) => {
+      const c = f.reported[project];
+      const had = c?.day === day ? c : { tokens: 0, eur: 0 };
+      f.reported[project] = {
+        day,
+        tokens: had.tokens + used.tokens,
+        eur: had.eur === null || used.eur === null ? null : had.eur + used.eur,
+      };
+    });
+  }
+
+  /** A dream of the repo was stopped by the daily limit, or (`false`) one ended by itself. */
+  hitLimit(repoId: string, hit: boolean): Promise<void> {
+    return this.change(repoId, (r) => {
+      r.overLimit = hit ? r.overLimit + 1 : 0;
+    });
   }
 
   setSwitchedOff(

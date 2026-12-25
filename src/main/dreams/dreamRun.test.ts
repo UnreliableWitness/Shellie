@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { testPlatform } from '../test-helpers/shell';
 import { ExitError } from '../services/prSummary';
 import {
   abortable,
@@ -132,7 +133,10 @@ describe('dreamCall', () => {
       signal: new AbortController().signal,
     };
     const d = {
-      platform: { opencodeCommand: () => ({ command: 'opencode', args: [] }) },
+      platform: {
+        ...testPlatform(),
+        opencodeCommand: () => ({ command: 'opencode', args: [] }),
+      },
       run: run as never,
       sessionModels: () => [],
     };

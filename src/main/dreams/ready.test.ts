@@ -23,6 +23,7 @@ const state = (over: Partial<DreamRepoState> = {}): DreamRepoState => ({
   opened: null,
   brainSince: null,
   merged: {},
+  overLimit: 0,
   result: null,
   ...over,
 });
@@ -32,9 +33,6 @@ const result = { id: 'r' } as DreamResult;
 const settings = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   ...defaultDreaming(),
   enabled: true,
-  model: MODEL,
-  testedModel: MODEL,
-  limit: { kind: 'none' },
   repos: {
     a: { on: true, folders: ['.apm'], brain: false },
     b: { on: true, folders: ['.apm'], brain: false },
@@ -53,6 +51,7 @@ const repo = (id: string, over: Partial<Repo> = {}): Repo => ({
 
 const input = (over: Partial<ReadyInput> = {}): ReadyInput => ({
   settings: settings(),
+  model: MODEL,
   models: [MODEL, 'other/model'],
   idleSeconds: 3600,
   onBattery: false,
@@ -106,7 +105,16 @@ describe('nextDream', () => {
     expect(nextDream(input({ models: ['other/model'] }))).toEqual({
       wait: 'model-missing',
     });
-    expect(nextDream(input({ settings: settings({ model: null }) }))).toEqual({
+    expect(nextDream(input({ model: null }))).toEqual({
+      wait: 'model-missing',
+    });
+  });
+
+  it('does not ask OpenCode’s list about a model of Claude Code', () => {
+    expect(
+      nextDream(input({ model: 'claude-code:sonnet', models: null })),
+    ).toEqual({ repoId: 'a' });
+    expect(nextDream(input({ model: 'claude-code:nope' }))).toEqual({
       wait: 'model-missing',
     });
   });

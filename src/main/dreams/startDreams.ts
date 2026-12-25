@@ -9,7 +9,6 @@ import type { AttentionState } from '../../shared/attention';
 import {
   brainTicked,
   dreamingOf,
-  projectsOnModel,
   pruneDreaming,
   splitLegacyDreaming,
 } from '../../shared/dreams';
@@ -29,7 +28,7 @@ import { DreamRunner, type DreamRunnerDeps } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
 import { unattendedConfig } from './dreamGit';
 import type { limitChecks } from './limit';
-import type { TaskSessions } from './material';
+import { tasksWithin, type TaskSessions } from './material';
 import {
   brainSessions,
   startDreamScheduler,
@@ -260,6 +259,8 @@ export async function toProjects(
   settings: Pick<DreamSchedulerDeps['settings'], 'get' | 'updateDreaming'>,
   store: Pick<DreamStore, 'adoptLegacySwitchedOff'>,
   repos: { id: string; connectionId: string | null }[],
+  /** What a project dreams on now. */
+  modelOf: (project: string) => string | null,
 ): Promise<void> {
   const legacy = settings.get().dreaming.legacy;
   // With no repo known (a repo list that did not load) the old setup is kept for the next start, not lost.
@@ -286,7 +287,9 @@ export async function toProjects(
   await store.adoptLegacySwitchedOff((record) => {
     const home = repos.find((r) => r.id === record.repoId)?.connectionId;
     if (home) return [home];
-    return projectsOnModel(settings.get().dreaming, record.chosen);
+    return Object.keys(settings.get().dreaming.projects).filter(
+      (p) => modelOf(p) === record.chosen,
+    );
   });
 }
 
@@ -307,8 +310,9 @@ export async function startDreams(
     | 'event'
     | 'brainDirs'
     | 'repoHeld'
+    | 'dreamsWith'
   > &
-    Pick<DreamRunnerDeps, 'git' | 'platform' | 'run'> & {
+    Pick<DreamRunnerDeps, 'git' | 'platform' | 'run' | 'onUsed'> & {
       store: DreamStore;
       reader: Pick<
         OpenCodeReader,
@@ -337,7 +341,12 @@ export async function startDreams(
     .catch((e: unknown) =>
       console.error('[dreams] an ask left by a quit was not cleared', e),
     );
-  await toProjects(d.settings, d.store, d.repos()).catch((e: unknown) =>
+  await toProjects(
+    d.settings,
+    d.store,
+    d.repos(),
+    (p) => d.dreamsWith(p)?.model ?? null,
+  ).catch((e: unknown) =>
     console.error('[dreams] the dream settings were not moved to projects', e),
   );
   const now = Date.now;
@@ -385,6 +394,7 @@ export async function startDreams(
     git: d.git,
     platform: d.platform,
     run: d.run,
+    ...(d.onUsed ? { onUsed: d.onUsed } : {}),
     store: d.store,
     dreamsDir: d.dreamsDir,
     // Read as the scheduler reads it, so a task merged without new turns reaches the dream too.
@@ -419,6 +429,8 @@ export async function startDreams(
       return {
         merged: state.merged,
         brain,
+        // A dream the daily limit stopped is not made again as large.
+        max: tasksWithin(state.overLimit),
         // The first dream of the brain reads the past work again, once.
         catchUp: brain && state.brainSince === null,
       };

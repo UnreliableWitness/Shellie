@@ -22,11 +22,13 @@ describe('DreamingSection', () => {
         settings: {
           ...defaultDreaming(),
           enabled: true,
-          model: 'zai/glm-5.3',
-          limit: { kind: 'tokens', perDay: 5_000_000 },
         },
-        models: null,
-        euroLimitOffered: false,
+        with: {
+          brainId: 'b1',
+          brainName: 'Portal',
+          model: 'zai/glm-5.3',
+          perDay: 5_000_000,
+        },
         usage: { day: '2026-11-20', tokens: 0, eur: 0 },
         waiting: null,
         next: null,
@@ -40,8 +42,11 @@ describe('DreamingSection', () => {
     });
     render(section());
     expect(await screen.findByText('Dreaming is on')).toBeInTheDocument();
-    expect(screen.getByText('zai/glm-5.3')).toBeInTheDocument();
-    expect(screen.getByText(/5 000 000 tokens a day/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Runs on the Portal brain's agent, model and daily limit: zai/glm-5.3, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(2); // the row's gear and Open Dreams
     await userEvent.click(screen.getByRole('button', { name: 'Open Dreams' }));
     expect(useStore.getState().screen).toEqual({ kind: 'dreams' });
@@ -52,10 +57,10 @@ describe('DreamingSection', () => {
     expect(useStore.getState().connectionId).toBe('p2');
   });
 
-  it('says dreaming is off with nothing chosen', async () => {
+  it('says dreaming is off, and that it needs a brain', async () => {
     installFakeApi();
     render(section());
     expect(await screen.findByText('Dreaming is off')).toBeInTheDocument();
-    expect(screen.getByText('Limit: Not chosen')).toBeInTheDocument();
+    expect(screen.getByText(/dreams need one/)).toBeInTheDocument();
   });
 });

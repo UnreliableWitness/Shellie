@@ -6,6 +6,7 @@ import type {
   DreamView,
   DreamWait,
 } from '../../../shared/dreams';
+import { botModelLabel } from '../../../shared/agentModel';
 import { taskSlug } from '../../../shared/naming';
 import { hhmm, plural, shortDate } from '../../format';
 import { spacedNumber } from './folders';
@@ -60,15 +61,21 @@ export const minutesSince = (startedAt: number, now: number): number =>
 /** One decimal, no trailing ".0": 1200000 as "1.2", 5000000 as "5". */
 const millions = (n: number): string => String(Math.round(n / 1e5) / 10);
 
+/** What the project dreams with, in words: "Claude Code · Sonnet"; empty without a model. */
+export const modelWords = (view: DreamView): string =>
+  view.with?.model ? botModelLabel(view.with.model) : '';
+
 /** Why a dream is not running, in words (`dream:now` and the scheduler share them). */
-export function waitLine(wait: DreamWait, model: string | null): string {
+export function waitLine(wait: DreamWait, by: DreamView['with']): string {
   switch (wait) {
     case 'off':
       return 'Dreams are off';
     case 'no-brain':
       return 'Waiting for a brain: this project has none here';
     case 'model-missing':
-      return `${model ?? 'The model'} is not available in OpenCode`;
+      return by?.model
+        ? `${by.model} is not available in OpenCode`
+        : "Waiting for a model: the brain's settings name none";
     case 'active':
       return 'Waiting until you are away';
     case 'battery':
@@ -80,7 +87,7 @@ export function waitLine(wait: DreamWait, model: string | null): string {
     case 'running-elsewhere':
       return 'Another project is dreaming';
     case 'limit':
-      return "Today's limit reached";
+      return "Waiting: the brain has too little of today's limit left";
     case 'nothing-ready':
       return 'Nothing new to dream about';
   }
@@ -94,39 +101,31 @@ export function nowLine(view: DreamView, now: number = Date.now()): string {
     return `Dreaming about ${name}, ${minutesSince(view.running.startedAt, now)} min`;
   }
   if (view.waiting === null) return 'Waiting for the first check';
-  return waitLine(view.waiting, view.settings.model);
+  return waitLine(view.waiting, view.with);
 }
 
-/** Today's usage against the limit, with the bar's percentage (null: no limit, or a spend that cannot be measured). */
+/** What the brain used today against its daily limit, with the bar's percentage (null without a brain). */
 export function usageText(view: DreamView): {
   text: string;
   percent: number | null;
 } {
-  const { tokens, eur } = view.usage;
-  const limit = view.settings.limit;
-  const pct = (used: number, of: number) =>
-    Math.min(100, Math.round((used / of) * 100));
-  if (limit?.kind === 'eur') {
-    const max = `€ ${limit.perDay.toFixed(2)}`;
-    return eur === null
-      ? { text: `Spend unknown, limit ${max}`, percent: null }
-      : {
-          text: `€ ${eur.toFixed(2)} of ${max}`,
-          percent: pct(eur, limit.perDay),
-        };
-  }
+  const { tokens } = view.usage;
   const big = (n: number) => n >= 100_000;
-  if (limit?.kind === 'tokens') {
+  if (view.with) {
+    const { perDay } = view.with;
     const text =
-      big(tokens) && big(limit.perDay)
-        ? `${millions(tokens)} of ${millions(limit.perDay)} million tokens`
-        : `${spacedNumber(tokens)} of ${spacedNumber(limit.perDay)} tokens`;
-    return { text, percent: pct(tokens, limit.perDay) };
+      big(tokens) && big(perDay)
+        ? `${millions(tokens)} of ${millions(perDay)} million tokens`
+        : `${spacedNumber(tokens)} of ${spacedNumber(perDay)} tokens`;
+    return {
+      text,
+      percent: Math.min(100, Math.round((tokens / perDay) * 100)),
+    };
   }
   const used = big(tokens)
     ? `${millions(tokens)} million tokens`
     : `${spacedNumber(tokens)} tokens`;
-  return { text: `${used} · no limit`, percent: null };
+  return { text: used, percent: null };
 }
 
 /** What the journal says about a past dream, up to its end. */
@@ -209,7 +208,7 @@ export function navLine(
 ): { line: string; model: string; tone: 'quiet' | 'active' | 'warn' } {
   const s = view.settings;
   if (!s.enabled) return { line: 'Dreams off', model: '', tone: 'quiet' };
-  const model = s.model ?? '';
+  const model = modelWords(view);
   if (view.running) {
     const name =
       view.repos.find((r) => r.id === view.running?.repoId)?.name ?? 'a repo';
@@ -219,8 +218,6 @@ export function navLine(
       tone: 'active',
     };
   }
-  if (s.limit?.kind === 'none')
-    return { line: 'Dreams on · no limit', model, tone: 'warn' };
   return { line: 'Dreams on', model, tone: 'quiet' };
 }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ConflictClaimSchema, isOpencodeModel } from './brain';
+import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
+import { ConflictClaimSchema } from './brain';
 import { oneLine, plural } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
@@ -75,26 +76,29 @@ export function brainTicked(
   return Boolean(repo?.brain) && brainId !== null && repo?.brainId === brainId;
 }
 
-const ModelSchema = z.string().refine(isOpencodeModel, 'a provider/model');
-
 export const DreamingSettingsSchema = z.object({
   enabled: z.boolean().default(false),
-  model: ModelSchema.nullable().default(null),
-  /** The model the last passed test was for. */
-  testedModel: ModelSchema.nullable().default(null),
-  /** Null until chosen. */
-  limit: DreamLimitSchema.nullable().default(null),
   /** By repo id. */
   repos: z.record(z.string(), DreamRepoSchema).default({}),
   idleMinutes: z.number().int().min(1).max(120).default(10),
 });
 export type DreamingSettings = z.infer<typeof DreamingSettingsSchema>;
 
+/**
+ * What a project dreams with: its brain's agent, model and daily limit. Dreaming has none of its own since
+ * 2026-12-25; what older settings say about them is dropped as they are read.
+ */
+export type DreamsWith = {
+  brainId: string;
+  brainName: string;
+  /** `claude-code:<model>`, or OpenCode's `provider/model`; null while the brain leaves OpenCode's model to OpenCode. */
+  model: string | null;
+  /** Tokens a day, for everything the brain does. */
+  perDay: number;
+};
+
 export const defaultDreaming = (): DreamingSettings => ({
   enabled: false,
-  model: null,
-  testedModel: null,
-  limit: null,
   repos: {},
   idleMinutes: 10,
 });
@@ -132,12 +136,6 @@ export const dreamingOf = (
   all: DreamingAll,
   connectionId: string,
 ): DreamingSettings => all.projects[connectionId] ?? defaultDreaming();
-
-/** The projects whose block dreams on `model`: a fault of the model stops them all. */
-export const projectsOnModel = (all: DreamingAll, model: string): string[] =>
-  Object.entries(all.projects)
-    .filter(([, block]) => block.model === model)
-    .map(([id]) => id);
 
 /**
  * The old single block as one block per project: a copy for every connection that owns a repo the block names,
@@ -193,12 +191,7 @@ export function pruneDreaming(
 }
 
 /** Null when dreaming may be switched on; else the first missing thing. */
-export function canSwitchOn(
-  d: DreamingSettings,
-): null | 'model' | 'test' | 'limit' | 'repos' {
-  if (d.model === null) return 'model';
-  if (d.testedModel !== d.model) return 'test';
-  if (d.limit === null) return 'limit';
+export function canSwitchOn(d: DreamingSettings): null | 'repos' {
   if (!Object.values(d.repos).some((r) => r.on && r.folders.length > 0))
     return 'repos';
   return null;
@@ -208,17 +201,9 @@ export function canSwitchOn(
 export const spacedNumber = (n: number): string =>
   String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
-const limitText = (l: DreamLimit | null): string => {
-  if (l === null || l.kind === 'none') return 'with no limit';
-  if (l.kind === 'eur') return `up to € ${l.perDay.toFixed(2)} a day`;
-  const t =
-    l.perDay % 1e6 === 0 ? `${l.perDay / 1e6} million` : spacedNumber(l.perDay);
-  return `up to ${t} tokens a day`;
-};
-
 /**
- * What `next` adds to `prev`, one line each: a repo switched on, a folder a dream may now also change, a limit that
- * is raised, removed or changed to another unit. Empty when `next` sends and spends no more. `nameOf` names a repo
+ * What `next` adds to `prev`, one line each: a repo switched on, a folder a dream may now also change, a brain it may
+ * update. Empty when `next` sends no more. `nameOf` names a repo
  * (its id by default).
  */
 export function widenings(
@@ -258,19 +243,6 @@ export function widenings(
           : `${nameOf(id)} may now also propose updates to the ${brain.name} brain`,
       );
   }
-  const p = prev.limit;
-  const n = next.limit;
-  if (n !== null) {
-    if (p === null) lines.push(`Sets the limit to ${limitText(n)}`);
-    else if (p.kind !== n.kind)
-      lines.push(
-        n.kind === 'none'
-          ? 'Removes the daily limit'
-          : `Changes the limit from ${p.kind === 'none' ? 'no limit' : limitText(p)} to ${limitText(n)}`,
-      );
-    else if (n.kind !== 'none' && n.perDay > (p as { perDay: number }).perDay)
-      lines.push(`Raises the limit from ${limitText(p)} to ${limitText(n)}`);
-  }
   return lines;
 }
 
@@ -283,8 +255,14 @@ export function widens(
   return widenings(prev, next, undefined, brainOf).length > 0;
 }
 
+/** "Claude Code with Sonnet", "OpenCode with zai/glm-5". */
+export const agentAndModel = (model: string | null): string =>
+  model === null
+    ? BOT_AGENT_LABELS.opencode
+    : `${BOT_AGENT_LABELS[botAgentOf(model)]} with ${botModelName(model)}`;
+
 export function confirmSentence(
-  d: DreamingSettings,
+  by: DreamsWith,
   repoNames: string[],
   /** The brains whose pages a dream may change (names); empty when none. */
   brainNames: string[],
@@ -294,9 +272,9 @@ export function confirmSentence(
       ? ` And the pages of the ${brainNames.join(', ')} ${brainNames.length === 1 ? 'brain' : 'brains'}.`
       : '';
   return (
-    `Dreams run on OpenCode with ${d.model}, when this machine is idle, ` +
+    `Dreams run on ${agentAndModel(by.model)}, when this machine is idle, ` +
     `for ${plural(repoNames.length, 'repo')} (${repoNames.join(', ')}), ` +
-    `${limitText(d.limit)}. ` +
+    `inside the ${by.brainName} brain's ${spacedNumber(by.perDay)} tokens a day. ` +
     `What was said in those repos' agent sessions is sent to that model.` +
     brains
   );
@@ -716,12 +694,14 @@ export const DreamRepoStateSchema = z.object({
   brainSince: z.string().nullable().default(null),
   /** Task id to the merge sha already dreamt about. */
   merged: z.record(z.string(), z.string()).default({}),
+  /** How often in a row a dream was stopped by the daily limit: each time the next one reads half as many tasks. */
+  overLimit: z.number().int().min(0).default(0),
 });
 export type DreamRepoState = z.infer<typeof DreamRepoStateSchema>;
 
 /**
  * Why dreaming switched itself off: a call of a dream of `repoId` was answered by `answered` instead of `chosen`;
- * `repoId` is empty for the setup's re-test of the dreaming model.
+ * `repoId` is empty for a re-test of the model, which the setup had until 2026-12-25.
  */
 export const DreamSwitchedOffSchema = z.object({
   answered: z.string(),
@@ -745,7 +725,7 @@ export type DreamWait =
   | 'limit'
   | 'nothing-ready';
 
-/** What dreams used in one local day. */
+/** What was used in one local day. */
 export type DreamUsage = {
   day: string;
   tokens: number;
@@ -756,13 +736,9 @@ export type DreamUsage = {
 /** Everything the Dreams screens show for one project (`dream:get`): its setup, its repos, its usage, its journal. */
 export type DreamView = {
   settings: DreamingSettings;
-  /**
-   * OpenCode's model list as already known (the scheduler's or `agents:opencodeModels`'s last answer); null when not
-   * known. `dream:get` never asks OpenCode for it; the setup's picker reads `agents:opencodeModels`.
-   */
-  models: string[] | null;
-  /** The rate table prices the chosen model, so a euro limit can be offered. */
-  euroLimitOffered: boolean;
+  /** The brain's agent, model and daily limit; null for a project without a brain here. */
+  with: DreamsWith | null;
+  /** What the brain used today: its own runs and the project's dreams. */
   usage: DreamUsage;
   /** Why no dream starts; null while one runs, before the first check, or before the scheduler started. */
   waiting: DreamWait | null;

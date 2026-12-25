@@ -53,12 +53,16 @@ const task = (id: string, at = NOW - 60_000): TaskSessions => ({
 
 const dreaming = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   enabled: true,
-  model: MODEL,
-  testedModel: MODEL,
-  limit: { kind: 'none' },
   repos: { [REPO.id]: { on: true, folders: ['.apm'], brain: false } },
   idleMinutes: 10,
   ...over,
+});
+
+const dreamsWith = (model: string | null) => ({
+  brainId: 'b1',
+  brainName: 'Portal',
+  model,
+  perDay: 1_000_000,
 });
 
 /** A runner whose dream waits until `finish`, or ends as interrupted when its signal aborts. */
@@ -161,6 +165,7 @@ beforeEach(async () => {
     agentWorking: () => false,
     repos: () => [REPO],
     sessionsOf: vi.fn(async () => sessions),
+    dreamsWith: () => dreamsWith(MODEL),
     limit: { hasRoom: () => true },
     broadcast: vi.fn(),
     now: () => Date.now(),
@@ -559,9 +564,6 @@ describe('the dream scheduler', () => {
       expect(scheduler!.status(P).switchedOff).toEqual(off),
     );
     expect(block().enabled).toBe(false);
-    // The passed test no longer counts: switching on again needs a new one.
-    expect(block().testedModel).toBeNull();
-    expect(block().model).toBe(MODEL);
     expect(store.switchedOff(P)).toEqual(off);
     expect(deps.broadcast).toHaveBeenCalled();
     await tick();
@@ -588,8 +590,6 @@ describe('the dream scheduler', () => {
     await tick();
     expect(save).toHaveBeenCalledTimes(3);
     expect(block().enabled).toBe(false);
-    // The retried write clears the passed test too.
-    expect(block().testedModel).toBeNull();
     await tick();
     expect(save).toHaveBeenCalledTimes(3);
     expect(fake.calls).toHaveLength(0);
@@ -850,14 +850,12 @@ describe('several projects', () => {
 
   it('another model answering switches off every project on that model, each with its own record, and no other', async () => {
     setBlock(blockFor('r2'), Q);
-    setBlock(
-      blockFor('r3', { model: 'zai/other', testedModel: 'zai/other' }),
-      R,
-    );
+    setBlock(blockFor('r3'), R);
     ask = vi.fn(async () => [MODEL, 'zai/other']);
     // Only project P is ready to dream.
     sessions = [task('t1')];
     start({
+      dreamsWith: (p) => dreamsWith(p === R ? 'zai/other' : MODEL),
       repos: () => [REPO, repoOf('r2', Q), repoOf('r3', R)],
       sessionsOf: vi.fn(async (repoId: string) =>
         repoId === 'r1' ? sessions : [],
@@ -875,12 +873,9 @@ describe('several projects', () => {
     );
     expect(app.dreaming.projects[P]).toMatchObject({
       enabled: false,
-      testedModel: null,
     });
-    expect(app.dreaming.projects[Q].testedModel).toBeNull();
     expect(app.dreaming.projects[R]).toMatchObject({
       enabled: true,
-      testedModel: 'zai/other',
     });
     // Switching one project on again leaves the other off.
     await scheduler!.switchOn(P, async () => undefined);
@@ -891,11 +886,12 @@ describe('several projects', () => {
   it('switchOffModel() records and saves off every project on the model in one write, stops its dream and says so once', async () => {
     const event = vi.fn();
     setBlock(blockFor('r2'), Q);
-    setBlock(
-      blockFor('r3', { model: 'zai/other', testedModel: 'zai/other' }),
-      R,
-    );
-    start({ repos: () => [REPO, repoOf('r2', Q), repoOf('r3', R)], event });
+    setBlock(blockFor('r3'), R);
+    start({
+      dreamsWith: (p) => dreamsWith(p === R ? 'zai/other' : MODEL),
+      repos: () => [REPO, repoOf('r2', Q), repoOf('r3', R)],
+      event,
+    });
     expect(await scheduler!.dreamNow('r1')).toEqual({ started: true });
     vi.mocked(deps.settings.updateDreaming).mockClear();
     await scheduler!.switchOffModel({
@@ -912,11 +908,9 @@ describe('several projects', () => {
     for (const p of [P, Q])
       expect(app.dreaming.projects[p]).toMatchObject({
         enabled: false,
-        testedModel: null,
       });
     expect(app.dreaming.projects[R]).toMatchObject({
       enabled: true,
-      testedModel: 'zai/other',
     });
     expect(fake.calls[0].signal.aborted).toBe(true);
     expect(
@@ -957,7 +951,7 @@ describe('several projects', () => {
     expect(store.switchedOff(P)).toBeNull();
     expect(block().enabled).toBe(false);
     // Switched on behind its back: the switch-off still holds.
-    setBlock({ ...block(), enabled: true, testedModel: MODEL });
+    setBlock({ ...block(), enabled: true });
     expect(await scheduler!.dreamNow(REPO.id)).toEqual({ wait: 'off' });
     expect(fake.calls).toHaveLength(0);
     expect(block().enabled).toBe(false);

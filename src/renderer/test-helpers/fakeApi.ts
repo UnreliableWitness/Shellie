@@ -396,12 +396,11 @@ const defaults: FakeHandlers = {
   'dream:get': () =>
     viewOf({
       settings: defaultDreaming(),
-      models: null,
+      with: null,
       usage: { day: '2026-11-20', tokens: 0, eur: 0 },
       waiting: null,
       repos: [],
     }),
-  'dream:test': () => ({ ok: true }),
   'dream:save': (_project, next) => next,
   'dream:switchOn': () => ({ ...defaultDreaming(), enabled: true }),
   'dream:switchOff': () => defaultDreaming(),

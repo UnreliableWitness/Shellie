@@ -47,9 +47,15 @@ export type PickOptions = {
   merged: Record<string, string>;
   brain: boolean;
   catchUp: boolean;
+  /** At most this many tasks; `MAX_DREAM_TASKS` when left out. */
+  max?: number;
 };
 
 export const MAX_DREAM_TASKS = 20;
+
+/** How many tasks a dream reads after `overLimit` dreams in a row that the daily limit stopped: half as many each time. */
+export const tasksWithin = (overLimit: number): number =>
+  Math.max(1, Math.floor(MAX_DREAM_TASKS / 2 ** overLimit));
 
 const at = (t: TurnAt): number => t.at ?? 0;
 
@@ -104,7 +110,7 @@ export function pickMaterial(
     picked.push({ t, last: lastAny, why });
   }
   picked.sort((a, b) => b.last - a.last);
-  const top = picked.slice(0, MAX_DREAM_TASKS);
+  const top = picked.slice(0, o.max ?? MAX_DREAM_TASKS);
   const mode: DreamMode = !o.brain
     ? 'repo-only'
     : o.catchUp || !top.some((p) => p.why.includes('turns'))

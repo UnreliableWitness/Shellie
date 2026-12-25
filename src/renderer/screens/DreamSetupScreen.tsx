@@ -8,29 +8,24 @@ import {
   widens,
 } from '../../shared/dreams';
 import { errorMessage } from '../../shared/errors';
+import { botModelLabel } from '../../shared/agentModel';
 import { api } from '../api';
 import { IdleStep } from '../components/dreams/IdleStep';
-import { LimitStep } from '../components/dreams/LimitStep';
 import { RepoRow } from '../components/dreams/RepoRow';
 import { ownRepos } from '../components/dreams/dreamWords';
+import { spacedNumber } from '../components/dreams/folders';
+import { useStore } from '../store';
+import { NEW_BRAIN_SECTION } from './settings/BrainsSection';
 import { useDreamsState } from '../components/dreams/useDreams';
 import { DreamsLoading } from '../components/dreams/DreamsLoading';
-import { ConfirmBar, PageHeader } from '../components/ui';
-
-const WAITING_FOR: Record<
-  NonNullable<ReturnType<typeof canSwitchOn>>,
-  string
-> = {
-  model: 'Choose a model.',
-  test: 'Test the model.',
-  limit: 'Choose its daily limit.',
-  repos: 'Tick a repo that has a folder a dream may change.',
-};
+import { HelpTip, PageHeader } from '../components/ui';
 
 const CHANGED_ELSEWHERE =
   'The settings changed elsewhere. Your unconfirmed change was dropped.';
-const DROPPED_FOR_MODEL =
-  'Your unconfirmed change was dropped: dreaming switched off for the new model.';
+
+/** The text with its numbers (5 000 000) kept on one line. */
+const unbroken = (text: string): string =>
+  text.replace(/(\d) (?=\d)/g, '$1\u00a0');
 
 /** The repos a dream would read, by name, for the sentence. */
 const repoNames = (view: DreamView, s: DreamingSettings): string[] =>
@@ -38,7 +33,7 @@ const repoNames = (view: DreamView, s: DreamingSettings): string[] =>
     .filter((r) => s.repos[r.id]?.on && s.repos[r.id].folders.length > 0)
     .map((r) => r.name);
 
-/** "Let Shellie dream": the four steps and the panel that says what is being switched on. */
+/** "Let Shellie dream": what it runs on, the two steps and the panel that says what is being switched on. */
 export function DreamSetupScreen() {
   const { view, failed, retry, project } = useDreamsState();
   if (project === null)
@@ -63,14 +58,12 @@ export function DreamSetupScreen() {
   return <Setup key={project} view={view} project={project} />;
 }
 
-/** A model picked but not saved: it is being tested, or the test failed. */
-type PendingModel = { model: string; message: string | null };
-
 /**
  * Every control shows `shown`: the saved settings, or the held draft while a widening change waits for its
- * confirmation. Local state is only what is being typed, the tick box and a running test.
+ * confirmation. Local state is only what is being typed and the tick box.
  */
 function Setup({ view, project }: { view: DreamView; project: string }) {
+  const go = useStore((st) => st.go);
   const [saved, setSaved] = useState<DreamingSettings>(view.settings);
   const savedRef = useRef(saved);
   savedRef.current = saved;
@@ -129,31 +122,21 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
   const [error, setError] = useState<string | null>(null);
   const [ticked, setTicked] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<PendingModel | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testedNote, setTestedNote] = useState<string | null>(null);
-  const [retestFailed, setRetestFailed] = useState<string | null>(null);
-  // OpenCode's list for the picker, as other screens read it: undefined while reading, null when it could not be.
-  const [listed, setListed] = useState<string[] | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:opencodeModels')
-      .then(
-        (m) => live && setListed(m),
-        () => live && setListed(null),
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const [confirmNoLimit, setConfirmNoLimit] = useState(false);
   const panelHeading = useRef<HTMLHeadingElement>(null);
 
   const repoName = (id: string) =>
     view.repos.find((r) => r.id === id)?.name ?? id;
   const names = repoNames(view, shown);
-  const missing = canSwitchOn(shown);
+  const by = view.with;
+  /** What is still missing before dreaming can be switched on; null when nothing is. */
+  const missing =
+    by === null
+      ? 'This project has no brain here: make one first.'
+      : by.model === null
+        ? "Choose a model in the brain's settings."
+        : canSwitchOn(shown) !== null
+          ? 'Tick a repo that has a folder a dream may change.'
+          : null;
   const brainNames = [
     ...new Set(
       view.repos
@@ -167,7 +150,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
     ),
   ];
   const sentence =
-    missing === null ? confirmSentence(shown, names, brainNames) : null;
+    missing === null && by ? confirmSentence(by, names, brainNames) : null;
   const isHeld = held !== null;
   // The tick is for one sentence in one state and one draft: any other is read again.
   const heldJson = JSON.stringify(held);
@@ -229,64 +212,15 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
     }
   };
 
-  /**
-   * Picking a model tests it at once; main saves it as chosen and tested only when the test passes. Testing the
-   * saved model again changes nothing, so it does not gate the panel.
-   */
-  const testModel = async (model: string) => {
-    const same = model === saved.model;
-    if (!same) setPending({ model, message: null });
-    setTesting(true);
-    setTestedNote(null);
-    setRetestFailed(null);
-    setError(null);
-    let message: string | null = null;
-    try {
-      const result = await api().invoke('dream:test', project, model);
-      if (result.ok) {
-        if (!same) {
-          // Main switched dreaming off, and a held draft was based on the old model.
-          setHeld((h) => {
-            if (h) setDroppedNote(DROPPED_FOR_MODEL);
-            return null;
-          });
-        }
-        setSaved((s) => ({
-          ...s,
-          enabled: s.model === model ? s.enabled : false,
-          model,
-          testedModel: model,
-        }));
-        setPending(null);
-        setTestedNote(`${model} answered.`);
-      } else message = result.message;
-    } catch (e) {
-      message = errorMessage(e);
-    }
-    setTesting(false);
-    if (message !== null) {
-      if (same) setRetestFailed(message);
-      else setPending({ model, message });
-    }
-  };
-
-  const selected = pending?.model ?? saved.model;
-  const tested =
-    pending === null &&
-    saved.model !== null &&
-    saved.testedModel === saved.model;
-  const models = listed
-    ? [...new Set([...(saved.model ? [saved.model] : []), ...listed])]
-    : listed;
-
   return (
     <div className="page">
       <PageHeader title="Let Shellie dream" />
       <div className="page-body dream-setup">
         <p className="muted dream-intro">
           While you are away, Shellie reads what was said in a repo&rsquo;s
-          agent sessions and proposes better skills and rules for it, on a
-          branch you review. Nothing dreams until you switch it on here.
+          agent sessions and proposes what the brain should know and better
+          rules for its agents. You decide what is kept. Nothing dreams until
+          you switch it on here.
         </p>
         {noticed && (
           <p className="muted small" role="status">
@@ -295,112 +229,52 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
         )}
         <div className="dream-setup-grid">
           <div className="dream-steps">
-            <Step
-              n={1}
-              title="The model that dreams"
-              aside={tested && 'Tested'}
-            >
-              <div className="dream-model-row">
-                <div className="dream-field">
-                  <span className="muted small">Agent</span>
-                  <span>OpenCode</span>
-                </div>
-                {models ? (
-                  <div className="dream-field grow">
-                    <label htmlFor="dream-model" className="muted small">
-                      Model, from OpenCode&rsquo;s own list
-                    </label>
-                    <select
-                      id="dream-model"
-                      className="field mono"
-                      value={selected ?? ''}
-                      disabled={testing}
-                      onChange={(e) => {
-                        if (e.target.value) void testModel(e.target.value);
-                      }}
-                    >
-                      {selected === null && (
-                        <option value="">Choose a model</option>
-                      )}
-                      {models.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : models === undefined ? (
-                  <p className="grow muted">
-                    Reading OpenCode&rsquo;s models&hellip;
+            <section className="card dream-step" aria-label="What it runs on">
+              <div className="dream-step-head">
+                <h2 className="grow">What it runs on</h2>
+              </div>
+              {by ? (
+                <>
+                  <p>
+                    {`The ${by.brainName} brain's agent, model and daily limit: ${by.model ? botModelLabel(by.model) : 'no model chosen'}, ${spacedNumber(by.perDay)} tokens a day.`}{' '}
+                    <HelpTip label="What the limit holds">
+                      Every token the brain&rsquo;s own runs and its
+                      projects&rsquo; dreams use on this computer in one day,
+                      text read again from the cache included. A dream starts by
+                      itself while at least half of the day is left, and stops
+                      when the limit is reached.
+                    </HelpTip>
                   </p>
-                ) : (
-                  <p className="grow text-warn">OpenCode was not found</p>
-                )}
+                  <p className="muted small">
+                    The agent has no shell and no internet, and writes only in
+                    the folders of a dream.
+                  </p>
+                </>
+              ) : (
+                <p className="muted">
+                  This project has no brain here. What a dream concludes goes
+                  into the brain, so make one first.
+                </p>
+              )}
+              <div className="actions">
                 <button
                   type="button"
                   className="btn"
-                  disabled={!selected || testing}
-                  onClick={() => selected && void testModel(selected)}
+                  onClick={() =>
+                    go({
+                      kind: 'settings',
+                      scope: 'project',
+                      connectionId: project,
+                      section: by ? 'project-brains' : NEW_BRAIN_SECTION,
+                    })
+                  }
                 >
-                  {testing ? 'Testing…' : tested ? 'Test again' : 'Test'}
+                  {by ? 'Change them in the brain’s settings' : 'Make a brain'}
                 </button>
-                {pending && saved.model && !testing && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setPending(null)}
-                  >
-                    Back to {saved.model}
-                  </button>
-                )}
               </div>
-              {pending?.message != null && (
-                <p role="alert" className="small text-red">
-                  Not tested: {pending.message}
-                </p>
-              )}
-              {retestFailed !== null && (
-                <p role="alert" className="small text-red">
-                  Not tested: {retestFailed}
-                </p>
-              )}
-              {testedNote && !pending && (
-                <p role="status" className="small text-green">
-                  {testedNote} Shellie checked that no other model took part. It
-                  checks again after every dream, and switches dreaming off if
-                  another model ever answers.
-                </p>
-              )}
-              {on && pending && (
-                <p role="status" className="small text-warn">
-                  Dreaming will switch off until {pending.model} is tested and
-                  you confirm again.
-                </p>
-              )}
-            </Step>
+            </section>
 
-            <Step n={2} title="Its daily limit" locked={testing}>
-              <LimitStep
-                limit={shown.limit}
-                euroLimitOffered={view.euroLimitOffered}
-                model={saved.model}
-                onLimit={(limit) => void change({ ...shown, limit })}
-                onNoLimit={() => setConfirmNoLimit(true)}
-              />
-              {confirmNoLimit && (
-                <ConfirmBar
-                  message={`Dreams may spend without a limit on ${saved.model ?? 'the model'}.`}
-                  confirmLabel="Use no limit"
-                  onConfirm={() => {
-                    setConfirmNoLimit(false);
-                    void change({ ...shown, limit: { kind: 'none' } });
-                  }}
-                  onCancel={() => setConfirmNoLimit(false)}
-                />
-              )}
-            </Step>
-
-            <Step n={3} title="When it dreams" locked={testing}>
+            <Step title="When it dreams">
               <IdleStep
                 minutes={shown.idleMinutes}
                 onMinutes={(idleMinutes) =>
@@ -409,11 +283,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
               />
             </Step>
 
-            <Step
-              n={4}
-              title="Which repos, and what a dream may change"
-              locked={testing}
-            >
+            <Step title="Which repos, and what a dream may change">
               {ownRepos(view).length === 0 && (
                 <p className="muted">
                   No repos in this project yet. Add one, or link one to this
@@ -454,72 +324,61 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                   : 'What you are switching on'}
             </h2>
             {droppedNote && <p role="status">{droppedNote}</p>}
-            {pending ? (
-              <p className="muted">
-                Test the model first. Nothing can be switched on or confirmed
-                while the model in the list is not the one that was tested.
-              </p>
+            {sentence ? (
+              <p className="dream-sentence">{unbroken(sentence)}</p>
             ) : (
+              <p className="muted">Not ready to switch on yet. {missing}</p>
+            )}
+            {held && (
+              <ul className="dream-adds" aria-label="What this change adds">
+                {widenings(saved, held, repoName, brainOf).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+            {(isHeld || !on) && (
               <>
-                {sentence ? (
-                  <p className="dream-sentence">{sentence}</p>
+                <label className="dream-tick">
+                  <input
+                    type="checkbox"
+                    checked={ticked}
+                    disabled={missing !== null}
+                    onChange={(e) => setTicked(e.target.checked)}
+                  />
+                  <span>I have read this and want dreaming on.</span>
+                </label>
+                {isHeld ? (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!ticked || missing !== null || busy}
+                      onClick={() => void confirmChange()}
+                    >
+                      Confirm the change
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setHeld(null);
+                        setError(null);
+                        if (stale) void change(withoutStale());
+                      }}
+                    >
+                      Undo
+                    </button>
+                  </div>
                 ) : (
-                  <p className="muted">
-                    Not ready to switch on yet. {WAITING_FOR[missing!]}
-                  </p>
-                )}
-                {held && (
-                  <ul className="dream-adds" aria-label="What this change adds">
-                    {widenings(saved, held, repoName, brainOf).map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                )}
-                {(isHeld || !on) && (
-                  <>
-                    <label className="dream-tick">
-                      <input
-                        type="checkbox"
-                        checked={ticked}
-                        disabled={missing !== null}
-                        onChange={(e) => setTicked(e.target.checked)}
-                      />
-                      <span>I have read this and want dreaming on.</span>
-                    </label>
-                    {isHeld ? (
-                      <div className="actions">
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={!ticked || missing !== null || busy}
-                          onClick={() => void confirmChange()}
-                        >
-                          Confirm the change
-                        </button>
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={busy}
-                          onClick={() => {
-                            setHeld(null);
-                            setError(null);
-                            if (stale) void change(withoutStale());
-                          }}
-                        >
-                          Undo
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={!ticked || missing !== null || busy}
-                        onClick={() => void switchOn()}
-                      >
-                        Switch on dreaming
-                      </button>
-                    )}
-                  </>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!ticked || missing !== null || busy}
+                    onClick={() => void switchOn()}
+                  >
+                    Switch on dreaming
+                  </button>
                 )}
               </>
             )}
@@ -529,9 +388,8 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
               </p>
             )}
             <p className="muted small">
-              Later, adding a repo, adding a folder or raising the limit shows
-              this sentence again. An update of Shellie never switches dreaming
-              on.
+              Later, adding a repo or a folder shows this sentence again. An
+              update of Shellie never switches dreaming on.
             </p>
           </aside>
         </div>
@@ -541,34 +399,21 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
 }
 
 function Step({
-  n,
   title,
-  aside,
-  locked = false,
   children,
 }: {
-  n: number;
   title: string;
-  aside?: React.ReactNode;
-  /** Read only while something else runs. */
-  locked?: boolean;
   children: React.ReactNode;
 }) {
   const id = useId();
   return (
     <section className="card dream-step" aria-labelledby={id}>
       <div className="dream-step-head">
-        <span className="mono muted" aria-hidden="true">
-          {n}
-        </span>
         <h2 id={id} className="grow">
           {title}
         </h2>
-        {aside && <span className="text-green dream-done">{aside}</span>}
       </div>
-      <fieldset className="dream-fieldset" disabled={locked}>
-        {children}
-      </fieldset>
+      {children}
     </section>
   );
 }

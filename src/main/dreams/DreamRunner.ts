@@ -1,6 +1,6 @@
 /**
  * One dream, end to end (spec sections 3 to 5): a hidden worktree on a new local `dream/<date>-<n>` branch, a propose
- * run and a check run of OpenCode in it, the model rule after each, and Shellie's own commits of what passed. With the
+ * run and a check run of the brain's agent in it, the model rule after each, and Shellie's own commits of what passed. With the
  * repo's brain, a second worktree of the brain on a branch of the same name, whose `wiki/` the dream may change.
  * Runs unattended: every outcome but `proposed` removes what the dream made (never anything else).
  *
@@ -43,7 +43,12 @@ import {
   writeChangesDiff,
   type DreamMade,
 } from './dreamGit';
-import { dreamCall, DreamFailed, taskRef } from './dreamRun';
+import {
+  dreamCall,
+  DreamFailed,
+  taskRef,
+  type DreamCallDeps,
+} from './dreamRun';
 import {
   pickMaterial,
   readMaterialCode,
@@ -97,7 +102,10 @@ export type DreamOutcome =
 
 export type DreamRunnerDeps = {
   git: GitClient;
-  platform: Pick<Platform, 'opencodeCommand'>;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+  /** What a Claude Code run used (`DreamCallDeps`). */
+  onUsed?: DreamCallDeps['onUsed'];
+  claudeBase?: string;
   /**
    * Runs a command with stdin. It MUST kill the process when `signal` aborts (`runWithInput` does; the production
    * helper is made to). The runner still waits at most `RUN_GRACE_MS` for a stopped run before removing its folders.
@@ -115,7 +123,7 @@ export type DreamRunnerDeps = {
   ) => Promise<TaskCode>;
   /** The models of every assistant message of the session and its child sessions. */
   sessionModels: (sessionId: string) => string[];
-  /** Tokens of dream sessions between the two times (ms). */
+  /** Tokens of the OpenCode sessions of dreams between the two times (ms). */
   dreamTokens: (since: number, until: number) => number;
   /** The repo's PR target branch (`main`), as its tasks branch from it. */
   baseBranch: (repo: DreamRepoArg) => Promise<string>;
@@ -182,6 +190,8 @@ type Dream = {
   catchUp: boolean;
   sightings: DreamReport['sightings'];
   removedByCheck: number;
+  /** What its Claude Code runs said they used. */
+  tokens: number;
 };
 
 /** Runs `fn`; any failure but an ending becomes `reason`. */
@@ -246,6 +256,7 @@ export class DreamRunner {
       catchUp: false,
       sightings: [],
       removedByCheck: 0,
+      tokens: 0,
     };
     try {
       const o = d.pickOptions(repo.id);
@@ -255,6 +266,7 @@ export class DreamRunner {
         merged: o.merged,
         brain: m.brain !== null,
         catchUp: m.catchUp,
+        ...(o.max === undefined ? {} : { max: o.max }),
       };
       m.material = pickMaterial(
         await d.sessionsOf(repo.id, pick),
@@ -411,7 +423,7 @@ export class DreamRunner {
       brain: brainPrompt,
     };
 
-    await this.opencode(m, 'propose', proposePrompt(prompt));
+    await this.run(m, 'propose', proposePrompt(prompt));
     const proposed = await this.report(m);
     m.sightings = proposed.sightings;
     if (proposed.proposals.length === 0) return { outcome: 'nothing' };
@@ -441,7 +453,7 @@ export class DreamRunner {
       );
 
     if (this.current) this.current.step = 'checking';
-    await this.opencode(m, 'check', checkPrompt(prompt));
+    await this.run(m, 'check', checkPrompt(prompt));
     const checked = await this.report(m);
     this.checkStop(m);
     const after = await changes();
@@ -725,26 +737,33 @@ export class DreamRunner {
       });
   }
 
-  /** One OpenCode run in the worktree, then the model rule. The check run may edit only the data folder. */
-  private async opencode(
+  /** One agent run in the worktree, then the model rule. The check run may edit only the data folder. */
+  private async run(
     m: Dream,
     what: 'propose' | 'check',
     prompt: string,
   ): Promise<void> {
     let others: string[];
     try {
-      others = await dreamCall(this.deps, {
-        model: m.model,
-        what,
-        project: m.project,
-        worktree: m.worktree,
-        dataDir: m.dataDir,
-        readOnlyWorktree: what === 'check',
-        ...(m.brain ? { brainWorktree: m.brainWorktree } : {}),
-        prompt,
-        timeoutMs: DREAM_RUN_TIMEOUT_MS,
-        signal: m.stop.signal,
-      });
+      const onUsed: DreamCallDeps['onUsed'] = (project, used, done) => {
+        if (done) m.tokens += used.tokens;
+        this.deps.onUsed?.(project, used, done);
+      };
+      others = await dreamCall(
+        { ...this.deps, onUsed },
+        {
+          model: m.model,
+          what,
+          project: m.project,
+          worktree: m.worktree,
+          dataDir: m.dataDir,
+          readOnlyWorktree: what === 'check',
+          ...(m.brain ? { brainWorktree: m.brainWorktree } : {}),
+          prompt,
+          timeoutMs: DREAM_RUN_TIMEOUT_MS,
+          signal: m.stop.signal,
+        },
+      );
     } catch (e) {
       // Stopped: the interruption, whatever the run threw.
       this.checkStop(m);
@@ -773,9 +792,9 @@ export class DreamRunner {
           () => true,
           () => false,
         );
-    let tokens = 0;
+    let { tokens } = m;
     await safe(() => {
-      tokens = d.dreamTokens(m.startedAt, d.now());
+      tokens += d.dreamTokens(m.startedAt, d.now());
     });
     const at = new Date(d.now()).toISOString();
     const sightings = (): DreamSighting[] =>
@@ -814,6 +833,9 @@ export class DreamRunner {
         await safe(() => store.markMerged(repoId, m.material.mergedMarks));
       // The catch-up is done once: the next dream of the brain reads only what is new.
       if (m.catchUp) await safe(() => store.setBrainSince(repoId, at));
+      await safe(() => store.hitLimit(repoId, false));
+    } else if (outcome.outcome === 'interrupted' && outcome.why === 'limit') {
+      await safe(() => store.hitLimit(repoId, true));
     } else if (outcome.outcome === 'failed') {
       const { reason } = outcome;
       await safe(() => store.failed(repoId, reason));

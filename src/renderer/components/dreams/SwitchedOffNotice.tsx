@@ -11,7 +11,7 @@ export function SwitchedOffNotice({ view }: { view: DreamView }) {
     <div role="alert" className="dream-notice">
       <strong>Dreaming switched itself off</strong>
       {off.repoId === '' ? (
-        // A re-test in setup (no repo): no dream was involved.
+        // A re-test of the model (the setup had one until 2026-12-25): no dream was involved.
         <span>
           The test call was answered by <code>{off.answered}</code> instead of{' '}
           <code>{off.chosen}</code>. Nothing was changed.
@@ -29,7 +29,7 @@ export function SwitchedOffNotice({ view }: { view: DreamView }) {
           className="btn"
           onClick={() => go({ kind: 'dream-setup' })}
         >
-          Test the model again
+          Open the setup
         </button>
       </div>
     </div>

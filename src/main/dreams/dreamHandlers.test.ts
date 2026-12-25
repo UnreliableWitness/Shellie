@@ -23,6 +23,7 @@ import {
   dreamingOf,
   type DreamFileDiff,
   type DreamingSettings,
+  type DreamsWith,
   type DreamJournalEntry,
   type DreamProposal,
   type DreamResult,
@@ -86,6 +87,8 @@ let started: boolean;
 let deps: DreamHandlerDeps;
 let run: Mock;
 let answered: string[];
+/** What the project's brain has dreams run on. */
+let by: DreamsWith | null;
 /** The brain `deps.brains` knows, when a test made one. */
 let brainRec: Brain | undefined;
 /** `opencode models`, as the shared list asks it. */
@@ -93,9 +96,6 @@ let askModels: Mock<() => Promise<string[] | null>>;
 
 const ready = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   enabled: false,
-  model: MODEL,
-  testedModel: MODEL,
-  limit: { kind: 'tokens', perDay: 1_000_000 },
   repos: { r1: { on: true, folders: ['.apm'], brain: false } },
   idleMinutes: 10,
   ...over,
@@ -149,6 +149,7 @@ beforeEach(async () => {
   };
   started = true;
   answered = [MODEL];
+  by = { brainId: 'b1', brainName: 'Acme', model: MODEL, perDay: 1_000_000 };
   askModels = vi.fn(async () => [MODEL, OTHER]);
   run = vi.fn(
     async () =>
@@ -167,6 +168,7 @@ beforeEach(async () => {
     run: run as unknown as DreamHandlerDeps['run'],
     sessionModels: vi.fn(() => answered),
     models: opencodeModelList({ ask: () => askModels(), now: Date.now }),
+    dreamsWith: () => by,
     usage: () => ({ day: '2026-11-20', tokens: 42, eur: 0.5 }),
     dreamsDir: path.join(dir, 'dreams'),
     broadcast: vi.fn(),
@@ -272,8 +274,7 @@ describe('dream:get', () => {
       waiting: 'active',
       next: { repoId: 'r1', newSessions: 2 },
       usage: { tokens: 42 },
-      models: [MODEL, OTHER],
-      euroLimitOffered: false,
+      with: by,
       settings: block(),
     });
   });
@@ -281,8 +282,7 @@ describe('dream:get', () => {
   it('never starts a process: with dreaming off and no OpenCode installed, four in a row spawn nothing', async () => {
     askModels.mockResolvedValue(null);
     const h = api().handlers;
-    for (let i = 0; i < 4; i++)
-      expect((await h['dream:get'](P)).models).toBeNull();
+    for (let i = 0; i < 4; i++) await h['dream:get'](P);
     expect(askModels).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
@@ -304,9 +304,6 @@ describe('the brain tick and its notice in dream:get', () => {
     setDreaming({
       ...block(),
       enabled: true,
-      model: MODEL,
-      testedModel: MODEL,
-      limit: { kind: 'tokens', perDay: 1000 },
       repos: { r1: { on: true, folders: ['.apm'], brain } },
     });
 
@@ -371,7 +368,7 @@ describe('the brain tick is confirmed for one brain', () => {
     // Saved again for the same brain: nothing to confirm.
     await api().handlers['dream:save'](
       P,
-      { ...withTick('b1'), limit: { kind: 'tokens', perDay: 10 } },
+      { ...withTick('b1'), idleMinutes: 20 },
       false,
     );
     expect(block().repos.r1.brainId).toBe('b1');
@@ -412,24 +409,18 @@ describe('the brain tick is confirmed for one brain', () => {
 });
 
 describe('dream:switchOn', () => {
-  it.each([
-    ['model', { model: null, testedModel: null }],
-    ['test', { testedModel: OTHER }],
-    ['limit', { limit: null }],
-    [
-      'repos',
-      { repos: { r1: { on: false, folders: ['.apm'], brain: false } } },
-    ],
-  ] as const)('refuses while %s is missing', async (reason, over) => {
-    await setDreaming(ready(over as Partial<DreamingSettings>));
+  it('refuses while no repo may dream', async () => {
+    await setDreaming(
+      ready({ repos: { r1: { on: false, folders: ['.apm'], brain: false } } }),
+    );
     await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
-      `Dreaming cannot be switched on yet: ${reason}`,
+      'Dreaming cannot be switched on yet: repos',
     );
     expect(block().enabled).toBe(false);
     expect(changed()).toBe(0);
   });
 
-  it('switches on with all four and the tick, through the scheduler, clearing a switch-off', async () => {
+  it('switches on with a repo, a brain and the tick, through the scheduler, clearing a switch-off', async () => {
     await setDreaming(ready());
     await store.setSwitchedOff(P, {
       answered: 'a/b',
@@ -449,10 +440,23 @@ describe('dream:switchOn', () => {
     await expect(api().handlers['dream:switchOn'](P, false)).rejects.toThrow(
       'Tick the box first',
     );
-    await setDreaming(ready({ model: null }));
-    await expect(api().handlers['dream:switchOn'](P, false)).rejects.toThrow();
+    await setDreaming(ready({ repos: {} }));
+    await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow();
     expect(block().enabled).toBe(false);
     expect(scheduler.switchOn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a project without a brain, and a brain without a model', async () => {
+    await setDreaming(ready());
+    by = null;
+    await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
+      'This project has no brain here',
+    );
+    by = { brainId: 'b1', brainName: 'Acme', model: null, perDay: 10 };
+    await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
+      "Choose a model in the brain's settings first",
+    );
+    expect(block().enabled).toBe(false);
   });
 
   it('refuses before the scheduler started', async () => {
@@ -483,11 +487,11 @@ describe('dream:save', () => {
     await setDreaming(ready({ enabled: true }));
     const next = {
       ...ready({ enabled: true }),
-      limit: { kind: 'tokens' as const, perDay: 10 },
+      idleMinutes: 45,
     };
-    expect((await api().handlers['dream:save'](P, next, false)).limit).toEqual(
-      next.limit,
-    );
+    expect(
+      (await api().handlers['dream:save'](P, next, false)).idleMinutes,
+    ).toBe(45);
     expect(block().enabled).toBe(true);
     expect(changed()).toBe(1);
   });
@@ -537,11 +541,7 @@ describe('dream:save', () => {
       running: { repoId: 'r1', project: P, startedAt: 1, step: 'reading' },
     };
     const h = api().handlers;
-    await h['dream:save'](
-      P,
-      { ...block(), limit: { kind: 'tokens', perDay: 10 } },
-      false,
-    );
+    await h['dream:save'](P, { ...block(), idleMinutes: 45 }, false);
     expect(scheduler.stopDream).not.toHaveBeenCalled();
     const saved = await h['dream:save'](
       P,
@@ -588,15 +588,13 @@ describe('dream:save', () => {
     expect(block().repos.r1.folders).toEqual(['.apm', 'AGENTS.md']);
   });
 
-  it('never takes enabled, model or testedModel, and drops repos Shellie does not know', async () => {
+  it('never takes enabled, and drops repos Shellie does not know', async () => {
     await setDreaming(ready());
     const saved = await api().handlers['dream:save'](
       P,
       {
         ...ready(),
         enabled: true,
-        model: OTHER,
-        testedModel: OTHER,
         repos: {
           r1: { on: true, folders: ['.apm'], brain: false },
           gone: { on: true, folders: ['x'], brain: false },
@@ -604,11 +602,7 @@ describe('dream:save', () => {
       },
       true,
     );
-    expect(saved).toMatchObject({
-      enabled: false,
-      model: MODEL,
-      testedModel: MODEL,
-    });
+    expect(saved.enabled).toBe(false);
     expect(Object.keys(saved.repos)).toEqual(['r1']);
     expect(block()).toEqual(saved);
   });
@@ -632,9 +626,8 @@ describe('dream:save', () => {
   );
 });
 
-describe('dream:test', () => {
+describe('testModel (a bot’s OpenCode model)', () => {
   it('passes when only the model answered: one call with the dream args and env, in an empty folder removed afterwards', async () => {
-    await setDreaming(ready({ model: null, testedModel: null }));
     let inFolder: string[] = [];
     let under = '';
     run.mockImplementation(async (_cmd, o: { cwd: string }) => {
@@ -646,7 +639,7 @@ describe('dream:test', () => {
       );
       return `${JSON.stringify({ sessionID: 'ses_1' })}\n`;
     });
-    expect(await api().handlers['dream:test'](P, MODEL)).toEqual({ ok: true });
+    expect(await api().testModel(MODEL, P)).toBeNull();
     expect(run).toHaveBeenCalledOnce();
     const [cmd, o] = run.mock.calls[0] as [
       { args: string[] },
@@ -671,158 +664,36 @@ describe('dream:test', () => {
     // Under the dreams folder, so the ledger knows its usage as a dream's and never sends it.
     expect(under).toMatch(/^\.test-[^/\\]+[/\\]wt$/);
     expect(existsSync(path.dirname(cwdHeld!))).toBe(false);
-    expect(block()).toMatchObject({
-      model: MODEL,
-      testedModel: MODEL,
-    });
-    expect(changed()).toBe(1);
-  });
-
-  it('a re-test of the saved model that another model answered hands the switch-off to the scheduler, as a wrong-model dream does', async () => {
-    await setDreaming(ready({ enabled: true }));
-    answered = [MODEL, 'anthropic/claude-x'];
-    expect(await api().handlers['dream:test'](P, MODEL)).toEqual({
-      ok: false,
-      message: 'Another model answered',
-    });
-    expect(scheduler.switchOffModel).toHaveBeenCalledExactlyOnceWith({
-      project: P,
-      model: MODEL,
-      answered: 'anthropic/claude-x',
-      repoId: '',
-    });
-    expect(changed()).toBe(1);
-  });
-
-  it('before the scheduler started, another model answering a re-test still saves dreaming off, without a record', async () => {
-    await setDreaming(ready({ enabled: true }));
-    started = false;
-    const events: [string, unknown][] = [];
-    deps.event = (name, props) => events.push([name, props]);
-    answered = [MODEL, 'anthropic/claude-x'];
-    expect((await api().handlers['dream:test'](P, MODEL)).ok).toBe(false);
-    expect(block()).toMatchObject({ enabled: false, testedModel: null });
-    expect(store.switchedOff(P)).toBeNull();
-    expect(events).toContainEqual([
-      'dream.switched_off',
-      { by: 'wrong-model' },
-    ]);
-  });
-
-  it.each([
-    ['did not answer', () => run.mockResolvedValueOnce('no events at all')],
-    [
-      'timed out',
-      () =>
-        run.mockRejectedValueOnce(new Error('opencode timed out after 120 s')),
-    ],
-    [
-      'OpenCode was not found',
-      () =>
-        run.mockRejectedValueOnce(
-          Object.assign(new Error('spawn opencode ENOENT'), { code: 'ENOENT' }),
-        ),
-    ],
-    ['not in the list', () => askModels.mockResolvedValue([OTHER])],
-  ])(
-    'any other failed re-test of the saved model (%s) forgets the test and switches dreaming off, without a record',
-    async (_why, fail) => {
-      await setDreaming(ready({ enabled: true }));
-      const events: [string, unknown][] = [];
-      deps.event = (name, props) => events.push([name, props]);
-      fail();
-      expect((await api().handlers['dream:test'](P, MODEL)).ok).toBe(false);
-      expect(block()).toMatchObject({
-        enabled: false,
-        testedModel: null,
-      });
-      expect(store.switchedOff(P)).toBeNull();
-      expect(scheduler.switchOffModel).not.toHaveBeenCalled();
-      expect(scheduler.stopDream).toHaveBeenCalled();
-      expect(events).toContainEqual([
-        'dream.switched_off',
-        { by: 'test-failed' },
-      ]);
-    },
-  );
-
-  it('a failed test of a model that is not the saved one changes nothing', async () => {
-    await setDreaming(ready({ enabled: true }));
-    answered = [OTHER, 'anthropic/claude-x'];
-    expect(await api().handlers['dream:test'](P, OTHER)).toMatchObject({
-      ok: false,
-    });
-    expect(block()).toMatchObject({
-      enabled: true,
-      model: MODEL,
-      testedModel: MODEL,
-    });
-    expect(store.switchedOff(P)).toBeNull();
-    expect(scheduler.stopDream).not.toHaveBeenCalled();
     expect(changed()).toBe(0);
   });
 
-  it('a passed test of a new model switches dreaming off and stops a dream still running on the old one', async () => {
-    await setDreaming(ready({ enabled: true }));
-    answered = [OTHER];
-    expect(await api().handlers['dream:test'](P, OTHER)).toEqual({ ok: true });
-    expect(block().enabled).toBe(false);
-    expect(scheduler.stopDream).toHaveBeenCalled();
-  });
-
-  it('testing a new model while on switches dreaming off', async () => {
-    await setDreaming(ready({ enabled: true }));
-    expect(await api().handlers['dream:test'](P, OTHER)).toEqual({
-      ok: false,
-      message: 'Another model answered',
-    });
-    answered = [OTHER];
-    expect(await api().handlers['dream:test'](P, OTHER)).toEqual({ ok: true });
-    expect(block()).toMatchObject({
-      enabled: false,
-      model: OTHER,
-      testedModel: OTHER,
-    });
-  });
-
-  it('testing the same model again while on keeps dreaming on', async () => {
-    await setDreaming(ready({ enabled: true }));
-    expect(await api().handlers['dream:test'](P, MODEL)).toEqual({ ok: true });
-    expect(block().enabled).toBe(true);
-  });
-
   it('refuses a model not in OpenCode’s list before any call', async () => {
-    expect(await api().handlers['dream:test'](P, 'zai/unknown')).toEqual({
-      ok: false,
+    expect(await api().testModel('zai/unknown', P)).toEqual({
       message: 'zai/unknown is not available in OpenCode',
     });
     expect(run).not.toHaveBeenCalled();
   });
 
   it('says why in a fixed phrase, never the run’s output', async () => {
-    const h = api().handlers;
+    const a = api();
     run.mockRejectedValueOnce(
       Object.assign(new Error('spawn opencode ENOENT'), { code: 'ENOENT' }),
     );
-    expect(await h['dream:test'](P, MODEL)).toEqual({
-      ok: false,
+    expect(await a.testModel(MODEL, P)).toEqual({
       message: 'OpenCode was not found',
     });
     run.mockRejectedValueOnce(new Error('opencode timed out after 120 s'));
-    expect(await h['dream:test'](P, MODEL)).toEqual({
-      ok: false,
+    expect(await a.testModel(MODEL, P)).toEqual({
       message: 'The test timed out',
     });
     run.mockRejectedValueOnce(
       new ExitError('secret session text', 1, 'secret'),
     );
-    expect(await h['dream:test'](P, MODEL)).toEqual({
-      ok: false,
+    expect(await a.testModel(MODEL, P)).toEqual({
       message: `${MODEL} did not answer`,
     });
     run.mockResolvedValueOnce('no events at all');
-    expect(await h['dream:test'](P, MODEL)).toEqual({
-      ok: false,
+    expect(await a.testModel(MODEL, P)).toEqual({
       message: `${MODEL} did not answer`,
     });
   });
@@ -831,25 +702,17 @@ describe('dream:test', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     writeFileSync(path.join(dir, 'not-a-folder'), '');
     deps.dreamsDir = path.join(dir, 'not-a-folder', 'dreams');
-    expect(await api().handlers['dream:test'](P, MODEL)).toEqual({
-      ok: false,
+    expect(await api().testModel(MODEL, P)).toEqual({
       message: 'The test could not be run',
     });
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('runs one test at a time', async () => {
-    let finish!: (s: string) => void;
-    run.mockImplementationOnce(() => new Promise<string>((r) => (finish = r)));
-    const h = api().handlers;
-    const first = h['dream:test'](P, MODEL);
-    await vi.waitFor(() => expect(run).toHaveBeenCalled());
-    expect(await h['dream:test'](P, MODEL)).toEqual({
-      ok: false,
-      message: 'A test is already running',
+  it('says when another model answered', async () => {
+    answered = [MODEL, 'anthropic/claude-x'];
+    expect(await api().testModel(MODEL, P)).toEqual({
+      message: 'Another model answered',
     });
-    finish(`${JSON.stringify({ sessionID: 'ses_1' })}\n`);
-    expect(await first).toEqual({ ok: true });
   });
 });
 
@@ -1767,9 +1630,8 @@ describe('dream:diff and dream:file', () => {
 describe('telemetry', () => {
   /** Only enums, counts and booleans: no model, repo, branch, path or text. */
   const ENUMS = new Set([
-    'tokens',
-    'eur',
-    'none',
+    'claude',
+    'opencode',
     'owner',
     'wrong-model',
     'narrowed',
@@ -1791,11 +1653,11 @@ describe('telemetry', () => {
     deps.event = vi.fn();
   });
 
-  it('dream.enabled carries the limit kind and the repo count when switched on', async () => {
+  it('dream.enabled carries the agent and the repo count when switched on', async () => {
     await setDreaming(ready());
     await api().handlers['dream:switchOn'](P, true);
     expect(events()).toEqual([
-      ['dream.enabled', { limit: 'tokens', repos: 1 }],
+      ['dream.enabled', { agent: 'opencode', repos: 1 }],
     ]);
     safe(events()[0][1]);
   });
@@ -1818,17 +1680,6 @@ describe('telemetry', () => {
       ['dream.switched_off', { by: 'narrowed' }],
     ]);
     events().forEach(([, p]) => safe(p));
-  });
-
-  it('dream.test carries whether the test passed, never the model or the message', async () => {
-    await setDreaming(ready({ testedModel: null }));
-    await api().handlers['dream:test'](P, MODEL);
-    answered = [OTHER];
-    await api().handlers['dream:test'](P, MODEL);
-    expect(events()).toEqual([
-      ['dream.test', { ok: true }],
-      ['dream.test', { ok: false }],
-    ]);
   });
 
   it('dream.result carries kept, dropped and how the result was closed', async () => {
@@ -1976,47 +1827,6 @@ describe('dreams of several projects', () => {
     expect(scheduler.stopDream).toHaveBeenLastCalledWith(Q);
     expect(block(Q).enabled).toBe(false);
     expect(block().enabled).toBe(true);
-  });
-
-  it('dream:test tests for its project: the title carries it and only its block gets the model', async () => {
-    answered = [OTHER];
-    await api().handlers['dream:test'](Q, OTHER);
-    expect(
-      (run.mock.calls[0][0] as { args: string[] }).args.join(' '),
-    ).toContain(`Shellie dream ${Q}: test`);
-    expect(block(Q)).toMatchObject({ model: OTHER, testedModel: OTHER });
-    expect(settings.get().dreaming.projects[P]).toBeUndefined();
-  });
-
-  it('before the scheduler started, another model answering a re-test switches off every project on that model, and no other', async () => {
-    started = false;
-    withRepos(repoQ(), { ...repoQ(), id: 'r3', connectionId: 'p3' });
-    deps.projects = () => [P, Q, 'p3'];
-    await setDreaming(ready({ enabled: true }));
-    await setDreaming(forQ({ enabled: true }), Q);
-    await setDreaming(
-      ready({
-        enabled: true,
-        model: OTHER,
-        testedModel: OTHER,
-        repos: { r3: { on: true, folders: ['.apm'], brain: false } },
-      }),
-      'p3',
-    );
-    answered = ['x/y'];
-    expect(await api().handlers['dream:test'](P, MODEL)).toEqual({
-      ok: false,
-      message: 'Another model answered',
-    });
-    for (const project of [P, Q]) {
-      expect(block(project)).toMatchObject({
-        enabled: false,
-        testedModel: null,
-      });
-      // The dream store is not loaded yet: no record.
-      expect(store.switchedOff(project)).toBeNull();
-    }
-    expect(block('p3')).toMatchObject({ enabled: true, testedModel: OTHER });
   });
 
   it('a repo moved to another project leaves its old block; a block left with nothing is off and its dream stops', async () => {
@@ -2890,13 +2700,24 @@ describe('asking for a change to a proposal', () => {
     expect(result().adjusting ?? null).toBeNull();
   });
 
-  it('refuses without a tested dream model, and for a repo that is not set up to dream', async () => {
+  it('refuses without a model of the brain, after a switch-off, and for a repo that is not set up to dream', async () => {
     await dreamWithThree();
     const h = api().handlers;
-    await setDreaming(ready({ testedModel: null }));
+    await setDreaming(ready());
+    by = { brainId: 'b1', brainName: 'Acme', model: null, perDay: 10 };
     await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
-      'Test the dreaming model first',
+      'The brain has no model to do this with',
     );
+    by = { ...by, model: MODEL };
+    await store.setSwitchedOff(P, {
+      answered: 'x/y',
+      chosen: MODEL,
+      repoId: 'r1',
+    });
+    await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
+      'Dreaming switched itself off',
+    );
+    await store.setSwitchedOff(P, null);
     await setDreaming(
       ready({ repos: { r1: { on: false, folders: ['.apm'], brain: false } } }),
     );

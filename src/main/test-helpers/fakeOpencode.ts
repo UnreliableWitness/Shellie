@@ -101,7 +101,7 @@ export function fakeOpencode(runs: FakeRun[]): {
   /** The command line to give `Platform.opencodeCommand` as its `base`. */
   base: string;
   /** The real platform for this OS, starting the fake whatever `base` it is given. */
-  platform: Pick<Platform, 'opencodeCommand'>;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   calls(): FakeCall[];
   dispose(): void;
 } {
@@ -117,6 +117,10 @@ export function fakeOpencode(runs: FakeRun[]): {
   return {
     base,
     platform: {
+      // No test here may start a real Claude Code.
+      claudeCommand: () => {
+        throw new Error('the fake is OpenCode only');
+      },
       opencodeCommand: (_own, args, prompt) =>
         real.opencodeCommand(base, args, prompt),
     },

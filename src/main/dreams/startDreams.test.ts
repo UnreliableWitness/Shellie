@@ -264,9 +264,6 @@ describe('toProjects', () => {
   const block = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
     ...defaultDreaming(),
     enabled: true,
-    model: 'zai/glm-5',
-    testedModel: 'zai/glm-5',
-    limit: { kind: 'tokens', perDay: 1000 },
     repos: {
       r1: { on: true, folders: ['.apm'], brain: false },
       r2: { on: true, folders: ['.apm'], brain: false },
@@ -286,6 +283,7 @@ describe('toProjects', () => {
       writes,
     };
   };
+  const modelOf = (p: string) => (p === 'p3' ? 'zai/other' : 'zai/glm-5');
   const noRecord = { adoptLegacySwitchedOff: async () => undefined };
   const repos = [
     { id: 'r1', connectionId: 'p1' },
@@ -295,7 +293,7 @@ describe('toProjects', () => {
 
   it('splits the old single setup over the projects of its repos and forgets it', async () => {
     const s = make({ projects: {}, legacy: block() });
-    await toProjects(s, noRecord, repos);
+    await toProjects(s, noRecord, repos, modelOf);
     expect(s.all()).toEqual({
       projects: {
         p1: block({
@@ -312,19 +310,19 @@ describe('toProjects', () => {
   it('keeps a project that was set up since, over the copy', async () => {
     const own = block({ idleMinutes: 45, repos: {}, enabled: false });
     const s = make({ projects: { p1: own }, legacy: block() });
-    await toProjects(s, noRecord, repos);
+    await toProjects(s, noRecord, repos, modelOf);
     expect(s.all().projects.p1).toEqual(own);
     expect(s.all().projects.p2.enabled).toBe(true);
   });
 
   it('keeps the old setup for the next start while no repo is known', async () => {
     const s = make({ projects: {}, legacy: block() });
-    await toProjects(s, noRecord, []);
+    await toProjects(s, noRecord, [], modelOf);
     expect(s.all()).toEqual({ projects: {}, legacy: block() });
     expect(s.writes).not.toHaveBeenCalled();
     // The old switch-off record waits with it.
     const adopt = vi.fn(async () => undefined);
-    await toProjects(s, { adoptLegacySwitchedOff: adopt }, []);
+    await toProjects(s, { adoptLegacySwitchedOff: adopt }, [], modelOf);
     expect(adopt).not.toHaveBeenCalled();
   });
 
@@ -337,7 +335,7 @@ describe('toProjects', () => {
       },
       legacy: null,
     });
-    await toProjects(s, noRecord, repos);
+    await toProjects(s, noRecord, repos, modelOf);
     expect(s.all().projects.p1).toMatchObject({ enabled: false, repos: {} });
   });
 
@@ -346,7 +344,7 @@ describe('toProjects', () => {
       projects: {
         p1: block(),
         p2: block(),
-        p3: block({ model: 'zai/other' }),
+        p3: block(),
       },
       legacy: null,
     });
@@ -359,9 +357,9 @@ describe('toProjects', () => {
       },
     });
     const of = { answered: 'x/y', chosen: 'zai/glm-5' };
-    await toProjects(s, store({ ...of, repoId: 'r2' }), repos);
-    await toProjects(s, store({ ...of, repoId: '' }), repos);
-    await toProjects(s, store({ ...of, repoId: 'gone' }), repos);
+    await toProjects(s, store({ ...of, repoId: 'r2' }), repos, modelOf);
+    await toProjects(s, store({ ...of, repoId: '' }), repos, modelOf);
+    await toProjects(s, store({ ...of, repoId: 'gone' }), repos, modelOf);
     expect(asked).toEqual([['p2'], ['p1', 'p2'], ['p1', 'p2']]);
   });
 });

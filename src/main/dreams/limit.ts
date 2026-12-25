@@ -1,5 +1,5 @@
 import { dayKey, type BudgetTokens } from '../../shared/budget';
-import type { DreamLimit, DreamUsage } from '../../shared/dreams';
+import type { DreamLimit, DreamsWith, DreamUsage } from '../../shared/dreams';
 import { priceBook } from '../pricing/priceBook';
 import type { OpenCodeReader } from '../budget/openCode';
 import { priceRecord } from '../ledger/price';
@@ -66,30 +66,84 @@ export function hasPrice(model: string): boolean {
   return selectRate(priceBook.rates(), modelOf(model), 0, false) !== null;
 }
 
-/** Each project's limit as the runner and the scheduler use it. A limit not chosen yet (null) leaves no room. */
+/** What was used: tokens, and euros while every model of them has a price. */
+export type Used = { tokens: number; eur: number | null };
+
+export const addUsed = (a: Used, b: Used): Used => ({
+  tokens: a.tokens + b.tokens,
+  eur: a.eur === null || b.eur === null ? null : a.eur + b.eur,
+});
+
+/** A dream that starts by itself leaves the brain at least this share of its day. */
+const START_SHARE = 0.5;
+
+/**
+ * The day's use and limit of the brain a project dreams for: what the brain's own runs used and what the dreams
+ * of its projects did, on either agent, against one limit. OpenCode's use is read from its database; Claude Code says its own
+ * (`onUsed`), kept in `reported` once a run ended and here while it runs.
+ */
 export function limitChecks(deps: {
   reader: Pick<OpenCodeReader, 'dreamTokens'>;
   priceEur?: (model: string, t: BudgetTokens) => number | null;
-  limit: (project: string) => DreamLimit | null;
+  /** The brain the project dreams for; null without one. */
+  dreamsWith: (project: string) => DreamsWith | null;
+  /** The projects the brain is the brain of: the dreams of all of them count. */
+  projectsOf: (brainId: string) => string[];
+  /** What the brain's own runs used on the local day of a time, without any dream. */
+  brainUsed: (brainId: string, at: number) => Used;
+  /** What the project's Claude Code dreams used on a day, of the runs that ended. */
+  reported: (project: string, day: string) => Used;
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
-  const usageAt = (project: string, t: number) =>
-    usageToday(deps.reader, price, t, project);
+  /** What the Claude Code run under way used so far, by project: one dream runs at a time, an ask may run beside it. */
+  const running = new Map<string, Used>();
+  /** What the project's dreams used in the local day of `t`. */
+  const dreams = (project: string, t: number): Used => {
+    const u = usageToday(deps.reader, price, t, project);
+    const ended = addUsed(
+      { tokens: u.tokens, eur: u.eur },
+      deps.reported(project, u.day),
+    );
+    const now = running.get(project);
+    return now ? addUsed(ended, now) : ended;
+  };
+  /** What the dreams of all the brain's projects used in the local day of `t`. */
+  const brainDreams = (brainId: string, t: number): Used =>
+    deps
+      .projectsOf(brainId)
+      .map((p) => dreams(p, t))
+      .reduce(addUsed, { tokens: 0, eur: 0 });
+  const usageAt = (project: string, t: number): DreamUsage => {
+    const by = deps.dreamsWith(project);
+    return {
+      day: dayWindow(t).day,
+      ...(by
+        ? addUsed(brainDreams(by.brainId, t), deps.brainUsed(by.brainId, t))
+        : dreams(project, t)),
+    };
+  };
+  const over = (project: string, t: number, share: number): boolean => {
+    const by = deps.dreamsWith(project);
+    return by === null || usageAt(project, t).tokens >= by.perDay * share;
+  };
   return {
     usage: (project: string): DreamUsage => usageAt(project, deps.now()),
-    /** For the scheduler: may a new dream of the project start now? */
-    hasRoom(project: string): boolean {
-      const limit = deps.limit(project);
-      return limit !== null && !overLimit(limit, usageAt(project, deps.now()));
-    },
+    /** What the dreams of the brain's projects used today: its own runs count it against the same limit. */
+    dreamsToday: (brainId: string): Used => brainDreams(brainId, deps.now()),
+    /** For the scheduler: may a new dream of the project start now? One a person asked for may use what is left. */
+    hasRoom: (project: string, asked = false): boolean =>
+      !over(project, deps.now(), asked ? 1 : START_SHARE),
     /** For the runner: measured in the day the dream started in, also after midnight. */
-    overLimitFor(project: string, startedAt: number): boolean {
-      const limit = deps.limit(project);
-      return limit === null || overLimit(limit, usageAt(project, startedAt));
-    },
-    /** For `DreamRunnerDeps.dreamTokens`. */
+    overLimitFor: (project: string, startedAt: number): boolean =>
+      over(project, startedAt, 1),
+    /** For `DreamRunnerDeps.dreamTokens`: OpenCode's. */
     tokens: (project: string, since: number, until: number): number =>
       deps.reader.dreamTokens(since, until, dreamTitlePrefix(project)).tokens,
+    /** What a Claude Code run used so far; forgotten here once it ended, when `reported` has it. */
+    using(project: string, used: Used | null): void {
+      if (used) running.set(project, used);
+      else running.delete(project);
+    },
   };
 }

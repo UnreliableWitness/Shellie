@@ -1,6 +1,5 @@
 import {
   DreamRepoSchema,
-  type DreamLimit,
   isProtectedPath,
   spacedNumber,
 } from '../../../shared/dreams';
@@ -42,10 +41,3 @@ export function parseEuros(text: string): number | null {
 }
 
 export { spacedNumber };
-
-export const limitLabel = (l: DreamLimit | null): string => {
-  if (l === null) return 'Not chosen';
-  if (l.kind === 'none') return 'No limit';
-  if (l.kind === 'eur') return `€ ${l.perDay.toFixed(2)} a day`;
-  return `${spacedNumber(l.perDay)} tokens a day`;
-};

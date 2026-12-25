@@ -12,7 +12,6 @@ import {
   dreamPrDescription,
   dreamPrTitle,
   dreamingOf,
-  projectsOnModel,
   splitLegacyDreaming,
   DreamingSettingsSchema,
   DreamEvidenceSchema,
@@ -21,14 +20,12 @@ import {
   widens,
   widenings,
   type DreamingSettings,
+  type DreamsWith,
 } from './dreams';
 import { AppSettingsSchema } from './usage';
 
 const ready = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
   ...defaultDreaming(),
-  model: 'zai/glm-5.3',
-  testedModel: 'zai/glm-5.3',
-  limit: { kind: 'tokens', perDay: 5e6 },
   repos: { r1: { on: true, folders: ['src'], brain: false } },
   ...over,
 });
@@ -37,9 +34,6 @@ describe('defaults', () => {
   it('defaultDreaming', () => {
     expect(defaultDreaming()).toEqual({
       enabled: false,
-      model: null,
-      testedModel: null,
-      limit: null,
       repos: {},
       idleMinutes: 10,
     });
@@ -70,7 +64,7 @@ describe('dreaming per project', () => {
   });
   it.each([
     [{ enabled: 'yes' }],
-    [{ projects: { p1: { model: 'nope' } } }],
+    [{ projects: { p1: { idleMinutes: 'x' } } }],
     [7],
   ])('loads a bad block %j as dreaming off', (bad) => {
     expect(parse(bad)).toEqual(defaultDreamingAll());
@@ -79,18 +73,6 @@ describe('dreaming per project', () => {
     const all = { projects: { p1: ready() }, legacy: null };
     expect(dreamingOf(all, 'p1')).toEqual(ready());
     expect(dreamingOf(all, 'p2')).toEqual(defaultDreaming());
-  });
-  it('projectsOnModel gives the projects whose block dreams on the model', () => {
-    const all = {
-      projects: {
-        p1: ready({ model: 'zai/glm-5' }),
-        p2: ready({ model: 'zai/other' }),
-        p3: ready({ model: 'zai/glm-5' }),
-      },
-      legacy: null,
-    };
-    expect(projectsOnModel(all, 'zai/glm-5')).toEqual(['p1', 'p3']);
-    expect(projectsOnModel(all, 'x/y')).toEqual([]);
   });
 
   describe('splitLegacyDreaming', () => {
@@ -121,7 +103,6 @@ describe('dreaming per project', () => {
         repos: { r1: old.repos.r1, r3: old.repos.r3 },
       });
       expect(split.p2.repos).toEqual({ r2: old.repos.r2 });
-      expect(split.p2.limit).toEqual(old.limit);
       expect(split.p2.idleMinutes).toBe(20);
     });
     it('leaves a project off whose repos were all off', () => {
@@ -174,20 +155,22 @@ describe('schema', () => {
       expect(r.success).toBe(true);
     },
   );
-  it('accepts a valid setting and rejects a bad model', () => {
+  it('accepts a valid setting, and drops the model and limit of before 2026-12-25', () => {
     expect(DreamingSettingsSchema.safeParse(ready()).success).toBe(true);
     expect(
-      DreamingSettingsSchema.safeParse(ready({ model: 'nope' })).success,
-    ).toBe(false);
+      DreamingSettingsSchema.parse({
+        ...ready({ enabled: true }),
+        model: 'zai/glm-5',
+        testedModel: 'zai/glm-5',
+        limit: { kind: 'none' },
+      }),
+    ).toEqual(ready({ enabled: true }));
   });
 });
 
 describe('canSwitchOn', () => {
   it('names the first missing thing', () => {
-    expect(canSwitchOn(defaultDreaming())).toBe('model');
-    expect(canSwitchOn(ready({ testedModel: null }))).toBe('test');
-    expect(canSwitchOn(ready({ testedModel: 'zai/other' }))).toBe('test');
-    expect(canSwitchOn(ready({ limit: null }))).toBe('limit');
+    expect(canSwitchOn(defaultDreaming())).toBe('repos');
     expect(canSwitchOn(ready({ repos: {} }))).toBe('repos');
     expect(
       canSwitchOn(
@@ -205,7 +188,7 @@ describe('canSwitchOn', () => {
 
 describe('widens', () => {
   const base = ready();
-  it('is true when more is sent or spent', () => {
+  it('is true when more is sent or changed', () => {
     expect(
       widens(
         base,
@@ -222,13 +205,6 @@ describe('widens', () => {
         }),
       ),
     ).toBe(true);
-    expect(
-      widens(base, ready({ limit: { kind: 'tokens', perDay: 6e6 } })),
-    ).toBe(true);
-    expect(widens(base, ready({ limit: { kind: 'none' } }))).toBe(true);
-    expect(widens(base, ready({ limit: { kind: 'eur', perDay: 1 } }))).toBe(
-      true,
-    );
   });
   it('is false when less or unrelated changes', () => {
     expect(
@@ -242,9 +218,6 @@ describe('widens', () => {
         base,
         ready({ repos: { r1: { on: true, folders: [], brain: false } } }),
       ),
-    ).toBe(false);
-    expect(
-      widens(base, ready({ limit: { kind: 'tokens', perDay: 4e6 } })),
     ).toBe(false);
     expect(widens(base, ready({ idleMinutes: 30 }))).toBe(false);
   });
@@ -283,26 +256,6 @@ describe('widenings', () => {
       }),
       ['Portal may now also change lib', 'Portal may now also change docs'],
     ],
-    [
-      'limit raised',
-      ready({ limit: { kind: 'tokens', perDay: 6e6 } }),
-      [
-        'Raises the limit from up to 5 million tokens a day to up to 6 million tokens a day',
-      ],
-    ],
-    [
-      'limit removed',
-      ready({ limit: { kind: 'none' } }),
-      ['Removes the daily limit'],
-    ],
-    [
-      'unit changed',
-      ready({ limit: { kind: 'eur', perDay: 1 } }),
-      [
-        'Changes the limit from up to 5 million tokens a day to up to € 1.00 a day',
-      ],
-    ],
-    ['narrowing', ready({ limit: { kind: 'tokens', perDay: 4e6 } }), []],
     ['unrelated', ready({ idleMinutes: 30 }), []],
     [
       'repo off',
@@ -324,48 +277,32 @@ describe('widenings', () => {
       ),
     ).toEqual(['r1 may now also change a']);
   });
-  it('names a change from no limit to a limit as such', () => {
-    expect(
-      widenings(
-        ready({ limit: { kind: 'none' } }),
-        ready({ limit: { kind: 'eur', perDay: 1 } }),
-      ),
-    ).toEqual(['Changes the limit from no limit to up to € 1.00 a day']);
-  });
-  it('sets a limit that was not chosen', () => {
-    expect(widenings(ready({ limit: null }), base)).toEqual([
-      'Sets the limit to up to 5 million tokens a day',
-    ]);
-  });
+});
+
+const by = (over: Partial<DreamsWith> = {}): DreamsWith => ({
+  brainId: 'b1',
+  brainName: 'Portal',
+  model: 'zai/glm-5.3',
+  perDay: 5e6,
+  ...over,
 });
 
 describe('confirmSentence', () => {
-  const tail =
-    " What was said in those repos' agent sessions is sent to that model.";
   it('reads in full', () => {
-    expect(confirmSentence(ready(), ['Portal', 'Billing'], [])).toBe(
-      'Dreams run on OpenCode with zai/glm-5.3, when this machine is idle, for 2 repos (Portal, Billing), up to 5 million tokens a day.' +
-        tail,
+    expect(confirmSentence(by(), ['Portal', 'Billing'], [])).toBe(
+      "Dreams run on OpenCode with zai/glm-5.3, when this machine is idle, for 2 repos (Portal, Billing), inside the Portal brain's 5 000 000 tokens a day. What was said in those repos' agent sessions is sent to that model.",
     );
   });
-  it('covers other limits and one repo', () => {
-    expect(
-      confirmSentence(ready({ limit: { kind: 'none' } }), ['Portal'], []),
-    ).toContain('for 1 repo (Portal), with no limit.');
+  it('names Claude Code and its model', () => {
     expect(
       confirmSentence(
-        ready({ limit: { kind: 'eur', perDay: 2 } }),
-        ['Portal'],
-        [],
-      ),
-    ).toContain('up to € 2.00 a day.');
-    expect(
-      confirmSentence(
-        ready({ limit: { kind: 'tokens', perDay: 750000 } }),
+        by({ model: 'claude-code:sonnet', perDay: 750000 }),
         ['A'],
         [],
       ),
-    ).toContain('up to 750 000 tokens a day.');
+    ).toMatch(
+      /^Dreams run on Claude Code with Sonnet, .* for 1 repo \(A\), .* 750 000 tokens a day\./,
+    );
   });
 });
 
@@ -483,10 +420,10 @@ describe('brain proposals', () => {
     expect(widens(brainOn(true), brainOn(false))).toBe(false);
   });
   it('names the brain in the sentence', () => {
-    expect(confirmSentence(ready(), ['Portal'], ['Portal'])).toMatch(
+    expect(confirmSentence(by(), ['Portal'], ['Portal'])).toMatch(
       /is sent to that model\. And the pages of the Portal brain\.$/,
     );
-    expect(confirmSentence(ready(), ['Portal'], ['A', 'B'])).toMatch(
+    expect(confirmSentence(by(), ['Portal'], ['A', 'B'])).toMatch(
       /And the pages of the A, B brains\.$/,
     );
   });
