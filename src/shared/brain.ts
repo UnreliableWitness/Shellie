@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dayLimit, type DayLimit } from './dayLimit';
 import { AzureReadResultSchema } from './brainAzure';
 import { SHELLIE_PAGE_TYPES, type RELATIONS } from './shelliePages';
 import type { BrainJobReason } from './brainJobReason';
@@ -39,6 +40,8 @@ export const BrainOptionsSchema = z.object({
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */
   sendToPhone: z.boolean().default(false),
   dailyTokenCap: z.number().int().positive().default(500_000),
+  /** The daily limit in euros, when it was typed in euros: it goes before `dailyTokenCap`. */
+  dailyEurCap: z.number().positive().nullable().optional(),
   /** Unused since 2026-11-26 (the brain terminal never opens by itself; the Brain tab is in a task's row instead). Kept so stored brains still parse. */
   openBrainTerminalOnStart: z.boolean().default(false),
   model: BrainModelSchema.default('sonnet'),
@@ -48,6 +51,14 @@ export const BrainOptionsSchema = z.object({
   opencodeModel: z.string().nullable().default(null),
 });
 export type BrainOptions = z.infer<typeof BrainOptionsSchema>;
+export const brainLimitOf = (
+  o: Pick<BrainOptions, 'dailyTokenCap' | 'dailyEurCap'>,
+): DayLimit => dayLimit(o.dailyTokenCap, o.dailyEurCap);
+/** The options that change for this limit. */
+export const brainLimitPatch = (l: DayLimit): Partial<BrainOptions> =>
+  l.kind === 'eur'
+    ? { dailyEurCap: l.perDay }
+    : { dailyTokenCap: l.perDay, dailyEurCap: null };
 
 /**
  * `provider/model` (slashes allowed after the provider: `openrouter/vendor/model`) with no spaces or shell characters:
@@ -772,6 +783,8 @@ export type BrainHealth = {
   queueHeld: string | null;
   costEurToday: number;
   tokensToday: number;
+  /** Some of today's use has no price, so `costEurToday` is too low. */
+  unpricedToday?: true;
   /** The pictures of all sources, summed (accepted drops and tiny images are not gaps). */
   pictures: PictureCounts;
   tidy: BrainTidy;

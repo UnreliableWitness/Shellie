@@ -1,3 +1,4 @@
+import { amount } from '../components/cost/limitWords';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   canSwitchOn,
@@ -13,7 +14,6 @@ import { api } from '../api';
 import { IdleStep } from '../components/dreams/IdleStep';
 import { RepoRow } from '../components/dreams/RepoRow';
 import { ownRepos } from '../components/dreams/dreamWords';
-import { spacedNumber } from '../components/dreams/folders';
 import { useStore } from '../store';
 import { NEW_BRAIN_SECTION } from './settings/BrainsSection';
 import { useDreamsState } from '../components/dreams/useDreams';
@@ -236,7 +236,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
               {by ? (
                 <>
                   <p>
-                    {`The ${by.brainName} brain's agent, model and daily limit: ${by.model ? botModelLabel(by.model) : 'no model chosen'}, ${spacedNumber(by.perDay)} tokens a day.`}{' '}
+                    {`The ${by.brainName} brain's agent, model and daily limit: ${by.model ? botModelLabel(by.model) : 'no model chosen'}, ${amount(by.limit.kind, by.limit.perDay)} a day.`}{' '}
                     <HelpTip label="What the limit holds">
                       Every token the brain&rsquo;s own runs and its
                       projects&rsquo; dreams use on this computer in one day,

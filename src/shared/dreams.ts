@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { DayLimit } from './dayLimit';
 import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
 import { ConflictClaimSchema } from './brain';
 import { oneLine, plural } from './text';
@@ -93,8 +94,8 @@ export type DreamsWith = {
   brainName: string;
   /** `claude-code:<model>`, or OpenCode's `provider/model`; null while the brain leaves OpenCode's model to OpenCode. */
   model: string | null;
-  /** Tokens a day, for everything the brain does. */
-  perDay: number;
+  /** For everything the brain does in a day. */
+  limit: DayLimit;
 };
 
 export const defaultDreaming = (): DreamingSettings => ({
@@ -274,7 +275,7 @@ export function confirmSentence(
   return (
     `Dreams run on ${agentAndModel(by.model)}, when this machine is idle, ` +
     `for ${plural(repoNames.length, 'repo')} (${repoNames.join(', ')}), ` +
-    `inside the ${by.brainName} brain's ${spacedNumber(by.perDay)} tokens a day. ` +
+    `inside the ${by.brainName} brain's ${by.limit.kind === 'eur' ? `€${by.limit.perDay.toFixed(2)}` : `${spacedNumber(by.limit.perDay)} tokens`} a day. ` +
     `What was said in those repos' agent sessions is sent to that model.` +
     brains
   );

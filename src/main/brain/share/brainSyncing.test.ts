@@ -82,7 +82,7 @@ beforeEach(async () => {
     },
     run: ((_cmd, o) => claude(o)) as BrainJobDeps['run'],
     env: () => ({}),
-    tokensToday: () => 0,
+    usedToday: () => 0,
     cap: () => 500_000,
     brainDir: (id) => path.join(tmp, id),
     model: () => 'sonnet',

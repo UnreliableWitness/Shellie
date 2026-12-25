@@ -613,7 +613,12 @@ export const sampleBuilding = (
 ): BuildingView => {
   const b = builds.find((x) => x.state === 'running' || x.state === 'waiting');
   return {
-    limits: { implementer: { perDay: 20_000_000, used: 1_900_000 } },
+    limits: {
+      implementer: {
+        limit: { kind: 'tokens', perDay: 20_000_000 },
+        used: { tokens: 1_900_000, eur: 3 },
+      },
+    },
     current: b
       ? {
           id: b.id,

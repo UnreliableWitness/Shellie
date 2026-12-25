@@ -1,4 +1,5 @@
 import type { Vendor } from '../../shared/budget';
+import type { DayLimit } from '../../shared/dayLimit';
 import type { BudgetView } from '../../shared/budgetView';
 import {
   botModelOf,
@@ -31,7 +32,7 @@ export async function dailyLimits(d: {
     id: string;
     name: string;
     model: string | null;
-    tokensADay: number;
+    limit: DayLimit;
     /** The projects whose dreams count against it. */
     projects: Project[];
   }[];
@@ -44,7 +45,7 @@ export async function dailyLimits(d: {
     r.organization === p.organizationUrl && r.project === p.project;
   const limits: DailyLimit[] = d.brains.map((b) => ({
     name: `the ${b.name} brain`,
-    limit: { kind: 'tokens', perDay: b.tokensADay },
+    limit: b.limit,
     vendor: vendorOfModel(b.model),
     counts: ({ attribution: a }) =>
       (a.level === 'brain' && a.brainId === b.id) ||
@@ -72,7 +73,7 @@ export async function dailyLimits(d: {
     for (const id of builders)
       limits.push({
         name: `the builds of ${pages.find((b) => b.id === id)!.name} in ${p.name}`,
-        limit: { kind: 'tokens', perDay: buildLimitOf(s, id) },
+        limit: buildLimitOf(s, id),
         vendor: vendorOfModel(botModelOf(s, id)),
         counts: ({ attribution: a }) =>
           a.level === 'bot' && isOf(p, a) && a.bot === id,

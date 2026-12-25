@@ -243,7 +243,7 @@ export type BrainJobDeps = {
   run: typeof runWithInput;
   /** The full environment of the spawned process. */
   env: (brainId: string) => Record<string, string>;
-  tokensToday: (brainId: string) => number;
+  usedToday: (brainId: string) => number;
   cap: (brainId: string) => number;
   brainDir: (brainId: string) => string;
   /** The Claude Code model. */
@@ -713,7 +713,7 @@ export class BrainJobRunner {
     let dir: string;
     try {
       dir = d.brainDir(brainId);
-      if (d.tokensToday(brainId) >= d.cap(brainId)) {
+      if (d.usedToday(brainId) >= d.cap(brainId)) {
         job.status = 'paused';
         l.pausedOn = dayKey(this.now());
         this.changed(brainId);

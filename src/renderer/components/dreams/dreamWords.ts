@@ -1,3 +1,4 @@
+import { shareOf, usedOfLimit } from '../cost/limitWords';
 import type {
   DreamJournalEntry,
   DreamProposal,
@@ -114,7 +115,13 @@ export function usageText(view: DreamView): {
   const { tokens } = view.usage;
   const big = (n: number) => n >= 100_000;
   if (view.with) {
-    const { perDay } = view.with;
+    const { limit } = view.with;
+    const { perDay } = limit;
+    if (limit.kind === 'eur')
+      return {
+        text: usedOfLimit(limit, view.usage),
+        percent: Math.round(shareOf(limit, view.usage) * 100),
+      };
     const text =
       big(tokens) && big(perDay)
         ? `${millions(tokens)} of ${millions(perDay)} million tokens`

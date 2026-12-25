@@ -20,6 +20,8 @@ import {
   type BotPage,
   type BotsAll,
   type BotsSettings,
+  withComputerLimit,
+  ownLimitOf,
 } from '../../shared/bots';
 import { BOT_NAME_MAX } from '../../shared/botAsk';
 import { BOT_REFUSALS } from '../../shared/botView';
@@ -965,28 +967,41 @@ describe('the pause for the whole team', () => {
 
 describe('this computer’s limit for all projects', () => {
   it('is in the view with today’s use over every project, and saved for the computer, not a project', async () => {
-    let saved: number[] = [];
+    let saved: unknown[] = [];
     const handlers = h({
-      computerTokens: () => 640_000,
-      saveComputerLimit: async (perDay) => {
-        saved.push(perDay);
-        all = { ...all, computerLimit: perDay };
+      computerUsed: () => ({ tokens: 640_000, eur: 1 }),
+      saveComputerLimit: async (limit) => {
+        saved.push(limit);
+        all = withComputerLimit(all, limit);
       },
     });
     expect((await handlers['bot:get'](P)).computer).toEqual({
-      tokens: 640_000,
-      perDay: 1_000_000,
+      used: { tokens: 640_000, eur: 1 },
+      limit: { kind: 'tokens', perDay: 1_000_000 },
     });
-    expect(await handlers['bot:computerLimit'](2_000_000)).toBe(2_000_000);
-    expect(saved).toEqual([2_000_000]);
-    expect((await handlers['bot:get'](P)).computer.perDay).toBe(2_000_000);
+    expect(
+      await handlers['bot:computerLimit']({
+        kind: 'tokens',
+        perDay: 2_000_000,
+      }),
+    ).toEqual({ kind: 'tokens', perDay: 2_000_000 });
+    expect(saved).toEqual([{ kind: 'tokens', perDay: 2_000_000 }]);
+    const euros = { kind: 'eur' as const, perDay: 4 };
+    expect(await handlers['bot:computerLimit'](euros)).toEqual(euros);
+    expect((await handlers['bot:get'](P)).computer.limit).toEqual({
+      kind: 'eur',
+      perDay: 4,
+    });
     // A project's own settings are left as they were.
     expect(botsOf(all, P).limit).toEqual({ kind: 'tokens', perDay: 500_000 });
     saved = [];
     for (const bad of [0, -5, 1.5, Number.NaN, '9' as unknown as number])
-      await expect(handlers['bot:computerLimit'](bad)).rejects.toThrow(
-        'Use a whole number of tokens above zero',
-      );
+      await expect(
+        handlers['bot:computerLimit']({
+          kind: 'tokens',
+          perDay: bad as number,
+        }),
+      ).rejects.toThrow('Use an amount above zero');
     expect(saved).toEqual([]);
   });
 });
@@ -1205,17 +1220,32 @@ describe('an agent per bot', () => {
       ).limit,
     ).toEqual({ kind: 'eur', perDay: 2 });
   });
+  it('a bot’s own limit in euros needs a model with a price, and one in tokens takes its place', async () => {
+    const eur = { kind: 'eur' as const, perDay: 1.5 };
+    await expect(h()['bot:limitOf'](P, 'triage', eur)).rejects.toThrow(
+      BOT_REFUSALS.euro,
+    );
+    set({ agents: { triage: 'claude-code:haiku' } });
+    await h()['bot:limitOf'](P, 'triage', eur);
+    expect(ownLimitOf(botsOf(all, P), 'triage')).toEqual(eur);
+    const tokens = { kind: 'tokens' as const, perDay: 5 };
+    await h()['bot:limitOf'](P, 'triage', tokens);
+    expect(ownLimitOf(botsOf(all, P), 'triage')).toEqual(tokens);
+  });
   it('a bot’s own limit is a whole number of tokens, or none', async () => {
-    await h()['bot:limitOf'](P, 'triage', 20_000);
+    await h()['bot:limitOf'](P, 'triage', { kind: 'tokens', perDay: 20_000 });
     expect(botsOf(all, P).limits).toEqual({ triage: 20_000 });
     for (const bad of [0, -1, 1.5, Number.NaN, '5', undefined])
       await expect(
-        h()['bot:limitOf'](P, 'triage', bad as never),
-      ).rejects.toThrow('Use a whole number of tokens above zero');
+        h()['bot:limitOf'](P, 'triage', {
+          kind: 'tokens',
+          perDay: bad,
+        } as never),
+      ).rejects.toThrow('Use an amount above zero');
     for (const id of ['nope', NEW_BOT])
-      await expect(h()['bot:limitOf'](P, id, 5)).rejects.toThrow(
-        BOT_REFUSALS.gone,
-      );
+      await expect(
+        h()['bot:limitOf'](P, id, { kind: 'tokens', perDay: 5 }),
+      ).rejects.toThrow(BOT_REFUSALS.gone);
     expect(botsOf(all, P).limits).toEqual({ triage: 20_000 });
     await h()['bot:limitOf'](P, 'triage', null);
     expect(botsOf(all, P).limits).toEqual({});
@@ -1225,7 +1255,7 @@ describe('an agent per bot', () => {
     expect(await card()).toMatchObject({
       agent: { own: null, model: null },
       hold: null,
-      limit: { perDay: null, used: 0 },
+      limit: { own: null, used: { tokens: 0, eur: 0 } },
     });
     set({
       model: OTHER,
@@ -1244,7 +1274,10 @@ describe('an agent per bot', () => {
     expect(await card()).toMatchObject({
       agent: { own: MODEL, model: MODEL },
       hold: { why: 'agent-off', reason: 'It failed' },
-      limit: { perDay: 20_000, used: 9400 },
+      limit: {
+        own: { kind: 'tokens', perDay: 20_000 },
+        used: { tokens: 9400 },
+      },
     });
     set({ agents: {} });
     expect((await card()).agent).toEqual({ own: null, model: OTHER });
@@ -2844,12 +2877,19 @@ describe('the Brain keeper on the screens', () => {
       }),
     };
     const on = h({
-      builds: { all: () => [build], tokensToday: () => 7 },
+      builds: { all: () => [build], usedToday: () => ({ tokens: 7, eur: 0 }) },
       bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
     });
     expect(await on['bot:get'](P)).toMatchObject({
       builds: [{ id: 'b1', state: 'stuck' }],
-      building: { limits: { implementer: { perDay: 20_000_000, used: 7 } } },
+      building: {
+        limits: {
+          implementer: {
+            limit: { kind: 'tokens', perDay: 20_000_000 },
+            used: { tokens: 7 },
+          },
+        },
+      },
     });
     expect((await on['bot:run'](P, 'im1'))?.build?.id).toBe('b1');
   });
@@ -2871,7 +2911,7 @@ describe('the Brain keeper on the screens', () => {
       }),
     };
     const on = h({
-      builds: { all: () => [build], tokensToday: () => 0 },
+      builds: { all: () => [build], usedToday: () => ({ tokens: 0, eur: 0 }) },
       bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
     });
     expect(await on['bot:run'](P, 'gone')).toMatchObject({
@@ -2895,11 +2935,9 @@ describe('the Brain keeper on the screens', () => {
     });
     let builds = [stuck];
     const retry = () =>
-      h({ builds: { all: () => builds, tokensToday: () => 0 } })['bot:retry'](
-        P,
-        23,
-        'implementer',
-      );
+      h({
+        builds: { all: () => builds, usedToday: () => ({ tokens: 0, eur: 0 }) },
+      })['bot:retry'](P, 23, 'implementer');
     await expect(retry()).rejects.toThrow(
       'A build on this computer is stuck on this item. Press Try again on the build, or let go of it there.',
     );

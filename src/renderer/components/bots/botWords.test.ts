@@ -489,7 +489,12 @@ describe('this computer’s limit for all projects', () => {
     // 41 200 of 500 000 here (8%), 120 400 of 1 000 000 on the computer (12%).
     expect(
       computerNearer(
-        botsView({ computer: { tokens: 120_400, perDay: 1_000_000 } }),
+        botsView({
+          computer: {
+            used: { tokens: 120_400, eur: 0 },
+            limit: { kind: 'tokens', perDay: 1_000_000 },
+          },
+        }),
       ),
     ).toEqual({
       text: 'all projects on this computer: 120 400 of 1 000 000 tokens',
@@ -502,7 +507,10 @@ describe('this computer’s limit for all projects', () => {
       computerNearer(
         botsView({
           usage: { tokens: 0, eur: 0, limit: { kind: 'eur', perDay: 2 } },
-          computer: { tokens: 0, perDay: 1_000_000 },
+          computer: {
+            used: { tokens: 0, eur: 0 },
+            limit: { kind: 'tokens', perDay: 1_000_000 },
+          },
         }),
       ),
     ).toBeNull();
@@ -511,7 +519,10 @@ describe('this computer’s limit for all projects', () => {
       computerNearer(
         botsView({
           usage: { tokens: 1, eur: 0, limit: { kind: 'none' } },
-          computer: { tokens: 10, perDay: 1_000_000 },
+          computer: {
+            used: { tokens: 10, eur: 0 },
+            limit: { kind: 'tokens', perDay: 1_000_000 },
+          },
         }),
       ),
     ).not.toBeNull();

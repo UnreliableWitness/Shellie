@@ -1,3 +1,4 @@
+import type { DayLimit, Used } from './dayLimit';
 import type { FixResult } from './botFix';
 import type { ImplementResult } from './botImplement';
 import type { PrResult } from './botPr';
@@ -66,8 +67,8 @@ export type BotCard = {
   agent: { own: string | null; model: string | null };
   /** Why it starts nothing here while the others may, with the reason in a sentence; null when nothing holds it. */
   hold: { why: BotHold; reason: string | null } | null;
-  /** Its own limit in tokens a day on this computer, null without one, and what its runs and tries used today. */
-  limit: { perDay: number | null; used: number };
+  /** Its own daily limit on this computer, null without one, and what its runs and tries used today. */
+  limit: { own: DayLimit | null; used: Used };
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
   /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
@@ -259,8 +260,8 @@ export type BotsView = {
   } | null;
   /** Today's use on this computer; `eur` null when a model that was used has no price. */
   usage: { tokens: number; eur: number | null; limit: BotLimit };
-  /** Today's bot tokens on this computer over all projects, and this computer's limit for all of them. */
-  computer: { tokens: number; perDay: number };
+  /** What bots used today on this computer over all projects, and this computer's limit for all of them. */
+  computer: { used: Used; limit: DayLimit };
   /** What a run with the chosen model cost on this computer so far, on average; null with fewer than three priced runs. */
   modelCost: { runs: number; eur: number } | null;
   /** This computer's runs, newest first, at most 50. */
@@ -429,6 +430,7 @@ export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
 export const BOT_REFUSALS = {
   tick: 'Say first that you have read what the bot may do',
   model: 'Test the model first',
+  euro: 'Shellie has no price for this bot’s model. Keep the limit in tokens.',
   euros:
     'Not every bot that is on here has a model with a price. Keep the limit in tokens.',
   brain: 'This project has no brain yet',

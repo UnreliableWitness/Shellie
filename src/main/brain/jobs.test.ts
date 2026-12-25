@@ -73,7 +73,7 @@ function runner(over: Partial<BrainJobDeps> = {}) {
       return run(cmd, o);
     }) as BrainJobDeps['run'],
     env: (id) => ({ BRAIN: id }),
-    tokensToday: () => tokens,
+    usedToday: () => tokens,
     cap: () => 500_000,
     brainDir: (id) => dirs[id],
     model: () => 'sonnet',
@@ -463,10 +463,10 @@ describe('BrainJobRunner', () => {
     err.mockRestore();
   });
 
-  it('fails a job when tokensToday throws and still runs the next one', async () => {
+  it('fails a job when usedToday throws and still runs the next one', async () => {
     let boom = true;
     const r = runner({
-      tokensToday: () => {
+      usedToday: () => {
         if (boom) {
           boom = false;
           throw new Error('ledger unavailable');

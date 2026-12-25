@@ -1,3 +1,5 @@
+import type { LimitRow } from './limitsView';
+import type { DayLimit } from './dayLimit';
 import type { Lesson, LessonWords } from './lessons';
 import type { ProjectRepository } from './proposedRepository';
 import type { CostExport, CostReport, CostReportQuery } from './costReport';
@@ -874,6 +876,8 @@ export type Channels = {
   };
   /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
   'budget:unattended': { args: []; result: UnattendedView };
+  /** Every daily limit of this computer, with what each counted today. */
+  'limits:get': { args: []; result: LimitRow[] };
   /** Lets unattended work go on past a used-up budget until its period ends, or stops it again. */
   'budget:goOn': { args: [vendor: Vendor, on: boolean]; result: void };
   /** The cost server connection, what was last sent and what waits. Never carries the key. */
@@ -1895,9 +1899,9 @@ export type Channels = {
     args: [connectionId: string, botId: string];
     result: void;
   };
-  /** The tokens a day the bot may use on this computer, on top of the other limits; null: no limit of its own. */
+  /** What the bot may use a day on this computer, on top of the other limits; null: no limit of its own. */
   'bot:limitOf': {
-    args: [connectionId: string, botId: string, perDay: number | null];
+    args: [connectionId: string, botId: string, limit: DayLimit | null];
     result: void;
   };
   /** Saves the limit and when to run; never `enabled`, the model or what was accepted. */
@@ -1919,8 +1923,8 @@ export type Channels = {
     args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;
   };
-  /** This computer's daily token limit for all projects' bots together; gives it back as saved. */
-  'bot:computerLimit': { args: [perDay: number]; result: number };
+  /** This computer's daily limit for all projects' bots together; gives it back as saved. */
+  'bot:computerLimit': { args: [limit: DayLimit]; result: DayLimit };
   'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };
   'bot:pause': {
     args: [connectionId: string, paused: boolean];
@@ -2069,11 +2073,11 @@ export type Channels = {
     result: void;
   };
   /**
-   * The tokens a day the bot's builds may use in this project on this computer, between `BUILD_LIMIT_MIN` and
-   * `BUILD_LIMIT_MAX`; null: the default. The other limits do not count builds.
+   * What the bot's builds may use a day in this project on this computer, between `BUILD_LIMIT_MIN` and
+   * `BUILD_LIMIT_MAX` tokens, or the euros of `BUILD_LIMIT_EUR`; null: the default. The other limits do not count builds.
    */
   'bot:buildLimitOf': {
-    args: [connectionId: string, botId: string, perDay: number | null];
+    args: [connectionId: string, botId: string, limit: DayLimit | null];
     result: void;
   };
   /** Whether the bot's agent tidies up its change before the review, in this project on this computer. */

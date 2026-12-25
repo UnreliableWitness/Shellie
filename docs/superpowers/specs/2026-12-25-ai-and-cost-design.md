@@ -63,7 +63,9 @@ Models
   Triage bot                        Claude Code · Haiku           Change
 ```
 
-- Every figure has its `HelpTip`. The figures are the ledger's, so they equal "What it cost".
+- Every figure has its `HelpTip`. Today's use is what each limit itself counts, so the page never says there is room
+  where the limit says there is none (changed while building; the draft said the ledger's figures). The month's
+  figures are the ledger's.
 - The old places keep showing the limit and today's use as one line that opens this page. They no longer edit it.
 - A brain's header shows today's cost and how much of its limit is used, and opens this page (approved 2026-12-21).
 

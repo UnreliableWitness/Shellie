@@ -1,3 +1,5 @@
+import { LimitLine } from '../../components/cost/LimitLine';
+import { healthUsed } from '../../components/cost/limitWords';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AgentsDetected } from '../../../shared/agents';
 import {
@@ -10,6 +12,7 @@ import {
   type BrainOptions,
   type BrainView,
   type WikiChoice,
+  brainLimitOf,
 } from '../../../shared/brain';
 import { isConfluence, wikiLabel } from '../../../shared/brainWiki';
 import type { Connection } from '../../../shared/types';
@@ -44,7 +47,7 @@ const trackBrain = (action: Action, field?: 'agent' | 'opencodeModel') =>
 const TOGGLES: {
   key: Exclude<
     keyof BrainOptions,
-    'dailyTokenCap' | 'model' | 'agent' | 'opencodeModel'
+    'dailyTokenCap' | 'dailyEurCap' | 'model' | 'agent' | 'opencodeModel'
   >;
   label: string;
 }[] = [
@@ -340,7 +343,6 @@ function BrainCard({ brain }: { brain: BrainView }) {
   const go = useStore((s) => s.go);
   const id = useId();
   const [error, setError] = useState<string | null>(null);
-  const [cap, setCap] = useState<string | null>(null);
   const [diff, setDiff] = useState<
     { path: string; status: 'same' | 'changed' | 'missing' }[] | null
   >(null);
@@ -379,12 +381,6 @@ function BrainCard({ brain }: { brain: BrainView }) {
           : undefined,
     );
 
-  const commitCap = () => {
-    const n = Number(cap);
-    setCap(null);
-    if (Number.isInteger(n) && n > 0 && n !== brain.options.dailyTokenCap)
-      void update({ dailyTokenCap: n });
-  };
   const wiki = wikiLabel(brain);
   const archive = () =>
     run(brain.archived ? 'restore' : 'archive', () =>
@@ -463,16 +459,9 @@ function BrainCard({ brain }: { brain: BrainView }) {
       )}
       <SharingControls brain={brain} />
       <div className="row small">
-        <label htmlFor={`${id}-cap`}>Daily limit</label>
-        <input
-          id={`${id}-cap`}
-          type="number"
-          min={1}
-          className="field"
-          value={cap ?? brain.options.dailyTokenCap}
-          disabled={busy}
-          onChange={(e) => setCap(e.target.value)}
-          onBlur={commitCap}
+        <LimitLine
+          limit={brainLimitOf(brain.options)}
+          used={brain.health ? healthUsed(brain.health) : null}
         />
         <label htmlFor={`${id}-agent`}>Agent</label>
         <select

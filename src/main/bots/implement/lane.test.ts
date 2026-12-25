@@ -16,7 +16,7 @@ import {
   type TrackedItem,
 } from '../../test-helpers/trackedItem';
 import type { WorkToLearn } from '../../brain/ways/WaysQueue';
-import { tokenRoom } from '../ceiling';
+import { dayRoom } from '../ceiling';
 import type { BuildBlock } from '../scheduler';
 import { BuildStore } from './BuildStore';
 import { handOver, putRight } from './handOver';
@@ -209,7 +209,10 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     const changed = vi.fn();
     const timers: { ms: number; fn: () => Promise<void> }[] = [];
     const room = (b: Pick<Build, 'project' | 'bot'>) =>
-      tokenRoom(o.limit ?? 1000, builds.tokensToday(b.bot, b.project));
+      dayRoom(
+        { kind: 'tokens', perDay: o.limit ?? 1000 },
+        builds.usedToday(b.bot, b.project),
+      );
     const openAll = vi.fn();
     const lane = createLane({
       builds,

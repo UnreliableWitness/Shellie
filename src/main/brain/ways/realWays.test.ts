@@ -479,7 +479,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
             },
           }),
         env: (id) => brainJobEnv(id, {}),
-        tokensToday: () => 0,
+        usedToday: () => 0,
         cap: () => 500_000,
         brainDir: () => dir,
         model: () => MODEL,

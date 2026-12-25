@@ -11,6 +11,7 @@ import {
   botsPlace,
   claudeModelOf,
   computerLimitOf,
+  ownLimitOf,
   mayBuild,
   withoutBot,
   type BotsAll,
@@ -35,7 +36,7 @@ import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
-import { roomLeft, tokenRoom, withCeiling, type Room } from './ceiling';
+import { roomLeft, dayRoom, withCeiling, type Room } from './ceiling';
 import { botLimit, botModelPriced } from './limit';
 import {
   customItem,
@@ -265,7 +266,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     reported: (project, day) => d.store.reportedOn(project, day),
     computer: {
       projects: () => Object.keys(d.settings.get().bots.projects),
-      perDay: () => computerLimitOf(d.settings.get().bots),
+      limit: () => computerLimitOf(d.settings.get().bots),
     },
     now: Date.now,
   });
@@ -287,10 +288,10 @@ export async function startBots(d: StartBotsDeps): Promise<
   /** What is left today of the own limit of the bot this run is of; null when it has none. */
   const botRoom = (project: string, runId: string): Room | null => {
     const botId = d.store.run(project, runId)?.botId;
-    const own = botId ? settingsOf(project).limits[botId] : undefined;
-    if (!botId || own === undefined) return null;
+    const own = botId ? ownLimitOf(settingsOf(project), botId) : null;
+    if (!botId || !own) return null;
     const used = d.store.usedBy(project, botId, dayWindow(Date.now()).day);
-    return tokenRoom(own, used);
+    return dayRoom(own, used);
   };
   let n = 0;
   const triageDeps = (project: string): TriageDeps => {
@@ -339,10 +340,10 @@ export async function startBots(d: StartBotsDeps): Promise<
             // The limit as it is set, also for a try on a computer whose bots are not switched on.
             room: roomLeft(settingsOf(project).limit, limit.usage(project)),
             // And this computer's limit for all projects, which every run and try is held to as well.
-            computer: (() => {
-              const c = limit.computerUsage();
-              return tokenRoom(c.perDay, c.tokens);
-            })(),
+            computer: dayRoom(
+              computerLimitOf(d.settings.get().bots),
+              limit.computerUsage(),
+            ),
             // And the bot's own limit, on top of both.
             bot: botRoom(project, o.runId),
             signal: o.signal,
@@ -622,9 +623,9 @@ export async function startBots(d: StartBotsDeps): Promise<
       b.store.all(project).some((x) => x.runId === runId && !isEnded(x)),
     );
     const room = (o: { project: string; bot: string }) =>
-      tokenRoom(
+      dayRoom(
         buildLimitOf(settingsOf(o.project), o.bot),
-        b.store.tokensToday(o.bot, o.project),
+        b.store.usedToday(o.bot, o.project),
       );
     const root = buildsDirOf(d.userData);
     const acts = createLaneTasks(b.handlers, b.services);

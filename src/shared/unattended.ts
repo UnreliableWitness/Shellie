@@ -2,6 +2,7 @@
 
 import type { Vendor } from './budget';
 import { tokensOf, VENDORS, vendorOf } from './budget';
+import type { DayLimit } from './dayLimit';
 import type { BudgetView } from './budgetView';
 import { botAgentOf } from './bots';
 import type { CostRecord } from './ledger';
@@ -47,10 +48,7 @@ export type UnattendedView = {
 /** A daily limit that holds unattended work. */
 export type DailyLimit = {
   name: string;
-  limit:
-    | { kind: 'none' }
-    | { kind: 'tokens'; perDay: number }
-    | { kind: 'eur'; perDay: number };
+  limit: { kind: 'none' } | DayLimit;
   /** The records that count against it. */
   counts: (r: CostRecord) => boolean;
   /** The budget all its work is paid from; null when there is none, or more than one. */
@@ -86,8 +84,8 @@ export function unattendedView(o: {
     { view: BudgetView; company: boolean; goesOn: boolean }
   >;
   limits: DailyLimit[];
-  /** The limit over all projects' bots, tokens a day. */
-  botsTogether: number;
+  /** The limit over all projects' bots. */
+  botsTogether: DayLimit;
 }): UnattendedView {
   const today = dayKey(o.now);
   // One period for the figures: that of the budget that is set, Claude's first.
@@ -203,7 +201,7 @@ export function unattendedView(o: {
   const bots = o.limits.filter((x) => x.bots);
   if (bots.length > 0) {
     const each = bots.map((l) => ({ l, eur: ahead(l.limit, l.counts) }));
-    const together = ahead({ kind: 'tokens', perDay: o.botsTogether }, (r) =>
+    const together = ahead(o.botsTogether, (r) =>
       bots.some((l) => l.counts(r)),
     );
     const open = each.filter((x) => x.eur === null);

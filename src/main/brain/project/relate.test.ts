@@ -180,7 +180,7 @@ function setup(
       });
     }) as BrainJobDeps['run'],
     env: () => ({}),
-    tokensToday: () => 0,
+    usedToday: () => 0,
     cap: () => 500_000,
     brainDir: () => dir,
     model: () => 'sonnet',
@@ -600,7 +600,7 @@ describe('a relate pass with a stand-in agent', () => {
 
   it('waits at the daily cap like other passes: the agent does not run', async () => {
     const t = setup(async () => answer(GOOD), {
-      tokensToday: () => 600_000,
+      usedToday: () => 600_000,
     });
     const job = t.ask();
     await vi.waitFor(() => expect(job.status).toBe('paused'));

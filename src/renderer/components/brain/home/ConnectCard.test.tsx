@@ -38,7 +38,7 @@ function Harness({ cap = 500_000 }: { cap?: number }) {
   return (
     <ConnectCard
       brainId="b1"
-      cap={cap}
+      limit={{ kind: 'tokens', perDay: cap }}
       links={links}
       onLook={look}
       onUpdateSkills={update}

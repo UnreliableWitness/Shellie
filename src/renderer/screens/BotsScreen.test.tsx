@@ -300,11 +300,14 @@ describe('the Bots page', () => {
     expect(line.getByText('Bots are off here.')).toBeVisible();
   });
 
-  it('at a limit: says it, and the way to change it opens the settings there', async () => {
+  it('at a limit: says it, and the way to change it opens the page with all limits', async () => {
     show(
       botsView({
         wait: 'computer-limit',
-        computer: { tokens: 1_004_000, perDay: 1_000_000 },
+        computer: {
+          used: { tokens: 1_004_000, eur: 0 },
+          limit: { kind: 'tokens', perDay: 1_000_000 },
+        },
       }),
     );
     expect(
@@ -313,21 +316,7 @@ describe('the Bots page', () => {
       ),
     ).toBeVisible();
     await click('Change the limit');
-    expect(went()).toEqual({ kind: 'bots', panel: 'limit' });
-    const limit = await region('Daily limit');
-    expect(limit).toHaveFocus();
-    expect(
-      within(limit).getByText(/41 200 of 500 000 tokens · €0\.15/),
-    ).toBeVisible();
-    expect(
-      within(limit).getByText(
-        'all projects on this computer: 1 004 000 of 1 000 000 tokens',
-      ),
-    ).toBeVisible();
-    // Asked again, it takes the focus again.
-    screen.getByRole('button', { name: 'New bot' }).focus();
-    await click('Change the limit');
-    expect(limit).toHaveFocus();
+    expect(went()).toEqual({ kind: 'cost', tab: 'limits' });
   });
 
   it('a brain that is only here can be shared from the top', async () => {
@@ -809,58 +798,26 @@ describe('how bots run on this computer', () => {
     ).toBeVisible();
   });
 
-  it('no limit asks once more', async () => {
-    const api = show(botsView(), { 'bot:save': () => defaultBots() });
-    const parts = await how();
-    await userEvent.click(parts.getByRole('radio', { name: 'No limit' }));
-    expect(callsOf(api.calls, 'bot:save')).toEqual([]);
-    const ask = parts.getByRole('group', { name: 'No limit' });
-    await userEvent.click(
-      within(ask).getByRole('button', { name: 'Keep the limit' }),
-    );
-    expect(parts.queryByRole('group', { name: 'No limit' })).toBeNull();
-    await userEvent.click(parts.getByRole('radio', { name: 'No limit' }));
-    await userEvent.click(parts.getByRole('button', { name: 'No limit' }));
-    expect(callsOf(api.calls, 'bot:save')).toEqual([
-      [expect.objectContaining({ limit: { kind: 'none' } })],
-    ]);
-  });
-
-  it('euros: offered while no bot is on here, else said of the bots, not of the default model', async () => {
-    const { unmount } = show(botsOff());
-    expect((await how()).getByRole('radio', { name: 'Euros' })).toBeEnabled();
-    expect(screen.queryByText(/Not available/)).toBeNull();
-    unmount();
+  it('shows both limits with today’s use, and leads to the page that changes them', async () => {
     show(botsView());
+    await how();
+    const limit = within(await region('Daily limit'));
     expect(
-      (await how()).getByText(
-        'Not available: a bot that is on here has no model with a price',
-      ),
+      limit.getByText('41 200 of 500 000 tokens used today'),
     ).toBeVisible();
-    expect(screen.queryByText(/no price for/)).toBeNull();
+    expect(
+      limit.getByText('60 000 of 1 000 000 tokens used today'),
+    ).toBeVisible();
+    expect(limit.queryByRole('textbox')).toBeNull();
+    await userEvent.click(
+      limit.getByRole('button', { name: /Change limit of this project/ }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'limits' });
   });
 
-  it('a limit in euros can still be lowered while a bot waits for a price', async () => {
-    const settings = {
-      ...botsView().settings,
-      limit: { kind: 'eur' as const, perDay: 5 },
-    };
-    const api = show(botsView({ settings }), { 'bot:save': () => settings });
-    const euros = (await how()).getByRole('textbox', { name: 'Euros a day' });
-    expect(euros).toHaveValue('5');
-    await userEvent.clear(euros);
-    await userEvent.type(euros, '2{Enter}');
-    expect(callsOf(api.calls, 'bot:save')).toEqual([
-      [expect.objectContaining({ limit: { kind: 'eur', perDay: 2 } })],
-    ]);
-  });
-
-  it('saves the limit, when and mains power as they are changed', async () => {
+  it('saves when and mains power as they are changed', async () => {
     const api = show(botsView(), { 'bot:save': () => defaultBots() });
     const parts = await how();
-    const tokens = parts.getByRole('textbox', { name: 'Tokens a day' });
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '600000{Enter}');
     await userEvent.click(
       parts.getByRole('radio', { name: /Whenever Shellie is open/ }),
     );
@@ -873,28 +830,9 @@ describe('how bots run on this computer', () => {
       mainsOnly: true,
     };
     expect(callsOf(api.calls, 'bot:save')).toEqual([
-      [{ ...was, limit: { kind: 'tokens', perDay: 600_000 } }],
       [{ ...was, when: 'open' }],
       [{ ...was, mainsOnly: false }],
     ]);
-  });
-
-  it('the limit for all projects is saved for the computer', async () => {
-    const api = show(botsView(), { 'bot:computerLimit': () => 2_000_000 });
-    const field = (await how()).getByRole('textbox', {
-      name: 'Tokens a day for all projects',
-    });
-    expect(field).toHaveValue('1 000 000');
-    await userEvent.clear(field);
-    await userEvent.type(field, '2000000{Enter}');
-    expect(api.calls.filter((c) => c.channel === 'bot:computerLimit')).toEqual([
-      { channel: 'bot:computerLimit', args: [2_000_000] },
-    ]);
-    await userEvent.clear(field);
-    await userEvent.type(field, 'lots{Enter}');
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Use whole numbers, grouped by three digits if at all: 1 000 000.',
-    );
   });
 
   it('pauses for the whole team, with a reason in a line; Escape closes it', async () => {
@@ -932,10 +870,6 @@ describe('how bots run on this computer', () => {
       );
       expect(screen.getAllByRole('alert')).toHaveLength(1);
     };
-    const tokens = parts.getByRole('textbox', { name: 'Tokens a day' });
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '600000{Enter}');
-    await only('Daily limit', 'Not every bot has a price');
     await userEvent.click(
       parts.getByRole('checkbox', { name: 'Only on mains power' }),
     );
@@ -952,17 +886,20 @@ describe('how bots run on this computer', () => {
   });
 
   it('says what counts as a computer that takes work, and what the limit for all projects counts', async () => {
-    show(botsView({ computer: { tokens: 400_000, perDay: 1_000_000 } }));
+    show(
+      botsView({
+        computer: {
+          used: { tokens: 400_000, eur: 0 },
+          limit: { kind: 'tokens', perDay: 1_000_000 },
+        },
+      }),
+    );
     await how();
     await click('Help: Computers that take work');
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       /switched bots on for this project/,
     );
     await userEvent.keyboard('{Escape}');
-    await click('Help: Limit for all projects');
-    expect(
-      screen.getByText(/This computer has one, for the bots of every project/),
-    ).toBeVisible();
     await click('Help: All projects');
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       /all your projects .* since midnight/,

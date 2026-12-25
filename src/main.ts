@@ -1,3 +1,5 @@
+import { limitRows } from './main/budget/limits';
+import { usedOf } from './shared/dayLimit';
 import { siteName } from './shared/brainWiki';
 import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
@@ -57,6 +59,7 @@ import {
   ownReady,
   usesReady,
   waysReady,
+  brainLimitOf,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
@@ -168,9 +171,14 @@ import {
 import { createBotHandlers } from './main/bots/botHandlers';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
-import { botLimit } from './main/bots/limit';
+import { botLimit, botModelPriced } from './main/bots/limit';
 import { brainModelString } from './shared/agentModel';
-import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
+import {
+  botsOf,
+  claudeModelOf,
+  computerLimitOf,
+  withComputerLimit,
+} from './shared/bots';
 import type { SetupCheckId, SetupReport } from './shared/setup';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
@@ -1591,7 +1599,7 @@ async function boot(): Promise<void> {
           brainId: b.id,
           brainName: b.name,
           model: brainModelString(b.options),
-          perDay: b.options.dailyTokenCap,
+          limit: brainLimitOf(b.options),
         }
       );
     };
@@ -1617,7 +1625,10 @@ async function boot(): Promise<void> {
           .filter((c) => projectBrain(c)?.id === id),
       brainUsed: (id, at) => {
         const used = ledgerToday(ledgerStore.values(), id, new Date(at));
-        return { tokens: used.tokens, eur: used.costEur };
+        return {
+          tokens: used.tokens,
+          eur: used.unpriced ? null : used.costEur,
+        };
       },
       reported: (project, day) => dreamStore.reportedOn(project, day),
       now: Date.now,
@@ -1638,7 +1649,16 @@ async function boot(): Promise<void> {
       const dreamt = dreamLimit.dreamsToday(id);
       own.tokens += dreamt.tokens;
       own.costEur += dreamt.eur ?? 0;
+      if (dreamt.eur === null) own.unpriced = true;
       return own;
+    };
+    /** The same in the unit of the brain's daily limit. */
+    const brainUsedToday = (id: string) => {
+      const { tokens, costEur, unpriced } = brainToday(id);
+      return usedOf(brainLimitOf(brainOf(id).options), {
+        tokens,
+        eur: unpriced ? null : costEur,
+      });
     };
     const brainOf = (id: string): Brain => {
       const b = brains.get(id);
@@ -1681,7 +1701,7 @@ async function boot(): Promise<void> {
       brains,
       runner: () => brainRunner,
       git,
-      tokensToday: (id) => brainToday(id).tokens,
+      usedToday: brainUsedToday,
     });
     // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
     const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
@@ -1910,8 +1930,8 @@ async function boot(): Promise<void> {
       platform,
       run: (cmd, o) => ptyHost.run(cmd, o),
       env: (id) => brainJobEnv(id, brainEnv(id)),
-      tokensToday: (id) => brainToday(id).tokens,
-      cap: (id) => brainOf(id).options.dailyTokenCap,
+      usedToday: brainUsedToday,
+      cap: (id) => brainLimitOf(brainOf(id).options).perDay,
       brainDir: (id) => brainOf(id).path,
       model: (id) => brains.get(id)?.options.model ?? 'sonnet',
       agent: (id) => brains.get(id)?.options.agent ?? 'claude',
@@ -2158,34 +2178,57 @@ async function boot(): Promise<void> {
         exception: (...a) => telemetry.exception(...a),
       },
     });
+    /** What the limits are of: the brains here, and the projects with their bots. */
+    const limitFacts = () => {
+      const projects = connections.list();
+      return {
+        projects,
+        bots: settings.get().bots,
+        brains: brains
+          .list()
+          .filter((b) => !b.archived)
+          .map((b) => ({
+            id: b.id,
+            name: b.name,
+            model: brainModelString(b.options),
+            limit: brainLimitOf(b.options),
+            projects: projects.filter((p) => projectBrain(p.id)?.id === b.id),
+          })),
+        pagesOf: async (id: string) => {
+          const b = projectBrain(id);
+          return b ? (await readBotPages(git, b.path)).bots : [];
+        },
+      };
+    };
     const unattended = createUnattended({
       budget,
       brake,
       company: companyBudget,
       records: () => ledgerStore.values(),
       bots: () => settings.get().bots,
-      limits: () => {
-        const projects = connections.list();
-        return dailyLimits({
-          projects,
-          bots: settings.get().bots,
-          brains: brains
-            .list()
-            .filter((b) => !b.archived)
-            .map((b) => ({
-              id: b.id,
-              name: b.name,
-              model: brainModelString(b.options),
-              tokensADay: b.options.dailyTokenCap,
-              projects: projects.filter((p) => projectBrain(p.id)?.id === b.id),
-            })),
-          pagesOf: async (id) => {
-            const b = projectBrain(id);
-            return b ? (await readBotPages(git, b.path)).bots : [];
-          },
-        });
-      },
+      limits: () => dailyLimits(limitFacts()),
     });
+    const limits = () => {
+      const day = dayKey(new Date());
+      const facts = limitFacts();
+      return limitRows({
+        ...facts,
+        brains: facts.brains.map((b) => {
+          const { tokens, costEur, unpriced } = brainToday(b.id);
+          return { ...b, used: { tokens, eur: unpriced ? null : costEur } };
+        }),
+        used: {
+          bots: botUse.usage,
+          bot: (project, bot) => botStore.usedBy(project, bot, day),
+          builds: (project, bot) =>
+            buildStore?.usedToday(bot, project) ?? { tokens: 0, eur: 0 },
+          computer: botUse.computerUsage,
+        },
+        priced: botModelPriced,
+        records: () => ledgerStore.values(),
+        now: Date.now(),
+      });
+    };
     // OpenCode's model list for dreams, one for the scheduler and `dream:get` (which never asks), fed also by
     // `agents:opencodeModels`: `opencode models` runs at most every 10 minutes, a failed ask kept as long.
     const dreamModels = opencodeModelList({
@@ -2258,7 +2301,7 @@ async function boot(): Promise<void> {
       reported: (project, day) => botStore.reportedOn(project, day),
       computer: {
         projects: () => Object.keys(settings.get().bots.projects),
-        perDay: () => computerLimitOf(settings.get().bots),
+        limit: () => computerLimitOf(settings.get().bots),
       },
       now: Date.now,
     });
@@ -2315,10 +2358,10 @@ async function boot(): Promise<void> {
         return !!b && shellieOutdated(b);
       },
       usage: botUsage,
-      computerTokens: () => botUse.computerUsage().tokens,
+      computerUsed: () => botUse.computerUsage(),
       teamMembers: botTeamMembers,
-      saveComputerLimit: (perDay) =>
-        settings.updateBots((all) => ({ ...all, computerLimit: perDay })),
+      saveComputerLimit: (limit) =>
+        settings.updateBots((all) => withComputerLimit(all, limit)),
       testModel: (model, project) => {
         const claude = claudeModelOf(model);
         return claude
@@ -2815,6 +2858,7 @@ async function boot(): Promise<void> {
       budget,
       unattended: {
         view: unattended,
+        limits,
         goOn: async (vendor, on) => {
           await brake.goOn(vendor, on);
           brainRunner.budgetChanged();

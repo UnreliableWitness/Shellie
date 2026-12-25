@@ -770,8 +770,8 @@ describe('agent and limit per bot', () => {
   });
   it('a build limit is kept per bot, and has a default', () => {
     const s = { ...base(), buildLimits: { a: 3 } };
-    expect(buildLimitOf(s, 'a')).toBe(3);
-    expect(buildLimitOf(s, 'b')).toBe(20_000_000);
+    expect(buildLimitOf(s, 'a').perDay).toBe(3);
+    expect(buildLimitOf(s, 'b').perDay).toBe(20_000_000);
     expect(keptBots(s)).toEqual(['a']);
   });
   it('tidying up is off in settings from before it was there, and an older Shellie reads them with it', () => {

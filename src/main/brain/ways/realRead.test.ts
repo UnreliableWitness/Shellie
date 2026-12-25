@@ -270,7 +270,7 @@ async function read(name: string, how: Seen['how']): Promise<Seen> {
             },
           }),
         env: (id) => brainJobEnv(id, {}),
-        tokensToday: () => 0,
+        usedToday: () => 0,
         cap: () => 5_000_000,
         brainDir: () => dir,
         model: () => (isBrainModel(MODEL) ? MODEL : 'sonnet'),

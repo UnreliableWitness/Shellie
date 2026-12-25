@@ -715,6 +715,6 @@ describe('ledgerToday', () => {
       'b1',
       now,
     );
-    expect(total).toEqual({ tokens: 236, costEur: 0.25 });
+    expect(total).toEqual({ tokens: 236, costEur: 0.25, unpriced: true });
   });
 });

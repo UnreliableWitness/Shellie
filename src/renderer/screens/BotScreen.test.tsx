@@ -18,7 +18,6 @@ import {
   GRANT_BEFORE_BUILDS,
   readyBot,
 } from '../../shared/bots';
-import { BUILD_REFUSALS } from '../../shared/buildView';
 import type { BotAskRow } from '../../shared/botAsk';
 import { BOT_REFUSALS } from '../../shared/botView';
 import type { BotCard, BotRunRow, BotsView } from '../../shared/botView';
@@ -300,7 +299,7 @@ describe('the head and the state', () => {
     await userEvent.click(
       limit.getByRole('button', { name: 'Change the limit' }),
     );
-    expect(went()).toEqual({ kind: 'bots', panel: 'limit' });
+    expect(went()).toEqual({ kind: 'cost', tab: 'limits' });
   });
 
   it('bots off here: leads to the Bots page, with why when Shellie did it', async () => {
@@ -834,12 +833,11 @@ describe('figures', () => {
     await userEvent.click(
       limit.getByRole('button', { name: 'Change the limit' }),
     );
-    expect(went()).toEqual({ kind: 'bots', panel: 'limit' });
+    expect(went()).toEqual({ kind: 'cost', tab: 'limits' });
 
     expect(await tipOf('Cost, last 7 days')).toMatch(/tries you threw away/);
     expect(await tipOf('Runs, last 7 days')).toMatch(/started to try it/);
     expect(await tipOf('Today’s limit, all bots')).toMatch(/since midnight/);
-    expect(await tipOf('Limit for this bot')).toMatch(/for all bots only/);
   });
 
   it('nothing ran, and a cost that is not known', async () => {
@@ -866,46 +864,22 @@ describe('figures', () => {
     expect(limit.getByText(/€ 2\.00/)).toBeVisible();
   });
 
-  it('the bot’s own limit: none, a number of tokens, and none again; a refusal beside it', async () => {
-    let fail = false;
+  it('the bot’s own limit: said here, changed on the page with all limits', async () => {
+    const own = { kind: 'eur' as const, perDay: 1.5 };
+    const used = { tokens: 12_000, eur: 0.04 };
     const api = show(
-      botsView({ bots: [botCard({ limit: { perDay: null, used: 12_000 } })] }),
-      {
-        'bot:limitOf': () => {
-          if (fail) throw new Error('It could not be saved');
-        },
-      },
+      botsView({ bots: [botCard({ limit: { own: null, used } })] }),
     );
     render(<BotScreen botId="triage" />);
-    const field = await screen.findByRole('textbox', {
-      name: 'Limit for this bot',
-    });
-    expect(field).toHaveValue('');
-    expect(field).toHaveAttribute('placeholder', 'none');
-    expect(screen.getByText(/It used 12 000 tokens today/)).toBeVisible();
-    await userEvent.type(field, '1 00{Enter}');
-    expect(screen.getByRole('alert')).toHaveTextContent(/Use whole numbers/);
-    expect(callsOf(api.calls, 'bot:limitOf')).toEqual([]);
-    await userEvent.clear(field);
-    await userEvent.type(field, '100000{Enter}');
-    expect(callsOf(api.calls, 'bot:limitOf')).toEqual([['triage', 100_000]]);
-    expect(screen.queryByRole('alert')).toBeNull();
-    api.update(
-      botsView({
-        bots: [botCard({ limit: { perDay: 100_000, used: 13_000 } })],
-      }),
-    );
-    // Not the field's value: it reads so from the typing alone, and a page that comes later would write over what follows.
-    await screen.findByText(/It used 13 000 tokens today/);
-    expect(field).toHaveValue('100 000');
-    await userEvent.clear(field);
-    await userEvent.tab();
-    expect(callsOf(api.calls, 'bot:limitOf').at(-1)).toEqual(['triage', null]);
-    fail = true;
-    await userEvent.type(field, '5{Enter}');
     expect(
-      (await region('Today’s limit, all bots')).getByRole('alert'),
-    ).toHaveTextContent('It could not be saved');
+      await screen.findByText('none of its own, €0.04 used today'),
+    ).toBeVisible();
+    api.update(botsView({ bots: [botCard({ limit: { own, used } })] }));
+    expect(await screen.findByText('€0.04 of €1.50 used today')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Change limit for this bot' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'limits' });
   });
 });
 
@@ -2150,24 +2124,12 @@ describe('the Implementer', () => {
       expect(screen.queryByText(/a command or a script/)).toBeNull();
     });
 
-    it('saves a build limit from 1 to 200 million tokens, and refuses another', async () => {
-      const api = at();
+    it('says the limit for its builds', async () => {
+      at();
       render(<BotScreen botId="implementer" />);
-      const field = await screen.findByLabelText('Limit for its builds');
-      expect(field).toHaveValue('20 000 000');
-      const type = async (v: string) => {
-        await userEvent.clear(field);
-        await userEvent.type(field, `${v}{Enter}`);
-      };
-      await type('999999');
-      await type('200000001');
-      expect(callsOf(api.calls, 'bot:buildLimitOf')).toEqual([]);
-      expect(screen.getByRole('alert')).toHaveTextContent(BUILD_REFUSALS.limit);
-      await type('30,000,000');
-      expect(callsOf(api.calls, 'bot:buildLimitOf')).toEqual([
-        ['implementer', 30_000_000],
-      ]);
-      expect(screen.queryByRole('alert')).toBeNull();
+      expect(
+        await screen.findByText('1 900 000 of 20 000 000 tokens used today'),
+      ).toBeVisible();
     });
 
     it('says why nothing is built when the builds could not be read, and asks no OK', async () => {

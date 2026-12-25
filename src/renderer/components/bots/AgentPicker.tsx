@@ -226,7 +226,7 @@ export function AgentPicker({
     <button
       type="button"
       className="link"
-      onClick={() => go({ kind: 'bots', panel: 'limit' })}
+      onClick={() => go({ kind: 'cost', tab: 'limits' })}
     >
       Change the limit
     </button>

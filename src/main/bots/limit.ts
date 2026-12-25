@@ -1,4 +1,10 @@
 import type { BudgetTokens } from '../../shared/budget';
+import {
+  addUsed,
+  usedOf,
+  type DayLimit,
+  type Used,
+} from '../../shared/dayLimit';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import type { OpenCodeReader } from '../budget/openCode';
 import { claudeModelOf } from '../../shared/bots';
@@ -47,8 +53,8 @@ export function botLimit(deps: {
   ) => { tokens: number; eur: number | null };
   /** The project's limit; null when bots are not set up for it. */
   limit: (project: string) => DreamLimit | null;
-  /** Every project this computer keeps bot settings for, and its limit over all of them (tokens a day). */
-  computer?: { projects: () => string[]; perDay: () => number };
+  /** Every project this computer keeps bot settings for, and its limit over all of them. */
+  computer?: { projects: () => string[]; limit: () => DayLimit };
   now: () => number;
 }) {
   const price = deps.priceEur ?? priceDreamEur;
@@ -66,14 +72,12 @@ export function botLimit(deps: {
         o.eur === null || (c && c.eur === null) ? null : o.eur + (c?.eur ?? 0),
     };
   };
-  /** Today's bot tokens on this computer over all projects, and the limit for all of them. */
-  const computerUsage = (): { tokens: number; perDay: number } => ({
-    tokens: (deps.computer?.projects() ?? []).reduce(
-      (n, p) => n + usage(p).tokens,
-      0,
-    ),
-    perDay: deps.computer?.perDay() ?? Number.POSITIVE_INFINITY,
-  });
+  /** What the bots of all projects used today on this computer. */
+  const computerUsage = (): Used =>
+    (deps.computer?.projects() ?? []).reduce<Used>(
+      (n, p) => addUsed(n, usage(p)),
+      { tokens: 0, eur: 0 },
+    );
   return {
     usage,
     computerUsage,
@@ -84,8 +88,8 @@ export function botLimit(deps: {
     },
     /** False when this computer's limit for all projects is reached: every bot here stops for the day. */
     computerHasRoom(): boolean {
-      const c = computerUsage();
-      return c.tokens < c.perDay;
+      const l = deps.computer?.limit();
+      return !l || usedOf(l, computerUsage()) < l.perDay;
     },
     /** What one run used: only one bot runs at a time, so the bot sessions of its minutes are its own. */
     between,

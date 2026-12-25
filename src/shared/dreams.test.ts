@@ -283,7 +283,7 @@ const by = (over: Partial<DreamsWith> = {}): DreamsWith => ({
   brainId: 'b1',
   brainName: 'Portal',
   model: 'zai/glm-5.3',
-  perDay: 5e6,
+  limit: { kind: 'tokens' as const, perDay: 5e6 },
   ...over,
 });
 
@@ -296,7 +296,10 @@ describe('confirmSentence', () => {
   it('names Claude Code and its model', () => {
     expect(
       confirmSentence(
-        by({ model: 'claude-code:sonnet', perDay: 750000 }),
+        by({
+          model: 'claude-code:sonnet',
+          limit: { kind: 'tokens' as const, perDay: 750000 },
+        }),
         ['A'],
         [],
       ),

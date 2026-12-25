@@ -264,7 +264,7 @@ describe('usageText', () => {
     usageText(
       viewOf({
         usage: { day: 'd', tokens, eur: 0 },
-        with: { ...viewOf().with!, perDay },
+        with: { ...viewOf().with!, limit: { kind: 'tokens', perDay } },
       }),
     );
   it('tokens in millions when both are large', () =>

@@ -1,3 +1,5 @@
+import { LimitLine } from '../cost/LimitLine';
+import { healthUsed } from '../cost/limitWords';
 import { followsWiki } from '../../../shared/brainWiki';
 import { type ReactNode, useState } from 'react';
 import {
@@ -7,10 +9,10 @@ import {
   writeReady,
   type BrainOptions,
   type BrainView,
+  brainLimitOf,
 } from '../../../shared/brain';
 import { plural } from '../../../shared/text';
 import { api, tryInvoke } from '../../api';
-import { eur } from '../../format';
 import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
 import { keeperElsewhere } from './sharing';
@@ -147,9 +149,11 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
             'from 20 pages, and again after 15 more changed',
           )}
         <Row label="Daily limit">
-          {h
-            ? `${h.tokensToday.toLocaleString('en-US')} of ${o.dailyTokenCap.toLocaleString('en-US')} tokens · ${eur(h.costEurToday)} today`
-            : `${o.dailyTokenCap.toLocaleString('en-US')} tokens`}
+          <LimitLine
+            bare
+            limit={brainLimitOf(o)}
+            used={h ? healthUsed(h) : null}
+          />
           {h?.queuePaused === 'cap' && (
             <>
               {' '}

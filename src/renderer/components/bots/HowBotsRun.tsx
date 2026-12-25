@@ -15,8 +15,7 @@ import type { BotSaved, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { eur, plural } from '../../format';
 import { useStore, type Screen } from '../../store';
-import { parseTokens, spacedNumber } from '../dreams/folders';
-import { LimitStep } from '../dreams/LimitStep';
+import { LimitLine } from '../cost/LimitLine';
 import { HelpTip } from '../ui';
 import { AgentPicker } from './AgentPicker';
 import {
@@ -26,10 +25,10 @@ import {
   trackerWords,
   usageWords,
 } from './botWords';
-import { botError, useBotActions } from './useBotActions';
+import { useBotActions } from './useBotActions';
 
 type Run = ReturnType<typeof useBotActions>['run'];
-type UsedPart = 'limit' | 'when' | 'team' | 'stop';
+type UsedPart = 'when' | 'team' | 'stop';
 
 function Part({
   title,
@@ -60,75 +59,6 @@ function Part({
         </p>
       )}
     </section>
-  );
-}
-
-/** This computer's limit for all projects' bots together: a setting of the computer, the same in every project. */
-function ComputerLimit({ perDay }: { perDay: number }) {
-  const [text, setText] = useState(spacedNumber(perDay));
-  const [problem, setProblem] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => setText(spacedNumber(perDay)), [perDay]);
-  const commit = async () => {
-    const n = parseTokens(text);
-    if (n === null) {
-      setProblem(
-        'Use whole numbers, grouped by three digits if at all: 1 000 000.',
-      );
-      return;
-    }
-    setProblem(null);
-    setText(spacedNumber(n));
-    if (n === perDay || saving) return;
-    setSaving(true);
-    try {
-      await api().invoke('bot:computerLimit', n);
-    } catch (e) {
-      setProblem(botError(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="dream-limits bot-computer-limit">
-      <div className="dream-limit-row">
-        <label htmlFor="bot-computer-limit" className="dream-limit-name">
-          All projects
-        </label>
-        <input
-          id="bot-computer-limit"
-          className="field mono dream-number"
-          aria-label="Tokens a day for all projects"
-          inputMode="numeric"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => void commit()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void commit();
-            }
-          }}
-        />
-        <span className="muted small">
-          tokens a day on this computer · every bot here stops for the day when
-          it is reached{' '}
-          <HelpTip label="Limit for all projects">
-            <p>
-              This computer has one, for the bots of every project in Shellie
-              together, on top of each project&rsquo;s own. Changing it here
-              changes it for all of them. Your colleagues&rsquo; computers have
-              their own.
-            </p>
-          </HelpTip>
-        </span>
-      </div>
-      {problem && (
-        <p role="alert" className="small text-red">
-          {problem}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -257,10 +187,8 @@ export function HowBotsRun({
   const errorIn = (part: UsedPart) => (used === part ? actions.error : null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [confirmNoLimit, setConfirmNoLimit] = useState(false);
-  const limit = useRef<HTMLElement>(null);
   const when = useRef<HTMLElement>(null);
-  const meant = useRef<'limit' | 'when' | null>(null);
+  const meant = useRef<'when' | null>(null);
   // Each time a link leads here, also when this is open already.
   useEffect(() => {
     if (!at?.panel) return;
@@ -269,7 +197,7 @@ export function HowBotsRun({
   }, [at]);
   useEffect(() => {
     if (!open || !meant.current) return;
-    (meant.current === 'limit' ? limit : when).current?.focus();
+    when.current?.focus();
     meant.current = null;
   });
 
@@ -336,49 +264,18 @@ export function HowBotsRun({
             )}
           </Part>
 
-          <Part title="Daily limit" at={limit} error={errorIn('limit')}>
-            <LimitStep
+          <Part title="Daily limit">
+            <LimitLine
+              label="Limit of this project’s bots"
               limit={s.limit}
-              euroLimitOffered={view.euroLimitOffered}
-              model={
-                s.model ??
-                view.bots.find((b) => b.agent.model)?.agent.model ??
-                null
-              }
-              stops="bots take no new work after it is reached"
-              noPrice="a bot that is on here has no model with a price"
-              onLimit={(next) => {
-                setConfirmNoLimit(false);
-                save('limit', { limit: next });
-              }}
-              onNoLimit={() => setConfirmNoLimit(true)}
+              used={view.usage}
+              none="none, the bots take all new work"
             />
-            {confirmNoLimit && (
-              <div className="bot-confirm" role="group" aria-label="No limit">
-                <span>
-                  Without a limit the bots take all new work, whatever it costs.
-                </span>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmNoLimit(false);
-                    save('limit', { limit: { kind: 'none' } });
-                  }}
-                >
-                  No limit
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => setConfirmNoLimit(false)}
-                >
-                  Keep the limit
-                </button>
-              </div>
-            )}
-            <ComputerLimit perDay={view.computer.perDay} />
+            <LimitLine
+              label="Limit of all projects together"
+              limit={view.computer.limit}
+              used={view.computer.used}
+            />
             <p className="small">
               Used today: {usageWords(view)}{' '}
               <HelpTip label="Used today">

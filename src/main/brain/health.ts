@@ -210,7 +210,7 @@ export async function ownFindings(
 export async function brainHealth(
   brainDir: string,
   git: GitClient,
-  ledgerToday: { tokens: number; costEur: number },
+  ledgerToday: { tokens: number; costEur: number; unpriced?: boolean },
   queuePaused: boolean,
   now: Date = new Date(),
   /** Sources with a capture queued or running (not uncaptured). */
@@ -304,6 +304,7 @@ export async function brainHealth(
     queueHeld: queueHeld ? 'Update skills to run on OpenCode' : null,
     costEurToday: ledgerToday.costEur,
     tokensToday: ledgerToday.tokens,
+    ...(ledgerToday.unpriced ? { unpricedToday: true as const } : {}),
     pictures: sumPictures(pictures),
   };
 }
@@ -313,12 +314,13 @@ export function ledgerToday(
   records: Iterable<CostRecord>,
   brainId: string,
   now: Date = new Date(),
-): { tokens: number; costEur: number } {
+): { tokens: number; costEur: number; unpriced: boolean } {
   // The local day's bounds, once: each record is then one parse and two comparisons.
   const start = dayStart(now).getTime();
   const end = dayStart(now, 1).getTime();
   let tokens = 0;
   let costEur = 0;
+  let unpriced = false;
   for (const r of records) {
     if (r.attribution.level !== 'brain' || r.attribution.brainId !== brainId)
       continue;
@@ -326,8 +328,9 @@ export function ledgerToday(
     if (!(t >= start && t < end)) continue;
     tokens += tokensOf(r);
     costEur += r.costEur ?? 0;
+    if (r.costEur === null) unpriced = true;
   }
-  return { tokens, costEur };
+  return { tokens, costEur, unpriced };
 }
 
 /** What the brain's requests cost from `since` (epoch ms) on; null while the ledger has no priced record of them. */

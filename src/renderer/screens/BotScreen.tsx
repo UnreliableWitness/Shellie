@@ -362,7 +362,7 @@ function Cockpit({
                     : null
                 }
               />
-              <Figures project={project} view={view} card={card} />
+              <Figures view={view} card={card} />
               <RunList project={project} view={view} card={card} />
             </>
           ) : tab === 'job' ? (

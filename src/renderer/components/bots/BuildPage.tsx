@@ -1,3 +1,5 @@
+import { eur } from '../../format';
+import { usedAlone } from '../cost/limitWords';
 import { useRef, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
 import type { BotRunView } from '../../../shared/botView';
@@ -48,14 +50,15 @@ function Used({ b }: { b: BuildView }) {
   );
 }
 
-const Left = ({ perDay, used }: BuildingView['limits'][string]) => (
+const Left = ({ limit, used }: BuildingView['limits'][string]) => (
   <Rail
     title="Left for builds today"
     tip={
       <HelpTip label="Left for builds today">
         <p>
-          The tokens this bot may still use today to build and review, in this
-          project on this computer. Used today: {millions(used)}.
+          What this bot may still use today to build and review, in this project
+          on this computer. Used today:{' '}
+          {limit.kind === 'tokens' ? millions(used.tokens) : usedAlone(used)}.
         </p>
         <p>
           Its checks of items, and the other bots, have a limit of their own and
@@ -65,7 +68,11 @@ const Left = ({ perDay, used }: BuildingView['limits'][string]) => (
     }
   >
     <span>
-      {millions(perDay - used)} of {millions(perDay)} tokens
+      {limit.kind === 'tokens'
+        ? `${millions(limit.perDay - used.tokens)} of ${millions(limit.perDay)} tokens`
+        : used.eur === null
+          ? 'Not known: its model has no price'
+          : `${eur(Math.max(0, limit.perDay - used.eur))} of ${eur(limit.perDay)}`}
     </span>
   </Rail>
 );

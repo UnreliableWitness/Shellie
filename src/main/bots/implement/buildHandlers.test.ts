@@ -40,7 +40,10 @@ let lane: Record<(typeof ACTS)[number] | 'stopBuild', ReturnType<typeof vi.fn>>;
 
 const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
   createBuildHandlers({
-    builds: { all: () => builds, tokensToday: () => 1_900_000 },
+    builds: {
+      all: () => builds,
+      usedToday: () => ({ tokens: 1_900_000, eur: 3 }),
+    },
     lane: () =>
       ({
         ...lane,
@@ -462,32 +465,44 @@ describe('tidying up before the review', () => {
 describe('the limit of a day', () => {
   it('is kept for the Implementer, and null takes it off', async () => {
     const { handlers } = make();
-    await handlers['bot:buildLimitOf'](P, 'implementer', 5_000_000);
-    expect(buildLimitOf(botsOf(all, P), 'implementer')).toBe(5_000_000);
+    await handlers['bot:buildLimitOf'](P, 'implementer', {
+      kind: 'tokens',
+      perDay: 5_000_000,
+    });
+    expect(buildLimitOf(botsOf(all, P), 'implementer').perDay).toBe(5_000_000);
     await handlers['bot:buildLimitOf'](P, 'implementer', null);
-    expect(buildLimitOf(botsOf(all, P), 'implementer')).toBe(20_000_000);
+    expect(buildLimitOf(botsOf(all, P), 'implementer').perDay).toBe(20_000_000);
   });
   it.each([999_999, 200_000_001, 1_500_000.5, NaN, '5000000'])(
     'refuses %s',
     async (n) => {
       await expect(
-        make().handlers['bot:buildLimitOf'](P, 'implementer', n as number),
+        make().handlers['bot:buildLimitOf'](P, 'implementer', {
+          kind: 'tokens',
+          perDay: n as number,
+        }),
       ).rejects.toThrow(BUILD_REFUSALS.limit);
     },
   );
   it('refuses another bot, and one that is not there', async () => {
     const { handlers } = make();
     await expect(
-      handlers['bot:buildLimitOf'](P, 'triage', 5_000_000),
+      handlers['bot:buildLimitOf'](P, 'triage', {
+        kind: 'tokens',
+        perDay: 5_000_000,
+      }),
     ).rejects.toThrow(BUILD_REFUSALS.bot);
     await expect(
-      handlers['bot:buildLimitOf'](P, 'nobody', 5_000_000),
+      handlers['bot:buildLimitOf'](P, 'nobody', {
+        kind: 'tokens',
+        perDay: 5_000_000,
+      }),
     ).rejects.toThrow('not in the brain');
     await expect(
       make({ builds: undefined }).handlers['bot:buildLimitOf'](
         P,
         'implementer',
-        5_000_000,
+        { kind: 'tokens', perDay: 5_000_000 },
       ),
     ).rejects.toThrow(BUILD_REFUSALS.off);
   });
@@ -538,7 +553,12 @@ describe('what the page gets', () => {
       unreadable: [{ project: P, taskId: null }],
     };
     expect(make().buildingOf(P, [page('implementer', 'implementer')])).toEqual({
-      limits: { implementer: { perDay: 20_000_000, used: 1_900_000 } },
+      limits: {
+        implementer: {
+          limit: { kind: 'tokens', perDay: 20_000_000 },
+          used: { tokens: 1_900_000, eur: 3 },
+        },
+      },
       current: {
         id: 'b1',
         project: 'Shop',

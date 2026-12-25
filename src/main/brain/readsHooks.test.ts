@@ -125,7 +125,7 @@ describe('createReadsHooks', () => {
       },
       runner: () => ({ enqueue, jobs: () => [...queue] }),
       git,
-      tokensToday: () => tokens,
+      usedToday: () => tokens,
       now: () => at,
     });
     return { h, enqueue, git };

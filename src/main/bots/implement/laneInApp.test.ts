@@ -245,7 +245,7 @@ describe('the lane in the app', () => {
     expect(task.botSessions).toEqual(
       expect.arrayContaining([b.rounds[0].session, b.rounds[0].reviewSession]),
     );
-    expect(s.builds.tokensToday('implementer', 'c1')).toBe(2000);
+    expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(2000);
     expect(s.store.runs('c1')).toHaveLength(1);
     expect(s.store.runs('c1')[0].tokens).toBe(1000);
     // The agents work outside the bots' folder, whose use is counted by the folder.
@@ -320,7 +320,7 @@ describe('the lane in the app', () => {
       );
       expect(tidied.cwd).toBe(built.cwd);
       expect(a.taskOf(b)?.botSessions).toContain(b.rounds[0].session);
-      expect(s.builds.tokensToday('implementer', 'c1')).toBe(3000);
+      expect(s.builds.usedToday('implementer', 'c1').tokens).toBe(3000);
       await s.bots.quit();
     },
     60_000,
@@ -608,7 +608,9 @@ describe('the lane in the app', () => {
     a.settings.bots.projects.c1.limit = { kind: 'tokens', perDay: 1500 };
     const s = await a.start();
     await s.tick();
-    await waitUntil(() => s.builds.tokensToday('implementer', 'c1') === 900);
+    await waitUntil(
+      () => s.builds.usedToday('implementer', 'c1').tokens === 900,
+    );
     ado.add(8, { 'System.Tags': 'size-l' });
     expect(s.lane.busy()).toBe(true);
     const beside = await s.bots.tryItem('c1', 'implementer', 8);

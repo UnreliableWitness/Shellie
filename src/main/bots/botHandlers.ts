@@ -1,3 +1,4 @@
+import { readDayLimit, type DayLimit, type Used } from '../../shared/dayLimit';
 import type { BotWork } from '../../shared/buildView';
 import {
   buildKey,
@@ -48,6 +49,8 @@ import {
   type BotPage,
   type BotsAll,
   type BotsSettings,
+  ownLimitOf,
+  withLimit,
 } from '../../shared/bots';
 import {
   BOT_ASK_MAX,
@@ -224,11 +227,11 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   /** Today's bot usage of the project on this computer. */
   usage: (connectionId: string) => DreamUsage;
   /** Today's bot tokens on this computer over all projects. */
-  computerTokens?: () => number;
+  computerUsed?: () => Used;
   /** The identity ids of the project's team members (cached); throws when they cannot be read. */
   teamMembers?: (connectionId: string) => Promise<Set<string>>;
   /** Only `bot:computerLimit` writes this computer's limit for all projects. */
-  saveComputerLimit?: (perDay: number) => Promise<unknown>;
+  saveComputerLimit?: (limit: DayLimit) => Promise<unknown>;
   /** One small call with the model, as dreams test theirs: null when the model alone answered. */
   testModel: (
     model: string,
@@ -330,6 +333,10 @@ export const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
         : 'on';
 
 /** Whether every bot that is on here has a model with a price, so its euros can be counted. */
+const pricedIn = (s: BotsSettings, botId: string): boolean => {
+  const model = botModelOf(s, botId);
+  return model !== null && botModelPriced(model);
+};
 const allPriced = (s: BotsSettings, bots: BotPage[]): boolean =>
   bots
     .filter((b) => stateOf(s, b) === 'on')
@@ -337,16 +344,6 @@ const allPriced = (s: BotsSettings, bots: BotPage[]): boolean =>
       const model = botModelOf(s, b.id);
       return model !== null && botModelPriced(model);
     });
-
-const tokensADay = (perDay: unknown): number => {
-  if (
-    typeof perDay !== 'number' ||
-    !Number.isSafeInteger(perDay) ||
-    perDay <= 0
-  )
-    throw new Error('Use a whole number of tokens above zero');
-  return perDay;
-};
 
 /** Runs a model's average is told from: fewer say too little. */
 const MODEL_COST_RUNS = 3;
@@ -690,7 +687,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
       hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
       limit: {
-        perDay: s.limits[bot.id] ?? null,
+        own: ownLimitOf(s, bot.id),
         used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
       },
       figures: botFigures(runs, d.now()),
@@ -885,8 +882,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         limit: s.limit,
       },
       computer: {
-        tokens: d.computerTokens?.() ?? 0,
-        perDay: computerLimitOf(d.settings.get().bots),
+        used: d.computerUsed?.() ?? { tokens: 0, eur: 0 },
+        limit: computerLimitOf(d.settings.get().bots),
       },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
       runs: rowsOf(
@@ -1607,17 +1604,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       });
     },
 
-    'bot:limitOf': async (project, botId, perDay) => {
+    'bot:limitOf': async (project, botId, given) => {
       connectionOf(project);
-      const tokens = perDay === null ? null : tokensADay(perDay);
+      const limit = given === null ? null : readDayLimit(given);
       await botHere(project, botId, false);
-      await update(project, (s) => {
-        const { [botId]: _was, ...limits } = s.limits;
-        return {
-          ...s,
-          limits: tokens === null ? limits : { ...limits, [botId]: tokens },
-        };
-      });
+      if (limit?.kind === 'eur' && !pricedIn(settingsOf(project), botId))
+        throw new Error(BOT_REFUSALS.euro);
+      await update(project, (s) => withLimit(s, 'limits', botId, limit));
     },
 
     'bot:save': async (project, next) => {
@@ -1644,11 +1637,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }));
     },
 
-    'bot:computerLimit': async (perDay) => {
-      const tokens = tokensADay(perDay);
+    'bot:computerLimit': async (given) => {
+      const limit = readDayLimit(given);
       if (!d.saveComputerLimit)
         throw new Error('This computer’s limit cannot be saved here');
-      await d.saveComputerLimit(tokens);
+      await d.saveComputerLimit(limit);
       d.changed();
       return computerLimitOf(d.settings.get().bots);
     },

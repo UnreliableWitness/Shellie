@@ -1,3 +1,4 @@
+import type { LimitRow } from '../../shared/limitsView';
 import { z } from 'zod';
 import { readRemote, REMOTE_READS_AT_ONCE } from '../projects/remotes';
 import { repointRepo } from '../projects/repoint';
@@ -612,6 +613,7 @@ export type Services = {
   unattended?: {
     view: () => Promise<UnattendedView>;
     goOn: (vendor: Vendor, on: boolean) => Promise<void>;
+    limits: () => Promise<LimitRow[]>;
   };
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
@@ -5525,6 +5527,10 @@ export function createHandlers(s: Services): Handlers {
     'budget:unattended': async () => {
       if (!s.unattended) throw new Error('Budget is not available');
       return s.unattended.view();
+    },
+    'limits:get': async () => {
+      if (!s.unattended) throw new Error('The limits are not available');
+      return s.unattended.limits();
     },
     'budget:goOn': async (vendor, on) => {
       if (!VENDORS.includes(vendor) || typeof on !== 'boolean')

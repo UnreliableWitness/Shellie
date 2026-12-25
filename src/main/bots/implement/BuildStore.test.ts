@@ -141,7 +141,7 @@ describe('BuildStore', () => {
     await edit((f) => Object.assign(f, { used: 'x', practised: 3, later: 1 }));
     const again = await open();
     expect(again.current()?.id).toBe('b1');
-    expect(again.tokensToday('implementer')).toBe(0);
+    expect(again.usedToday('implementer').tokens).toBe(0);
     await again.save(aBuild({ state: 'ready' }));
     expect((await onDisk()).later).toBe(1);
   });
@@ -194,19 +194,19 @@ describe('BuildStore', () => {
         rounds: [aRound({ tokens: 100, eur: 1 })],
       }),
     );
-    expect(s.tokensToday('implementer')).toBe(100);
+    expect(s.usedToday('implementer').tokens).toBe(100);
 
     now = new Date(2026, 11, 24, 0, 5).getTime();
     s = await open();
-    expect(s.tokensToday('implementer')).toBe(0);
+    expect(s.usedToday('implementer').tokens).toBe(0);
     await s.save(aBuild({ rounds: [aRound({ tokens: 130, eur: 1.3 })] }));
     await s.save(
       aBuild({
         rounds: [aRound({ tokens: 130, eur: 1.3 }), aRound({ tokens: 7 })],
       }),
     );
-    expect(s.tokensToday('implementer')).toBe(37);
-    expect((await open()).tokensToday('implementer')).toBe(37);
+    expect(s.usedToday('implementer').tokens).toBe(37);
+    expect((await open()).usedToday('implementer').tokens).toBe(37);
     expect(s.get('b1')?.rounds.map((r) => r.tokens)).toEqual([130, 7]);
   });
 
@@ -217,7 +217,7 @@ describe('BuildStore', () => {
       aBuild({ state: 'taken-over', rounds: [aRound({ tokens: 60 })] }),
     );
     expect(kept.rounds[0]).toMatchObject({ tokens: 100, eur: 1 });
-    expect(s.tokensToday('implementer')).toBe(100);
+    expect(s.usedToday('implementer').tokens).toBe(100);
     await expect(
       s.save(aBuild({ state: 'taken-over', rounds: [] })),
     ).rejects.toThrow('lose a round');
@@ -247,10 +247,10 @@ describe('BuildStore', () => {
     await s.save(aBuild(used(1)));
     await s.save(aBuild({ id: 'b2', project: 'p2', ...used(10) }));
     await s.save(aBuild({ id: 'b3', bot: 'other', ...used(100) }));
-    expect(s.tokensToday('implementer')).toBe(11);
-    expect(s.tokensToday('implementer', 'p2')).toBe(10);
-    expect(s.tokensToday('other')).toBe(100);
-    expect(s.tokensToday('nobody')).toBe(0);
+    expect(s.usedToday('implementer').tokens).toBe(11);
+    expect(s.usedToday('implementer', 'p2').tokens).toBe(10);
+    expect(s.usedToday('other').tokens).toBe(100);
+    expect(s.usedToday('nobody').tokens).toBe(0);
   });
 
   it('knows a practice build of today, also once a person made it real', async () => {
@@ -319,7 +319,7 @@ describe('BuildStore', () => {
       const again = await open();
       expect(again.get('b1')?.state).toBe(state);
       expect(again.get('b1')?.rounds.map((r) => r.tokens)).toEqual([130, 5]);
-      expect(again.tokensToday('implementer')).toBe(135);
+      expect(again.usedToday('implementer').tokens).toBe(135);
       expect(again.current()).toBeNull();
       // What does not change its state is still kept.
       const kept = again.get('b1') as Build;

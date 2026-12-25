@@ -310,7 +310,7 @@ describe('noting a mail’s decisions after its capture', () => {
           session_id: 's1',
         })) as BrainJobDeps['run'],
       env: () => ({}),
-      tokensToday: () => 0,
+      usedToday: () => 0,
       cap: () => 500_000,
       brainDir: () => dir,
       model: () => 'sonnet',

@@ -1,3 +1,4 @@
+import { brainLimitOf } from '../../../../shared/brain';
 import {
   useEffect,
   useLayoutEffect,
@@ -582,7 +583,7 @@ export function BrainHome({
               card={
                 <ConnectCard
                   brainId={brain.id}
-                  cap={brain.options.dailyTokenCap}
+                  limit={brainLimitOf(brain.options)}
                   links={links}
                   onLook={() => setAsked(true)}
                   onUpdateSkills={onUpdateSkills}

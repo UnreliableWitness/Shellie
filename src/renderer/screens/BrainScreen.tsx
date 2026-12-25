@@ -1,3 +1,4 @@
+import { BrainToday } from '../components/brain/BrainToday';
 import { refreshesWiki } from '../components/brain/sharing';
 import {
   useCallback,
@@ -566,6 +567,7 @@ export function BrainScreen({
                   <span className="muted">{brain.project}</span>
                 )}
                 <SharedStatus brain={brain} />
+                <BrainToday brain={brain} />
                 <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
                 {view !== 'project' && projectOffer.offer && (
                   <ProjectOfferChip onOpen={() => choose('project')} />

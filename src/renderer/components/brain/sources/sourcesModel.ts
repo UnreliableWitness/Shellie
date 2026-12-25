@@ -1,4 +1,9 @@
-import { azureReady, type BrainView } from '../../../../shared/brain';
+import { healthUsed, shareOf, usedOfLimit } from '../../cost/limitWords';
+import {
+  azureReady,
+  type BrainView,
+  brainLimitOf,
+} from '../../../../shared/brain';
 import { siteHost, wikiLabel } from '../../../../shared/brainWiki';
 import type { AzureStatus } from '../../../../shared/brainAzure';
 import {
@@ -958,7 +963,7 @@ export function tiles(input: SourcesInput): {
     ? weekOf(log, 'tidy').filter((r) => r.outcome === 'changed').length
     : null;
   const fixable = health?.tidy.fixable.length;
-  const cap = brain.options.dailyTokenCap;
+  const limit = brainLimitOf(brain.options);
   return [
     {
       label: 'Waiting to be captured',
@@ -998,11 +1003,15 @@ export function tiles(input: SourcesInput): {
       help: `Tidies that fixed something ${WEEK_HELP}`,
     },
     {
-      label: 'Agent tokens today',
-      value: health ? `${compact(health.tokensToday)} of ${compact(cap)}` : '…',
-      note: "This brain's own jobs: captures, tidy, long reads",
-      share: health ? Math.min(1, health.tokensToday / cap) : null,
-      help: "Tokens this brain's own agent jobs used today, from the cost ledger, against its daily limit.",
+      label: 'Daily limit',
+      value: health
+        ? limit.kind === 'tokens'
+          ? `${compact(health.tokensToday)} of ${compact(limit.perDay)}`
+          : usedOfLimit(limit, healthUsed(health))
+        : '…',
+      note: "This brain's jobs and questions, and its project's dreams",
+      share: health ? shareOf(limit, healthUsed(health)) : null,
+      help: "What this brain used today on this computer against its daily limit, in the limit's own unit. Change it under AI and cost, Limits.",
     },
   ];
 }

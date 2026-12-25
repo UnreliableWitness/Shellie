@@ -187,7 +187,7 @@ export type BrainRunDeps = Pick<
   | 'platform'
   | 'run'
   | 'env'
-  | 'tokensToday'
+  | 'usedToday'
   | 'cap'
   | 'brainDir'
   | 'model'
@@ -254,7 +254,7 @@ export class BrainAsks {
         // Refused at the budget, the agent never started.
         agent: outcome !== 'waited',
       });
-    if (d.tokensToday(brainId) >= d.cap(brainId)) {
+    if (d.usedToday(brainId) >= d.cap(brainId)) {
       logRun('waited', null);
       return { ok: false, refused: 'cap', message: ASK_CAP_MESSAGE };
     }
