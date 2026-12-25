@@ -1,3 +1,4 @@
+import { BuildAsked } from './BuildAsked';
 import { eur } from '../../format';
 import { usedAlone } from '../cost/limitWords';
 import { useRef, type ReactNode } from 'react';
@@ -177,6 +178,7 @@ export function BuildPage({
             .join(' · ')}
         </p>
         <BuildOutcome b={b} acts={acts} heading={heading} />
+        <BuildAsked project={project} b={b} onActed={onActed} />
         <BuildAside b={b} />
         <div className="bot-cols build-cols">
           <div className="bot-main">

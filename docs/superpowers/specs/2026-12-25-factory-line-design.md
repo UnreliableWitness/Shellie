@@ -178,3 +178,8 @@ Built in parts: first opening pull requests by record, then answering comments.
 - The end of every build is kept now, also of one that was given no ways of working.
 - Whether a kind is on follows from the record each time it is asked. A bad end since the switch stops it.
 - Builds that were ready before the switch stay for a person's press.
+- Answering comments has a switch of its own, per computer, and does not wait for a record: a person opened that pull
+  request, or let the bot do it. Only comments from after the switch count.
+- The same build goes on and always comes back to "opened". Its item is not touched: it was done when the pull request opened.
+- Who may push is asked of GitHub. Azure DevOps cannot be asked that with a token for code only, and lets people comment who
+  can only read, so there it is who pushed to the repository in the last 90 days.

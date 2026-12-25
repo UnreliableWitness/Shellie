@@ -61,7 +61,12 @@ import { createLiveLogs } from './liveLog';
 type Channel = Extract<keyof Handlers, `build:${string}`>;
 export type BuildHandlers = Pick<
   Handlers,
-  Channel | 'bot:buildLimitOf' | 'bot:tidyOf' | 'bot:opensOf' | 'bot:work'
+  | Channel
+  | 'bot:buildLimitOf'
+  | 'bot:tidyOf'
+  | 'bot:opensOf'
+  | 'bot:answersOf'
+  | 'bot:work'
 >;
 
 /** How many builds that are over a view holds; an older one comes with its run. */
@@ -579,6 +584,27 @@ export function createBuildHandlers(d: Deps) {
       }));
     },
 
+    'bot:answersOf': async (project, botId, on) => {
+      d.connectionOf(project);
+      if (!d.builds) throw new Error(BUILD_REFUSALS.off);
+      await mustBuild(project, botId);
+      const since = new Date(d.now()).toISOString();
+      await d.update(project, ({ answers, ...s }) => {
+        const { [botId]: was, ...others } = answers;
+        return {
+          ...s,
+          answers: on === true ? { ...others, [botId]: was ?? since } : others,
+        };
+      });
+    },
+    'build:askedSeen': async (project, buildId) => {
+      d.connectionOf(project);
+      const lane = d.lane();
+      return lane && find(project, buildId)
+        ? lane.askedSeen(buildId)
+        : no(BUILD_REFUSALS.gone);
+    },
+
     'build:openPulls': (project, buildId) =>
       act(project, buildId, 'openPulls', async (lane) => {
         const r = await lane.openPulls(buildId);
@@ -656,6 +682,8 @@ export const BUILD_CHANNELS = [
   'bot:buildLimitOf',
   'bot:tidyOf',
   'bot:opensOf',
+  'bot:answersOf',
+  'build:askedSeen',
   'build:openPulls',
   'build:takeOver',
   'build:stop',

@@ -237,6 +237,14 @@ export type BuildView = {
   state: BuildState;
   /** Why a build that holds the lane does not go on; null while it does. */
   waits: BuildWaits | null;
+  /** The last round of what people asked on its pull requests; null while nobody did. */
+  asked: {
+    state: 'working' | 'answered' | 'person' | 'seen';
+    round: number;
+    comments: number;
+    /** Why a person is needed. */
+    reason: string | null;
+  } | null;
   /** Why it failed or was let go, or for one that is ready why the pull requests were not opened. */
   reason: string | null;
   steps: Record<
@@ -754,6 +762,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
   const hide = hiding(f.folders);
   const hidden = (s: string | null) => (s === null ? null : hide(s));
   const waits = buildWaits(b, f);
+  const asked = b.asked?.at(-1);
   const now = stateNow(b, waits);
   const last = b.rounds.at(-1);
   const tidying = openTidy(b)?.at;
@@ -917,6 +926,19 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     state: b.state,
     waits,
     reason: holdsLane(b) ? null : hidden(b.reason),
+    asked: asked
+      ? {
+          state:
+            asked.end === null
+              ? 'working'
+              : asked.end === 'person' && asked.seen
+                ? 'seen'
+                : asked.end,
+          round: b.asked?.length ?? 0,
+          comments: asked.asks.length,
+          reason: hidden(asked.reason),
+        }
+      : null,
     steps: {
       clear: 'done',
       task: step(0),

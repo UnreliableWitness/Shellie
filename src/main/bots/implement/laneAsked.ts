@@ -31,6 +31,9 @@ const TWICE = `I changed this ${ASKED_ROUNDS} times after your comments, and you
 const CHANGED =
   'Somebody else changed the branch, so I do not know what is theirs.';
 
+const NOT_SENT =
+  'I made a change for this, but I could not get it onto the pull request.';
+
 /** `PullsPart` on the project's tracker, with the place it is asked in. */
 export type AskedPulls = {
   place: string;
@@ -54,7 +57,8 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
       state: 'opened',
       step: 'pull-request',
       waitsFor: null,
-      reason: null,
+      // What went wrong is for the person at this computer, not for the pull request.
+      reason: change.end === 'person' ? b.reason : null,
       stuck: null,
       endedAt: new Date(d.now()).toISOString(),
       asked: changeAsked(b.asked ?? [], change),
@@ -105,7 +109,8 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
       told.add(pull);
       return { text: renderAskedPerson(reason), thread: null };
     });
-    await close(kept, { end: 'person', reason });
+    // Somebody works on that branch now, so the bot stays away from it.
+    await close(kept, { end: 'person', reason, taken: reason === CHANGED });
   };
 
   const answer = async (b: Build, at: AskedPulls): Promise<void> => {
@@ -182,8 +187,9 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
             ...now,
             asked: changeAsked(now.asked ?? [], {
               tries: 0,
-              reason: `I could not push or answer this: ${errorMessage(e)}`,
+              reason: NOT_SENT,
             }),
+            reason: errorMessage(e),
           });
       }
     });
@@ -244,16 +250,17 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
     if (since === null || b.practising || b.pulls.length === 0) return;
     if (!isDue(b.id) || !d.connected(b.project)) return;
     if (d.now() - Date.parse(b.startedAt) > LOOKS_MS) return;
-    if (b.asked?.at(-1)?.taken) return;
     const rounds = b.asked?.length ?? 0;
+    const isTaken = b.asked?.at(-1)?.taken === true;
     // It said that a person is needed: looked at only to see when the pull request ends.
-    if (rounds > ASKED_ROUNDS && !askedOfYou(b)) return;
+    const isOver = isTaken || rounds > ASKED_ROUNDS;
+    if (isOver && !askedOfYou(b)) return;
     const task = core.taskOf(b);
     if (!task || task.status === 'done') return;
     if (await d.blocked(b)) return;
     notBefore.set(b.id, d.now() + ASKED_EVERY_MS);
     const asks = await freshOf(b, since);
-    if (!asks || rounds > ASKED_ROUNDS || isOff()) return;
+    if (!asks || isOver || isOff()) return;
     const isSame = await d.steps.unchanged(b, new AbortController().signal);
     const why = rounds === ASKED_ROUNDS ? TWICE : isSame ? null : CHANGED;
     await alone(b.id, async () => {

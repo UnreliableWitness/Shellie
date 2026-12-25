@@ -119,6 +119,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       /** A person lets the bot open its pull requests of this kind by itself. */
       opens: false,
       answers: null as string | null,
+      unchanged: true,
       pulls: {
         asks: vi.fn(async (): ReturnType<PullsPart['asks']> => ({
           status: 'active',
@@ -208,7 +209,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         return flags.build(heard, signal);
       },
       check: async () => [aCheck({ what: 'clean' }), aCheck()],
-      unchanged: async () => true,
+      unchanged: async () => flags.unchanged,
       reviewWorld: async () => ({
         changedFiles: { 'shop-api': ['src/basket.ts'] },
         trackedFiles: { 'shop-api': new Set(['src/basket.ts']) },
@@ -1767,6 +1768,36 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         expect(
           s.flags.pulls.answer.mock.calls.map((c) => String(c[4]).slice(0, 4)),
         ).toEqual(['One.', 'Two.', 'Two.']);
+      });
+
+      it('keeps what went wrong off the pull request, and shows it here', async () => {
+        const s = await opened();
+        ask(s, said('a', 20));
+        s.flags.build = answers('Done.');
+        s.openAll.mockRejectedValue(new Error('/Users/me/shop: no network'));
+        await s.later(11 * MIN);
+        await until(() => !s.lane.busy() && last(s)?.tries === 1);
+        for (let i = 0; i < 4 && last(s)?.end === null; i += 1)
+          await s.later(16 * MIN);
+        expect(last(s)?.end).toBe('person');
+        const posted = s.flags.pulls.answer.mock.calls.map((c) => String(c[4]));
+        expect(posted).toHaveLength(1);
+        expect(posted[0]).not.toContain('/Users/me');
+        expect(s.builds.get('b1')?.reason).toContain('no network');
+      });
+
+      it('stays away from a branch that somebody else changed', async () => {
+        const s = await opened();
+        ask(s, said('a', 20));
+        s.flags.unchanged = false;
+        await s.later(11 * MIN);
+        await s.later();
+        expect(last(s)).toMatchObject({ end: 'person', taken: true });
+        ask(s, said('b', 20));
+        await s.later(11 * MIN);
+        expect(s.builds.get('b1')?.asked).toHaveLength(1);
+        expect(s.flags.pulls.answer).toHaveBeenCalledTimes(1);
+        expect(s.openAll).not.toHaveBeenCalled();
       });
 
       it('pushes nothing when the pull request ended meanwhile', async () => {

@@ -20,6 +20,7 @@ import {
 import { overlay } from '../../test-helpers/trackerParts';
 import type { Tracker } from '../../trackers/Tracker';
 import { writeTags } from '../run/itemLock';
+import { ASKED_QUIET_MS } from './laneAsked';
 import { createBuildLive, type BuildTeller } from './buildLive';
 import { createLiveLogs } from './liveLog';
 
@@ -33,6 +34,8 @@ import { createLiveLogs } from './liveLog';
  *
  * With `SHELLIE_REAL_TIDY=1` the setting of before is on, so the build makes tidying up a rule in the brain and goes by it.
  *
+ * With `SHELLIE_REAL_ANSWER=1` there is no second item: a comment is written on the pull request, and the bot changes it.
+ *
  * It makes one item, has it checked and built in a throwaway clone of the test repository, quits halfway, goes on, and
  * opens the pull request once the build is ready. A second item is let go of while it is built. In the end both items
  * are closed, the pull request is abandoned and its branch deleted. The bots see and write no item but these two.
@@ -42,6 +45,7 @@ import { createLiveLogs } from './liveLog';
 const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
 const TIDIES = process.env.SHELLIE_REAL_TIDY === '1';
 const BY_PERSON = process.env.SHELLIE_REAL_START === 'person';
+const ANSWERS = process.env.SHELLIE_REAL_ANSWER === '1';
 const DEADLINE_MS = 35 * 60_000;
 const LOOK_EVERY_MS = ON_GITHUB ? 15_000 : 4_000;
 
@@ -69,8 +73,20 @@ function onlyMade(real: Tracker, made: Made[]): Tracker {
   const assertMade = (id: number) => {
     if (!isMade(id)) throw new Error(`Not an item of this run: ${id}`);
   };
-  const { items, marks } = real;
+  const { items, marks, pulls } = real;
   return overlay(real, {
+    pulls: {
+      // Written a while ago, so that the test does not wait until it was quiet.
+      asks: async (...a: Parameters<typeof pulls.asks>) => {
+        const read = await pulls.asks(...a);
+        const earlier = (at: string) =>
+          new Date(Date.parse(at) - ASKED_QUIET_MS).toISOString();
+        return {
+          ...read,
+          asks: read.asks.map((x) => ({ ...x, at: earlier(x.at) })),
+        };
+      },
+    },
     items: {
       update: (...a: Parameters<typeof items.update>) => {
         assertMade(a[0].id);
@@ -350,7 +366,53 @@ describe.skipIf(!MODEL)(
           out.afterwards = afterwards;
           expect(botTags(afterwards.tags)).toEqual(['implementer-checked']);
 
-          // 4. A second item, let go of while it is built.
+          // 4. A comment on the pull request, which the bot takes up.
+          if (ANSWERS) {
+            const [repoId, id] = [pr.repositoryId, pr.id];
+            const head = () =>
+              git(clone, 'ls-remote', '--heads', 'origin', branch!).slice(
+                0,
+                40,
+              );
+            const headBefore = head();
+            await real.pulls.answer(
+              place,
+              repoId,
+              id,
+              null,
+              `Please also export \`itemCount(lines)\` from the same file: the sum of the quantities. Add a test for it.`,
+            );
+            const { bots } = app.settings;
+            bots.projects[conn.id].answers = {
+              implementer: new Date(began - 60 * 60_000).toISOString(),
+            };
+            await until(
+              'the answer',
+              () => {
+                const b = buildOf(total);
+                out.build = b && { ...b, assignedTo: undefined };
+                return !s.lane.busy() && b?.asked?.at(-1)?.end != null;
+              },
+              2000,
+            );
+            const b = buildOf(total) as Build;
+            expect(b.state).toBe('opened');
+            expect(b.asked).toMatchObject([{ end: 'answered' }]);
+            expect(head()).not.toBe(headBefore);
+            expect(git(clone, 'fetch', '-q', 'origin', branch!)).toBe('');
+            expect(
+              git(clone, 'show', `FETCH_HEAD:order-total-${RUN}.mjs`),
+            ).toContain('itemCount');
+            // Its own answer is no new comment.
+            expect(
+              (await real.pulls.asks(place, repoId, id)).asks,
+            ).toHaveLength(1);
+            const still = await read(total);
+            expect(still).toEqual(afterwards);
+            return;
+          }
+
+          // 5. A second item, let go of while it is built.
           const shout = await side.create(SHOUT);
           made.push(shout);
           const fresh = await read(shout);

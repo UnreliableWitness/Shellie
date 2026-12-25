@@ -193,6 +193,7 @@ describe('bot settings', () => {
       buildLimits: {},
       tidies: [],
       opens: {},
+      answers: {},
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -733,6 +734,7 @@ describe('agent and limit per bot', () => {
           buildLimits: {},
           tidies: [],
           opens: {},
+          answers: {},
         },
       },
     });
