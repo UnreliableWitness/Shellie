@@ -148,3 +148,9 @@ C can be built before there is a record; it stays switched off until there is on
 2. **A record per kind of work replaces "read five results first"**: five ended pull requests, four without a change asked,
    you switch it on, one bad end switches it off. Yes, or do you still want to read five first?
 3. **Merging stays with a person.** Yes?
+
+## As built, release A
+
+- An item's figures have no part for dreaming: that cost is filed under the project, not under the item.
+- An item the tracker says is started counts as being built, also without a task here.
+- Open items count when they were made in the last 90 days.

@@ -1498,6 +1498,50 @@ describe('handlers: usage', () => {
     expect(rep.rows[0].time?.agentSeconds['claude-code']).toBe(60);
   });
 
+  it('the line shows a task with its hours, also while the tracker cannot be read', async () => {
+    const hx = await harness(fakeCrypto(), {
+      lineBots: async () => ({ builds: [], runs: [], triage: true }),
+    });
+    const c = await hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/contoso',
+      project: 'P',
+      pat: 'p',
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        openShell: false,
+        workItem: {
+          id: '412',
+          type: 'Bug',
+          title: 'Wrong VAT',
+          url: null,
+          project: 'P',
+        },
+      }),
+    );
+    await done;
+    const now = Date.now();
+    await hx.services.time.addAgent(t.id, 'claude-code', [
+      now - 3_600_000,
+      now,
+    ]);
+    const line = await hx.h['line:get'](c.id);
+    expect(line.items).toHaveLength(1);
+    expect(line.items[0]).toMatchObject({
+      number: '#412',
+      stage: 'building',
+      by: 'person',
+      taskId: t.id,
+      took: { agentSeconds: 3600, costEur: 0 },
+    });
+    expect(line.stages).toHaveLength(5);
+    await expect(hx.h['line:get']('gone')).rejects.toThrow(
+      'no longer connected',
+    );
+  });
+
   it('gets the budget view for the asked vendor and month', async () => {
     const view = vi.fn((vendor: string, offset: number) => ({
       vendor,

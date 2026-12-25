@@ -1,3 +1,4 @@
+import type { LineView } from './line';
 import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
 import type { DayLimit } from './dayLimit';
@@ -940,6 +941,13 @@ export type Channels = {
   'usage:exportCsv': { args: [taskId: string]; result: string };
   'usage:receiverStatus': { args: []; result: ReceiverStatus };
   'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
+  /**
+   * The project's line, from item to merged. What the tracker said is kept a few minutes; `fresh` asks it again.
+   */
+  'line:get': {
+    args: [connectionId: string, fresh?: boolean];
+    result: LineView;
+  };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };
   /**

@@ -229,6 +229,12 @@ import {
 import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
+import { buildLine, tookKey, type LineHere, type LineRead } from '../line/line';
+import { LINE_KEEP_MS, readLine } from '../line/readLine';
+import { readUse } from '../brain/ways/store';
+import { projectBrainOf } from '../../shared/brain';
+import { botItemKey } from '../../shared/botTracker';
+import { installPart, workKey } from '../../shared/ways';
 import type { CostReportQuery } from '../../shared/costReport';
 import { homeRepoName } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
@@ -626,6 +632,10 @@ export type Services = {
   ledgerLookup?: () => RecordLookup;
   /** Which records were a build's, for the cost report; a new one per report. */
   buildOf?: () => BuildOf;
+  /** What the project's bots did here, for its line; absent: nothing. */
+  lineBots?: (
+    connectionId: string,
+  ) => Promise<Pick<LineHere, 'builds' | 'runs' | 'triage'>>;
   /** The runs of agents without a tab, with their hours. */
   agentRuns?: () => readonly AgentRun[];
   /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
@@ -2109,6 +2119,93 @@ export function createHandlers(s: Services): Handlers {
       fromMs: Date.parse(q.from),
       toMs: Date.parse(q.to),
     });
+  /** What the tracker said of each project's line, kept `LINE_KEEP_MS`. */
+  const lineReads = new Map<string, { read: LineRead; triage: boolean }>();
+  const lineOf = async (connectionId: string, fresh: boolean) => {
+    const c = s.connections.find(connectionId);
+    if (!c) throw new Error('This project is no longer connected.');
+    const github = c.provider === 'github';
+    const bots = (await s.lineBots?.(c.id)) ?? {
+      builds: [],
+      runs: [],
+      triage: false,
+    };
+    const kept = lineReads.get(c.id);
+    let read = kept?.read;
+    if (
+      !read ||
+      fresh ||
+      kept?.triage !== bots.triage ||
+      now() - Date.parse(read.readAt) >= LINE_KEEP_MS
+    ) {
+      const tracker = s.trackers.tracker(c.id);
+      read = await readLine(tracker, {
+        place: c.project,
+        github,
+        triage: bots.triage,
+        now: now(),
+      });
+      lineReads.set(c.id, { read, triage: bots.triage });
+    }
+    const repos = s.repos.list();
+    const tasks = s.store.state.tasks.filter(
+      (t) => taskConnectionId(t, repos) === c.id,
+    );
+    // All that was ever spent on an item, whenever: its own figure, not a period's.
+    const q: CostReportQuery = {
+      from: new Date(0).toISOString(),
+      to: new Date(now() + 60_000).toISOString(),
+      groupBy: 'project',
+      billableOnly: false,
+    };
+    const rep = costReport(
+      (await ledger()) ?? [],
+      q,
+      reportNames(),
+      costTasks(q),
+      await costRuns(q),
+    );
+    const took: LineHere['took'] = new Map();
+    for (const p of rep.rows)
+      for (const row of p.children) {
+        const [organization, project, id] = row.key.split('\u0000');
+        if (organization === c.organizationUrl && /^\d+$/.test(id))
+          took.set(tookKey(project, Number(id)), row);
+      }
+    const home = projectBrainOf(brain.store.list(), c.id, c.project);
+    const changes = new Map<string, number>();
+    const install = s.brain?.installId;
+    if (home && install)
+      await Promise.all(
+        bots.builds.map(async (b) => {
+          const task = tasks.find((t) => t.id === b.taskId);
+          if (!task || b.pulls.length === 0) return;
+          const use = await readUse(
+            home.path,
+            workKey(task),
+            installPart(install),
+          ).catch(() => null);
+          if (typeof use?.rounds === 'number') changes.set(task.id, use.rounds);
+        }),
+      );
+    return buildLine(read, {
+      github,
+      place: c.project,
+      tasks,
+      ...bots,
+      took,
+      changes,
+      urlOf: (id, repo) => {
+        try {
+          return s.trackers
+            .tracker(c.id)
+            .items.link(botItemKey(c.project, repo, id));
+        } catch {
+          return null;
+        }
+      },
+    });
+  };
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
     // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
@@ -5656,6 +5753,8 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
+    'line:get': async (connectionId, fresh) =>
+      lineOf(connectionId, fresh === true),
     'cost:report': async (q) => {
       return costReport(
         (await ledger()) ?? [],

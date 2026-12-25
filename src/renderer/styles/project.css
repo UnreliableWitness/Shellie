@@ -198,14 +198,72 @@ button.project-fact:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.project-finished {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* The line: its stages in a row, then the work on it. */
+.line-stages {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
 }
-.project-finished > .project-row {
-  flex: 1;
+.line-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.line-stage b {
+  font-size: 20px;
+}
+.line-stage:hover,
+.line-stage[aria-pressed='true'] {
+  border-color: var(--link);
+}
+.line-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 90px 230px;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.line-title {
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: flex;
+}
+button.line-title {
+  cursor: pointer;
+}
+button.line-title:hover {
+  color: var(--link);
+}
+.line-took {
+  text-align: right;
+}
+.line-part {
+  display: block;
+}
+.line-more {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.line-more:empty {
+  display: none;
 }
 
 /* The Repositories band's counts and the way to the brain's map, on one line under the head. */
