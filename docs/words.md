@@ -30,6 +30,8 @@ The story these words serve is at the top of `CLAUDE.md`.
 
 ## Rules
 
+- Every comment Shellie or a bot writes (on a work item, a pull request or a build) is short and explained as to an
+  18-year-old: everyday words, the point first. Prompts take the line `COMMENT_WORDS` (`src/shared/commentWords.ts`).
 - A figure says what it is made of, behind a `HelpTip`.
 - Person hours and agent hours are never added into one figure.
 - A new word for an existing thing is a defect; add a row here first when a new thing needs a name.

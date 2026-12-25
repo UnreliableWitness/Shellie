@@ -1,5 +1,5 @@
+import { COMMENT_WORDS, SHORT } from '../../../shared/commentWords';
 import path from 'node:path';
-import { FIX_LIMITS } from '../../../shared/botFix';
 import type { BotBlocks } from '../../../shared/bots';
 import {
   brainReading,
@@ -50,6 +50,7 @@ You can read, search and edit files in the repository. You cannot run anything (
 - Make the smallest change that fixes the cause. Do not tidy, rename, reformat or fix other things you notice.
 - Never make the failure go away without fixing it: do not delete, skip or weaken a test or a check, and do not touch the pipeline's own files (\`azure-pipelines*.yml\`, \`.azuredevops/\`, \`.github/\`), hooks, or anything in \`${BUILD_DIR}/\`. Shellie puts such files back.
 - If you cannot tell what is wrong, or the fix is not in this repository (a service that was down, a secret, a flaky network), change nothing and say so.
+${COMMENT_WORDS}
 
 ## What you hand back
 
@@ -58,7 +59,7 @@ When you are done, write one JSON file: the report file ${path.join(o.out, 'repo
 \`\`\`json
 {
   "step": "<the name of the failed step you fixed, as build.md has it>",
-  "why": "What made it fail and what you changed, in a few plain sentences a colleague can check against the diff. At most ${FIX_LIMITS.why} characters."
+  "why": "What made it fail and what you changed, in two or three plain sentences a colleague can check against the diff. At most ${SHORT.summary * 2} characters."
 }
 \`\`\`
 
