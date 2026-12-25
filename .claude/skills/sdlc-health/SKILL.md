@@ -29,13 +29,13 @@ Do **not** file:
 - what an open known issue already covers (the script also drops a repeated signature);
 - one session's burst: weigh **sessions**, not counts. There are only a few installs, so `users` is almost always 1 or 2 and says little;
 - "new in version X" with fewer than 2 sessions on X;
-- expected noise: `cleanup.deferred` EBUSY on Windows is the retry loop working; a failed `git worktree remove` before a successful retry is part of it;
+- expected noise: `cleanup.deferred` EBUSY on Windows is the retry loop working; a failed `git worktree remove` with class `ebusy` before a `cleanup.done` is part of it (`worktree-cleanup` shows how they ended), and so is every `expected` outcome;
 - values that are sleep, not slowness: maxima near 10 minutes or more mean a laptop slept mid-operation (the queries already drop most).
 
 ## Reading the numbers
 
 - An IPC failure shows up twice: once from the handler (`source: ipc`, with `channel`) and once as the renderer's unhandled rejection with the same message. Treat the pair as one problem.
-- Messages have ids and numbers replaced by `#`; the signature is the whole `type|source|channel|message`.
+- Messages have ids and numbers replaced by `#`; the signature is the whole `type|source|channel|message`, with `|reason` after it when the app sent one (why a stored token could not be read).
 - `ipc.ms` and `git.ms` come pre-aggregated per 10 minutes: mean and max are all there is, no percentiles.
 - Stall profiles and crash dumps stay on the user's machine. For a stall or a crash, say in `suggestion` that the owner can find the profiles in `%APPDATA%\Shellie\diagnostics\stalls` (Windows) or `~/Library/Application Support/Shellie/diagnostics/stalls` (macOS), and crash dumps in `%APPDATA%\Shellie\Crashpad`.
 
