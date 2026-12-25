@@ -14,7 +14,7 @@ import {
 import { botItemKey } from '../../../shared/botTracker';
 import { isOpencodeModel } from '../../../shared/brain';
 import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
-import { ideasOf, type GivenWay } from '../../brain/ways/offer';
+import { ideasOf, outsideSteps, type GivenWay } from '../../brain/ways/offer';
 import { readWays } from '../../brain/ways/store';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
@@ -497,6 +497,20 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     };
   };
 
+  /** The builder is told these are not its to do. That they cannot be read is no reason not to look. */
+  const stepsToLookAt = async (b: Build): Promise<string[]> => {
+    const brain = d.brainOf(b.project);
+    const given = taskOf(b).ways ?? [];
+    if (!brain || given.length === 0) return [];
+    try {
+      const ways = await readWays(brain.dir, undefined, { seen: false });
+      return outsideSteps(ways, given);
+    } catch (e) {
+      console.error('[builds] the ways for a look', errorMessage(e));
+      return [];
+    }
+  };
+
   const lookSteps = (look: LookDeps): PipelineSteps['look'] => ({
     wanted: async (b) => (await look.environments(b.project, b.bot)).length > 0,
     run: async (b, heard, signal, asked) => {
@@ -531,6 +545,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
             name,
             path: w.worktreePath,
           })),
+          steps: await stepsToLookAt(b),
           minutes: LOOK_MS / 60_000,
         });
         return await during(
