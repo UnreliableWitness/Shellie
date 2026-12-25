@@ -16,7 +16,9 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
   const openTask = useStore((s) => s.openTask);
-  const { rows, news, setNews, hidden, setHidden, dreams } = useNeeds(snapshot);
+  const { rows, active, news, setNews, hidden, setHidden, dreams } =
+    useNeeds(snapshot);
+  const connections = useStore((s) => s.connections);
   const [opened, setOpened] = useState<string | null>(null);
 
   const act = (r: NeedRow) => {
@@ -45,7 +47,9 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
       case 'dream':
         return go({ kind: 'dream', repoId: to.repoId });
       case 'brain':
-        return go({ kind: 'brain', brainId: to.brainId });
+        return go({ kind: 'brain', brainId: to.brainId, focus: to.focus });
+      case 'bots':
+        return go({ kind: 'bots' });
       case 'news':
         if (opened !== r.key) track('whatsNew.opened');
         return setOpened((k) => (k === r.key ? null : r.key));
@@ -128,6 +132,11 @@ export function NeedsYouCard({ snapshot }: { snapshot: HomeSnapshot | null }) {
       rows={rows}
       onAct={act}
       onDismiss={dismiss}
+      active={active}
+      projectName={(id) => {
+        const c = connections.find((x) => x.id === id);
+        return c ? `${c.name}/${c.project}` : 'Another project';
+      }}
       open={opened === 'news' && notes ? { news: notes } : {}}
     />
   );

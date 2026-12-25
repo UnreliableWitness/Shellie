@@ -51,17 +51,43 @@ describe('NeedsList', () => {
     expect(screen.getByRole('region', { name: 'Needs you' })).toBeTruthy();
   });
 
-  it('shows five, and the rest behind n more', async () => {
+  it('shows up to eight rows as they are', () => {
     render(
       <NeedsList
-        rows={[1, 2, 3, 4, 5, 6, 7].map((n) => row(n))}
+        rows={[1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+          row(n, { project: n % 2 ? 'p1' : 'p2' }),
+        )}
         onAct={vi.fn()}
         onDismiss={vi.fn()}
+        active="p1"
       />,
     );
-    expect(screen.getAllByRole('listitem')).toHaveLength(5);
-    await userEvent.click(screen.getByRole('button', { name: '2 more' }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(7);
+    expect(screen.getAllByRole('listitem')).toHaveLength(8);
+  });
+
+  it('folds other projects into one line each from nine rows on, and keeps open what holds work up', async () => {
+    render(
+      <NeedsList
+        rows={[
+          ...[1, 2, 3, 4].map((n) => row(n, { project: 'p1' })),
+          ...[5, 6, 7, 8].map((n) => row(n, { project: 'p2' })),
+          row(9, { project: 'p2', holds: 'The bot waits to build #9' }),
+          row(10, { project: null }),
+        ]}
+        onAct={vi.fn()}
+        onDismiss={vi.fn()}
+        active="p1"
+        projectName={(id) => (id === 'p2' ? 'acme/Shop' : id)}
+      />,
+    );
+    // p1's four, the one of p2 that holds work up, and the one of no project.
+    expect(screen.getAllByRole('listitem')).toHaveLength(6);
+    expect(screen.getByText('The bot waits to build #9')).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'acme/Shop · 4 things' }),
+    );
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    expect(screen.queryByRole('button', { name: /acme\/Shop ·/ })).toBeNull();
   });
 
   it('puts away a row that can be put away', async () => {

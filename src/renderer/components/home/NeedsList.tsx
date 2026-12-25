@@ -1,15 +1,17 @@
 import { Dismiss12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useState } from 'react';
-import type { NeedKind, NeedRow } from '../../home/needsYou';
+import { foldNeeds, type NeedKind, type NeedRow } from '../../home/needsYou';
 import { plural } from '../../../shared/text';
-
-/** How many rows show before "n more". */
-const SHOWN = 5;
 
 const KIND: Record<NeedKind, string> = {
   shellie: 'Shellie',
   task: 'Task',
   review: 'Review',
+  conflict: 'Brain',
+  proposal: 'Brain',
+  structure: 'Brain',
+  links: 'Brain',
+  ways: 'Brain',
   dream: 'Dream',
   brain: 'Brain',
   news: 'New',
@@ -28,24 +30,35 @@ function waited(since: string | null, now = Date.now()): string | null {
 }
 
 /**
- * Home's Needs you: what waits for the owner, one row each with one button, most urgent first. Always there, so
- * the page never jumps; with nothing waiting it says so.
+ * Home's Needs you: what waits for the owner, one row each with one button; what holds work up first, and says
+ * what stands still. Always there, so the page never jumps; with nothing waiting it says so. A long list folds the
+ * projects that are not in front into one line each (`foldNeeds`).
  */
 export function NeedsList({
   rows,
   onAct,
   onDismiss,
   open = {},
+  active = null,
+  projectName = (id) => id,
 }: {
   rows: NeedRow[];
   onAct: (row: NeedRow) => void;
   onDismiss: (row: NeedRow) => void;
   /** What shows under a row that was opened in place (a version's notes), by its key. */
   open?: Record<string, ReactNode>;
+  /** The project in front: its rows stay open when the list folds. */
+  active?: string | null;
+  /** A project's name, for the line of a folded project. */
+  projectName?: (id: string) => string;
 }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, SHOWN);
-  const more = rows.length - shown.length;
+  const [unfolded, setUnfolded] = useState<string[]>([]);
+  const fold = foldNeeds(rows, active);
+  const shown = [
+    ...fold.open,
+    ...fold.folded.flatMap((f) => (unfolded.includes(f.project) ? f.rows : [])),
+  ];
+  const closed = fold.folded.filter((f) => !unfolded.includes(f.project));
   return (
     <section aria-label="Needs you" className="home-needs">
       <div className="home-needs-head">
@@ -66,7 +79,14 @@ export function NeedsList({
               <li key={r.key} className={`home-need is-${r.kind}`}>
                 <div className="home-need-row">
                   <span className="home-need-kind small">{KIND[r.kind]}</span>
-                  <span className="home-need-text">{r.text}</span>
+                  <span className="home-need-text">
+                    {r.text}
+                    {r.holds !== null && (
+                      <span className="muted small home-need-holds">
+                        {r.holds}
+                      </span>
+                    )}
+                  </span>
                   {/* Every row has all its cells, so the buttons line up from row to row. */}
                   <span className="muted small home-need-when">{when}</span>
                   <button
@@ -100,15 +120,16 @@ export function NeedsList({
           })}
         </ul>
       )}
-      {more > 0 && (
+      {closed.map((f) => (
         <button
+          key={f.project}
           type="button"
           className="link small home-needs-more"
-          onClick={() => setAll(true)}
+          onClick={() => setUnfolded((was) => [...was, f.project])}
         >
-          {`${more} more`}
+          {`${projectName(f.project)} · ${plural(f.rows.length, 'thing')}`}
         </button>
-      )}
+      ))}
     </section>
   );
 }

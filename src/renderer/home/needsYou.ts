@@ -9,6 +9,11 @@ export type NeedKind =
   | 'shellie'
   | 'task'
   | 'review'
+  | 'conflict'
+  | 'proposal'
+  | 'structure'
+  | 'links'
+  | 'ways'
   | 'dream'
   | 'brain'
   | 'news';
@@ -19,7 +24,8 @@ type NeedTo =
   | { kind: 'finish'; taskId: string }
   | { kind: 'url'; url: string }
   | { kind: 'dream'; repoId: string; hideKey: string }
-  | { kind: 'brain'; brainId: string }
+  | { kind: 'brain'; brainId: string; focus?: 'home' | 'ontology' | 'ways' }
+  | { kind: 'bots' }
   | { kind: 'news'; version: string };
 
 /** Whose work a row is about. */
@@ -91,12 +97,121 @@ export type NeedsInput = {
   }[];
   /** A version whose notes were not seen yet. */
   news: { version: string } | null;
+  /** What each brain asks: a row per brain and kind of question, so Home stays short and the brain keeps the detail. */
+  brains?: BrainNeeds[];
 };
+
+/** How much of each kind of question one brain has open. */
+export type BrainNeeds = {
+  brainId: string;
+  name: string;
+  project: string | null;
+  /** Places where its documents disagree. */
+  conflicts: number;
+  /** Changes the Brain keeper suggests, and questions it asks. */
+  proposals: number;
+  questions: number;
+  /** A proposal for what the brain keeps track of waits. */
+  structure: boolean;
+  /** Pages Shellie could not place with a part. */
+  links: number;
+  /** Ways of working that wait for a look. */
+  ways: number;
+};
+
+/** The rows of one brain's questions. */
+function brainRows(b: BrainNeeds): NeedRow[] {
+  const row = (
+    kind: NeedKind,
+    text: string,
+    action: string,
+    to: NeedTo,
+  ): NeedRow => ({
+    key: `${kind}:${b.brainId}`,
+    kind,
+    from: 'brain',
+    project: b.project,
+    brainId: b.brainId,
+    holds: null,
+    text,
+    since: null,
+    action,
+    to,
+    dismissable: false,
+  });
+  const home: NeedTo = { kind: 'brain', brainId: b.brainId, focus: 'home' };
+  const keeper = b.proposals + b.questions;
+  return [
+    ...(b.conflicts > 0
+      ? [
+          row(
+            'conflict',
+            b.conflicts === 1
+              ? `Two documents disagree in ${b.name}`
+              : `${b.conflicts} places where documents disagree in ${b.name}`,
+            'Settle',
+            home,
+          ),
+        ]
+      : []),
+    ...(keeper > 0
+      ? [
+          row(
+            'proposal',
+            b.questions === 0
+              ? `${plural(b.proposals, 'change')} suggested for ${b.name} after finished work`
+              : b.proposals === 0
+                ? `${plural(b.questions, 'question')} about finished work for ${b.name}`
+                : `${plural(b.proposals, 'change')} suggested and ${plural(b.questions, 'question')} asked for ${b.name} after finished work`,
+            'Answer',
+            { kind: 'bots' },
+          ),
+        ]
+      : []),
+    ...(b.structure
+      ? [
+          row(
+            'structure',
+            `Shellie suggests what ${b.name} should keep track of`,
+            'Look',
+            { kind: 'brain', brainId: b.brainId, focus: 'ontology' },
+          ),
+        ]
+      : []),
+    ...(b.links > 0
+      ? [
+          row(
+            'links',
+            `${plural(b.links, 'question')} about which part a page of ${b.name} belongs with`,
+            'Answer',
+            home,
+          ),
+        ]
+      : []),
+    ...(b.ways > 0
+      ? [
+          row(
+            'ways',
+            b.ways === 1
+              ? `A way of working to look at in ${b.name}`
+              : `${b.ways} ways of working to look at in ${b.name}`,
+            'Look',
+            { kind: 'brain', brainId: b.brainId, focus: 'ways' },
+          ),
+        ]
+      : []),
+  ];
+}
 
 const ORDER: NeedKind[] = [
   'shellie',
   'task',
   'review',
+  'conflict',
+  'proposal',
+  'structure',
+  'links',
+  'ways',
   'dream',
   'brain',
   'news',
@@ -162,6 +277,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       to: { kind: 'url', url: r.url },
       dismissable: false,
     })),
+    ...(i.brains ?? []).flatMap(brainRows),
     ...i.dreams.map((d): NeedRow => ({
       key: `dream:${d.repoId}`,
       kind: 'dream',
@@ -233,3 +349,29 @@ export const needsOfBrain = (rows: NeedRow[], brainId: string): NeedRow[] =>
 /** The rows about the work of bots or of dreams. */
 export const needsFrom = (rows: NeedRow[], from: NeedFrom): NeedRow[] =>
   rows.filter((r) => r.from === from);
+
+/** From this many rows on, Home folds the projects that are not in front. */
+export const FOLD_FROM = 9;
+
+/**
+ * How Home lays the list out (owner, 2026-12-25: "fold"). Up to eight rows: all of them. With more: what holds work
+ * up and the rows of the project in front (and of no project) stay open, every other project is one line that
+ * opens.
+ */
+export function foldNeeds(
+  rows: NeedRow[],
+  active: string | null,
+): { open: NeedRow[]; folded: { project: string; rows: NeedRow[] }[] } {
+  if (rows.length < FOLD_FROM) return { open: rows, folded: [] };
+  const open: NeedRow[] = [];
+  const folded = new Map<string, NeedRow[]>();
+  for (const r of rows) {
+    if (r.holds !== null || r.project === null || r.project === active)
+      open.push(r);
+    else folded.set(r.project, [...(folded.get(r.project) ?? []), r]);
+  }
+  return {
+    open,
+    folded: [...folded].map(([project, rows]) => ({ project, rows })),
+  };
+}

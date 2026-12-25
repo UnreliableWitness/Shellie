@@ -11,10 +11,11 @@ import { useReading, useReadingNudges } from '../hooks/useReadingFeed';
 import { useCaptureOff } from '../hooks/useReceiverStatus';
 import { useProjectBrains } from '../hooks/useProjectBrains';
 import { useSignals } from '../hooks/useTaskSignals';
-import { useStore } from '../store';
+import { activeConnection, useStore } from '../store';
 import { taskMark } from '../taskMark';
 import { track } from '../telemetry';
 import { needsYou } from './needsYou';
+import { useBrainNeeds } from './useBrainNeeds';
 
 /**
  * The one list of what waits for a person, gathered from what the window already reads. Every place that shows
@@ -27,6 +28,8 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
   const connections = useStore((s) => s.connections);
   const tasks = useStore((s) => s.tasks);
   const { brains: projectBrains } = useProjectBrains();
+  const active = useStore((s) => activeConnection(s)?.id ?? null);
+  const brainNeeds = useBrainNeeds(projectBrains, active);
   const captureOff = useCaptureOff();
   const { signal } = useSignals();
   const botWork = useStore((s) => s.botWork);
@@ -131,7 +134,8 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
           }))
       : [],
     news: news ? { version: news.version } : null,
+    brains: brainNeeds,
   });
 
-  return { rows, news, setNews, hidden, setHidden, dreams };
+  return { rows, active, news, setNews, hidden, setHidden, dreams };
 }

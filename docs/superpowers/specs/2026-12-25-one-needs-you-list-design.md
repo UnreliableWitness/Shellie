@@ -1,6 +1,7 @@
 # One list of what needs you
 
-Date: 2026-12-25. Step 3 of `docs/superpowers/plans/2026-12-25-one-story.md`. Not yet approved by the owner.
+Date: 2026-12-25. Step 3 of `docs/superpowers/plans/2026-12-25-one-story.md`. The owner answered its two open
+questions on 2026-12-25 (see Decided).
 
 ## Why
 
@@ -75,7 +76,7 @@ when one moves.
 ## Where it shows
 
 - **Home, "Needs you":** rows that hold work up first, each with its `holds` line; then the rest. With more than
-  eight rows the rest folds per project ("Shellie · 4 things"), open for the active project.
+  eight rows the other projects fold into one line each ("acme/Shop · 4 things"); the project in front stays open.
 - **The nav's "For you":** the first three rows of the same list and "n more" to Home. Its own lines go.
 - **A brain's Home:** the rows with that `brainId`, as its questions; the Home tab's badge is their count.
 - **Bots, "Needs you":** the rows with `from: 'bot'` of the project. **Dreams:** those with `from: 'dream'`.
@@ -96,12 +97,11 @@ when one moves.
 - The nav's heading "For you" becomes "Needs you", as `docs/words.md` names the list.
 - The folded part is per project, not per kind.
 
-## Open, for the owner
+## Decided by the owner (2026-12-25)
 
-1. Should a colleague see what waits for someone else on a shared brain (a keeper proposal anyone may answer is
-   already shared through the brain; a command review is per computer)? Proposed: no team view in this step.
-2. Is eight rows before folding right, or should Home always show everything that holds work up and nothing else
-   until asked?
+1. A colleague does not see what waits for someone else: no team view ("no").
+2. Home folds the list ("fold"): up to eight rows show as they are; from nine on, what holds work up and the rows of
+   the project in front (and of no project) stay open, and every other project is one line that opens (`foldNeeds`).
 
 ## Steps
 

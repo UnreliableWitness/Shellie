@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HomeSnapshot } from '../../../shared/home';
 import type { AppSettings } from '../../../shared/usage';
 import { useStore } from '../../store';
+import { listedBrain } from '../../test-helpers/brainFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { NeedsYouCard } from './NeedsYouCard';
 
@@ -95,6 +96,40 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('NeedsYouCard', () => {
+  it('lists what a brain of the project in front asks, and goes to where it is answered', async () => {
+    useStore.setState({ connectionId: 'c1' } as never);
+    fake({
+      'brain:list': () => [
+        listedBrain({
+          id: 'b1',
+          name: 'Shop',
+          connectionId: 'c1',
+          templatesVersion: 999,
+        }),
+      ],
+      'brain:conflicts': () => ({
+        open: [{ id: 'x' }, { id: 'y' }],
+        parked: [],
+        settled: [],
+        answers: [],
+      }),
+      'brain:ways:count': () => 1,
+    });
+    render(<NeedsYouCard snapshot={null} />);
+    expect(
+      await screen.findByText('2 places where documents disagree in Shop'),
+    ).toBeInTheDocument();
+    const way = (
+      await screen.findByText('A way of working to look at in Shop')
+    ).closest('li')!;
+    await userEvent.click(within(way).getByRole('button', { name: 'Look' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'ways',
+    });
+  });
+
   it('says capture off in the receiver’s own words, leading to the cost settings', async () => {
     fake({
       'usage:receiverStatus': () => ({
