@@ -502,7 +502,7 @@ describe('ShareDialog', () => {
     expect(shares(a)).toBe(2);
   });
 
-  it('says when the daily token cap paused the sync, and resumes it', async () => {
+  it('says when the daily limit paused the sync, and resumes it', async () => {
     const { a, rerender } = await syncFirst(() => ({
       status: 'syncing' as const,
     }));
@@ -517,7 +517,7 @@ describe('ShareDialog', () => {
     );
     expect(
       screen.getByText(
-        /The sync is paused: this brain reached its daily token cap \(12,345 of 500,000 tokens today\)/,
+        /The sync is paused: this brain reached its daily limit \(12,345 of 500,000 tokens today\)/,
       ),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Resume' }));

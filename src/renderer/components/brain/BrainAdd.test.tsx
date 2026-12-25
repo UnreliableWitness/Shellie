@@ -202,7 +202,7 @@ describe('BrainAdd right column', () => {
     expect(card).toHaveTextContent('Sync after a refresh');
     expect(card).toHaveTextContent('Weekly digest');
     expect(card).toHaveTextContent(
-      'Daily token cap12,345 of 500,000 tokens · €0.42 today',
+      'Daily limit12,345 of 500,000 tokens · €0.42 today',
     );
     expect(
       within(card).getByRole('switch', { name: 'Sync after a refresh' }),
@@ -407,7 +407,7 @@ describe('BrainAdd right column', () => {
     );
   });
 
-  it('a paused queue shows paused and Resume on the token cap row', async () => {
+  it('a paused queue shows paused and Resume on the daily limit row', async () => {
     const a = installFakeApi({ 'brain:resumeQueue': () => undefined });
     const brain = withOptions({});
     brain.health = { ...brain.health!, queuePaused: 'cap' };

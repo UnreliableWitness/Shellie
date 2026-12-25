@@ -255,8 +255,8 @@ function Waiting({ view, now }: { view: DreamView; now: number }) {
   };
   const leavingRow = opened.find((r) => r.id === leaving);
   return (
-    <section aria-label="Waiting for you" className="dream-section">
-      <h2>Waiting for you</h2>
+    <section aria-label="Needs you" className="dream-section">
+      <h2>Needs you</h2>
       {leavingRow?.state.opened && (
         <ConfirmBar
           message={`Forget this? The branch ${leavingRow.state.opened.branch} stays in the repo, but Shellie no longer offers to make a task from it.`}

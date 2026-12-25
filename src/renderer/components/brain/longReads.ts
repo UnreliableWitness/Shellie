@@ -91,7 +91,7 @@ export const writeStatus = (job: BrainJob): string =>
   job.status === 'running'
     ? 'Writing…'
     : job.status === 'paused'
-      ? 'Paused: daily token cap'
+      ? 'Paused: daily limit'
       : job.status === 'stopped'
         ? 'Stopped. Nothing was written.'
         : 'Queued';

@@ -1512,7 +1512,7 @@ describe('filterRows', () => {
       within(table).getByRole('columnheader', { name: 'Task' }),
     ).toHaveAttribute(
       'title',
-      "The item's task in Shellie: its status and AI cost, or Start to make one",
+      "The item's task in Shellie: its status and the task's whole AI cost (also from before this sprint), or Start to make one",
     );
     expect(await within(table).findByText('3h 10m / 5h')).toBeInTheDocument();
     expect(within(table).getByText('–')).toBeInTheDocument();

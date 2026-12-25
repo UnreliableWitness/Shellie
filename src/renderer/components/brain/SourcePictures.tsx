@@ -41,7 +41,7 @@ const ORDER: PictureStatus[] = [
 const isActive = (j: BrainJob) =>
   j.status === 'queued' || j.status === 'running';
 
-/** Whether a pictures job for the source is queued, running or paused (by the daily token cap). */
+/** Whether a pictures job for the source is queued, running or paused (by the daily limit). */
 export const picturesJobComing = (jobs: BrainJob[], source: string) =>
   jobs.some(
     (j) =>

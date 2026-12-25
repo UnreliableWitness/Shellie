@@ -38,7 +38,7 @@ const mmss = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-/** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily token cap. */
+/** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily limit. */
 function SyncLine({ brain }: { brain: BrainView }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -64,7 +64,7 @@ function SyncLine({ brain }: { brain: BrainView }) {
     return (
       <div className="small" role="alert">
         <p>
-          The sync is paused: this brain reached its daily token cap
+          The sync is paused: this brain reached its daily limit
           {used !== undefined
             ? ` (${used.toLocaleString('en-US')} of ${cap} tokens today)`
             : ` (${cap} tokens)`}

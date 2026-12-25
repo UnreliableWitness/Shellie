@@ -314,7 +314,7 @@ describe('the Bots page', () => {
     ).toBeVisible();
     await click('Change the limit');
     expect(went()).toEqual({ kind: 'bots', panel: 'limit' });
-    const limit = await region('Limit a day');
+    const limit = await region('Daily limit');
     expect(limit).toHaveFocus();
     expect(
       within(limit).getByText(/41 200 of 500 000 tokens · €0\.15/),
@@ -748,14 +748,14 @@ describe('how bots run on this computer', () => {
       name: 'How bots run on this computer',
     });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('region', { name: 'Limit a day' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Daily limit' })).toBeNull();
     const parts = await how();
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(
       parts.getAllByRole('heading', { level: 3 }).map((h) => h.textContent),
     ).toEqual([
       'Agent for bots without their own',
-      'Limit a day',
+      'Daily limit',
       'When',
       'In your name',
       'The whole team',
@@ -771,7 +771,7 @@ describe('how bots run on this computer', () => {
     ).toBeVisible();
     noOwnWords();
     await userEvent.click(toggle);
-    expect(screen.queryByRole('region', { name: 'Limit a day' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Daily limit' })).toBeNull();
   });
 
   it('opens at When when that was meant', async () => {
@@ -935,7 +935,7 @@ describe('how bots run on this computer', () => {
     const tokens = parts.getByRole('textbox', { name: 'Tokens a day' });
     await userEvent.clear(tokens);
     await userEvent.type(tokens, '600000{Enter}');
-    await only('Limit a day', 'Not every bot has a price');
+    await only('Daily limit', 'Not every bot has a price');
     await userEvent.click(
       parts.getByRole('checkbox', { name: 'Only on mains power' }),
     );

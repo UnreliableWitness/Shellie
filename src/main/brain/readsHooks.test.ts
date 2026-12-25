@@ -178,7 +178,7 @@ describe('createReadsHooks', () => {
       },
     );
 
-    it('queues nothing from half of the token cap on', async () => {
+    it('queues nothing from half of the daily limit on', async () => {
       const { h, enqueue } = hooks();
       tokens = 500;
       await h.readsPass('b');

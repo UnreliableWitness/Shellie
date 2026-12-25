@@ -1,4 +1,4 @@
-import { useTaskCost } from '../hooks/useTaskCosts';
+import { useTaskCost, useTaskCostByTool } from '../hooks/useTaskCosts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   FinishChecks,
@@ -431,6 +431,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const usage = useTaskUsage(ready ? taskId : null);
   // The ledger's total: what the report and the cost server count for this task.
   const invoiced = useTaskCost(taskId);
+  const invoicedByTool = useTaskCostByTool(taskId);
   const {
     time,
     error: timeError,
@@ -1099,7 +1100,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
                   <div
                     key={t}
                     className="small muted"
-                  >{`${TOOL_NAME[t]} ${eur(usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
+                  >{`${TOOL_NAME[t]} ${eur(invoicedByTool?.[t] ?? usage.byTool[t].costEur)} over ${plural(usage.byTool[t].sessions, 'session')}`}</div>
                 ),
               )}
             </div>

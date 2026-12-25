@@ -21,7 +21,7 @@ export const BRAIN_RUN_CHANNELS = [
 ] as const;
 export type BrainRunChannel = (typeof BRAIN_RUN_CHANNELS)[number];
 
-/** How a run ended: `waited` stopped at the daily budget, `stopped` by the person. */
+/** How a run ended: `waited` stopped at the daily limit, `stopped` by the person. */
 export const BRAIN_RUN_OUTCOMES = [
   'changed',
   'nothing',

@@ -242,7 +242,7 @@ describe('SourcePictures', () => {
     expect(
       screen.getByRole('button', { name: 'Re-evaluating…' }),
     ).toBeDisabled();
-    // Paused by the daily token cap: still coming.
+    // Paused by the daily limit: still coming.
     rerender(panel(deck(), { jobs: [job({ status: 'paused' })] }));
     expect(
       screen.getByRole('button', { name: 'Re-evaluating…' }),

@@ -396,6 +396,7 @@ describe('Home page', () => {
     ).toEqual([
       'Sprint',
       'Week',
+      'Cost',
       'Acme',
       'Dreams',
       'Bots',

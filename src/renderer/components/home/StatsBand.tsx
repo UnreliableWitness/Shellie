@@ -83,8 +83,13 @@ export function StatsBand() {
           <Tile
             label="Active time"
             value={formatDuration(stats.activeSeconds)}
+            title="Your own time on tasks: the report’s person hours"
           />
-          <Tile label="Agent time" value={formatDuration(stats.agentSeconds)} />
+          <Tile
+            label="Agent time"
+            value={formatDuration(stats.agentSeconds)}
+            title="The time at least one agent was working on your tasks. Two agents at once count once here; the report’s agent hours add each agent’s own hours."
+          />
           <Tile
             label="Estimate accuracy"
             value={

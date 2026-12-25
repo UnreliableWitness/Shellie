@@ -689,7 +689,7 @@ describe('pictures jobs and the runner hooks', () => {
     expect(seen).toEqual([]);
   });
 
-  it('calls waited when the daily budget is reached, and not afterJob', async () => {
+  it('calls waited when the daily limit is reached, and not afterJob', async () => {
     tokens = 600_000;
     const waited: string[] = [];
     const ended: string[] = [];

@@ -42,7 +42,7 @@ describe('waitReason', () => {
     expect(reason('running')).toEqual({ kind: 'running', text: 'capturing…' });
     expect(reason('paused')).toEqual({
       kind: 'paused',
-      text: 'paused: daily token cap',
+      text: 'paused: daily limit',
     });
     // The plain reason, never the raw error.
     expect(reason('failed')).toEqual({
@@ -76,7 +76,7 @@ describe('waitReason', () => {
   it('shows a queued job as paused while the cap holds the queue', () => {
     expect(reason('queued', 'cap')).toEqual({
       kind: 'paused',
-      text: 'paused: daily token cap',
+      text: 'paused: daily limit',
     });
   });
 
@@ -126,7 +126,7 @@ describe('badgeCount', () => {
   it('does not count a queued job while the cap holds the queue', () => {
     const jobs = [job({ status: 'queued' })];
     expect(waitReason('sources/a.md', jobs, 'cap').text).toBe(
-      'paused: daily token cap',
+      'paused: daily limit',
     );
     expect(badgeCount([src('sources/a.md')], jobs)).toBe(0);
   });

@@ -23,7 +23,7 @@ const WAITING_FOR: Record<
 > = {
   model: 'Choose a model.',
   test: 'Test the model.',
-  limit: 'Choose how much it may spend a day.',
+  limit: 'Choose its daily limit.',
   repos: 'Tick a repo that has a folder a dream may change.',
 };
 
@@ -379,7 +379,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
               )}
             </Step>
 
-            <Step n={2} title="How much it may spend a day" locked={testing}>
+            <Step n={2} title="Its daily limit" locked={testing}>
               <LimitStep
                 limit={shown.limit}
                 euroLimitOffered={view.euroLimitOffered}

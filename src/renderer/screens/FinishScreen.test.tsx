@@ -627,6 +627,34 @@ describe('FinishScreen AI usage per tool', () => {
     ).toBeTruthy();
     expect(screen.queryByText(/Copilot CLI/)).toBeNull();
   });
+
+  it('takes each tool’s cost from the ledger when it has the task, so the lines add up to the total above them', async () => {
+    installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'usage:costs': () => ({ [task.id]: 12.5 }),
+      'usage:costByTool': () => ({
+        'claude-code': 10.5,
+        'copilot-cli': 0,
+        opencode: 2,
+      }),
+      'usage:task': (id) => ({
+        ...emptyUsage(id),
+        sessions: [{ sessionId: 's' } as never],
+        billable: { costUsd: 12, costEur: 11.04, tokens: 7 },
+        byTool: {
+          'claude-code': { costUsd: 10, costEur: 9.2, sessions: 2, tokens: 5 },
+          'copilot-cli': { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+          opencode: { costUsd: 2, costEur: 1.84, sessions: 1, tokens: 2 },
+        },
+      }),
+    });
+    render(<FinishScreen taskId={task.id} />);
+    expect(await screen.findByText(/12\.50 billable/)).toBeTruthy();
+    expect(
+      await screen.findByText(/^Claude Code .10\.50 over 2 sessions$/),
+    ).toBeTruthy();
+    expect(screen.getByText(/^OpenCode .2\.00 over 1 session$/)).toBeTruthy();
+  });
 });
 
 describe('FinishScreen pull request', () => {

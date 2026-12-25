@@ -146,7 +146,7 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
             'Propose an ontology',
             'from 20 pages, and again after 15 more changed',
           )}
-        <Row label="Daily token cap">
+        <Row label="Daily limit">
           {h
             ? `${h.tokensToday.toLocaleString('en-US')} of ${o.dailyTokenCap.toLocaleString('en-US')} tokens · ${eur(h.costEurToday)} today`
             : `${o.dailyTokenCap.toLocaleString('en-US')} tokens`}

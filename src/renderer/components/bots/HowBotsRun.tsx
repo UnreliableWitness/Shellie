@@ -336,7 +336,7 @@ export function HowBotsRun({
             )}
           </Part>
 
-          <Part title="Limit a day" at={limit} error={errorIn('limit')}>
+          <Part title="Daily limit" at={limit} error={errorIn('limit')}>
             <LimitStep
               limit={s.limit}
               euroLimitOffered={view.euroLimitOffered}

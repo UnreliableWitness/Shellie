@@ -16,7 +16,7 @@ export type ActivityRow = {
   reason: WaitReason | null;
 };
 
-const CAP: WaitReason = { kind: 'paused', text: 'paused: daily token cap' };
+const CAP: WaitReason = { kind: 'paused', text: 'paused: daily limit' };
 const IN_FLIGHT = new Set<BrainJob['status']>(['queued', 'running', 'paused']);
 
 /** Queued jobs (no start yet) count as newest, as Recent work showed them. */

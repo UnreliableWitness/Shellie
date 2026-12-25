@@ -121,7 +121,7 @@ describe('DreamSetupScreen: switching on', () => {
   it.each([
     [{ model: null, testedModel: null }, /Choose a model/],
     [{ testedModel: null }, /Test the model/],
-    [{ limit: null }, /how much it may spend/],
+    [{ limit: null }, /Choose its daily limit/],
     [{ repos: {} }, /Tick a repo/],
   ] as const)('is disabled and says why: %j', async (patch, reason) => {
     open(viewOf(ready(patch)));

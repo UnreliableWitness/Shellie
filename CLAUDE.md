@@ -1,6 +1,16 @@
 # Shellie
 
-A desktop app for running development tasks as isolated workspaces, with AI cost tracking per task. The app was called MIAC ("Me, I'm Counting", after a Culture ship) until 2026-10-18.
+**Your agents write the code. Shellie runs the project.** A desktop app for teams that build software with AI agents. The app was called MIAC ("Me, I'm Counting", after a Culture ship) until 2026-10-18.
+
+## The story every feature has to fit (owner, 2026-12-25)
+
+1. **The brain is the project, and it is always central.** It holds what the project is (its repositories and their settings), what is known (pages, sources, structure), how work goes well here (ways of working) and who works on it (bots).
+2. **Work is a task.** A person or a bot starts it from a work item; the brain briefs it.
+3. **Every task teaches the brain.** Shellie dreams about finished work; what a dream concludes is a page, a way of working or a rule, and a person says yes or no in one place.
+4. **Every task is counted.** Person hours, agent hours and AI cost per work item and customer: awareness while working, and what a company invoices from. Shellie captures and exports these; it does not calculate the invoice.
+5. **One list says where a person is needed.**
+
+The aim is a dark factory: this same line with fewer people on it. Before adding a feature, find its place on the line; one that has none does not belong. The words to use on screen and in docs are in `docs/words.md`. The plan that pulls the app in line with this is `docs/superpowers/plans/2026-12-25-one-story.md`.
 
 ## What it does
 

@@ -159,7 +159,7 @@ describe('activityRows', () => {
       'e2',
       'e1',
     ]);
-    expect(rows[0].reason?.text).toBe('paused: daily token cap');
+    expect(rows[0].reason?.text).toBe('paused: daily limit');
   });
 });
 

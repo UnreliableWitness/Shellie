@@ -463,7 +463,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
       )}
       <SharingControls brain={brain} />
       <div className="row small">
-        <label htmlFor={`${id}-cap`}>Daily token cap</label>
+        <label htmlFor={`${id}-cap`}>Daily limit</label>
         <input
           id={`${id}-cap`}
           type="number"

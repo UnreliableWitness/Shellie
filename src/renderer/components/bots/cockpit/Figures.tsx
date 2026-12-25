@@ -69,7 +69,7 @@ function Days({ days }: { days: BotCard['figures']['days'] }) {
   );
 }
 
-/** The bot's own limit a day on this computer: tokens, or none when the field is empty. */
+/** The bot's own daily limit on this computer: tokens, or none when the field is empty. */
 function OwnLimit({ project, card }: { project: string; card: BotCard }) {
   const id = useId();
   const { perDay, used } = card.limit;
@@ -249,7 +249,7 @@ export function Figures({
         tip={
           <>
             <p>
-              How much of the limit a day all bots of this project used on this
+              How much of the daily limit all bots of this project used on this
               computer since midnight: their runs, tries, failed runs, and what
               you asked for when changing a bot.
             </p>
