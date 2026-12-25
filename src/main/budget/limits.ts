@@ -11,6 +11,7 @@ import {
 import { tokensOf } from '../../shared/budget';
 import type { DayLimit, Used } from '../../shared/dayLimit';
 import type { CostRecord } from '../../shared/ledger';
+import type { BuildOf } from './buildSessions';
 import type { LimitRow } from '../../shared/limitsView';
 
 type Project = {
@@ -43,6 +44,7 @@ export async function limitRows(d: {
   };
   priced: (model: string) => boolean;
   records: () => Iterable<CostRecord>;
+  buildOf?: BuildOf;
   now: number;
 }): Promise<LimitRow[]> {
   const priced = (model: string | null) => model !== null && d.priced(model);
@@ -50,7 +52,8 @@ export async function limitRows(d: {
     a.organization === p.organizationUrl && a.project === p.project;
   const since = new Date(d.now - LOOK_BACK_MS).toISOString();
   const recent = [...d.records()].filter(
-    (r) => r.at >= since && r.attribution.level !== 'task',
+    (r) =>
+      r.at >= since && (r.attribution.level !== 'task' || !!d.buildOf?.(r)),
   );
   const price = (counts: (r: CostRecord) => boolean): number | null => {
     let eur = 0;
@@ -113,7 +116,11 @@ export async function limitRows(d: {
       });
       if (mayBuild(s, b))
         rows.push({
-          ...row,
+          euros: row.euros,
+          eurPerToken: price((r) => {
+            const build = d.buildOf?.(r);
+            return build?.bot === b.id && build.project === p.id;
+          }),
           what: { of: 'builds', project: p.id, bot: b.id },
           name: `${b.name}, builds`,
           limit: buildLimitOf(s, b.id),

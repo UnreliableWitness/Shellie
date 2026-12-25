@@ -1,3 +1,4 @@
+import { buildOfRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
@@ -2212,13 +2213,20 @@ async function boot(): Promise<void> {
         },
       };
     };
+    const buildRequests = () =>
+      buildOfRecords({
+        tasks: store.state.tasks,
+        builds: buildStore?.ofAllProjects() ?? [],
+        sessionOf: ledger.lookup().sessionOf,
+      });
     const unattended = createUnattended({
       budget,
       brake,
       company: companyBudget,
       records: () => ledgerStore.values(),
       bots: () => settings.get().bots,
-      limits: () => dailyLimits(limitFacts()),
+      buildOf: buildRequests,
+      limits: (of) => dailyLimits({ ...limitFacts(), buildOf: of }),
     });
     const limits = () => {
       const day = dayKey(new Date());
@@ -2237,6 +2245,7 @@ async function boot(): Promise<void> {
           computer: botUse.computerUsage,
         },
         priced: botModelPriced,
+        buildOf: buildRequests(),
         records: () => ledgerStore.values(),
         now: Date.now(),
       });

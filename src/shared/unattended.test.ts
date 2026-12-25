@@ -76,6 +76,30 @@ const view = (o: Partial<Parameters<typeof unattendedView>[0]> = {}) =>
 /** One euro on each of the four days before today. */
 const four = [17, 18, 19, 20].map((d) => rec(d, 1));
 
+describe('a build', () => {
+  const TASK = { level: 'task', taskId: 't1' } as Attribution;
+  it('is unattended work, though the ledger has it under its task', () => {
+    const records = [rec(20, 5, TASK), rec(20, 3, TASK), rec(20, 1)];
+    const isBuild = (r: CostRecord) => r === records[0];
+    expect(view({ records }).spentEur).toBe(1);
+    expect(view({ records, isBuild }).spentEur).toBe(6);
+    const v = view({
+      records: [rec(21, 5, TASK)],
+      isBuild: () => true,
+      limits: [
+        {
+          name: 'the builds',
+          limit: { kind: 'eur', perDay: 9 },
+          vendor: 'claude',
+          counts: (r) => r.attribution.level === 'task',
+        },
+      ],
+    });
+    // What is left of today, and ten days after it.
+    expect(v.atMostEur).toBe(4 + 10 * 9);
+  });
+});
+
 describe('vendorOfModel', () => {
   it('knows the budget a model is paid from', () => {
     expect(vendorOfModel('claude-code:sonnet')).toBe('claude');
