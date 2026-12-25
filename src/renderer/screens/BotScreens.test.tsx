@@ -85,7 +85,7 @@ describe('the Bots band on the project page', () => {
     band();
     expect(await screen.findByText('A bot needs a brain.')).toBeVisible();
     await click('New brain');
-    expect(went()).toMatchObject({ kind: 'settings', connectionId: P });
+    expect(went()).toMatchObject({ kind: 'brain-new', connectionId: P });
     expect(api.calls.some((c) => c.channel === 'bot:team')).toBe(false);
     expect(screen.queryByRole('button', { name: 'All bots' })).toBeNull();
   });

@@ -358,9 +358,11 @@ export type Channels = {
       /**
        * Present when the settings come from the repository's page in the project. `config` then holds the commands
        * that may run here; `commands` are the page's own (null: the page does not set it), `defaults` what Shellie does
-       * by itself for such a field, and `waits` the fields that wait for a yes on this computer.
+       * by itself for such a field, and `waits` the fields that wait for a yes on this computer. `settings` is the
+       * whole page, so a value changed on this computer can show the project's beside it.
        */
       page?: {
+        settings: PageSettings;
         commands: PageCommands;
         defaults: PageCommands;
         waits: (keyof PageCommands)[];

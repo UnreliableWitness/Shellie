@@ -438,6 +438,7 @@ describe('the form of a part', () => {
         page: { setupCommands: ['npm ci'] },
         file: { state: 'none' as const },
         differs: [],
+        here: [],
       }),
     });
     render(

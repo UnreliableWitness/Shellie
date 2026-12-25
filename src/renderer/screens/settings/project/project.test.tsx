@@ -512,7 +512,7 @@ describe('ProjectScope categories', () => {
     ).toBeInTheDocument();
     expect(within(brains).queryByText('Webshop brain')).toBeNull();
     expect(
-      within(brains).getByRole('button', { name: 'Create brain' }),
+      within(brains).getByRole('button', { name: 'New brain' }),
     ).toBeInTheDocument();
   });
 });

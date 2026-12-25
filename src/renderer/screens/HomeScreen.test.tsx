@@ -400,7 +400,7 @@ describe('Home page', () => {
       'Acme',
       'Dreams',
       'Bots',
-      'Project',
+      'Overview',
       'Secrets',
       'Settings',
     ]);

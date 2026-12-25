@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Channels } from '../../../../shared/ipc';
+import type { PageSettings } from '../../../../shared/projectPages';
 import type { ConfigSource, OverrideKey } from '../../../../shared/repoConfig';
 import type { RepoOverrides, ShellieConfig } from '../../../../shared/types';
 import { projectBrainOf } from '../../../../shared/brain';
@@ -17,6 +18,8 @@ export type RepoSettings = {
   pageUnread: boolean;
   /** The settings come from the repository's page in the project; `.shellie.yml` is not read. */
   fromProject: boolean;
+  /** What the page sets, whatever this computer says; null when the settings do not come from the page. */
+  project: PageSettings | null;
   /** The command fields whose page value waits for a yes on this computer. */
   commandsWait: OverrideKey[];
   /** Opens the repository's card in the Project view; null when its project has no brain here. */
@@ -65,6 +68,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     fileError: string | null;
     pageUnread: boolean;
     fromProject: boolean;
+    project: PageSettings | null;
     commandsWait: OverrideKey[];
   }>({
     config: null,
@@ -73,6 +77,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     fileError: null,
     pageUnread: false,
     fromProject: false,
+    project: null,
     commandsWait: [],
   });
   const go = useStore((s) => s.go);
@@ -97,6 +102,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
         fileError: result.fileError,
         pageUnread: !!result.pageUnread,
         fromProject: !!result.page,
+        project: result.page?.settings ?? null,
         commandsWait: result.page?.waits ?? [],
       });
   }, [repoId, notify]);

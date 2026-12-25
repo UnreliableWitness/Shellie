@@ -504,7 +504,20 @@ describe('repositorySettings', () => {
         settings: { baseBranch: 'develop', setupCommands: ['npm ci'] },
       },
       differs: [],
+      here: [],
     });
+  });
+
+  it('names the fields this computer sets for itself', async () => {
+    const got = await repositorySettings(
+      deps({
+        repo: () => repo({ overrides: { run: { dev: 'x' }, base: 'mine' } }),
+      }),
+      'c1',
+      'r1',
+      'b1',
+    );
+    expect(got?.here).toEqual(['baseBranch', 'runCommands']);
   });
 
   it('says none without a file, and names the error of a broken one', async () => {

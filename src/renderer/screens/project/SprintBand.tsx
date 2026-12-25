@@ -1,7 +1,7 @@
 import { Failed, Loading } from '../../components/ui/LoadState';
 import { useEffect, useMemo, useState } from 'react';
 import { type HomeConnection, stateCategory } from '../../../shared/home';
-import { projectTasks } from '../../../shared/projectGraph';
+import { projectTasks } from '../../../shared/projectRepos';
 import type { Connection } from '../../../shared/types';
 import { Band } from '../../components/home/Band';
 import { daysLeft } from '../../homeView';

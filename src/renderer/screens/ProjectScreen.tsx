@@ -19,7 +19,10 @@ const host = (url: string): string => {
   }
 };
 
-/** The active project's overview: its sprint, its brains and the graph of its repositories. */
+/**
+ * The active project's Overview: its sprint, brains, bots and repositories at a glance, with the ways there. It defines
+ * nothing: what the project is stands in its brain, what is different on this computer in Settings.
+ */
 export function ProjectScreen() {
   const connection = useStore(activeConnection);
   const go = useStore((s) => s.go);
@@ -27,7 +30,7 @@ export function ProjectScreen() {
   if (!connection)
     return (
       <div className="page project">
-        <PageHeader title="Project" />
+        <PageHeader title="Overview" />
         <div className="project-empty">
           <p>Add a project in Settings</p>
           <button
@@ -46,11 +49,11 @@ export function ProjectScreen() {
   return (
     <div className="page project">
       <PageHeader
-        title={connection.project}
+        title="Overview"
         after={
           <span className={`small project-status is-${health}`}>
-            {connection.name} · {host(connection.organizationUrl)} ·{' '}
-            {statusText(connection).text}
+            {connection.project} · {connection.name} ·{' '}
+            {host(connection.organizationUrl)} · {statusText(connection).text}
           </span>
         }
         inline

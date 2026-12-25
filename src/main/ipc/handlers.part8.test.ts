@@ -74,6 +74,7 @@ describe('handlers: the commands gate', () => {
     const waiting = await hx.h['repos:config'](hx.added.id);
     const defaults = { setup: [], run: {}, apm: null };
     expect(waiting.page).toEqual({
+      settings: PAGE,
       commands: page,
       defaults,
       waits: ['setup', 'run'],
@@ -85,6 +86,7 @@ describe('handlers: the commands gate', () => {
       apm: null,
     });
     expect((await hx.h['repos:config'](hx.added.id)).page).toEqual({
+      settings: PAGE,
       commands: page,
       defaults,
       waits: [],
@@ -289,9 +291,15 @@ describe('handlers: the commands gate', () => {
       pageUnread,
       fromPage,
       pageCommands,
+      page,
       ...config
     } = raw;
-    expect([fromPage, pageCommands, pageUnread]).toEqual([false, null, false]);
+    expect([fromPage, pageCommands, page, pageUnread]).toEqual([
+      false,
+      null,
+      null,
+      false,
+    ]);
     expect(await hx.h['repos:config'](hx.added.id)).toEqual({
       config,
       worktreeRoot: expect.any(String),

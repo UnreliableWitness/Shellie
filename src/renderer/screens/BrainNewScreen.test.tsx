@@ -327,4 +327,26 @@ describe('BrainNewScreen', () => {
     );
     expect(await screen.findByLabelText('Name')).toHaveValue('Our brain');
   });
+
+  it('from Settings it stands on its own, also beside a brain, and ends on the new brain’s Project tab', async () => {
+    const go = vi.fn();
+    useStore.setState({ go });
+    installFakeApi({
+      'brain:list': () => [brainView({ id: 'b1' })],
+      'brain:create': () => brainView({ id: 'b9' }),
+    });
+    render(<BrainNewScreen from="settings" connectionId="c1" />);
+    const make = await screen.findByRole('button', { name: 'Create brain' });
+    expect(screen.queryByRole('list', { name: 'Setup steps' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skip for now' })).toBeNull();
+    expect(go).not.toHaveBeenCalled();
+    await userEvent.click(make);
+    await waitFor(() =>
+      expect(go).toHaveBeenCalledWith({
+        kind: 'brain',
+        brainId: 'b9',
+        focus: 'project',
+      }),
+    );
+  });
 });

@@ -75,6 +75,8 @@ export type RepositorySettings = {
     | { state: 'found'; settings: PageSettings };
   /** The fields that differ between the file and a page with settings. */
   differs: (keyof PageSettings)[];
+  /** The fields this computer sets for itself (Settings › Repository): the project's value does not count here. */
+  here: (keyof PageSettings)[];
 };
 
 /** After an accept: the open tasks that were set up without the commands, and what to do there. */

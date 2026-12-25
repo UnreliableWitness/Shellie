@@ -1167,6 +1167,7 @@ describe('a repository’s settings on its card', () => {
     page: { setupCommands: ['npm ci'] },
     file: { state: 'none' as const },
     differs: [],
+    here: [],
   };
   const show = (repositories: ProjectView['repositories'], repoId?: string) => {
     const fake = installFakeApi({

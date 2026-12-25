@@ -455,7 +455,7 @@ describe('a project without a brain or bots', () => {
     expect(screen.queryByText(/How bots run/)).toBeNull();
     noOwnWords();
     await click('New brain');
-    expect(went()).toMatchObject({ kind: 'settings', connectionId: P });
+    expect(went()).toMatchObject({ kind: 'brain-new', connectionId: P });
   });
 
   it('the brain is gone while bots are on: says so, and they can be stopped', async () => {

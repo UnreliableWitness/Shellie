@@ -15,7 +15,7 @@ import { IdleStep } from '../components/dreams/IdleStep';
 import { RepoRow } from '../components/dreams/RepoRow';
 import { ownRepos } from '../components/dreams/dreamWords';
 import { useStore } from '../store';
-import { NEW_BRAIN_SECTION } from './settings/BrainsSection';
+import { newBrain } from '../newBrain';
 import { useDreamsState } from '../components/dreams/useDreams';
 import { DreamsLoading } from '../components/dreams/DreamsLoading';
 import { HelpTip, PageHeader } from '../components/ui';
@@ -261,12 +261,16 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
                   type="button"
                   className="btn"
                   onClick={() =>
-                    go({
-                      kind: 'settings',
-                      scope: 'project',
-                      connectionId: project,
-                      section: by ? 'project-brains' : NEW_BRAIN_SECTION,
-                    })
+                    go(
+                      by
+                        ? {
+                            kind: 'settings',
+                            scope: 'project',
+                            connectionId: project,
+                            section: 'project-brains',
+                          }
+                        : newBrain(project),
+                    )
                   }
                 >
                   {by ? 'Change them in the brain’s settings' : 'Make a brain'}

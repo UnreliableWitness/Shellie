@@ -20,7 +20,7 @@ function List({ start }: { start: string[] }) {
 const out = () => screen.getByTestId('out').textContent;
 
 describe('SettingRow', () => {
-  it('shows From this computer and Reset calls onReset', () => {
+  it('shows This computer only and Reset calls onReset', () => {
     const onReset = vi.fn();
     const { container } = render(
       <SettingRow
@@ -34,7 +34,7 @@ describe('SettingRow', () => {
         <input />
       </SettingRow>,
     );
-    expect(screen.getByText('From this computer')).toBeTruthy();
+    expect(screen.getByText('This computer only')).toBeTruthy();
     expect(container.querySelector('[data-modified]')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('More actions for Base branch'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset' }));

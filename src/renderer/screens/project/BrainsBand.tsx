@@ -8,7 +8,7 @@ import { Band } from '../../components/home/Band';
 import { ago, plural } from '../../format';
 import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
-import { NEW_BRAIN_SECTION } from '../settings/BrainsSection';
+import { newBrain } from '../../newBrain';
 
 /** Page and source counts per brain (`brain:list` has none), one light call each. */
 function useCounts(brains: BrainView[]): Record<string, BrainCounts> {
@@ -41,18 +41,19 @@ export function BrainsBand({ connection }: { connection: Connection }) {
     [all, id],
   );
   const counts = useCounts(brains);
-  const manage = (section: 'project-brains' | typeof NEW_BRAIN_SECTION) =>
-    go({ kind: 'settings', scope: 'project', connectionId: id, section });
+  const manage = () =>
+    go({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: id,
+      section: 'project-brains',
+    });
 
   return (
     <Band
       title="Brains"
       aside={
-        <button
-          type="button"
-          className="btn"
-          onClick={() => manage('project-brains')}
-        >
+        <button type="button" className="btn" onClick={manage}>
           Manage
         </button>
       }
@@ -111,7 +112,7 @@ export function BrainsBand({ connection }: { connection: Connection }) {
         <button
           type="button"
           className="home-card project-new-brain"
-          onClick={() => manage(NEW_BRAIN_SECTION)}
+          onClick={() => go(newBrain(id))}
         >
           + New brain
         </button>

@@ -1,7 +1,7 @@
 # One project, defined by the brain
 
-Date: 2026-12-25. Step 7 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: draft, waits for the owner's
-answers to the three questions at the end.
+Date: 2026-12-25. Step 7 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: approved 2026-12-25 ("1 ok 2 ok 3 yes":
+Overview, ask once in Needs you, the graph goes). Release A built.
 
 ## Why
 
@@ -102,3 +102,10 @@ not read. "Create .shellie.yml" is offered only in a project without a brain.
    Needs you. By itself is quicker, but it writes to a brain the whole team shares.
 3. **Drop the graph of repositories on that page?** Recommended: yes. Nobody opened it in the last 30 days (Shellie's
    own telemetry). Lost with it: the lines that show which repositories are changed together in one task.
+
+## As built, release A
+
+- A setting that is still in `.shellie.yml` or a default also shows the two buttons when the project has a brain, so
+  nobody changes only their own computer without choosing to.
+- "Create .shellie.yml" is already gone for a project with a brain (planned for release B).
+- The page that makes a brain ends on the new brain's Project tab when it was opened outside the first start.

@@ -4,17 +4,21 @@ import { SettingValue } from '../../../components/brain/project/SettingValue';
 import type { RepoSettings } from './useRepoSettings';
 
 /**
- * A `.shellie.yml` setting's control. When the value comes from the repository's page in the project it is read-only
- * here, with the way to its card; "Change on this computer" opens the control, whose first change is this computer's
- * own value, as for a value from the file.
+ * One of the eight repository settings. A project with a brain has two places to change it, and both are named: "Change
+ * for everyone" (the repository's card in the brain) and "Change on this computer" (its own value, kept here). Until
+ * one is chosen the value is only read, so nobody changes their own computer thinking it is the project. A value of
+ * this computer shows the project's beside it. Without a brain the control is there at once.
  */
 export function PageField({
   settings,
   k,
+  reading,
   children,
 }: {
   settings: RepoSettings;
   k: OverrideKey;
+  /** What to show while the value is only read; the value itself without it. */
+  reading?: ReactNode;
   children: ReactNode;
 }) {
   const [own, setOwn] = useState(false);
@@ -23,14 +27,52 @@ export function PageField({
   useEffect(() => {
     if (source === 'override') setOwn(false);
   }, [source]);
-  const { config } = settings;
+  const { config, openCard, project } = settings;
   const waits = settings.commandsWait.includes(k) && (
     <div className="small text-warn">
       The project&rsquo;s commands wait for someone to accept them on this
-      computer. Review them in the Project view.
+      computer. Review them in the brain.
     </div>
   );
-  if (!config || source !== 'page' || own)
+  const forEveryone = openCard && (
+    <button type="button" className="btn btn-sm" onClick={openCard}>
+      Change for everyone
+    </button>
+  );
+  if (config && source === 'override' && (project || openCard)) {
+    const theirs = project?.[PAGE_FIELD[k]];
+    return (
+      <div className="settings-page-value">
+        {children}
+        {project && (
+          <div className="small muted">
+            {theirs === undefined ? (
+              'The project does not set this.'
+            ) : (
+              <>
+                The project says{' '}
+                <SettingValue k={PAGE_FIELD[k]} value={theirs} />
+              </>
+            )}
+          </div>
+        )}
+        <div className="actions actions-start">
+          {theirs !== undefined && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void settings.set(k, null)}
+            >
+              Use the project&rsquo;s
+            </button>
+          )}
+          {forEveryone}
+        </div>
+        {waits}
+      </div>
+    );
+  }
+  if (!config || own || (source !== 'page' && !openCard))
     return (
       <>
         {children}
@@ -39,21 +81,15 @@ export function PageField({
     );
   return (
     <div className="settings-page-value">
-      <SettingValue
-        k={PAGE_FIELD[k]}
-        value={config[k] === 'auto' ? null : config[k]}
-      />
+      {reading ?? (
+        <SettingValue
+          k={PAGE_FIELD[k]}
+          value={config[k] === 'auto' ? null : config[k]}
+        />
+      )}
       {waits}
       <div className="actions actions-start">
-        {settings.openCard && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={settings.openCard}
-          >
-            Edit in the Project view
-          </button>
-        )}
+        {forEveryone}
         <button
           type="button"
           className="btn btn-sm"

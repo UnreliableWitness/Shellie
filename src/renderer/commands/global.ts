@@ -128,7 +128,7 @@ export function globalCommands(s: Store): Command[] {
       ? [
           {
             id: 'goto.project',
-            title: 'Project',
+            title: 'Overview',
             group: 'goto' as const,
             run: () => {
               s.go({ kind: 'project' });

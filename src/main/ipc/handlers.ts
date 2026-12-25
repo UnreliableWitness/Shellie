@@ -4391,6 +4391,7 @@ export function createHandlers(s: Services): Handlers {
         pageUnread,
         fromPage,
         pageCommands,
+        page,
         ...config
       } = gated;
       return {
@@ -4401,9 +4402,11 @@ export function createHandlers(s: Services): Handlers {
         fileError,
         ...(pageUnread && { pageUnread }),
         ...(fromPage &&
+          page &&
           pageCommands &&
           defaults && {
             page: {
+              settings: page,
               commands: pageCommands,
               defaults,
               waits: fieldsWaiting(gate, repo.overrides),
