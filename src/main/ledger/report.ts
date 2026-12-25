@@ -7,10 +7,17 @@ import {
   type CostReport,
   type CostReportQuery,
   type CostReportRow,
+  type RunSeconds,
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
-import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
+import {
+  AGENT_TOOLS,
+  agentTotalSeconds,
+  type PeriodTime,
+} from '../../shared/time';
+import type { BuildOf } from '../budget/buildSessions';
+import { addRuns, noRuns, type RunWork } from './runHours';
 import {
   addTime,
   countedTasks,
@@ -33,6 +40,8 @@ export type ReportNames = {
   dreams?: Record<string, string>;
   sessionOf?: (recordId: string) => string | null;
   taskOf?: (recordId: string) => string | null;
+  /** The build of a bot that a task's record was for; absent: none is known. */
+  buildOf?: BuildOf;
 };
 
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
@@ -49,10 +58,11 @@ const workItemOf = (a: CostRecord['attribution']) =>
 
 /**
  * What kind of work a record was. A task without a connection is stored at repo level: it is a person's work when
- * the ledger still knows its task (`names.taskOf`).
+ * the ledger still knows its task (`names.taskOf`). A build runs in a task too, and is the bot's (owner, 2026-12-25).
  */
 export function kindOf(r: CostRecord, names: ReportNames): CostKind {
   const a = r.attribution;
+  if (names.buildOf?.(r)) return 'bot';
   if (a.level === 'task') return 'person';
   if (a.level === 'bot' || a.level === 'dream' || a.level === 'brain')
     return a.level;
@@ -61,13 +71,23 @@ export function kindOf(r: CostRecord, names: ReportNames): CostKind {
     : 'other';
 }
 
+export const isRunKind = (k: CostKind): k is keyof RunSeconds =>
+  k === 'bot' || k === 'dream' || k === 'brain';
+
 /** The bot's name as the report says it. */
 const botName = (bot: string, names: ReportNames) =>
   names.bots?.[bot] ?? readyBot(bot)?.name ?? (bot || 'a bot');
 
+const botRow = (bot: string, names: ReportNames) => ({
+  key: `bot:${bot}`,
+  label: `Bot: ${botName(bot, names)}`,
+});
+
 /** The bot or the dream of a record, for the requests CSV: the bot's name, the dream's id and name; '' for neither. */
 function agentOf(r: CostRecord, names: ReportNames): string {
   const a = r.attribution;
+  const build = names.buildOf?.(r);
+  if (build) return botName(build.bot, names);
   if (a.level === 'bot') return a.bot === '' ? '' : botName(a.bot, names);
   if (a.level !== 'dream' || a.dreamId === undefined) return '';
   const name = names.dreams?.[dreamKey(a.repo, a.dreamId)];
@@ -120,7 +140,10 @@ export const taskPlace = (t: {
  */
 export function placeOf(r: CostRecord, names: ReportNames): Place | null {
   const a = r.attribution;
-  if (a.level === 'task')
+  if (a.level === 'task') {
+    // On its task's work item, beside the bot's runs on it.
+    const build = names.buildOf?.(r);
+    if (build) return { ...taskPlace(a), row: botRow(build.bot, names) };
     return {
       ...taskPlace(a),
       row: {
@@ -131,6 +154,7 @@ export function placeOf(r: CostRecord, names: ReportNames): Place | null {
           `${a.workItemTitle ?? 'A task'} (removed task)`,
       },
     };
+  }
   if (a.level === 'bot' && a.organization !== '' && a.bot !== '') {
     // A bot's run counts on its work item, beside the tasks on it (bot cost is billable, owner 2026-12-07); a run
     // on a pull request or a build has no work item and counts as its project's (owner, 2026-12-12).
@@ -147,7 +171,7 @@ export function placeOf(r: CostRecord, names: ReportNames): Place | null {
       project: a.project,
       type: '',
       ...on,
-      row: { key: `bot:${a.bot}`, label: `Bot: ${botName(a.bot, names)}` },
+      row: botRow(a.bot, names),
     };
   }
   if (a.level === 'dream' && a.organization !== undefined) {
@@ -188,11 +212,14 @@ export function placeOf(r: CostRecord, names: ReportNames): Place | null {
 }
 
 /**
- * What a record counts as one of: a bot's run (the session of a billable request; a try or an ask is not billable)
+ * What a record counts as one of: a bot's run (the session of a billable request; a try or an ask is not billable),
+ * a build with all its sessions,
  * or a dream (its customer, repo and id). Null for the other kinds, and when neither is known.
  */
 export function countedOf(r: CostRecord, names: ReportNames): string | null {
   const a = r.attribution;
+  const build = names.buildOf?.(r);
+  if (build) return r.billable ? `build:${build.id}` : null;
   if (a.level === 'bot')
     return r.billable ? (names.sessionOf?.(r.id) ?? null) : null;
   return a.level === 'dream' && a.dreamId !== undefined
@@ -228,6 +255,7 @@ const acc = (key: string, label: string): Acc => ({
   costEur: 0,
   unpriced: 0,
   time: null,
+  runs: null,
   children: [],
   taskSet: new Set(),
   byKey: new Map(),
@@ -247,6 +275,7 @@ function finish(a: Acc): CostReportRow {
     costEur: round2(a.costEur),
     unpriced: a.unpriced,
     time: a.time,
+    runs: a.runs,
     ...(a.bookedSeconds ? { bookedSeconds: a.bookedSeconds } : {}),
     children,
     ...(a.path ? { path: a.path } : {}),
@@ -268,12 +297,16 @@ const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
  * of the tasks in it, never merged with cost or with each other's kind. A task that worked in the period without
  * an AI request gets a row at 0, so the hours add up to the Work items file's; the tasks counted are the same
  * (`countedTasks`).
+ *
+ * `work` is the time of the runs in the period (`runWork`): each counts where the cost of its session counts, by the
+ * same rules.
  */
 export function costReport(
   records: Iterable<CostRecord>,
   q: CostReportQuery,
   names: ReportNames,
   tasks: WorkItemTask[] = [],
+  work: RunWork[] = [],
 ): CostReport {
   const top = new Map<string, Acc>();
   const levels = LEVELS.slice(LEVELS.indexOf(q.groupBy));
@@ -331,7 +364,7 @@ export function costReport(
       node.requests++;
       node.costEur += cost;
       if (r.costEur === null) node.unpriced++;
-      if (r.attribution.level === 'task')
+      if (r.attribution.level === 'task' && kind === 'person')
         node.taskSet.add(r.attribution.taskId);
       if (level === 'task')
         node.path = {
@@ -385,6 +418,46 @@ export function costReport(
       map = node.byKey;
     }
   }
+  let runs: RunSeconds | null = null;
+  let notLinkedRuns: RunSeconds | null = null;
+  for (const { record: r, seconds } of work) {
+    const kind = kindOf(r, names);
+    if ((q.billableOnly && !r.billable) || !isRunKind(kind)) continue;
+    const own = { ...noRuns(), [kind]: seconds };
+    addRuns((runs ??= noRuns()), own);
+    const place = placeOf(r, names);
+    if (!place) {
+      addRuns((notLinkedRuns ??= noRuns()), own);
+      continue;
+    }
+    const path = pathOf(place);
+    let map = top;
+    for (const level of levels) {
+      const { key, label } = path[level];
+      let node = map.get(key);
+      if (!node) {
+        node = acc(key, label);
+        map.set(key, node);
+      }
+      addRuns((node.runs ??= noRuns()), own);
+      if (level === 'task')
+        node.path ??= {
+          customer: path.customer.label,
+          project: path.project.label,
+          workItem: path.workItem.label,
+          task: path.task.label,
+          kind,
+        };
+      map = node.byKey;
+    }
+  }
+  /** What the agents of a kind worked; null when that is not measured. */
+  const secondsOf = (kind: CostKind): number | null =>
+    kind === 'person'
+      ? time && agentTotalSeconds(time)
+      : isRunKind(kind) && runs && runs[kind] > 0
+        ? runs[kind]
+        : null;
   return {
     query: q,
     totals: {
@@ -394,13 +467,19 @@ export function costReport(
       requests,
       unpriced: { requests: unpriced, models: [...models].sort() },
       kinds: COST_KINDS.flatMap((kind): CostKindTotal[] => {
-        const k = kinds.get(kind);
+        const agentSeconds = secondsOf(kind);
+        const k =
+          kinds.get(kind) ??
+          (agentSeconds
+            ? { costEur: 0, requests: 0, ids: new Set<string>() }
+            : null);
         return k
           ? [
               {
                 kind,
                 costEur: round2(k.costEur),
                 requests: k.requests,
+                agentSeconds,
                 count: k.ids.size > 0 ? k.ids.size : null,
               },
             ]
@@ -410,6 +489,8 @@ export function costReport(
       notLinkedRequests,
       notLinkedUnpriced,
       time,
+      runs,
+      notLinkedRuns,
     },
     rows: [...top.values()]
       .map(finish)
@@ -427,6 +508,13 @@ export const hourCells = (t: PeriodTime | null): string[] =>
         (s) => (s / 3600).toFixed(2),
       )
     : AGENT_TOOLS.map(() => '').concat('');
+
+/** The hours of the runs, at the very end of a file: a sheet from before them keeps its columns. */
+export const RUN_COLUMNS = ['bot hours', 'dream hours', 'brain hours'];
+export const runCells = (r: RunSeconds | null): string[] =>
+  r
+    ? [r.bot, r.dream, r.brain].map((s) => (s / 3600).toFixed(2))
+    : ['', '', ''];
 
 /** The hour cells' column names, in `AGENT_TOOLS` order. */
 export const HOUR_COLUMNS = [
@@ -452,6 +540,7 @@ export function reportCsv(rep: CostReport): string {
       'not priced',
       'kind',
       ...HOUR_COLUMNS,
+      ...RUN_COLUMNS,
     ]),
   ];
   const walk = (row: CostReportRow) => {
@@ -467,6 +556,7 @@ export function reportCsv(rep: CostReport): string {
           row.unpriced,
           row.path.kind,
           ...hourCells(row.time),
+          ...runCells(row.runs),
         ]),
       );
     for (const c of row.children) walk(c);
@@ -485,6 +575,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedUnpriced,
       '',
       ...hourCells(null),
+      ...runCells(t.notLinkedRuns),
     ]),
   );
   out.push(
@@ -498,6 +589,7 @@ export function reportCsv(rep: CostReport): string {
       t.unpriced.requests,
       '',
       ...hourCells(t.time),
+      ...runCells(t.runs),
     ]),
   );
   return out.join('\n');

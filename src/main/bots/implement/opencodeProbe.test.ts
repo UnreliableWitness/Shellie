@@ -255,6 +255,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       },
     });
     const end = await agent.run({
+      build: { id: 'b1', bot: 'implementer' },
       kind: 'build',
       resume: null,
       timeLeftMs: 90_000,

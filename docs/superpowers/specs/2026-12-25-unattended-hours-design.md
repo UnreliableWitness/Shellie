@@ -1,7 +1,7 @@
 # Hours for work nobody attended
 
-Date: 2026-12-25. Step 6 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: draft, waits for the owner's
-answers to the three questions at the end.
+Date: 2026-12-25. Step 6 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: approved by
+the owner on 2026-12-25, yes to all three questions at the end.
 
 ## Why
 
@@ -86,3 +86,9 @@ so this part also covers tasks from before the update, as long as the task still
 3. **"Unattended" on a person's task: when that person was not active in the task?** Recommended: yes. The other way
    is to call everything in a person's task attended, which is simpler but hides an agent that works on alone for
    an hour.
+
+## As built (release A)
+
+A run is not given a place of its own: its hours go where the ledger puts the cost of its session. A build's hours come
+from its runs, and are taken out of its task's agent time in the report only, so Home, Week and the Usage tab stay as
+they are. Hours of builds from before the release cannot be told from the task's and stay there.

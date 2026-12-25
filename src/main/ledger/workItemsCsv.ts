@@ -2,6 +2,7 @@ import {
   COST_KINDS,
   type CostKind,
   type CostReportQuery,
+  type RunSeconds,
 } from '../../shared/costReport';
 import type { CostRecord } from '../../shared/ledger';
 import type { PeriodTime } from '../../shared/time';
@@ -10,14 +11,18 @@ import {
   customerName,
   HOUR_COLUMNS,
   hourCells,
+  isRunKind,
   kindOf,
   line,
   placeOf,
   round2,
+  RUN_COLUMNS,
+  runCells,
   taskPlace,
   type Place,
   type ReportNames,
 } from './report';
+import { addRuns, noRuns, type RunWork } from './runHours';
 import {
   addTime,
   countedTasks,
@@ -62,6 +67,7 @@ const HEAD = [
   'requests',
   'bot runs',
   'tasks',
+  ...RUN_COLUMNS,
 ];
 
 /** A project's lines that are no work item, in the order they follow its work items. */
@@ -77,6 +83,8 @@ type Figures = {
   tasks: Set<string>;
   /** Null until a task that still exists is on the line: time is only known for those. */
   time: PeriodTime | null;
+  /** Null until a run is on the line. */
+  runTime: RunSeconds | null;
   bookedSeconds: number | null;
   estimateHours: number | null;
 };
@@ -89,6 +97,7 @@ const noFigures = (): Figures => ({
   runs: new Set(),
   tasks: new Set(),
   time: null,
+  runTime: null,
   bookedSeconds: null,
   estimateHours: null,
 });
@@ -105,6 +114,7 @@ const figures = (l: Figures) => [
   l.requests,
   l.runs.size,
   l.tasks.size,
+  ...runCells(l.runTime),
 ];
 
 /**
@@ -113,7 +123,9 @@ const figures = (l: Figures) => [
  * item (tasks without one, bot runs on pull requests and builds, dreams, the brain), "Not linked to a task" and
  * "Total", so the cost adds up to the page. Shellie calculates no invoice: this is what a business calculates from.
  *
- * Time is only known for tasks that still exist (`tasks`): a line without one has empty time cells. A work item
+ * The hours of the runs (`work`, see `runWork`) stand in columns of their own at the end.
+ *
+ * A task's time is only known while it still exists (`tasks`): a line without one has empty time cells. A work item
  * with time or a booking in the period and no AI request still gets a line. "Billable only" leaves out a task
  * marked not billable with its time, as it leaves out not-billable cost.
  */
@@ -122,6 +134,7 @@ export function workItemsCsv(
   q: CostReportQuery,
   names: ReportNames,
   tasks: WorkItemTask[],
+  work: RunWork[] = [],
 ): string {
   const lines = new Map<string, Line>();
   const keyOf = (p: Omit<Place, 'row'>) =>
@@ -148,11 +161,12 @@ export function workItemsCsv(
     if (q.billableOnly && !r.billable) continue;
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
-    l.cost[kindOf(r, names)] += r.costEur ?? 0;
+    const kind = kindOf(r, names);
+    l.cost[kind] += r.costEur ?? 0;
     l.requests++;
-    if (r.attribution.level === 'task' && place)
+    if (r.attribution.level === 'task' && kind === 'person' && place)
       l.tasks.add(r.attribution.taskId);
-    if (r.attribution.level === 'bot') {
+    if (kind === 'bot') {
       const run = countedOf(r, names);
       if (run !== null) l.runs.add(run);
     }
@@ -167,6 +181,13 @@ export function workItemsCsv(
     if (t.bookedSeconds !== null)
       l.bookedSeconds = (l.bookedSeconds ?? 0) + t.bookedSeconds;
     l.estimateHours ??= t.estimateHours;
+  }
+  for (const { record: r, seconds } of work) {
+    const kind = kindOf(r, names);
+    if ((q.billableOnly && !r.billable) || !isRunKind(kind)) continue;
+    const place = placeOf(r, names);
+    const l = place ? lineOf(place) : notLinked;
+    addRuns((l.runTime ??= noRuns()), { ...noRuns(), [kind]: seconds });
   }
   const rank = (item: Line['item']) =>
     typeof item === 'number' ? -1 : AFTER_ITEMS.indexOf(item);
@@ -189,6 +210,7 @@ export function workItemsCsv(
     for (const s of l.runs) total.runs.add(s);
     for (const t of l.tasks) total.tasks.add(t);
     if (l.time) addTime((total.time ??= noTime()), l.time);
+    if (l.runTime) addRuns((total.runTime ??= noRuns()), l.runTime);
     if (l.bookedSeconds !== null)
       total.bookedSeconds = (total.bookedSeconds ?? 0) + l.bookedSeconds;
   }

@@ -1,4 +1,4 @@
-import type { PeriodTime } from './time';
+import { agentTotalSeconds, type PeriodTime } from './time';
 
 /** How the Cost page's report groups at the top; each row opens to the next level down to the task. */
 export type CostGroupBy = 'customer' | 'project' | 'workItem' | 'task';
@@ -33,12 +33,27 @@ export const COST_KIND_LABEL: Record<CostKind, string> = {
   other: 'Other AI use',
 };
 
+/** The seconds agents worked in runs that Shellie started without a tab, by kind. */
+export type RunSeconds = Record<'bot' | 'dream' | 'brain', number>;
+
+/** All agent seconds of a line, in tabs and in runs: two agents working at once count twice. Null: not measured. */
+export const allAgentSeconds = (
+  time: PeriodTime | null,
+  runs: RunSeconds | null,
+): number | null =>
+  time === null && runs === null
+    ? null
+    : (time ? agentTotalSeconds(time) : 0) +
+      (runs ? runs.bot + runs.dream + runs.brain : 0);
+
 /** One kind's part of the report's total. */
 export type CostKindTotal = {
   kind: CostKind;
   costEur: number;
   requests: number;
-  /** Bots: the runs (distinct sessions of billable requests); dreams: the dreams. Null for the other kinds, and when none is known. */
+  /** What its agents worked; null when not measured. */
+  agentSeconds: number | null;
+  /** Bots: the runs (distinct sessions of billable requests, a build as one); dreams: the dreams. Null for the other kinds, and when none is known. */
   count: number | null;
 };
 
@@ -56,6 +71,8 @@ export type CostReportRow = {
    * has none (a bot's run, a dream, the brain, a removed task): not measured, which is not zero.
    */
   time: PeriodTime | null;
+  /** The time of the runs in the row; null without one: Shellie writes them down since 2026-12-25. */
+  runs: RunSeconds | null;
   /** Hours booked by hand at Finish in the period, of the tasks in the row; absent when none booked. */
   bookedSeconds?: number;
   children: CostReportRow[];
@@ -89,6 +106,10 @@ export type CostReport = {
     notLinkedUnpriced: number;
     /** The time of every task the report counts; null when no task that still exists is in it. */
     time: PeriodTime | null;
+    /** The time of every run the report counts, those of no customer too. */
+    runs: RunSeconds | null;
+    /** The part of it that is not linked to a customer. */
+    notLinkedRuns: RunSeconds | null;
   };
   rows: CostReportRow[];
 };

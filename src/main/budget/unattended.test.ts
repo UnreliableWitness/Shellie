@@ -74,7 +74,7 @@ describe('dailyLimits', () => {
       }),
       pagesOf: async () => [page],
       buildOf: (r) =>
-        r === build ? { bot: 'implementer', project: 'shop' } : null,
+        r === build ? { id: 'b1', bot: 'implementer', project: 'shop' } : null,
     });
     expect(limits.map((l) => l.name)).toEqual([
       'the bots of SHOP',

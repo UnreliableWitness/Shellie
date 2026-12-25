@@ -17,7 +17,4 @@ The brake was right: it stops builds, and a build's own daily limit counts what 
 `src/main/budget/buildSessions.ts` knows a build's requests by its sessions (`Task.botSessions` and the build's rounds).
 What a person did in the same task stays theirs. The Implementer's questions count under the project's bots.
 
-## Known gaps
-
-- A session a build's OpenCode agent starts for a helper has an id of its own, and is not counted here.
-- The Cost report still has builds under "People's tasks": that is a question to the owner in the design of the hours.
+The Cost report counted builds under "People's tasks"; see `2026-12-25-hours-of-unattended-work.md`.

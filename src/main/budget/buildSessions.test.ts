@@ -4,7 +4,11 @@ import { aBuild } from '../test-helpers/build';
 import { buildOfRecords } from './buildSessions';
 
 const rec = (id: string, level: string) =>
-  ({ id, attribution: { level } }) as unknown as CostRecord;
+  ({
+    id,
+    at: '2026-12-23T10:00:00.000Z',
+    attribution: { level },
+  }) as unknown as CostRecord;
 
 it('knows a request of a build by its session, and what a person did in the same task is theirs', () => {
   const session: Record<string, string> = {
@@ -22,6 +26,7 @@ it('knows a request of a build by its session, and what a person did in the same
     sessionOf: (id) => session[id] ?? null,
   });
   expect(of(rec('builder', 'task'))).toEqual({
+    id: 'b1',
     bot: 'implementer',
     project: 'p1',
   });

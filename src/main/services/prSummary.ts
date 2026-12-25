@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
 import { clip } from '../../shared/text';
+import type { AgentTool } from '../../shared/agentTools';
 import type { Turn } from '../brain/sessionDigest';
 import type { Command } from '../platform/Platform';
 import { opencodePermission } from '../secrets/deny';
@@ -328,6 +329,16 @@ function lineCutter(
   };
 }
 
+/** Whose hours a run is: the run of an agent, which `agentClock` times. A test or a setup command has none. */
+export type AgentRunOf = {
+  tool: AgentTool;
+  /** The session, for an agent that does not say it in what it prints. */
+  session?: () => string | null;
+  build?: { id: string; bot: string; project: string; taskId: string };
+  /** A person waits for the answer. */
+  asked?: boolean;
+};
+
 /**
  * Runs a command with `input` on stdin and resolves to its stdout. A non-zero exit rejects with the last line of
  * stderr; exit 127 (the login shell found no such program) says the program is missing; past `timeoutMs` the
@@ -363,6 +374,8 @@ export function runWithInput(
      * limit; on macOS also when it ends by itself. What it leaves behind on Windows then is not waited for.
      */
     ownGroup?: boolean;
+    /** Not for this function: who starts agents through `agentClock` has their time written down. */
+    agent?: AgentRunOf;
   },
 ): Promise<string> {
   return new Promise((resolve, reject) => {

@@ -103,15 +103,41 @@ const report = (q: CostReportQuery): CostReport => ({
     requests: 20326,
     unpriced: { requests: 4628, models: ['claude-fable-5-9'] },
     kinds: [
-      { kind: 'person', costEur: 301.2, requests: 9000, count: null },
-      { kind: 'bot', costEur: 64.5, requests: 5000, count: 38 },
-      { kind: 'dream', costEur: 14.4, requests: 300, count: 1 },
-      { kind: 'other', costEur: 10.4, requests: 1768, count: null },
+      {
+        kind: 'person',
+        costEur: 301.2,
+        requests: 9000,
+        agentSeconds: null,
+        count: null,
+      },
+      {
+        kind: 'bot',
+        costEur: 64.5,
+        requests: 5000,
+        agentSeconds: null,
+        count: 38,
+      },
+      {
+        kind: 'dream',
+        costEur: 14.4,
+        requests: 300,
+        agentSeconds: null,
+        count: 1,
+      },
+      {
+        kind: 'other',
+        costEur: 10.4,
+        requests: 1768,
+        agentSeconds: null,
+        count: null,
+      },
     ],
     notLinkedEur: 41.4,
     notLinkedRequests: 1768,
     notLinkedUnpriced: 0,
     time: null,
+    runs: null,
+    notLinkedRuns: null,
   },
   rows: [
     {
@@ -122,6 +148,7 @@ const report = (q: CostReportQuery): CostReport => ({
       costEur: 268.2,
       unpriced: 0,
       time: null,
+      runs: null,
       children: [
         {
           key: 'shop',
@@ -131,6 +158,7 @@ const report = (q: CostReportQuery): CostReport => ({
           costEur: 268.2,
           unpriced: 0,
           time: null,
+          runs: null,
           children: [],
         },
       ],
@@ -143,6 +171,7 @@ const report = (q: CostReportQuery): CostReport => ({
       costEur: 103.2,
       unpriced: 12,
       time: null,
+      runs: null,
       children: [],
     },
   ],
@@ -231,6 +260,38 @@ describe('CostScreen', () => {
       const region = await show(timed);
       expect(within(region).getByText('2.00 h person')).toBeInTheDocument();
       expect(within(region).getByText('3.00 h agents')).toBeInTheDocument();
+    });
+
+    it('counts what bots, dreams and the brain worked, on their lines and in the total', async () => {
+      const region = await show((q) => {
+        const rep = timed(q);
+        const runs = { bot: 5400, dream: 0, brain: 1800 };
+        return {
+          ...rep,
+          totals: {
+            ...rep.totals,
+            runs,
+            notLinkedRuns: { bot: 0, dream: 0, brain: 900 },
+            kinds: rep.totals.kinds.map((k) =>
+              k.kind === 'bot' ? { ...k, agentSeconds: 5400 } : k,
+            ),
+          },
+          rows: [
+            { ...rep.rows[0], runs },
+            { ...rep.rows[1], runs },
+          ],
+        };
+      });
+      const agents = within(region)
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => within(r).getAllByRole('cell')[4]!.textContent);
+      // The first row has 2.50 hours in tabs.
+      expect(agents).toEqual(['4.50', '2.00', '0.25', '–']);
+      expect(within(region).getByText('5.00 h agents')).toBeInTheDocument();
+      expect(
+        within(region).getByRole('group', { name: 'Total by kind' }),
+      ).toHaveTextContent('Bots €64.50, 1.50 h agents (38 runs)');
     });
 
     it('shows a dash in the Time tile when no task is measured', async () => {
@@ -335,6 +396,8 @@ describe('CostScreen', () => {
           notLinkedRequests: 7859,
           notLinkedUnpriced: 0,
           time: null,
+          runs: null,
+          notLinkedRuns: null,
         },
         rows: [],
       }),
@@ -364,6 +427,8 @@ describe('CostScreen', () => {
         notLinkedRequests: 40,
         notLinkedUnpriced: 0,
         time: null,
+        runs: null,
+        notLinkedRuns: null,
       },
       rows: [],
     });
@@ -380,6 +445,7 @@ describe('CostScreen', () => {
             costEur: 0,
             unpriced: 0,
             time: null,
+            runs: null,
             children: [],
           },
         ],

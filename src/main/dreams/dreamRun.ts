@@ -158,6 +158,7 @@ async function dreamProcess(
       timeoutMs: o.timeoutMs,
       env,
       signal: o.signal,
+      agent: { tool: agent === 'OpenCode' ? 'opencode' : 'claude-code' },
       ...(o.onLine ? { onLine: o.onLine } : {}),
     },
   );

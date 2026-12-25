@@ -933,6 +933,7 @@ export class BrainJobRunner {
                 ownRights?.opencodePermission,
               ),
               signal,
+              agent: { tool: 'opencode' },
               onLine: (line) => {
                 const step = opencodeStep(line, dir);
                 if (step) log.step(step);
@@ -963,6 +964,7 @@ export class BrainJobRunner {
                   timeoutMs,
                   env: d.env(brainId),
                   signal,
+                  agent: { tool: 'claude-code' },
                   onLine: (line) => {
                     // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
                     if (isClaudeResultLine(line)) resultLine = line;
