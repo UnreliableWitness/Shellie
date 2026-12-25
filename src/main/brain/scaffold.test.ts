@@ -194,7 +194,10 @@ describe('brain scaffold', () => {
     const skills = files.filter((f) => f.path.endsWith('SKILL.md'));
     expect(skills).toHaveLength(15);
     for (const s of skills) {
-      expect(s.content.trimEnd().split('\n').length).toBeLessThanOrEqual(40);
+      // The ways skill has a shape of answer for each of its four questions.
+      expect(s.content.trimEnd().split('\n').length).toBeLessThanOrEqual(
+        s.path.includes('/ways/') ? 50 : 40,
+      );
       expect(s.content).toMatch(
         /^---\nname: [a-z]+\ndescription: .+\n(allowed-tools: .+\n)?---\n/,
       );

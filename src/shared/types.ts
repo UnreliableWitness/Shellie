@@ -484,10 +484,8 @@ export type FinishOptions = {
   confirmDiscardUnsaved?: boolean;
   /** Copy the task's .shellie/task.md into its project's brain as a source and capture it. */
   captureTaskMd?: boolean;
-  /** Save a digest of the task's Claude sessions into its project's brain and run /lessons on it. */
-  captureLessons?: boolean;
   /**
-   * Queue the task's own sessions for the brain to learn ways of working from. False when a person left it unticked:
+   * Dream about this task: queue its own sessions for the brain to learn from, what they taught and ways of working. False when a person left it unticked:
    * nothing is written of the work then; absent when it was not offered.
    */
   learnWays?: boolean;

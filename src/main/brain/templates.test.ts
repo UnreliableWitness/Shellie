@@ -1,3 +1,4 @@
+import { lessonsAnswer } from './lessons/lessonsAnswer';
 import { RelationsFileSchema } from '../../shared/projectRelations';
 import { ratioWords, type WayRow, type WayStep } from '../../shared/ways';
 import { reflectAnswer } from './ways/reflect';
@@ -17,6 +18,8 @@ import {
   REVIEW_TEMPLATES,
   reviewReady,
   OWN_TEMPLATES,
+  LESSONS_TEMPLATES,
+  lessonsReady,
   ownReady,
   SIGNALS_TEMPLATES,
   USES_TEMPLATES,
@@ -54,7 +57,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(27);
+    expect(TEMPLATES_VERSION).toBe(28);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -747,7 +750,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(27);
+    expect(TEMPLATES_VERSION).toBe(28);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1148,6 +1151,28 @@ describe('templates v23: ways of working', () => {
     // Each step it speaks of is there.
     for (const [, n] of skill.matchAll(/steps? (\d+)/gi))
       expect(skill).toMatch(new RegExp(`^${n}\\. `, 'm'));
+  });
+
+  it('says what a session taught when asked, at version 28, with an answer that Shellie keeps whole', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(LESSONS_TEMPLATES);
+    expect(lessonsReady({ templatesVersion: 27 })).toBe(false);
+    expect(lessonsReady({ templatesVersion: 28 })).toBe(true);
+    expect(skill).toContain('When the argument has `"lessons":true`');
+    const json = [...skill.matchAll(/```json\n(.*)\n```/g)][3][1];
+    const { lessons } = JSON.parse(json) as {
+      lessons: (Record<string, unknown> & { lines: number[] })[];
+    };
+    expect(
+      lessonsAnswer(JSON.parse(json), {
+        lines: [{ n: 7, who: 'Claude', text: 'It has no zone.' }],
+        repositories: new Set(),
+        known: [],
+        leftOut: [],
+      }),
+    ).toEqual({
+      lessons: lessons.map(({ lines: _lines, ...l }) => l),
+      dropped: 0,
+    });
   });
 
   it('says what a way is whose steps are not in `known`', () => {

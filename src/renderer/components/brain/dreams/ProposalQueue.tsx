@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeeperProposalView } from '../../../../shared/botView';
+import type { Lesson } from '../../../../shared/lessons';
 import { dreamThreadKey } from '../../../../shared/askProgress';
 import { errorMessage } from '../../../../shared/errors';
 import { plural } from '../../../../shared/text';
@@ -12,6 +13,7 @@ import { ProposalDetail } from '../../dreams/ProposalDetail';
 import { useProposalDiff } from '../../dreams/useProposalDiff';
 import { useSendDream } from '../../dreams/useSendDream';
 import { ConfirmBar } from '../../ui';
+import { LessonCard } from './LessonCard';
 import {
   byResult,
   isDecided,
@@ -20,22 +22,29 @@ import {
   type DreamItem,
 } from './dreamLook';
 
+const NONE: Lesson[] = [];
 /** Past the last proposal: what was decided, and sending it on. */
 const END = ':end';
 
 /**
- * Proposals of one kind, one at a time: the Brain keeper's, each answered where it stands, then those of the dreams.
+ * Proposals of one kind, one at a time: what tasks taught and the Brain keeper's, each answered where it stands, then
+ * those of the dreams.
  * What was kept of a dream goes on its way at the end, per repository, once a person decided about all of it.
  */
 export function ProposalQueue({
   title,
+  brainId,
   project,
+  lessons = NONE,
   keeper,
   items,
   onDone,
 }: {
   title: string;
-  project: string;
+  brainId: string;
+  /** Null: a brain that is not its project's, to which no keeper's proposal or dream comes. */
+  project: string | null;
+  lessons?: Lesson[];
   keeper: KeeperProposalView[];
   items: DreamItem[];
   /** A dream was sent on, and its button went with it: the keyboard needs a place. */
@@ -47,12 +56,14 @@ export function ProposalQueue({
   const moved = useRef(false);
   const first = useRef(true);
   const [at, setAt] = useState<string | null>(null);
-  const keys = [
+  /** Those that are answered where they stand. */
+  const direct = [
+    ...lessons.map((l) => `lesson:${l.id}`),
     ...keeper.map((p) => `keeper:${p.id}`),
-    ...items.map((i) => i.key),
   ];
+  const keys = [...direct, ...items.map((i) => i.key)];
   const open = [
-    ...keeper.map((p) => `keeper:${p.id}`),
+    ...direct,
     ...items.filter((i) => !isDecided(i, kept)).map((i) => i.key),
   ];
   // Where the person is while that is still there; else at the first they did not decide about, or at the end.
@@ -80,6 +91,7 @@ export function ProposalQueue({
     go(rest.find((k) => keys.indexOf(k) > index) ?? rest[0]);
   };
   if (keys.length === 0) return null;
+  const lesson = lessons.find((l) => `lesson:${l.id}` === here);
   const p = keeper.find((k) => `keeper:${k.id}` === here);
   const item = items.find((i) => i.key === here);
   return (
@@ -115,7 +127,9 @@ export function ProposalQueue({
           </>
         )}
       </div>
-      {p ? (
+      {lesson ? (
+        <LessonCard key={lesson.id} brainId={brainId} lesson={lesson} />
+      ) : p && project !== null ? (
         <ProposalCard key={p.id} project={project} p={p} />
       ) : item ? (
         <OneProposal
@@ -126,8 +140,8 @@ export function ProposalQueue({
         />
       ) : (
         <>
-          {keeper.length > 0 && (
-            <p>{`${plural(keeper.length, 'proposal')} of the Brain keeper still ${keeper.length === 1 ? 'waits' : 'wait'}.`}</p>
+          {direct.length > 0 && (
+            <p>{`${plural(direct.length, 'proposal')} still ${direct.length === 1 ? 'waits' : 'wait'}.`}</p>
           )}
           {byResult(items).map((group) => (
             <SendOn

@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { DreamView } from '../../../../shared/dreams';
+import type { Lesson } from '../../../../shared/lessons';
 import { useStore } from '../../../store';
 import {
   botsView,
@@ -19,7 +20,7 @@ import {
 } from '../../../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../../../test-helpers/project';
 import { resetLooks } from '../ways/lookStore';
-import { useWays } from '../ways/useWays';
+import { useLessons, useWays } from '../ways/useWays';
 import { BrainDreams } from './BrainDreams';
 import { resetKept } from './dreamLook';
 
@@ -44,7 +45,16 @@ const dreamt = (): DreamView => {
 
 function Host({ project = PROJECT_ID }: { project?: string | null }) {
   const ways = useWays('b1', true);
-  return <BrainDreams brainId="b1" project={project} ways={ways} shown />;
+  const lessons = useLessons('b1', true);
+  return (
+    <BrainDreams
+      brainId="b1"
+      project={project}
+      lessons={lessons}
+      ways={ways}
+      shown
+    />
+  );
 }
 
 /** The tab over a view that keeps what is dropped, as main does. */
@@ -77,6 +87,84 @@ beforeEach(() => {
   resetKept();
   resetLooks();
   useStore.setState({ askDrafts: {} });
+});
+
+describe('what tasks taught', () => {
+  const lesson = (id: string, title: string): Lesson => ({
+    id,
+    title,
+    rule: 'Read it as local time.',
+    happened: 'Parcels came too early.',
+    cause: '',
+    fix: '',
+    work: 'item-7',
+    from: 'Orders import',
+    at: '2026-12-24T09:00:00.000Z',
+    repository: null,
+  });
+  /** Answers as main does: what is answered leaves the list. */
+  const withLessons = (over: FakeHandlers = {}) => {
+    let list = [lesson('l1', 'Times are local'), lesson('l2', 'Staging')];
+    const fake = installFakeApi({
+      'brain:lessons:list': () => list,
+      'brain:lessons:answer': (_b, id) => {
+        list = list.filter((l) => l.id !== id);
+        setTimeout(() =>
+          act(() => fake.emit('brain:changed', { brainId: 'b1' })),
+        );
+      },
+      ...over,
+    });
+    render(<Host project={null} />);
+    return fake;
+  };
+
+  it('is answered one at a time, with words a person can change first', async () => {
+    const { calls } = withLessons();
+    expect(
+      await screen.findByRole('heading', { name: 'Times are local' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Parcels came too early.')).toBeInTheDocument();
+    expect(screen.queryByText('Cause')).toBeNull();
+    await userEvent.click(await button('Change the words'));
+    const rule = screen.getByLabelText('What to remember');
+    await userEvent.clear(rule);
+    expect(await button('Keep it')).toBeDisabled();
+    await userEvent.type(rule, 'Local time, always.');
+    await userEvent.click(await button('Keep it'));
+    expect(
+      await screen.findByRole('heading', { name: 'Staging' }),
+    ).toBeInTheDocument();
+    await userEvent.click(await button('Leave it out'));
+    expect(
+      await screen.findByText(/Nothing waits for your look/),
+    ).toBeInTheDocument();
+    expect(args(calls, 'brain:lessons:answer')).toEqual([
+      [
+        'b1',
+        'l1',
+        {
+          title: 'Times are local',
+          rule: 'Local time, always.',
+          happened: 'Parcels came too early.',
+          cause: '',
+          fix: '',
+        },
+      ],
+      ['b1', 'l2', null],
+    ]);
+  });
+
+  it('says why it was not kept, and stays', async () => {
+    withLessons({
+      'brain:lessons:answer': () => {
+        throw new Error('The brain is busy with a job. Try again in a moment.');
+      },
+    });
+    await userEvent.click(await button('Keep it'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('busy');
+    expect(await button('Keep it')).toBeEnabled();
+  });
 });
 
 describe('BrainDreams', () => {

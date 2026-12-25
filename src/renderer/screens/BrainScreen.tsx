@@ -64,7 +64,11 @@ import { BrainDreams } from '../components/brain/dreams/BrainDreams';
 import { BrainWays } from '../components/brain/ways/BrainWays';
 import { proposalsWaiting } from '../components/dreams/dreamWords';
 import { useDreams } from '../components/dreams/useDreams';
-import { useWays, useWaysWaiting } from '../components/brain/ways/useWays';
+import {
+  useLessons,
+  useWays,
+  useWaysWaiting,
+} from '../components/brain/ways/useWays';
 import { badgeCount } from '../components/brain/waiting';
 import { PageHeader, PopupMenu } from '../components/ui';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
@@ -225,6 +229,7 @@ export function BrainScreen({
     waysShown,
   );
   const waysWaiting = useWaysWaiting(brainId, !!brain, ways.value, waysShown);
+  const lessons = useLessons(brainId, !!brain);
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');
   if (view === 'home' && !homeOpened) setHomeOpened(true);
@@ -514,9 +519,10 @@ export function BrainScreen({
   const proposalWaits =
     ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
-  /** What dreaming concluded and a person decides about: the ways, the Brain keeper's changes and the dreams' own. */
+  /** What dreaming concluded and a person decides about: what tasks taught, the ways, the Brain keeper's changes and the dreams' own. */
   const toLook =
     waysWaiting +
+    lessons.length +
     keeper.proposals +
     (dreamProject !== null && dreams ? proposalsWaiting(dreams) : 0);
   const questions = homeQuestions({
@@ -881,6 +887,7 @@ export function BrainScreen({
               key={brain.id}
               brainId={brain.id}
               project={dreamProject}
+              lessons={lessons}
               ways={ways}
               shown={dreamsShown}
             />

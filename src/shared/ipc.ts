@@ -1,3 +1,4 @@
+import type { Lesson, LessonWords } from './lessons';
 import type { ProjectRepository } from './proposedRepository';
 import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
@@ -1429,6 +1430,13 @@ export type Channels = {
       drop: string[],
     ];
     result: { ways: number; changes: number; left: number };
+  };
+  /** What finished work taught and waits for a person's yes, on this computer, the oldest first. */
+  'brain:lessons:list': { args: [brainId: string]; result: Lesson[] };
+  /** The person's answer to one: these words become a page of the brain; null: left out, and not proposed again. */
+  'brain:lessons:answer': {
+    args: [brainId: string, id: string, keep: LessonWords | null];
+    result: void;
   };
   /** Ways may be proposed again for the situations whose way a person left out on this computer (`WaysView.notWanted`). */
   'brain:ways:forget': { args: [brainId: string]; result: void };

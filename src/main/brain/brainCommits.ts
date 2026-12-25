@@ -119,6 +119,9 @@ export const WAY_CHANGED_MESSAGE = 'Brain: way changed';
 /** A person let new ways in at the look, with where they were seen. */
 export const WAY_ADDED_MESSAGE = 'Brain: way added';
 
+/** A person let in something a task taught (`wiki/lesson-*.md`). Not person-free: a clash must not lose it. */
+export const LESSON_KEPT_MESSAGE = 'Brain: lesson kept';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */

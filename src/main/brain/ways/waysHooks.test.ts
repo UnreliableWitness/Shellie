@@ -22,6 +22,7 @@ import {
   wayPageText,
 } from './store';
 import { waysPrompt } from './waysAnswer';
+import { LessonStore } from '../lessons/LessonStore';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
 import { WaysQueue, type ReviewWork, type WorkToLearn } from './WaysQueue';
 
@@ -344,7 +345,7 @@ describe('the ways job', () => {
       status: 'done',
       background: true,
       input: '{"work":"item-7"}',
-      result: '1 waits for your look on the Ways of working tab.',
+      result: '1 waits for your look on the Dreams tab.',
     });
     expect(await count()).toBe(before);
     expect(await status()).toBe('');
@@ -401,7 +402,7 @@ describe('the ways job', () => {
       await t.hooks.learn(work({ from }));
       await t.done(1);
       expect(t.ended[0].result).toBe(
-        '1 way seen again. 2 wait for your look on the Ways of working tab.',
+        '1 way seen again. 2 wait for your look on the Dreams tab.',
       );
       expect(await count()).toBe(before + 1);
       expect((await git.run(dir, ['log', '-1', '--format=%s'])).trim()).toBe(
@@ -588,9 +589,7 @@ describe('the ways job', () => {
         needs: "The API: 'curl https://example.test/{what}'",
       },
     ]);
-    expect(t.ended[1].result).toBe(
-      '1 waits for your look on the Ways of working tab.',
-    );
+    expect(t.ended[1].result).toBe('1 waits for your look on the Dreams tab.');
     // A change of a page that is gone is not given: what repeats it would never be looked at.
     const [{ ways: found }] = t.queue.staged('b1');
     await t.queue.stageDone(
@@ -1383,7 +1382,7 @@ describe('the look at a review', () => {
       status: 'done',
       background: true,
       input: '{"work":"item-7","only":"review"}',
-      result: '1 waits for your look on the Ways of working tab.',
+      result: '1 waits for your look on the Dreams tab.',
     });
     const asked = given(t.calls[0].input);
     expect(asked).toMatchObject({
@@ -1626,7 +1625,7 @@ describe('the weekly look at all ways', () => {
       status: 'done',
       background: true,
       input: '{"work":"reflect-2026-w52","only":"reflect"}',
-      result: '2 wait for your look on the Ways of working tab.',
+      result: '2 wait for your look on the Dreams tab.',
     });
     const asked = JSON.parse(t.calls[0].input.slice('/ways '.length));
     expect(asked).toMatchObject({
@@ -1963,6 +1962,7 @@ describe('what a job tells, from skills 26 on', () => {
     staged: 0,
     seenAgain: 0,
     own: 0,
+    lessons: 0,
     ...over,
   });
 
@@ -2063,6 +2063,120 @@ describe('what a job tells, from skills 26 on', () => {
   });
 });
 
+describe('what the work taught, in the same read', () => {
+  const REPO = 'wiki/shellie-repo-shop.md';
+  const taught = (title: string, over: Record<string, unknown> = {}) => ({
+    title,
+    rule: 'Read the time as local time.',
+    happened: '',
+    cause: '',
+    fix: '',
+    repository: REPO,
+    lines: [2],
+    ...over,
+  });
+  const reading = (
+    lessons: unknown[],
+    o: { ways?: unknown[]; session?: WorkTurn[]; fails?: boolean } = {},
+  ) => {
+    const store = new LessonStore(path.join(data, 'lessons.json'));
+    const t = setup(
+      () =>
+        `\`\`\`json\n${JSON.stringify({ ways: o.ways ?? [], lessons })}\n\`\`\``,
+      {
+        ...(o.session && { session: o.session }),
+        hooks: {
+          lessons: {
+            store,
+            ask: async () => {
+              if (o.fails) throw new Error('gone');
+              return {
+                known: ['Known already'],
+                repositories: [{ name: 'shop', page: REPO }],
+              };
+            },
+          },
+        },
+      },
+    );
+    return { ...t, store };
+  };
+  const asked = (input: string) =>
+    given(input) as unknown as Record<string, unknown>;
+
+  it('waits for a yes on this computer, beside the ways, and nothing is written in the brain', async () => {
+    const before = await count();
+    const t = reading([taught('Times are local'), taught('known already')], {
+      ways: [way()],
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(asked(t.calls[0].input)).toMatchObject({
+      lessons: true,
+      knownLessons: ['Known already'],
+      repositories: [{ name: 'shop', page: REPO }],
+    });
+    expect(t.store.waiting('b1')).toMatchObject([
+      {
+        title: 'Times are local',
+        work: 'item-7',
+        from: 'Orders import',
+        repository: REPO,
+      },
+    ]);
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.ended[0].result).toBe(
+      '1 thing to know waits for your look. 1 waits for your look on the Dreams tab.',
+    );
+    expect(await count()).toBe(before);
+    expect(await status()).toBe('');
+  });
+
+  it('is read from a session too short for ways, which gives none', async () => {
+    const t = reading([taught('Times are local', { lines: [1] })], {
+      ways: [way()],
+      session: SESSION.slice(0, 2),
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(asked(t.calls[0].input).only).toBe('lessons');
+    expect(t.store.waiting('b1')).toHaveLength(1);
+    expect(t.queue.staged('b1')).toEqual([]);
+  });
+
+  it("is not asked of the training or a bot's work", async () => {
+    const t = reading([taught('Times are local')]);
+    await t.hooks.learn(work({ from: 'training' }));
+    await t.done(1);
+    expect(asked(t.calls[0].input)).not.toHaveProperty('lessons');
+    expect(t.store.waiting('b1')).toEqual([]);
+  });
+
+  it('still learns ways when what the brain has cannot be read', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t = reading([taught('Times are local')], {
+      ways: [way()],
+      fails: true,
+    });
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect(t.queue.staged('b1')).toHaveLength(1);
+    expect(t.store.waiting('b1')).toEqual([]);
+    error.mockRestore();
+  });
+
+  it('keeps nothing of an answer that holds a secret', async () => {
+    const t = reading([
+      taught('Times are local', { fix: `Use ghp_${'a1B2'.repeat(9)}` }),
+    ]);
+    await t.hooks.learn(work());
+    await t.done(1);
+    expect(t.ended[0].status).toBe('failed');
+    expect(t.store.waiting('b1')).toEqual([]);
+  });
+});
+
 describe("an agent's own route, from skills 27 on", () => {
   const GIVEN = [{ page: ASK, steps: 1, full: true as const }];
   const SLOW = 'the orders come in slowly';
@@ -2148,7 +2262,7 @@ describe("an agent's own route, from skills 27 on", () => {
     expect(await status()).toBe('');
     expect(await readUses(dir)).toEqual([]);
     expect(t.ended[0].result).toBe(
-      "1 waits for your look on the Ways of working tab. 1 of the agent's own is kept aside until the work is accepted.",
+      "1 waits for your look on the Dreams tab. 1 of the agent's own is kept aside until the work is accepted.",
     );
     expect(t.events).toEqual([
       [

@@ -154,7 +154,13 @@ function Host({ shown }: { shown: boolean }) {
         onUpdateSkills={onUpdateSkills}
         onLook={onLook}
       />
-      <BrainDreams brainId="b1" project={null} ways={ways} shown={shown} />
+      <BrainDreams
+        brainId="b1"
+        project={null}
+        lessons={[]}
+        ways={ways}
+        shown={shown}
+      />
     </>
   );
 }

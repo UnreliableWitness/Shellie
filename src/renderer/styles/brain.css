@@ -5666,7 +5666,8 @@ button.brain-reads-row:hover {
 .brain-way-words {
   gap: 10px;
 }
-.brain-way-words textarea.field {
+.brain-way-words textarea.field,
+.brain-lesson textarea.field {
   height: auto;
   padding: 6px 8px;
   font: inherit;
@@ -5780,4 +5781,22 @@ button.brain-reads-row:hover {
   margin: 0;
   padding: 12px 0 0;
   background: none;
+}
+
+/* Something a task taught, in the Dreams tab's queue. */
+.brain-lesson,
+.brain-lesson dl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.brain-lesson h4,
+.brain-lesson dl,
+.brain-lesson dd {
+  margin: 0;
+}
+.brain-lesson label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }

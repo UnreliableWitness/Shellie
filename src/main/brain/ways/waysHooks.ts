@@ -42,6 +42,7 @@ import {
   type WayUse,
 } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
+import { LESSON_LIMITS } from '../../../shared/lessons';
 import { oneLine, plural } from '../../../shared/text';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
@@ -50,6 +51,7 @@ import type { GitClient } from '../../services/GitClient';
 import type { Telemetry } from '../../telemetry/AppInsightsClient';
 import { safeEvent } from '../../telemetry/helpers';
 import {
+  MIN_TYPED,
   maskFor,
   workDigest,
   type DigestLine,
@@ -64,6 +66,8 @@ import { findSecrets } from '../secrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import { knownWays, type KnownWay } from './knownWays';
+import { lessonsAnswer } from '../lessons/lessonsAnswer';
+import type { LessonStore } from '../lessons/LessonStore';
 import {
   REFLECT_TITLE,
   reflectAnswer,
@@ -83,6 +87,7 @@ import {
   type LearnedWork,
 } from './store';
 import {
+  fieldsOf,
   noneDropped,
   reviewAnswer,
   usedAnswer,
@@ -213,7 +218,7 @@ const sentence = (used: number, again: number, look: number, own = 0): string =>
     ...(again ? [`${plural(again, 'way')} seen again.`] : []),
     ...(look
       ? [
-          `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Ways of working tab.`,
+          `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Dreams tab.`,
         ]
       : []),
     ...(own
@@ -244,6 +249,9 @@ type SessionRun = Prepared & {
   given: Map<string, { had: number; shown: number }>;
   /** The agent was asked for its own routes too. */
   own: boolean;
+  /** It was asked what the session taught too: what those may not repeat, and the repositories it was given. */
+  onlyLessons: boolean;
+  lessons: { known: string[]; repositories: ReadonlySet<string> } | null;
   /**
    * What none of those may repeat: the work item, and what was typed or asked by Shellie, uncut; null when the item's
    * text is not known, and none is taken. In memory only.
@@ -261,6 +269,15 @@ type ReflectRun = Run & {
 type Before = SessionRun | ReviewRun | ReflectRun;
 /** What was kept of an answer: the sentence of it, how many ways wait for a look, and how many were seen again. */
 type Kept = { said: string; staged: number; seenAgain: number };
+
+/** What a read needs to ask for lessons, and to keep them. */
+export type LessonsOf = {
+  store: Pick<LessonStore, 'load' | 'leftOut' | 'waiting' | 'add'>;
+  ask: (w: WorkToLearn) => Promise<{
+    known: string[];
+    repositories: { name: string; page: string }[];
+  } | null>;
+};
 
 export function createWaysHooks(d: {
   git: Pick<GitClient, 'run'>;
@@ -285,6 +302,11 @@ export function createWaysHooks(d: {
   signalsReady?: (brainId: string) => boolean;
   /** Whether the brain's skills give a route the agent took unasked (`ownReady`); absent: not so. */
   ownReady?: (brainId: string) => boolean;
+  /**
+   * What the work taught, found in the same read (`lessons/`): the titles the brain has, the repositories' pages, and
+   * where they wait for a yes. Null for a brain whose skills do not know them; absent: none is asked for.
+   */
+  lessons?: LessonsOf;
   /** What the reviewers of the work wrote (`workComments`); throws when a tracker does. */
   comments: (w: ReviewWork) => Promise<WorkComments>;
   /** Whether a review may be read for this brain now, or its ways looked at (it is there, awake, and its skills know it). */
@@ -352,6 +374,7 @@ export function createWaysHooks(d: {
     dropped: Dropped,
     { staged, seenAgain }: Omit<Kept, 'said'>,
     own = 0,
+    lessons = 0,
   ): void => {
     if (!d.signalsReady?.(brainId)) return;
     const held = Object.values(dropped).reduce((sum, n) => sum + n, kept);
@@ -359,7 +382,7 @@ export function createWaysHooks(d: {
       d.event?.(
         'brain.ways.job',
         { mode },
-        { held, ...dropped, staged, seenAgain, own },
+        { held, ...dropped, staged, seenAgain, own, lessons },
       ),
     );
   };
@@ -834,8 +857,26 @@ export function createWaysHooks(d: {
         return { skip: why };
       };
       const turns = await d.turns(work);
-      const digest = await workDigest(work.title, turns, mask, { bot });
+      // Of what was just finished alone: the training goes through all past work, and nobody could answer all that.
+      const asked =
+        bot || work.from !== 'finish' || !d.lessons
+          ? null
+          : await d.lessons.ask(work).catch((e: unknown) => {
+              console.error('[brain] lessons not asked for', errorMessage(e));
+              return null;
+            });
+      const digest = await workDigest(work.title, turns, mask, {
+        bot,
+        // One question can have taught much; how somebody works only shows in more.
+        ...(asked ? { typed: 1 } : {}),
+      });
       if (digest === null) return skip(TOO_SHORT);
+      /** Too little was typed in any of them to learn a way from. */
+      const onlyLessons =
+        asked !== null &&
+        !turns.some(
+          (t) => t.filter((x) => x.who === 'Developer').length >= MIN_TYPED,
+        );
       const title = mask(work.title);
       const rights = await noTools(job.brainId);
       const { pages, merged, all } = await waysNow(job.brainId);
@@ -860,6 +901,12 @@ export function createWaysHooks(d: {
       }));
       const told = knownWays(known, given, () => [title, digest.text]);
       const item = own ? await itemOf(work) : [];
+      if (asked) await d.lessons?.store.load();
+      const leftOut = d.lessons?.store.leftOut(job.brainId) ?? [];
+      const knownLessons = [
+        ...(asked?.known ?? []),
+        ...(d.lessons?.store.waiting(job.brainId) ?? []).map((l) => l.title),
+      ];
       before.set(job.brainId, {
         mode: 'session',
         jobId: job.id,
@@ -874,6 +921,11 @@ export function createWaysHooks(d: {
           ]),
         ),
         own,
+        onlyLessons,
+        lessons: asked && {
+          known: knownLessons,
+          repositories: new Set(asked.repositories.map((r) => r.page)),
+        },
         about: item && [
           title,
           ...item,
@@ -891,7 +943,20 @@ export function createWaysHooks(d: {
         ...told.text,
         // A bot's work teaches no way but its own route.
         ...(bot ? { only: 'used' } : {}),
+        ...(onlyLessons ? { only: 'lessons' } : {}),
         ...(own ? { own } : {}),
+        ...(asked
+          ? {
+              lessons: true,
+              ...(asked.repositories.length
+                ? { repositories: asked.repositories }
+                : {}),
+              ...(knownLessons.length
+                ? { knownLessons: knownLessons.slice(-LESSON_LIMITS.known) }
+                : {}),
+              ...(leftOut.length ? { leftOutLessons: leftOut } : {}),
+            }
+          : {}),
         ...(bot && !own ? {} : notWantedText(job.brainId)),
         session: digest.text,
       });
@@ -969,7 +1034,11 @@ export function createWaysHooks(d: {
                 dropped: found?.dropped ?? noneDropped(),
               }
             : null;
-        } else read = waysAnswer(raw, { ...mine, given });
+        } else
+          read = waysAnswer(
+            b.onlyLessons ? { ...fieldsOf(raw), ways: [] } : raw,
+            { ...mine, given },
+          );
       }
       if (!read) throw new Error(WAYS_NO_ANSWER);
       // What the answer does not say of a known way is as it was.
@@ -982,7 +1051,22 @@ export function createWaysHooks(d: {
         };
       });
       let kept: Kept;
+      let taught = 0;
       try {
+        // Before the ways, which take the work out of the queue: one that is read again adds none twice.
+        if (b.mode === 'session' && b.lessons && d.lessons) {
+          const { store } = d.lessons;
+          taught = await store.add(
+            job.brainId,
+            { work: b.work.work, from: b.title, at: now().toISOString() },
+            lessonsAnswer(raw, {
+              lines,
+              repositories: b.lessons.repositories,
+              known: b.lessons.known,
+              leftOut: store.leftOut(job.brainId),
+            }).lessons,
+          );
+        }
         kept =
           b.mode === 'review'
             ? await keepReview(b, ways)
@@ -991,7 +1075,12 @@ export function createWaysHooks(d: {
         console.error('[brain] ways could not be kept', e);
         throw new Error(NOT_KEPT, { cause: e });
       }
-      job.result = kept.said;
+      job.result = taught
+        ? [
+            `${plural(taught, 'thing')} to know ${taught === 1 ? 'waits' : 'wait'} for your look.`,
+            ...(ways.length || read.used.length ? [kept.said] : []),
+          ].join(' ')
+        : kept.said;
       tellJob(
         job.brainId,
         b.mode,
@@ -999,6 +1088,7 @@ export function createWaysHooks(d: {
         read.dropped,
         kept,
         ways.filter((w) => w.own).length,
+        taught,
       );
       changed(job.brainId);
     },

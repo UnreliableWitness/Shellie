@@ -316,14 +316,14 @@ export type DigestLine = {
 const DIGEST_LINE = /^\[(\d+)\] \*\*(Developer|Claude|Agent|Ran):\*\* (.*)$/gm;
 
 /**
- * Null when no session has 3 Developer turns; `bot`: when none has a turn, for nobody types in a bot's. `mask` is applied to the whole text last. Each turn's line starts
+ * Null when no session has `typed` Developer turns (`MIN_TYPED`); `bot`: when none has a turn, for nobody types in a bot's. `mask` is applied to the whole text last. Each turn's line starts
  * `[n] `, counted across sessions before any is left out for size. The text is never longer than `WORK_DIGEST.max`.
  */
 export async function workDigest(
   title: string,
   sessions: readonly (readonly WorkTurn[])[],
   mask: (text: string) => string,
-  o: { bot?: boolean } = {},
+  o: { bot?: boolean; typed?: number } = {},
 ): Promise<{ text: string; lines: DigestLine[] } | null> {
   let n = 0;
   const partial = new Set<number>();
@@ -331,7 +331,8 @@ export async function workDigest(
   for (const turns of sessions) {
     const isUsed = o.bot
       ? turns.length > 0
-      : turns.filter((t) => t.who === 'Developer').length >= MIN_TYPED;
+      : turns.filter((t) => t.who === 'Developer').length >=
+        (o.typed ?? MIN_TYPED);
     if (!isUsed) continue;
     const entries: Entry[] = [];
     for (const { who, text } of turns) {

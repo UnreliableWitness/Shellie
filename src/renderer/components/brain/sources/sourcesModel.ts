@@ -685,7 +685,7 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
       group: 'work',
       name: 'Task sessions',
       story:
-        'When a task finishes, Shellie reads what was said in its Claude Code and OpenCode sessions and writes the lessons.',
+        'When a task finishes, Shellie dreams about it: it reads what was said in its Claude Code and OpenCode sessions and proposes what is worth keeping. You decide on the Dreams tab.',
     },
     input,
     log,
@@ -707,10 +707,7 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
     });
   const base: SourceRow = {
     ...row,
-    sub: joined(
-      'What tasks taught, as lessons',
-      plural(lessonPages, 'lesson page'),
-    ),
+    sub: joined('What tasks taught', plural(lessonPages, 'lesson page')),
     last: last ? when(last.at, now) : '',
     lines,
   };

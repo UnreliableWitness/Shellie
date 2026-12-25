@@ -9,14 +9,14 @@ import type { BrainNeeds } from './needsYou';
 const SETTLE_MS = 2_000;
 
 type Counted = Pick<BrainNeeds, 'conflicts' | 'structure' | 'links'> & {
-  /** Ways of working that wait for a look: a part of what dreaming proposes. */
-  ways: number;
+  /** What tasks taught and ways of working, that wait for a look: a part of what dreaming proposes. */
+  shown: number;
 };
 
 /** One brain's open questions, from the calls its own page makes; a call that fails counts as nothing. */
 async function count(b: BrainView): Promise<Counted> {
   const or = <T>(p: Promise<T>, none: T) => p.catch(() => none);
-  const [conflicts, structure, links, ways] = await Promise.all([
+  const [conflicts, structure, links, ways, lessons] = await Promise.all([
     or(
       api()
         .invoke('brain:conflicts', b.id)
@@ -38,8 +38,14 @@ async function count(b: BrainView): Promise<Counted> {
       0,
     ),
     waysReady(b) ? or(api().invoke('brain:ways:count', b.id), 0) : 0,
+    or(
+      api()
+        .invoke('brain:lessons:list', b.id)
+        .then((l) => l.length),
+      0,
+    ),
   ]);
-  return { conflicts, structure, links, ways };
+  return { conflicts, structure, links, shown: ways + lessons };
 }
 
 /**
@@ -89,7 +95,7 @@ export function useBrainNeeds(
       proposals: 0,
       questions: 0,
     };
-    const { ways, ...rest } = c;
+    const { shown, ...rest } = c;
     return [
       {
         brainId: b.id,
@@ -98,7 +104,9 @@ export function useBrainNeeds(
         ...rest,
         questions: keeper.questions,
         dreams:
-          ways + keeper.proposals + (dreams.of === b.id ? dreams.proposals : 0),
+          shown +
+          keeper.proposals +
+          (dreams.of === b.id ? dreams.proposals : 0),
       },
     ];
   });

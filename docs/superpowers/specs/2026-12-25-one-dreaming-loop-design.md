@@ -104,3 +104,6 @@ The Dreams tab is merged (PR #665). The lessons part of release A is not built, 
 Two ways on: a lessons job of its own now, replaced by the one read in release B; or the one read now, for lessons and
 ways together, with rules following later. Until then the two ticks at Finish stay as they are: ways of working on,
 lessons off.
+
+**The owner's choice (2026-12-25): the one read now.** Built for lessons and ways of working; rules for a repository
+follow. What was measured before it took their place is in `docs/changes/2026-12-25-one-read-of-a-task.md`.

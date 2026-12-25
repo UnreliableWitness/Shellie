@@ -305,9 +305,7 @@ import {
   withoutContext,
   closeLine,
 } from '../brain/context';
-import { sessionDigest, type Turn } from '../brain/sessionDigest';
-import { readShelliePages } from '../brain/project/pages';
-import { taskRepositoriesSection } from '../brain/project/taskRepositories';
+import type { Turn } from '../brain/sessionDigest';
 import {
   lastAgentTurnAt as lastClaudeTurnAt,
   readClaudeTurns,
@@ -465,6 +463,7 @@ export type Services = {
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
     ways?: BrainHandlerDeps['ways'];
+    lessons?: BrainHandlerDeps['lessons'];
     /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
     projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
@@ -1408,6 +1407,7 @@ export function createHandlers(s: Services): Handlers {
     runLog: brain.runLog,
     ontology: brain.ontology,
     ways: brain.ways,
+    lessons: brain.lessons,
     remoteUrl: 'remoteUrl' in brain ? brain.remoteUrl : undefined,
     // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
     // and save, and one it made is removed again when the join fails after.
@@ -2304,46 +2304,6 @@ export function createHandlers(s: Services): Handlers {
       console.error('[brain] brain use not counted at finish', e);
     }
     const taskMd = taskFile(task);
-    if (options.captureLessons) {
-      // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.
-      try {
-        const digest = sessionDigest(task.workItem?.title ?? task.name, [
-          ...(await claudeSessionTurns(task)),
-          ...opencodeSessionTurns(task),
-        ]);
-        if (digest) {
-          // The task's repositories, by the brain's repository page where it has one, for the lessons' livesInRepository.
-          const repos = await Promise.all(
-            taskWorkspaces(task).flatMap((w) => {
-              const r = s.repos.find(w.repoId);
-              return r
-                ? [
-                    s.git
-                      .remoteUrl(r.path, 'origin')
-                      .catch(() => null)
-                      .then((remoteUrl) => ({
-                        name: r.name,
-                        remoteUrl: remoteUrl || null,
-                      })),
-                  ]
-                : [];
-            }),
-          );
-          const section = taskRepositoriesSection(
-            repos,
-            (await readShelliePages(b.path)).repositories,
-          );
-          await addTempSource(
-            b,
-            `${task.slug}-session.md`,
-            section ? `${digest}\n${section}` : digest,
-            'lessons',
-          );
-        }
-      } catch (e) {
-        console.error('[brain] lessons not captured at finish', e);
-      }
-    }
     if (options.learnWays && waysReady(b)) {
       try {
         await learnAtFinish(task, b);

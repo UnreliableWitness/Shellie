@@ -165,7 +165,7 @@ describe('BrainSources', () => {
     expect(rowButton('Task sessions')).toHaveAttribute('aria-pressed', 'true');
     expect(panel()).toHaveAccessibleName('Source: Task sessions');
     expect(panel()).toHaveTextContent(
-      'When a task finishes, Shellie reads what was said in its Claude Code and OpenCode sessions and writes the lessons.',
+      'When a task finishes, Shellie dreams about it: it reads what was said in its Claude Code and OpenCode sessions and proposes what is worth keeping. You decide on the Dreams tab.',
     );
     expect(panel()).toHaveTextContent('In the brain');
     expect(within(panel()).getByText('Lesson pages')).toBeInTheDocument();

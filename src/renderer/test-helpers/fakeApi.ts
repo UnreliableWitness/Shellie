@@ -95,6 +95,7 @@ const defaults: FakeHandlers = {
     notWanted: 0,
   }),
   'brain:ways:count': () => 0,
+  'brain:lessons:list': () => [],
   'brain:ways:survey': () => ({
     work: 0,
     sessions: { claude: 0, opencode: 0 },

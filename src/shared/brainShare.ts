@@ -713,6 +713,8 @@ const BRAIN_ACTIVITY_KINDS = [
   'waySet',
   'wayChanged',
   'wayAdded',
+  /** A person let in something a task taught. */
+  'lessonKept',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -791,6 +793,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'changed a way';
     case 'wayAdded':
       return 'added a way of working';
+    case 'lessonKept':
+      return 'kept something a task taught';
     case 'azure':
       // No lines at all: what the read changed could not be told.
       return e.lines && e.lines.length === 0
