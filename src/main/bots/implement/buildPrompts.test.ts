@@ -9,12 +9,16 @@ import {
   aReview,
   aRound,
   aTest,
+  anUnderstanding,
 } from '../../test-helpers/build';
 import {
+  buildOnPrompt,
   buildPrompt,
   nextRoundPrompt,
   reviewPrompt,
   tidyPrompt,
+  understandOnPrompt,
+  understandPrompt,
   type BuildPromptInput,
 } from './buildPrompts';
 
@@ -182,6 +186,96 @@ it('asks the builder to stop what it left running before it reports', () => {
     expect(p).toContain(
       'Stop every server or background command you started before you write the report.',
     );
+});
+
+describe('what the builder is told before it builds', () => {
+  const ideas = [
+    {
+      page: 'wiki/a.md',
+      when: 'a total is off',
+      as: 'rule' as const,
+      ended: 0,
+      good: 0,
+    },
+    {
+      page: 'wiki/b.md',
+      when: 'a mapper changes',
+      as: 'try' as const,
+      ended: 0,
+      good: 0,
+    },
+  ];
+  const input: BuildPromptInput = {
+    job: 'Work as we do here.',
+    out: '/out',
+    itemFile: '/task/task.md',
+    brain: null,
+    criteria,
+    approach: null,
+    repositories: [{ name: 'shop-api', path: '/task/shop-api' }],
+    baseline: [],
+  };
+
+  it('holds the work and every rule, and says not to build yet', () => {
+    const p = understandPrompt(input);
+    expect(p).toContain('Do not build yet.');
+    expect(p).toContain('1. The total is right.');
+    expect(p).toContain(REPORT);
+    expect(p).toContain('Do not push');
+    expect(p).toContain("'Not yours to do'");
+    expect(p).toContain('do not guess');
+    expect(p).not.toContain('Commit in sensible pieces');
+    expect(p).not.toMatch(/undefined|\$\{/);
+  });
+  it('names the ways it was given, and says which of them bind it', () => {
+    const p = understandPrompt({ ...input, ideas });
+    expect(p).toContain('W1: When a total is off (a rule on this project)');
+    expect(p).toContain('W2: When a mapper changes (worth trying)');
+    expect(understandPrompt(input)).not.toContain('W1');
+  });
+  it('goes on with what was answered, or with why its report was refused', () => {
+    const p = understandOnPrompt({
+      out: '/out',
+      ideas,
+      refused: 'The report has no plan.',
+      cutOff: true,
+      replies: ['The empty basket.'],
+    });
+    expect(p).toContain('The report has no plan.');
+    expect(p).toContain('You were cut off');
+    expect(p).toContain('The empty basket.');
+    expect(p).toContain('Do not build yet.');
+  });
+  it('is told to build in the same session, with how to and the report', () => {
+    const on = {
+      out: '/out',
+      criteria,
+      ideas,
+      understood: true,
+      cutOff: false,
+    };
+    const p = buildOnPrompt(on);
+    expect(p).toContain('Now build it.');
+    expect(p).toContain('Commit in sensible pieces');
+    expect(p).toContain('"evidence"');
+    expect(p).toContain('`leftOut` names every step of a rule');
+    expect(p).not.toContain('git log');
+    expect(buildOnPrompt({ ...on, cutOff: true })).toContain('git log');
+    expect(buildOnPrompt({ ...on, understood: false })).toContain(
+      'with what you know',
+    );
+    // Without a rule there is no step to leave out.
+    expect(buildOnPrompt({ ...on, ideas: [ideas[1]] })).not.toContain(
+      '`leftOut` names',
+    );
+  });
+  it('gives a new session what was found before', () => {
+    const p = build({ understood: anUnderstanding() });
+    expect(p).toContain('## What was found before');
+    expect(p).toContain('The mapper drops the code');
+    expect(p).toContain('1. Keep the code.');
+    expect(build()).not.toContain('found before');
+  });
 });
 
 describe('what the builder is told for the next round', () => {

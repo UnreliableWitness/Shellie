@@ -8,6 +8,7 @@ import {
   aRound,
   aTidy,
   aTest,
+  anUnderstanding,
 } from '../main/test-helpers/build';
 import type { Build } from './botBuild';
 import {
@@ -332,16 +333,71 @@ describe('the steps', () => {
       'done',
       'yours',
     ]);
-    expect(states(view({ step: 'build', state: 'stuck' }))).toEqual([
-      'done',
-      'done',
-      'failed',
-      'todo',
-      'todo',
-    ]);
+    expect(
+      states(view({ step: 'build', state: 'stuck', rounds: [aRound()] })),
+    ).toEqual(['done', 'done', 'failed', 'todo', 'todo']);
     expect(states(view({ step: 'pull-request', state: 'opened' }))[4]).toBe(
       'done',
     );
+  });
+
+  it('have the one before building while it looks for the cause', () => {
+    const at = (over: Partial<Build>, going = false) =>
+      view(
+        { step: 'build', rounds: [aRound({ understandMs: 60_000 })], ...over },
+        { going },
+      ).steps;
+    const working = anUnderstanding({ at: 'working', came: null });
+    expect(at({ understanding: working }, true)).toMatchObject({
+      task: 'done',
+      understand: 'busy',
+      build: 'todo',
+    });
+    expect(at({ understanding: working, state: 'stuck' })).toMatchObject({
+      understand: 'failed',
+      build: 'todo',
+    });
+    expect(at({ understanding: anUnderstanding() }, true)).toMatchObject({
+      understand: 'done',
+      build: 'busy',
+    });
+    expect(
+      at({ understanding: anUnderstanding({ came: 'time' }) }, true),
+    ).toMatchObject({ understand: 'stopped', build: 'busy' });
+    // From before there was such a step.
+    expect(at({}, true)).not.toHaveProperty('understand');
+  });
+
+  it('say what a part of the plan and the route came from', () => {
+    const way = {
+      page: 'wiki/way-a.md',
+      when: 'a total is wrong',
+      as: 'rule' as const,
+      ended: 6,
+      good: 5,
+    };
+    const v = view({
+      step: 'pull-request',
+      state: 'ready',
+      ideas: [way],
+      understanding: anUnderstanding({
+        plan: [{ do: 'Fix it.', idea: way.page }],
+      }),
+      rounds: [
+        aRound({
+          report: aDone({
+            evidence: [],
+            route: [{ did: 'Fixed it.', idea: 'wiki/gone.md', instead: null }],
+            leftOut: [{ idea: way.page, step: 2, why: 'No screen.' }],
+          }),
+        }),
+      ],
+    });
+    expect(v.understanding?.plan).toEqual([{ do: 'Fix it.', idea: way }]);
+    expect(v.route).toEqual([{ did: 'Fixed it.', idea: null, instead: null }]);
+    expect(v.leftOut).toEqual([{ idea: way, step: 2, why: 'No screen.' }]);
+    // It was asked, and showed nothing: a page says so.
+    expect(v.evidence).toEqual([]);
   });
 
   it('are built when the last review is what it is stuck on', () => {

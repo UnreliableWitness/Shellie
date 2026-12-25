@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BUILD_LIMITS, mustFix } from '../../../shared/botBuild';
-import { aBuild, aDone, aFinding } from '../../test-helpers/build';
-import { readBuildReport, readReview, readTidyReport } from './buildReport';
+import {
+  BUILD_LIMITS,
+  mustFix,
+  type BuildIdea,
+} from '../../../shared/botBuild';
+import { aBuild, aDone, aFinding, FOUND } from '../../test-helpers/build';
+import {
+  readBuildReport,
+  readReview,
+  readTidyReport,
+  readUnderstanding,
+} from './buildReport';
 
 const { criteria } = aBuild();
 const both = ['shop-api', 'shop-web'];
@@ -77,11 +86,13 @@ describe('the report of a build round', () => {
     ).toMatchObject({ criteria: [first, second] });
   });
 
-  it.each(['criteria', 'commands', 'unchecked', 'answers'])(
+  it.each(['criteria', 'evidence', 'unchecked', 'answers'])(
     'is refused when its %s are no list',
     (name) => {
       for (const given of [undefined, 'none', {}])
-        expect(build({ ...aDone(), [name]: given })).toEqual({
+        expect(
+          build({ ...aDone(), commands: undefined, [name]: given }),
+        ).toEqual({
           failed: `The report has no list "${name}".`,
         });
     },
@@ -683,5 +694,113 @@ describe('the report of a tidying up', () => {
     expect(read({ result: 'done' })).toEqual([]);
     expect(readTidyReport('', ['shop-api'])).toBeNull();
     expect(readTidyReport('Done!', ['shop-api'])).toBeNull();
+  });
+});
+
+const IDEAS: BuildIdea[] = [
+  { page: 'wiki/way-a.md', when: 'a', as: 'rule', ended: 0, good: 0 },
+  { page: 'wiki/way-b.md', when: 'b', as: 'worked', ended: 6, good: 5 },
+];
+const took = (over: object) => {
+  const r = readBuildReport(
+    JSON.stringify({ ...aDone(), ...over }),
+    aBuild().criteria,
+    ['shop-api'],
+    IDEAS,
+  );
+  if ('failed' in r || r.result !== 'done') throw new Error('Not taken.');
+  return r;
+};
+
+describe('the evidence and the route', () => {
+  it('keeps what was run only with what was seen', () => {
+    const r = took({
+      commands: undefined,
+      evidence: [
+        { ran: 'npm test', saw: 'All pass.' },
+        { ran: 'npm run build' },
+        'It works',
+      ],
+    });
+    expect(r.evidence).toEqual([{ ran: 'npm test', saw: 'All pass.' }]);
+    // What an older Shellie shows.
+    expect(r.commands).toEqual(['npm test']);
+  });
+  it('is taken from a session that was asked for commands only', () => {
+    expect(took({ evidence: undefined })).toMatchObject({
+      commands: ['npm test'],
+      evidence: [],
+    });
+  });
+  it('knows a way by its name or its page, and no other way', () => {
+    const { route } = took({
+      route: [
+        { did: 'A', idea: 'w2', instead: 'Shorter.' },
+        { did: 'B', idea: '`wiki/way-a.md`' },
+        { did: 'C', idea: 'W3' },
+        'D',
+        { idea: 'W1' },
+      ],
+    });
+    expect(route).toEqual([
+      { did: 'A', idea: 'wiki/way-b.md', instead: 'Shorter.' },
+      { did: 'B', idea: 'wiki/way-a.md', instead: null },
+      { did: 'C', idea: null, instead: null },
+      { did: 'D', idea: null, instead: null },
+    ]);
+  });
+  it('keeps the steps left out of a rule, not of an idea', () => {
+    const { leftOut } = took({
+      leftOut: [
+        { idea: 'W1', step: 2, why: 'No screen here.' },
+        { idea: 'W2', step: 1, why: 'Not needed.' },
+        { idea: 'W1', step: 3 },
+      ],
+    });
+    expect(leftOut).toEqual([
+      { idea: 'wiki/way-a.md', step: 2, why: 'No screen here.' },
+    ]);
+  });
+});
+
+describe('the report of what is going on', () => {
+  const read = (over: object) =>
+    readUnderstanding(
+      JSON.stringify({ ...FOUND, ...over }),
+      ['shop-api'],
+      IDEAS,
+    );
+
+  it('has the cause, what shows it, and a plan with its ideas', () => {
+    expect(read({ plan: [{ do: 'Fix it.', idea: 'W2' }, 'Test it.'] })).toEqual(
+      {
+        result: 'understood',
+        cause: FOUND.cause,
+        saw: FOUND.saw,
+        plan: [
+          { do: 'Fix it.', idea: 'wiki/way-b.md' },
+          { do: 'Test it.', idea: null },
+        ],
+      },
+    );
+  });
+  it.each([
+    [{ result: 'done' }, 'neither understood nor stuck'],
+    [{ cause: ' ' }, 'does not say what you found'],
+    [{ saw: [{ ran: 'npm test' }] }, 'does not say what you looked at'],
+    [{ plan: [] }, 'has no plan'],
+    [{ result: 'stuck' }, 'stuck without a reason'],
+  ])('is refused when it says too little: %j', (over, why) => {
+    expect(read(over)).toEqual({ failed: expect.stringContaining(why) });
+  });
+  it('may say that it cannot tell', () => {
+    expect(
+      read({ result: 'stuck', reason: 'No.', tried: 'All.' }),
+    ).toMatchObject({
+      result: 'stuck',
+      reason: 'No.',
+      tried: 'All.',
+      question: null,
+    });
   });
 });

@@ -3,14 +3,17 @@ import {
   answeredFindings,
   failedChecks,
   holdsLane,
+  isUnderstanding,
   mustFix,
   openTidy,
   roundsOf,
   tidyWords,
   type Build,
+  type BuildIdea,
   type BuildRound,
   type BuildState,
   type CheckOutcome,
+  type Evidence,
   type Finding,
   type TestOutcome,
 } from './botBuild';
@@ -202,6 +205,17 @@ export type BuildCriterionView = {
 
 type Used = { tokens: number; eur: number | null };
 
+export type BuildUnderstandingView = {
+  /** It came to nothing in its time or its reports, and the build went on without; null while it goes on. */
+  came: NonNullable<Build['understanding']>['came'];
+  cause: string | null;
+  saw: Evidence[];
+  /** `idea`: the way of working the part came from; null for the builder's own way. */
+  plan: { do: string; idea: BuildIdea | null }[];
+  /** How long it took, over all rounds, without the call that is going. */
+  workedMs: number;
+};
+
 export type BuildView = {
   id: string;
   bot: string;
@@ -227,7 +241,12 @@ export type BuildView = {
   steps: Record<
     'clear' | 'task' | 'build' | 'review' | 'pullRequest',
     BuildStepState
-  >;
+  > & {
+    /** Left out of a build from before there was such a step. */
+    understand?: BuildStepState;
+  };
+  /** What it found before it built; null before that, and when it did not look. */
+  understanding: BuildUnderstandingView | null;
   /** The round it is in, of at most so many; 0 before the first. */
   round: { now: number; of: number };
   rounds: BuildRoundView[];
@@ -257,6 +276,12 @@ export type BuildView = {
   took: { setupMs: number | null; beforeMs: number | null };
   /** What changed and why, in the builder's words; may have more than one line. */
   summary: string | null;
+  /** What the builder ran and saw that shows the change works; null in a report from before that was asked. */
+  evidence: Evidence[] | null;
+  /** How it came from the item to the change; empty when it did not say. */
+  route: { did: string; idea: BuildIdea | null; instead: string | null }[];
+  /** The steps of a pinned way it did not walk, and why. */
+  leftOut: { idea: BuildIdea; step: number; why: string }[];
   /** What the builder could not check. */
   unchecked: string[];
   /** What nobody fixed: the notes of the last review, and before them what the builder answered instead of fixing. */
@@ -760,15 +785,19 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     const isLast = r === last;
     const isOpen = isLast && r.endedAt === null;
     const earlier = i < b.roundsBefore;
-    const build: BuildStepState = r.report
-      ? r.report.result === 'done'
-        ? 'done'
-        : 'failed'
-      : r.usedUp
-        ? 'failed'
-        : isOpen
-          ? now
-          : 'stopped';
+    // It did not begin to build: what stopped it is said at the step before.
+    const looks = isLast && isUnderstanding(b);
+    const build: BuildStepState = looks
+      ? 'todo'
+      : r.report
+        ? r.report.result === 'done'
+          ? 'done'
+          : 'failed'
+        : r.usedUp
+          ? 'failed'
+          : isOpen
+            ? now
+            : 'stopped';
     const check: BuildStepState =
       r.checks.length > 0 && !r.recheck
         ? failedChecks(r).length > 0
@@ -845,6 +874,23 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       : ['task', 'build', 'review', 'pull-request'].indexOf(b.step);
   const step = (n: number): BuildStepState =>
     n < at ? 'done' : n > at ? 'todo' : isOnReview ? 'failed' : now;
+  const looked = b.understanding;
+  const looks =
+    isUnderstanding(b) ||
+    (!looked && b.step === 'build' && b.rounds.length === 0);
+  const understand: BuildStepState | undefined = looks
+    ? now
+    : looked
+      ? looked.came === 'understood'
+        ? 'done'
+        : 'stopped'
+      : b.step === 'task' && holdsLane(b)
+        ? 'todo'
+        : undefined;
+  const idea = (page: string | null) =>
+    b.ideas?.find((i) => i.page === page) ?? null;
+  const evidence = (xs: Evidence[]) =>
+    xs.map((e) => ({ ran: hide(e.ran), saw: hide(e.saw) }));
   const committed = last?.checks.filter((c) => c.what === 'committed') ?? [];
   const nameOf = (w: { repoId: string; name: string }) =>
     b.baseline.find((t) => t.repoId === w.repoId)?.repo ?? w.name;
@@ -870,10 +916,23 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     steps: {
       clear: 'done',
       task: step(0),
-      build: step(1),
+      ...(understand ? { understand } : {}),
+      build: looks ? 'todo' : step(1),
       review: step(2),
       pullRequest: step(3),
     },
+    understanding: looked
+      ? {
+          came: looked.came,
+          cause: hidden(looked.cause),
+          saw: evidence(looked.saw),
+          plan: looked.plan.map((p) => ({
+            do: hide(p.do),
+            idea: idea(p.idea),
+          })),
+          workedMs: sum(b.rounds.map((r) => r.understandMs ?? 0)),
+        }
+      : null,
     round: { now: b.rounds.length - b.roundsBefore, of: roundsOf(b) },
     rounds: b.rounds.map(roundView),
     aside: (b.tidy?.aside ?? []).map(
@@ -921,6 +980,22 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     setUp: b.setUp,
     took: { setupMs: b.setupMs ?? null, beforeMs: b.beforeMs ?? null },
     summary: report ? hide(report.summary) : null,
+    // One that looked for the cause was asked for it, also when it showed nothing.
+    evidence:
+      report && (looked || report.evidence.length > 0)
+        ? evidence(report.evidence)
+        : null,
+    route:
+      report?.route.map((p) => ({
+        did: hide(p.did),
+        idea: idea(p.idea),
+        instead: hidden(p.instead),
+      })) ?? [],
+    leftOut:
+      report?.leftOut.flatMap((l) => {
+        const way = idea(l.idea);
+        return way ? [{ idea: way, step: l.step, why: hide(l.why) }] : [];
+      }) ?? [],
     unchecked: report?.unchecked.map(hide) ?? [],
     leftOpen: review
       ? [
@@ -964,8 +1039,9 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
         eur: sumEur(b.rounds.map((r) => r.reviewEur)),
       },
       workedMs:
-        sum(b.rounds.map((r) => r.workedMs + r.reviewMs)) +
-        (b.tidy?.workedMs ?? 0),
+        sum(
+          b.rounds.map((r) => (r.understandMs ?? 0) + r.workedMs + r.reviewMs),
+        ) + (b.tidy?.workedMs ?? 0),
       since: f.going ? (last?.callAt ?? null) : null,
     },
     taskId: f.task?.id ?? null,
@@ -1031,6 +1107,8 @@ export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
         ? 'Bot is setting up'
         : b.step === 'review' && !openTidy(b)
           ? 'Bot is reviewing'
-          : 'Bot is building',
+          : isUnderstanding(b)
+            ? 'Bot is finding out what is going on'
+            : 'Bot is building',
   };
 }

@@ -2,14 +2,22 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { again, goOn, holdsLane, type Build } from '../../../shared/botBuild';
+import {
+  again,
+  goOn,
+  holdsLane,
+  type Build,
+  type BuildIdea,
+} from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
   aDone,
   aFinding,
   aRound,
+  anUnderstanding,
   aTest,
+  FOUND,
 } from '../../test-helpers/build';
 import { BuildStore } from './BuildStore';
 import {
@@ -22,6 +30,8 @@ import {
   type PipelineSteps,
   type ReviewWorld,
   type TidyAsk,
+  type UnderstandAsk,
+  UNDERSTAND_MS,
 } from './pipeline';
 
 const done = (over: Parameters<typeof aDone>[0] = {}): AgentEnd => ({
@@ -54,6 +64,16 @@ const RED = aCheck({ state: 'failed', says: 'The tests fail.' });
 const left = (files: string[]) =>
   aCheck({ what: 'clean', state: 'failed', says: 'Not committed.', files });
 
+const IDEAS: BuildIdea[] = [
+  {
+    page: 'wiki/way-a.md',
+    when: 'a total is wrong',
+    as: 'rule',
+    ended: 2,
+    good: 1,
+  },
+];
+
 const ASIDE = {
   repo: 'shop-api',
   repoId: 'r1',
@@ -74,6 +94,8 @@ type Plan<T> = (T | ((signal: AbortSignal) => T | Promise<T>))[];
 /** Steps over a small world: a store with the rules of the real one, a task, an item and two agents that do as planned. */
 function world(plan: {
   start?: Build;
+  /** With it the build has still to look for the cause. */
+  understand?: Plan<AgentEnd>;
   build?: Plan<AgentEnd>;
   review?: Plan<AgentEnd>;
   check?: Plan<Awaited<ReturnType<PipelineSteps['check']>>>;
@@ -83,9 +105,16 @@ function world(plan: {
   over?: Partial<PipelineSteps>;
 }) {
   const w = {
-    kept: plan.start ?? aBuild(),
+    // Most of these are about what comes after it, as in a build from before there was such a step.
+    kept: {
+      ...(plan.understand
+        ? {}
+        : { understanding: anUnderstanding({ round: 0 }) }),
+      ...(plan.start ?? aBuild()),
+    },
     log: [] as string[],
     asks: [] as BuildAsk[],
+    looks: [] as UnderstandAsk[],
     tidyAsks: [] as TidyAsk[],
     saves: [] as Build[],
   };
@@ -130,6 +159,13 @@ function world(plan: {
     baseline: async () => {
       w.log.push('baseline');
       return { baseline: [aTest()], before: [] };
+    },
+    ideas: async () => IDEAS,
+    understand: async (_, ask, heard, signal) => {
+      w.log.push('understand');
+      w.looks.push(ask);
+      await speak('understand', heard);
+      return turn('understand', plan.understand ?? [], signal);
     },
     build: async (_, ask, heard, signal) => {
       w.log.push('build');
@@ -225,6 +261,7 @@ describe('the arrows of the drawing', () => {
     expect(b.rounds[0].endedAt).not.toBeNull();
     expect(w.kept).toEqual(b);
     expect(w.asks[0]).toEqual({
+      begins: false,
       resume: null,
       last: null,
       refused: null,
@@ -793,7 +830,9 @@ describe('what cannot be saved', () => {
         ],
         check: [[RED]],
       });
-      const first = await store.save(aBuild(NEW));
+      const first = await store.save(
+        aBuild({ ...NEW, understanding: anUnderstanding({ round: 0 }) }),
+      );
       const waits = await w.go(c.signal, first);
       expect(waits.waitsFor).toBe('restart');
       const stuck = await w.go(undefined, waits);
@@ -1434,6 +1473,15 @@ describe('a run that is cut off at any moment', () => {
             return { baseline: [aTest()], before: [] };
           },
         ),
+      ideas: () => at(() => IDEAS),
+      understand: (b, _ask, heard, signal) =>
+        at(() =>
+          agent('understand', heard, signal, () => {
+            expect(b.rounds).toHaveLength(1);
+            expect(codeChanged).toBe(false);
+            return said(FOUND);
+          }),
+        ),
       build: (b, ask, heard, signal) => {
         const round = lastOf(b);
         const again = round.refused !== null;
@@ -1596,7 +1644,15 @@ describe('a run that is cut off at any moment', () => {
         expect(whole.asked.map(told), name).toContainEqual(told(a));
       const next = w.asked[asksBefore];
       const open = atCut.rounds.at(-1);
-      if (next && open && open.endedAt === null && open.report === null)
+      // Cut while it still looked for the cause, it began to build after that.
+      const built = atCut.understanding?.at === 'over';
+      if (
+        next &&
+        built &&
+        open &&
+        open.endedAt === null &&
+        open.report === null
+      )
         expect(next.ask, name).toMatchObject({
           cutOff: true,
           resume: open.session,
@@ -1773,6 +1829,16 @@ it('is only ever ready with a clean check and a clean review of the commit that 
             baseline: b.baseline.length > 0 ? b.baseline : [aTest()],
             before: [],
           };
+        },
+        ideas: async () => IDEAS,
+        understand: async (b, _ask, heard) => {
+          begins('a builder');
+          expect(
+            b.rounds.every((r) => !r.report || r.report.result === 'stuck'),
+            name,
+          ).toBe(true);
+          await speaks(heard, `u${moments}`);
+          return badEnd() ?? said(FOUND);
         },
         build: async (_b, _ask, heard) => {
           begins('a builder');
@@ -2346,5 +2412,93 @@ describe('tidying up before the review', () => {
     });
     expect((await w.go()).state).toBe('ready');
     expect(order(w)).toBe('review');
+  });
+});
+
+describe('before the first change it looks for the cause', () => {
+  const STUCK = said({
+    result: 'stuck',
+    reason: 'The code does not lose it here.',
+    tried: 'Ran the import twice.',
+    question: 'Which basket was it?',
+  });
+
+  it('builds in the same session, with what it found kept', async () => {
+    const w = world({ understand: [said(FOUND)] });
+    const b = await w.go();
+    expect(w.log).toEqual(['understand', 'build', 'check', 'review']);
+    expect(b.state).toBe('ready');
+    expect(b.ideas).toEqual(IDEAS);
+    expect(b.understanding).toEqual(anUnderstanding());
+    expect(b.rounds).toHaveLength(1);
+    expect(w.looks[0]).toMatchObject({ resume: null, cutOff: false });
+    expect(w.asks[0]).toMatchObject({
+      begins: true,
+      resume: 'understand0',
+      cutOff: false,
+    });
+  });
+  it('is not asked of a build that went on from an older Shellie', async () => {
+    const start = aBuild({ rounds: [aRound({ session: 's1' })] });
+    const w = world({ start, understand: [said(FOUND)] });
+    expect((await w.go()).understanding).toBeUndefined();
+    expect(w.log).toEqual(['build', 'check', 'review']);
+    expect(w.asks[0]).toMatchObject({ begins: false, resume: 's1' });
+  });
+  it('asks on the item when it cannot tell, and looks again after Try again', async () => {
+    const w = world({ understand: [STUCK, said(FOUND)] });
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'stuck',
+      stuck: { question: 'Which basket was it?' },
+      understanding: { at: 'working', came: null },
+    });
+    expect(w.log).toEqual(['understand']);
+    w.end('running');
+    const on = await w.go(undefined, again(b, ['The empty one.']));
+    expect(on.state).toBe('ready');
+    expect(w.looks[1]).toMatchObject({
+      resume: 'understand0',
+      replies: ['The empty one.'],
+      refused: null,
+    });
+    expect(on.understanding).toMatchObject({ came: 'understood', round: 2 });
+    expect(w.asks[0]).toMatchObject({ begins: true });
+  });
+  it('asks once more for a report it cannot take, then builds without', async () => {
+    const w = world({ understand: [NO_REPORT] });
+    const b = await w.go();
+    expect(w.log.slice(0, 3)).toEqual(['understand', 'understand', 'build']);
+    expect(w.looks[1].refused).toBe('There is no report.');
+    expect(b).toMatchObject({
+      state: 'ready',
+      understanding: { came: 'refused', cause: null },
+    });
+    expect(b.rounds[0].refused).toBeNull();
+  });
+  it('builds without when its time is over', async () => {
+    const w = world({ understand: [{ end: 'timeout' }] });
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'ready',
+      understanding: { came: 'time' },
+      rounds: [{ understandMs: UNDERSTAND_MS, workedMs: 0 }],
+    });
+  });
+  it('waits for a limit and goes on in the same session', async () => {
+    const w = world({
+      understand: [{ end: 'limit', unused: false }, said(FOUND)],
+    });
+    expect(await w.go()).toMatchObject({ state: 'waiting', waitsFor: 'limit' });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.looks[1]).toMatchObject({ resume: 'understand0', cutOff: true });
+  });
+  it('starts a new session when the one it looked in is gone', async () => {
+    const w = world({
+      understand: [said(FOUND)],
+      build: [{ end: 'session-gone' }, done()],
+    });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.asks[1]).toMatchObject({ begins: false, resume: null });
   });
 });

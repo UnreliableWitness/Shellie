@@ -5,6 +5,7 @@ import { plural } from '../../format';
 import { ConfirmBar } from '../ui';
 import { Refused } from './BotBits';
 import { BotComment } from './BotComment';
+import { BuildRoute, EvidenceList, RouteTip } from './BuildRoute';
 import {
   buildButtons,
   buildHead,
@@ -193,9 +194,19 @@ export function BuildOutcome({
   );
 }
 
-const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+const Part = ({
+  title,
+  tip,
+  children,
+}: {
+  title: string;
+  tip?: ReactNode;
+  children: ReactNode;
+}) => (
   <section aria-label={title} className="bot-part">
-    <h2 className="bot-rail-label">{title}</h2>
+    <h2 className="bot-rail-label">
+      {title} {tip}
+    </h2>
     {children}
   </section>
 );
@@ -275,9 +286,21 @@ export function BuildResult({ b }: { b: BuildView }) {
           </Part>
         )
       )}
+      {!!b.evidence?.length && (
+        <Part title="What shows that it works">
+          <div className="card build-shown">
+            <EvidenceList of={b.evidence} />
+          </div>
+        </Part>
+      )}
       {b.summary !== null && b.state !== 'stuck' && (
         <Part title="What changed and why">
           <Changed b={b} />
+        </Part>
+      )}
+      {b.route.length + b.leftOut.length > 0 && (
+        <Part title="The route it took" tip={<RouteTip />}>
+          <BuildRoute b={b} />
         </Part>
       )}
       {open.length > 0 && (

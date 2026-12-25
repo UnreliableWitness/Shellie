@@ -9,6 +9,8 @@ import {
 } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
 import { isOpencodeModel } from '../../../shared/brain';
+import { ideasOf } from '../../brain/ways/offer';
+import { readWays } from '../../brain/ways/store';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
 import type { ItemDetails } from '../../../shared/tracker';
@@ -33,10 +35,13 @@ import {
 } from './buildAgent';
 import type { BuildTeller, Came, MaskPart } from './buildLive';
 import {
+  buildOnPrompt,
   buildPrompt,
   nextRoundPrompt,
   reviewPrompt,
   tidyPrompt,
+  understandOnPrompt,
+  understandPrompt,
 } from './buildPrompts';
 import type { BuildStore } from './BuildStore';
 import { baselineOf, checkRound, isAsChecked, type CheckDeps } from './check';
@@ -420,7 +425,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
   /** A call in the builder's session, or in one that takes its place. */
   const builderCall = (
     b: Build,
-    what: 'agent' | 'tidy',
+    what: 'understand' | 'agent' | 'tidy',
     ask: { resume: string | null; timeLeftMs: number },
     texts: { prompt: string; out: string },
     heard: Heard,
@@ -453,6 +458,27 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           await detailsOf(b),
         )
       : null;
+
+  /** What a new session of the builder is told of the build, whatever it is to do. */
+  const toldNew = async (b: Build, task: Task, out: string) => {
+    const places = await placesOf(b);
+    return {
+      job: await d.jobOf(b.project, b.bot),
+      out,
+      itemFile: taskFileOf(task),
+      brain: await builderBrain(b, task),
+      criteria: b.criteria,
+      approach: b.approach,
+      ideas: b.ideas ?? [],
+      repositories: [
+        ...places.map((p) => ({ name: p.name, path: p.w.worktreePath })),
+        ...b.repositories
+          .filter((name) => !places.some((p) => p.name === name))
+          .map((name) => ({ name, path: null })),
+      ],
+      baseline: b.baseline,
+    };
+  };
 
   return {
     save: (b) => d.builds.save(b),
@@ -595,16 +621,59 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     },
     unchanged: async (b, signal) => isAsChecked(await checkDeps(b), b, signal),
 
+    ideas: async (b) => {
+      const brain = d.brainOf(b.project);
+      const given = taskOf(b).ways ?? [];
+      if (!brain || given.length === 0) return [];
+      try {
+        return ideasOf(
+          await readWays(brain.dir, undefined, { seen: false }),
+          given,
+        );
+      } catch (e) {
+        console.error('[builds] the ways of a build', errorMessage(e));
+        return [];
+      }
+    },
+
+    understand: async (b, ask, heard, signal) => {
+      const out = path.join(buildDir(d.root, b.id), 'build', 'out');
+      const refused = ask.refused ?? undefined;
+      const { cutOff, replies } = ask;
+      const prompt =
+        ask.resume === null
+          ? understandPrompt({
+              ...(await toldNew(b, taskOf(b), out)),
+              replies,
+            })
+          : understandOnPrompt({
+              out,
+              ideas: b.ideas ?? [],
+              refused,
+              cutOff,
+              replies,
+            });
+      return builderCall(b, 'understand', ask, { prompt, out }, heard, signal);
+    },
+
     build: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');
-      const task = taskOf(b);
-      const { criteria } = b;
+      const { criteria, ideas = [], understanding } = b;
       const last = ask.last ?? undefined;
       const refused = ask.refused ?? undefined;
       const { cutOff, replies } = ask;
       let prompt: string;
-      if (ask.resume !== null)
+      if (ask.begins)
+        prompt = buildOnPrompt({
+          out,
+          criteria,
+          ideas,
+          understood: understanding?.came === 'understood',
+          cutOff,
+        });
+      else if (ask.resume !== null)
         prompt = nextRoundPrompt({
+          ideas,
           out,
           criteria,
           last,
@@ -612,29 +681,16 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           cutOff,
           replies,
         });
-      else {
-        const places = await placesOf(b);
-        const brain = await builderBrain(b, task);
+      else
         prompt = buildPrompt({
-          job: await d.jobOf(b.project, b.bot),
-          out,
-          itemFile: taskFileOf(task),
-          brain,
-          criteria,
-          approach: b.approach,
-          repositories: [
-            ...places.map((p) => ({ name: p.name, path: p.w.worktreePath })),
-            ...b.repositories
-              .filter((name) => !places.some((p) => p.name === name))
-              .map((name) => ({ name, path: null })),
-          ],
-          baseline: b.baseline,
+          ...(await toldNew(b, taskOf(b), out)),
+          understood:
+            understanding?.came === 'understood' ? understanding : null,
           halfDone: cutOff,
           last,
           refused,
           replies,
         });
-      }
       return builderCall(b, 'agent', ask, { prompt, out }, heard, signal);
     },
 

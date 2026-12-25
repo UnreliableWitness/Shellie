@@ -10,8 +10,10 @@ import {
   type BuildView,
   type TaskBotWork,
 } from '../../../shared/buildView';
+import type { BuildIdea } from '../../../shared/botBuild';
 import { NUMBERS } from '../../../shared/botImplement';
 import { eur, plural } from '../../format';
+import { clip } from '../../../shared/text';
 import { inSentence, whenWords, type BotLine } from './botWords';
 
 /**
@@ -107,6 +109,12 @@ const TASK_AFTER: Record<NonNullable<BuildView['taskAfter']>, string> = {
     'There is work in its task, or Shellie could not tell that there is none, so the task stayed. While it is there, no bot here takes the item.',
 };
 
+/** It looks for the cause, or got stuck on that; nothing is built yet. */
+const isLooking = (b: BuildView): boolean =>
+  b.steps.understand !== undefined &&
+  b.steps.build === 'todo' &&
+  b.steps.task === 'done';
+
 /** Where a build stands, in a head and a few sentences. */
 export function buildHead(b: BuildView): BuildHead {
   const say = (
@@ -131,9 +139,11 @@ export function buildHead(b: BuildView): BuildHead {
           'work',
           b.steps.task !== 'done'
             ? 'Making the task'
-            : b.steps.build !== 'done'
-              ? 'Building'
-              : 'Reviewing',
+            : isLooking(b)
+              ? 'Finding out what is going on'
+              : b.steps.build !== 'done'
+                ? 'Building'
+                : 'Reviewing',
           [
             'It works in a task of its own. You can keep working; it goes on by itself and waits when you close Shellie.',
             b.practising && PRACTISING,
@@ -189,7 +199,11 @@ export function buildHead(b: BuildView): BuildHead {
     case 'stuck':
       return say(
         'bad',
-        b.round.now > 0 ? `Stuck after ${roundsWords(b.round.now)}` : 'Stuck',
+        isLooking(b)
+          ? 'Stuck before building'
+          : b.round.now > 0
+            ? `Stuck after ${roundsWords(b.round.now)}`
+            : 'Stuck',
         [b.stuck?.reason ?? null],
         {
           question: b.stuck?.question ?? null,
@@ -477,6 +491,11 @@ const NAMES: Record<BuildStepKey, { todo: string; now: string; done: string }> =
   {
     clear: { todo: 'Clear', now: 'Clear', done: 'Clear' },
     task: { todo: 'Task', now: 'Making the task', done: 'Task made' },
+    understand: {
+      todo: 'Understand',
+      now: 'Understanding',
+      done: 'Understood',
+    },
     build: { todo: 'Build', now: 'Building', done: 'Built' },
     review: { todo: 'Review', now: 'Reviewing', done: 'Reviewed' },
     pullRequest: {
@@ -521,8 +540,11 @@ const TIDYING: Record<NonNullable<BuildView['tidying']>, string> = {
   back: 'Going back to the version before',
 };
 
+/** How much of the cause a row has room for; the row opens the rest. */
+const CAUSE_SHOWN = 140;
+
 function stepSays(b: BuildView, key: BuildStepKey): string {
-  const state = b.steps[key];
+  const state = b.steps[key] ?? 'todo';
   const { now, of } = b.round;
   const over = !isGoing(b) && b.state !== 'ready' && b.state !== 'opened';
   const last = roundsNow(b).at(-1);
@@ -550,6 +572,16 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
       ]
         .filter(Boolean)
         .join(' · ');
+    }
+    case 'understand': {
+      const u = b.understanding;
+      if (u?.came === 'understood') return clip(u.cause ?? '', CAUSE_SHOWN);
+      if (u?.came === 'time')
+        return 'Not done in its time, so it went on to build';
+      if (u?.came === 'refused')
+        return 'It did not say what it found, so it went on to build';
+      if (state === 'failed') return 'It could not tell what is going on';
+      return isGoing(b) ? 'The cause and a plan, before anything is built' : '';
     }
     case 'build': {
       if (state === 'todo' || now === 0)
@@ -629,6 +661,8 @@ function tookSaid(b: BuildView, key: BuildStepKey): string | null {
       ['worktree and setup', b.setUp ? b.took.setupMs : null],
       ['tests before the change', b.took.beforeMs],
     );
+  if (key === 'understand' && b.understanding?.came)
+    return times(['looked', b.understanding.workedMs]);
   if (key === 'build' && isOver)
     return times(
       ['built', sum((r) => r.build.workedMs)],
@@ -640,38 +674,60 @@ function tookSaid(b: BuildView, key: BuildStepKey): string | null {
   return null;
 }
 
-/** The five steps of a build, as the rows of both pages. */
+/** The steps of a build, as the rows of both pages. */
 export function buildStepRows(b: BuildView): BuildStepRow[] {
   const last = roundsNow(b).at(-1);
-  return (['clear', 'task', 'build', 'review', 'pullRequest'] as const).map(
-    (key) => {
-      const state = b.steps[key];
-      const names = NAMES[key];
-      const isNow =
-        state === 'busy' || state === 'waiting' || state === 'yours';
-      const worked =
-        key === 'build'
-          ? last && last.build.workedMs + (last.tidy?.workedMs ?? 0)
-          : key === 'review'
-            ? last?.review.workedMs
+  return (
+    ['clear', 'task', 'understand', 'build', 'review', 'pullRequest'] as const
+  ).flatMap((key) => {
+    const state = b.steps[key];
+    if (!state) return [];
+    const names = NAMES[key];
+    const isNow = state === 'busy' || state === 'waiting' || state === 'yours';
+    const worked =
+      key === 'build'
+        ? last && last.build.workedMs + (last.tidy?.workedMs ?? 0)
+        : key === 'review'
+          ? last?.review.workedMs
+          : key === 'understand'
+            ? b.understanding?.workedMs
             : undefined;
-      return {
+    return [
+      {
         key,
         state,
         name: isNow
           ? names.now
           : state === 'done' ||
               (state === 'failed' &&
-                (key === 'review' ? last?.review.finished : key !== 'task'))
+                (key === 'review'
+                  ? last?.review.finished
+                  : key !== 'task' && key !== 'understand'))
             ? names.done
             : names.todo,
         says: stepSays(b, key),
         workedMs: isNow && worked !== undefined ? worked : null,
         took: tookSaid(b, key),
-      };
-    },
-  );
+      },
+    ];
+  });
 }
+
+const IDEA_AS: Record<BuildIdea['as'], string> = {
+  rule: 'A rule on this project',
+  worked: 'Worked here before',
+  try: 'Worth trying',
+};
+/** What a part of the plan or of the route came from: "Worked here before · 5 of 6 ended well". */
+export const ideaWords = (idea: BuildIdea | null): string =>
+  idea
+    ? [
+        IDEA_AS[idea.as],
+        idea.ended > 0 ? `${idea.good} of ${idea.ended} ended well` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : 'Its own way';
 
 export type CriterionRow = {
   tone: BotLine['tone'];
@@ -772,6 +828,9 @@ export function leftOpenLines(b: BuildView): string[] {
   return [
     ...tests,
     ...files,
+    ...(b.evidence?.length === 0
+      ? ['The builder showed nothing it ran that proves the change works.']
+      : []),
     ...b.unchecked,
     ...b.leftOpen.map((f) =>
       f.kind === 'must-fix'

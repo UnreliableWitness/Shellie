@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   failedChecks,
+  isUnderstanding,
   mustFix,
   openTidy,
   type Build,
@@ -54,7 +55,14 @@ function finished(
   const at = now.rounds.length - 1;
   const [a, b] = [was.rounds.at(at), now.rounds.at(at)];
   if (!a || !b) return null;
-  if (!a.report && b.report) return { step: 'build', outcome: b.report.result };
+  const looked = now.understanding;
+  if (looked?.came && !was.understanding?.came)
+    return { step: 'understand', outcome: looked.came };
+  if (!a.report && b.report)
+    return {
+      step: isUnderstanding(now) ? 'understand' : 'build',
+      outcome: b.report.result,
+    };
   if (!a.usedUp && b.usedUp) return { step: 'build', outcome: b.usedUp };
   if (
     !b.review &&

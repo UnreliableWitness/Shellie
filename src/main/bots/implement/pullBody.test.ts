@@ -88,6 +88,17 @@ describe('the text of a build’s pull request', () => {
     expect(whole).toContain(MADE_BY);
   });
 
+  it('says what was run and what was seen', () => {
+    const body = pullBody(aBuild({ rounds: [aRound({ report: aDone() })] }));
+    expect(body).toContain('## What was run and seen');
+    expect(body).toContain('- npm test: All 4 tests pass.');
+    expect(
+      pullBody(
+        aBuild({ rounds: [aRound({ report: aDone({ evidence: [] }) })] }),
+      ),
+    ).not.toContain('What was run');
+  });
+
   it('takes what an agent wrote as text only', () => {
     const text = pullBody(
       aBuild({

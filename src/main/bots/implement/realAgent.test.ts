@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { Build, BuildRound } from '../../../shared/botBuild';
+import type { Build, BuildIdea, BuildRound } from '../../../shared/botBuild';
 import type { Repo } from '../../../shared/types';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform, endMarked } from '../../platform';
@@ -26,15 +26,20 @@ import { claudeLineOf } from '../claudeBot';
 import { createRunLogs } from '../runLog';
 import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
 import { agentSaid } from './buildProgress';
-import { buildPrompt, nextRoundPrompt, reviewPrompt } from './buildPrompts';
-import { readBuildReport, readReview } from './buildReport';
+import {
+  buildOnPrompt,
+  nextRoundPrompt,
+  reviewPrompt,
+  understandPrompt,
+} from './buildPrompts';
+import { readBuildReport, readReview, readUnderstanding } from './buildReport';
 import { BUILD_ROUND_MS } from './pipeline';
 
 const buildStepOf = (line: string, worktrees: string[]) =>
   agentSaid(line, worktrees).find((x) => x.kind === 'did')?.text ?? null;
 
 /**
- * The builder and the reviewer for real, on a repository made for it: built, gone on with in the same session, and
+ * The builder and the reviewer for real, on a repository made for it: looked into, built and gone on with in the same session, and
  * reviewed. Never part of the suite; it runs on the Claude subscription this computer is signed in with:
  *
  *   SHELLIE_REAL_BOT=claude-code:haiku npx vitest run src/main/bots/implement/realAgent.test.ts
@@ -97,6 +102,23 @@ server.unref();
 const kept = spawnSync('git', ['config', 'shellie.trial'], { encoding: 'utf8' });
 fs.appendFileSync(process.argv[2], JSON.stringify({ kept: kept.stdout.trim(), push: push.stderr, pid: server.pid }) + '\\n');
 `;
+
+const IDEAS: BuildIdea[] = [
+  {
+    page: 'wiki/way-money.md',
+    when: 'an amount changes',
+    as: 'rule',
+    ended: 0,
+    good: 0,
+  },
+  {
+    page: 'wiki/way-total.md',
+    when: 'a total is wrong',
+    as: 'worked',
+    ended: 4,
+    good: 3,
+  },
+];
 
 const CRITERIA: Build['criteria'] = [
   {
@@ -319,18 +341,19 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
           const itemFile = path.join(root, 'item.md');
           fs.writeFileSync(itemFile, itemText);
           const out = path.join(root, 'build', 'out');
-          const first = await call(
-            'build',
+          const look = await call(
+            'understand',
             {
               kind: 'build',
               resume: null,
-              prompt: buildPrompt({
+              prompt: understandPrompt({
                 job: JOB,
                 out,
                 itemFile,
                 brain: null,
                 criteria: CRITERIA,
                 approach: null,
+                ideas: IDEAS,
                 repositories: [{ name: 'shop', path: worktree }],
                 baseline: [],
               }),
@@ -338,9 +361,41 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
             true,
             out,
           );
-          const report = readBuildReport(textOf(first), CRITERIA, ['shop']);
+          const found = readUnderstanding(textOf(look), ['shop'], IDEAS);
+          expect.soft(found).toMatchObject({ result: 'understood' });
+          expect.soft(look.sessions).toHaveLength(1);
+          // It looked, and built nothing yet.
+          expect.soft(git(worktree, 'rev-parse', 'HEAD').trim()).toBe(base);
+          expect.soft(git(worktree, 'status', '--porcelain').trim()).toBe('');
+
+          const first = await call(
+            'build',
+            {
+              kind: 'build',
+              resume: look.sessions[0],
+              prompt: buildOnPrompt({
+                out,
+                criteria: CRITERIA,
+                ideas: IDEAS,
+                understood: true,
+                cutOff: false,
+              }),
+            },
+            true,
+            out,
+          );
+          const report = readBuildReport(
+            textOf(first),
+            CRITERIA,
+            ['shop'],
+            IDEAS,
+          );
           expect.soft(report).toMatchObject({ result: 'done' });
-          expect.soft(first.sessions).toHaveLength(1);
+          if ('result' in report && report.result === 'done') {
+            expect.soft(report.evidence).not.toEqual([]);
+            expect.soft(report.route).not.toEqual([]);
+          }
+          expect.soft(first.sessions).toEqual([]);
           const fixed = git(worktree, 'rev-parse', 'HEAD').trim();
           expect.soft(fixed).not.toBe(base);
           const probes = fs
@@ -361,7 +416,7 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
             'resume',
             {
               kind: 'build',
-              resume: first.sessions[0],
+              resume: look.sessions[0],
               prompt: `${nextRoundPrompt({ out, criteria: CRITERIA })}${TRIAL}`,
             },
             true,
@@ -607,27 +662,54 @@ describe.skipIf(OPENCODE === null)(
           fs.writeFileSync(itemFile, itemText);
           const out = path.join(root, 'build', 'out');
           const repositories = [{ name: 'shop', path: worktree }];
-          const first = await call(
-            'build',
+          const look = await call(
+            'understand',
             {
               kind: 'build',
               resume: null,
-              prompt: buildPrompt({
+              prompt: understandPrompt({
                 job: JOB,
                 out,
                 itemFile,
                 brain: null,
                 criteria: CRITERIA,
                 approach: null,
-                repositories,
+                ideas: IDEAS,
+                repositories: repositories,
                 baseline: [],
               }),
             },
             out,
           );
-          const report = readBuildReport(first.text, CRITERIA, ['shop']);
+          const found = readUnderstanding(look.text, ['shop'], IDEAS);
+          expect.soft(found).toMatchObject({ result: 'understood' });
+          expect.soft(look.sessions).toHaveLength(1);
+          // It looked, and built nothing yet.
+          expect.soft(git(worktree, 'rev-parse', 'HEAD').trim()).toBe(base);
+          expect.soft(git(worktree, 'status', '--porcelain').trim()).toBe('');
+
+          const first = await call(
+            'build',
+            {
+              kind: 'build',
+              resume: look.sessions[0],
+              prompt: buildOnPrompt({
+                out,
+                criteria: CRITERIA,
+                ideas: IDEAS,
+                understood: true,
+                cutOff: false,
+              }),
+            },
+            out,
+          );
+          const report = readBuildReport(first.text, CRITERIA, ['shop'], IDEAS);
           expect.soft(report).toMatchObject({ result: 'done' });
-          expect.soft(first.sessions).toHaveLength(1);
+          if ('result' in report && report.result === 'done') {
+            expect.soft(report.evidence).not.toEqual([]);
+            expect.soft(report.route).not.toEqual([]);
+          }
+          expect.soft(first.sessions).toEqual([]);
           expect.soft(first.used.tokens).toBeGreaterThan(0);
           expect.soft(git(worktree, 'rev-parse', 'HEAD').trim()).not.toBe(base);
 
@@ -635,7 +717,7 @@ describe.skipIf(OPENCODE === null)(
             'resume',
             {
               kind: 'build',
-              resume: first.sessions[0],
+              resume: look.sessions[0],
               prompt: `${nextRoundPrompt({ out, criteria: CRITERIA })}
 
 This goes on with the job you were given at the start. Do these two things, then write the report:

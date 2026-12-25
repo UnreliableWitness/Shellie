@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { Build, BuildRound } from '../../../shared/botBuild';
+import {
+  isUnderstanding,
+  type Build,
+  type BuildRound,
+} from '../../../shared/botBuild';
 import {
   COMMENT_ONLY,
   isStuckComment,
@@ -295,6 +299,9 @@ function gotTo(b: Build): string {
   const n = b.rounds.length;
   const last: BuildRound | undefined = b.rounds.at(-1);
   if (!last) return 'It had not begun to build.';
+  // The try is in it: the comment of each Try again must be another one.
+  if (isUnderstanding(b))
+    return `It was still finding out what is going on${n > 1 ? `, try ${n}` : ''}. Nothing is built.`;
   const rounds = `${n} ${n === 1 ? 'round' : 'rounds'} of building`;
   if (last.review) return `${rounds}; the last one was tested and reviewed.`;
   if (last.checks.length > 0)
