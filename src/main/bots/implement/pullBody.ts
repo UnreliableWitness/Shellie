@@ -8,7 +8,8 @@ import { PR_DESCRIPTION_MAX } from '../../services/azureRepos';
  */
 const ABOVE = 900;
 const MAX = PR_DESCRIPTION_MAX - ABOVE;
-const MADE_BY = 'Made by the Implementer, by Shellie.';
+/** The last line of a pull request the bot made. */
+export const MADE_BY = 'Made by the Implementer, by Shellie.';
 const PART = 260;
 const SUMMARY = 700;
 const LINES = 5;

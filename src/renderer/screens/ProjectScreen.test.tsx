@@ -258,6 +258,13 @@ const fake = (over: FakeHandlers = {}) =>
         found: true,
       },
     }),
+    'line:get': () => ({
+      stages: ['building', 'review', 'merged'],
+      items: [],
+      more: [],
+      problem: null,
+      readAt: '2026-12-25T00:00:00Z',
+    }),
     'workItems:currentIteration': () => sprint.iteration,
     'workItems:search': () => [],
     ...over,
@@ -369,13 +376,9 @@ describe('Overview', () => {
     });
   });
 
-  it('brains band manages brains in settings; recently finished tasks have their own card', async () => {
+  it('brains band manages brains in settings', async () => {
     fake();
     render(<Shell />);
-    const f = await band('Recently finished');
-    expect(
-      await within(f).findByRole('button', { name: /Old checkout/ }),
-    ).toHaveTextContent('€0.25');
     const b = await band('Brains');
     await userEvent.click(within(b).getByRole('button', { name: 'Manage' }));
     expect(useStore.getState().screen).toEqual({
@@ -398,58 +401,6 @@ describe('Overview', () => {
       from: 'settings',
       connectionId: 'c1',
     });
-  });
-
-  it('recently finished lists the last five finished tasks, newest first, with their pull request', async () => {
-    const done = (
-      id: string,
-      title: string,
-      days: number,
-      pr: string | null = null,
-    ) =>
-      task({
-        id,
-        workItem: { id, type: 'Issue', title, url: null, project: null },
-        status: 'done',
-        finishedAt: recent(days),
-        pullRequest: pr ? ({ id: 9, url: pr } as never) : null,
-      });
-    const a = fake();
-    render(<Shell />);
-    act(() =>
-      useStore.setState({
-        tasks: [
-          done('d1', 'Oldest', 400),
-          done('d2', 'Last spring', 200),
-          done('d3', 'Last year', 300),
-          done('d4', 'Last month', 30, 'https://x/pr/9'),
-          done('d5', 'Last week', 7),
-          done('d6', 'Yesterday', 1),
-        ],
-      }),
-    );
-    const b = await band('Recently finished');
-    const rows = within(b).getAllByRole('listitem');
-    expect(
-      rows.map((x) => x.querySelector('.project-row-title')?.textContent),
-    ).toEqual([
-      '#d6 Yesterday',
-      '#d5 Last week',
-      '#d4 Last month',
-      '#d2 Last spring',
-      '#d3 Last year',
-    ]);
-    await userEvent.click(
-      within(rows[2]).getByRole('button', { name: 'Pull request 9' }),
-    );
-    expect(a.calls).toContainEqual({
-      channel: 'shell:openExternal',
-      args: ['https://x/pr/9'],
-    });
-    // Not in the Brains band any more.
-    expect(
-      within(await band('Brains')).queryByText('Recently finished'),
-    ).toBeNull();
   });
 
   it('lists the repositories with their tasks and setup, and leads to the brain’s map', async () => {

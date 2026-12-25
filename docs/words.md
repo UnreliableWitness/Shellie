@@ -9,6 +9,7 @@ The story these words serve is at the top of `CLAUDE.md`.
 | --- | --- | --- |
 | project | What a team works on: one tracker project with its brain, repositories and bots. | workspace (that is a task's checkout) |
 | Overview | The app's page with what goes on in a project: sprint, brains, bots, repositories. It defines nothing. | Project page |
+| the line | A project's work from item to merged, in five stages: to size, sized, being built, in review, merged. | pipeline (that is a build in Azure DevOps), board |
 | brain | The project's memory and definition: pages, sources, structure, ways of working, the project's repositories. | wiki (that is the tracker's or Confluence's own), knowledge base |
 | page | One Markdown page in a brain. | article, note, doc |
 | repository | One git repository of a project. In the brain's map a repository is drawn as a part; "part" is used only there. | repo (on screen) |

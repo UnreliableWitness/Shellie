@@ -2911,6 +2911,18 @@ async function boot(): Promise<void> {
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
       buildOf: buildRequests,
+      lineBots: async (id) => {
+        const b = projectBrain(id);
+        return {
+          builds: buildStore?.all(id) ?? [],
+          runs: botStore.runs(id),
+          triage:
+            b !== null &&
+            (await readBotPages(git, b.path)).bots.some(
+              (x) => x.kind === 'triage',
+            ),
+        };
+      },
       agentRuns: () => agentRuns.all(),
       dreamNames: () => {
         // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
