@@ -1,6 +1,6 @@
 # The lock: a bot may look at real systems
 
-Release D of the factory line (`2026-12-25-factory-line-design.md`, part 4). A draft with three questions for the owner.
+Release D of the factory line (`2026-12-25-factory-line-design.md`, part 4). Approved by the owner on 2026-12-25.
 
 ## Why
 
@@ -89,9 +89,9 @@ request, not a lock. This design gives it no reason to go looking by itself, and
 2. Steps of a way of working that reach such a system go to the looker, in place of "not yours to do".
 3. Other systems by address.
 
-## Questions for the owner
+## Decided by the owner (2026-12-25)
 
-1. A separate looker, with the builder left as it is?
-2. Azure first?
-3. Production too, or only test environments? Recommended: each has its own switch, and one that is called production asks once
-   more before it goes on.
+1. A separate looker; the builder stays as it is.
+2. Azure first.
+3. Production too: each environment has its own switch, off at first, and production asks once more before it goes on.
+4. It works on OpenCode as well as on Claude Code, from the first release.
