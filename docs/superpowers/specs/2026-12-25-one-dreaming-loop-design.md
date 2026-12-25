@@ -1,7 +1,7 @@
 # One learning loop, called dreaming
 
 Date: 2026-12-25. Step 4 of `docs/superpowers/plans/2026-12-25-one-story.md`. The owner approved the shape and the
-name on 2026-12-25. This design waits for their look; the questions are at the end.
+name on 2026-12-25, and answered the three questions at the end the same day.
 
 ## Why
 
@@ -82,13 +82,11 @@ moves under the look.
 - **One prompt with three jobs may do each less well.** Release B is measured on made-up sessions against today's
   three jobs before it replaces them, and does not ship if it finds less.
 
-## Questions for the owner
+## Decided by the owner (2026-12-25)
 
-1. **The Dreams page goes and becomes a tab of the brain.** A project without a brain then has no dreaming; one that
-   dreams today without a brain keeps its open results and is asked to make a brain. Recommended: yes, as the brain is
-   always central.
-2. **Dreaming follows the brain's agent, model and daily limit from release B on**, so its own setup and limit go.
-   Recommended: yes. What it costs: today a dream can only run on OpenCode, whose permissions keep it inside its
-   folders; the same lock has to be built for Claude Code first.
-3. **Lessons no longer go into the brain without a yes.** Recommended: yes, as the plan says nothing is written
-   unreviewed.
+1. **The Dreams page goes and becomes a tab of the brain** ("yes"). A project without a brain then has no dreaming;
+   one that dreams today without a brain keeps its open results and is asked to make a brain.
+2. **Dreaming follows the brain's agent, model and daily limit from release B on** ("yes"), so its own setup and limit
+   go. Today a dream can only run on OpenCode, whose permissions keep it inside its folders; the same lock has to be
+   built for Claude Code first.
+3. **Lessons no longer go into the brain without a yes** ("yes").
