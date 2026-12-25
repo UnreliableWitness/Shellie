@@ -1697,6 +1697,20 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-past-items summary:hover {
   text-decoration: underline;
 }
+ul.bot-record-ends {
+  margin: 0;
+  padding: 0 0 12px 182px;
+  list-style: none;
+}
+.bot-record-ends > li {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  padding: 3px 0;
+}
+.bot-record > .actions {
+  padding-bottom: 12px;
+}
 .bot-past-verdict {
   font-weight: 600;
 }

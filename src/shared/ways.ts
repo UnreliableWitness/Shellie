@@ -287,6 +287,8 @@ export type WayUse = {
   looked?: boolean;
   /** Written with the end, as `cost`, `days` and `rounds` are. */
   size?: BotSize | null;
+  /** The type of the work item, as Bug; only of a bot's work (`kindRecords`). */
+  type?: string | null;
   /** `eur` is null when a part of the tokens has no price: what they cost is not known. */
   cost?: { tokens: number; eur: number | null } | null;
   /** Calendar days, to one decimal. */
@@ -295,7 +297,10 @@ export type WayUse = {
   rounds?: number | null;
 };
 /** What the work cost, written with its end. */
-export type WorkFigures = Pick<WayUse, 'size' | 'cost' | 'days' | 'rounds'>;
+export type WorkFigures = Pick<
+  WayUse,
+  'size' | 'type' | 'cost' | 'days' | 'rounds'
+>;
 export const WayUseSchema: z.ZodType<WayUse> = z.object({
   format: z.literal(1),
   work: z.string(),
@@ -315,6 +320,7 @@ export const WayUseSchema: z.ZodType<WayUse> = z.object({
   given: z.array(z.string()).optional(),
   looked: z.boolean().optional(),
   size: z.enum(['s', 'm', 'l']).nullable().optional(),
+  type: z.string().nullable().optional(),
   cost: z
     .object({ tokens: z.number(), eur: z.number().nullable() })
     .nullable()
@@ -663,6 +669,7 @@ function joinSides(sides: readonly WayUse[]): WayUse {
       ? { looked: looked.length > 0 }
       : {}),
     ...figure('size', ([size]) => size),
+    ...figure('type', ([type]) => type),
     ...figure('cost', (costs) => ({
       tokens: costs.reduce((sum, c) => sum + c.tokens, 0),
       // With a part that has no price, the whole has none.

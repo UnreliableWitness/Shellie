@@ -1,3 +1,4 @@
+import { OpensSchema } from './botRecord';
 import { z } from 'zod';
 import { botAgentOf, isOpencodeBot } from './agentModel';
 import { dayLimit, type DayLimit } from './dayLimit';
@@ -781,6 +782,8 @@ export const BotsSettingsSchema = z.object({
   buildLimitsEur: z.record(z.string(), z.number().positive()).optional(),
   /** Until 2026-12-25 the bots whose agent tidies up its change; now a way in the brain (`moveTidySetting`), then empty. */
   tidies: z.array(z.string()).default([]),
+  /** Bot id to what a person answered per kind of work: whether it opens its pull requests by itself (`kindRecords`). */
+  opens: z.record(z.string(), z.array(OpensSchema)).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -882,6 +885,7 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
     ),
     agents: without(s.agents, botId),
     tidies: s.tidies.filter((id) => id !== botId),
+    opens: without(s.opens, botId),
     off: s.off.filter((id) => id !== botId),
     accepted: without(s.accepted, botId),
     acceptedSince: without(s.acceptedSince, botId),
@@ -898,6 +902,7 @@ export const keptBots = (s: BotsSettings): string[] => [
       s.buildLimitsEur ?? {},
       s.accepted,
       s.acceptedSince,
+      s.opens,
     ].flatMap((kept) => Object.keys(kept)),
     ...s.off,
     ...s.tidies,

@@ -1,3 +1,5 @@
+import { kindRecords } from '../../shared/botRecord';
+import { readUses } from '../brain/ways/store';
 import { NO_PAST } from '../../shared/botPast';
 import { beforeReview, TIDY_WORDS } from '../brain/ways/beforeReview';
 import { readDayLimit, type DayLimit, type Used } from '../../shared/dayLimit';
@@ -853,6 +855,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           .bots()
           ?.past.view(project)
           .catch(() => null)) ?? NO_PAST,
+      records: brain
+        ? Object.fromEntries(
+            await Promise.all(
+              bots
+                .filter((b) => b.kind === 'implementer')
+                .map(async (b) => [
+                  b.id,
+                  kindRecords(
+                    await readUses(brain.dir).catch(() => []),
+                    s.opens[b.id] ?? [],
+                  ),
+                ]),
+            ),
+          )
+        : {},
       beforeReview: !brain
         ? []
         : s.tidies.length > 0

@@ -14,6 +14,7 @@ import {
 } from '../components/bots/botWords';
 import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
+import { OpensItself } from '../components/bots/cockpit/OpensItself';
 import { PastTests } from '../components/bots/cockpit/PastTests';
 import { Figures } from '../components/bots/cockpit/Figures';
 import { HowItWorks } from '../components/bots/cockpit/HowItWorks';
@@ -364,7 +365,10 @@ function Cockpit({
                 }
               />
               {bot.kind === 'implementer' && (
-                <PastTests project={project} view={view} botId={bot.id} />
+                <>
+                  <OpensItself project={project} view={view} botId={bot.id} />
+                  <PastTests project={project} view={view} botId={bot.id} />
+                </>
               )}
               <Figures view={view} card={card} />
               <RunList project={project} view={view} card={card} />
@@ -450,6 +454,8 @@ function NeedsYou({
       questions: keeper ? view.questions : [],
       asks: view.asks.filter((r) => r.botId === card.bot.id),
       builds: view.builds.filter((b) => b.bot === card.bot.id),
+      // Its card is on this page.
+      records: {},
       keeperUnreadable: keeper && view.keeperUnreadable,
     },
     [],

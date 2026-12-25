@@ -42,6 +42,7 @@ export function useNeedAct(): (r: NeedRow) => void {
           () => api().invoke('budget:goOn', to.vendor, true),
           notify,
         );
+      case 'bot':
       case 'bot-run':
         return go(to);
       case 'answer':

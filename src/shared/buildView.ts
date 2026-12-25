@@ -426,6 +426,7 @@ export const BUILD_REFUSALS = {
   gone: 'This build is no longer there.',
   limit: 'Use between 1 and 200 million tokens, or between €1 and €500.',
   bot: 'Only the Implementer builds.',
+  noRecord: 'The bot has no record for this kind of work that allows it.',
 } as const;
 
 const TASK_GONE =

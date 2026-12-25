@@ -44,6 +44,7 @@ type NeedTo =
   /** Lets unattended work go on past the used-up budget, at once. */
   | { kind: 'budget-go-on'; vendor: Vendor }
   | { kind: 'bot-run'; runId: string }
+  | { kind: 'bot'; botId: string }
   | { kind: 'dreams' }
   | { kind: 'answer'; key: string }
   | { kind: 'computer'; ids: string }
@@ -112,6 +113,8 @@ export type NeedsInput = {
     project: string;
     /** The page of its run; null: the Bots page, where its card is. */
     runId: string | null;
+    /** The bot on whose own page it is answered. */
+    botId?: string;
   }[];
   /** Commands an agent asks to run on UAT or Production. */
   approvals?: {
@@ -385,9 +388,11 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       since: null,
       action: 'Open',
       to:
-        b.runId === null
-          ? { kind: 'bots' }
-          : { kind: 'bot-run', runId: b.runId },
+        b.botId !== undefined
+          ? { kind: 'bot', botId: b.botId }
+          : b.runId === null
+            ? { kind: 'bots' }
+            : { kind: 'bot-run', runId: b.runId },
       dismissable: false,
     })),
     ...(i.limits ?? []).map((l): NeedRow => ({

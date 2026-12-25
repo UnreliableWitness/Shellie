@@ -1,3 +1,6 @@
+import { kindOf, kindRecords, opensNow } from '../../shared/botRecord';
+import { sizeOf } from '../../shared/botTags';
+import { readUses } from '../brain/ways/store';
 import { pastScore } from '../../shared/botPast';
 import { createPast, type Past } from './implement/past/past';
 import { dayKey } from '../../shared/time';
@@ -704,6 +707,15 @@ export async function startBots(d: StartBotsDeps): Promise<
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
+      opensItself: async (build) => {
+        const answers = settingsOf(build.project).opens[build.bot] ?? [];
+        const kind = kindOf(build.item.type, sizeOf(build.itemTags ?? []));
+        const brain = d.brainOf(build.project);
+        if (!brain || !answers.some((a) => a.on && a.kind === kind))
+          return false;
+        const records = kindRecords(await readUses(brain.dir), answers);
+        return opensNow(records, answers, { kind, endedAt: build.endedAt });
+      },
       mayBuild: (project, bot, model) =>
         mayBuild(settingsOf(project), bot, model),
       room,

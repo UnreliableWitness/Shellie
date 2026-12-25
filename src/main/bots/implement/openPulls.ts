@@ -21,7 +21,7 @@ const no = (reason: string) => ({ ok: false as const, reason });
 
 /**
  * Pushes the branches of a build that is ready and opens a pull request for each repository it changed, published and
- * linked to each other. A person pressed; a practising build becomes a real one by it: it takes its item before
+ * linked to each other. A person pressed, or lets the bot do it for this kind of work (`Build.byItself`); a practising build becomes a real one by it: it takes its item before
  * anything is pushed, and costs something as soon as a pull request is there.
  *
  * Everything is asked anew first: who can see the repositories, and whether the item is still free. Each pull request

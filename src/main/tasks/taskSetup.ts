@@ -214,6 +214,9 @@ export function createTaskSetup(deps: TaskSetupDeps) {
           }),
         );
       }
+    }
+    // How a bot's work ends is kept also when it was given none.
+    if (made.ways.length || bot) {
       try {
         await deps.gaveWays?.(taskById(taskId), b.id);
       } catch (e) {

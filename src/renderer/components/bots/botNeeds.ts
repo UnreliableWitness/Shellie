@@ -6,6 +6,8 @@ import {
 import { itemName } from '../../../shared/botPr';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../../shared/text';
+import { kindName } from '../../../shared/botRecord';
+import { recordWords } from './cockpit/OpensItself';
 import { buildsForYou, buildWaitsWords } from './buildHere';
 import { holdsRepositoryWords } from './buildWords';
 import {
@@ -31,6 +33,8 @@ export type BotNeed = {
   holds: string | null;
   /** The run whose page is where it is read and answered. */
   runId?: string;
+  /** The bot on whose own page it is answered. */
+  botId?: string;
   /** Answered in the brain, on its Dreams tab. */
   dreamsOf?: string;
   /** The Brain keeper's: Home's list has it as the brain's. */
@@ -126,6 +130,26 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
         runId: b.runId,
       };
     }),
+    ...Object.entries(view.records).flatMap(([botId, records]) =>
+      records
+        .filter((r) => r.asks)
+        .map((r): BotNeed => {
+          const name = card(botId)?.bot.name ?? implementer.name;
+          return {
+            key: `opens:${botId}:${r.kind}:${r.state}`,
+            creature: card(botId)?.creature ?? implementer.creature,
+            name,
+            tone: 'warn',
+            text:
+              r.state === 'back'
+                ? `${name} · stopped opening pull requests for ${kindName(r)} by itself`
+                : `${name} · can open its pull requests for ${kindName(r)} by itself`,
+            sub: recordWords(r),
+            holds: null,
+            botId,
+          };
+        }),
+    ),
     ...(view.keeperUnreadable
       ? [
           {
