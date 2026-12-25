@@ -1,3 +1,5 @@
+import { agentClock, AgentRunStore } from './main/time/AgentRuns';
+import { buildOfRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
@@ -723,6 +725,7 @@ let brainTerminals: ReturnType<typeof createBrainTerminals> | undefined =
   undefined;
 /** Time writes still in flight; the quit waits for them. */
 const timeWrites = new Set<Promise<void>>();
+let closeAgentRuns: () => void = () => {};
 /** Window focus, for active time (set once the tracker exists). */
 let onWindowFocus: (focused: boolean) => void = () => {};
 let updates: AutoUpdate | null = null;
@@ -1310,6 +1313,20 @@ async function boot(): Promise<void> {
       timeWrites.add(p);
       void p.finally(() => timeWrites.delete(p));
     };
+    // The hours of the agents that run without a tab: bots, builds, dreams and the brain.
+    const agentRuns = new AgentRunStore(path.join(usageDir, 'runs'), () =>
+      broadcast('ledger:changed', {}),
+    );
+    void agentRuns
+      .load()
+      .catch((e: unknown) =>
+        console.error('[time] the hours of runs could not be read', e),
+      );
+    const agents = agentClock({
+      run: (cmd, o) => ptyHost.run(cmd, o),
+      add: (run) => keep(agentRuns.add(run)),
+    });
+    closeAgentRuns = agents.close;
     const tracker = new ActivityTracker({
       now: Date.now,
       idleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -1934,7 +1951,7 @@ async function boot(): Promise<void> {
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
       platform,
-      run: (cmd, o) => ptyHost.run(cmd, o),
+      run: agents.run,
       env: (id) => brainJobEnv(id, brainEnv(id)),
       usedToday: brainUsedToday,
       cap: (id) => brainLimitOf(brainOf(id).options).perDay,
@@ -2212,13 +2229,21 @@ async function boot(): Promise<void> {
         },
       };
     };
+    const buildRequests = () =>
+      buildOfRecords({
+        tasks: store.state.tasks,
+        builds: buildStore?.ofAllProjects() ?? [],
+        runs: agentRuns.all(),
+        ...ledger.lookup(),
+      });
     const unattended = createUnattended({
       budget,
       brake,
       company: companyBudget,
       records: () => ledgerStore.values(),
       bots: () => settings.get().bots,
-      limits: () => dailyLimits(limitFacts()),
+      buildOf: buildRequests,
+      limits: (of) => dailyLimits({ ...limitFacts(), buildOf: of }),
     });
     const limits = () => {
       const day = dayKey(new Date());
@@ -2237,6 +2262,7 @@ async function boot(): Promise<void> {
           computer: botUse.computerUsage,
         },
         priced: botModelPriced,
+        buildOf: buildRequests(),
         records: () => ledgerStore.values(),
         now: Date.now(),
       });
@@ -2265,7 +2291,7 @@ async function boot(): Promise<void> {
       projects: () => connections.list().map((c) => c.id),
       git,
       platform,
-      run: (cmd, o) => ptyHost.run(cmd, o),
+      run: agents.run,
       sessionModels: (id) => openCodeSessions.sessionModels(id),
       models: dreamModels,
       dreamsWith,
@@ -2323,7 +2349,7 @@ async function boot(): Promise<void> {
       const claude = claudeModelOf(model);
       return claude
         ? testClaudeBot(
-            { platform, run: (cmd, o) => ptyHost.run(cmd, o) },
+            { platform, run: agents.run },
             claude,
             path.join(botsDirOf(userData), project, 'test'),
           )
@@ -2884,6 +2910,8 @@ async function boot(): Promise<void> {
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
+      buildOf: buildRequests,
+      agentRuns: () => agentRuns.all(),
       dreamNames: () => {
         // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
         const repoNames = new Map(repos.list().map((r) => [r.id, r.name]));
@@ -3416,7 +3444,7 @@ async function boot(): Promise<void> {
         settings,
         git,
         platform,
-        run: (cmd, o) => ptyHost.run(cmd, o),
+        run: agents.run,
         reader: openCodeSessions,
         limit: dreamLimit,
         budgetUsedUp,
@@ -3461,7 +3489,7 @@ async function boot(): Promise<void> {
         settings,
         git,
         platform,
-        run: (cmd, o) => ptyHost.run(cmd, o),
+        run: agents.run,
         reader: openCodeSessions,
         trackers: botTrackers,
         teamMembers: botTeamMembers,
@@ -3876,6 +3904,7 @@ app.on('before-quit', (e) => {
   stopUsage();
   terminalsQuit = quitFlow.end();
   stopBudget();
+  closeAgentRuns();
   stopLedger();
   stopBrains();
   stopReader();

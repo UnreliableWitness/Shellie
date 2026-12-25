@@ -345,6 +345,11 @@ export function buildAgent(d: BuildAgentDeps) {
         env: start.env,
         signal: ending.signal,
         ownGroup: true,
+        agent: {
+          tool: claudeModelOf(o.model) ? 'claude-code' : 'opencode',
+          session: () => agent.session ?? session,
+          build: { ...o.build, project: o.log.project, taskId: o.task.id },
+        },
         lineMax: LINE_MAX,
         onLine: take,
       },

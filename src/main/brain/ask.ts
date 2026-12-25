@@ -309,6 +309,10 @@ export class BrainAsks {
         timeoutMs: ASK_TIMEOUT_MS,
         signal: stop.signal,
         onLine,
+        agent: {
+          tool: opencode ? ('opencode' as const) : ('claude-code' as const),
+          asked: true,
+        },
       };
       let found: { result: string; sessionId: string | null };
       if (opencode) {

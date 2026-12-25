@@ -1346,6 +1346,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             input: DREAM_TEST_PROMPT,
             timeoutMs: DREAM_TEST_TIMEOUT_MS,
             env,
+            agent: { tool: 'opencode' },
           },
         );
       } catch (e) {

@@ -232,6 +232,9 @@ import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import type { CostReportQuery } from '../../shared/costReport';
 import { homeRepoName } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
+import { runWork } from '../ledger/runHours';
+import type { BuildOf } from '../budget/buildSessions';
+import { withoutBuilds, type AgentRun } from '../time/AgentRuns';
 import { AdoClient, AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
 import { createGithubReposOf } from '../trackers/github/reposOf';
@@ -621,6 +624,10 @@ export type Services = {
   ledgerRecords?: () => Iterable<CostRecord>;
   /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
   ledgerLookup?: () => RecordLookup;
+  /** Which records were a build's, for the cost report; a new one per report. */
+  buildOf?: () => BuildOf;
+  /** The runs of agents without a tab, with their hours. */
+  agentRuns?: () => readonly AgentRun[];
   /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
   dreamNames?: () => Record<string, string>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
@@ -2076,7 +2083,8 @@ export function createHandlers(s: Services): Handlers {
         s.connections.find(taskConnectionId(t, repos)) ?? null,
       repoName: (t) => homeRepoName(t, repos),
       active: (id) => s.time.activeIntervals(id),
-      agent: (id) => s.time.agentIntervals(id),
+      agent: (id) =>
+        withoutBuilds(s.time.agentIntervals(id), id, s.agentRuns?.() ?? []),
       baseline: (key) => s.time.baseline(key),
       fromMs: Date.parse(q.from),
       toMs: Date.parse(q.to),
@@ -2091,7 +2099,16 @@ export function createHandlers(s: Services): Handlers {
     brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
     dreams: s.dreamNames?.() ?? {},
     ...s.ledgerLookup?.(),
+    ...(s.buildOf && { buildOf: s.buildOf() }),
   });
+  /** The hours of the agents Shellie started without a tab, in the query's period. */
+  const costRuns = async (q: CostReportQuery) =>
+    runWork((await ledger()) ?? [], {
+      runs: s.agentRuns?.() ?? [],
+      sessionOf: s.ledgerLookup?.().sessionOf ?? (() => null),
+      fromMs: Date.parse(q.from),
+      toMs: Date.parse(q.to),
+    });
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
     // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
@@ -5637,18 +5654,25 @@ export function createHandlers(s: Services): Handlers {
     },
     'usage:receiverStatus': async () => receiverStatus(),
     'cost:report': async (q) => {
-      return costReport((await ledger()) ?? [], q, reportNames(), costTasks(q));
+      return costReport(
+        (await ledger()) ?? [],
+        q,
+        reportNames(),
+        costTasks(q),
+        await costRuns(q),
+      );
     },
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
       const names = reportNames();
+      const work = await costRuns(q);
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, names, costTasks(q)))
+          ? reportCsv(costReport(records, q, names, costTasks(q), work))
           : kind === 'requests'
             ? requestsCsv(records, q, names)
-            : workItemsCsv(records, q, names, costTasks(q));
+            : workItemsCsv(records, q, names, costTasks(q), work);
       const day = dayKey(new Date(q.from));
       const file = kind === 'workItems' ? 'work-items' : kind;
       return saveCsv(`shellie-cost-${day}-${file}.csv`, text);

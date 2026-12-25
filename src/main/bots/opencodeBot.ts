@@ -110,6 +110,7 @@ export async function botProcess(
       timeoutMs: o.timeoutMs,
       env,
       signal: ending.signal,
+      agent: { tool: agent === 'OpenCode' ? 'opencode' : 'claude-code' },
       onLine: (line) => {
         heard();
         o.onLine?.(line);

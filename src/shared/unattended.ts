@@ -84,6 +84,8 @@ export function unattendedView(o: {
     { view: BudgetView; company: boolean; goesOn: boolean }
   >;
   limits: DailyLimit[];
+  /** A request of a build: the ledger has it under the build's task. */
+  isBuild?: (r: CostRecord) => boolean;
   /** The limit over all projects' bots. */
   botsTogether: DayLimit;
 }): UnattendedView {
@@ -101,11 +103,11 @@ export function unattendedView(o: {
   const rows: { r: CostRecord; day: string }[] = [];
   let older = false;
   for (const r of o.records) {
-    if (!isUnattended(r)) continue;
     if (r.at < floor) {
-      older = true;
+      older ||= isUnattended(r);
       continue;
     }
+    if (!isUnattended(r) && !o.isBuild?.(r)) continue;
     const day = dayKey(new Date(r.at));
     if (day < back) older = true;
     if (day >= earliest) rows.push({ r, day });

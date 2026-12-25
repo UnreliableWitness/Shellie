@@ -247,6 +247,7 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
           const end = await agent.run({
             ...(o.kind === 'build' ? { ...o, timeLeftMs: BUILD_ROUND_MS } : o),
             task,
+            build: { id: 'b1', bot: 'implementer' },
             model: MODEL,
             out,
             practising,
@@ -551,6 +552,7 @@ describe.skipIf(OPENCODE === null)(
           const began = Date.now();
           const end = await agent.run({
             ...(o.kind === 'build' ? { ...o, timeLeftMs: 8 * 60_000 } : o),
+            build: { id: 'b1', bot: 'implementer' },
             task: testTask({
               repoId: 'shop',
               branch: 'fix/1-total',

@@ -334,7 +334,14 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     call: (
       common: Pick<
         BuildAgentCall,
-        'task' | 'model' | 'practising' | 'mask' | 'heard' | 'signal' | 'onLine'
+        | 'task'
+        | 'build'
+        | 'model'
+        | 'practising'
+        | 'mask'
+        | 'heard'
+        | 'signal'
+        | 'onLine'
       >,
     ) => BuildAgentCall,
   ): Promise<AgentEnd> => {
@@ -363,6 +370,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           d.agent.run(
             call({
               task: taskOf(b),
+              build: { id: b.id, bot: b.bot },
               model: b.model,
               practising: isUnbilled(b),
               mask: maskOf(b),

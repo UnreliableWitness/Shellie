@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  allAgentSeconds,
   COST_KIND_LABEL,
   type CostExport,
   type CostGroupBy,
@@ -7,8 +8,9 @@ import {
   type CostReport as Report,
   type CostReportQuery,
   type CostReportRow,
+  type RunSeconds,
 } from '../../../shared/costReport';
-import { agentTotalSeconds, type PeriodTime } from '../../../shared/time';
+import type { PeriodTime } from '../../../shared/time';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
@@ -104,11 +106,14 @@ const hours = (seconds: number) => (seconds / 3600).toFixed(2);
 /** A row's person hours and agent hours (the agents' added together); a dash each where no time is measured. */
 function HourCells({
   time,
+  runs,
   booked,
 }: {
   time: PeriodTime | null;
+  runs: RunSeconds | null;
   booked?: number;
 }) {
+  const agents = allAgentSeconds(time, runs);
   return (
     <>
       <td className="num">
@@ -117,7 +122,7 @@ function HourCells({
           <span className="muted small">{` + ${hours(booked)} booked`}</span>
         ) : null}
       </td>
-      <td className="num">{time ? hours(agentTotalSeconds(time)) : '–'}</td>
+      <td className="num">{agents === null ? '–' : hours(agents)}</td>
     </>
   );
 }
@@ -155,7 +160,7 @@ function Row({
         </td>
         <td className="num">{row.tasks || '–'}</td>
         <td className="num">{row.requests.toLocaleString('en-GB')}</td>
-        <HourCells time={row.time} booked={row.bookedSeconds} />
+        <HourCells time={row.time} runs={row.runs} booked={row.bookedSeconds} />
         <td className="cost-share-cell">
           <span className="cost-share" aria-hidden="true">
             <i
@@ -221,6 +226,9 @@ export function CostReport() {
   const rep = read.value;
   /** The total without what no task holds (tasks, and a project's brain and bots). */
   const inTasksEur = rep ? rep.totals.costEur - rep.totals.notLinkedEur : 0;
+  const agentSeconds = rep
+    ? allAgentSeconds(rep.totals.time, rep.totals.runs)
+    : null;
   // Once per report asked for, not per refresh while agents work.
   useEffect(() => {
     if (key) track('cost.report', { groupBy });
@@ -376,14 +384,13 @@ export function CostReport() {
                 Time
                 <HelpTip label="what Time counts">{TIME_INFO}</HelpTip>
               </span>
-              {rep.totals.time ? (
-                <>
-                  <b>{`${hours(rep.totals.time.activeSeconds)} h person`}</b>
-                  <b>{`${hours(agentTotalSeconds(rep.totals.time))} h agents`}</b>
-                </>
-              ) : (
-                <b>–</b>
+              {rep.totals.time && (
+                <b>{`${hours(rep.totals.time.activeSeconds)} h person`}</b>
               )}
+              {agentSeconds !== null && (
+                <b>{`${hours(agentSeconds)} h agents`}</b>
+              )}
+              {!rep.totals.time && agentSeconds === null && <b>–</b>}
             </div>
             <div>
               <span className="cost-caps">
@@ -436,6 +443,8 @@ export function CostReport() {
                     <span className="cost-kind">
                       <span className="muted">{COST_KIND_LABEL[k.kind]}</span>{' '}
                       {eur(k.costEur)}
+                      {k.agentSeconds !== null &&
+                        `, ${hours(k.agentSeconds)} h agents`}
                       <span className="muted">{countOf(k)}</span>
                     </span>
                   </span>
@@ -517,7 +526,7 @@ export function CostReport() {
                     <td className="num">
                       {rep.totals.notLinkedRequests.toLocaleString('en-GB')}
                     </td>
-                    <HourCells time={null} />
+                    <HourCells time={null} runs={rep.totals.notLinkedRuns} />
                     <td className="cost-share-cell" />
                     <td className="num">{eur(rep.totals.notLinkedEur)}</td>
                   </tr>
@@ -535,7 +544,7 @@ export function CostReport() {
                     <td className="num">
                       {rep.totals.unpriced.requests.toLocaleString('en-GB')}
                     </td>
-                    <HourCells time={null} />
+                    <HourCells time={null} runs={null} />
                     <td className="cost-share-cell" />
                     <td className="num text-warn">no price</td>
                   </tr>

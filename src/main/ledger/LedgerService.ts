@@ -67,6 +67,8 @@ type Input = {
 export type RecordLookup = {
   sessionOf: (recordId: string) => string | null;
   taskOf: (recordId: string) => string | null;
+  /** The session that started the record's own, for a helper of OpenCode. */
+  parentOf: (recordId: string) => string | null;
 };
 
 /** Model labels from the price book's rates, built again only when those rates change. */
@@ -214,6 +216,7 @@ export class LedgerService {
   lookup(): RecordLookup {
     return {
       sessionOf: (id) => this.inputs.get(id)?.s ?? null,
+      parentOf: (id) => this.inputs.get(id)?.p ?? null,
       taskOf: (id) => {
         const input = this.inputs.get(id);
         const r = this.d.store.get(id);

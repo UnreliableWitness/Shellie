@@ -196,6 +196,11 @@ export class BuildStore {
   }
 
   /** Every build this Shellie can read, newest first. */
+  /** Every build that is kept, of all projects. */
+  ofAllProjects(): Build[] {
+    return this.builds();
+  }
+
   private builds(): Build[] {
     const from = this.store.value.builds;
     if (this.read?.from !== from)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BotsAllSchema } from '../../shared/bots';
+import { botGrant, BotsAllSchema, type BotPage } from '../../shared/bots';
 import type { Attribution, CostRecord } from '../../shared/ledger';
 import { dailyLimits } from './unattended';
 
@@ -45,5 +45,55 @@ describe('dailyLimits', () => {
     expect(
       bots!.counts(rec({ level: 'bot', bot: 'x', ...at, project: 'off' })),
     ).toBe(false);
+  });
+
+  it('counts a build against its own limit, and the bot’s questions against the bots’', async () => {
+    const page = {
+      id: 'implementer',
+      name: 'Implementer',
+      kind: 'implementer',
+      since: '2026-12-01T00:00:00.000Z',
+      job: '',
+    } as BotPage;
+    const build = rec({ level: 'task', taskId: 't1' });
+    const limits = await dailyLimits({
+      brains: [],
+      projects: [p('shop'), p('other')],
+      bots: BotsAllSchema.parse({
+        projects: Object.fromEntries(
+          ['shop', 'other'].map((id) => [
+            id,
+            {
+              enabled: true,
+              agents: { implementer: 'claude-code:sonnet' },
+              accepted: { implementer: botGrant(page) },
+              acceptedSince: { implementer: page.since },
+            },
+          ]),
+        ),
+      }),
+      pagesOf: async () => [page],
+      buildOf: (r) =>
+        r === build ? { id: 'b1', bot: 'implementer', project: 'shop' } : null,
+    });
+    expect(limits.map((l) => l.name)).toEqual([
+      'the bots of SHOP',
+      'the builds of Implementer in SHOP',
+      'the bots of OTHER',
+      'the builds of Implementer in OTHER',
+    ]);
+    const asks = rec({ level: 'bot', bot: 'implementer', ...at });
+    expect(limits.map((l) => l.counts(build))).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(limits.map((l) => l.counts(asks))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 });

@@ -50,7 +50,7 @@ export const NOT_LINKED_INFO = (
 export const KIND_INFO: Record<CostKind, string> = {
   person:
     'what the agents used in tasks that people started and steered, in the task’s tabs.',
-  bot: 'runs a bot made by itself on a work item, a pull request or a failed build. A run is counted once, however many requests it made. Tries and questions to a bot are own work and not counted.',
+  bot: 'runs a bot made by itself on a work item, a pull request or a failed build, and the builds of the Implementer. A run is counted once, however many requests it made, and so is a build. Tries, questions to a bot and a build nobody used yet are own work and not counted.',
   dream:
     'an agent exploring a project’s repo by itself while nobody works on it. Billable, and counted under the project.',
   brain:
@@ -85,13 +85,16 @@ export const PERSON_HOURS_INFO = (
 export const AGENT_HOURS_INFO = (
   <>
     <p>
-      The time the agents were working in the task&rsquo;s tabs: Claude Code,
-      Copilot CLI and OpenCode added together, so two agents working at once
-      count twice. OpenCode&rsquo;s part is an estimate.
+      The time the agents were working. In a task&rsquo;s tabs: Claude Code,
+      Copilot CLI and OpenCode, whose part is an estimate. For bots, dreams and
+      the brain: from the start of each agent to its end, without the time a run
+      waited or Shellie ran the tests. Two agents working at once count twice.
     </p>
     <p>
-      Bots, dreams and the brain are not measured: they show a dash. The Summary
-      and Work items files have the hours per agent.
+      The hours of bots, dreams and the brain start on the day this computer got
+      the version of Shellie that measures them. A dash means not measured. The
+      brain&rsquo;s own terminal is not in it. The Summary and Work items files
+      split the hours.
     </p>
   </>
 );
@@ -101,12 +104,13 @@ export const TIME_INFO = (
     <p>
       The hours of every task in the period and filters above: the time people
       were active in their tasks in Shellie, and the time the agents were
-      working in them. The two are never added together.
+      working, in tasks and in the runs of bots, dreams and the brain. The two
+      are never added together.
     </p>
     <p>
       With <b>Billable only</b> on, a task whose AI use is all marked not
-      billable is left out with its hours. Bots, dreams and the brain are not
-      measured.
+      billable is left out with its hours, and so is a run whose cost is own
+      work.
     </p>
   </>
 );
@@ -118,7 +122,8 @@ export const EXPORTS_INFO = (
     </p>
     <p>
       <b>Summary</b>: a line per task, bot and dream with its customer, project
-      and work item, and a task&rsquo;s person hours and hours per agent.
+      and work item, a task&rsquo;s person hours and hours per agent, and the
+      hours of bots, dreams and the brain.
     </p>
     <p>
       <b>Every request</b>: a line per request with its model, tokens, cost,
@@ -126,12 +131,14 @@ export const EXPORTS_INFO = (
     </p>
     <p>
       <b>Work items</b>: a line per work item with the person&rsquo;s hours,
-      each agent&rsquo;s hours, the booked hours, the estimate and the cost by
-      kind. Person hours are the time someone was active in the task in Shellie;
-      agent hours are the time each agent was working. They are never added
-      together, and OpenCode&rsquo;s hours are an estimate. Hours are only known
-      for tasks that still exist. With Billable only on, a task whose AI use is
-      all marked not billable is left out with its hours.
+      each agent&rsquo;s hours in tasks, the booked hours, the estimate, the
+      cost by kind, and the hours of bots, dreams and the brain in columns of
+      their own at the end. Person hours are the time someone was active in the
+      task in Shellie; agent hours are the time each agent was working. They are
+      never added together, and OpenCode&rsquo;s hours are an estimate. A
+      task&rsquo;s hours are only known while it still exists. With Billable
+      only on, a task whose AI use is all marked not billable is left out with
+      its hours.
     </p>
   </>
 );

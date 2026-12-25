@@ -18,6 +18,7 @@ import {
   type UnattendedView,
 } from '../../shared/unattended';
 import type { Brake } from './brake';
+import type { BuildOf } from './buildSessions';
 
 type Project = {
   id: string;
@@ -47,6 +48,7 @@ export async function dailyLimits(d: {
   bots: BotsAll;
   /** The bot pages of the project's brain. */
   pagesOf: (project: string) => Promise<BotPage[]>;
+  buildOf?: BuildOf;
 }): Promise<DailyLimit[]> {
   const isOf = (p: Project, r: { organization?: string; project?: string }) =>
     r.organization === p.organizationUrl && r.project === p.project;
@@ -70,8 +72,7 @@ export async function dailyLimits(d: {
       limit: s.limit,
       vendor: oneVendor(pages.map((b) => botModelOf(s, b.id))),
       bots: true,
-      counts: ({ attribution: a }) =>
-        a.level === 'bot' && isOf(p, a) && !builders.includes(a.bot),
+      counts: ({ attribution: a }) => a.level === 'bot' && isOf(p, a),
     });
     // A build counts against its own limit only (`buildLimitOf`).
     for (const id of builders)
@@ -79,8 +80,10 @@ export async function dailyLimits(d: {
         name: `the builds of ${pages.find((b) => b.id === id)!.name} in ${p.name}`,
         limit: buildLimitOf(s, id),
         vendor: vendorOfModel(botModelOf(s, id)),
-        counts: ({ attribution: a }) =>
-          a.level === 'bot' && isOf(p, a) && a.bot === id,
+        counts: (r) => {
+          const build = d.buildOf?.(r);
+          return build?.bot === id && build.project === p.id;
+        },
       });
   }
   return limits;
@@ -93,7 +96,9 @@ export function createUnattended(d: {
   company: (vendor: Vendor) => boolean;
   records: () => Iterable<CostRecord>;
   bots: () => BotsAll;
-  limits: () => Promise<DailyLimit[]>;
+  /** Made for one look: who builds changes while the app runs. */
+  buildOf?: () => BuildOf;
+  limits: (buildOf?: BuildOf) => Promise<DailyLimit[]>;
   now?: () => Date;
 }): () => Promise<UnattendedView> {
   const of = (vendor: Vendor) => ({
@@ -102,10 +107,12 @@ export function createUnattended(d: {
     goesOn: d.brake.goesOn(vendor),
   });
   return async () => {
-    const limits = await d.limits();
+    const buildOf = d.buildOf?.();
+    const limits = await d.limits(buildOf);
     return unattendedView({
       now: d.now?.() ?? new Date(),
       records: d.records(),
+      ...(buildOf && { isBuild: (r) => buildOf(r) !== null }),
       budgets: { claude: of('claude'), copilot: of('copilot') },
       limits,
       botsTogether: computerLimitOf(d.bots()),

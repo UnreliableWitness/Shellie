@@ -7,6 +7,7 @@ import type { Heard } from './pipeline';
 
 export type BuildAgentCall = {
   task: Task;
+  build: { id: string; bot: string };
   /** The bot's model (`claude-code:sonnet`). */
   model: string;
   prompt: string;
