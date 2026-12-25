@@ -133,11 +133,6 @@ export const botsWait = line({
   text: 'The bot the project expects waits for you to look at it.',
   fix: { kind: 'bots', expected: 1, botId: 'triage' },
 });
-export const botsOn = line({
-  id: 'bots',
-  about: 'bots',
-  text: 'Both bots the project expects are set up here.',
-});
 
 /** A report of brain b1 as main builds it: the summary by the one rule. */
 export const reportOf = (lines: ReportLine[]): ProjectReport => ({

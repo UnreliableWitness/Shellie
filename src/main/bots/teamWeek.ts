@@ -34,13 +34,13 @@ import type {
  * each mark shown. A fix a colleague pushed to a pull request's branch is not
  * marked in Azure DevOps, and a fix kept on a computer never leaves it: only an opened fix pull request shows.
  */
-export const TEAM_WEEK_MS = 7 * 24 * 60 * 60_000;
+const TEAM_WEEK_MS = 7 * 24 * 60 * 60_000;
 export const PRS_READ = 25;
 export const REPOS_READ = 10;
 /** The most merged pull requests whose marks are read, newest first. */
-export const MERGED_READ = 50;
+const MERGED_READ = 50;
 /** The most marked builds read, newest first. */
-export const BUILDS_READ = 100;
+const BUILDS_READ = 100;
 /** How long a read is kept before the view reads again. */
 export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
@@ -81,7 +81,7 @@ const prName = (p: BotPr): string =>
   p.keyRepo === null ? String(p.id) : `${p.keyRepo}#${p.id}`;
 
 /** Of a repository's refs under the bots' folder, the build marks, newest build first, at most `BUILDS_READ`. */
-export const newestMarks = (names: string[]): string[] =>
+const newestMarks = (names: string[]): string[] =>
   names
     .flatMap((n) => {
       const x = parseBuildMark(n);

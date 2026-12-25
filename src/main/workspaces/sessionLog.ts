@@ -246,7 +246,7 @@ type ReadChunk = (
 ) => Promise<{ text: string; size: number; skipped?: number } | null>;
 
 /** At most this much of a log is read per call; Claude Code logs can grow to hundreds of MB. */
-export const MAX_READ_BYTES = 8 * 1024 * 1024;
+const MAX_READ_BYTES = 8 * 1024 * 1024;
 
 /**
  * Reads from `from` to the end (at most `cap` bytes), cut after the last newline so no multibyte character is

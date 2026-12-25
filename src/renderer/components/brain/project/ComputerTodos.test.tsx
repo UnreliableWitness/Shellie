@@ -354,7 +354,6 @@ describe('ComputerTodos', () => {
       name: 'Download web',
     });
     await user.click(download);
-    expect(document.activeElement).toBe(download);
     await t.rebuilt(reportOf([pages, apiHere, apiGo]));
     expect(within(s).queryByRole('group', { name: 'Download web' })).toBeNull();
     expect(s.contains(document.activeElement)).toBe(true);
@@ -373,7 +372,6 @@ describe('ComputerTodos', () => {
       name: 'Download web',
     });
     await user.click(download);
-    expect(document.activeElement).toBe(download);
     await t.rebuilt(allOk);
     expect(titles(s)).toEqual([]);
     expect(document.activeElement).toBe(
@@ -381,6 +379,79 @@ describe('ComputerTodos', () => {
         name: 'This computer is ready for Shop.',
       }),
     );
+  });
+
+  // Chromium takes the focus off a button that is disabled or goes, without a blur: it is on the page's top by then.
+  it('gives the focus to the status line when the card lost it to its own busy button', async () => {
+    const user = userEvent.setup();
+    let asked: () => void = () => undefined;
+    const t = setupTodos(reportOf([pages, apiHere, webMissing]), {
+      'project:fetch': () =>
+        new Promise<void>((done) => {
+          asked = done;
+        }),
+    });
+    const s = await t.section();
+    const download = await within(s).findByRole('button', {
+      name: 'Download web',
+    });
+    await user.click(download);
+    // Disabled while main is asked: the focus leaves it at the next frame.
+    expect(download).toBeDisabled();
+    await waitFor(() => expect(document.body).toHaveFocus());
+    await act(async () => asked());
+    await t.rebuilt(allOk);
+    expect(titles(s)).toEqual([]);
+    expect(document.activeElement).toBe(
+      await within(s).findByRole('heading', {
+        name: 'This computer is ready for Shop.',
+      }),
+    );
+  });
+
+  it('gives the focus to the status line when the button that had it made way for the progress', async () => {
+    const user = userEvent.setup();
+    const t = setupTodos(reportOf([pages, apiHere, webMissing]));
+    const s = await t.section();
+    const download = await within(s).findByRole('button', {
+      name: 'Download web',
+    });
+    await user.click(download);
+    await waitFor(() => expect(download).toBeEnabled());
+    download.focus();
+    t.view.rerender(
+      <ComputerTodos {...t.props} fetches={{ [WEB]: { state: 'waiting' } }} />,
+    );
+    expect(download).not.toBeInTheDocument();
+    expect(cardOf(s, 'Download web')).toBeTruthy();
+    expect(document.body).toHaveFocus();
+    await t.rebuilt(allOk);
+    expect(document.activeElement).toBe(
+      await within(s).findByRole('heading', {
+        name: 'This computer is ready for Shop.',
+      }),
+    );
+  });
+
+  it('leaves the focus where the person put it after a card lost it', async () => {
+    const user = userEvent.setup();
+    const t = setupTodos(reportOf([pages, apiHere, webMissing]));
+    const s = await t.section();
+    const download = await within(s).findByRole('button', {
+      name: 'Download web',
+    });
+    await user.click(download);
+    await waitFor(() => expect(download).toBeEnabled());
+    download.focus();
+    t.view.rerender(
+      <ComputerTodos {...t.props} fetches={{ [WEB]: { state: 'waiting' } }} />,
+    );
+    expect(document.body).toHaveFocus();
+    const again = within(s).getByRole('button', { name: 'Check again' });
+    again.focus();
+    await t.rebuilt(allOk);
+    expect(titles(s)).toEqual([]);
+    expect(again).toHaveFocus();
   });
 
   it('says one quiet sentence when the project has no page', async () => {

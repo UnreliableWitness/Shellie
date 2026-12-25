@@ -111,7 +111,7 @@ type Entry = Pending & {
 };
 
 /** The note of a repository used where it is, linked to no or another project. */
-export const ALREADY_HERE = 'It is already on this computer.';
+const ALREADY_HERE = 'It is already on this computer.';
 const GONE = 'The project is no longer connected on this computer.';
 const IN_THE_WAY =
   'Shellie could not find a free folder name for this repository. Try again.';
@@ -127,7 +127,7 @@ const keyOf = (connectionId: string, identity: string) =>
   `${connectionId}\n${identity}`;
 
 /** How long a fetch took, in a few buckets (never the time itself). */
-export function durationBucket(ms: number): string {
+function durationBucket(ms: number): string {
   const s = ms / 1000;
   if (s < 10) return '<10s';
   if (s < 60) return '10s-1m';

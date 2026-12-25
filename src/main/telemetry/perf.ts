@@ -9,6 +9,18 @@ export type ErrorClass =
   | 'no-remote'
   | 'ebusy'
   | 'timeout'
+  /** Git ended with 1 and wrote nothing: how it says no to a question (`rev-parse --verify --quiet`, `config --get`, `diff --quiet`). */
+  | 'no'
+  /** `worktree remove` of a folder git has no worktree for, or no longer takes for one. */
+  | 'not-a-worktree'
+  /** The folder git ran in is in no repository. */
+  | 'not-a-repo'
+  /** The folder git was to run in is gone. */
+  | 'no-folder'
+  /** A commit, branch or other revision git does not have. */
+  | 'bad-revision'
+  /** A file or folder git may not read or write, other than one it could not delete (`ebusy`). */
+  | 'permission'
   | 'other';
 
 type Stat = {
@@ -92,9 +104,14 @@ export class PerfStats {
   /**
    * Times `fn` under `metric`/`op`; a rejection counts as `failed` (or `timeout`) and is rethrown. A failed
    * git command also gets its `errorClass`, and the misses in EXPECTED count as `expected`: their callers
-   * handle them, they are not git failing.
+   * handle them, they are not git failing. `expected`: more classes that are an answer for this one call.
    */
-  async time<T>(metric: string, op: string, fn: () => Promise<T>): Promise<T> {
+  async time<T>(
+    metric: string,
+    op: string,
+    fn: () => Promise<T>,
+    expected: readonly ErrorClass[] = [],
+  ): Promise<T> {
     const t0 = performance.now();
     const end = this.begin(metric === 'git.ms' ? `git ${op}` : op);
     try {
@@ -105,7 +122,9 @@ export class PerfStats {
       const errorClass = metric === 'git.ms' ? gitErrorClass(e) : undefined;
       const outcome: Outcome = isTimeout(e)
         ? 'timeout'
-        : errorClass && EXPECTED[op]?.includes(errorClass)
+        : errorClass &&
+            (EXPECTED[op]?.includes(errorClass) ||
+              expected.includes(errorClass))
           ? 'expected'
           : 'failed';
       this.record(metric, op, performance.now() - t0, outcome, errorClass);
@@ -138,12 +157,21 @@ export class PerfStats {
 
 /**
  * Per git operation, the error classes its callers take as an answer: `branch -D` of a branch that is
- * gone or still checked out, `show` of a path not in the revision, `remote get-url` of a missing remote.
+ * gone or still checked out, `show` of a path not in the revision, `remote get-url` of a missing remote,
+ * `hash-object` of a file that went away since it was listed. And git's silent 1 where that is its "no":
+ * `rev-parse --verify --quiet` of a ref that is not there, `config --get` of a key that is not set,
+ * `diff --quiet` with a difference, `merge-base` with no common commit or `--is-ancestor` of one that is none.
+ * (Elsewhere a silent 1 is a failure: a merge that stopped at a conflict says so on stdout.)
  */
 const EXPECTED: Record<string, readonly ErrorClass[]> = {
   branch: ['not-found', 'branch-in-use'],
   show: ['not-found'],
   'remote get-url': ['no-remote'],
+  'hash-object': ['not-found'],
+  'rev-parse': ['no'],
+  config: ['no'],
+  diff: ['no'],
+  'merge-base': ['no'],
 };
 
 function isTimeout(e: unknown): boolean {
@@ -153,10 +181,31 @@ function isTimeout(e: unknown): boolean {
   );
 }
 
-/** Classes a git failure by its stderr (a GitError's) or message, and the fs code on it or its cause. */
+/**
+ * Git could not delete a folder, as `worktree remove` says it (`error: failed to delete '<folder>': Permission
+ * denied`, or `Directory not empty`): on Windows a process still has a file open there.
+ */
+const HELD_FOLDER =
+  /failed to delete [^\n]*(Permission denied|Directory not empty)/i;
+
+/** A GitError of a git that ended with 1 and wrote nothing to stderr (its `stderr` is then the message of its cause). */
+function saidNothing(e: Error): boolean {
+  const cause = e.cause as { stderr?: unknown } | null | undefined;
+  return (
+    (e as { code?: unknown }).code === 1 &&
+    typeof cause?.stderr === 'string' &&
+    cause.stderr.trim() === ''
+  );
+}
+
+/**
+ * Classes a git failure by its stderr (a GitError's) or message, and the fs code on it or its cause. The texts are
+ * git's own (and GitClient's for a folder that is gone); the first that fits decides.
+ */
 export function gitErrorClass(e: unknown): ErrorClass {
   if (isTimeout(e)) return 'timeout';
   if (!(e instanceof Error)) return 'other';
+  if (saidNothing(e)) return 'no';
   const stderr = (e as { stderr?: unknown }).stderr;
   const text = typeof stderr === 'string' ? stderr : e.message;
   const codes = [e, e.cause].map(
@@ -165,11 +214,31 @@ export function gitErrorClass(e: unknown): ErrorClass {
   if (/used by worktree|checked out at/i.test(text)) return 'branch-in-use';
   if (
     codes.includes('EBUSY') ||
-    /EBUSY|being used by another process/i.test(text)
+    /EBUSY|being used by another process/i.test(text) ||
+    HELD_FOLDER.test(text)
   )
     return 'ebusy';
+  // `fatal: '<folder>' is not a working tree`; `fatal: validation failed, cannot remove working tree: '<folder>/.git' does not exist`
+  if (/is not a working tree|cannot remove working tree/i.test(text))
+    return 'not-a-worktree';
+  // `fatal: not a git repository (or any of the parent directories): .git`; `warning: Not a git repository. Use --no-index…`
+  if (/not a git repository/i.test(text)) return 'not-a-repo';
+  // GitClient's own words when the folder to run in is missing.
+  if (/^The folder [\s\S]* does not exist\.$/.test(text.trim()))
+    return 'no-folder';
   if (/no such remote/i.test(text)) return 'no-remote';
-  if (/not found|does not exist/i.test(text)) return 'not-found';
+  // `fatal: bad revision 'x'`, `fatal: bad object x`, `fatal: ambiguous argument 'x': unknown revision or path not in
+  // the working tree.`, `fatal: Needed a single revision`, `fatal: Not a valid object name x`. After it: `fatal: path 'a' does not exist in 'HEAD'`.
+  if (
+    /bad revision|bad object|unknown revision|needed a single revision|not a valid object name/i.test(
+      text,
+    )
+  )
+    return 'bad-revision';
+  if (/not found|does not exist|no such file or directory/i.test(text))
+    return 'not-found';
+  // Not ssh's `Permission denied (publickey).`: that is a sign-in, not a file.
+  if (/Permission denied(?! \()/i.test(text)) return 'permission';
   return 'other';
 }
 

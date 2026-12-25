@@ -43,7 +43,7 @@ export const pendingLinkJobs = (
   });
 
 /** How long another computer's pass reads as running here; after that it is read as abandoned. */
-export const ELSEWHERE_MS = 2 * 60 * 60 * 1000;
+const ELSEWHERE_MS = 2 * 60 * 60 * 1000;
 
 /**
  * Each pass that still reads running, as this computer sees it (changed in `f`, in memory): this computer's own (or

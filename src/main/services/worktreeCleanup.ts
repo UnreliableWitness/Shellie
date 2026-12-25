@@ -7,10 +7,17 @@ import type {
 import { taskWorkspaces } from '../../shared/workspaces';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { pathExists } from '../fsRetry';
-import { sameFolder, samePath, worktreeRoot } from '../paths';
-import { isInsideWorkspaces } from '../projects/projectFolder';
-import { FOLDER_IN_USE, GitError, type GitClient } from './GitClient';
+import { pathExists, removeTree } from '../fsRetry';
+import { isInside, sameFolder, samePath, worktreeRoot } from '../paths';
+import { isInsideWorkspaces, WORKSPACES } from '../projects/projectFolder';
+import {
+  deleteLeftover,
+  FOLDER_IN_USE,
+  GitError,
+  gitLetGoOf,
+  goneGitDir,
+  type GitClient,
+} from './GitClient';
 
 /**
  * Removing a finished task's worktree without failing Finish (#115). On Windows a process that outlives the
@@ -108,6 +115,46 @@ function taskFolderOf(root: string, worktreePath: string): string | null {
 }
 
 /**
+ * Whether `t.worktreePath` is what a removal left of a task's worktree, and Shellie's to delete by hand (#498). Git
+ * deletes what it can of a folder a process holds, drops the worktree's registration all the same, and from then on
+ * only says "is not a working tree". Yes only for a real folder (never a link) that is, with every link above it
+ * followed, `<root>/workspaces/<project>/tasks/<task>/<repo>`, that git let go of (so it is no checkout of anything:
+ * `gitLetGoOf`), and that is not and does not hold a checkout the repository lists. Any doubt is a no.
+ */
+async function isLetGo(
+  git: CleanupGit,
+  root: string,
+  t: Target,
+): Promise<boolean> {
+  if (!taskFolderOf(root, t.worktreePath)) return false;
+  let real: string;
+  try {
+    // First what needs no git: a live worktree, as at every Finish, stops here.
+    if ((await goneGitDir(t.worktreePath)) === undefined) return false;
+    real = await fs.realpath(t.worktreePath);
+    const workspaces = await fs.realpath(path.join(root, WORKSPACES));
+    const tasks = path.dirname(path.dirname(real));
+    if (
+      path.basename(tasks) !== 'tasks' ||
+      !samePath(path.dirname(path.dirname(tasks)), workspaces)
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  const list = await git.worktreeList(t.repoPath).catch(() => null);
+  if (!list?.length) return false;
+  // Git lists real paths. As GitClient's own check: never the main checkout, never a folder with a checkout in it.
+  if (
+    list.some((w, i) =>
+      sameFolder(w.path, real) ? i === 0 : isInside(real, w.path),
+    )
+  )
+    return false;
+  return gitLetGoOf(t.worktreePath, list[0].path);
+}
+
+/**
  * Removes a worktree folder (forced), then its branch when `branch` is set. Never throws: what could not be
  * done comes back as a PendingCleanup to retry, null when everything is gone.
  */
@@ -119,8 +166,13 @@ export async function removeWorkspace(
     now: () => number;
     /** The repository is Shellie's copy: its `<folder>.worktrees` goes too once it is empty. */
     managed?: (repoPath: string) => boolean;
-    /** The data folder: a task folder below its `workspaces` goes too once its last worktree is gone. */
+    /**
+     * The data folder: a task folder below its `workspaces` goes too once its last worktree is gone, and what git
+     * left of a worktree there is deleted by hand.
+     */
     root?: string;
+    /** Deletes a folder by hand (tests pass one that fails as a held file does). */
+    removeTree?: (dir: string) => Promise<void>;
   },
 ): Promise<PendingCleanup | null> {
   const exists = d.exists ?? pathExists;
@@ -133,12 +185,32 @@ export async function removeWorkspace(
     notified: false,
   });
   if (await exists(t.worktreePath)) {
-    try {
-      await git.worktreeRemove(t.repoPath, t.worktreePath, true);
-    } catch (e) {
-      // The branch waits too: git will not delete a branch a registered worktree has checked out.
-      if (await exists(t.worktreePath)) return left(e);
-    }
+    const letGo = async () => !!d.root && (await isLetGo(git, d.root, t));
+    let failed: { error: unknown } | null = null;
+    // Git is not asked about a folder it already let go of: it could only fail, at every retry (#498).
+    let byHand = await letGo();
+    if (!byHand)
+      try {
+        await git.worktreeRemove(t.repoPath, t.worktreePath, true);
+      } catch (e) {
+        failed = { error: e };
+        // Git may have let go of it just now: the folder a process holds.
+        byHand = await letGo();
+      }
+    if (byHand)
+      try {
+        await deleteLeftover(
+          t.worktreePath,
+          d.removeTree ?? removeTree,
+          failed?.error,
+        );
+        failed = null;
+        await git.worktreePrune(t.repoPath).catch(() => undefined);
+      } catch (e) {
+        failed = { error: e };
+      }
+    // The branch waits too: git will not delete a branch a registered worktree has checked out.
+    if (failed && (await exists(t.worktreePath))) return left(failed.error);
     if (d.managed?.(t.repoPath)) await removeEmptyBeside(t);
     const folder = d.root ? taskFolderOf(d.root, t.worktreePath) : null;
     if (folder) await removeTaskFolder(d.root!, folder);

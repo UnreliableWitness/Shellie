@@ -41,7 +41,7 @@ export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
 /** Why no build followed a practice check that came to clear. */
-export function notBuiltWords({ why, says }: NotBuilt): string {
+function notBuiltWords({ why, says }: NotBuilt): string {
   switch (why) {
     case 'ok':
       return 'It was not built: building on this computer needs your OK first.';

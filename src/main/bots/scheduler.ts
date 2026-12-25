@@ -54,13 +54,12 @@ import { STALE_CLAIM_MS } from './run/itemLock';
  */
 export const TICK_MS = 60_000;
 export const LOOK_MS = 5 * 60_000;
-export { STALE_CLAIM_MS };
 /** How long this computer leaves an item it failed on, or that the person stopped. */
 export const ITEM_SKIP_MS = 60 * 60_000;
-export const SETUP_BACKOFF_AFTER = 2;
+const SETUP_BACKOFF_AFTER = 2;
 export const SETUP_BACKOFF_MS = 60 * 60_000;
 /** How long a bot rests after none of the repositories it needs could be read. */
-export const UNREAD_REST_MS = 60 * 60_000;
+const UNREAD_REST_MS = 60 * 60_000;
 
 export type { BotWait };
 
@@ -432,7 +431,7 @@ const answersNobody = (e: unknown): boolean =>
   (e instanceof TrackerError && e.kind === 'unreachable');
 
 /** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
-export function interleave<T>(lists: T[][]): T[] {
+function interleave<T>(lists: T[][]): T[] {
   const out: T[] = [];
   for (let i = 0; lists.some((l) => i < l.length); i += 1)
     for (const l of lists) if (i < l.length) out.push(l[i]);

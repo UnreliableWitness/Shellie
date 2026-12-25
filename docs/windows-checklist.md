@@ -18,7 +18,7 @@ Download the installer from GitHub: open the Actions run for the commit, then th
 6. **Open in VS Code.** It opens the worktree, with no stray console window.
 7. **Finish** with all boxes ticked. Check that:
    - the worktree folder and branch are removed;
-   - the work item has the fields and the comment.
+   - the work item gets no cost fields and no comment (cost stays in Shellie's ledger; only the pull request of step 13 is linked to it).
 8. **Restart the app.** State, connections and usage are kept. Starting Shellie a second time while it runs focuses the open window instead of opening another.
 9. **Splash and icon.** Start the app. Check that:
    - the splash appears centred, plays, shows the boot steps and hands off to the main window (the main window fades in over it; on a fast start the splash may not appear at all);
@@ -33,9 +33,9 @@ Download the installer from GitHub: open the Actions run for the commit, then th
     - On a Belgian or French (AZERTY) keyboard, `Ctrl+1` (the `&` key, no Shift) switches to the first terminal and `Ctrl+0` (the `à` key) opens the Usage tab.
 11. **Auto-update.** Needs two tag releases, vN and vN+1 (for example `v0.2.0` and `v0.2.1`), each a normal release with `Shellie-Setup.exe`, `RELEASES` and `shellie-<version>-full.nupkg` attached.
     - Install vN from its release and start it. Settings shows version N.
-    - Publish vN+1. Within about an hour (or restart Shellie and wait 30 s), a notice says the new version is downloaded and a dialog offers Restart now or Later.
+    - Publish vN+1. Within about 25 minutes (or restart Shellie and wait 30 s), a card in the app says the new version is ready and offers Restart and update or Later.
     - Pick Later, quit Shellie and start it again from the Start menu: Settings shows version N+1.
-    - Repeat with vN+2 and pick Restart now: Shellie closes, restarts and shows version N+2. Open terminals are closed by the restart.
+    - Repeat with vN+2 and pick Restart and update: Shellie closes, restarts and shows version N+2. Open terminals keep running over the restart (they run in the terminal host).
     - The first start after an install (Squirrel's `--squirrel-firstrun`) does not check; the 10-minute check still does.
     - With `"autoUpdate": false` in `%APPDATA%\Shellie\settings.json`, no update is downloaded.
     - `https://update.electronjs.org/UnreliableWitness/Shellie/win32-x64/<N>/RELEASES` returns a line naming the vN+1 `.nupkg`.

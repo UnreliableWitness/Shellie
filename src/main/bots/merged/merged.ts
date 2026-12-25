@@ -67,7 +67,7 @@ import { checkWikiReport, isWikiReport } from './report';
  *
  * `itemId` in a job is the pull request's number under `prKey`, as for a bot that starts on an open one.
  */
-export const MERGED_LOOKED = 50;
+const MERGED_LOOKED = 50;
 export const NO_WIKI = 'The project has no wiki in Azure DevOps';
 const NO_REPO_WIKI = 'This repository has no wiki.';
 const PAGE_MOVED =

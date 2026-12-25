@@ -32,7 +32,7 @@ const MARKED_MAX = 50;
 /** How many items with given labels one look gives, as on Azure DevOps. */
 const TAGGED_MAX = 100;
 /** How long a claim waits before its read-back: well over a round trip to GitHub (`MarksPart.claimSettleMs`). */
-export const CLAIM_SETTLE_MS = 3000;
+const CLAIM_SETTLE_MS = 3000;
 /** Search pages the keeper reads in one look: GitHub allows 30 searches a minute, shared by every bot. */
 const KEEPER_PAGES = 3;
 

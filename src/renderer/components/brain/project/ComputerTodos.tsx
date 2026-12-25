@@ -14,12 +14,11 @@ import { checkTag, heading, restOf, todosOf, type Todo } from './projectTodos';
 import { useProjectReport } from './useProjectReport';
 
 /** What Shellie checks, said once under what was checked, in the screen's words. */
-export const TODOS_INFO =
+const TODOS_INFO =
   "Shellie checks the tracker's sign-in, the parts and the tools it knows. It runs nothing a page names.";
 
 /** The lead while a part is not downloaded: its tools are checked only once it is here. */
-export const DOWNLOAD_LEAD =
-  'Shellie checks what a part needs once it is downloaded.';
+const DOWNLOAD_LEAD = 'Shellie checks what a part needs once it is downloaded.';
 
 /** What the status line says when nothing is left to do. */
 const READY = 'This computer is ready';
@@ -326,11 +325,17 @@ function Card({
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef(onGone);
   gone.current = onGone;
+  // The focus was last in this card and the person did not take it elsewhere. Chromium takes it off a button that is
+  // disabled (Download, while main is asked) or goes (Download makes way for the progress) without a blur, and it is on
+  // the page's top long before the card is done.
+  const held = useRef(false);
   // Runs while the card is still in the page: whether it holds the focus can still be seen.
   useLayoutEffect(() => {
     const el = box.current;
     return () => {
-      if (el?.contains(document.activeElement)) gone.current();
+      const at = document.activeElement;
+      if (el?.contains(at) || (held.current && at === document.body))
+        gone.current();
     };
   }, []);
   return (
@@ -339,6 +344,16 @@ function Card({
       role="group"
       aria-label={todo.title}
       className="computer-todo"
+      onFocus={() => (held.current = true)}
+      onBlur={(e) => {
+        // A blur of a control that can no longer hold the focus is not the person leaving; nor is one that leaves
+        // it where it was (the window went to the back).
+        const el = e.target;
+        held.current =
+          document.activeElement === el ||
+          !el.isConnected ||
+          el.matches(':disabled');
+      }}
     >
       <div className="computer-todo-words">
         <h3>{todo.title}</h3>

@@ -21,7 +21,7 @@ import { readRecord, writeRecord, type FolderRecord } from './record';
  * A job is run again at most this many times after it lost a clash. Each machine counts its own runs; the first that
  * gets there closes the loss for everyone, as left.
  */
-export const MAX_REDO = 2;
+const MAX_REDO = 2;
 
 /**
  * A runner job that makes up for lost commits. `counted` once its run is in the record (or it needs no counting);

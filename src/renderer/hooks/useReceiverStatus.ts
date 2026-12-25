@@ -6,7 +6,7 @@ import { api } from '../api';
  * The usage receiver's state: read once, then as main reports it (after a port change in Settings),
  * so what hangs on it goes without a restart. Null until the first reading arrives.
  */
-export function useReceiverStatus(): ReceiverStatus | null {
+function useReceiverStatus(): ReceiverStatus | null {
   const [status, setStatus] = useState<ReceiverStatus | null>(null);
   useEffect(() => {
     let live = true;

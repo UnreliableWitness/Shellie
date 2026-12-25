@@ -31,7 +31,7 @@ export type SourceId =
   | 'sessions'
   | 'keeper'
   | 'azure';
-export type SourceTone = 'ok' | 'run' | 'warn' | 'bad' | 'off';
+type SourceTone = 'ok' | 'run' | 'warn' | 'bad' | 'off';
 /** `none` has no button: the screen shows the step itself (the Azure section). */
 export type SourceAction =
   | 'refresh-wiki'
@@ -61,7 +61,7 @@ export type SourcesInput = {
   conflicts: number;
   now: Date;
 };
-export type SourceLine = { label: string; value: string; help: string };
+type SourceLine = { label: string; value: string; help: string };
 export type SourceRow = {
   id: SourceId;
   group: 'written' | 'work' | 'system';

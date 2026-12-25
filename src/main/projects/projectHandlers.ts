@@ -96,7 +96,7 @@ const ReportAskSchema = z.object({
  * What the repository pages of a brain say to fetch, by identity: each page that fits its form, with its address and
  * default branch. A page that does not fit is left out (the Project view shows its problems).
  */
-export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
+async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
   const { repositories } = await readShelliePages(dir);
   const out = new Map<string, FetchItem>();
   for (const text of repositories.values()) {

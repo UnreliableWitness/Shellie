@@ -271,7 +271,7 @@ export function resetFakeGit() {
 const endedRoots: string[] = [];
 
 /** Whether `cwd` is in a fake repository of a test that has ended (and so is no longer a fake one). */
-export function inEndedFake(cwd: string): boolean {
+function inEndedFake(cwd: string): boolean {
   const at = real(cwd);
   return !fakeAt(cwd) && endedRoots.some((r) => inside(r, at));
 }
@@ -2022,7 +2022,7 @@ export function fakeRepo(name = 'repo'): string {
   return dir;
 }
 
-export function fakeCommitFile(
+function fakeCommitFile(
   dir: string,
   name: string,
   content: string,

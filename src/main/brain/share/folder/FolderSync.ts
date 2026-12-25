@@ -55,7 +55,6 @@ import { gitDirOf, refuseHeld, scrubUnfinished } from './scrubMarker';
 import { folderOfBrain } from './teams';
 import { afterWorkingDay } from './workingDay';
 
-export { MAX_REDO } from './redo';
 export { LOOK_MS, WAIT_SAY_MS } from './waits';
 const SEND_DELAY_MS = 2000;
 

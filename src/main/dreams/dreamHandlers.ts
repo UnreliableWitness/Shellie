@@ -115,7 +115,7 @@ const NOT_CHANGEABLE = 'This proposal can no longer be changed';
 /** An ask's run (`dream:adjust`) ends after this: a change to one proposal, not a dream. */
 const DREAM_ADJUST_TIMEOUT_MS = 10 * 60_000;
 /** The fixed phrases of an ask: refusals of the call, and the reasons in `result.adjustFailed`. */
-export const ASK = {
+const ASK = {
   running: 'A change is already being made',
   busy: 'A change is being made: stop it or wait for it first',
   gone: "This dream's files are gone: it can be sent or discarded, not changed",

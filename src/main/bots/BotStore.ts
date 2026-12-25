@@ -10,7 +10,7 @@ import { JsonFileStore } from '../usage/JsonFileStore';
 /** How many runs of one bot a project keeps. */
 const KEEP = 200;
 /** Setup failures in a row after which bots switch themselves off for the project. */
-export const SETUP_OFF_AFTER = 5;
+const SETUP_OFF_AFTER = 5;
 
 const RunSchema = z.object({
   id: z.string(),

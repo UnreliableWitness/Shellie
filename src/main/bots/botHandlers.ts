@@ -173,7 +173,7 @@ export type BotHandlers = OwnHandlers & BuildHandlers & StartHandlers;
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
 /** A new item that no computer has taken for this long counts as waiting. */
-export const WAITING_AFTER_MS = 30 * 60_000;
+const WAITING_AFTER_MS = 30 * 60_000;
 const RUNS_SHOWN = 50;
 const RECENT = 100;
 const JOB_MAX = BOT_JOB_MAX;
@@ -349,7 +349,7 @@ const tokensADay = (perDay: unknown): number => {
 };
 
 /** Runs a model's average is told from: fewer say too little. */
-export const MODEL_COST_RUNS = 3;
+const MODEL_COST_RUNS = 3;
 
 /** What a run with this model cost on this computer so far, on average; null with fewer priced runs than three. */
 export function modelCost(

@@ -18,7 +18,7 @@ type Near = {
 };
 
 /** The pages and parts a star or part goes with, the most linked first. */
-export function goesWith(
+function goesWith(
   sky: Sky,
   pick: SkyPick,
   /** The parts each page says it lives in (its front matter), by page path. */

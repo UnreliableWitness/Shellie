@@ -2,7 +2,7 @@ import { ExtraCalls, at, cleaned, isObj, signInText, str } from './common';
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.Web version (`az provider show -n Microsoft.Web`, 2026-12-12). */
-export const WEB_API = '2026-08-01';
+const WEB_API = '2026-08-01';
 
 /** Site config fields that name a language stack, and how a line names them. */
 const LANGUAGE_FIELDS: [string, string][] = [

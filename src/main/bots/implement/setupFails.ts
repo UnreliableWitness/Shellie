@@ -6,7 +6,7 @@ import { isUnsettled } from './handOver';
 /** How long a repository rests after a task could not be set up in it. */
 export const SETUP_REST_MS = 60 * 60_000;
 /** After so many in a row the repository waits for a person: each one more would cost a task, and maybe a check. */
-export const SETUPS_IN_A_ROW = 2;
+const SETUPS_IN_A_ROW = 2;
 
 /** Why nothing is built in a repository now. */
 export type SetupRest = {

@@ -230,7 +230,7 @@ function fetchRow(line: ReportLine, ctx: FixContext): ReactNode {
 }
 
 /** What a line says when main would not open its page. */
-export const NOT_OPENED =
+const NOT_OPENED =
   'Shellie could not open this page. Look it up in your browser.';
 
 /** A page to open in the browser, under a line; when it cannot be opened, one quiet sentence says so in place. */

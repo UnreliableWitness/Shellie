@@ -31,7 +31,7 @@ export type LinkRepository = {
 /** A page a pass would ask about: its path, title and how many characters of it the agent reads. */
 export type LinkCandidate = { page: string; title: string; chars: number };
 /** A wiki page as the pass reads it. */
-export type LinkPageText = {
+type LinkPageText = {
   parsed: WikiPage;
   /** The whole file. */
   text: string;
@@ -45,7 +45,7 @@ export type LinkPages = {
 
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
 /** The text below the front matter (the whole text when it has none, or one that does not close). */
-export const bodyOf = (text: string): string => text.replace(FRONTMATTER, '');
+const bodyOf = (text: string): string => text.replace(FRONTMATTER, '');
 
 const ROLES = new Set(['work', 'reference', 'sample']);
 /** A repository page by its type AND its path, as the front page reads them. */

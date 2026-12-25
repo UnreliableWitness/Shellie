@@ -54,7 +54,7 @@ export const RELATE_TOOLS = 'Read,Glob,Grep';
  * Files in a repository the pass never reads: settings that hold secrets, keys, and git's own folder (a remote URL may
  * carry a token). As gitignore-style patterns under the folder.
  */
-export const SECRET_PATHS = [
+const SECRET_PATHS = [
   '.git/**',
   '**/.git/**',
   '**/.env',

@@ -49,15 +49,16 @@ Once, about 20 minutes:
 3. Add to the GitHub `release` environment as secrets: `APPLE_CERT_P12_BASE64` (`base64 -i cert.p12`),
    `APPLE_CERT_PASSWORD`, `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`; and as a variable
    `APPLE_TEAM_ID`.
-4. Push to `main`; check that the release has the `.dmg` and `.zip`.
+4. Release (Actions › CI › Run workflow on `main`, or the next scheduled release; a push to `main` alone only runs the tests); check that the release has the `.dmg` and `.zip`.
 
 ## Manual check
 
 Not done yet; it needs the setup above.
 
 1. Install vN from the DMG into `/Applications` and start it.
-2. Merge something to `main`. Within about 25 minutes (30 s first check, then every 10 minutes, plus the build) the update card
-   appears.
+2. Merge an app change to `main` and release it (Actions › CI › Run workflow on `main`, or the next scheduled release).
+   Within about 25 minutes of the release (30 s first check, then every 10 minutes, and the update service keeps its
+   answer for 15) the update card appears.
 3. **Restart and update** relaunches on vN+1. This proves `quitAndInstall` gets past the `will-quit` hold (up to 2 s)
    in `src/main.ts`.
 4. Launch another copy from the mounted DMG: the Move card shows; **Move** relaunches it from `/Applications`.

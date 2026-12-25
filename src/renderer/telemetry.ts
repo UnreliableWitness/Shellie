@@ -92,7 +92,7 @@ export class LongTasks {
 }
 
 /** A frame that held the page this long is reported by itself, with the script that held it. */
-export const RENDERER_STALL_MS = 1000;
+const RENDERER_STALL_MS = 1000;
 
 /** The parts of a `long-animation-frame` entry used here (Chromium only, not in TypeScript's DOM types). */
 export type LongFrame = {

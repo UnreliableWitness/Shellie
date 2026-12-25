@@ -10,7 +10,7 @@ import { botError } from './useBotActions';
  * A fix's diff for a person: each file's name, then its hunks, added and removed lines in their colours. Git's own
  * header lines (`diff --git`, `index`, `---`, `+++`, modes) are left out.
  */
-export function FixDiff({ diff }: { diff: string }) {
+function FixDiff({ diff }: { diff: string }) {
   if (diff.trim() === '') return null;
   const lines: { text: string; cls?: string }[] = [];
   // Between a file's `diff --git` line and its first hunk, every line is git's header.

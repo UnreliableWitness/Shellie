@@ -43,7 +43,7 @@ import { ownName, repositoryNames } from './repositoryNames';
 import { NO_FETCHES, useProjectFetches } from './useProjectFetches';
 
 /** A window focus reads the view again only when the one shown is older than this. */
-export const FOCUS_READ_AFTER_MS = 30_000;
+const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 export const PROJECT = 'project';
@@ -63,7 +63,7 @@ export type FirstTimePick = {
  * (`start`), and what that page had then (`base` and `summaryBase`, null when it was not in the brain). A reload of the
  * view never changes an edit; only Load again lays it over the new facts.
  */
-export type Edit = {
+type Edit = {
   draft: RepositoryDraft;
   start: RepositoryDraft;
   base: RepositoryFacts | null;
@@ -148,7 +148,7 @@ function rebase(
  * A person's edit of the project card: what they made of it (`draft`), what the card showed when they started
  * (`start`), and the page's facts then (`base`, null for a proposal).
  */
-export type ProjectEdit = {
+type ProjectEdit = {
   draft: ProjectFacts;
   start: ProjectFacts;
   base: ProjectFacts | null;
@@ -235,7 +235,7 @@ export const targetsOf = (view: ProjectView): Targets =>
   );
 
 /** The pass is queued, running or paused at the daily budget. */
-export const relatePending = (jobs: readonly BrainJob[]) =>
+const relatePending = (jobs: readonly BrainJob[]) =>
   jobs.some(
     (j) =>
       j.kind === 'relate' &&
@@ -248,7 +248,7 @@ export const relatePending = (jobs: readonly BrainJob[]) =>
  * How the last pass failed, while no other pass is under way: one of its own fixed refusals (shown as it is), or the
  * failed job (shown by its reason; its raw error stays in Activity). Null when it did not fail.
  */
-export const relateFailure = (
+const relateFailure = (
   jobs: readonly BrainJob[],
 ): { refusal: string } | { job: BrainJob } | null => {
   if (relatePending(jobs)) return null;

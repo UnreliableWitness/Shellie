@@ -31,7 +31,7 @@ export type HostTerminal = {
 };
 
 /** The client's side of the handshake (`handshake.ts`), which the server runs before the session. */
-export type HandshakeToHost =
+type HandshakeToHost =
   /** Opens the handshake: the client's nonce. */
   | { t: 'hello'; version: number; nonce: string }
   /** The client's proof of the host's nonce; the host welcomes it or closes. */
@@ -65,7 +65,7 @@ export type SessionToHost =
 export type ToTermHost = HandshakeToHost | SessionToHost;
 
 /** The host's side of the handshake. */
-export type HandshakeFromHost =
+type HandshakeFromHost =
   /** The host's proof of the client's nonce, and a nonce for the client to prove. */
   | { t: 'challenge'; version: number; proof: string; nonce: string }
   | { t: 'welcome'; version: number; pid: number };

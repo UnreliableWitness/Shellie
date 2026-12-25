@@ -22,9 +22,9 @@ import {
   type ComposerState,
 } from './useComposer';
 
-export const NOTE_HINT =
+const NOTE_HINT =
   'Goes with the text and every file. What is this, what matters, what is outdated?';
-export const FORMATS =
+const FORMATS =
   'PDF, Word, PowerPoint, Excel, draw.io, VTT, Markdown, text, pictures, Outlook mails';
 const PLACEHOLDER =
   'Write or paste here. Markdown works.\nRich text pastes as Markdown.\nDrop files anywhere on this page.';

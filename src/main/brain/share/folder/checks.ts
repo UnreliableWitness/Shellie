@@ -64,7 +64,7 @@ export const plainly = (e: unknown, said: string, after: string): string =>
   `${errorMessage(plainError(e, said)).replace(/\.?\s*$/, '')}. ${after}`;
 
 /** The oldest git (major, minor) the folder way works with. */
-export const MIN_GIT = [2, 33];
+const MIN_GIT = [2, 33];
 
 export class OldGitError extends Error {
   constructor(

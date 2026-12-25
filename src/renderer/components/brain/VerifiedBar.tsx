@@ -4,7 +4,7 @@ import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
 
 /** A frontmatter field of a page's text, as written: quotes and a trailing comment off, a date as its day. */
-export const field = (text: string, name: string): string | null => {
+const field = (text: string, name: string): string | null => {
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   const m =
     fm && new RegExp(`^${name}:[ \\t]*(.*?)[ \\t]*\\r?$`, 'm').exec(fm[1]);

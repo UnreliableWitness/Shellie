@@ -1,4 +1,3 @@
-import { plain } from './botComment';
 import { buildOfKey, isBuildKey } from './botFix';
 import { bare, linesOf, paragraphs, said } from './botCustom';
 import type { BotPrMark } from './botTracker';
@@ -206,6 +205,3 @@ export function isPrSummary(
     last.endsWith(` · version ${version}`)
   );
 }
-
-/** A pull request's title as one plain line. */
-export const prTitleLine = (title: string): string => plain(title, 160);

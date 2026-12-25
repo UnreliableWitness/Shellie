@@ -164,7 +164,8 @@ describe('the page of a build', () => {
 
   it('says what the figures are made of', async () => {
     await open(sampleBuild('building'));
-    expect(screen.getByText('18.1M of 20M tokens')).toBeVisible();
+    // The day's tokens come with the bots (bot:get), a read of its own: open() waits for the run's only.
+    expect(await screen.findByText('18.1M of 20M tokens')).toBeVisible();
     for (const label of [
       'What it used',
       'How long it worked',

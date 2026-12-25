@@ -26,7 +26,7 @@ import {
 import { header, listenWithRetry, USAGE_BODY_LIMIT } from './wire';
 
 /** A request the terminal host spooled while Shellie was away (see `terminalHost/spool.ts`). */
-export const SpooledSchema = z.object({
+const SpooledSchema = z.object({
   path: z.string(),
   contentType: z.string().optional(),
   contentEncoding: z.string().optional(),

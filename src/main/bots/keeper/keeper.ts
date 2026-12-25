@@ -216,7 +216,7 @@ type Made = {
 };
 
 /** What a keeper in shadow would have proposed or asked, for the person who reads its run. Never in the brain. */
-export function shadowWords(report: NonNullable<Made['report']>): string {
+function shadowWords(report: NonNullable<Made['report']>): string {
   if (report.result === 'nothing')
     return 'The brain already says what this work item decided. Nothing to propose.';
   if (report.result === 'question')

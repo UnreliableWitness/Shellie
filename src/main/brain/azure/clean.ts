@@ -110,7 +110,7 @@ export function isSecretValue(value: string): boolean {
 }
 
 /** Keys that hold a reference to a secret (its name or where it lives), not the secret: kept, whatever they are named. */
-export const REFERENCE_KEYS: ReadonlySet<string> = new Set([
+const REFERENCE_KEYS: ReadonlySet<string> = new Set([
   'secretRef',
   'secretName',
   'keyVaultUrl',

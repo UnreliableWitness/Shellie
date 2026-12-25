@@ -113,7 +113,7 @@ export function indexIntro(existing: string | null): {
 }
 
 /** The heading of index.md's list of Shellie's own pages: the project page, then the repository pages. */
-export const PROJECT_INDEX_HEADING =
+const PROJECT_INDEX_HEADING =
   '## Project and repositories (changed by a person, through Shellie)';
 
 /** The heading of index.md's list of Azure environments; a task's context looks for it. */

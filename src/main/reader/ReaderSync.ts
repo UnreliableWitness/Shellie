@@ -40,7 +40,7 @@ import type { ReaderStore } from './ReaderStore';
 const CHANGE_DELAY_MS = 20_000;
 /** After the launch, so the push never weighs on it. */
 const LAUNCH_DELAY_MS = 30_000;
-export const TICK_MS = 15 * 60_000;
+const TICK_MS = 15 * 60_000;
 /** After the server asked to slow down (it counts per minute). */
 const BUSY_DELAY_MS = 70_000;
 /** Under the server's limit for one item, with room for the seal. */

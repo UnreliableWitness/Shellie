@@ -32,7 +32,7 @@ export type RefreshDeps = SiteAccess & {
 };
 
 /** What only a person can put right, as the run's counts say it: the sign-in, or whether this many lost pages may go. */
-export type ConfluenceProblem = { signIn: 1 } | { lost: number };
+type ConfluenceProblem = { signIn: 1 } | { lost: number };
 
 export type ConfluenceRefresh = {
   /** False: nothing was tried or written for a reason outside Confluence, so it is no run. */

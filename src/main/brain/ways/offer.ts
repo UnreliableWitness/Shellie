@@ -31,7 +31,7 @@ export type GivenWay = {
 };
 
 /** How many ways a task is given. */
-export const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
+const GIVEN = WAY_LIMITS.full + WAY_LIMITS.named;
 
 /** The states whose ways are given, in the order they are. */
 const ORDER = ['pinned', 'proven', 'trying', 'costly'] as const;

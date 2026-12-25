@@ -6,7 +6,7 @@ import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 
 /** Tidy runs that may leave a finding standing before it is set aside (never sent to a tidy again). */
-export const MAX_TIDY_ATTEMPTS = 2;
+const MAX_TIDY_ATTEMPTS = 2;
 /** The findings one tidy job takes; the rest go in the next run. */
 export const TIDY_BATCH = 25;
 
@@ -133,7 +133,7 @@ export function mergeTidy(ours: TidyFile, theirs: TidyFile): TidyFile {
 }
 
 /** Shellie's own commit of the tidy file: housekeeping, not shown in History. */
-export const TIDY_RECORD_MESSAGE = 'Brain: tidy record';
+const TIDY_RECORD_MESSAGE = 'Brain: tidy record';
 
 /** Changes the tidy file and commits it alone, under the brain's git lock (a job's commit never sweeps it in as an outside edit). */
 export function saveTidy(

@@ -103,7 +103,7 @@ const FLAG = /^--[a-z][a-z-]*$/;
  * Whether every argument is safe to hand to `az`: no shell characters anywhere, a flag only where a flag goes, and no
  * value after a flag that starts with `-` (it would be read as another flag). Every flag Shellie passes takes a value.
  */
-export function safeArgs(args: readonly string[]): boolean {
+function safeArgs(args: readonly string[]): boolean {
   let value = false;
   for (const a of args) {
     if (SHELL_CHARS.test(a)) return false;

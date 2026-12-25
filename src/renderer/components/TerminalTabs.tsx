@@ -161,7 +161,7 @@ const VIEW_TABS: Record<
  * terminal of no workspace still in the task goes with the first. One workspace, or a task made before task folders:
  * one group without a name, in the task's order.
  */
-export function tabGroups(
+function tabGroups(
   taskFolder: string | null,
   terminals: TerminalDef[],
   inTask: WorkspaceView[],

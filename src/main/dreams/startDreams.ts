@@ -156,7 +156,7 @@ async function completedPr(
  * Whether the task may have merged code a dream has not read: its pull request completed or its branch is gone. Only
  * a prefilter (`dreamMergeOf` decides).
  */
-export async function mayBeMerged(
+async function mayBeMerged(
   d: Pick<Parameters<typeof dreamMergeOf>[0], 'tasks' | 'repos' | 'pulse'> & {
     git: Pick<GitClient, 'branchExists'>;
   },

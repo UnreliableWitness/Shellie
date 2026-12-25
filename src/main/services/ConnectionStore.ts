@@ -74,7 +74,7 @@ export function normalizeOrganizationUrl(
 }
 
 /** `https://github.com/<owner>`, from anything a user is likely to paste; the owner keeps the spelling given. */
-export function normalizeGithubAddress(input: string): string {
+function normalizeGithubAddress(input: string): string {
   let text = input.trim();
   if (text.length === 0)
     throw new Error(

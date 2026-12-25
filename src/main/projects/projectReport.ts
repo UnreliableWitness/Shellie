@@ -83,10 +83,10 @@ import {
 } from './toolVersions';
 
 /** A brain a report is built for: its folder and its connection. */
-export type ReportBrain = { id: string; path: string; connectionId: string };
+type ReportBrain = { id: string; path: string; connectionId: string };
 
 /** How long a kept report is fresh: a view that asks for an older one gets it at once, and a rebuild starts. */
-export const REPORT_KEEP_MS = 10 * 60_000;
+const REPORT_KEEP_MS = 10 * 60_000;
 
 /** What `repoSettings` says of one repository. */
 export type RepoSettingsHere = {
@@ -152,7 +152,7 @@ export type ProjectReportDeps = {
 };
 
 /** How many tools are read at once: each is a process, and Windows starts them one at a time. */
-export const TOOL_READS_AT_ONCE = 3;
+const TOOL_READS_AT_ONCE = 3;
 /** A rebuild from events starts once they have been quiet this long, and never later than `SETTLE_MOST_MS`. */
 const SETTLE_MS = 1000;
 const SETTLE_MOST_MS = 5000;
@@ -911,7 +911,7 @@ export function botHere(card: BotCardState, needsPerson: boolean): BotHere {
 }
 
 /** The bots line: how many of the bots the page expects run here, and how many wait for the person. */
-export function botsLine(
+function botsLine(
   expected: string[],
   states: Record<string, BotHere> | null,
 ): ReportLine {

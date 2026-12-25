@@ -28,4 +28,3 @@ export function memberCache(
     return p;
   };
 }
-export type MemberCache = ReturnType<typeof memberCache>;

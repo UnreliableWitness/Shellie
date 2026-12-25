@@ -338,7 +338,9 @@ describe('long reads in a brain', () => {
     expect(first.reads[0].stale).toEqual([]);
     const readFile = vi.spyOn(fs, 'readFile');
     const markdown = () =>
-      readFile.mock.calls.map(([f]) => String(f)).filter((f) => /md$/.test(f));
+      readFile.mock.calls
+        .map(([f]) => String(f))
+        .filter((f) => f.endsWith('md'));
     try {
       expect(await brainReads(dir)).toEqual(first);
       expect(markdown()).toEqual([]);

@@ -388,7 +388,7 @@ const testsOf = (found: BuildCheckView[]): Tested[] =>
   found.filter((c): c is Tested => c.what === 'tests' && c.test !== null);
 
 /** What the tests came to after the last round, a part each: "502 tests pass", "no test command in shop-api". */
-export function testsSaid(b: BuildView): string[] {
+function testsSaid(b: BuildView): string[] {
   const tests = testsOf(b.rounds.at(-1)?.check.found ?? []);
   const where = (c: BuildCheckView) =>
     b.repositories.length > 1 ? ` in ${c.repo}` : '';

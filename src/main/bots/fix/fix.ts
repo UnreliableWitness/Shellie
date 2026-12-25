@@ -56,7 +56,7 @@ import { obj } from '../report';
  * A build is tried once: its own failure keeps the mark. This computer's own reasons give it back (`lock.ts`).
  * The run itself is the driver's (`run/driver.ts`).
  */
-export const BUILDS_LOOKED = 30;
+const BUILDS_LOOKED = 30;
 
 export type FixDeps = RunDeps & {
   tracker: {
@@ -237,7 +237,7 @@ export function notTheTeams(
  * The member ids as compared: in lower case (Azure DevOps writes the same id in either case). A list that is read
  * but empty is no list: nobody's pull request can be the team's, and it says the same as one that cannot be read.
  */
-export function teamIds(team: Set<string> | null): Set<string> | null {
+function teamIds(team: Set<string> | null): Set<string> | null {
   if (team === null || team.size === 0) return null;
   return new Set([...team].map((id) => id.toLowerCase()));
 }
@@ -260,7 +260,7 @@ const find = async (
   ).find((b) => b.id === buildOfKey(o.itemId)) ?? null;
 
 /** Whether an object a model said is a fix's report. */
-export const isFixReport = (r: Record<string, unknown>): boolean =>
+const isFixReport = (r: Record<string, unknown>): boolean =>
   typeof r.why === 'string' || r.nothing === true;
 
 const fixOf = (b: BotBuild, more: Partial<FixResult> = {}): FixResult => ({

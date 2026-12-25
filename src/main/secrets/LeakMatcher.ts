@@ -80,7 +80,7 @@ const ROW_MOVES = new Set([0x41, 0x42, 0x45, 0x46, 0x48, 0x64, 0x66]);
  * one again. `at[k]` is where the k-th kept
  * character is in `s`; null when nothing was left out.
  */
-export function readable(s: string): { text: string; at: Int32Array | null } {
+function readable(s: string): { text: string; at: Int32Array | null } {
   if (!NOISE.test(s)) return { text: s, at: null };
   const at = new Int32Array(s.length);
   const parts: string[] = [];

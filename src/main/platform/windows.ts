@@ -93,7 +93,7 @@ export const windowsKillTree: Platform['killTree'] = (pid, kill, done) => {
  * The accounts in `reg query HKCU\Software\Microsoft\OneDrive\Accounts /s`: a `Business<n>` key with a
  * `UserFolder` is a work account (named by `DisplayName`), `Personal` the personal one. Keys without a folder are skipped.
  */
-export function parseOneDriveAccounts(out: string): OneDriveAccount[] {
+function parseOneDriveAccounts(out: string): OneDriveAccount[] {
   const accounts: OneDriveAccount[] = [];
   let key: string | null = null;
   let values: Record<string, string> = {};
@@ -159,7 +159,7 @@ function repairRoots(
 }
 
 /** The `MountPoint` of every key in `reg query HKCU\Software\SyncEngines\Providers\OneDrive /s`: each folder OneDrive syncs. */
-export const parseMountPoints = (out: string): string[] =>
+const parseMountPoints = (out: string): string[] =>
   [...out.matchAll(/^[ \t]+MountPoint[ \t]+REG_\w+[ \t]+(.*)$/gim)]
     .map((m) => m[1].trim())
     .filter((p) => path.win32.isAbsolute(p));

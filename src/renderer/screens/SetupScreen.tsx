@@ -11,7 +11,7 @@ import { TaskTypeIcon } from '../components/TaskTypeIcon';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
 
-export function applySetupEvent(state: SetupState, e: SetupEvent): SetupState {
+function applySetupEvent(state: SetupState, e: SetupEvent): SetupState {
   if (e.type === 'log') return { ...state, log: [...state.log, e.line] };
   if (e.type === 'step') {
     const steps = state.steps.map((s, i) =>

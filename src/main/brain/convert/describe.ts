@@ -103,10 +103,10 @@ export function describeContents(
     if (drawn > 0) parts.push(plural(drawn, 'drawn page'));
     titles = firstLinesAfter(lines, /^## p\.\d+$/).slice(0, 2);
   } else if (e === 'xlsx') {
-    const sheets = lines.filter((l) => /^## /.test(l));
+    const sheets = lines.filter((l) => l.startsWith('## '));
     parts.push(plural(sheets.length, 'sheet'));
     // Data rows: the table lines without header and separator, plus what the converter left out.
-    let rows = lines.filter((l) => /^\| /.test(l)).length - 2 * tables;
+    let rows = lines.filter((l) => l.startsWith('| ')).length - 2 * tables;
     for (const m of markdown.matchAll(/^_(\d+) more rows not shown/gm)) {
       rows += Number(m[1]);
     }
@@ -127,7 +127,7 @@ export function describeContents(
   } else if (e === 'drawio') {
     const pages = headings(/^## /);
     parts.push(plural(pages, 'diagram page'));
-    titles = titlesOf(lines, (l) => /^## /.test(l));
+    titles = titlesOf(lines, (l) => l.startsWith('## '));
   } else if (e === 'xml') {
     // The whole file is one code block: its root element says more than a word count.
     const root = xmlRoot(markdown);

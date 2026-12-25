@@ -28,7 +28,7 @@ import { BOTS_DIR, committedBots, type Committed } from './committed';
  * and a change travels with the brain. Pages are read as committed (`HEAD`), never from the folder: a brain job's
  * agent may write in the folder, but its commits never take `bots/`, so nothing an agent left there can become a job.
  */
-export const RUNNERS_FILE = 'brain/bots.json';
+const RUNNERS_FILE = 'brain/bots.json';
 
 const RunnersSchema = z.object({
   format: z.literal(1),

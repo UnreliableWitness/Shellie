@@ -110,8 +110,11 @@ export async function scanBranch(
       const i = next++;
       const repoPath = repoPaths[i];
       try {
+        const onDisk = await checkoutsOn(repoPath, branch);
+        // A registered repo whose folder is gone: git could only fail there, on every scan.
+        if (!onDisk && !(await pathExists(repoPath))) continue;
         const found =
-          (await checkoutsOn(repoPath, branch)) ??
+          onDisk ??
           (await git.worktreeList(repoPath))
             .filter((wt) => wt.branch === branch)
             .map((wt) => wt.path);

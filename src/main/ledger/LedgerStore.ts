@@ -89,6 +89,7 @@ export class LedgerStore {
   async prepareHashes(): Promise<void> {
     const load = this.loads;
     let n = 0;
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: records can come in while the loop waits
     for (const id of [...this.byId.keys()]) {
       if (n++ % 500 === 0) await tick();
       if (load !== this.loads) return;

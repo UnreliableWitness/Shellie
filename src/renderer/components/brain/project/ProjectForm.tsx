@@ -13,7 +13,7 @@ import { trackBrain } from '../brainActions';
 import { SaveRefused } from './SaveRefused';
 
 /** Why an account's name cannot be added, in the form's words; null when it can. */
-export function accountProblem(name: string, listed: string[]): string | null {
+function accountProblem(name: string, listed: string[]): string | null {
   const n = name.trim();
   if (!n) return null;
   // The page's own rule (`signIns` in projectPages): a name, never a token.

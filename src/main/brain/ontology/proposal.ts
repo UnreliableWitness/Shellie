@@ -41,11 +41,11 @@ export type ProposalRead =
  * A proposal's id: a hash of the file's text. The agent writes its `at`, which a new proposal may repeat; the id
  * changes with any change to the file.
  */
-export const proposalId = (text: string) =>
+const proposalId = (text: string) =>
   createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
 
 /** What a person reads about a proposal file that is there but cannot be used. */
-export const PROPOSAL_UNREADABLE =
+const PROPOSAL_UNREADABLE =
   'The proposal Shellie wrote cannot be read. Propose again.';
 
 /** The waiting proposal: none, a valid one, or a file that is there but not usable (with one plain sentence). */

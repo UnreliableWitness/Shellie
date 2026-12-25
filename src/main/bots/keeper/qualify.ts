@@ -3,8 +3,8 @@ import { keeperPrKey } from '../../../shared/botKeeper';
 import type { ItemPullRequest } from '../../../shared/botTracker';
 
 /** A real discussion: this many comments, from this many people. */
-export const DISCUSSION_COMMENTS = 4;
-export const DISCUSSION_PEOPLE = 2;
+const DISCUSSION_COMMENTS = 4;
+const DISCUSSION_PEOPLE = 2;
 
 /** How much a closed item's comments are a discussion. A comment a bot wrote in someone's name is nobody's word. */
 export function discussionOf(comments: { author: string; text: string }[]): {

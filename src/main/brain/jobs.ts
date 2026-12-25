@@ -43,7 +43,7 @@ const JOB_TIMEOUT_MS = 600_000;
 const WRITE_TIMEOUT_MS = 1_200_000;
 
 /** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
-export const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
+const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
 
 function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   return [

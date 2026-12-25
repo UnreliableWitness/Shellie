@@ -6,15 +6,15 @@ import { AgentSetupLine, JobFailure } from '../JobFailure';
 import type { BrainAgent, BrainJob } from '../../../../shared/brain';
 
 /** What the pass reads and what such a pass cost before on this brain. */
-export const RELATE_READS =
+const RELATE_READS =
   "An agent reads each part's README, manifest files and top-level folders, from the folders on this computer, and suggests roles, what each is for, needs and relations. Nothing is saved until you save a part.";
 
 /** What the cost line is made of (the owner's rule: a screen says what its tokens and cost are). */
-export const RELATE_COST_HELP =
+const RELATE_COST_HELP =
   "The tokens are everything the agent used on the last pass on this brain (input, output and cache), as Shellie's cost ledger recorded them on this computer. The cost is those tokens priced with Shellie's rate table, in euros. A new pass costs about as much, more with more or larger parts.";
 
 /** The cost line: what the last pass on this brain cost here, or that there is no figure yet. */
-export const lastPassWords = (last: RelateStatus['lastPass']): string =>
+const lastPassWords = (last: RelateStatus['lastPass']): string =>
   last
     ? `The last one on this brain cost ${eur(last.costEur)} (${compact(last.tokens)} tokens).`
     : 'No figure yet.';

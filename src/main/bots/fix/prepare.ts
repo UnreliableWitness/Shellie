@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { FIX_LIMITS, fixRef, isFixProtected } from '../../../shared/botFix';
@@ -310,6 +309,3 @@ async function nestedGit(root: string): Promise<boolean> {
   }
   return false;
 }
-
-export const fixFolderExists = (root: string): boolean =>
-  fs.existsSync(path.join(root, 'work', '.git'));

@@ -3,7 +3,7 @@ import type { SkyPart } from './skyLayout';
 /** Half a card's greatest width and height in px, as `sky.css` draws it. */
 export const CARD_HALF = { x: 88, y: 30 };
 /** From the lowest card near the middle to the card that counts the rest, centre to centre. */
-export const MORE_STEP = 56;
+const MORE_STEP = 56;
 /** Room kept beyond the outermost chapters for their names, and at the sides. */
 const NAME_ROOM = 26;
 const SIDE_ROOM = 8;

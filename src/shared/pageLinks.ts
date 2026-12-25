@@ -97,8 +97,6 @@ export const PageLinksFileSchema = z
   })
   .passthrough();
 export type PageLinksFile = z.infer<typeof PageLinksFileSchema>;
-export type PageLinkReason = z.infer<typeof ReasonSchema>;
-export type PageLinksPass = z.infer<typeof PassSchema>;
 
 /** At most this many characters in a link's reason or quote, and in an unsure question's reason. */
 export const MAX_LINK_TEXT = 200;

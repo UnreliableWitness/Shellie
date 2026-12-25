@@ -41,7 +41,7 @@ export function botArgs(model: string, project: string): string[] {
  * "Free usage limit reached", which is only in OpenCode's own log). Without this the run held its item for the
  * whole `timeoutMs` and the item took the blame.
  */
-export const QUIET_MS = 4 * 60_000;
+const QUIET_MS = 4 * 60_000;
 const wentQuietOf = (agent: string): string =>
   `${agent} went quiet: the model may be unreachable or out of usage`;
 

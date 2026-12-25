@@ -49,7 +49,7 @@ const API = 'api-version=7.1';
 /** An Azure DevOps id (a project's, a repository's). */
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The most teams of a project whose members are read. */
-export const TEAMS_READ = 20;
+const TEAMS_READ = 20;
 const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
 const FIELDS = [
   'System.Id',
@@ -266,9 +266,8 @@ export const CODE_READ_DENIED =
 export const BUILD_READ_DENIED =
   'The token cannot read builds (needs Build: Read)';
 
-export const WIKI_READ_DENIED =
-  'The token cannot read the wiki (needs Wiki: Read)';
-export const WIKI_WRITE_DENIED =
+const WIKI_READ_DENIED = 'The token cannot read the wiki (needs Wiki: Read)';
+const WIKI_WRITE_DENIED =
   'The token cannot change the wiki (needs Wiki: Read & write)';
 
 export const CODE_WRITE_DENIED =
@@ -369,7 +368,7 @@ type RawWorkItem = { id: number; fields: Json; _links?: Json };
 type RawState = { name?: string; color?: string; category?: string };
 
 /** A state as Azure DevOps words it: `category` is Proposed, InProgress, Resolved, Completed or Removed. */
-export type AdoStateMeta = {
+type AdoStateMeta = {
   name: string;
   color: string | null;
   category: string | null;

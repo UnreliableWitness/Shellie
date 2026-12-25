@@ -70,10 +70,7 @@ type Claim = {
 const handleOf = (c: Pick<Claim, 'ref' | 'tag'>) => `${c.ref}@${c.tag}`;
 
 /** The bots' statuses on a pull request's commits as marks, `botId`'s or every bot's, oldest commit first. */
-export function prStatusMarks(
-  commits: PrCommit[],
-  botId: string | null,
-): BotPrMark[] {
+function prStatusMarks(commits: PrCommit[], botId: string | null): BotPrMark[] {
   return commits.flatMap((c) =>
     c.statuses.flatMap((s): BotPrMark[] => {
       if (!s.context.startsWith(`${PR_GENRE}/`)) return [];

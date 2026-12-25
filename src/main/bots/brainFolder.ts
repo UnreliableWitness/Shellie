@@ -11,7 +11,7 @@ import { botWayPage, waysText, type GivenWay } from '../brain/ways/offer';
  * Copies the `.md` files of `from`, folders and all, to `to`; a folder that cannot be read is skipped, and so is a file
  * of `from` itself that `skip` names.
  */
-export async function copyMarkdown(
+async function copyMarkdown(
   from: string,
   to: string,
   skip: (name: string) => boolean | Promise<boolean> = () => false,

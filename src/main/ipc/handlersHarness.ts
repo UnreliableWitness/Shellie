@@ -43,14 +43,14 @@ import { createHandlers, type Services } from './handlers';
 
 export type Finished = Extract<SetupEvent, { type: 'finished' }>;
 
-export type Broadcast = { event: keyof Events; payload: unknown };
+type Broadcast = { event: keyof Events; payload: unknown };
 
 /** Waits on a terminal's spawn, output or exit: a shell takes seconds to start or end on a Windows runner. */
 export const PTY_WAIT = { timeout: 10_000 };
 
 export const allTerminals: TerminalManager[] = [];
 
-export const servers: AdoServer[] = [];
+const servers: AdoServer[] = [];
 
 export const connDirs: string[] = [];
 

@@ -26,8 +26,8 @@ import {
 type Git = Pick<GitClient, 'run'>;
 
 /** The questions a person may give with Propose again. */
-export const MAX_QUESTIONS = 5;
-export const MAX_QUESTION_LENGTH = 200;
+const MAX_QUESTIONS = 5;
+const MAX_QUESTION_LENGTH = 200;
 
 /** The brain's own module: the slug of its name, `brain` when that is empty or would be one of Shellie's modules. */
 export function ownModuleName(brainName: string): string {

@@ -95,7 +95,9 @@ describe('BrainWays: what is drawn again', () => {
       fireEvent.click(
         screen.getAllByRole('button', { name: button })[0] as HTMLElement,
       );
-      const box = screen.getByRole('textbox', { name: 'Ends well when' });
+      const box = await screen.findByRole('textbox', {
+        name: 'Ends well when',
+      });
       await userEvent.click(box);
       drawn.length = 0;
       await userEvent.type(box, 'abcdefghij');

@@ -28,11 +28,12 @@ export const QUERIES = [
   {
     name: 'exceptions',
     about:
-      'exception signatures (type|source|channel|message with ids as #); problemId is not used because it changes every release',
+      'exception signatures (type|source|channel|message with ids as #, then |reason when the app sent one: why a stored token could not be decrypted); problemId is not used because it changes every release',
     kql: `exceptions
 | extend source = tostring(customDimensions.source), channel = tostring(customDimensions.channel)
 | extend msg = replace_regex(substring(coalesce(outerMessage, innermostMessage), 0, 160), ${NORMALISE}, "#")
-| extend sig = strcat(type, "|", source, "|", channel, "|", msg)
+| extend reason = replace_regex(substring(tostring(customDimensions.reason), 0, 80), ${NORMALISE}, "#")
+| extend sig = strcat(type, "|", source, "|", channel, "|", msg, iff(isempty(reason), "", strcat("|", reason)))
 | summarize last24h = countif(timestamp > recent), sessions24h = dcountif(session_Id, timestamp > recent),
     before = countif(timestamp <= recent), sessionsBefore = dcountif(session_Id, timestamp <= recent),
     users = dcount(user_Id), versions = make_set(application_Version, 8), firstSeen = min(timestamp), lastSeen = max(timestamp)
@@ -88,32 +89,67 @@ export const QUERIES = [
   {
     name: 'operations',
     about:
-      'ipc.ms and git.ms per op from the pre-aggregated 10-minute metrics: calls, failed calls, mean and max ms (both leave out 10-minute buckets that held a sleep)',
+      'ipc.ms and git.ms per op from the pre-aggregated 10-minute metrics: calls, failed calls (outcome failed or timeout) with their error classes, mean and max ms (both leave out 10-minute buckets that held a sleep); expected = git misses the caller takes as an answer (a branch already gone or still checked out, a path not in the revision, a missing remote), not failures',
     kql: `customMetrics | where name in ("ipc.ms", "git.ms")
-| extend op = tostring(customDimensions.op), failed = tostring(customDimensions.outcome) != "ok", r = timestamp > recent,
-    awake = valueMax <= ${SLEEP_MS}
+| extend op = tostring(customDimensions.op), outcome = tostring(customDimensions.outcome),
+    errorClass = tostring(customDimensions.errorClass), r = timestamp > recent, awake = valueMax <= ${SLEEP_MS}
+| extend failed = outcome in ("failed", "timeout"), expected = outcome == "expected"
 | summarize calls24h = sumif(valueCount, r), failed24h = sumif(valueCount, r and failed),
+    expected24h = sumif(valueCount, r and expected),
     ms24h = sumif(valueSum, r and awake), n24h = sumif(valueCount, r and awake), max24h = maxif(valueMax, r and awake),
     callsBefore = sumif(valueCount, not(r)), failedBefore = sumif(valueCount, not(r) and failed),
+    expectedBefore = sumif(valueCount, not(r) and expected),
+    failedClasses = make_set_if(errorClass, failed and isnotempty(errorClass), 12),
     msBefore = sumif(valueSum, not(r) and awake), nBefore = sumif(valueCount, not(r) and awake),
     maxBefore = maxif(valueMax, not(r) and awake)
     by name, op
 | extend mean24h = iff(n24h > 0, round(ms24h / n24h), real(null)),
     meanBefore = iff(nBefore > 0, round(msBefore / nBefore), real(null))
 | order by ms24h desc, msBefore desc
-| project name, op, calls24h, mean24h, max24h, failed24h, callsBefore, meanBefore, maxBefore, failedBefore
+| project name, op, calls24h, mean24h, max24h, failed24h, expected24h, callsBefore, meanBefore, maxBefore, failedBefore,
+    expectedBefore, failedClasses
+| take 30`,
+  },
+  {
+    name: 'git-failures',
+    about:
+      'git.ms calls that failed or timed out, by op, error class (branch-in-use, not-found, no-remote, ebusy, not-a-worktree, not-a-repo, no-folder, bad-revision, permission, no, timeout, other), version and OS; totals per op are in operations. worktree remove is one sample per removal: ebusy there is a folder Windows still holds, which cleanup tries again every few minutes (see worktree-cleanup), not by itself a bug; not-a-worktree there, since 2026-12-25, is a bug (cleanup no longer asks git about a folder git let go of)',
+    kql: `customMetrics | where name == "git.ms"
+| extend op = tostring(customDimensions.op), outcome = tostring(customDimensions.outcome),
+    errorClass = tostring(customDimensions.errorClass), r = timestamp > recent, ${OS}
+| where outcome in ("failed", "timeout")
+| summarize failed24h = sumif(valueCount, r), failedBefore = sumif(valueCount, not(r)), sessions = dcount(session_Id),
+    lastSeen = max(timestamp) by op, errorClass, application_Version, os
+| order by failed24h desc, failedBefore desc
+| take 40`,
+  },
+  {
+    name: 'worktree-cleanup',
+    about:
+      'what became of worktree removals that failed at Finish, by error code: cleanup.deferred = left to the background retry, cleanup.done = a later retry removed it (attempts in all, minutes since Finish), cleanup.gaveUp = still there after a day, or the retries stopped (reason). deferred followed by done is the retry working; gaveUp, or far more deferred than done, is a removal that never succeeds',
+    kql: `customEvents | where name in ("cleanup.deferred", "cleanup.done", "cleanup.gaveUp")
+| extend code = tostring(customDimensions.code), reason = tostring(customDimensions.reason),
+    attempts = todouble(customMeasurements.attempts), minutes = todouble(customMeasurements.minutes), ${OS}
+| summarize last24h = countif(timestamp > recent), before = countif(timestamp <= recent), sessions = dcount(session_Id),
+    attemptsP50 = percentile(attempts, 50), attemptsMax = max(attempts), minutesP50 = percentile(minutes, 50),
+    minutesMax = max(minutes), versions = make_set(application_Version, 6), lastSeen = max(timestamp)
+    by name, code, reason, os
+| order by last24h desc, before desc
 | take 30`,
   },
   {
     name: 'startup-and-setup',
     about:
-      'app.started and setup.finished per version and OS (ms), failed setups with the failing step',
+      'app.started and setup.finished per version and OS (ms); for setup.finished, n and failed count every run, nFirst and failedFirst only first runs (a retry of a failed setup sends its own setup.finished, so failed / n overstates the rate: use failedFirst / nFirst), failedSteps names the kind of the step that failed',
     kql: `customEvents | where name in ("app.started", "setup.finished")
 | extend ready = todouble(customMeasurements.readyMs), visible = todouble(customMeasurements.visibleMs),
-    dur = todouble(customMeasurements.durationMs), ok = tostring(customDimensions.ok), step = tostring(customDimensions.kind), ${OS}
+    dur = todouble(customMeasurements.durationMs), ok = tostring(customDimensions.ok), step = tostring(customDimensions.failedStep),
+    retry = tostring(customDimensions.retry), ${OS}
 | summarize n = count(), last24h = countif(timestamp > recent), readyP50 = percentile(ready, 50), readyP95 = percentile(ready, 95),
     visibleP95 = percentile(visible, 95), durationP50 = percentile(dur, 50), durationP95 = percentile(dur, 95),
-    failed = countif(ok == "false"), failedSteps = make_set_if(step, ok == "false", 8), lastSeen = max(timestamp)
+    failed = countif(ok == "false"), nFirst = countif(name == "setup.finished" and retry != "true"),
+    failedFirst = countif(ok == "false" and retry != "true"),
+    failedSteps = make_set_if(step, ok == "false" and step != "none", 8), lastSeen = max(timestamp)
     by name, application_Version, os
 | order by lastSeen desc
 | take 30`,

@@ -144,7 +144,7 @@ export function workItemTexts(item: ItemDetails): string[] {
 }
 
 /** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
-export function inside(base: string, rel: string): string | null {
+function inside(base: string, rel: string): string | null {
   if (!rel || path.isAbsolute(rel) || rel.includes('\0')) return null;
   const file = path.resolve(base, rel);
   try {

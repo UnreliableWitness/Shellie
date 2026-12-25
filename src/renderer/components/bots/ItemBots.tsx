@@ -44,7 +44,7 @@ export function useStartableBotsOf(
 const NO_BOTS: StartableBot[] = [];
 
 /** What a bot does with an item that has no task here. */
-export const useBotOnItem = (
+const useBotOnItem = (
   connectionId: string,
   item: BotTarget,
 ): BotOnItem | null => {

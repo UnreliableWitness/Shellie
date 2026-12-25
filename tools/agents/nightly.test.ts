@@ -322,6 +322,60 @@ describe('nightly telemetry', () => {
       }),
     ).toEqual([{ op: 'diff', mean: 910, versions: ['1.90.0'] }]);
   });
+  const kqlOf = (name: string) => {
+    const q = QUERIES.find((x) => x.name === name);
+    if (!q) throw new Error(`no query ${name}`);
+    return q.kql;
+  };
+  it('every query has its own name and says what it measures', () => {
+    expect(new Set(QUERIES.map((q) => q.name)).size).toBe(QUERIES.length);
+    expect(QUERIES.every((q) => q.about.length > 20)).toBe(true);
+  });
+  it('setup failures name the failing step and count first runs apart from retries (#564)', () => {
+    const kql = kqlOf('startup-and-setup');
+    // setup.finished sends ok, retry and failedStep (src/main/tasks/taskSetup.ts); it has no `kind`
+    expect(kql).toContain('customDimensions.failedStep');
+    expect(kql).toContain('customDimensions.retry');
+    expect(kql).not.toContain('customDimensions.kind');
+    expect(kql).toContain(
+      'nFirst = countif(name == "setup.finished" and retry != "true")',
+    );
+    expect(kql).toContain(
+      'failedFirst = countif(ok == "false" and retry != "true")',
+    );
+    expect(kql).toContain('make_set_if(step, ok == "false" and step != "none"');
+  });
+  it('an exception signature ends with the reason, only when there is one (#516)', () => {
+    const kql = kqlOf('exceptions');
+    expect(kql).toContain('tostring(customDimensions.reason)');
+    expect(kql).toContain(
+      'sig = strcat(type, "|", source, "|", channel, "|", msg, iff(isempty(reason), "", strcat("|", reason)))',
+    );
+  });
+  it('operations keep expected git misses out of the failed counts (#498)', () => {
+    const kql = kqlOf('operations');
+    expect(kql).toContain('failed = outcome in ("failed", "timeout")');
+    expect(kql).toContain('expected = outcome == "expected"');
+    expect(kql).toContain('customDimensions.errorClass');
+    expect(kql).not.toContain('!= "ok"');
+    expect(kql).toMatch(/project [^|]*expected24h[^|]*failedClasses/);
+  });
+  it('git failures are split by error class and version, and leftover removals by what became of them (#498)', () => {
+    const git = kqlOf('git-failures');
+    expect(git).toContain('customDimensions.errorClass');
+    expect(git).toContain('where outcome in ("failed", "timeout")');
+    expect(git).toMatch(/by op, errorClass, application_Version, os/);
+    expect(QUERIES.find((q) => q.name === 'git-failures')?.about).toContain(
+      'ebusy',
+    );
+    const cleanup = kqlOf('worktree-cleanup');
+    expect(cleanup).toContain(
+      'name in ("cleanup.deferred", "cleanup.done", "cleanup.gaveUp")',
+    );
+    expect(cleanup).toContain('customDimensions.code');
+    expect(cleanup).toContain('customMeasurements.attempts');
+    expect(cleanup).toMatch(/by name, code, reason, os/);
+  });
   it('a failing query is reported in place and the others still run', async () => {
     const seen: string[] = [];
     const result = await collectTelemetry({

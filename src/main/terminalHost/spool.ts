@@ -13,7 +13,7 @@ import type { SpooledRequest } from '../usage/UsageReceiver';
 import { header, listenWithRetry, USAGE_BODY_LIMIT } from '../usage/wire';
 
 const SPOOLED = new Set(['/v1/logs', '/v1/metrics', '/v1/attention']);
-export const RESTARTING = 'Shellie is restarting; try again in a moment.';
+const RESTARTING = 'Shellie is restarting; try again in a moment.';
 
 /** Written whole under a `.tmp` name, then renamed: the replay reads only `.json`, so never half a request. */
 async function keep(
@@ -26,7 +26,7 @@ async function keep(
 }
 
 /** Whether the folder holds spooled requests. */
-export async function hasSpooled(dir: string): Promise<boolean> {
+async function hasSpooled(dir: string): Promise<boolean> {
   const names = await readdir(dir).catch(() => [] as string[]);
   return names.some((n) => n.endsWith('.json'));
 }

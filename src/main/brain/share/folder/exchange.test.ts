@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sleep } from '../../../async';
 import { GitError, type GitClient } from '../../../services/GitClient';
 import { MERGE_MESSAGE } from '../../brainCommits';
 import {
@@ -496,6 +497,8 @@ describe('uncommitted files', () => {
     await commit(b, 'wiki/ignored.md', 'from b\n');
     await sync(b);
     await write(a, 'wiki/ignored.md', 'mine\n');
+    // git calls not answered yet: one still running when the sync ends holds the folder (EBUSY on Windows)
+    let running = 0;
     const broken = {
       ...a,
       git: {
@@ -503,10 +506,17 @@ describe('uncommitted files', () => {
           cwd: string,
           args: string[],
           o?: Parameters<GitClient['run']>[2],
-        ) =>
-          args[0] === 'reset'
-            ? Promise.reject(new Error('disk on fire'))
-            : git.run(cwd, args, o),
+        ) => {
+          if (args[0] === 'reset')
+            return Promise.reject(new Error('disk on fire'));
+          running++;
+          // the line's side of a comparison answers late, as on a slow disk: the other side has failed by then
+          const late = args[0] === 'rev-parse' && args[1] === '--verify';
+          return git
+            .run(cwd, args, o)
+            .finally(() => (late ? sleep(50) : undefined))
+            .finally(() => running--);
+        },
       },
     };
     await expect(
@@ -516,6 +526,7 @@ describe('uncommitted files', () => {
         mayStillSend: allow,
       }),
     ).rejects.toThrow('disk on fire');
+    expect(running).toBe(0);
     expect(await read(a, 'wiki/ignored.md')).toBe('mine\n');
     expect(await asideFiles(a)).toEqual([]);
   });

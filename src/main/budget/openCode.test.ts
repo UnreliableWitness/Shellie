@@ -1003,12 +1003,16 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
     db.exec(
       'CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)',
     );
+    // Prepared once: the 1,201 sessions of the allSessions test each prepared their own.
+    const insertSession = db.prepare(
+      `INSERT INTO session VALUES (${Array.from({ length: withParent ? 9 : 8 }, () => '?').join(', ')})`,
+    );
     const session = (
       id: string,
       updated: number,
       o: { parent?: string; title?: string; dir?: string } = {},
     ) => {
-      const values = [
+      insertSession.run(
         id,
         'p',
         ...(withParent ? [o.parent ?? null] : []),
@@ -1018,10 +1022,13 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
         '1',
         1,
         updated,
-      ];
-      db.prepare(
-        `INSERT INTO session VALUES (${values.map(() => '?').join(', ')})`,
-      ).run(...values);
+      );
+    };
+    /** Many writes as one transaction: each on its own is a commit to disk, 1,201 of them took the Windows runner a minute. */
+    const atOnce = (write: () => void) => {
+      db.exec('BEGIN');
+      write();
+      db.exec('COMMIT');
     };
     let n = 0;
     const say = (
@@ -1053,7 +1060,7 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
           ),
       );
     };
-    return { file, session, say, close: () => db.close() };
+    return { file, session, say, atOnce, close: () => db.close() };
   };
   const call = (tool: string, input: Record<string, unknown>) => ({
     type: 'tool',
@@ -1211,8 +1218,10 @@ describe('OpenCodeReader.sessionWork and sessionIds', () => {
   });
 
   it('allSessions reads more sessions than one query takes, a database without parent_id, and none without one', () => {
-    const { file, session, say, close } = makeDb(false);
-    for (let i = 0; i < 1201; i++) session(`ses_${i}`, 100);
+    const { file, session, say, atOnce, close } = makeDb(false);
+    atOnce(() => {
+      for (let i = 0; i < 1201; i++) session(`ses_${i}`, 100);
+    });
     say('ses_1200', 'user', 100, ['Last']);
     close();
     const all = new OpenCodeReader(file).allSessions();

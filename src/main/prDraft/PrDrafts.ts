@@ -136,6 +136,7 @@ export class PrDrafts {
         ac.abort();
         this.running.delete(k);
       }
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: the loop deletes from the map
     for (const k of [...this.drafts.keys()])
       if (k.startsWith(p)) this.drafts.delete(k);
   }

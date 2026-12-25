@@ -37,10 +37,10 @@ import type { Lock } from './lock';
  * Whether a bot may run at all (switched on, the model tested, room under the day's limit) is the scheduler's
  * (`nextStep`); the day's ceiling while a run goes is the agent call's (`withCeiling` in `startBots.ts`).
  */
-export const RUN_TIMEOUT_MS = 10 * 60_000;
+const RUN_TIMEOUT_MS = 10 * 60_000;
 export const WRONG_MODEL = 'Another model answered than the one you chose';
 export const STOPPED = 'Stopped';
-export const DRAFT_NOT_POSTED =
+const DRAFT_NOT_POSTED =
   'A try of a draft cannot be posted. Save the draft for the team first.';
 const SAID = 'The bot said its report instead of writing the file';
 
@@ -49,7 +49,7 @@ export class SetupFailure extends Error {}
 /** None of the repositories the bot needs could be read: other bots may do without them, so only this one rests. */
 export class RepositoryUnread extends SetupFailure {}
 /** A setup failure of the agent itself: it is the model's the run went with. */
-export class AgentFailure extends SetupFailure {}
+class AgentFailure extends SetupFailure {}
 export class ItemFailure extends Error {}
 /**
  * The target is not this run's any more (closed, or taken by someone, while the agent read), found before anything was
@@ -117,7 +117,7 @@ export type BotResult = {
   runId: string | null;
 };
 
-export type AgentCall = (o: {
+type AgentCall = (o: {
   /** The run this call is of: what it prints is kept under it. */
   runId: string;
   model: string;
@@ -154,7 +154,7 @@ export type Folder = { work: string; out: string; notes?: string[] };
 /** What a bot's report came to. `notes` are what the person should know about the run. */
 export type Made = { notes: string[] };
 /** What a post wrote, for the run record. */
-export type Posted = { record?: Partial<BotRun>; notes?: string[] };
+type Posted = { record?: Partial<BotRun>; notes?: string[] };
 /** Where a target is: the job without what only a run needs. */
 export type Where = Pick<BotJob, 'place' | 'itemId' | 'repo'>;
 
@@ -340,7 +340,7 @@ export function newRun(
 }
 
 /** Ends the run record with what it used. */
-export async function end(
+async function end(
   d: Pick<RunDeps, 'now' | 'usage' | 'store'>,
   o: { project: string },
   run: BotRun,

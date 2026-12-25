@@ -8,7 +8,7 @@ import { identityParts } from '../../shared/remoteIdentity';
 import { isInside, samePath } from '../paths';
 
 /** The folder under the data folder that holds every project's fetched repositories. */
-const WORKSPACES = 'workspaces';
+export const WORKSPACES = 'workspaces';
 const PROJECT_MAX = 24;
 const REPOSITORY_MAX = 40;
 // Short: a Windows path holds the data folder, workspaces, the project, tasks, the task, the repository and its files.

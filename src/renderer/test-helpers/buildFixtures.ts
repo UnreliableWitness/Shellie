@@ -632,13 +632,6 @@ export const sampleBuilding = (
   };
 };
 
-/** A build of a newer Shellie: it cannot be shown, and nothing else is built. */
-export const newerBuilding = (): BuildingView =>
-  sampleBuilding([], {
-    newer:
-      'A newer Shellie began a build here that this one cannot read. Update Shellie to see it; until then nothing else is built.',
-  });
-
 /** The bots of a project whose Implementer has these builds, with the runs that found their items clear. */
 export const buildingView = (...names: BuildSample[]) => {
   const builds = names.map((n, i) =>

@@ -269,7 +269,7 @@ function merge3<T>(
  * save. Commands compare exactly (order counts). Run commands merge per run name: two people adding or changing
  * different runs both keep theirs. `pageGone`: there is no page to keep anything of.
  */
-export function mergeSettings(
+function mergeSettings(
   label: string,
   base: PageSettings | null,
   now: PageSettings | null,

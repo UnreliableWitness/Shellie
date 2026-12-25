@@ -59,7 +59,7 @@ export { FIRST_AT, ONTOLOGY_RETRY_MS };
  * run. Not when it failed before the agent ran, ran out of time, hit a usage or rate limit, the agent program is
  * missing or not signed in, or its model is not offered: those say nothing about the pages.
  */
-export function failedOnItsPages(
+function failedOnItsPages(
   job: Pick<BrainJob, 'failedIn' | 'error' | 'reason'>,
 ) {
   if (job.failedIn === 'output') return true;
@@ -118,7 +118,7 @@ function since(r: OntologyRecord): string | null {
  * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`, or at Shellie's page paths,
  * which the agents are denied) nor the ways of working (denied too), which count as tagged.
  */
-export async function taggablePages(dir: string): Promise<string[]> {
+async function taggablePages(dir: string): Promise<string[]> {
   return (await readPages(dir))
     .filter(
       (p) => p.path !== 'wiki/index.md' && !isShelliePage(p) && !isWayPage(p),

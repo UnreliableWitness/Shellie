@@ -84,7 +84,7 @@ function repoOfIssue(i: RestIssue): { owner: string; name: string } | null {
  * An issue as a bot reads it; null for a pull request or an answer without its dates. Its revision is its
  * `updated_at` in milliseconds: every label, comment or edit moves it. Its state is Open or Closed (no board read).
  */
-export function botItemOf(repo: string, i: RestIssue): BotItem | null {
+function botItemOf(repo: string, i: RestIssue): BotItem | null {
   const rev = Date.parse(i.updated_at ?? '');
   if (i.pull_request || !Number.isFinite(rev) || !i.created_at || !i.updated_at)
     return null;

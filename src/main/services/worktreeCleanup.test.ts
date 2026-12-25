@@ -2,13 +2,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type {
   DiscardedCleanup,
   PendingCleanup,
@@ -388,6 +389,257 @@ describe('removeWorkspace', () => {
     expect(left).toBeNull();
     expect(existsSync(wt)).toBe(false);
     expect(await real.branchExists(repo, 'feature/x')).toBe(false);
+  });
+});
+
+/**
+ * A task's worktree as git leaves it when a process holds a file there (#498): what git could not delete, no `.git`
+ * file and no registration. Under a data folder reached through a link, as the temp folder is on macOS.
+ */
+function letGo(name = 'api', keepDotGit = false) {
+  const root = mkdtempSync(path.join(tmpdir(), 'shellie-letgo-'));
+  const repo = makeRepo();
+  const folder = path.join(root, 'workspaces', 'p', 'tasks', 't');
+  const wt = path.join(folder, name);
+  mkdirSync(folder, { recursive: true });
+  git(repo, 'worktree', 'add', '-q', '-b', 'feature/x', wt);
+  mkdirSync(path.join(wt, 'bin'));
+  writeFileSync(path.join(wt, 'bin', 'held.dll'), 'x');
+  // Git stops deleting at the first entry it cannot delete, so the `.git` file may still be there.
+  if (keepDotGit)
+    rmSync(path.join(repo, '.git', 'worktrees'), { recursive: true });
+  else rmSync(path.join(wt, '.git'));
+  git(repo, 'worktree', 'prune');
+  const client = new GitClient();
+  const run = vi.spyOn(client, 'run');
+  return {
+    root,
+    repo,
+    folder,
+    wt,
+    client,
+    target: {
+      workspaceId: 'home',
+      repoPath: repo,
+      worktreePath: wt,
+      branch: 'feature/x',
+    },
+    /** How often git was asked to remove a worktree. */
+    removals: () =>
+      run.mock.calls.filter(([, args]) => args.includes('remove')).length,
+  };
+}
+
+describe('removeWorkspace: a task folder’s worktree git already let go of (#498)', () => {
+  it('deletes the folder by hand, without asking git to remove what it no longer knows', async () => {
+    const f = letGo();
+    const left = await removeWorkspace(f.client, f.target, {
+      now: () => T0,
+      root: f.root,
+    });
+    expect(left).toBeNull();
+    expect(existsSync(f.wt)).toBe(false);
+    expect(existsSync(f.folder)).toBe(false);
+    expect(f.removals()).toBe(0);
+    expect(await f.client.branchExists(f.repo, 'feature/x')).toBe(false);
+  });
+
+  it('deletes it also when git stopped before the .git file: it names a worktree the repository no longer has', async () => {
+    const f = letGo('api', true);
+    expect(existsSync(path.join(f.wt, '.git'))).toBe(true);
+    const left = await removeWorkspace(f.client, f.target, {
+      now: () => T0,
+      root: f.root,
+    });
+    expect(left).toBeNull();
+    expect(existsSync(f.wt)).toBe(false);
+    expect(f.removals()).toBe(0);
+  });
+
+  it('stays a leftover with the fs code while a process holds a file, and goes once it is free', async () => {
+    const f = letGo();
+    const left = await removeWorkspace(f.client, f.target, {
+      now: () => T0,
+      root: f.root,
+      removeTree: async () => {
+        throw errno('EBUSY', 'EBUSY: resource busy or locked');
+      },
+    });
+    expect(left).toMatchObject({ code: 'EBUSY', attempts: 1 });
+    expect(left!.error).toContain('Could not delete');
+    expect(existsSync(path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+    expect(await f.client.branchExists(f.repo, 'feature/x')).toBe(true);
+    expect(
+      await removeWorkspace(f.client, f.target, {
+        now: () => T0,
+        root: f.root,
+      }),
+    ).toBeNull();
+    expect(existsSync(f.wt)).toBe(false);
+    expect(f.removals()).toBe(0);
+  });
+
+  it('deletes what git leaves when it lets go during this very removal', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'shellie-letgo-'));
+    const repo = makeRepo();
+    const wt = path.join(root, 'workspaces', 'p', 'tasks', 't', 'api');
+    mkdirSync(path.dirname(wt), { recursive: true });
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature/x', wt);
+    const client = new GitClient();
+    let asked = 0;
+    // Git on a held folder: it deletes what it can, drops the registration and fails.
+    vi.spyOn(client, 'worktreeRemove').mockImplementation(async () => {
+      asked++;
+      rmSync(path.join(wt, '.git'));
+      git(repo, 'worktree', 'prune');
+      throw new GitError(
+        ['worktree', 'remove'],
+        `error: failed to delete '${wt}': Permission denied`,
+        255,
+      );
+    });
+    const target = {
+      workspaceId: 'home',
+      repoPath: repo,
+      worktreePath: wt,
+      branch: 'feature/x',
+    };
+    const held = await removeWorkspace(client, target, {
+      now: () => T0,
+      root,
+      removeTree: async () => {
+        throw errno('EPERM');
+      },
+    });
+    expect(held).toMatchObject({ code: 'EPERM' });
+    expect(existsSync(wt)).toBe(true);
+    expect(await removeWorkspace(client, target, { now: () => T0, root })).toBe(
+      null,
+    );
+    expect(existsSync(wt)).toBe(false);
+    expect(asked).toBe(1);
+  });
+
+  /** Runs the removal and says whether `file` survived; git's own refusal is what comes back. */
+  const kept = async (
+    f: ReturnType<typeof letGo>,
+    file: string,
+    root = f.root,
+  ) => {
+    const left = await removeWorkspace(f.client, f.target, {
+      now: () => T0,
+      root,
+    });
+    expect(left).toMatchObject({ code: 'git' });
+    return existsSync(file);
+  };
+
+  it('never deletes a folder that has a .git entry: it may be a live checkout', async () => {
+    const f = letGo();
+    writeFileSync(path.join(f.wt, '.git'), 'gitdir: /somewhere/else\n');
+    expect(await kept(f, path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+    rmSync(path.join(f.wt, '.git'));
+    mkdirSync(path.join(f.wt, '.git'));
+    expect(await kept(f, path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+    rmSync(path.join(f.wt, '.git'), { recursive: true });
+    // A worktree of another repository, whose git folder is gone or cannot be reached now.
+    const other = makeRepo();
+    writeFileSync(
+      path.join(f.wt, '.git'),
+      `gitdir: ${path.join(other, '.git', 'worktrees', 'api')}\n`,
+    );
+    expect(await kept(f, path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+    // A worktree the repository still has: the folder was only moved here.
+    const moved = path.join(path.dirname(f.repo), 'moved');
+    git(f.repo, 'worktree', 'add', '-q', '-b', 'moved', moved);
+    writeFileSync(
+      path.join(f.wt, '.git'),
+      readFileSync(path.join(moved, '.git')),
+    );
+    expect(await kept(f, path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+  });
+
+  it('never deletes a folder outside the data folder’s workspaces, or one that is not a task’s repository folder', async () => {
+    const f = letGo();
+    // Another data folder: this one's workspaces are not that one's.
+    const other = mkdtempSync(path.join(tmpdir(), 'shellie-other-'));
+    expect(await kept(f, f.wt, other)).toBe(true);
+    // Without a data folder nothing is deleted by hand.
+    const left = await removeWorkspace(f.client, f.target, { now: () => T0 });
+    expect(left).toMatchObject({ code: 'git' });
+    expect(existsSync(f.wt)).toBe(true);
+    // The task folder itself, and a folder deeper than a task's repository folder.
+    for (const p of [f.folder, path.join(f.wt, 'bin')]) {
+      const again = await removeWorkspace(
+        f.client,
+        { ...f.target, worktreePath: p },
+        { now: () => T0, root: f.root },
+      );
+      expect(again).toMatchObject({ code: 'git' });
+      expect(existsSync(path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+    }
+  });
+
+  it('never deletes through a link: a task folder or a worktree folder that leads elsewhere', async () => {
+    const f = letGo();
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'shellie-elsewhere-'));
+    mkdirSync(path.join(elsewhere, 'mine'));
+    writeFileSync(path.join(elsewhere, 'mine', 'keep.txt'), 'x');
+    // The task folder is a link to a folder of the person's own.
+    const linkedTask = path.join(f.root, 'workspaces', 'p', 'tasks', 'linked');
+    symlinkSync(elsewhere, linkedTask, 'junction');
+    const viaTask = await removeWorkspace(
+      f.client,
+      { ...f.target, worktreePath: path.join(linkedTask, 'mine') },
+      { now: () => T0, root: f.root },
+    );
+    expect(viaTask).toMatchObject({ code: 'git' });
+    // The worktree folder itself is a link.
+    const linkedWt = path.join(f.folder, 'link');
+    symlinkSync(path.join(elsewhere, 'mine'), linkedWt, 'junction');
+    const viaWt = await removeWorkspace(
+      f.client,
+      { ...f.target, worktreePath: linkedWt },
+      { now: () => T0, root: f.root },
+    );
+    expect(viaWt).toMatchObject({ code: 'git' });
+    expect(existsSync(linkedWt)).toBe(true);
+    expect(existsSync(path.join(elsewhere, 'mine', 'keep.txt'))).toBe(true);
+  });
+
+  it('never deletes a folder that holds another checkout of the repository, or when git cannot list them', async () => {
+    const f = letGo();
+    git(f.repo, 'worktree', 'add', '-q', '-b', 'other', path.join(f.wt, 'in'));
+    expect(await kept(f, path.join(f.wt, 'in', 'README.md'))).toBe(true);
+    git(f.repo, 'worktree', 'remove', '--force', path.join(f.wt, 'in'));
+    vi.spyOn(f.client, 'worktreeList').mockRejectedValue(new Error('no git'));
+    expect(await kept(f, path.join(f.wt, 'bin', 'held.dll'))).toBe(true);
+  });
+});
+
+describe('WorktreeCleanup: a task folder’s worktree git let go of (#498)', () => {
+  it('the background retry deletes it and stops asking git', async () => {
+    const f = letGo();
+    const task = doneTask([
+      entry({ ...f.target, code: 'in-use', error: 'Permission denied' }),
+    ]);
+    const events: string[] = [];
+    const cleanup = new WorktreeCleanup({
+      git: f.client,
+      tasks: () => [task],
+      claim: () => true,
+      release: () => undefined,
+      mutate: async (_id, change) => change(task),
+      notice: () => undefined,
+      event: (name) => events.push(name),
+      now: () => T0,
+      root: f.root,
+    });
+    await cleanup.retryAll();
+    expect(task.pendingCleanup).toEqual([]);
+    expect(events).toEqual(['cleanup.done']);
+    expect(existsSync(f.wt)).toBe(false);
+    expect(f.removals()).toBe(0);
   });
 });
 

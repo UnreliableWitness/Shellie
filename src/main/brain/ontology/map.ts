@@ -5,7 +5,6 @@ import {
   type Ontology,
   type OntologyProposal,
   type OntologyRecord,
-  type OntologyRelation,
 } from '../../../shared/brainOntology';
 import type {
   OntologyKind,
@@ -163,7 +162,7 @@ export type BackfillHere = {
 };
 
 /** The back-fill's state as the tab says it: running, waiting after a failed batch, and who runs it. */
-export function backfillState(
+function backfillState(
   r: OntologyRecord,
   here: BackfillHere,
 ): { running: boolean; waitingUntil: string | null } {

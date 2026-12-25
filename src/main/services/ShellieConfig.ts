@@ -36,7 +36,7 @@ type BaseGit = Pick<GitClient, 'defaultBaseRef' | 'currentBranch'>;
 let defaultGit: GitClient | undefined;
 
 /** How long a repository's default branch is kept: every screen and handler that loads a config asks for it. */
-export const BASE_KEEP_MS = 30_000;
+const BASE_KEEP_MS = 30_000;
 /** Per git client, per folder: the answer (or the read under way) and when it was asked. */
 const baseKept = new WeakMap<
   BaseGit,

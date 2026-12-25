@@ -7,13 +7,13 @@
 import { HIDDEN_CHARS } from '../../../shared/projectRelations';
 import { MAX_LINK_TEXT } from '../../../shared/pageLinks';
 
-export type KeptLink = {
+type KeptLink = {
   page: string;
   repository: string;
   reason: string;
   quote: string;
 };
-export type KeptUnsure = { page: string; repository: string; reason: string };
+type KeptUnsure = { page: string; repository: string; reason: string };
 export type LinkAnswer = {
   links: KeptLink[];
   unsure: KeptUnsure[];
@@ -22,7 +22,7 @@ export type LinkAnswer = {
 };
 
 /** A quote this short could be on any page: it proves nothing. */
-export const MIN_QUOTE = 12;
+const MIN_QUOTE = 12;
 /** At most this many entries of each list are read. */
 const MAX_ENTRIES = 200;
 

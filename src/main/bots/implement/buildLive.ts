@@ -492,7 +492,6 @@ export function createBuildLive(d: {
     },
   };
 }
-export type BuildLiveKeeper = ReturnType<typeof createBuildLive>;
 
 type Mark = { text: string; tone?: Tone };
 
