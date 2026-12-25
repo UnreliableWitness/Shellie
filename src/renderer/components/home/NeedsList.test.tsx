@@ -9,6 +9,10 @@ afterEach(cleanup);
 const row = (n: number, over: Partial<NeedRow> = {}): NeedRow => ({
   key: `k${n}`,
   kind: 'review',
+  from: 'person',
+  project: null,
+  brainId: null,
+  holds: null,
   text: `Thing ${n}`,
   since: null,
   action: 'Open',

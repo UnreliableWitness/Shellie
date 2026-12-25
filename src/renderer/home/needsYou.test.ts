@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { needsYou, type NeedsInput } from './needsYou';
+import {
+  needsFrom,
+  needsOfBrain,
+  needsOfProject,
+  needsYou,
+  type NeedsInput,
+} from './needsYou';
 
 const none: NeedsInput = {
   refused: [],
@@ -150,6 +156,65 @@ describe('needsYou', () => {
     expect(rows.map((r) => r.text)).toEqual([
       'shop’s sessions taught 1 thing',
       'A long read to read in Shop',
+    ]);
+  });
+
+  it('says whose work a row is about, its project and its brain, so a place can show its part of the one list', () => {
+    const rows = needsYou({
+      ...none,
+      refused: [{ id: 'c1', name: 'acme', project: 'Shop' }],
+      tasks: [
+        { id: 't1', label: 'A', story: 'waits', since: null, project: 'c1' },
+        {
+          id: 't2',
+          label: 'B',
+          story: 'The bot asks',
+          since: null,
+          project: 'c2',
+          bot: true,
+        },
+      ],
+      dreams: [
+        {
+          repoId: 'r1',
+          repoName: 'shop',
+          proposals: 1,
+          at: '2026-11-28T03:00:00Z',
+          hideKey: 'k',
+          project: 'c1',
+        },
+      ],
+      reading: [{ brainId: 'b1', name: 'Shop', count: 1, project: 'c1' }],
+      news: { version: '1.0.0' },
+    });
+    expect(rows.map((r) => [r.key, r.from, r.project, r.brainId])).toEqual([
+      ['refused:c1', 'shellie', 'c1', null],
+      ['task:t1', 'person', 'c1', null],
+      ['task:t2', 'bot', 'c2', null],
+      ['dream:r1', 'dream', 'c1', null],
+      ['read:b1', 'brain', 'c1', 'b1'],
+      ['news', 'shellie', null, null],
+    ]);
+    expect(needsOfProject(rows, 'c2').map((r) => r.key)).toEqual([
+      'task:t2',
+      'news',
+    ]);
+    expect(needsOfBrain(rows, 'b1').map((r) => r.key)).toEqual(['read:b1']);
+    expect(needsFrom(rows, 'bot').map((r) => r.key)).toEqual(['task:t2']);
+    expect(needsFrom(rows, 'dream').map((r) => r.key)).toEqual(['dream:r1']);
+  });
+
+  it('puts what holds work up first, and says what stands still', () => {
+    const rows = needsYou({
+      ...none,
+      captureOff: 'AI usage capture is off.',
+      refused: [{ id: 'c1', name: 'acme', project: 'Shop' }],
+      tasks: [{ id: 't1', label: 'A', story: 'waits', since: null }],
+    });
+    expect(rows.map((r) => [r.key, r.holds])).toEqual([
+      ['refused:c1', 'Nothing of acme/Shop can be read or written'],
+      ['capture-off', null],
+      ['task:t1', null],
     ]);
   });
 });
