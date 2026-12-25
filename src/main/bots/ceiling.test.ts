@@ -3,7 +3,7 @@ import {
   BOT_USED_UP,
   COMPUTER_USED_UP,
   roomLeft,
-  tokenRoom,
+  dayRoom,
   withCeiling,
   type Room,
 } from './ceiling';
@@ -263,15 +263,25 @@ describe('whether a run had a whole day’s limit', () => {
     expect(roomLeft({ kind: 'eur', perDay: 2 }, day(5, null))?.whole).toBe(
       undefined,
     );
-    expect(tokenRoom(500, 0)).toEqual({
+    expect(
+      dayRoom({ kind: 'tokens', perDay: 500 }, { tokens: 0, eur: 0 }),
+    ).toEqual({
       kind: 'tokens',
       left: 500,
       whole: true,
     });
   });
   it.each([
-    ['whole', tokenRoom(100, 0), tokenRoom(1000, 500)],
-    ['rest', tokenRoom(1000, 900), tokenRoom(500, 0)],
+    [
+      'whole',
+      dayRoom({ kind: 'tokens', perDay: 100 }, { tokens: 0, eur: 0 }),
+      dayRoom({ kind: 'tokens', perDay: 1000 }, { tokens: 500, eur: 0 }),
+    ],
+    [
+      'rest',
+      dayRoom({ kind: 'tokens', perDay: 1000 }, { tokens: 900, eur: 0 }),
+      dayRoom({ kind: 'tokens', perDay: 500 }, { tokens: 0, eur: 0 }),
+    ],
   ] as const)(
     'the limit that stopped it decides: %s',
     async (had, room, bot) => {

@@ -1,4 +1,5 @@
 import { dayKey, type BudgetTokens } from '../../shared/budget';
+import { addUsed, usedOf, type Used } from '../../shared/dayLimit';
 import type { DreamLimit, DreamsWith, DreamUsage } from '../../shared/dreams';
 import { priceBook } from '../pricing/priceBook';
 import type { OpenCodeReader } from '../budget/openCode';
@@ -66,14 +67,6 @@ export function hasPrice(model: string): boolean {
   return selectRate(priceBook.rates(), modelOf(model), 0, false) !== null;
 }
 
-/** What was used: tokens, and euros while every model of them has a price. */
-export type Used = { tokens: number; eur: number | null };
-
-export const addUsed = (a: Used, b: Used): Used => ({
-  tokens: a.tokens + b.tokens,
-  eur: a.eur === null || b.eur === null ? null : a.eur + b.eur,
-});
-
 /** A dream that starts by itself leaves the brain at least this share of its day. */
 const START_SHARE = 0.5;
 
@@ -125,7 +118,10 @@ export function limitChecks(deps: {
   };
   const over = (project: string, t: number, share: number): boolean => {
     const by = deps.dreamsWith(project);
-    return by === null || usageAt(project, t).tokens >= by.perDay * share;
+    return (
+      by === null ||
+      usedOf(by.limit, usageAt(project, t)) >= by.limit.perDay * share
+    );
   };
   return {
     usage: (project: string): DreamUsage => usageAt(project, deps.now()),

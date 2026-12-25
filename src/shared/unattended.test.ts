@@ -70,7 +70,7 @@ const view = (o: Partial<Parameters<typeof unattendedView>[0]> = {}) =>
     records: [],
     budgets: { claude: budget(), copilot: budget() },
     limits: [],
-    botsTogether: 1e9,
+    botsTogether: { kind: 'tokens', perDay: 1e9 },
     ...o,
   });
 /** One euro on each of the four days before today. */
@@ -147,7 +147,10 @@ describe('unattendedView', () => {
     );
   });
   it('the limit over all projects holds the bots when it is lower, or when one has none', () => {
-    const o = { records: four, botsTogether: 1000 };
+    const o = {
+      records: four,
+      botsTogether: { kind: 'tokens' as const, perDay: 1000 },
+    };
     expect(view({ ...o, limits: [bots()] }).atMostEur).toBeCloseTo(11);
     expect(
       view({ ...o, limits: [bots({ limit: { kind: 'none' } })] }).atMostEur,

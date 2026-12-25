@@ -1,15 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { botState } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
-import { api } from '../../../api';
 import { compact, eur, plural } from '../../../format';
 import { useStore } from '../../../store';
-import { parseTokens, spacedNumber } from '../../dreams/folders';
+import { LimitLine } from '../../cost/LimitLine';
+import { usedAlone } from '../../cost/limitWords';
 import { HelpTip } from '../../ui';
-import { Refused } from '../BotBits';
 import { computerNearer, limitWords, usageWords } from '../botWords';
-import { useBotActions } from '../useBotActions';
-import { BuildLimit } from './BuildLimit';
 
 function Figure({
   title,
@@ -69,79 +66,6 @@ function Days({ days }: { days: BotCard['figures']['days'] }) {
   );
 }
 
-/** The bot's own daily limit on this computer: tokens, or none when the field is empty. */
-function OwnLimit({ project, card }: { project: string; card: BotCard }) {
-  const id = useId();
-  const { perDay, used } = card.limit;
-  const shown = perDay === null ? '' : spacedNumber(perDay);
-  const { run, error } = useBotActions(project);
-  const [text, setText] = useState(shown);
-  const [problem, setProblem] = useState<string | null>(null);
-  /** What was saved last, which the page may not show yet. */
-  const saved = useRef(perDay);
-  useEffect(() => {
-    saved.current = perDay;
-    setText(shown);
-  }, [perDay, shown]);
-  const commit = async () => {
-    const typed = text.trim();
-    const none = typed === '' || typed.toLowerCase() === 'none';
-    const n = none ? null : parseTokens(typed);
-    if (!none && n === null)
-      return setProblem(
-        'Use whole numbers, grouped by three digits if at all: 100 000. Leave it empty for no limit.',
-      );
-    setProblem(null);
-    setText(n === null ? '' : spacedNumber(n));
-    if (n === saved.current) return;
-    const was = saved.current;
-    saved.current = n;
-    if (
-      !(await run(() => api().invoke('bot:limitOf', project, card.bot.id, n)))
-    )
-      saved.current = was;
-  };
-  return (
-    <div className="bot-own-limit">
-      <label htmlFor={id}>Limit for this bot</label>
-      <span className="bot-own-limit-row">
-        <input
-          id={id}
-          className="field mono"
-          inputMode="numeric"
-          placeholder="none"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() => void commit()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void commit();
-            }
-          }}
-        />
-        <span className="muted small">tokens a day</span>
-      </span>
-      <Refused why={problem ?? error} />
-      <span className="muted small">
-        It used {spacedNumber(used)} tokens today.{' '}
-        <HelpTip label="Limit for this bot">
-          <p>
-            What this bot&rsquo;s runs and tries used on this computer since
-            midnight, failed ones too. What you asked for when changing the bot
-            counts for all bots only.
-          </p>
-          <p>
-            When the limit is reached this bot takes no new work until midnight
-            and the others carry on. It comes on top of the limit for all bots
-            and never raises it. It is for this computer only.
-          </p>
-        </HelpTip>
-      </span>
-    </div>
-  );
-}
-
 const NONE = 'None in the last 7 days';
 
 /** A share of a limit: never nothing when something was used, never all of it before it is. */
@@ -161,15 +85,7 @@ function today(v: BotsView): { big: string; share: number | null } {
 }
 
 /** The bot in figures: its cost and its runs of the last seven days, and today's limits. */
-export function Figures({
-  project,
-  view,
-  card,
-}: {
-  project: string;
-  view: BotsView;
-  card: BotCard;
-}) {
+export function Figures({ view, card }: { view: BotsView; card: BotCard }) {
   const go = useStore((s) => s.go);
   const f = card.figures;
   const limit = today(view);
@@ -267,7 +183,7 @@ export function Figures({
           <button
             type="button"
             className="link"
-            onClick={() => go({ kind: 'bots', panel: 'limit' })}
+            onClick={() => go({ kind: 'cost', tab: 'limits' })}
           >
             Change the limit
           </button>
@@ -284,9 +200,18 @@ export function Figures({
             </HelpTip>
           </span>
         )}
-        <OwnLimit project={project} card={card} />
+        <LimitLine
+          label="Limit for this bot"
+          limit={card.limit.own}
+          used={card.limit.used}
+          none={`none of its own, ${usedAlone(card.limit.used)} used today`}
+        />
         {builds && (
-          <BuildLimit project={project} botId={card.bot.id} limit={builds} />
+          <LimitLine
+            label="Limit for its builds"
+            limit={builds.limit}
+            used={builds.used}
+          />
         )}
       </Figure>
       {card.keeper && (

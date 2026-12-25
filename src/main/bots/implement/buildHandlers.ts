@@ -1,11 +1,16 @@
+import { botModelPriced } from '../limit';
+import { readDayLimit, type DayLimit } from '../../../shared/dayLimit';
 import { isDeepStrictEqual } from 'node:util';
 import { isOpenBuild, type Build } from '../../../shared/botBuild';
 import {
+  BUILD_LIMIT_EUR,
   BUILD_LIMIT_MAX,
   BUILD_LIMIT_MIN,
   buildLimitOf,
   type BotPage,
   type BotsSettings,
+  botModelOf,
+  withLimit,
 } from '../../../shared/bots';
 import { BOT_REFUSALS, type BotRunLog } from '../../../shared/botView';
 import {
@@ -60,7 +65,7 @@ export const BUILDS_SHOWN = 20;
 /** What the builds' part of the handlers needs beside what the other bot calls have (`BotHandlerDeps`). */
 export type BuildHandlerNeeds = {
   /** The Implementer's builds on this computer; left out while nothing builds. */
-  builds?: Pick<BuildStore, 'all' | 'tokensToday'>;
+  builds?: Pick<BuildStore, 'all' | 'usedToday'>;
   tasks?: () => Task[];
   repos?: () => Repo[];
   /** Folders of this computer that no page shows, beside the tasks' own. */
@@ -267,8 +272,8 @@ export function createBuildHandlers(d: Deps) {
           .map(({ id }) => [
             id,
             {
-              perDay: buildLimitOf(settings, id),
-              used: builds.tokensToday(id, project),
+              limit: buildLimitOf(settings, id),
+              used: builds.usedToday(id, project),
             },
           ]),
       ),
@@ -500,25 +505,30 @@ export function createBuildHandlers(d: Deps) {
   const handlers: BuildHandlers = {
     'bot:work': async () => workNow(),
 
-    'bot:buildLimitOf': async (project, botId, perDay) => {
+    'bot:buildLimitOf': async (project, botId, given) => {
       d.connectionOf(project);
       if (!d.builds) throw new Error(BUILD_REFUSALS.off);
-      if (
-        perDay !== null &&
-        (!Number.isSafeInteger(perDay) ||
-          perDay < BUILD_LIMIT_MIN ||
-          perDay > BUILD_LIMIT_MAX)
-      )
-        throw new Error(BUILD_REFUSALS.limit);
+      let limit: DayLimit | null = null;
+      if (given !== null) {
+        try {
+          limit = readDayLimit(given);
+        } catch {
+          throw new Error(BUILD_REFUSALS.limit);
+        }
+        const [min, max] =
+          limit.kind === 'eur'
+            ? [BUILD_LIMIT_EUR.min, BUILD_LIMIT_EUR.max]
+            : [BUILD_LIMIT_MIN, BUILD_LIMIT_MAX];
+        if (limit.perDay < min || limit.perDay > max)
+          throw new Error(BUILD_REFUSALS.limit);
+      }
       await mustBuild(project, botId);
-      await d.update(project, (s) => {
-        const { [botId]: _was, ...buildLimits } = s.buildLimits;
-        return {
-          ...s,
-          buildLimits:
-            perDay === null ? buildLimits : { ...buildLimits, [botId]: perDay },
-        };
-      });
+      if (limit?.kind === 'eur') {
+        const model = botModelOf(d.settingsOf(project), botId);
+        if (!model || !botModelPriced(model))
+          throw new Error(BOT_REFUSALS.euro);
+      }
+      await d.update(project, (s) => withLimit(s, 'buildLimits', botId, limit));
       // A build that waited for it goes on now.
       void d.lane()?.tick();
     },

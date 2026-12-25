@@ -149,7 +149,12 @@ beforeEach(async () => {
   };
   started = true;
   answered = [MODEL];
-  by = { brainId: 'b1', brainName: 'Acme', model: MODEL, perDay: 1_000_000 };
+  by = {
+    brainId: 'b1',
+    brainName: 'Acme',
+    model: MODEL,
+    limit: { kind: 'tokens' as const, perDay: 1_000_000 },
+  };
   askModels = vi.fn(async () => [MODEL, OTHER]);
   run = vi.fn(
     async () =>
@@ -452,7 +457,12 @@ describe('dream:switchOn', () => {
     await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
       'This project has no brain here',
     );
-    by = { brainId: 'b1', brainName: 'Acme', model: null, perDay: 10 };
+    by = {
+      brainId: 'b1',
+      brainName: 'Acme',
+      model: null,
+      limit: { kind: 'tokens' as const, perDay: 10 },
+    };
     await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
       "Choose a model in the brain's settings first",
     );
@@ -2704,7 +2714,12 @@ describe('asking for a change to a proposal', () => {
     await dreamWithThree();
     const h = api().handlers;
     await setDreaming(ready());
-    by = { brainId: 'b1', brainName: 'Acme', model: null, perDay: 10 };
+    by = {
+      brainId: 'b1',
+      brainName: 'Acme',
+      model: null,
+      limit: { kind: 'tokens' as const, perDay: 10 },
+    };
     await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
       'The brain has no model to do this with',
     );

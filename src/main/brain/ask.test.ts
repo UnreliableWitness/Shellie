@@ -53,7 +53,7 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
       return run(cmd, o);
     },
     env: (id) => ({ SHELLIE_BRAIN_ID: id }),
-    tokensToday: () => 0,
+    usedToday: () => 0,
     cap: () => 100,
     brainDir: (id) => `/brains/${id}`,
     model: () => 'sonnet',
@@ -317,7 +317,7 @@ describe('BrainAsks', () => {
   });
 
   it('is refused at the daily cap without running', async () => {
-    const out = await asks({ tokensToday: () => 100 }).ask(
+    const out = await asks({ usedToday: () => 100 }).ask(
       't1',
       'b1',
       'Why?',
@@ -571,7 +571,7 @@ describe('BrainAsks run log', () => {
   });
 
   it('logs a question refused at the budget as waited, and one refused while held not at all', async () => {
-    await logged({ tokensToday: () => 100 }).ask('t1', 'b1', 'Why?', null);
+    await logged({ usedToday: () => 100 }).ask('t1', 'b1', 'Why?', null);
     await logged({ ready: () => false }).ask('t1', 'b1', 'Why?', null);
     expect(recorded).toEqual([
       expect.objectContaining({

@@ -517,7 +517,7 @@ describe('ShareDialog', () => {
     );
     expect(
       screen.getByText(
-        /The sync is paused: this brain reached its daily limit \(12,345 of 500,000 tokens today\)/,
+        /The sync is paused: this brain reached its daily limit \(12 345 of 500 000 tokens today\)/,
       ),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Resume' }));

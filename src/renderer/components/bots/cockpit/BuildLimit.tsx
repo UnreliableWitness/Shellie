@@ -1,58 +1,72 @@
+import type { DayLimit } from '../../../../shared/dayLimit';
 import { useEffect, useId, useRef, useState } from 'react';
-import { BUILD_LIMIT_MAX, BUILD_LIMIT_MIN } from '../../../../shared/bots';
+import {
+  BUILD_LIMIT_EUR,
+  BUILD_LIMIT_MAX,
+  BUILD_LIMIT_MIN,
+} from '../../../../shared/bots';
 import { BUILD_REFUSALS } from '../../../../shared/buildView';
 import { api } from '../../../api';
-import { parseTokens, spacedNumber } from '../../dreams/folders';
+import { parseEuros, parseTokens, spacedNumber } from '../../dreams/folders';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
 import { useBotActions } from '../useBotActions';
 
-/** The tokens a day the bot's builds may use on this computer. It is a limit of its own, beside that of its checks. */
+/**
+ * In the card that asks for the OK: what the bot's builds may use a day on this computer, a limit of its own beside
+ * that of its checks. After the OK it is changed on the page with all limits.
+ */
 export function BuildLimit({
   project,
   botId,
   limit,
-  card = false,
   onProblem,
 }: {
   project: string;
   botId: string;
-  limit: { perDay: number; used: number };
-  /** In the card that asks for the OK, where the number is explained and nothing was used yet. */
-  card?: boolean;
+  limit: DayLimit;
   /** Whether what is typed cannot be saved. */
   onProblem?: (is: boolean) => void;
 }) {
   const id = useId();
-  const { perDay, used } = limit;
+  const { kind, perDay } = limit;
+  const text0 = kind === 'eur' ? perDay.toFixed(2) : spacedNumber(perDay);
   const { run, error } = useBotActions(project);
-  const [text, setText] = useState(spacedNumber(perDay));
+  const [text, setText] = useState(text0);
   const [problem, setProblem] = useState<string | null>(null);
   /** What was saved last, which the page may not show yet. */
   const saved = useRef(perDay);
   useEffect(() => {
     saved.current = perDay;
-    setText(spacedNumber(perDay));
-  }, [perDay]);
+    setText(text0);
+  }, [perDay, text0]);
   const say = (why: string | null) => {
     setProblem(why);
     onProblem?.(why !== null);
   };
   const commit = async () => {
-    const n = parseTokens(text.replaceAll(',', ' '));
-    if (n === null || n < BUILD_LIMIT_MIN || n > BUILD_LIMIT_MAX)
-      return say(BUILD_REFUSALS.limit);
+    const n =
+      kind === 'eur'
+        ? parseEuros(text)
+        : parseTokens(text.replaceAll(',', ' '));
+    const [min, max] =
+      kind === 'eur'
+        ? [BUILD_LIMIT_EUR.min, BUILD_LIMIT_EUR.max]
+        : [BUILD_LIMIT_MIN, BUILD_LIMIT_MAX];
+    if (n === null || n < min || n > max) return say(BUILD_REFUSALS.limit);
     say(null);
-    setText(spacedNumber(n));
+    setText(kind === 'eur' ? n.toFixed(2) : spacedNumber(n));
     if (n === saved.current) return;
     const was = saved.current;
     saved.current = n;
-    if (!(await run(() => api().invoke('bot:buildLimitOf', project, botId, n))))
+    if (
+      !(await run(() =>
+        api().invoke('bot:buildLimitOf', project, botId, { kind, perDay: n }),
+      ))
+    )
       saved.current = was;
   };
-  const words = card
-    ? 'At most this many tokens a day for builds'
-    : 'Limit for its builds';
+  const words = `At most this many ${kind === 'eur' ? 'euros' : 'tokens'} a day for builds`;
   const tip = (
     <HelpTip label={words}>
       <p>
@@ -63,19 +77,15 @@ export function BuildLimit({
       </p>
       <p>
         When it is reached the build waits and goes on tomorrow, or when you
-        raise it. Between 1 million and 200 million.
+        raise it under AI and cost, Limits.
       </p>
     </HelpTip>
   );
   return (
-    <div className={card ? 'bot-build-limit' : 'bot-own-limit'}>
-      {card ? (
-        <h3>
-          <label htmlFor={id}>{words}</label> {tip}
-        </h3>
-      ) : (
-        <label htmlFor={id}>{words}</label>
-      )}
+    <div className="bot-build-limit">
+      <h3>
+        <label htmlFor={id}>{words}</label> {tip}
+      </h3>
       <span className="bot-own-limit-row">
         <input
           id={id}
@@ -91,19 +101,12 @@ export function BuildLimit({
             }
           }}
         />
-        {!card && <span className="muted small">tokens a day</span>}
       </span>
       <Refused why={problem ?? error} />
-      {card ? (
-        <p className="muted small">
-          Its own limit: Triage and the other bots keep theirs. The number is a
-          guess until real builds have been measured.
-        </p>
-      ) : (
-        <span className="muted small">
-          Its builds used {spacedNumber(used)} tokens today. {tip}
-        </span>
-      )}
+      <p className="muted small">
+        Its own limit: Triage and the other bots keep theirs. The number is a
+        guess until real builds have been measured.
+      </p>
     </div>
   );
 }

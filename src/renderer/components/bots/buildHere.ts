@@ -1,3 +1,4 @@
+import { shareOf } from '../cost/limitWords';
 import {
   botAgentOf,
   BOT_AGENT_LABELS,
@@ -113,10 +114,10 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
   const agent = agentWords(v, card.agent.model);
   if (agent) out.push({ tone: 'warn', text: agent, agent: true });
   const limit = building.limits[card.bot.id];
-  if (!agent && !now && limit && limit.used >= limit.perDay)
+  if (!agent && !now && limit && shareOf(limit.limit, limit.used) >= 1)
     out.push({
       tone: 'calm',
-      text: 'Its tokens for building are used up for today. It builds again tomorrow, or when you raise that limit.',
+      text: 'Its daily limit for building is used up. It builds again tomorrow, or when you raise that limit.',
     });
   for (const r of building.resting)
     out.push({

@@ -21,7 +21,7 @@ describe('dailyLimits', () => {
           id: 'b1',
           name: 'Shop',
           model: 'claude-code:sonnet',
-          tokensADay: 5000,
+          limit: { kind: 'tokens', perDay: 5000 },
           projects: [p('shop')],
         },
       ],

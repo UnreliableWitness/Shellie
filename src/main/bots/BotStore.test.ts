@@ -325,17 +325,19 @@ describe('BotStore', () => {
     const ended = new Date(2026, 11, 6, 0, 5).toISOString();
     await s.start('p1', run('r1'));
     await s.finish('p1', 'r1', { sessionId: 'ses_1' });
-    expect(s.usedBy('p1', 'triage', '2026-12-06')).toBe(0);
+    expect(s.usedBy('p1', 'triage', '2026-12-06').tokens).toBe(0);
     await s.finish('p1', 'r1', {
       outcome: 'tried',
       endedAt: ended,
       tokens: 40,
     });
-    expect(s.usedBy('p1', 'triage', '2026-12-06')).toBe(40);
-    expect(s.usedBy('p1', 'triage', '2026-12-05')).toBe(0);
+    expect(s.usedBy('p1', 'triage', '2026-12-06').tokens).toBe(40);
+    expect(s.usedBy('p1', 'triage', '2026-12-05').tokens).toBe(0);
     await s.finish('p1', 'r1', { endedAt: ended, tokens: 40 });
+    // Its use had no price, so the day's euros are not known.
+    expect(s.usedBy('p1', 'triage', '2026-12-06').eur).toBeNull();
     await s.setFeedback('p1', 'r1', { right: true, note: '' });
-    expect(s.usedBy('p1', 'triage', '2026-12-06')).toBe(40);
+    expect(s.usedBy('p1', 'triage', '2026-12-06').tokens).toBe(40);
     await s.dropTry('p1', 'r1');
     await s.start('p1', run('r2'));
     await s.finish('p1', 'r2', {
@@ -353,9 +355,9 @@ describe('BotStore', () => {
       tokens: 5,
     });
     const again = await open();
-    expect(again.usedBy('p1', 'triage', '2026-12-06')).toBe(42);
-    expect(again.usedBy('p1', 'other', '2026-12-06')).toBe(5);
-    expect(again.usedBy('p2', 'triage', '2026-12-06')).toBe(0);
+    expect(again.usedBy('p1', 'triage', '2026-12-06').tokens).toBe(42);
+    expect(again.usedBy('p1', 'other', '2026-12-06').tokens).toBe(5);
+    expect(again.usedBy('p2', 'triage', '2026-12-06').tokens).toBe(0);
     // The next day starts at nothing.
     await s.start('p1', run('r5'));
     await s.finish('p1', 'r5', {
@@ -363,8 +365,8 @@ describe('BotStore', () => {
       endedAt: new Date(2026, 11, 7, 9).toISOString(),
       tokens: 3,
     });
-    expect(s.usedBy('p1', 'triage', '2026-12-07')).toBe(3);
-    expect(s.usedBy('p1', 'other', '2026-12-07')).toBe(0);
+    expect(s.usedBy('p1', 'triage', '2026-12-07').tokens).toBe(3);
+    expect(s.usedBy('p1', 'other', '2026-12-07').tokens).toBe(0);
   });
   it('a file from before models and bots were counted apart loads unchanged', async () => {
     const setup = { failures: 5, lastAt: '2026-12-04T10:00:00Z', off: 'x' };
@@ -381,7 +383,7 @@ describe('BotStore', () => {
     expect(s.setup('p1')).toEqual(setup);
     expect(s.lastLook('p1')).toBe(3);
     expect(s.modelSetup('p1', 'opencode/x').failures).toBe(0);
-    expect(s.usedBy('p1', 'triage', '2026-12-05')).toBe(0);
+    expect(s.usedBy('p1', 'triage', '2026-12-05').tokens).toBe(0);
   });
   it('keeps that a limit stopped a run, and says nothing of a run without it', async () => {
     const s = await open();

@@ -229,15 +229,21 @@ describe('why one bot is held', () => {
     setup: { failures: 0, lastAt: null, off: null },
     priced: true,
     limit: { kind: 'tokens', perDay: 1000 },
-    used: 0,
+    used: { tokens: 0, eur: 0 },
     own: null,
     now: SETUP_BACKOFF_MS - 1,
   };
   const lastAt = new Date(0).toISOString();
   it('nothing is in the way', () => {
     expect(holdOf(fine)).toBeNull();
-    expect(holdOf({ ...fine, used: 1e9 })).toBeNull();
-    expect(holdOf({ ...fine, used: 9, own: 10 })).toBeNull();
+    expect(holdOf({ ...fine, used: { tokens: 1e9, eur: 0 } })).toBeNull();
+    expect(
+      holdOf({
+        ...fine,
+        used: { tokens: 9, eur: 0 },
+        own: { kind: 'tokens', perDay: 10 },
+      }),
+    ).toBeNull();
     expect(holdOf({ ...fine, priced: false })).toBeNull();
     expect(
       holdOf({ ...fine, setup: { failures: 1, lastAt, off: null } }),
@@ -250,6 +256,14 @@ describe('why one bot is held', () => {
       }),
     ).toBeNull();
   });
+  it('a limit of its own in euros counts euros, and holds it when they are not known', () => {
+    const own = { kind: 'eur' as const, perDay: 2 };
+    const at = (eur: number | null) =>
+      holdOf({ ...fine, own, used: { tokens: 1e9, eur } });
+    expect(at(1.99)).toBeNull();
+    expect(at(2)).toBe('bot-limit');
+    expect(at(null)).toBe('bot-limit');
+  });
   it('the first reason of the list wins', () => {
     let o: typeof fine = {
       model: null,
@@ -257,8 +271,8 @@ describe('why one bot is held', () => {
       setup: { failures: 5, lastAt, off: 'why' },
       priced: false,
       limit: { kind: 'eur', perDay: 2 },
-      used: 10,
-      own: 10,
+      used: { tokens: 10, eur: 0 },
+      own: { kind: 'tokens', perDay: 10 },
       now: SETUP_BACKOFF_MS - 1,
     };
     expect(holdOf(o)).toBe('no-model');

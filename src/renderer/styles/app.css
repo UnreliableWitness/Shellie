@@ -994,6 +994,89 @@ fieldset.group legend {
     display: none;
   }
 }
+/* The daily limits: one table, each limit changed where it stands. */
+.limit-units {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.limit-units label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.limit-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.limit-table th {
+  text-align: left;
+  font-weight: 400;
+}
+.limit-table thead th {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.limit-table tbody :is(th, td) {
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+}
+.limit-table .is-under {
+  padding-left: 28px;
+}
+.limit-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.limit-table .num .tag {
+  margin-left: 6px;
+}
+.limit-note {
+  display: block;
+}
+.limit-share {
+  display: block;
+  width: 100px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-selected);
+  overflow: hidden;
+}
+.limit-share > i {
+  display: block;
+  height: 100%;
+  background: var(--series-1);
+}
+.limit-share > i.is-reached {
+  background: var(--warn);
+}
+.limit-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.limit-field > :first-child {
+  width: 36px;
+  text-align: right;
+}
+.limit-sign {
+  width: 10px;
+}
+.limit-field input {
+  width: 130px;
+  text-align: right;
+}
+.limit-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
 .cost-share {
   display: block;
   width: 120px;

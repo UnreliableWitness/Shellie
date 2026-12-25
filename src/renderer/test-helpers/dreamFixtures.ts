@@ -102,7 +102,12 @@ export const journalEntry = (
 
 export const viewOf = (patch: Partial<DreamView> = {}): DreamView => ({
   settings: settings(),
-  with: { brainId: 'b1', brainName: 'Portal', model: MODEL, perDay: 5_000_000 },
+  with: {
+    brainId: 'b1',
+    brainName: 'Portal',
+    model: MODEL,
+    limit: { kind: 'tokens', perDay: 5_000_000 },
+  },
   usage: { day: '2026-11-20', tokens: 1_200_000, eur: 0.4 },
   waiting: 'active',
   next: null,

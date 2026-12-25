@@ -1,3 +1,4 @@
+import { usedOf, type DayLimit, type Used } from '../../shared/dayLimit';
 import { randomBytes } from 'node:crypto';
 import type { Build } from '../../shared/botBuild';
 import type { BotHold, BotWait } from '../../shared/botView';
@@ -25,6 +26,7 @@ import {
   type BotPage,
   type BotsAll,
   type BotsSettings,
+  ownLimitOf,
 } from '../../shared/bots';
 import { SHADOW_PER_DAY } from '../../shared/bots';
 import { kindTags } from '../../shared/botTags';
@@ -101,9 +103,9 @@ export function holdOf(o: {
   priced: boolean;
   /** The project's limit. */
   limit: BotLimit;
-  /** The bot's tokens today, and its own limit; null when it has none. */
-  used: number;
-  own: number | null;
+  /** What the bot used today, and its own limit; null when it has none. */
+  used: Used;
+  own: DayLimit | null;
   /** The monthly budget its model is paid from is used up: nothing starts by itself. */
   budgetUsedUp?: boolean;
   now: number;
@@ -114,7 +116,7 @@ export function holdOf(o: {
   if (o.setup.off !== null) return 'agent-off';
   if (backsOff(o.setup, o.now)) return 'agent-waits';
   if (o.limit.kind === 'eur' && !o.priced) return 'no-price';
-  if (o.own !== null && o.used >= o.own) return 'bot-limit';
+  if (o.own && usedOf(o.own, o.used) >= o.own.perDay) return 'bot-limit';
   if (o.budgetUsedUp) return 'budget';
   return null;
 }
@@ -600,7 +602,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       priced: model !== null && d.modelPriced(model),
       limit: s.limit,
       used: d.store.usedBy(project, botId, dayWindow(now).day),
-      own: s.limits[botId] ?? null,
+      own: ownLimitOf(s, botId),
       now,
     };
   };

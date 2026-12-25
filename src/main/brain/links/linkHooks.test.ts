@@ -169,7 +169,7 @@ function setup(
       });
     }) as BrainJobDeps['run'],
     env: () => ({}),
-    tokensToday: () => 0,
+    usedToday: () => 0,
     cap: () => 500_000,
     brainDir: () => dir,
     model: () => 'sonnet',

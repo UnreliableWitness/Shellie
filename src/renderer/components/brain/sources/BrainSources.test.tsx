@@ -376,7 +376,7 @@ describe('BrainSources', () => {
     const band = screen.getByRole('region', { name: BAND });
     expect(
       within(band).getByRole('button', {
-        name: 'Help: what Agent tokens today counts',
+        name: 'Help: what Daily limit counts',
       }),
     ).toBeInTheDocument();
   });

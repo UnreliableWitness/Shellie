@@ -1,3 +1,4 @@
+import { usedOf, type DayLimit, type Used } from '../../shared/dayLimit';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import { BotLimitReached } from './opencodeBot';
 
@@ -14,18 +15,14 @@ const roomOf = (kind: Room['kind'], perDay: number, used: number): Room => ({
   left: Math.max(0, perDay - used),
   ...(used === 0 ? { whole: true } : {}),
 });
-/** What is left today of a limit in tokens. */
-export const tokenRoom = (perDay: number, used: number): Room =>
-  roomOf('tokens', perDay, used);
+/** What is left today of a daily limit. */
+export const dayRoom = (limit: DayLimit, used: Used): Room =>
+  roomOf(limit.kind, limit.perDay, usedOf(limit, used));
 
 /** What a run that starts now may still use; null when there is no limit to hold it to. */
 export function roomLeft(limit: DreamLimit, usage: DreamUsage): Room | null {
   if (limit.kind === 'none') return null;
-  if (limit.kind === 'tokens') return tokenRoom(limit.perDay, usage.tokens);
-  // Euros nobody can count leave no room, as they leave none for a run to start.
-  return usage.eur === null
-    ? { kind: 'eur', left: 0 }
-    : roomOf('eur', limit.perDay, usage.eur);
+  return dayRoom({ kind: limit.kind, perDay: limit.perDay }, usage);
 }
 
 const leftWords = (r: Room): string =>

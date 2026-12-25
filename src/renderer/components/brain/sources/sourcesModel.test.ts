@@ -1294,7 +1294,7 @@ describe('tiles', () => {
       ['Waiting to be captured', '3 files'],
       ['Pictures described', '212 of 240'],
       ['Tidied by Shellie this week', '2 times'],
-      ['Agent tokens today', '182k of 500k'],
+      ['Daily limit', '182k of 500k'],
     ]);
     expect(t[0].share).toBeNull();
     expect(t[1].share).toBeCloseTo(212 / 240);

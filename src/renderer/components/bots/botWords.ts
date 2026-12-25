@@ -1,3 +1,4 @@
+import { shareOf, usedOfLimit } from '../cost/limitWords';
 import { itemName } from '../../../shared/botPr';
 import {
   blocksOf,
@@ -101,8 +102,6 @@ export const limitWords = (l: BotsView['usage']['limit']): string =>
 export const COMPUTER_LIMIT_LINE =
   'This computer reached its daily limit for all projects. The bots start again tomorrow.';
 
-const spaced = (n: number) => n.toLocaleString('en-US').replaceAll(',', ' ');
-
 /** How much of a day's limit is used, 0 to 1 and more; null when it cannot be told (no limit, or euros not known). */
 const usedShare = (v: BotsView): number | null => {
   const l = v.usage.limit;
@@ -120,14 +119,14 @@ export function computerNearer(
   v: BotsView,
 ): { text: string; share: number } | null {
   const c = v.computer;
-  if (!c || c.perDay <= 0) return null;
-  const share = c.tokens / c.perDay;
+  if (!c) return null;
+  const share = shareOf(c.limit, c.used);
   // Nothing used on the computer yet: it is nearer than nothing, and "0 of …" says nothing.
   if (share === 0) return null;
   const own = usedShare(v);
   if (own !== null && own >= share) return null;
   return {
-    text: `all projects on this computer: ${spaced(c.tokens)} of ${spaced(c.perDay)} tokens`,
+    text: `all projects on this computer: ${usedOfLimit(c.limit, c.used)}`,
     share,
   };
 }

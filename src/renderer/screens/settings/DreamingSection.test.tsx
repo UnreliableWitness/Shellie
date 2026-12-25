@@ -27,7 +27,7 @@ describe('DreamingSection', () => {
           brainId: 'b1',
           brainName: 'Portal',
           model: 'zai/glm-5.3',
-          perDay: 5_000_000,
+          limit: { kind: 'tokens' as const, perDay: 5_000_000 },
         },
         usage: { day: '2026-11-20', tokens: 0, eur: 0 },
         waiting: null,

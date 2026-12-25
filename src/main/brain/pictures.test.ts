@@ -1082,7 +1082,7 @@ describe('createPictureHooks', () => {
         });
       }) as never,
       env: () => ({}),
-      tokensToday: () => 0,
+      usedToday: () => 0,
       cap: () => 1_000_000,
       brainDir: () => dir,
       model: () => 'sonnet',

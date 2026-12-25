@@ -62,7 +62,7 @@ const dreamsWith = (model: string | null) => ({
   brainId: 'b1',
   brainName: 'Portal',
   model,
-  perDay: 1_000_000,
+  limit: { kind: 'tokens' as const, perDay: 1_000_000 },
 });
 
 /** A runner whose dream waits until `finish`, or ends as interrupted when its signal aborts. */

@@ -202,7 +202,7 @@ describe('BrainAdd right column', () => {
     expect(card).toHaveTextContent('Sync after a refresh');
     expect(card).toHaveTextContent('Weekly digest');
     expect(card).toHaveTextContent(
-      'Daily limit12,345 of 500,000 tokens · €0.42 today',
+      'Daily limit12 345 of 500 000 tokens used today',
     );
     expect(
       within(card).getByRole('switch', { name: 'Sync after a refresh' }),

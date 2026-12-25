@@ -38,8 +38,8 @@ type NeedTo =
       /** With `focus: 'project'`: the repository whose card is shown. */
       repoId?: string;
     }
-  | { kind: 'bots'; panel?: 'limit' }
-  | { kind: 'cost' }
+  | { kind: 'bots' }
+  | { kind: 'cost'; tab: 'limits' }
   /** Lets unattended work go on past the used-up budget, at once. */
   | { kind: 'budget-go-on'; vendor: Vendor }
   | { kind: 'bot-run'; runId: string }
@@ -387,7 +387,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       to:
         l.of === 'brain'
           ? { kind: 'brain', brainId: l.brainId, focus: 'drop' }
-          : { kind: 'bots', panel: 'limit' },
+          : { kind: 'cost', tab: 'limits' },
       dismissable: false,
     })),
     ...(i.budgets ?? []).map((b): NeedRow => ({
@@ -399,7 +399,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       since: null,
       action: b.company ? 'Look' : 'Go on this month',
       to: b.company
-        ? { kind: 'cost' }
+        ? { kind: 'cost', tab: 'limits' }
         : { kind: 'budget-go-on', vendor: b.vendor },
       dismissable: false,
     })),

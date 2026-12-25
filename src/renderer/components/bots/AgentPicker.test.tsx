@@ -331,8 +331,8 @@ describe('the agent picker', () => {
       screen.getByRole('button', { name: 'Change the limit' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'bots',
-      panel: 'limit',
+      kind: 'cost',
+      tab: 'limits',
     });
   });
 

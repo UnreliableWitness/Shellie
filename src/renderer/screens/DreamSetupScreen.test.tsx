@@ -25,7 +25,7 @@ const BY: DreamsWith = {
   brainId: 'b1',
   brainName: 'Portal',
   model: MODEL,
-  perDay: 5_000_000,
+  limit: { kind: 'tokens' as const, perDay: 5_000_000 },
 };
 
 const state = {

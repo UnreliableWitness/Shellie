@@ -201,7 +201,7 @@ export type Screen =
       proposalId?: string;
     }
   /** The active project's bots. `panel`: opens how bots run on this computer, at that setting. */
-  | { kind: 'bots'; panel?: 'limit' | 'when' }
+  | { kind: 'bots'; panel?: 'when' }
   /** One bot's page. `tab`: the part of its page shown first, the overview when left out. */
   | { kind: 'bot'; botId: string; tab?: 'job' | 'may' }
   /**
@@ -225,8 +225,8 @@ export type Screen =
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
-  /** What AI cost: the stats and the budgets (out of Home since 2026-11-29). */
-  | { kind: 'cost' }
+  /** What AI cost, and with `limits` what may be spent without a person (out of Home since 2026-11-29). */
+  | { kind: 'cost'; tab?: 'limits' }
   /** The active project's overview page. */
   | { kind: 'project' }
   /** A brain: the local knowledge folder of one Azure DevOps project. */

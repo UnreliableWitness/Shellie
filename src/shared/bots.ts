@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { botAgentOf, isOpencodeBot } from './agentModel';
+import { dayLimit, type DayLimit } from './dayLimit';
 import { DreamLimitSchema, type DreamLimit } from './dreams';
 
 export * from './agentModel';
@@ -773,8 +774,11 @@ export const BotsSettingsSchema = z.object({
   agents: z.record(z.string(), z.string()).default({}),
   /** Bot id to the tokens a day that bot may use on this computer. */
   limits: z.record(z.string(), z.number().int().positive()).default({}),
+  /** The same in euros, for a limit that was typed in euros: it goes before the tokens. */
+  limitsEur: z.record(z.string(), z.number().positive()).optional(),
   /** Bot id to the tokens a day its builds may use on this computer; left out, `BUILD_LIMIT_DEFAULT`. */
   buildLimits: z.record(z.string(), z.number().int().positive()).default({}),
+  buildLimitsEur: z.record(z.string(), z.number().positive()).optional(),
   /** The bots whose agent tidies up its change before the review, on this computer. */
   tidies: z.array(z.string()).default([]),
 });
@@ -789,10 +793,41 @@ export const BUILD_LIMIT_DEFAULT = 20_000_000;
 /** What a person can set it to: with less no build would come to its end, and more is no limit. */
 export const BUILD_LIMIT_MIN = 1_000_000;
 export const BUILD_LIMIT_MAX = 200_000_000;
+export const BUILD_LIMIT_EUR = { min: 1, max: 500 };
 export const buildLimitOf = (
-  s: Pick<BotsSettings, 'buildLimits'>,
+  s: Pick<BotsSettings, 'buildLimits' | 'buildLimitsEur'>,
   botId: string,
-): number => s.buildLimits[botId] ?? BUILD_LIMIT_DEFAULT;
+): DayLimit =>
+  dayLimit(
+    s.buildLimits[botId] ?? BUILD_LIMIT_DEFAULT,
+    s.buildLimitsEur?.[botId],
+  );
+/** The bot's own limit here, on top of the others; null without one. */
+export const ownLimitOf = (
+  s: Pick<BotsSettings, 'limits' | 'limitsEur'>,
+  botId: string,
+): DayLimit | null => {
+  const tokens = s.limits[botId];
+  const eur = s.limitsEur?.[botId];
+  return tokens === undefined && !eur ? null : dayLimit(tokens ?? 1, eur);
+};
+/** The settings with the bot's own limit, or that of its builds, as given; null takes it away. */
+export function withLimit(
+  s: BotsSettings,
+  which: 'limits' | 'buildLimits',
+  botId: string,
+  limit: DayLimit | null,
+): BotsSettings {
+  const eurs = which === 'limits' ? 'limitsEur' : 'buildLimitsEur';
+  const tokens = without(s[which], botId);
+  const eur = without(s[eurs] ?? {}, botId);
+  return {
+    ...s,
+    [which]:
+      limit?.kind === 'tokens' ? { ...tokens, [botId]: limit.perDay } : tokens,
+    [eurs]: limit?.kind === 'eur' ? { ...eur, [botId]: limit.perDay } : eur,
+  };
+}
 
 /**
  * The daily token limit of this computer over every project's bots, on top of each project's own (owner,
@@ -805,6 +840,8 @@ export const BotsAllSchema = z
     projects: z.record(z.string(), BotsSettingsSchema).default({}),
     /** Tokens a day for all projects' bots on this computer together; left out, `COMPUTER_LIMIT_DEFAULT`. */
     computerLimit: z.number().int().positive().optional(),
+    /** The same in euros, for a limit that was typed in euros. */
+    computerLimitEur: z.number().positive().optional(),
   })
   .default({ projects: {} });
 export type BotsAll = z.infer<typeof BotsAllSchema>;
@@ -812,8 +849,14 @@ export type BotsAll = z.infer<typeof BotsAllSchema>;
 export const defaultBots = (): BotsSettings => BotsSettingsSchema.parse({});
 export const defaultBotsAll = (): BotsAll => ({ projects: {} });
 /** This computer's limit for all projects; a settings block from before it was kept has the default. */
-export const computerLimitOf = (all: Partial<BotsAll>): number =>
-  all.computerLimit ?? COMPUTER_LIMIT_DEFAULT;
+export const computerLimitOf = (all: Partial<BotsAll>): DayLimit =>
+  dayLimit(all.computerLimit ?? COMPUTER_LIMIT_DEFAULT, all.computerLimitEur);
+export const withComputerLimit = (all: BotsAll, limit: DayLimit): BotsAll => {
+  const { computerLimitEur: _was, ...rest } = all;
+  return limit.kind === 'eur'
+    ? { ...rest, computerLimitEur: limit.perDay }
+    : { ...rest, computerLimit: limit.perDay };
+};
 /** One name for an Azure DevOps project across spellings: its organization's address and its own name, in lower case. */
 export const botsPlace = (c: {
   organizationUrl: string;
@@ -831,10 +874,13 @@ const without = <T>(r: Record<string, T>, k: string): Record<string, T> =>
 /** Settings with everything kept for the bot dropped. */
 export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
   return {
-    ...s,
+    ...withLimit(
+      withLimit(s, 'limits', botId, null),
+      'buildLimits',
+      botId,
+      null,
+    ),
     agents: without(s.agents, botId),
-    limits: without(s.limits, botId),
-    buildLimits: without(s.buildLimits, botId),
     tidies: s.tidies.filter((id) => id !== botId),
     off: s.off.filter((id) => id !== botId),
     accepted: without(s.accepted, botId),
@@ -844,9 +890,15 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
 /** The ids of the bots (and `NEW_BOT`) something is kept for in the settings. */
 export const keptBots = (s: BotsSettings): string[] => [
   ...new Set([
-    ...[s.agents, s.limits, s.buildLimits, s.accepted, s.acceptedSince].flatMap(
-      (kept) => Object.keys(kept),
-    ),
+    ...[
+      s.agents,
+      s.limits,
+      s.limitsEur ?? {},
+      s.buildLimits,
+      s.buildLimitsEur ?? {},
+      s.accepted,
+      s.acceptedSince,
+    ].flatMap((kept) => Object.keys(kept)),
     ...s.off,
     ...s.tidies,
   ]),

@@ -1,3 +1,4 @@
+import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
   answeredFindings,
   failedChecks,
@@ -315,7 +316,7 @@ export type BuildView = {
 /** What the Implementer's lane on this computer does, for one project; null while nothing is built. */
 export type BuildingView = {
   /** By bot: the tokens its builds may use a day in this project on this computer, and used today. */
-  limits: Record<string, { perDay: number; used: number }>;
+  limits: Record<string, { limit: DayLimit; used: DayUse }>;
   /** The build that holds the lane: there is one at a time over all projects. */
   current: {
     id: string;
@@ -398,7 +399,7 @@ export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
 export const BUILD_REFUSALS = {
   off: 'The Implementer does not build on this computer.',
   gone: 'This build is no longer there.',
-  limit: 'Use a whole number between 1 million and 200 million tokens.',
+  limit: 'Use between 1 and 200 million tokens, or between €1 and €500.',
   bot: 'Only the Implementer builds.',
 } as const;
 

@@ -1,3 +1,4 @@
+import { addUsed, type Used } from '../../../shared/dayLimit';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -23,11 +24,15 @@ const FileSchema = z.looseObject({
    * stays in the file as it is and costs no other build.
    */
   builds: z.array(z.unknown()),
-  /** The tokens of one local day: per project, per bot. Apart from the builds, which know no days. */
+  /** The use of one local day, in tokens: per project, per bot. Apart from the builds, which know no days. */
   used: z
     .object({
       day: z.string(),
       projects: z.record(z.string(), z.record(z.string(), z.number())),
+      /** The euros of the same use; null when some of it has no price. */
+      eur: z
+        .record(z.string(), z.record(z.string(), z.number().nullable()))
+        .default({}),
     })
     .nullable()
     .catch(null),
@@ -88,8 +93,15 @@ const withUseOf = (was: BuildRound[], given: BuildRound[]): BuildRound[] => [
   ...given.slice(was.length),
 ];
 
-const tokensIn = (rounds: BuildRound[]): number =>
-  rounds.reduce((sum, r) => sum + r.tokens, 0);
+type DayUse = NonNullable<BuildFile['used']>;
+const NO_USE: Pick<DayUse, 'projects' | 'eur'> = { projects: {}, eur: {} };
+const usedIn = (rounds: BuildRound[]): Used =>
+  rounds.reduce<Used>(
+    // A round that used nothing has no price to miss.
+    (sum, r) =>
+      addUsed(sum, { tokens: r.tokens, eur: r.tokens === 0 ? 0 : r.eur }),
+    { tokens: 0, eur: 0 },
+  );
 
 /**
  * `next` as it goes in the file over `raw`, which was read as `was`: with the fields of `raw` this Shellie does not
@@ -307,7 +319,13 @@ export class BuildStore {
       box.made = make(was);
       box.was = was;
       const { next } = box.made;
-      this.count(f, next, tokensIn(next.rounds) - tokensIn(was?.rounds ?? []));
+      const now = usedIn(next.rounds);
+      const before = usedIn(was?.rounds ?? []);
+      this.count(f, next, {
+        tokens: now.tokens - before.tokens,
+        eur:
+          now.eur === null || before.eur === null ? null : now.eur - before.eur,
+      });
       if (!was && next.practising && !next.person)
         f.practised = dayWindow(this.now()).day;
       const builds = was
@@ -323,27 +341,43 @@ export class BuildStore {
   }
 
   /** Adds what a build used to its bot's day. */
-  private count(f: BuildFile, b: Build, more: number): void {
-    if (more <= 0) return;
+  private count(f: BuildFile, b: Build, more: Used): void {
+    if (more.tokens <= 0) return;
     const { day } = dayWindow(this.now());
-    const projects = f.used?.day === day ? f.used.projects : {};
+    const { projects, eur } = f.used?.day === day ? f.used : { ...NO_USE };
     const bots = projects[b.project] ?? {};
+    const eurs = eur[b.project] ?? {};
+    const was = eurs[b.bot] === undefined ? 0 : eurs[b.bot]!;
     f.used = {
       day,
       projects: {
         ...projects,
-        [b.project]: { ...bots, [b.bot]: (bots[b.bot] ?? 0) + more },
+        [b.project]: { ...bots, [b.bot]: (bots[b.bot] ?? 0) + more.tokens },
+      },
+      eur: {
+        ...eur,
+        [b.project]: {
+          ...eurs,
+          [b.bot]: was === null || more.eur === null ? null : was + more.eur,
+        },
       },
     };
   }
 
   /** What the bot's builds used today, in the one project or in all of them. */
-  tokensToday(bot: string, project?: string): number {
+  usedToday(bot: string, project?: string): Used {
     const { used } = this.store.value;
-    if (used?.day !== dayWindow(this.now()).day) return 0;
+    const none: Used = { tokens: 0, eur: 0 };
+    if (used?.day !== dayWindow(this.now()).day) return none;
     return Object.entries(used.projects)
       .filter(([p]) => project === undefined || p === project)
-      .reduce((sum, [, bots]) => sum + (bots[bot] ?? 0), 0);
+      .reduce((sum, [p, bots]) => {
+        const eur = used.eur[p]?.[bot];
+        return addUsed(sum, {
+          tokens: bots[bot] ?? 0,
+          eur: eur === undefined ? 0 : eur,
+        });
+      }, none);
   }
 
   /** Whether a practice build began today on this computer, in any project. */

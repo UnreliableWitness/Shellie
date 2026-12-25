@@ -32,7 +32,7 @@ describe('unattended work', () => {
       }),
       'budget:goOn': (vendor, on) => void went.push([vendor, on]),
     });
-    render(<CostScreen />);
+    render(<CostScreen tab="limits" />);
     return invoke;
   };
   let went: unknown[][] = [];

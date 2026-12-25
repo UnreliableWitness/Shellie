@@ -1,3 +1,4 @@
+import type { DayLimit } from '../../../../shared/dayLimit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { plural } from '../../../../shared/text';
 import { track } from '../../../telemetry';
@@ -36,14 +37,13 @@ export function LinksFailed({ links }: { links: PageLinks }) {
  */
 export function ConnectCard({
   brainId,
-  cap,
+  limit,
   links,
   onLook,
   onUpdateSkills,
 }: {
   brainId: string;
-  /** The brain's limit of tokens a day. */
-  cap: number;
+  limit: DayLimit;
   links: PageLinks;
   /** Opens the questions Shellie was unsure about. */
   onLook(): void;
@@ -222,7 +222,9 @@ export function ConnectCard({
       </p>
       <div className="bhome-connect-cost">
         <span>
-          {aboutTokens(offer.tokens)}, {shareOfLimit(offer.tokens, cap)}
+          {aboutTokens(offer.tokens)}
+          {limit.kind === 'tokens' &&
+            `, ${shareOfLimit(offer.tokens, limit.perDay)}`}
         </span>
         <HelpTip label="what the figure counts">
           <p>

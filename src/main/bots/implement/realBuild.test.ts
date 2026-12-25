@@ -387,7 +387,7 @@ describe.skipIf(!MODEL)(
             buildEur: all.map((b) => b.rounds.map((r) => r.eur)),
             checkTokens: runs.map((r) => r.tokens),
             checkEur: runs.map((r) => r.eur),
-            today: s.builds.tokensToday('implementer', conn.id),
+            today: s.builds.usedToday('implementer', conn.id).tokens,
             events: app.events.map(([, p]) => p),
             posted,
           };

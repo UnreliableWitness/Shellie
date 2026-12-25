@@ -126,8 +126,7 @@ export function AllowCard({
           <BuildLimit
             project={project}
             botId={bot.id}
-            limit={limit}
-            card
+            limit={limit.limit}
             onProblem={setBadLimit}
           />
         )}

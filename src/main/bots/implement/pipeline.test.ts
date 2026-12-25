@@ -798,7 +798,7 @@ describe('what cannot be saved', () => {
       expect(waits.waitsFor).toBe('restart');
       const stuck = await w.go(undefined, waits);
       expect(stuck.state).toBe('stuck');
-      expect(store.tokensToday('implementer')).toBe(40);
+      expect(store.usedToday('implementer').tokens).toBe(40);
 
       const next = await store.reopen('b1', ['Yes.']);
       const { review } = w.steps;
@@ -810,7 +810,7 @@ describe('what cannot be saved', () => {
       expect((await w.go(undefined, next)).state).toBe('taken-over');
       expect(store.get('b1')?.rounds).toHaveLength(4);
       // Three rounds more, and what the reviewer used until it heard of it.
-      expect(store.tokensToday('implementer')).toBeGreaterThanOrEqual(50);
+      expect(store.usedToday('implementer').tokens).toBeGreaterThanOrEqual(50);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

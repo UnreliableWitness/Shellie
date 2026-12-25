@@ -323,7 +323,7 @@ describe('needsYou', () => {
       ],
       ['bot:build:1', true, { kind: 'bot-run', runId: 'run1' }],
       ['limit:b1', true, { kind: 'brain', brainId: 'b1', focus: 'drop' }],
-      ['limit:bots', true, { kind: 'bots', panel: 'limit' }],
+      ['limit:bots', true, { kind: 'cost', tab: 'limits' }],
       ['computer', false, { kind: 'computer', ids: 'git' }],
       ['task:t1', false, { kind: 'task', taskId: 't1' }],
       ['bot:fix:2', false, { kind: 'bots' }],

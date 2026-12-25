@@ -137,7 +137,12 @@ describe('limitChecks', () => {
       dreamsWith: (p) =>
         p === 'none'
           ? null
-          : { brainId: 'b1', brainName: 'B', model: 'x/y', perDay: 1000 },
+          : {
+              brainId: 'b1',
+              brainName: 'B',
+              model: 'x/y',
+              limit: { kind: 'tokens' as const, perDay: 1000 },
+            },
       projectsOf: () => ['p1', 'p2'],
       brainUsed: () => NONE,
       reported: () => NONE,

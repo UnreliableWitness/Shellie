@@ -1,3 +1,4 @@
+import { addUsed, type Used } from '../../shared/dayLimit';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ImplementResult } from '../../shared/botImplement';
@@ -276,11 +277,16 @@ const ProjectSchema = z.object({
     .nullable()
     .default(null),
   /**
-   * The tokens each bot's runs and tries used on one local day, counted as each ends. Apart from the runs for the
+   * What each bot's runs and tries used on one local day, counted as each ends. Apart from the runs for the
    * same reasons as `reported`.
    */
   used: z
-    .object({ day: z.string(), bots: z.record(z.string(), z.number()) })
+    .object({
+      day: z.string(),
+      bots: z.record(z.string(), z.number()),
+      /** The euros of the same runs; null for a bot with a run without a price. */
+      eur: z.record(z.string(), z.number().nullable()).default({}),
+    })
     .nullable()
     .default(null),
   /** The items a person started a bot on, oldest first: those that wait for their turn, and how the others ended. */
@@ -292,6 +298,15 @@ const FileSchema = z.object({
   projects: z.record(z.string(), ProjectSchema),
 });
 type BotFile = z.infer<typeof FileSchema>;
+
+const usedIn = (
+  day: { bots: Record<string, number>; eur: Record<string, number | null> },
+  botId: string,
+): Used => ({
+  tokens: day.bots[botId] ?? 0,
+  // A day counted by a Shellie that kept no euros starts at none.
+  eur: botId in day.eur ? day.eur[botId]! : 0,
+});
 
 const keyOf = (t: number | BotTarget): string =>
   jobKey(typeof t === 'number' ? { repo: null, itemId: t } : t);
@@ -376,17 +391,27 @@ export class BotStore {
     });
   }
 
-  /** Changes a run. The first change that ends it adds its tokens to its bot's day (`usedBy`). */
+  /** Changes a run. The first change that ends it adds what it used to its bot's day (`usedBy`). */
   finish(project: string, id: string, patch: Partial<BotRun>): Promise<void> {
     return this.write(project, (p) => {
       const run = p.runs.find((r) => r.id === id);
       if (run && run.endedAt === null && patch.endedAt) {
         const { day } = dayWindow(Date.parse(patch.endedAt));
-        const bots = p.used?.day === day ? p.used.bots : {};
-        const tokens = patch.tokens ?? run.tokens ?? 0;
+        const { bots, eur } =
+          p.used?.day === day ? p.used : { bots: {}, eur: {} };
+        const more = {
+          tokens: patch.tokens ?? run.tokens ?? 0,
+          eur: patch.eur === undefined ? run.eur : patch.eur,
+        };
+        const now = addUsed(usedIn({ bots, eur }, run.botId), {
+          tokens: more.tokens,
+          // A run that used nothing has no price to miss.
+          eur: more.tokens === 0 ? 0 : more.eur,
+        });
         p.used = {
           day,
-          bots: { ...bots, [run.botId]: (bots[run.botId] ?? 0) + tokens },
+          bots: { ...bots, [run.botId]: now.tokens },
+          eur: { ...eur, [run.botId]: now.eur },
         };
       }
       p.runs = p.runs.map((r) => (r.id === id ? { ...r, ...patch, id } : r));
@@ -528,10 +553,10 @@ export class BotStore {
     });
   }
 
-  /** The tokens the bot's runs and tries that ended on `day` (a local `YYYY-MM-DD`) used, also of tries thrown away since. */
-  usedBy(project: string, botId: string, day: string): number {
+  /** What the bot's runs and tries that ended on `day` (a local `YYYY-MM-DD`) used, also of tries thrown away since. */
+  usedBy(project: string, botId: string, day: string): Used {
     const used = this.project(project)?.used;
-    return used?.day === day ? (used.bots[botId] ?? 0) : 0;
+    return used?.day === day ? usedIn(used, botId) : { tokens: 0, eur: 0 };
   }
 
   /** What runs reported on `day` (a local `YYYY-MM-DD`): nothing when the count is of another day. */

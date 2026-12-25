@@ -25,7 +25,7 @@ export const MODEL = 'opencode/glm-5.3';
 const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
   agent: { own: null, model: MODEL },
   hold: null,
-  limit: { perDay: null, used: 0 },
+  limit: { own: null, used: { tokens: 0, eur: 0 } },
 };
 
 /** The OK a card's older state goes with, and no runs in its figures. */
@@ -442,7 +442,10 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
       eur: 0.15,
       limit: { kind: 'tokens', perDay: 500_000 },
     },
-    computer: { tokens: 60_000, perDay: 1_000_000 },
+    computer: {
+      used: { tokens: 60_000, eur: 0.2 },
+      limit: { kind: 'tokens', perDay: 1_000_000 },
+    },
     modelCost: null,
     runs: [botRow()],
     signedInAs: 'Dries Hoebeke',

@@ -1,6 +1,11 @@
+import { amount, healthUsed, usedOfLimit } from '../../cost/limitWords';
 import { useEffect, useState, type ReactNode } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
-import { SYNC_TIMEOUT_MS, type BrainView } from '../../../../shared/brain';
+import {
+  SYNC_TIMEOUT_MS,
+  type BrainView,
+  brainLimitOf,
+} from '../../../../shared/brain';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
@@ -59,17 +64,16 @@ function SyncLine({ brain }: { brain: BrainView }) {
     job?.status === 'paused' ||
     (job?.status === 'queued' && brain.health?.queuePaused === 'cap');
   if (capped) {
-    const used = brain.health?.tokensToday;
-    const cap = brain.options.dailyTokenCap.toLocaleString('en-US');
+    const limit = brainLimitOf(brain.options);
     return (
       <div className="small" role="alert">
         <p>
           The sync is paused: this brain reached its daily limit
-          {used !== undefined
-            ? ` (${used.toLocaleString('en-US')} of ${cap} tokens today)`
-            : ` (${cap} tokens)`}
-          . Raise the cap under Settings, the project, Brains, then Resume. Or
-          it resumes tomorrow, and Shellie shares then if this page is open.
+          {brain.health
+            ? ` (${usedOfLimit(limit, healthUsed(brain.health))} today)`
+            : ` (${amount(limit.kind, limit.perDay)})`}
+          . Raise it under AI and cost, Limits, then Resume. Or it resumes
+          tomorrow, and Shellie shares then if this page is open.
         </p>
         <button
           type="button"

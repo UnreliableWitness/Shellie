@@ -1,4 +1,9 @@
-import { writeReady, type Brain, type BrainJob } from '../../shared/brain';
+import {
+  writeReady,
+  type Brain,
+  type BrainJob,
+  brainLimitOf,
+} from '../../shared/brain';
 import { dayKey } from '../../shared/budget';
 import type { GitClient } from '../services/GitClient';
 import { anyPending, PENDING } from './bookPass';
@@ -37,7 +42,7 @@ export function createReadsHooks(d: {
   };
   runner: () => Pick<BrainJobRunner, 'enqueue' | 'jobs'>;
   git: Pick<GitClient, 'run'>;
-  tokensToday: (brainId: string) => number;
+  usedToday: (brainId: string) => number;
   now?: () => Date;
 }) {
   const now = d.now ?? (() => new Date());
@@ -89,7 +94,7 @@ export function createReadsHooks(d: {
       if (!b || b.archived || !b.options.writeLongReads || !writeReady(b))
         return;
       if (anyPending(d.runner(), id)) return;
-      if (d.tokensToday(id) >= b.options.dailyTokenCap / 2) return;
+      if (d.usedToday(id) >= brainLimitOf(b.options).perDay / 2) return;
       const day = dayKey(now());
       const started = b.readsPass?.day === day ? b.readsPass.started : 0;
       if (started >= MAX_READS_A_DAY) return;
