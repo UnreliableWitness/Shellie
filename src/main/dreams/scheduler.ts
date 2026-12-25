@@ -432,7 +432,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     }
   };
 
-  const start = (repoId: string): boolean => {
+  const start = (repoId: string, asked = false): boolean => {
     const repo = d.repos().find((r) => r.id === repoId);
     const project = repo?.connectionId ?? null;
     if (!repo || project === null || d.repoHeld?.(repoId)) return false;
@@ -456,6 +456,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         folders: cfg.folders,
         signal: stop.signal,
         project,
+        asked,
         onMaterial: (m) => {
           read = m;
         },
@@ -733,7 +734,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         if (project === null) return { wait: 'nothing-ready' as const };
         const r = await decideFor(project, { repoId });
         if ('wait' in r) return r;
-        return start(r.repoId)
+        return start(r.repoId, true)
           ? { started: true as const }
           : { wait: 'nothing-ready' as const };
       });

@@ -26,7 +26,8 @@ export async function limitRows(d: {
   brains: {
     id: string;
     name: string;
-    model: string | null;
+    /** Every model its work runs on. */
+    models: (string | null)[];
     limit: DayLimit;
     used: Used;
     projects: Project[];
@@ -72,7 +73,7 @@ export async function limitRows(d: {
         (a.level === 'brain' && a.brainId === b.id) ||
         (a.level === 'dream' && b.projects.some((p) => isOf(p, a))),
     ),
-    euros: priced(b.model),
+    euros: b.models.every(priced),
   }));
   let everyPriced = true;
   let any = false;

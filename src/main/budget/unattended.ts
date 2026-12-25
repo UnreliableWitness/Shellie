@@ -26,12 +26,19 @@ type Project = {
   project: string;
 };
 
+/** The budget all the models are paid from; null when they are not of one. */
+const oneVendor = (models: (string | null)[]): Vendor | null => {
+  const vendors = new Set(models.map(vendorOfModel));
+  return vendors.size === 1 ? [...vendors][0]! : null;
+};
+
 /** The daily limits that hold unattended work on this computer. */
 export async function dailyLimits(d: {
   brains: {
     id: string;
     name: string;
-    model: string | null;
+    /** Every model its work runs on. */
+    models: (string | null)[];
     limit: DayLimit;
     /** The projects whose dreams count against it. */
     projects: Project[];
@@ -46,7 +53,7 @@ export async function dailyLimits(d: {
   const limits: DailyLimit[] = d.brains.map((b) => ({
     name: `the ${b.name} brain`,
     limit: b.limit,
-    vendor: vendorOfModel(b.model),
+    vendor: oneVendor(b.models),
     counts: ({ attribution: a }) =>
       (a.level === 'brain' && a.brainId === b.id) ||
       (a.level === 'dream' && b.projects.some((p) => isOf(p, a))),
@@ -58,13 +65,10 @@ export async function dailyLimits(d: {
       (b) => !s.off.includes(b.id),
     );
     const builders = pages.filter((b) => mayBuild(s, b)).map((b) => b.id);
-    const vendors = new Set(
-      pages.map((b) => vendorOfModel(botModelOf(s, b.id))),
-    );
     limits.push({
       name: `the bots of ${p.name}`,
       limit: s.limit,
-      vendor: vendors.size === 1 ? [...vendors][0]! : null,
+      vendor: oneVendor(pages.map((b) => botModelOf(s, b.id))),
       bots: true,
       counts: ({ attribution: a }) =>
         a.level === 'bot' && isOf(p, a) && !builders.includes(a.bot),

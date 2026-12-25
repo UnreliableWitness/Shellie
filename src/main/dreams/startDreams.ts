@@ -418,7 +418,11 @@ export async function startDreams(
     now,
     overLimit: () => {
       const r = runner.running();
-      return checks.overLimitFor(r?.project ?? '', r?.startedAt ?? now());
+      return checks.overLimitFor(
+        r?.project ?? '',
+        r?.startedAt ?? now(),
+        r?.asked,
+      );
     },
     folders: (repoId) => {
       const r = settingsOf(repoId);

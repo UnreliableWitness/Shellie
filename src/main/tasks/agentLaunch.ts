@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { opencodeModelArg, type Brain } from '../../shared/brain';
+import type { Brain } from '../../shared/brain';
+import { opencodeWorkModel } from '../../shared/brainWork';
 import {
   BRAIN_AGENT,
   brainAgentDescription,
@@ -645,10 +646,10 @@ export function createAgentLaunch(deps: {
                 brainAgent: {
                   description: brainAgentDescription(brain.name),
                   prompt: brainAgentPrompt(brain.path),
-                  // The brain's own OpenCode model when it has one; else the tab's.
+                  // The OpenCode model that answers the brain's questions when it has one; else the tab's.
                   model:
                     brain.options.agent === 'opencode'
-                      ? opencodeModelArg(brain.options.opencodeModel)
+                      ? opencodeWorkModel(brain.options, 'questions')
                       : null,
                 },
               }

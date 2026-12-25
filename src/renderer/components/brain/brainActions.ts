@@ -118,7 +118,7 @@ export type BrainAction =
   | 'project-settings-save'
   | 'project-commands-accept'
   | 'project-file-replace'
-  /** A failed job's fix, or the fix on the line before a job: `fix` is `sign-in`, `install` or `brain-settings`. */
+  /** A failed job's fix, or the fix on the line before a job: `fix` is `sign-in`, `install` or `models`. */
   | 'job-reason-fix'
   | 'project-computer-open'
   | 'project-start-task'

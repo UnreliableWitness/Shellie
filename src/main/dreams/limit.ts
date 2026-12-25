@@ -1,3 +1,4 @@
+import { OWN_WORK_SHARE } from '../../shared/brain';
 import { dayKey, type BudgetTokens } from '../../shared/budget';
 import { addUsed, usedOf, type Used } from '../../shared/dayLimit';
 import type { DreamLimit, DreamsWith, DreamUsage } from '../../shared/dreams';
@@ -130,9 +131,15 @@ export function limitChecks(deps: {
     /** For the scheduler: may a new dream of the project start now? One a person asked for may use what is left. */
     hasRoom: (project: string, asked = false): boolean =>
       !over(project, deps.now(), asked ? 1 : START_SHARE),
-    /** For the runner: measured in the day the dream started in, also after midnight. */
-    overLimitFor: (project: string, startedAt: number): boolean =>
-      over(project, startedAt, 1),
+    /**
+     * For the runner: measured in the day the dream started in, also after midnight. One that started by itself
+     * leaves the person's share of the day (`OWN_WORK_SHARE`).
+     */
+    overLimitFor: (
+      project: string,
+      startedAt: number,
+      asked = false,
+    ): boolean => over(project, startedAt, asked ? 1 : OWN_WORK_SHARE),
     /** For `DreamRunnerDeps.dreamTokens`: OpenCode's. */
     tokens: (project: string, since: number, until: number): number =>
       deps.reader.dreamTokens(since, until, dreamTitlePrefix(project)).tokens,

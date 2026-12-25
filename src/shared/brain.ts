@@ -49,8 +49,12 @@ export const BrainOptionsSchema = z.object({
   agent: BrainAgentSchema.default('claude'),
   /** OpenCode's `provider/model` for the brain's jobs; null uses OpenCode's own default. */
   opencodeModel: z.string().nullable().default(null),
+  /** A model of its own for a kind of work (`BrainWork`), as agent and model in one string (`shared/brainWork.ts`). */
+  workModels: z.record(z.string(), z.string()).optional(),
 });
 export type BrainOptions = z.infer<typeof BrainOptionsSchema>;
+/** What Shellie starts by itself stops at this share of the brain's day: the rest is for what a person asks. */
+export const OWN_WORK_SHARE = 0.8;
 export const brainLimitOf = (
   o: Pick<BrainOptions, 'dailyTokenCap' | 'dailyEurCap'>,
 ): DayLimit => dayLimit(o.dailyTokenCap, o.dailyEurCap);
@@ -648,10 +652,13 @@ export type BrainJob = {
   failedIn?: 'start' | 'agent' | 'output';
   /** Why a failed job failed, set by main (`brainJobReason`); the window shows its words, never the raw error. */
   reason?: BrainJobReason;
-  /** What a queued job waits for besides its turn: a monthly budget that is used up. */
-  waitsFor?: 'budget';
-  /** The job's own rights fixed its Claude Code model (a relate pass: Haiku); the brain's model setting does not change it. */
-  modelFixed?: boolean;
+  /**
+   * What a queued job waits for besides its turn: a monthly budget that is used up (`budget`), or tomorrow, as the
+   * rest of today's limit is kept for the person (`limit`).
+   */
+  waitsFor?: 'budget' | 'limit';
+  /** The model it ran on, as its agent names it; none while OpenCode chose. */
+  ranOn?: string;
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */

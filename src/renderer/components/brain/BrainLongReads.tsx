@@ -84,7 +84,6 @@ export function BrainLongReads({
   reads,
   book,
   jobs,
-  connectionId = null,
   canWrite,
   marks,
   onOpen,
@@ -93,8 +92,6 @@ export function BrainLongReads({
   reads: BrainReads;
   book: BrainBook | null;
   jobs: BrainJob[];
-  /** The brain's project: a failed long read's fix can open the brain's settings. */
-  connectionId?: string | null;
   /** False when the brain's skills cannot write long reads (`writeReady`). */
   canWrite: boolean;
   marks: ReadMarks;
@@ -117,8 +114,7 @@ export function BrainLongReads({
     const w = jobReasonWords(job);
     return (
       <>
-        The last try failed. <span>{w.text}</span>{' '}
-        <JobFixes fixes={w.fixes} connectionId={connectionId} />{' '}
+        The last try failed. <span>{w.text}</span> <JobFixes fixes={w.fixes} />{' '}
         <button type="button" className="link small" onClick={showActivity}>
           Show in Activity
         </button>

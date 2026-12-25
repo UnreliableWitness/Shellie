@@ -3,11 +3,12 @@ import { CostReport } from '../components/cost/CostReport';
 import { Limits } from '../components/cost/Limits';
 import { UnattendedBand } from '../components/cost/UnattendedBand';
 import { BudgetBand } from '../components/home/BudgetBand';
+import { Models } from '../components/models/Models';
 import { StatsBand } from '../components/home/StatsBand';
 import { PageHeader, Pivots } from '../components/ui';
 import { useStore } from '../store';
 
-/** What AI cost (the invoicing report, the stats, the budgets), and the limits that hold what runs by itself. */
+/** What AI cost (the invoicing report, the stats, the budgets), the limits that hold what runs by itself, and the models it runs on. */
 export function CostScreen({ tab = 'cost' }: { tab?: 'cost' | 'limits' }) {
   const go = useStore((s) => s.go);
   return (
@@ -19,7 +20,7 @@ export function CostScreen({ tab = 'cost' }: { tab?: 'cost' | 'limits' }) {
             label="AI and cost"
             items={[
               { key: 'cost', label: 'What it cost' },
-              { key: 'limits', label: 'Limits' },
+              { key: 'limits', label: 'Limits and models' },
             ]}
             selected={tab}
             onSelect={(next) =>
@@ -45,6 +46,7 @@ export function CostScreen({ tab = 'cost' }: { tab?: 'cost' | 'limits' }) {
             <BudgetLines />
             <UnattendedBand />
             <Limits />
+            <Models />
           </>
         )}
       </div>

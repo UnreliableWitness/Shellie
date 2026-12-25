@@ -108,7 +108,6 @@ export function BrainRead({
   openRequest,
   active,
   jobs,
-  connectionId = null,
   skillsReady,
   canWrite = false,
   sharedWarning,
@@ -128,8 +127,6 @@ export function BrainRead({
   active: boolean;
   /** The brain's jobs, for a source's Re-evaluate. */
   jobs?: BrainJob[];
-  /** The brain's project: a failed long read's fix can open the brain's settings. */
-  connectionId?: string | null;
   /** False when the brain's skills cannot re-evaluate pictures (`picturesReady`). */
   skillsReady?: boolean;
   /** Whether the brain's skills can write long reads (`writeReady`). */
@@ -289,7 +286,6 @@ export function BrainRead({
             marks={marks}
             onMark={onMark}
             jobs={jobs ?? []}
-            connectionId={connectionId}
             canWrite={canWrite}
             canBack={nav.canBack}
             canForward={nav.canForward}
@@ -346,7 +342,6 @@ export function BrainRead({
             reads={reads}
             book={book}
             jobs={jobs ?? []}
-            connectionId={connectionId}
             canWrite={canWrite}
             marks={marks}
             onOpen={open}

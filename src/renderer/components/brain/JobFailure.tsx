@@ -10,30 +10,16 @@ import { useStore } from '../../store';
 import { useSetup } from '../setup/useSetup';
 import { trackBrain } from './brainActions';
 
-/** A reason's fix as a button: This computer (the agent's line, with its Sign in or Install), or the brain's settings. */
-export function JobFixButton({
-  fix,
-  connectionId,
-}: {
-  fix: JobReasonFix;
-  /** The brain's project: its settings hold the brain's model. Without it there is no button for that fix. */
-  connectionId?: string | null;
-}) {
+/** A reason's fix as a button: This computer (the agent's line, with its Sign in or Install), or the brain's models. */
+export function JobFixButton({ fix }: { fix: JobReasonFix }) {
   const go = useStore((s) => s.go);
-  if (fix === 'brain-settings' && !connectionId) return null;
   return (
     <button
       type="button"
       className="link small"
       onClick={() => {
         trackBrain('job-reason-fix', { fix });
-        if (fix === 'brain-settings')
-          go({
-            kind: 'settings',
-            scope: 'project',
-            connectionId: connectionId ?? undefined,
-            section: 'project-brains',
-          });
+        if (fix === 'models') go({ kind: 'cost', tab: 'limits' });
         else go({ kind: 'computer', from: 'job' });
       }}
     >
@@ -43,19 +29,13 @@ export function JobFixButton({
 }
 
 /** A reason's fixes, each a button after the sentence. */
-export function JobFixes({
-  fixes,
-  connectionId,
-}: {
-  fixes: JobReasonFix[];
-  connectionId?: string | null;
-}) {
+export function JobFixes({ fixes }: { fixes: JobReasonFix[] }) {
   return (
     <>
       {fixes.map((f) => (
         <span key={f}>
           {' '}
-          <JobFixButton fix={f} connectionId={connectionId} />
+          <JobFixButton fix={f} />
         </span>
       ))}
     </>
@@ -68,14 +48,12 @@ export function JobFixes({
  */
 export function JobFailure({
   job,
-  connectionId,
   inActivity = false,
   lead,
   elsewhere = false,
 }: {
   job: Pick<BrainJob, 'reason' | 'agent' | 'failedIn' | 'error'> &
-    Partial<Pick<BrainJob, 'kind' | 'model' | 'modelFixed'>>;
-  connectionId?: string | null;
+    Partial<Pick<BrainJob, 'kind' | 'model' | 'ranOn'>>;
   inActivity?: boolean;
   /** Words before the reason ("The last tidy did not finish."). */
   lead?: string;
@@ -88,7 +66,7 @@ export function JobFailure({
       {lead && `${lead} `}
       {w.text}
       {w.details && !inActivity && ' The details are in Activity.'}
-      <JobFixes fixes={w.fixes} connectionId={connectionId} />
+      <JobFixes fixes={w.fixes} />
       {inActivity && job.error && (
         <details className="small">
           <summary>Details</summary>

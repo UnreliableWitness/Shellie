@@ -32,7 +32,7 @@ describe('jobReasonWords', () => {
       jobReasonWords({ reason: 'model-not-offered', agent: 'opencode' }),
     ).toEqual({
       text: "OpenCode on this computer could not use the model this job runs on: it may not be signed in to that model's provider, or it may not offer the model.",
-      fixes: ['sign-in', 'brain-settings'],
+      fixes: ['sign-in', 'models'],
       details: false,
     });
     expect(jobReasonWords({ reason: 'timed-out', agent: 'claude' }).text).toBe(
@@ -47,29 +47,17 @@ describe('jobReasonWords', () => {
     });
   });
 
-  it('a model the job’s rights fixed: no setting can help, so no settings fix', () => {
+  it('a model that is not offered is named, with where another is chosen', () => {
     expect(
       jobReasonWords({
         reason: 'model-not-offered',
         agent: 'claude',
         kind: 'relate',
-        model: 'haiku',
-        modelFixed: true,
+        ranOn: 'haiku',
       }),
     ).toEqual({
-      text: 'Claude Code on this computer does not offer Haiku, which this pass runs on.',
-      fixes: [],
-      details: false,
-    });
-    expect(
-      jobReasonWords({
-        reason: 'model-not-offered',
-        agent: 'claude',
-        model: 'opus',
-      }),
-    ).toEqual({
-      text: "The model this job runs on is not offered by Claude Code on this computer. Pick another in the brain's settings.",
-      fixes: ['brain-settings'],
+      text: 'Claude Code on this computer does not offer Haiku, which this job runs on.',
+      fixes: ['models'],
       details: false,
     });
   });

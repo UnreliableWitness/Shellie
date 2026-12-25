@@ -287,13 +287,15 @@ describe('a relate pass with a stand-in agent', () => {
     expect(JSON.stringify(deny)).not.toContain('docs');
   });
 
-  it('runs on Haiku on Claude Code, whatever the brain’s model, and Activity says so', async () => {
-    const t = setup(async () => answer(GOOD), { model: () => 'opus' });
+  it('runs on the model for connections, and Activity says so', async () => {
+    const t = setup(async () => answer(GOOD), {
+      model: (_id, work) => (work === 'connections' ? 'haiku' : 'opus'),
+    });
     t.ask();
     await t.done();
     const args = t.calls[0].args;
     expect(args[args.indexOf('--model') + 1]).toBe('haiku');
-    expect(t.ended[0].model).toBe('haiku');
+    expect(t.ended[0].ranOn).toBe('haiku');
   });
 
   it('keeps the command line short with 20 repositories: the rules go in a settings file', async () => {

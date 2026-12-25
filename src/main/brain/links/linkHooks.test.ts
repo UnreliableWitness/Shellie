@@ -256,7 +256,9 @@ describe('a link pass with a stand-in agent', () => {
   });
 
   it('runs on Haiku with no tools at all, no settings file, its input over stdin: the repositories and the pages without front matter', async () => {
-    const t = setup(async () => answer(GOOD), { model: () => 'opus' });
+    const t = setup(async () => answer(GOOD), {
+      model: (_id, work) => (work === 'connections' ? 'haiku' : 'opus'),
+    });
     await t.start();
     await t.done(1);
     const args = t.calls[0].args;
@@ -266,7 +268,7 @@ describe('a link pass with a stand-in agent', () => {
     expect(args[args.indexOf('--model') + 1]).toBe('haiku');
     expect(args).not.toContain('--settings');
     expect(args).not.toContain('--add-dir');
-    expect(t.ended[0].model).toBe('haiku');
+    expect(t.ended[0].ranOn).toBe('haiku');
     const input = t.calls[0].input;
     expect(input.startsWith('/link {')).toBe(true);
     // Nothing of the input is on the command line.

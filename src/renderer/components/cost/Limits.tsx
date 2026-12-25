@@ -352,6 +352,10 @@ export function Limits() {
                     a bot&rsquo;s empty for no limit of its own.
                   </p>
                   <p>
+                    What a brain does by itself, its dreams too, stops at 80%:
+                    the rest is kept for what you ask of it.
+                  </p>
+                  <p>
                     Your colleagues&rsquo; computers have limits of their own.
                   </p>
                 </HelpTip>

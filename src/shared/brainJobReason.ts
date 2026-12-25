@@ -16,8 +16,8 @@ export const BRAIN_JOB_REASONS = [
 ] as const;
 export type BrainJobReason = (typeof BRAIN_JOB_REASONS)[number];
 
-/** What a reason's fix does: open the This computer page (the agent's line there), or the brain's settings. */
-export type JobReasonFix = 'sign-in' | 'install' | 'brain-settings';
+/** What a reason's fix does: open the This computer page (the agent's line there), or the brain's models. */
+export type JobReasonFix = 'sign-in' | 'install' | 'models';
 
 export type JobReasonWords = {
   text: string;
@@ -44,8 +44,6 @@ export type ReasonContext = {
   failedIn?: BrainJob['failedIn'];
   kind?: BrainJob['kind'];
   model?: string | null;
-  /** The job's rights fixed its model (a relate pass on Haiku): the brain's settings cannot change it. */
-  modelFixed?: boolean;
   /** It ran on another computer (a settle a colleague's Shellie ran): the words say so, and offer no fix here. */
   elsewhere?: boolean;
 };
@@ -82,9 +80,7 @@ export function reasonSentence(
       if (agent === 'opencode')
         // OpenCode says "Model not found" both for a model it does not offer and for a provider it is not signed in to.
         return `OpenCode ${where} could not use the model this job runs on: it may not be signed in to that model's provider, or it may not offer the model.`;
-      if (c.modelFixed)
-        return `Claude Code ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? 'the model'}, which this ${c.kind === 'relate' || c.kind === 'link' || c.kind === 'ways' ? 'pass' : 'job'} runs on.`;
-      return `The model this job runs on is not offered by Claude Code ${where}. Pick another in the brain's settings.`;
+      return `Claude Code ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? 'the model'}, which this job runs on.`;
     case 'timed-out':
       return 'The agent did not answer in time.';
     case 'other':
@@ -112,8 +108,8 @@ function fixesFor(
     case 'not-installed':
       return ['install'];
     case 'model-not-offered':
-      if (agent === 'opencode') return ['sign-in', 'brain-settings'];
-      return c.modelFixed ? [] : ['brain-settings'];
+      if (agent === 'opencode') return ['sign-in', 'models'];
+      return ['models'];
     default:
       return [];
   }
@@ -122,15 +118,14 @@ function fixesFor(
 /** A failed job's words: from its reason (a job failed before reasons existed reads as `other`). */
 export function jobReasonWords(
   job: Pick<BrainJob, 'reason' | 'agent' | 'failedIn'> &
-    Partial<Pick<BrainJob, 'kind' | 'model' | 'modelFixed'>>,
+    Partial<Pick<BrainJob, 'kind' | 'model' | 'ranOn'>>,
   o: { elsewhere?: boolean } = {},
 ): JobReasonWords {
   const reason = job.reason ?? 'other';
   const c: ReasonContext = {
     failedIn: job.failedIn,
     kind: job.kind,
-    model: job.model,
-    modelFixed: job.modelFixed,
+    model: job.model ?? job.ranOn,
     elsewhere: o.elsewhere,
   };
   return {
@@ -144,7 +139,7 @@ export function jobReasonWords(
 export const FIX_BUTTON: Record<JobReasonFix, string> = {
   'sign-in': 'Sign in on This computer',
   install: 'Install on This computer',
-  'brain-settings': 'Open the brain’s settings',
+  models: 'Choose another model',
 };
 
 /**

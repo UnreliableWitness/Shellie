@@ -1,0 +1,110 @@
+import {
+  botAgentOf,
+  brainModelString,
+  claudeModelOf,
+  isBotModel,
+} from './agentModel';
+import {
+  opencodeModelArg,
+  type BrainJobKind,
+  type BrainModel,
+  type BrainOptions,
+} from './brain';
+
+/** The kinds of work a brain can have a model of its own for; every job belongs to exactly one. */
+export const BRAIN_WORK = [
+  'reading',
+  'questions',
+  'wiki',
+  'pictures',
+  'checking',
+  'structure',
+  'connections',
+  'writing',
+] as const;
+export type BrainWork = (typeof BRAIN_WORK)[number];
+export const isBrainWork = (w: unknown): w is BrainWork =>
+  (BRAIN_WORK as readonly unknown[]).includes(w);
+
+export const BRAIN_WORK_LABELS: Record<BrainWork, string> = {
+  reading: 'Reading what you add and finished work',
+  questions: 'Answering questions',
+  wiki: 'Following the wiki',
+  pictures: 'Looking at pictures',
+  checking: 'Checking and repairing',
+  structure: 'Structure',
+  connections: 'Connections',
+  writing: 'Long reads and weekly summaries',
+};
+
+export const WORK_OF: Record<BrainJobKind, BrainWork> = {
+  capture: 'reading',
+  lessons: 'reading',
+  ways: 'reading',
+  retract: 'reading',
+  settle: 'reading',
+  sync: 'wiki',
+  pictures: 'pictures',
+  lint: 'checking',
+  tidy: 'checking',
+  ontology: 'structure',
+  link: 'connections',
+  relate: 'connections',
+  write: 'writing',
+  digest: 'writing',
+};
+
+type Models = Pick<
+  BrainOptions,
+  'agent' | 'model' | 'opencodeModel' | 'workModels'
+>;
+
+/** The model a person chose for this work; null when none, or one of the agent the brain no longer runs on. */
+export function chosenWorkModel(o: Models, work: BrainWork): string | null {
+  const m = o.workModels?.[work];
+  return m && isBotModel(m) && botAgentOf(m) === o.agent ? m : null;
+}
+
+/**
+ * What the work runs on without a choice: the brain's model, but Haiku for connections on Claude Code (the owner's
+ * call, 2026-12-21: it reads and names, which Haiku does well and cheaply). Null: OpenCode's own default.
+ */
+export const standardWorkModel = (o: Models, work: BrainWork): string | null =>
+  work === 'connections' && o.agent === 'claude'
+    ? 'claude-code:haiku'
+    : brainModelString(o);
+
+/** The model the work runs on, as agent and model in one string; null leaves it to OpenCode. */
+export const workModel = (o: Models, work: BrainWork): string | null =>
+  chosenWorkModel(o, work) ?? standardWorkModel(o, work);
+
+/** The same as Claude Code's `--model`; the brain's Claude model while the brain is on OpenCode. */
+export const claudeWorkModel = (o: Models, work: BrainWork): BrainModel =>
+  claudeModelOf(workModel(o, work)) ?? o.model;
+/** The same as OpenCode's `-m`; null: its own default. */
+export const opencodeWorkModel = (o: Models, work: BrainWork): string | null =>
+  o.agent === 'opencode'
+    ? opencodeModelArg(workModel(o, work))
+    : opencodeModelArg(o.opencodeModel);
+
+/** Every model the brain's work and dreams run on, each once. */
+export const brainModels = (o: Models): (string | null)[] => [
+  ...new Set([brainModelString(o), ...BRAIN_WORK.map((w) => workModel(o, w))]),
+];
+
+/** The options that change for this choice. `work` null: the brain's own agent and model. `model` null: as standard. */
+export function brainModelPatch(
+  o: Models,
+  work: BrainWork | null,
+  model: string | null,
+): Partial<BrainOptions> {
+  if (work) {
+    const { [work]: _was, ...rest } = o.workModels ?? {};
+    return { workModels: model ? { ...rest, [work]: model } : rest };
+  }
+  if (!model) return {};
+  const claude = claudeModelOf(model);
+  return claude
+    ? { agent: 'claude', model: claude }
+    : { agent: 'opencode', opencodeModel: model };
+}

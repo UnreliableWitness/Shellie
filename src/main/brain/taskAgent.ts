@@ -3,6 +3,7 @@
  * agent. A folder, not inline JSON (`--agents`): Windows PowerShell 5.1 drops the quotes of JSON passed to a
  * native command, and `--agents` takes a file only in a headless run.
  */
+import { claudeWorkModel } from '../../shared/brainWork';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
@@ -16,7 +17,7 @@ import {
 /** The agent's file: front matter Claude Code reads (the description as a quoted text), then its prompt. */
 export function brainAgentFile(
   brain: Pick<Brain, 'name' | 'path'> & {
-    options: Pick<Brain['options'], 'model'>;
+    options: Brain['options'];
   },
 ): string {
   return [
@@ -24,8 +25,8 @@ export function brainAgentFile(
     `name: ${BRAIN_AGENT}`,
     `description: ${JSON.stringify(brainAgentDescription(brain.name))}`,
     'tools: Read, Glob, Grep',
-    // The brain's own model answers questions about it, on the Brain tab and here.
-    `model: ${brain.options.model}`,
+    // The model that answers questions about it, on the Brain tab and here.
+    `model: ${claudeWorkModel(brain.options, 'questions')}`,
     '---',
     brainAgentPrompt(brain.path),
   ].join('\n');
@@ -61,7 +62,7 @@ function writeIfChanged(file: string, content: string): void {
 export function brainAgentPlugin(
   dir: string,
   brain: Pick<Brain, 'id' | 'name' | 'path'> & {
-    options: Pick<Brain['options'], 'model'>;
+    options: Brain['options'];
   },
 ): string {
   const root = path.join(dir, brain.id);

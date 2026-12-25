@@ -228,9 +228,8 @@ export function ConnectCard({
         </span>
         <HelpTip label="what the figure counts">
           <p>
-            Worked out from the length of the pages Shellie will read, at
-            Haiku's price. The real figure shows in the brain's Activity
-            afterwards.
+            Worked out from the length of the pages Shellie will read. The real
+            figure shows in the brain's Activity afterwards.
           </p>
           <p>It counts for the brain, not for a task.</p>
         </HelpTip>

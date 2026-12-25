@@ -228,7 +228,7 @@ describe('BrainsForConnection', () => {
     expect(screen.getByText('Handbook, Runbook')).toBeVisible();
   });
 
-  it('lists a brain and updates an option and the model', async () => {
+  it('lists a brain, updates an option, and leads to where its model is chosen', async () => {
     const { calls } = installFakeApi({
       'brain:list': () => [brain],
       'brain:update': () => brain,
@@ -252,12 +252,11 @@ describe('BrainsForConnection', () => {
         { options: { syncAfterRefresh: true } },
       ]),
     );
-    await user.selectOptions(screen.getByLabelText('Model'), 'opus');
-    await waitFor(() =>
-      expect(
-        calls.filter((c) => c.channel === 'brain:update')[1]?.args,
-      ).toEqual(['b1', { options: { model: 'opus' } }]),
+    expect(screen.getByText('Claude Code · Sonnet')).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: `Change what ${brain.name} runs on` }),
     );
+    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'limits' });
   });
 
   it('the card no longer shows the Azure section and links to the Sources page', async () => {
@@ -366,7 +365,6 @@ describe('BrainsForConnection', () => {
     );
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeDisabled());
-    expect(screen.getByLabelText('Model')).toBeDisabled();
     release();
     await waitFor(() => expect(toggle).toBeEnabled());
   });
@@ -487,121 +485,6 @@ describe('archiving', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Create brain' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(brain));
-  });
-
-  it('changes the agent on a card', async () => {
-    const { calls, tracked } = installFakeApi({
-      'brain:list': () => [brain],
-      'brain:update': () => brain,
-    });
-    render(<BrainsForConnection connection={conn} />);
-    const user = userEvent.setup();
-    await screen.findByText('/data/brains/b1');
-    const form = screen.getByRole('form', { name: 'New brain' });
-    const [cardAgent] = screen
-      .getAllByLabelText('Agent')
-      .filter((el) => !form.contains(el));
-    expect(cardAgent).toHaveValue('claude');
-    await user.selectOptions(cardAgent, 'opencode');
-    await waitFor(() =>
-      expect(calls.find((c) => c.channel === 'brain:update')?.args).toEqual([
-        'b1',
-        { options: { agent: 'opencode' } },
-      ]),
-    );
-    expect(tracked).toContainEqual(
-      expect.objectContaining({
-        name: 'settings.brain',
-        props: { action: 'update', field: 'agent' },
-      }),
-    );
-  });
-
-  it('shows Claude models for Claude Code and listed models for OpenCode', async () => {
-    const { calls } = installFakeApi({
-      'brain:list': () => [onOpenCode()],
-      'brain:update': () => brain,
-      'agents:opencodeModels': () => ['opencode/big-pickle', 'ollama/qwen3:8b'],
-    });
-    render(<BrainsForConnection connection={conn} />);
-    const user = userEvent.setup();
-    const model = await screen.findByLabelText('Model');
-    expect(
-      await within(model).findByRole('option', { name: 'ollama/qwen3:8b' }),
-    ).toBeInTheDocument();
-    expect(
-      within(model)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(["OpenCode's default", 'opencode/big-pickle', 'ollama/qwen3:8b']);
-    expect(
-      screen.getByText('Pictures are read only by models that can see images.'),
-    ).toBeInTheDocument();
-    await user.selectOptions(model, 'opencode/big-pickle');
-    await waitFor(() =>
-      expect(calls.find((c) => c.channel === 'brain:update')?.args).toEqual([
-        'b1',
-        { options: { opencodeModel: 'opencode/big-pickle' } },
-      ]),
-    );
-  });
-
-  it('uses a text field for the OpenCode model when the list cannot be read', async () => {
-    const { calls } = installFakeApi({
-      'brain:list': () => [onOpenCode()],
-      'brain:update': () => brain,
-      'agents:opencodeModels': () => null,
-    });
-    render(<BrainsForConnection connection={conn} />);
-    const user = userEvent.setup();
-    await waitFor(() =>
-      expect(screen.getByLabelText('Model').tagName).toBe('INPUT'),
-    );
-    const model = screen.getByLabelText('Model');
-    await user.type(model, 'openrouter/anthropic/claude-sonnet-4.5');
-    await user.tab();
-    await waitFor(() =>
-      expect(
-        calls.filter((c) => c.channel === 'brain:update').at(-1)?.args,
-      ).toEqual([
-        'b1',
-        {
-          options: { opencodeModel: 'openrouter/anthropic/claude-sonnet-4.5' },
-        },
-      ]),
-    );
-  });
-
-  it('does not save a typed OpenCode model that is not a plain provider/model', async () => {
-    const { calls } = installFakeApi({
-      'brain:list': () => [onOpenCode()],
-      'brain:update': () => brain,
-      'agents:opencodeModels': () => null,
-    });
-    render(<BrainsForConnection connection={conn} />);
-    const user = userEvent.setup();
-    await waitFor(() =>
-      expect(screen.getByLabelText('Model').tagName).toBe('INPUT'),
-    );
-    const model = screen.getByLabelText('Model');
-    await user.type(model, 'a/b" & calc');
-    await user.tab();
-    expect(
-      await screen.findByText('Use provider/model, without spaces or quotes'),
-    ).toBeInTheDocument();
-    expect(calls.filter((c) => c.channel === 'brain:update')).toEqual([]);
-    expect(model).toHaveValue('a/b" & calc');
-  });
-
-  it('keeps the Claude model select and no picture note for Claude Code', async () => {
-    installFakeApi({ 'brain:list': () => [brain] });
-    render(<BrainsForConnection connection={conn} />);
-    expect((await screen.findByLabelText('Model')).tagName).toBe('SELECT');
-    expect(
-      screen.queryByText(
-        'Pictures are read only by models that can see images.',
-      ),
-    ).not.toBeInTheDocument();
   });
 
   it('offers "Write long reads" only once the skills can write them', async () => {

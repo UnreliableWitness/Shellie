@@ -607,11 +607,7 @@ function Tidying({
   else if (n > 0 && failed)
     line = (
       <>
-        <JobFailure
-          job={failed}
-          connectionId={brain.connectionId}
-          lead="The last tidy did not finish."
-        />
+        <JobFailure job={failed} lead="The last tidy did not finish." />
         {button('Try again', 'Try the tidy again')}
       </>
     );

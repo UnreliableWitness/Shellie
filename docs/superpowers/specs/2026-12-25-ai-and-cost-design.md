@@ -108,12 +108,13 @@ it in the shown unit. Where a model has no price, its row stays in tokens and sa
 ## One way to choose an agent and model
 
 - The bots' picker (`AgentPicker`: agent, model, a real test before it is kept) becomes the only one, also for a brain
-  and its composer. A model whose test fails is not saved.
+  and its composer. A model whose test fails is not saved. (Built: the composer's "Capture with" offers the same
+  models but does not test: it is for one add, and that add shows at once whether the model answers.)
 - A brain gets a model for each kind of work, the eight rows approved on 2026-12-21
   (`2026-12-21-brain-redesign-design.md`, "AI and cost"). Every row keeps today's model; only Connections is Haiku, as
   now. The rows are folded under the brain until one differs.
 - A brain's own background work stops at 80% of its daily limit, so the last fifth is there for the person's questions
-  (approved 2026-12-21).
+  (approved 2026-12-21). A dream that starts by itself keeps to the same 80%.
 
 ## Order of building
 

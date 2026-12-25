@@ -1,3 +1,9 @@
+import {
+  brainModels,
+  claudeWorkModel,
+  opencodeWorkModel,
+  workModel,
+} from './shared/brainWork';
 import { limitRows } from './main/budget/limits';
 import { usedOf } from './shared/dayLimit';
 import { siteName } from './shared/brainWiki';
@@ -1933,9 +1939,15 @@ async function boot(): Promise<void> {
       usedToday: brainUsedToday,
       cap: (id) => brainLimitOf(brainOf(id).options).perDay,
       brainDir: (id) => brainOf(id).path,
-      model: (id) => brains.get(id)?.options.model ?? 'sonnet',
+      model: (id, work) => {
+        const b = brains.get(id);
+        return b ? claudeWorkModel(b.options, work) : 'sonnet';
+      },
       agent: (id) => brains.get(id)?.options.agent ?? 'claude',
-      opencodeModel: (id) => brains.get(id)?.options.opencodeModel ?? null,
+      opencodeModel: (id, work) => {
+        const b = brains.get(id);
+        return b ? opencodeWorkModel(b.options, work) : null;
+      },
       // A brain that is gone is ready: its job fails on the folder, as before. Skills newer than this Shellie (a
       // colleague's update, or an older Shellie installed again) stop the jobs.
       ready: (id) => {
@@ -1982,9 +1994,9 @@ async function boot(): Promise<void> {
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       asleep: (id) => brains.get(id)?.archived ?? true,
-      budgetUsedUp: (id) => {
+      budgetUsedUp: (id, work) => {
         const b = brains.get(id);
-        return b ? budgetUsedUp(brainModelString(b.options)) : false;
+        return b ? budgetUsedUp(workModel(b.options, work)) : false;
       },
       discard: async (id) => {
         await ontologyHooks.discard(id);
@@ -2190,7 +2202,7 @@ async function boot(): Promise<void> {
           .map((b) => ({
             id: b.id,
             name: b.name,
-            model: brainModelString(b.options),
+            models: brainModels(b.options),
             limit: brainLimitOf(b.options),
             projects: projects.filter((p) => projectBrain(p.id)?.id === b.id),
           })),
@@ -2306,6 +2318,17 @@ async function boot(): Promise<void> {
       now: Date.now,
     });
     const botUsage = botUse.usage;
+    /** One real call of an agent's model, for a bot's or a brain's choice. */
+    const testAgentModel = (model: string, project: string) => {
+      const claude = claudeModelOf(model);
+      return claude
+        ? testClaudeBot(
+            { platform, run: (cmd, o) => ptyHost.run(cmd, o) },
+            claude,
+            path.join(botsDirOf(userData), project, 'test'),
+          )
+        : dreamApi.testModel(model, project);
+    };
     const botApi = createBotHandlers({
       store: botStore,
       ...(buildStore ? { builds: buildStore } : {}),
@@ -2362,16 +2385,7 @@ async function boot(): Promise<void> {
       teamMembers: botTeamMembers,
       saveComputerLimit: (limit) =>
         settings.updateBots((all) => withComputerLimit(all, limit)),
-      testModel: (model, project) => {
-        const claude = claudeModelOf(model);
-        return claude
-          ? testClaudeBot(
-              { platform, run: (cmd, o) => ptyHost.run(cmd, o) },
-              claude,
-              path.join(botsDirOf(userData), project, 'test'),
-            )
-          : dreamApi.testModel(model, project);
-      },
+      testModel: testAgentModel,
       // As after a job: a shared brain sends by itself once its git writes are quiet.
       afterBrainCommit: (brainId) => broadcast('brain:changed', { brainId }),
       changed: () => broadcast('bot:changed', {}),
@@ -2825,6 +2839,8 @@ async function boot(): Promise<void> {
         signIn: repoSignIn,
         github: githubSignIn,
         runner: brainRunner,
+        testModel: testAgentModel,
+        modelPriced: botModelPriced,
         asks: brainAsks,
         askThreads,
         azure: brainAzure,
@@ -2861,7 +2877,7 @@ async function boot(): Promise<void> {
         limits,
         goOn: async (vendor, on) => {
           await brake.goOn(vendor, on);
-          brainRunner.budgetChanged();
+          brainRunner.roomChanged();
           broadcast('budget:changed', {});
         },
       },

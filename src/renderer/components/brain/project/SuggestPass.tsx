@@ -28,7 +28,6 @@ type PassProps = {
   failed?: BrainJob | null;
   /** The brain's agent: a line under the header says when the last setup check found it cannot run here. */
   agent?: BrainAgent;
-  connectionId?: string | null;
   /** The parts that have suggestions waiting. */
   waiting: { path: string; name: string }[];
   /** A waiting part's name was clicked: choose it. */
@@ -69,7 +68,6 @@ export function SuggestPass({
   error,
   failed = null,
   agent = 'claude',
-  connectionId = null,
   waiting,
   onPick,
   onDismissAll,
@@ -94,7 +92,7 @@ export function SuggestPass({
         ) : (
           failed && (
             <span role="alert">
-              <JobFailure job={failed} connectionId={connectionId} />
+              <JobFailure job={failed} />
             </span>
           )
         )}

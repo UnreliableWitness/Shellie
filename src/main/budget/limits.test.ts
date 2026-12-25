@@ -38,7 +38,7 @@ describe('limitRows', () => {
         {
           id: 'b1',
           name: 'Shop',
-          model: 'claude-code:sonnet',
+          models: ['claude-code:sonnet'],
           limit: { kind: 'eur', perDay: 2 },
           used: u(5),
           projects: [p],
