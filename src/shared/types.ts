@@ -264,6 +264,8 @@ export const TaskSchema = z.object({
    * Lessons and the finding of sessions do not know them.
    */
   botSessions: z.array(z.string()).optional(),
+  /** Those of them that read the log of the running app: the brain never learns from what they saw. */
+  lookSessions: z.array(z.string()).optional(),
   /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
    * was, and on older tasks. `full`: its steps were written too, not only its `when` and page; a task from before that was

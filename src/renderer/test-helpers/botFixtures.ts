@@ -424,6 +424,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
     beforeReview: [],
     past: { tests: [], going: null },
     records: {},
+    looks: {},
     wait: 'nothing-new',
     lastLook: null,
     off: null,

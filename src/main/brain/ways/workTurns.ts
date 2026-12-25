@@ -1,3 +1,4 @@
+import { withoutSeen } from '../../bots/look/keptOut';
 import { withoutPrRequests } from '../../prDraft/protocol';
 import { claudeWorkTurns, type WorkTurn } from '../../sessions/workDigest';
 import type { WorkToLearn } from './WaysQueue';
@@ -23,7 +24,7 @@ export function workTurnsOf(d: {
         const file = await d.claudeFile(s.id);
         if (file) turns = await claude(file);
       }
-      const own = withoutPrRequests(turns);
+      const own = withoutSeen(withoutPrRequests(turns));
       if (own.length) out.push(own);
     }
     return out;

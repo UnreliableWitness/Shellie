@@ -1,3 +1,5 @@
+import { lookKey } from '../../../shared/botLook';
+import { readAzureConfig } from '../../brain/azure/config';
 import { kindRecords } from '../../../shared/botRecord';
 import { readUses } from '../../brain/ways/store';
 import { dayKey } from '../../../shared/time';
@@ -66,6 +68,7 @@ export type BuildHandlers = Pick<
   | 'bot:tidyOf'
   | 'bot:opensOf'
   | 'bot:answersOf'
+  | 'bot:looksOf'
   | 'bot:work'
 >;
 
@@ -597,6 +600,31 @@ export function createBuildHandlers(d: Deps) {
         };
       });
     },
+    'bot:looksOf': async (project, botId, key, on) => {
+      d.connectionOf(project);
+      if (!d.builds) throw new Error(BUILD_REFUSALS.off);
+      await mustBuild(project, botId);
+      const brain = d.brainOf(project);
+      if (on === true) {
+        const known = brain
+          ? (await readAzureConfig(brain.dir)).environments
+          : [];
+        // What the page showed can have changed in a shared brain.
+        if (!known.some((e) => lookKey(e) === key))
+          throw new Error(
+            'This environment is not in the brain now. Look again.',
+          );
+      }
+      await d.update(project, ({ looks, ...s }) => {
+        const { [botId]: was = [], ...others } = looks;
+        const left = was.filter((k) => k !== key);
+        const now = on === true ? [...left, key] : left;
+        return {
+          ...s,
+          looks: now.length > 0 ? { ...others, [botId]: now } : others,
+        };
+      });
+    },
     'build:askedSeen': async (project, buildId) => {
       d.connectionOf(project);
       const lane = d.lane();
@@ -683,6 +711,7 @@ export const BUILD_CHANNELS = [
   'bot:tidyOf',
   'bot:opensOf',
   'bot:answersOf',
+  'bot:looksOf',
   'build:askedSeen',
   'build:openPulls',
   'build:takeOver',

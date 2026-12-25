@@ -1,3 +1,5 @@
+import { LOOK_SERVER, LOOK_TOOL } from '../look/lookServer';
+import { reportKind, type ReportKind } from './buildCli';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -128,6 +130,7 @@ function reviewSettings(o: {
   out: string;
   worktrees: string[];
   deny: string[];
+  look: boolean;
 }) {
   const inside = (folder: string) => rulePaths(folder).map((p) => `${p}/**`);
   return {
@@ -135,8 +138,10 @@ function reviewSettings(o: {
     permissions: {
       allow: [
         ...[...o.read, o.out].flatMap(inside).map((p) => `Read(${p})`),
-        // `Edit` is the rule that governs writing a file.
-        ...inside(o.out).map((p) => `Edit(${p})`),
+        ...(o.look
+          ? [`mcp__${LOOK_SERVER}__${LOOK_TOOL}`]
+          : // `Edit` is the rule that governs writing a file.
+            inside(o.out).map((p) => `Edit(${p})`)),
       ],
       deny: [
         ...o.deny,
@@ -155,7 +160,7 @@ function reviewSettings(o: {
 const SYNTHETIC = '<synthetic>';
 
 /** What an agent's output says as it comes. */
-function listener(kind: 'build' | 'review', resumed: boolean): Listener {
+function listener(kind: ReportKind, resumed: boolean): Listener {
   const meter = messageMeter();
   /** What the results say was used. */
   let told: ByModel = {};
@@ -342,16 +347,27 @@ export function claudeCli(d: {
           out: o.out,
           worktrees: activeWorkspaces(o.task).map((w) => w.worktreePath),
           deny,
+          look: o.look !== undefined,
         }),
       ),
     );
+    const servers = path.join(path.dirname(o.out), 'look-server.json');
+    if (o.look)
+      await fs.writeFile(
+        servers,
+        JSON.stringify({
+          mcpServers: { [LOOK_SERVER]: { type: 'http', ...o.look } },
+        }),
+        { mode: 0o600 },
+      );
     const cmd = d.platform.claudeCommand(null, [
       ...headless(model, 'dontAsk'),
       '--session-id',
       session,
       '--tools',
-      'Read,Glob,Grep,Write',
+      o.look ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Write',
       '--strict-mcp-config',
+      ...(o.look ? ['--mcp-config', servers] : []),
       '--disable-slash-commands',
       // Only `.claude/settings.local.json` of the folder it stands in, which is not there.
       '--setting-sources',
@@ -364,6 +380,7 @@ export function claudeCli(d: {
       args: cmd.args,
       cwd: o.work,
       named: session,
+      ...(o.look ? { secrets: [o.look.headers.authorization] } : {}),
       env: {
         ...env,
         ...cmd.env,
@@ -387,7 +404,7 @@ export function claudeCli(d: {
         ? builder(o, model, session)
         : reviewer(o, model, session);
     },
-    listen: (o, resumed) => listener(o.kind, resumed),
+    listen: (o, resumed) => listener(reportKind(o), resumed),
     saysGone: (why) => /no conversation found/i.test(why),
   };
 }

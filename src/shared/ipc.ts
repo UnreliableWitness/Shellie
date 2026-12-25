@@ -2132,6 +2132,11 @@ export type Channels = {
     args: [connectionId: string, botId: string, on: boolean];
     result: void;
   };
+  /** A person's word on an Azure environment (`lookKey`): whether the bot may read the app's log there, on this computer. */
+  'bot:looksOf': {
+    args: [connectionId: string, botId: string, key: string, on: boolean];
+    result: void;
+  };
   /** The person has the comment that the bot left to them. */
   'build:askedSeen': {
     args: [connectionId: string, buildId: string];

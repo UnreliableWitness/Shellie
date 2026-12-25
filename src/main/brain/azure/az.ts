@@ -15,6 +15,8 @@ const AZ_MAX_BUFFER = 64 * 1024 * 1024;
 export const READ_ONLY_VERBS: readonly string[] = [
   'account list',
   'account show',
+  // A pass of an hour for reading logs (`azLogsToken`). It is given to Shellie, and changes nothing.
+  'account get-access-token',
   'group list',
   'resource list',
   'resource show',
@@ -28,7 +30,7 @@ export const READ_ONLY_VERBS: readonly string[] = [
  * spawned: they answer code -1 with `UNSAFE_ARGUMENT`.
  */
 export function azRunner(
-  platform: Platform,
+  platform: Pick<Platform, 'toolCommand'>,
   { timeoutMs = AZ_TIMEOUT_MS, maxBuffer = AZ_MAX_BUFFER } = {},
 ): AzRun {
   return async (args, signal) => {
@@ -264,4 +266,31 @@ export async function azRoleAssignments(
     role: a.roleDefinitionName,
     scope: a.scope,
   }));
+}
+
+export const LOGS_API = 'https://api.applicationinsights.io';
+/**
+ * A pass to read the logs of Application Insights. For `az` itself a query cannot be an argument: it is full of `|`,
+ * which cmd.exe reads as its own. Keep it in memory: never log it, and never give it to an agent.
+ */
+export async function azLogsToken(
+  run: AzRun,
+  subscriptionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const r = (await json(
+    run,
+    [
+      'account',
+      'get-access-token',
+      '--resource',
+      LOGS_API,
+      '--subscription',
+      subscriptionId,
+    ],
+    signal,
+  )) as { accessToken?: unknown };
+  if (typeof r.accessToken !== 'string' || !r.accessToken)
+    throw new AzError(-1, 'az gave no pass');
+  return r.accessToken;
 }

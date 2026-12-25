@@ -47,6 +47,15 @@ function setup(
 }
 
 describe('looking back at a build', () => {
+  it('never reads the session that saw the log of the app', () => {
+    const t = setup({
+      task: { botSessions: ['s1', 'l1'], lookSessions: ['l1'] },
+    });
+    t.to('opened');
+    const ids = t.learn.mock.calls[0][0].sessions.map((s) => s.id);
+    expect(ids).toContain('s1');
+    expect(ids).not.toContain('l1');
+  });
   it.each(['opened', 'taken-over', 'let-go'] as const)(
     "queues the bot's own sessions when it is %s",
     (state) => {

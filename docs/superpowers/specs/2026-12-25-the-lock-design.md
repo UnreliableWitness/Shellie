@@ -95,3 +95,12 @@ request, not a lock. This design gives it no reason to go looking by itself, and
 2. Azure first.
 3. Production too: each environment has its own switch, off at first, and production asks once more before it goes on.
 4. It works on OpenCode as well as on Claude Code, from the first release.
+
+## As built, release 1
+
+- Three questions: errors, failed requests and slow calls. Whether an app runs, and its settings by name, are left for later.
+- "Raw lines are not kept" holds for what Shellie keeps: the build, its run log and its page. Claude Code and OpenCode keep
+  their own session on this computer, with the cleaned answers, because Shellie counts the cost from it. The brain never
+  learns from that session.
+- Copied parts are taken out, eight words in a row or more, not sent back to the agent.
+- How it works and what was tried: `docs/changes/2026-12-25-look-at-the-log.md`.

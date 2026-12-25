@@ -3,6 +3,7 @@
  * It is kept on this computer (`BuildStore`) and written after every step, so a build goes on after a restart.
  */
 
+import { LookedSchema } from './botLook';
 import { AskedSchema, type Ask } from './botAsked';
 import { z } from 'zod';
 import type { ImplementResult } from './botImplement';
@@ -478,6 +479,8 @@ export const BuildSchema = z.object({
    * without it.
    */
   understanding: UnderstandingSchema.optional().catch(undefined),
+  /** What it saw in the log of the running app, before that; absent when it did not look. */
+  looked: LookedSchema.optional().catch(undefined),
   /** The tests on the untouched worktree. */
   baseline: z.array(TestOutcomeSchema),
   /** What was in the worktrees before the builder began, so that it is not taken for the builder's. */

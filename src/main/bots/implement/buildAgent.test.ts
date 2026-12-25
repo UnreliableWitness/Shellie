@@ -510,6 +510,54 @@ describe('how the reviewer is started', () => {
     ).toBe(true);
   });
 
+  it('looks at a log with one tool of Shellie and none that writes, and keeps no answer of it', async () => {
+    const authorization = 'Bearer very-secret-of-this-look';
+    const read = uses('t1', 'mcp__shellie__read_log', { log: 'dev/shop' });
+    const x = make([
+      { say: init },
+      { say: says('m1', [read]) },
+      {
+        say: {
+          type: 'user',
+          message: {
+            content: [
+              { type: 'tool_result', tool_use_id: 't1', content: 'RAW-LINE' },
+            ],
+          },
+        },
+      },
+      { say: says('m2', [{ type: 'text', text: '{"found":"Sum fails"}' }]) },
+      { say: result({ result: '{"found":"Sum fails"}' }) },
+    ]);
+    const heard: string[] = [];
+    const end = await x.call({
+      kind: 'review',
+      look: { url: 'http://127.0.0.1:1/mcp', headers: { authorization } },
+      onLine: (l: string) => void heard.push(l),
+    } as Partial<BuildAgentCall>);
+    expect(end).toEqual({ end: 'report', text: '{"found":"Sum fails"}' });
+    const { args } = x.started();
+    const after = (flag: string) => args[args.indexOf(flag) + 1];
+    expect(after('--tools')).toBe('Read,Glob,Grep');
+    expect(after('--permission-mode')).toBe('dontAsk');
+    expect(args).toContain('--strict-mcp-config');
+    expect(args.join(' ')).not.toContain('very-secret');
+    expect(JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8'))).toEqual({
+      mcpServers: {
+        shellie: {
+          type: 'http',
+          url: 'http://127.0.0.1:1/mcp',
+          headers: { authorization },
+        },
+      },
+    });
+    const { allow } = x.settings().permissions;
+    expect(allow).toContain('mcp__shellie__read_log');
+    expect(allow.some((r: string) => r.startsWith('Edit('))).toBe(false);
+    expect(heard.join()).toContain('Sum fails');
+    expect(heard.join()).not.toContain('RAW-LINE');
+  });
+
   it('never with settings in its own folder', async () => {
     fs.mkdirSync(path.join(work, '.claude'));
     const x = make(good());

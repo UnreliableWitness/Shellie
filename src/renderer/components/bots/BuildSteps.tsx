@@ -1,3 +1,4 @@
+import { BuildLooked } from './BuildLooked';
 import { useId, useState, type ReactNode } from 'react';
 import type {
   BuildFindingView,
@@ -427,7 +428,13 @@ export function BuildSteps({
   const more: Record<BuildStepKey, ReactNode> = {
     clear,
     task: b.steps.task === 'done' ? <TaskDetails b={b} /> : null,
-    understand: b.understanding?.cause ? <UnderstoodDetails b={b} /> : null,
+    understand:
+      b.looked || b.understanding?.cause ? (
+        <>
+          <BuildLooked b={b} />
+          <UnderstoodDetails b={b} />
+        </>
+      ) : null,
     build:
       b.rounds.length > 0 && b.steps.build !== 'todo' ? (
         <BuiltDetails b={b} />

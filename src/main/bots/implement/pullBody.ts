@@ -1,3 +1,4 @@
+import { withoutCopied } from '../look/keptOut';
 import type { Build } from '../../../shared/botBuild';
 import { plain } from '../../../shared/botComment';
 import { PR_DESCRIPTION_MAX } from '../../services/azureRepos';
@@ -28,7 +29,7 @@ const listed = (xs: string[]): string[] => [
  * criteria get their room first; of what does not fit then, the least important part is left out whole.
  */
 export function pullBody(
-  b: Pick<Build, 'criteria' | 'rounds' | 'byItself'>,
+  b: Pick<Build, 'criteria' | 'rounds' | 'byItself' | 'looked'>,
   o: {
     /** Somebody changed the branch after the last check. */
     changedSince?: boolean;
@@ -113,7 +114,6 @@ export function pullBody(
         return fits;
       }),
   );
-  return [...parts.filter((p) => kept.has(p)).map((p) => p.text), signed].join(
-    '\n\n',
-  );
+  const body = parts.filter((p) => kept.has(p)).map((p) => p.text);
+  return withoutCopied([...body, signed].join('\n\n'), b.looked?.found);
 }

@@ -1,3 +1,4 @@
+import { withoutCopied } from '../look/keptOut';
 import { createHash } from 'node:crypto';
 import {
   isUnderstanding,
@@ -312,12 +313,13 @@ function gotTo(b: Build): string {
 /** The comment of a stuck build. The number of rounds makes that of each Try again another one. */
 export function stuckComment(b: Build): string {
   const report = b.rounds.at(-1)?.report;
-  return renderStuck({
+  const text = renderStuck({
     got: gotTo(b),
     reason: b.stuck?.reason ?? 'It could not go on.',
     tried: report?.result === 'stuck' ? report.tried : null,
     question: b.stuck?.question ?? null,
   });
+  return withoutCopied(text, b.looked?.found);
 }
 
 /** Says once on the item where the build is stuck, and leaves it to a person. A closed item gets no comment. */

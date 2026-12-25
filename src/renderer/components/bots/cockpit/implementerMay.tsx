@@ -6,6 +6,7 @@ export const BUILD_MAY = [
   'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
   'Start the item and assign it to you, when nobody has it',
   'Comment on the item when it is stuck',
+  'Read the errors of the running app in Azure, only in the environments you switched on, on its Overview',
   'Push its branch and make a pull request in your name, when you press the button or let it do that for a kind of work',
 ];
 

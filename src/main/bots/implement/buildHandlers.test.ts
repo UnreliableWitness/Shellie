@@ -1,3 +1,5 @@
+import { lookKey } from '../../../shared/botLook';
+import { writeAzureConfig } from '../../brain/azure/config';
 import { keepUse } from '../../brain/ways/store';
 import { beforeReview, TIDY_WAY } from '../../brain/ways/beforeReview';
 import { GitClient } from '../../services/GitClient';
@@ -537,6 +539,33 @@ describe('answering comments', () => {
     await expect(handlers['bot:answersOf'](P, 'triage', true)).rejects.toThrow(
       BUILD_REFUSALS.bot,
     );
+  });
+});
+
+describe('the log of the running app', () => {
+  const dev = {
+    name: 'dev',
+    subscriptionId: '11111111-2222-3333-4444-555555555555',
+    subscriptionName: 'Shop',
+    resourceGroups: ['shop-dev'],
+  };
+  it('is switched per environment, and only for one the brain has as it was shown', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'shellie-brain-'));
+    await writeAzureConfig(dir, { environments: [dev] });
+    const { handlers } = make({ brainOf: () => ({ dir }) });
+    const say = (key: string, on: boolean) =>
+      handlers['bot:looksOf'](P, 'implementer', key, on);
+    await say(lookKey(dev), true);
+    await say(lookKey(dev), true);
+    expect(botsOf(all, P).looks).toEqual({ implementer: [lookKey(dev)] });
+    const other = lookKey({ ...dev, resourceGroups: ['shop-live'] });
+    await expect(say(other, true)).rejects.toThrow('not in the brain now');
+    await writeAzureConfig(dir, { environments: [] });
+    await say(lookKey(dev), false);
+    expect(botsOf(all, P).looks).toEqual({});
+    await expect(
+      handlers['bot:looksOf'](P, 'triage', lookKey(dev), true),
+    ).rejects.toThrow(BUILD_REFUSALS.bot);
   });
 });
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   again,
   goOn,
@@ -2436,6 +2436,87 @@ describe('before the first change it looks for the cause', () => {
       begins: true,
       resume: 'understand0',
       cutOff: false,
+    });
+  });
+  describe('with a look at the log of the app first', () => {
+    const looks = (
+      end: AgentEnd | (() => Promise<AgentEnd>),
+      wanted: () => Promise<boolean> = async () => true,
+    ) => {
+      const run = vi.fn(
+        async (
+          _b: Build,
+          heard: Heard,
+          _s: AbortSignal,
+          asked: (a: any) => void,
+        ) => {
+          await heard.session('looker');
+          await heard.used({ tokens: 7, eur: 0.01 });
+          asked({
+            log: 'dev/shop',
+            question: 'errors',
+            hours: 24,
+            word: null,
+            at: 'x',
+          });
+          return typeof end === 'function' ? end() : end;
+        },
+      );
+      return { run, over: { look: { wanted, run } } };
+    };
+    const report = (found: unknown): AgentEnd => ({
+      end: 'report',
+      text: JSON.stringify({ found }),
+    });
+
+    it('keeps what it found and what was asked, in a session of its own', async () => {
+      const l = looks(report('Sum fails for robin@shop.test\n31 times'));
+      const w = world({ understand: [said(FOUND)], over: l.over });
+      const b = await w.go();
+      expect(b.state).toBe('ready');
+      expect(b.looked).toMatchObject({ came: 'found', why: null });
+      expect(b.looked!.asks).toHaveLength(1);
+      expect(b.looked!.found).toContain('31 times');
+      expect(b.looked!.found).not.toContain('robin@shop.test');
+      expect(w.looks[0]).toMatchObject({ resume: null, cutOff: false });
+      expect(b.rounds[0].session).not.toBe('looker');
+      expect(b.rounds[0].tokens).toBeGreaterThanOrEqual(7);
+      expect(l.run).toHaveBeenCalledTimes(1);
+    });
+    it.each([
+      ['nothing', report(null)],
+      ['failed', { end: 'failed', reason: 'Not signed in.' }],
+      ['failed', { end: 'report', text: 'no idea' }],
+      ['failed', { end: 'session-gone' }],
+      ['time', { end: 'timeout' }],
+    ] as [string, AgentEnd][])(
+      'goes on to build when it came to %s',
+      async (came, end) => {
+        const l = looks(end);
+        const w = world({ understand: [said(FOUND)], over: l.over });
+        const b = await w.go();
+        expect(b.state).toBe('ready');
+        expect(b.looked).toMatchObject({ came, found: null });
+        expect(l.run).toHaveBeenCalledTimes(1);
+      },
+    );
+    it('waits at a limit, and has not looked then', async () => {
+      const w = world({
+        understand: [said(FOUND)],
+        over: looks({ end: 'limit', unused: false }).over,
+      });
+      const b = await w.go();
+      expect(b).toMatchObject({ state: 'waiting', waitsFor: 'limit' });
+      expect(b.looked).toBeUndefined();
+    });
+    it.each([
+      ['no place is switched on', async () => false],
+      ['the places cannot be read', async () => Promise.reject(new Error('x'))],
+    ])('does not look when %s', async (_, wanted) => {
+      const l = looks(report('x'), wanted);
+      const w = world({ understand: [said(FOUND)], over: l.over });
+      expect((await w.go()).state).toBe('ready');
+      expect(l.run).not.toHaveBeenCalled();
     });
   });
   it('is not asked of a build that went on from an older Shellie', async () => {
