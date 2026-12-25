@@ -37,7 +37,17 @@ export function NeedsYouCard() {
   };
   const dismiss = (r: NeedRow) => {
     const to = r.to;
-    if (to.kind === 'computer') {
+    if (r.kind === 'move' && to.kind === 'brain' && to.repoId) {
+      // Asked once: its .shellie.yml stays, and the move stays on its card in the brain.
+      const id = to.repoId;
+      void tryInvoke(
+        () =>
+          saveSettings((f) => ({
+            keepShellieYml: [...new Set([...(f.keepShellieYml ?? []), id])],
+          })),
+        notify,
+      );
+    } else if (to.kind === 'computer') {
       // Until a different set of checks fails.
       void tryInvoke(
         () =>

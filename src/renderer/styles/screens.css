@@ -1721,6 +1721,19 @@
   justify-content: space-between;
   gap: 8px;
 }
+/* What each project needs, under the check of this computer. */
+.setup-projects {
+  margin-top: 20px;
+}
+.setup-projects ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-projects li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
 /* What the project's settings are not, with the way to the brain. */
 .settings-project-head {
   display: flex;

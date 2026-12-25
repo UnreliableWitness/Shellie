@@ -1,7 +1,7 @@
 # One project, defined by the brain
 
 Date: 2026-12-25. Step 7 of `docs/superpowers/plans/2026-12-25-one-story.md`. Status: approved 2026-12-25 ("1 ok 2 ok 3 yes":
-Overview, ask once in Needs you, the graph goes). Release A built.
+Overview, ask once in Needs you, the graph goes). Built in two releases.
 
 ## Why
 
@@ -109,3 +109,9 @@ not read. "Create .shellie.yml" is offered only in a project without a brain.
   nobody changes only their own computer without choosing to.
 - "Create .shellie.yml" is already gone for a project with a brain (planned for release B).
 - The page that makes a brain ends on the new brain's Project tab when it was opened outside the first start.
+
+## As built, release B
+
+- Needs you asks only about repositories that have a page in the brain, since the settings need one to go to. One
+  without a page is offered on Brain › Project first.
+- The checks stay two reads (the computer's and the project's); each screen shows both.

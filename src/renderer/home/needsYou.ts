@@ -21,6 +21,7 @@ export type NeedKind =
   | 'proposal'
   | 'structure'
   | 'links'
+  | 'move'
   | 'answer'
   | 'dream'
   | 'brain'
@@ -128,6 +129,8 @@ export type NeedsInput = {
     project: string;
     text: string;
   }[];
+  /** Repositories whose settings are still in a `.shellie.yml` while their project has a brain that describes them. */
+  moves?: { repoId: string; brainId: string; project: string; name: string }[];
   /** What this computer misses, and the checks that failed; null when nothing does. */
   computer?: { text: string; ids: string } | null;
   /** Daily limits that stopped unattended work. */
@@ -253,6 +256,7 @@ const ORDER: NeedKind[] = [
   'proposal',
   'structure',
   'links',
+  'move',
   'dream',
   'answer',
   // It goes on by itself tomorrow, so of what stands still it is the last to look at.
@@ -340,6 +344,22 @@ export function needsYou(i: NeedsInput): NeedRow[] {
         repoId: c.repoId,
       },
       dismissable: false,
+    })),
+    ...(i.moves ?? []).map((m): NeedRow => ({
+      key: `move:${m.repoId}`,
+      kind: 'move',
+      project: m.project,
+      holds: null,
+      text: `${m.name}'s settings are still in its .shellie.yml. Move them into the project?`,
+      since: null,
+      action: 'Look',
+      to: {
+        kind: 'brain',
+        brainId: m.brainId,
+        focus: 'project',
+        repoId: m.repoId,
+      },
+      dismissable: true,
     })),
     ...(i.computer
       ? [

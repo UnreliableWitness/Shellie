@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -284,4 +285,57 @@ it('a used-up budget goes on from its row, and the row goes once it does', async
       screen.queryByRole('button', { name: 'Go on this month' }),
     ).toBeNull(),
   );
+});
+
+it('asks once to move the settings of a repository that still has its .shellie.yml', async () => {
+  const repo = (id: string, name: string) =>
+    ({ id, name, connectionId: 'c1', configFound: true }) as never;
+  useStore.setState({
+    connectionId: 'c1',
+    repos: [repo('r1', 'web'), repo('r2', 'api')],
+    settings: defaultSettings(),
+  } as never);
+  fake({
+    'brain:list': () => [
+      listedBrain({
+        id: 'b1',
+        connectionId: 'c1',
+        project: 'Shop',
+        templatesVersion: 999,
+      }),
+    ],
+    'project:settings': (_c: string, repoId: string) => ({
+      page: repoId === 'r2' ? { setupCommands: ['x'] } : null,
+      file: { state: 'found', settings: { setupCommands: ['npm ci'] } },
+      differs: [],
+      here: [],
+    }),
+  });
+  render(<NeedsYouCard />, { wrapper: NeedsProvider });
+  const row = (
+    await screen.findByText(
+      "web's settings are still in its .shellie.yml. Move them into the project?",
+    )
+  ).closest('li')!;
+  // api's are on its page already.
+  expect(screen.queryByText(/^api's settings/)).toBeNull();
+  await userEvent.click(within(row).getByRole('button', { name: 'Look' }));
+  expect(useStore.getState().screen).toEqual({
+    kind: 'brain',
+    brainId: 'b1',
+    focus: 'project',
+    repoId: 'r1',
+  });
+  await userEvent.click(
+    within(row).getByRole('button', { name: /Dismiss|away/i }),
+  );
+  await waitFor(() =>
+    expect(saved).toMatchObject([{ keepShellieYml: ['r1'] }]),
+  );
+  act(() =>
+    useStore.setState({
+      settings: { ...defaultSettings(), keepShellieYml: ['r1'] },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByText(/web's settings/)).toBeNull());
 });

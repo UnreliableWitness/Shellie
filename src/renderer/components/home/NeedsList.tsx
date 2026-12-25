@@ -17,6 +17,7 @@ const KIND: Record<NeedKind, string> = {
   proposal: 'Brain',
   structure: 'Brain',
   links: 'Brain',
+  move: 'Project',
   dream: 'Dream',
   brain: 'Brain',
   news: 'New',

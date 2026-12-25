@@ -37,6 +37,7 @@ import { taskMark } from '../taskMark';
 import { needsYou, type NeedRow } from './needsYou';
 import { useBrainNeeds } from './useBrainNeeds';
 import { useCommandNeeds } from './useCommandNeeds';
+import { useMoveNeeds } from './useMoveNeeds';
 
 /** Home's last snapshot (the reviews), as main has it: asked once and heard after; only Home itself rebuilds it. */
 function useLastSnapshot(): HomeSnapshot | null {
@@ -109,6 +110,7 @@ function useGathered() {
   const missing =
     setup?.kind === 'fix' ? [...setup.ids].sort().join(',') : null;
   const commands = useCommandNeeds();
+  const moves = useMoveNeeds();
   const pending = usePendingRuns();
   const unattended = useUnattended();
   const askUnseen = useStore((s) => s.askUnseen);
@@ -209,6 +211,7 @@ function useGathered() {
         : [];
     }),
     commands,
+    moves,
     computer:
       setup?.kind === 'fix' &&
       missing !== null &&

@@ -5,7 +5,9 @@ import type { RepoInspection } from '../../shared/repoInspection';
 import type { Connection } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
+import { brainView } from '../test-helpers/brainFixture';
+import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
+import { projectView } from '../test-helpers/projectViewFixture';
 import { AddRepoScreen } from './AddRepoScreen';
 
 const PROPOSAL =
@@ -551,5 +553,156 @@ describe('AddRepoScreen', () => {
     render(<AddRepoScreen />);
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(useStore.getState().screen).toEqual(returnTo);
+  });
+
+  describe('in a project with a brain', () => {
+    const facts = {
+      address: 'https://dev.azure.com/org/Shellie/_git/webshop',
+      role: 'work' as const,
+      defaultBranch: 'develop',
+      needs: [],
+      callsRepository: [],
+      dependsOnRepository: [],
+      usesRepositoryAsReference: [],
+      showsHowToUseRepository: [],
+      settings: null,
+    };
+    const start = (over: FakeHandlers = {}, found = inspection) => {
+      useStore.setState({
+        connections: [
+          { id: 'c1', name: 'org', project: 'Shellie', provider: 'ado' },
+        ] as never,
+      });
+      const fake = installFakeApi({
+        'repos:inspect': () => found,
+        'repos:add': () => ({ id: 'r9', name: 'webshop' }) as never,
+        'brain:list': () => [
+          brainView({
+            id: 'b1',
+            connectionId: 'c1',
+            project: 'Shellie',
+            templatesVersion: 999,
+          }),
+        ],
+        'brain:project:get': () =>
+          projectView({
+            repositories: [
+              {
+                name: 'webshop',
+                path: 'wiki/shellie-repo-webshop.md',
+                state: 'proposed',
+                facts,
+                identity: 'x',
+                summary: '',
+                here: 'added',
+                repoId: 'r9',
+                problems: [],
+              },
+            ],
+          }),
+        'brain:project:save': () => ({ saved: [], note: null }),
+        'project:saveSettings': () => ({ ok: true }),
+        'project:moveSettings': () => ({ ok: true }),
+        ...over,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      return (c: string) =>
+        fake.calls.filter((x) => x.channel === c).map((x) => x.args);
+    };
+    const tick = () =>
+      screen.findByRole('checkbox', {
+        name: /Add it to the project, for everyone/,
+      });
+    const addIt = () =>
+      userEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+
+    it('puts it in the project with what the team does with it and the settings shown, and writes no file', async () => {
+      const calls = start();
+      expect(await tick()).toBeChecked();
+      expect(screen.getByText('Proposed settings')).toBeTruthy();
+      expect(screen.queryByText(/Write .shellie.yml/)).toBeNull();
+      await userEvent.selectOptions(
+        screen.getByLabelText(/What do you do with it/),
+        'reference',
+      );
+      await addIt();
+      await waitFor(() =>
+        expect(calls('project:saveSettings')).toEqual([
+          [
+            'c1',
+            'r9',
+            null,
+            {
+              baseBranch: 'develop',
+              branchName: '{type}/{id}-{slug}',
+              setupCommands: ['npm ci'],
+            },
+          ],
+        ]),
+      );
+      expect(calls('repos:add')[0][1]).not.toHaveProperty('writeConfig');
+      expect(calls('brain:project:save')).toMatchObject([
+        [
+          'b1',
+          {
+            repositories: [
+              {
+                path: 'wiki/shellie-repo-webshop.md',
+                facts: { role: 'reference' },
+                base: null,
+              },
+            ],
+          },
+        ],
+      ]);
+      expect(useStore.getState().notices).toEqual([]);
+    });
+
+    it('moves the settings of a file that is there already', async () => {
+      const calls = start(
+        {},
+        {
+          ...inspection,
+          proposal: null,
+          facts: { ...inspection.facts, existing: 'setup: make\n' },
+        },
+      );
+      await tick();
+      expect(
+        screen.getByText(/These settings move into the project/),
+      ).toBeTruthy();
+      await addIt();
+      await waitFor(() =>
+        expect(calls('project:moveSettings')).toEqual([['c1', 'r9']]),
+      );
+    });
+
+    it('unticked, only this computer knows it: nothing goes to the brain or a file', async () => {
+      const calls = start();
+      await userEvent.click(await tick());
+      await addIt();
+      await waitFor(() => expect(calls('repos:add')).toHaveLength(1));
+      await waitFor(() =>
+        expect(useStore.getState().screen.kind).toBe('settings'),
+      );
+      expect(calls('repos:add')[0][1]).not.toHaveProperty('writeConfig');
+      expect(calls('brain:project:save')).toEqual([]);
+    });
+
+    it('says why when the project could not take it; the repository is added here all the same', async () => {
+      start({
+        'brain:project:save': () => {
+          throw new Error('The brain is locked.');
+        },
+      });
+      await tick();
+      await addIt();
+      await waitFor(() =>
+        expect(useStore.getState().notices[0]?.message).toMatch(
+          /webshop is on this computer, but not all of it is in the project\. .*The brain is locked\./,
+        ),
+      );
+      expect(useStore.getState().screen.kind).toBe('settings');
+    });
   });
 });

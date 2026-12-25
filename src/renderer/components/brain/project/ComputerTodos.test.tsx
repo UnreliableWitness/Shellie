@@ -984,4 +984,27 @@ describe('ComputerTodos: commands and local files', () => {
       '.env is kept already.',
     );
   });
+
+  it('shows what every project needs too: git, and who you are in it', async () => {
+    const t = setupTodos(allOk, {
+      'setup:cached': () => ({
+        checkedAt: '2026-12-25T10:00:00Z',
+        checks: [
+          { id: 'git', state: 'ok', detail: null, needed: true },
+          { id: 'git-identity', state: 'missing', detail: null, needed: true },
+          { id: 'node', state: 'missing', detail: null, needed: false },
+        ],
+      }),
+    });
+    const s = await t.section();
+    const card = await within(s).findByRole('group', { name: 'Set up git' });
+    expect(card).toHaveTextContent('Your name and email in git are not set.');
+    expect(
+      within(s).getByRole('heading', {
+        name: '1 thing left to set up on this computer',
+      }),
+    ).toBeTruthy();
+    await userEvent.click(within(card).getByRole('button', { name: 'Fix' }));
+    expect(t.go).toHaveBeenCalledWith({ kind: 'computer', from: 'home' });
+  });
 });
