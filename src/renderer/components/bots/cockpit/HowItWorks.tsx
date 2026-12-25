@@ -22,7 +22,7 @@ import { TidyUp } from './TidyUp';
 type Step = { what: string; more: string };
 
 /** What the four steps say of a bot; the third, its agent, is not among them. */
-export function stepsOf(
+function stepsOf(
   bot: Pick<BotPage, 'kind' | 'blocks'>,
   w: TrackerWords,
 ): { starts: Step; reads: Step; writes: Step } {

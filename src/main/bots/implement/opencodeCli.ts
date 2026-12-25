@@ -92,7 +92,7 @@ const bothWays = (cwd: string, files: string[]) =>
 const allIn = (folders: string[]) =>
   folders.flatMap((f) => [`${f}/*`, `${f}/**`]);
 
-export function builderRules(o: Folders): Rules {
+function builderRules(o: Folders): Rules {
   const secrets = each(bothWays(o.cwd, o.secrets), 'deny');
   const others = o.worktrees.filter((w) => !sameFolder(w, o.cwd));
   return {
@@ -128,7 +128,7 @@ export function builderRules(o: Folders): Rules {
   };
 }
 
-export function reviewerRules(o: Folders): Rules {
+function reviewerRules(o: Folders): Rules {
   return {
     '*': 'deny',
     ...LOOKS,

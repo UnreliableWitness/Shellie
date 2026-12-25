@@ -7,7 +7,7 @@ import type { GithubOwner } from '../../shared/ipc';
 import { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
 
-export const FINE_GRAINED =
+const FINE_GRAINED =
   'This is a fine-grained token. Shellie needs a classic token, because fine-grained tokens cannot reach every Projects board.';
 
 /** Scopes a project needs, and those that include each one. */

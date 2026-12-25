@@ -66,7 +66,7 @@ async function walk(
 }
 
 /** The copied files holding a stored key, with how many of the stored names they hold between them. */
-export async function holding(
+async function holding(
   root: string,
   copy: string[],
   names: string[],

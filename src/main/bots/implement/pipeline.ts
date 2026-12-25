@@ -22,9 +22,9 @@ import { readBuildReport, readReview, readTidyReport } from './buildReport';
 import type { NotAside } from './tidyBack';
 
 /** How a step ended, with the reason in plain words when it did not end well. */
-export type Done = { ok: true } | { ok: false; reason: string };
+type Done = { ok: true } | { ok: false; reason: string };
 /** The item is somebody else's by now: the bot lets go of it. */
-export type Taken = { ok: false; taken: true; reason: string };
+type Taken = { ok: false; taken: true; reason: string };
 
 /** How an agent call ended. When the signal aborted, what it says is only looked at for `report`. */
 export type AgentEnd =
@@ -77,7 +77,7 @@ export type TidyAsk = {
   timeLeftMs: number;
 };
 
-export type TidySteps = {
+type TidySteps = {
   /** Whether the person wants it, by the setting of this moment. */
   wanted: (build: Build) => boolean;
   run: (

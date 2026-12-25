@@ -82,13 +82,6 @@ export const shellieOf = (by: string | null): string =>
 export const computerOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s computer` : 'A colleague’s computer';
 
-/** Whether this computer takes work for the project when there is some. */
-export const takesWork = (v: BotsView): boolean =>
-  v.settings.enabled &&
-  !v.settings.paused &&
-  v.off === null &&
-  v.teamPause === null;
-
 const others = (v: BotsView) => v.runners.filter((r) => !r.me);
 const names = (list: string[]): string =>
   list.length <= 1

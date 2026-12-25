@@ -43,7 +43,7 @@ export async function mapAtOnce<A, B>(
   items: A[],
   fn: (item: A) => Promise<B>,
 ): Promise<B[]> {
-  const out = new Array<B>(items.length);
+  const out = Array.from<B>({ length: items.length });
   let next = 0;
   const worker = async () => {
     while (next < items.length) {

@@ -99,7 +99,7 @@ export type LaneDeps = {
   every: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
-export const LANE_TICK_MS = 60_000;
+const LANE_TICK_MS = 60_000;
 /** How often a build under way looks whether a person stopped its bot. */
 const WATCH_MS = 10_000;
 const MINUTE = 60_000;

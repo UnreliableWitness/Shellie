@@ -38,8 +38,6 @@ import type { TaskOps } from './taskOps';
 
 const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
 
-/** How something ended, with the reason in plain words when it did not end well. */
-export type Outcome = { ok: true } | { ok: false; reason: string };
 /** `cutOff`: Shellie quit before the setup was done. Nothing is wrong with it, and it can be run again. */
 export type SetupOutcome =
   | { ok: true }

@@ -64,7 +64,7 @@ import type { ReviewWork, Watched, WaysQueue } from './WaysQueue';
 export type { Watched };
 
 /** How long work without a pull request is watched: one can be opened after Finish. */
-export const NO_PULL_DAYS = 7;
+const NO_PULL_DAYS = 7;
 /** The first pass waits until the launch is well over. */
 export const FIRST_PASS_MS = 3 * 60 * 1000;
 export const PASS_EVERY_MS = 60 * 60 * 1000;

@@ -27,7 +27,7 @@ export function withSeen(
 }
 
 /** "Anna", "Anna and Bert", "Anna and 2 others". */
-export function names(entries: BrainActivityEntry[]): string {
+function names(entries: BrainActivityEntry[]): string {
   const who = [...new Set(entries.map((e) => e.who))];
   if (who.length <= 1) return who[0] ?? 'A colleague';
   if (who.length === 2) return `${who[0]} and ${who[1]}`;

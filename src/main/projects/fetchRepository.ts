@@ -36,7 +36,7 @@ export type FetchProgress = {
   percent: number | null;
 };
 
-export type FetchFailure =
+type FetchFailure =
   | 'cancelled'
   | 'unauthorized'
   | 'not-found'

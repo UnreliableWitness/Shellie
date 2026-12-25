@@ -744,14 +744,11 @@ describe('LedgerService', () => {
     priceBook.set({
       own: [
         {
-          ...{
-            model: 'claude-fable-5-9',
-            inputPerM: 2,
-            outputPerM: 10,
-            cachedInputPerM: 0.2,
-            cacheWritePerM: 2.5,
-          },
+          model: 'claude-fable-5-9',
+          inputPerM: 2,
           outputPerM: 20,
+          cachedInputPerM: 0.2,
+          cacheWritePerM: 2.5,
         },
       ],
       usdToEur: 0.92,

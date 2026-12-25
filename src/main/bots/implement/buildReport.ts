@@ -181,7 +181,7 @@ export function readBuildReport(
  * The files the change touches, per repository, as git names them. A deleted file is one of them, and a renamed file is
  * two, its old name and its new one: `git diff --name-only --no-renames -z`.
  */
-export type ChangedFiles = Record<string, readonly string[]>;
+type ChangedFiles = Record<string, readonly string[]>;
 
 type ReviewWorld = {
   changedFiles: ChangedFiles;

@@ -68,7 +68,7 @@ type Made = {
 };
 type Target = { place: string; itemId: number; repo: string | null };
 
-export const customOps = (botId: string): TagOps => tagOps(customTags(botId));
+const customOps = (botId: string): TagOps => tagOps(customTags(botId));
 
 /** This bot's own comment on the item, when one is there. */
 async function existingComment(

@@ -790,7 +790,7 @@ export async function refreshIndex(
  * Marks the source's drop at `where` accepted (now) and commits brain/pictures-dropped.json alone as
  * `Brain: accepted dropped picture`. A drop accepted before keeps its time and makes no commit.
  */
-export async function acceptDrop(
+async function acceptDrop(
   git: GitClient,
   brainDir: string,
   source: string,
@@ -845,7 +845,7 @@ export async function verifyPage(
     const m = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text);
     if (!m) throw new Error('The page has no frontmatter');
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = m[1].split(/\r?\n/).filter((l) => !/^verified:/.test(l));
+    const lines = m[1].split(/\r?\n/).filter((l) => !l.startsWith('verified:'));
     lines.push(`verified: ${day}`);
     const next = `---${eol}${lines.join(eol)}${eol}---${m[2]}${text.slice(m[0].length)}`;
     // Already verified today, wherever the line sits: nothing to commit.
@@ -3004,7 +3004,7 @@ export function createBrainHandlers(
 }
 
 /** What telemetry gets when a `brain:ontology:*` call fails, with its channel: never the reason itself. */
-export const ONTOLOGY_FAILED_PUBLIC =
+const ONTOLOGY_FAILED_PUBLIC =
   'An ontology call failed; its reason can name pages, kinds or people, so it is not sent.';
 
 export const TEAMS_FAILED_PUBLIC =
@@ -3015,7 +3015,7 @@ export const PROJECT_FAILED_PUBLIC =
   'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
 
 /** What telemetry gets when a `brain:links:*` call fails: its reason can name a page or a repository page. */
-export const LINKS_FAILED_PUBLIC =
+const LINKS_FAILED_PUBLIC =
   'A call about connecting pages to the parts failed; its reason can name pages or repositories, so it is not sent.';
 
 /** What telemetry gets when a `brain:ways:*` call fails: its reason can name a page or a folder. */
@@ -3023,10 +3023,10 @@ export const WAYS_FAILED_PUBLIC =
   'A call about ways of working failed; its reason can name pages or folders, so it is not sent.';
 
 /** What telemetry gets when a join fails: its reason can name an organization, owner, project or keeper. */
-export const JOIN_FAILED_PUBLIC =
+const JOIN_FAILED_PUBLIC =
   'A join call failed; its reason can name an organization, owner, project or person, so it is not sent.';
 /** What telemetry gets when a `confluence:*` call fails: its reason can name a site. */
-export const CONFLUENCE_FAILED_PUBLIC =
+const CONFLUENCE_FAILED_PUBLIC =
   'A Confluence call failed; its reason can name a site or a space, so it is not sent.';
 const JOIN_CHANNEL = /^brain:(previewJoin|join)$/;
 

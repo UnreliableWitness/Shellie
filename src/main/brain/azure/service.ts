@@ -70,7 +70,7 @@ export type BrainAzureDeps = {
 };
 
 /** The last result as the brain record keeps it: counts and reasons whole, each list of names cut at KEPT_NAMES. */
-export function trimResult(r: AzureReadResult): AzureReadResult {
+function trimResult(r: AzureReadResult): AzureReadResult {
   const cut = (names: string[]) => names.slice(0, KEPT_NAMES);
   return {
     ...r,

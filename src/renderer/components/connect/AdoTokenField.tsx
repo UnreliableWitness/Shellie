@@ -3,7 +3,7 @@ import { api, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 
 /** The scopes a Shellie connection to Azure DevOps needs. */
-export const ADO_SCOPES = [
+const ADO_SCOPES = [
   'Work Items (Read & write)',
   'Code (Read & write)',
   'Project and Team (Read)',

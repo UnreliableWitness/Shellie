@@ -76,7 +76,7 @@ function agentOf(r: CostRecord, names: ReportNames): string {
 }
 
 /** A project's lines that are no work item: tasks without one, bot runs on pull requests and builds, dreams, a brain. */
-export type PlaceItem = number | 'none' | 'overhead' | 'dreams' | 'brain';
+type PlaceItem = number | 'none' | 'overhead' | 'dreams' | 'brain';
 
 /**
  * Where a record belongs: its customer and project, its line in the project (a work item or one of the others)
@@ -254,7 +254,7 @@ function finish(a: Acc): CostReportRow {
 }
 
 /** The records a query takes: in the period, and billable when it asks for billable only. */
-export const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
+const taken = (records: Iterable<CostRecord>, q: CostReportQuery) =>
   [...records].filter(
     (r) => r.at >= q.from && r.at < q.to && (!q.billableOnly || r.billable),
   );

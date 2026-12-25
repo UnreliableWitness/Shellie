@@ -18,7 +18,6 @@ export type {
   Rasterize,
 } from './types';
 export { ASSETS_PLACEHOLDER } from './types';
-export { docxToMarkdown, pdfToMarkdown, pptxToMarkdown, xlsxToMarkdown };
 export { describeContents } from './describe';
 export { NOT_A_MAIL_MESSAGE } from './mail';
 

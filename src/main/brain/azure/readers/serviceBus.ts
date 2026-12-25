@@ -11,7 +11,7 @@ import {
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.ServiceBus version (`az provider show -n Microsoft.ServiceBus`, 2026-12-12). */
-export const SERVICE_BUS_API = '2026-01-01';
+const SERVICE_BUS_API = '2026-01-01';
 
 /** Counters Service Bus moves with every message: left out of what the reader keeps. */
 const COUNTERS = [

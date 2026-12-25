@@ -52,7 +52,7 @@ const STASH = 'Shellie: what a refused link run wrote';
  */
 const scopeOf = (pages: readonly string[]) => [PAGE_LINKS_FILE, ...pages];
 /** Why a batch whose input cannot be read never runs. */
-export const NO_BATCH = 'This batch’s pages could not be read; nothing ran.';
+const NO_BATCH = 'This batch’s pages could not be read; nothing ran.';
 
 /** OpenCode's permission for a link run: nothing read, listed, searched, edited, run or fetched. */
 export function linkOpencodePermission(

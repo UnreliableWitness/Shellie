@@ -21,7 +21,7 @@ export const TOOL_TIMEOUT_MS = PROBE_TIMEOUT_MS;
 /** How long a tool's version is kept before it is read again. */
 export const TOOL_KEEP_MS = 10 * 60_000;
 /** How long a tool that could not be read is left alone by plain reads (a fresh read asks at once). */
-export const UNREADABLE_KEEP_MS = 2 * 60_000;
+const UNREADABLE_KEEP_MS = 2 * 60_000;
 
 /** The version found (or every version, for a tool that lists several), or null. */
 type Read = (out: {

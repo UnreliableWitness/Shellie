@@ -43,7 +43,7 @@ import {
   writeChangesDiff,
   type DreamMade,
 } from './dreamGit';
-import { dreamCall, DreamFailed, RUN_GRACE_MS, taskRef } from './dreamRun';
+import { dreamCall, DreamFailed, taskRef } from './dreamRun';
 import {
   pickMaterial,
   readMaterialCode,
@@ -69,7 +69,6 @@ import {
 const DREAM_RUN_TIMEOUT_MS = 30 * 60_000;
 /** How often the day's limit is checked during a run. */
 const LIMIT_CHECK_MS = 30_000;
-export { COMMIT_BODY, RUN_GRACE_MS };
 
 /** The reasons a dream fails for (besides those of a run, `runReason`). */
 const REASON = {

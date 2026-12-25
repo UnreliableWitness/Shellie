@@ -128,7 +128,7 @@ export function addressOf(text: string): string | null {
  * file (one per page, the newer replaces) and committed. Returns how many were kept; 0 for a job that is no mail's
  * capture, or a line that is missing, malformed or kept nothing.
  */
-export async function noteMailDecisions(
+async function noteMailDecisions(
   git: Pick<GitClient, 'run'>,
   dir: string,
   job: Pick<BrainJob, 'kind' | 'status' | 'source'>,

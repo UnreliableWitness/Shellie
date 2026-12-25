@@ -28,7 +28,7 @@ export const isFirstTime = (view: ProjectView): boolean =>
   view.repositories.every((r) => r.state === 'proposed' && r.facts !== null);
 
 /** The words under the button: why it is off, or that nothing is final. */
-export function firstTimeHint(
+function firstTimeHint(
   ticked: { name: string; role: RepositoryRole | null }[],
 ): { blocked: boolean; hint: string } {
   if (ticked.length === 0) return { blocked: true, hint: 'Tick at least one.' };

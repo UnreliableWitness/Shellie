@@ -25,7 +25,7 @@ export type MapPart = {
 };
 
 /** Above this many parts the columns scroll as one. */
-export const MANY_PARTS = 12;
+const MANY_PARTS = 12;
 
 /** A line that only looks at the other part is dashed; one it needs to work is solid. */
 const LOOKS: ReadonlySet<Relation> = new Set([
@@ -115,14 +115,14 @@ export function relationTag(
 }
 
 /** A line in words: "web gets its data from api". */
-export const linkSentence = (l: Link, nameOf: (path: string) => string) =>
+const linkSentence = (l: Link, nameOf: (path: string) => string) =>
   `${nameOf(l.from)} ${RELATION_PHRASE[l.relation]} ${nameOf(l.to)}`;
 
 type Box = { x: number; y: number; w: number; h: number; column: number };
 type Point = { x: number; y: number };
 
 /** A path through `points` with rounded corners. */
-export function roundedPath(points: readonly Point[], r = 8): string {
+function roundedPath(points: readonly Point[], r = 8): string {
   const pts = points.filter(
     (p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y,
   );

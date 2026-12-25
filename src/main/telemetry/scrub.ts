@@ -39,16 +39,11 @@ function sensitivePatterns(sensitive: Iterable<string> = []): Pattern[] {
 type ScrubOptions = { home?: string; sensitive?: Iterable<string> };
 
 /**
- * Makes a stack trace or message safe to send: the home folder becomes `~`, any other user
+ * Makes stack traces and messages safe to send: the home folder becomes `~`, any other user
  * folder (`/Users/x`, `/home/x`, `C:\Users\x`) becomes `~` too, and every sensitive value
  * (repo names and paths, branch names, task and work item titles, organization URLs) becomes `<redacted>`.
- */
-export function scrub(text: string, opts: ScrubOptions = {}): string {
-  return scrubber(opts)(text);
-}
-
-/**
- * `scrub` for many texts at one moment: the sensitive values are read once, here. With a hundred tasks there are
+ *
+ * For many texts at one moment: the sensitive values are read once, here. With a hundred tasks there are
  * hundreds of them, and gathering them again for each of a report's hundreds of names held the main process.
  */
 export function scrubber(opts: ScrubOptions = {}): (text: string) => string {

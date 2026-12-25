@@ -86,7 +86,7 @@ const CLOSED_PAGES = 3;
 /** A pull request's commits, as GraphQL gives the newest 100: versions are numbered from the first commit. */
 const COMMITS_MAX = 100;
 /** What one force push adds to every version number, so a rewritten branch never reuses one. */
-export const VERSIONS_PER_PUSH = 1000;
+const VERSIONS_PER_PUSH = 1000;
 
 /** A commit of a pull request as a bot counts it: its version, and the bots' statuses on it when asked. */
 export type PrCommit = {

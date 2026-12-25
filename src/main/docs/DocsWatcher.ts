@@ -132,6 +132,7 @@ export class DocsWatcher {
   }
 
   stopAll(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: `close` deletes from the map
     for (const id of [...this.entries.keys()]) this.close(id);
   }
 

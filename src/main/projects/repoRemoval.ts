@@ -93,7 +93,7 @@ export function removalRefusal(d: RemovalDeps, repo: Repo): string | null {
 }
 
 /** What deleting the clone loses, or null when it cannot be read. */
-export const removalWork = (d: RemovalDeps, repo: Repo) =>
+const removalWork = (d: RemovalDeps, repo: Repo) =>
   workAtRisk(d, repo.path, { worktrees: true }).catch((e: unknown) => {
     console.warn('[repos] what removing would lose could not be read', e);
     return null;

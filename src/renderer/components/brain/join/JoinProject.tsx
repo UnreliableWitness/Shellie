@@ -43,7 +43,7 @@ const TRACKER_HOST: Record<Tracker['kind'], string> = {
 const hostOf = (r: JoinProjectRepository) => r.identity.split('/')[0];
 
 /** A repository Shellie can fetch: not here, its page fits its form and its address can be read. */
-export const fetchable = (r: JoinProjectRepository): boolean =>
+const fetchable = (r: JoinProjectRepository): boolean =>
   !!r.identity && !r.here && r.problems.length === 0;
 
 /** What the person chose for the page so far. */

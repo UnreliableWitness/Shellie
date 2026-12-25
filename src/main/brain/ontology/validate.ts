@@ -11,7 +11,7 @@ export type OntologyIssue = {
   about?: string;
 };
 
-export type TypeCount = {
+type TypeCount = {
   type: string;
   count: number;
   pages: string[];
@@ -22,7 +22,7 @@ export type TypeCount = {
 };
 
 /** A page or a record, as the ontology addresses it. */
-export type OntologyNode = {
+type OntologyNode = {
   /** `wiki/x.md`, `wiki/x.md#id`, or `wiki/x.md#<list>[<index>]` for a record without an id. */
   address: string;
   /** The page it is (or is on). */
@@ -35,7 +35,7 @@ export type OntologyNode = {
   data: Record<string, unknown>;
 };
 
-export type OntologyEdge = { relation: string; from: string; to: string };
+type OntologyEdge = { relation: string; from: string; to: string };
 
 export type OntologyCheck = {
   issues: OntologyIssue[];

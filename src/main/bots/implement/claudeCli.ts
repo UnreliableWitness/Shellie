@@ -123,7 +123,7 @@ async function settingsEnvs(
 export const NO_ACTIVE_TIME = { OTEL_METRICS_EXPORTER: 'none' };
 
 /** What the reviewer may do, as Claude Code's settings: read `read`, write in `out`. */
-export function reviewSettings(o: {
+function reviewSettings(o: {
   read: string[];
   out: string;
   worktrees: string[];

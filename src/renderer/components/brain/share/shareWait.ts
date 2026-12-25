@@ -19,7 +19,7 @@ type Folder = { path: string; name: string };
 export type ByHand = Folder & { saw: FolderInspect };
 
 /** Where a share goes: what it needs to be asked again as the person asked it. */
-export type Target =
+type Target =
   | {
       way: 'git';
       where: Where;

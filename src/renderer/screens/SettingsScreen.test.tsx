@@ -403,10 +403,9 @@ describe('SettingsScreen', () => {
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({ kind: 'get-started' }),
     );
-    expect(
-      (calls.find((c) => c.channel === 'settings:save')?.args[0] as AppSettings)
-        .onboarding.dismissedAt,
-    ).toBeNull();
+    const saved = calls.find((c) => c.channel === 'settings:save');
+    expect(saved).toBeDefined();
+    expect((saved!.args[0] as AppSettings).onboarding.dismissedAt).toBeNull();
   });
 
   it('turns anonymous usage and error data off', async () => {

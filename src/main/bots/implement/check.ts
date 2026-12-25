@@ -71,7 +71,7 @@ export type CheckDeps = {
 };
 
 /** How long the tests of one repository may take. */
-export const TEST_TIMEOUT_MS = 30 * 60_000;
+const TEST_TIMEOUT_MS = 30 * 60_000;
 const GIT_TIMEOUT_MS = 120_000;
 /** Kept of the output while it runs: well over what is shown, so a secret at the cut is whole when it is masked. */
 const RAW_TAIL = 100_000;

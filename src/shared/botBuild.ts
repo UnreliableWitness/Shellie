@@ -451,7 +451,6 @@ export const BuildSchema = z.object({
   endedAt: z.string().nullable(),
 });
 export type Build = z.infer<typeof BuildSchema>;
-export type BuildStep = Build['step'];
 export type BuildState = Build['state'];
 
 /** The tidying up that goes on in the build, or waits; null when none does. */

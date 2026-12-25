@@ -1,6 +1,6 @@
 // The verifier's input and output: it runs the tests and the app against a risky agent PR that waits for the owner.
 // Only the validated JSON leaves its machine; everything from it that reaches GitHub is defanged and sliced.
-import { SEVERITIES, SEVERITY_LABEL, findingsError } from './review-io.mjs';
+import { SEVERITY_LABEL, findingsError } from './review-io.mjs';
 
 const TAGS = /<(\/?)(issue-spec|pull-request|review|held-for|files)\b/gi;
 const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');

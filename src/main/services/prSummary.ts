@@ -264,7 +264,7 @@ export class ExitError extends Error {
 }
 
 /** After a timeout's kill, how long the run waits for its pipes to close before it rejects anyway. */
-export const KILL_WAIT_MS = 2000;
+const KILL_WAIT_MS = 2000;
 
 /** The longest line `onLine` is given, unless `lineMax` says otherwise. */
 const LINE_MAX = 65_536;

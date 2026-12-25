@@ -70,7 +70,7 @@ export function taskWordsText(taskMd: string): string {
 }
 
 /** How long a task's setup waits for the pages closest to the work before writing the brief without them. */
-export const RELATED_TIMEOUT_MS = 5_000;
+const RELATED_TIMEOUT_MS = 5_000;
 
 /**
  * Appends the brain's Context section to task.md, with the ways and pages that fit the work when there are any; returns the

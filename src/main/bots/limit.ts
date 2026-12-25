@@ -13,7 +13,7 @@ export const botModelPriced = (model: string): boolean =>
   claudeModelOf(model) !== null || hasPrice(model);
 
 /** What the project's bot sessions used between two moments, priced the way the ledger prices a record. */
-export function botUsage(
+function botUsage(
   reader: Reader,
   priceEur: Price,
   project: string,
@@ -91,4 +91,3 @@ export function botLimit(deps: {
     between,
   };
 }
-export type BotLimitChecks = ReturnType<typeof botLimit>;

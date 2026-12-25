@@ -48,7 +48,7 @@ export type SettingsDeps = {
 };
 
 /** Why a move was refused, in one fixed word for telemetry; never the reason's sentence. */
-export type RefusalKind =
+type RefusalKind =
   | 'gone'
   | 'no-brain'
   | 'not-ready'
@@ -125,7 +125,7 @@ async function targetOf(
  * as accepted `before` (a field nobody accepted stays absent). Runs go by name, as the page's merge does. Null when
  * the person changed no command.
  */
-export function acceptedAfterSave(
+function acceptedAfterSave(
   before: Partial<PageCommands>,
   base: PageCommands,
   next: PageCommands,

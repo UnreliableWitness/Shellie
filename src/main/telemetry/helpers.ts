@@ -227,7 +227,7 @@ export function changedKeys<T extends object>(before: T, after: T): string[] {
     .sort();
 }
 
-/** Every value that could identify a customer, a repo or a person, for `scrub`. */
+/** Every value that could identify a customer, a repo or a person, for `scrubber`. */
 export function sensitiveValues(src: {
   repos: {
     name: string;

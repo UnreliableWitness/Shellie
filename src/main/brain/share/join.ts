@@ -260,7 +260,7 @@ export class NoConnectionError extends Error {
 }
 
 /** A token Azure DevOps refused at the join's first sign-in: what the join needs of one, not only the tracker's part. */
-export const JOIN_TOKEN_REFUSED =
+const JOIN_TOKEN_REFUSED =
   'Azure DevOps refused this token. The join needs a token with Code (Read), to fetch the brain, and Work Items (Read), for the project.';
 
 const denied = (origin: Origin, path: string, status?: number) =>

@@ -63,7 +63,7 @@ export const files = async () =>
   (await listChangeFiles(shared)).map((f) => f.rel);
 
 /** A runner that records what is queued and failed, never running anything. */
-export function fakeRunner() {
+function fakeRunner() {
   const list: BrainJob[] = [];
   const queued: [BrainJobKind, string | null, unknown][] = [];
   const failed: [string, string][] = [];

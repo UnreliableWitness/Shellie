@@ -47,7 +47,7 @@ export function draftIsStale(
 }
 
 /** What saving a draft changes of what the bot is made of: a plain line each, and that colleagues allow it again. */
-export function BlockChanges({
+function BlockChanges({
   page,
   draft,
   base,

@@ -100,7 +100,7 @@ export type StepsDeps = {
 };
 
 /** What the task's `task.md` says was agreed. */
-export const agreedOf = (b: Pick<Build, 'criteria' | 'approach'>): string =>
+const agreedOf = (b: Pick<Build, 'criteria' | 'approach'>): string =>
   [
     'It is done when all of this is true:',
     '',

@@ -321,7 +321,10 @@ describe('workDigest line numbers', () => {
       same,
     ))!;
     expect(digest.lines.map((l) => l.partial)).toEqual([
-      ...[undefined, undefined, undefined, undefined],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
       true,
       true,
       undefined,

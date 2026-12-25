@@ -111,11 +111,13 @@ export class GitDirWatcher {
 
   stopTask(taskId: string): void {
     const prefix = `${taskId}#`;
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: `close` deletes from the map
     for (const key of [...this.entries.keys()])
       if (key === taskId || key.startsWith(prefix)) this.close(key);
   }
 
   stopAll(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: `close` deletes from the map
     for (const key of [...this.entries.keys()]) this.close(key);
   }
 

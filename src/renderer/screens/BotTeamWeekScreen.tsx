@@ -10,7 +10,7 @@ import { PageHeader } from '../components/ui';
 import { dateTime } from '../format';
 
 /** What a bot did, as the row says it. */
-export function didWords(d: BotTeamDid, v: BotsView): string {
+function didWords(d: BotTeamDid, v: BotsView): string {
   switch (d.kind) {
     case 'reviewed':
       return `Read ${d.what}`;

@@ -20,7 +20,7 @@ import { readPageLinks } from './record';
  * The model a link pass is priced at: Claude Code's `haiku`, the newest Haiku in Shellie's price table. The tokens are
  * nearly all input (the pages), so the estimate prices them all at the input price.
  */
-export const LINK_PRICE_MODEL = 'claude-haiku-5-5';
+const LINK_PRICE_MODEL = 'claude-haiku-5-5';
 
 /** About how many euros `tokens` of input cost on Haiku, from Shellie's price table; null without a price. */
 export function haikuEuros(tokens: number): number | null {

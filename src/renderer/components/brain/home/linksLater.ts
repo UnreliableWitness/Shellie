@@ -3,7 +3,7 @@ const LATER = (id: string) => `shellie.brainLinksLater.${id}`;
 const SEEN = (id: string) => `shellie.brainLinksSeen.${id}`;
 
 /** An offer comes back when this many more pages wait. */
-export const MORE_PAGES = 10;
+const MORE_PAGES = 10;
 
 type Offer = { pages: number; repositories: number };
 

@@ -266,7 +266,7 @@ const textsOf = (f: RelationsFile): string[] =>
   ]);
 
 /** The kind of secret the suggestions hold (`findSecrets`), never the value; null when they hold none. */
-export function secretIn(f: RelationsFile): string | null {
+function secretIn(f: RelationsFile): string | null {
   for (const t of textsOf(f)) {
     const hit = findSecrets(t)[0];
     if (hit) return hit.kind;

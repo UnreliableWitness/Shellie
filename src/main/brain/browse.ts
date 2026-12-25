@@ -159,7 +159,7 @@ export async function pageRows(
   );
 }
 
-export const SEARCH_MIN = 2;
+const SEARCH_MIN = 2;
 const SEARCH_MAX_HITS = 50;
 const SEARCH_PER_FILE = 3;
 const SEARCH_MAX_BYTES = 2 * 1024 * 1024;

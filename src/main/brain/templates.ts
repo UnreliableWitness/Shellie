@@ -816,7 +816,7 @@ relations:
 `;
 
 /** The path of Shellie's ways module. */
-export const WAYS_MODULE_PATH = 'ontology/shellie-ways.yaml';
+const WAYS_MODULE_PATH = 'ontology/shellie-ways.yaml';
 
 /**
  * What only Shellie writes, or a person through it: its project and ways modules, the project page, the repository

@@ -474,7 +474,7 @@ export type TrackerWiki = AdoWiki & {
   /** Why nothing can be saved in it, as a sentence; left out when nothing is known against it. */
   unusable?: string;
 };
-export type TrackerWikiPage = AdoWikiPage;
+type TrackerWikiPage = AdoWikiPage;
 
 /** The wiki part of a tracker. */
 export interface WikiPart {

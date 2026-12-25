@@ -28,7 +28,7 @@ import {
 import { NotHereYetError, notHereYet, type MarkerReads } from './markers';
 
 /** How long a look waits for a marker: the guide asks again in a few seconds. */
-export const LOOK_READ_MS = 3000;
+const LOOK_READ_MS = 3000;
 
 type KnownDeps = {
   brains: Pick<BrainStore, 'list'>;

@@ -10,7 +10,7 @@ export type FakePage = {
   /** Another space than the first: not listed there. */
   spaceId?: string;
 };
-export type FakeAttachment = {
+type FakeAttachment = {
   id: string;
   pageId: string;
   title: string;
@@ -40,7 +40,7 @@ export type FakeSite = {
 };
 
 export const SITE = 'https://acme.atlassian.net';
-export const CLOUD_ID = '11111111-2222-3333-4444-555555555555';
+const CLOUD_ID = '11111111-2222-3333-4444-555555555555';
 export const GATEWAY = `https://api.atlassian.com/ex/confluence/${CLOUD_ID}`;
 const MEDIA = 'https://api.media.atlassian.com';
 

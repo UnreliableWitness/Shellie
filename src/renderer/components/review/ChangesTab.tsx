@@ -549,14 +549,11 @@ export function ChangesTab({ task }: { task: TaskView }) {
   };
 
   const chips = multiRepo
-    ? inTask.map((w) => {
-        const r = files?.repos.find((x) => x.workspaceId === w.id);
-        return {
-          workspaceId: w.id,
-          name: repoNameOf(w.id),
-          color: repoColor(task, w.id),
-        };
-      })
+    ? inTask.map((w) => ({
+        workspaceId: w.id,
+        name: repoNameOf(w.id),
+        color: repoColor(task, w.id),
+      }))
     : [];
   const onKey = (key: DiffKey) => {
     if (/^[0-9]$/.test(key)) {

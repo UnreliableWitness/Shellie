@@ -11,7 +11,7 @@ import {
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.Storage version (`az provider show -n Microsoft.Storage`, 2026-12-12). */
-export const STORAGE_API = '2026-12-01';
+const STORAGE_API = '2026-12-01';
 
 /**
  * Account kinds without a blob service and without a queue service; an unknown kind is asked anyway. A premium

@@ -23,7 +23,7 @@ export type PrWhere = {
  * Puts this computer's claim on the version and reads back who holds it. The claim's handle when it is this
  * computer's; null when the version is done, held by another, or failed too often.
  */
-export const claimPr = (
+const claimPr = (
   d: { tracker: PrLockTracker; token: () => string },
   w: PrWhere,
   o: { person: string; staleBefore: string },
@@ -38,7 +38,7 @@ export const claimPr = (
   });
 
 /** Takes this computer's claim away; a claim that stays counts for half an hour and no longer. */
-export async function releasePr(
+async function releasePr(
   d: { tracker: PrLockTracker },
   w: PrWhere,
   claim: string,
@@ -63,7 +63,7 @@ const mark = (
   });
 
 /** The version is done: the bot's mark goes on, then the claim comes off. */
-export async function donePr(
+async function donePr(
   d: { tracker: PrLockTracker },
   w: PrWhere,
   claim: string | null,
@@ -74,7 +74,7 @@ export async function donePr(
 }
 
 /** One failed run is noted on the version, and the claim comes off. */
-export async function failedPr(
+async function failedPr(
   d: { tracker: PrLockTracker },
   w: PrWhere,
   claim: string,

@@ -49,7 +49,7 @@ function UpdateNotice() {
         <strong>{name} is ready</strong>
         <span className="muted small">
           Restart to update now, or it installs the next time Shellie starts.
-          Terminals close; Claude Code resumes its sessions after the restart.
+          Terminals keep running through the restart.
         </span>
         <div className="notice-update-actions">
           <button

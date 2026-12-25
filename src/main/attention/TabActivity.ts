@@ -87,6 +87,7 @@ export class TabActivity {
 
   /** Forgets every tab not in `ids` (closed tabs, finished tasks: kill emits no exit). */
   retain(ids: ReadonlySet<string>): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: the loop deletes from the map
     for (const id of [...this.tabs.keys()])
       if (!ids.has(id)) this.tabs.delete(id);
     this.workingChanged();

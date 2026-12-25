@@ -1,6 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReviewFiles } from '../../shared/review';
 import type { TaskView } from '../../shared/types';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { useChangeCount, useReview } from './useReview';

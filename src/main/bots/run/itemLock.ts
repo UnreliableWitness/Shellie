@@ -25,7 +25,7 @@ import type { Held, Lock } from './lock';
  *   released  only while the item is still on the revision this computer's claim made (`BotRun.claimRev`), unless
  *             the bot wrote on the item itself: then the claim always comes off
  */
-export const CLAIM_JITTER_MS = 20_000;
+const CLAIM_JITTER_MS = 20_000;
 /** How long a claim that won beside another mark waits for its loser to take that mark off. */
 const LOSER_WAIT_MS = 1000;
 /** A claim nobody finished in this long is taken over: its computer went to sleep. */
@@ -91,7 +91,7 @@ export async function writeTags(
  * is not this computer's to remove. A person who changed the item meanwhile leaves the claim on too; it is taken
  * over like any stale one. Without `ownRev` (this computer wrote on the item) the claim always comes off.
  */
-export async function release(
+async function release(
   d: Claims,
   o: At,
   failed: boolean,

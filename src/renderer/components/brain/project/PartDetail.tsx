@@ -26,7 +26,7 @@ const HERE_WORDS: Record<RepositoryHere, string> = {
 const FIRST_PAGES = 4;
 
 /** What must be installed to run a part, in words: "Node 22 or newer, .NET 9". */
-export const needsWords = (needs: RepositoryFacts['needs']): string =>
+const needsWords = (needs: RepositoryFacts['needs']): string =>
   needs.length
     ? needs
         .map((n) => {
@@ -45,7 +45,7 @@ export const pagesAbout = (
   rows.filter((r) => r.path !== path && r.repositories.includes(path));
 
 /** One sentence of "How it fits": `before`, the other part's name (a button), `after`. */
-export type FitItem = {
+type FitItem = {
   path: string;
   name: string;
   before: string;

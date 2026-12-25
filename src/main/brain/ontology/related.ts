@@ -9,7 +9,7 @@ import { readWays } from '../ways/store';
 import { loadOntology } from './modules';
 import { validateOntology, type OntologyCheck } from './validate';
 
-export const RELATED_LIMITS = {
+const RELATED_LIMITS = {
   records: 6,
   connections: 8,
   also: 3,

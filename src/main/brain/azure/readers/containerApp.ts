@@ -11,7 +11,7 @@ import {
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.App version (`az provider show -n Microsoft.App`, 2026-12-12). */
-export const CONTAINER_APPS_API = '2026-07-01';
+const CONTAINER_APPS_API = '2026-07-01';
 
 /** The kinds of scale rule Container Apps knows; a `custom` rule is shown by its own type (`azure-servicebus`). */
 const SCALE_KINDS = ['http', 'tcp', 'azureQueue', 'custom'];

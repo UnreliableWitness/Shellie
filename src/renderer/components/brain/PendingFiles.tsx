@@ -2,7 +2,7 @@ import type { BrainJob, SourceType } from '../../../shared/brain';
 import { AddedPictures } from './SourcePictures';
 import { SOURCE_TYPES, type AddedSource, type BrainDrop } from './useBrainDrop';
 
-export const NOTE_HINT = 'What is this? What matters, what is outdated?';
+const NOTE_HINT = 'What is this? What matters, what is outdated?';
 
 /**
  * The files dropped on a brain, waiting to go in: a type and a note per file, then one Add for all of them. The

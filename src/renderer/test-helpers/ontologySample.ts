@@ -32,7 +32,7 @@ export function kind(
   };
 }
 
-export const own = (name: string, over: Partial<OntologyKind> = {}) =>
+const own = (name: string, over: Partial<OntologyKind> = {}) =>
   kind(name, { module: 'erp-sync', own: true, kind: 'record', ...over });
 
 /** The mock's sample brain (Main.dc.html): core in the template's order, one own module, its six relations. */

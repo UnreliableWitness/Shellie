@@ -4,7 +4,7 @@ import { WIKI_LIMITS } from '../../../shared/botWiki';
 import type { BotWikiPage } from '../../../shared/botTracker';
 
 /** A page as the run read it: what a change is checked against, and the ETag its save names. */
-export type WikiRead = Pick<BotWikiPage, 'content' | 'etag'>;
+type WikiRead = Pick<BotWikiPage, 'content' | 'etag'>;
 
 /** What of the wiki is in a run's folder. */
 export type WikiFolder = {
@@ -16,10 +16,11 @@ export type WikiFolder = {
 };
 
 /** A page's file under `wiki/`: its path with what a file name cannot hold taken out. */
-export const wikiFile = (pagePath: string): string =>
+const wikiFile = (pagePath: string): string =>
   `${pagePath
     .split('/')
     .filter((p) => p !== '')
+    // oxlint-disable-next-line no-control-regex -- a file name cannot hold control characters: taking them out is the point
     .map((p) => p.replace(/[\\:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '_'))
     .join('/')}.md`;
 

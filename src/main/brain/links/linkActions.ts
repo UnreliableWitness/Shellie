@@ -52,13 +52,7 @@ import { haikuEuros, linkView } from './linkView';
 type Git = Pick<GitClient, 'run'>;
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
 
-export {
-  ALREADY_RUNNING,
-  NO_PARTS,
-  NOTHING_TO_ASK,
-  RUNNING_ELSEWHERE,
-  UNREADABLE_PAGE,
-};
+export { RUNNING_ELSEWHERE };
 
 /** A page path the window gave, when it is one of the brain's pages; else null. */
 const pageIn = (read: LinkPages, page: unknown): string | null =>

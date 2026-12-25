@@ -211,7 +211,7 @@ function parseAuthStatus(text: string): Record<string, unknown> | null {
  * The most an agent's sign-in probe may take. A CLI that waits for input (or a profile that starts a shell) can keep
  * its output open after the runner's own time limit killed the process, and the whole check would wait forever.
  */
-export const AGENT_SIGN_IN_LIMIT_MS = 10_000;
+const AGENT_SIGN_IN_LIMIT_MS = 10_000;
 
 /** An agent's sign-in; "could not be checked" (unknown) when it takes longer than the limit. */
 export function probeAgentSignIn(d: ProbeDeps, id: AgentId): Promise<SignIn> {

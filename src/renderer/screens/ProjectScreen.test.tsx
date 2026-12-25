@@ -12,7 +12,7 @@ import type {
 import { Shell } from '../App';
 import '../test-helpers/pagesFirst';
 import { useStore } from '../store';
-import { listedBrain, brainView } from '../test-helpers/brainFixture';
+import { listedBrain } from '../test-helpers/brainFixture';
 import {
   type FakeHandlers,
   installFakeApi,
@@ -351,15 +351,6 @@ describe('Project page', () => {
   });
 
   it('brains band links to the brain screen with a focus', async () => {
-    const source = (path: string) => ({
-      path,
-      type: 'doc' as const,
-      ingestedAt: '2026-11-02T09:00:00.000Z',
-      captured: true,
-      original: null,
-      contents: null,
-      note: null,
-    });
     fake({ 'brain:counts': () => ({ pages: 7, sources: 2 }) });
     render(<Shell />);
     const b = await band('Brains');

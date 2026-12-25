@@ -6,7 +6,7 @@ import { useCopied } from '../../hooks/useCopied';
 import { BusyBar } from '../brain/BusyBar';
 import { openLink } from './LinkedText';
 
-export const TOKENS_PAGE =
+const TOKENS_PAGE =
   'https://github.com/settings/tokens/new?scopes=repo,project,workflow,read:org&description=Shellie';
 
 /**

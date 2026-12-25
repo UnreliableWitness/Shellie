@@ -170,7 +170,7 @@ const SHOWS: Flags = { '--stat': null, '--name-only': null, '-p': null };
  * pass, as a list of what may not always leaks. Add a command or a flag only when it can neither reach another system
  * nor run or load what its arguments say.
  */
-export const LOCAL_WORK: Readonly<
+const LOCAL_WORK: Readonly<
   Record<string, (args: readonly string[]) => boolean>
 > = {
   npm: isScript,

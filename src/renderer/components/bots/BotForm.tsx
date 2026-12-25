@@ -43,7 +43,7 @@ import { useTrackerWords } from './useBots';
 const KEEP_AFTER_MS = 400;
 
 /** A bot as its card has it: the draft when there is one, else its page. */
-export const textOfCard = (card: BotCard): BotText =>
+const textOfCard = (card: BotCard): BotText =>
   card.draft?.text ?? {
     name: card.bot.name,
     job: card.bot.job,

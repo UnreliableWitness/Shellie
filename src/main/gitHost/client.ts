@@ -157,6 +157,7 @@ export class GitHostClient {
       case 'ready':
         clearTimeout(this.readyTimer);
         this.ready = true;
+        // oxlint-disable-next-line unicorn/no-useless-spread -- a copy: a `send` that fails deletes from the map
         for (const n of [...this.pending.keys()]) this.send(n);
         return;
       case 'started': {

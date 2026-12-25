@@ -4,7 +4,7 @@ import { AskSteps } from './AskSteps';
 import { tookWords } from './askWords';
 
 /** The time since `startedAt`, counted while mounted. */
-export function Elapsed({ startedAt }: { startedAt: number }) {
+function Elapsed({ startedAt }: { startedAt: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);

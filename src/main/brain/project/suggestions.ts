@@ -92,7 +92,7 @@ async function lastTouch(
  * subject), or a sync's merge whose every parent's version came from Shellie (or had no file). Anything else (a job's,
  * a hand edit, a commit by hand) is not shown.
  */
-export async function fromShellie(
+async function fromShellie(
   git: Git,
   dir: string,
   rev = 'HEAD',

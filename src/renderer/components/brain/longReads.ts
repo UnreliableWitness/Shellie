@@ -8,14 +8,7 @@ import {
 import { isMarkedRead, type ReaderMarkSet } from '../../../shared/reader';
 import { local } from '../../localStorage';
 
-export {
-  bodyOf,
-  splitLetter,
-  splitRead,
-  type LetterChange,
-  type LetterKind,
-  type ReadPart,
-} from '../../../shared/readParts';
+export { bodyOf, splitLetter, splitRead } from '../../../shared/readParts';
 
 /**
  * What a reader has marked: path → the text's hash, when, and whether it says read ("Mark unread" is kept as a mark

@@ -19,11 +19,11 @@ export type ReadRequest = {
   page?: ReadArgs[1];
 };
 /** Asks for `allSessions` in place of a read. */
-export type ListRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
+type ListRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
   list: 'sessions';
 };
 /** Asks for `sessionWork` of these sessions. */
-export type WorkRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
+type WorkRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
   work: readonly string[];
 };
 export type WorkerRequest = ReadRequest | ListRequest | WorkRequest;

@@ -11,7 +11,7 @@ import {
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.Sql version (`az provider show -n Microsoft.Sql`, 2026-12-12). */
-export const SQL_API = '2025-01-01';
+const SQL_API = '2025-01-01';
 
 /**
  * A database's fields that change without anyone changing anything (a serverless database pauses and resumes by

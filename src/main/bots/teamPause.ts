@@ -13,10 +13,10 @@ import { commitFiles, type BrainWriter } from './pages';
  * Read as committed (`HEAD`), as the bot pages are: nothing an agent left in the folder can pause or resume anyone.
  */
 export { TEAM_PAUSE_FILE };
-export const TEAM_PAUSE_MESSAGE = `${BOT_COMMIT_PREFIX}pause for the whole team`;
-export const TEAM_RESUME_MESSAGE = `${BOT_COMMIT_PREFIX}resume for the whole team`;
+const TEAM_PAUSE_MESSAGE = `${BOT_COMMIT_PREFIX}pause for the whole team`;
+const TEAM_RESUME_MESSAGE = `${BOT_COMMIT_PREFIX}resume for the whole team`;
 /** A reason is one line, this long at most. */
-export const TEAM_PAUSE_REASON_MAX = 200;
+const TEAM_PAUSE_REASON_MAX = 200;
 
 const PauseSchema = z.object({
   by: z.string(),

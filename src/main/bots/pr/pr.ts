@@ -61,7 +61,7 @@ import { checkPrReport, isPrReport } from './report';
  * `itemId` in a job, in the line of work and in what this computer leaves alone is the pull request's number
  * under `prKey`, so it never meets a work item's.
  */
-export const PRS_LOOKED = 50;
+const PRS_LOOKED = 50;
 
 export type PrDeps = RunDeps & {
   /** Six hex characters no other claim has; random when left out. */
@@ -171,7 +171,7 @@ export async function lookPrs(
 }
 
 /** Whether the version has been the newest long enough, after `reviews` reviews by this bot, to be read now. */
-export const isQuiet = (
+const isQuiet = (
   version: Pick<BotPrVersion, 'createdAt'>,
   reviews: number,
   now: number,

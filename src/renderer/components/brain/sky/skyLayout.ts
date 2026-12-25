@@ -59,7 +59,7 @@ export const SKY_TYPE_COLOR_LIGHT: Record<BrainPageType, string> = {
 };
 
 /** One page as a star. */
-export type Star = {
+type Star = {
   path: string;
   title: string;
   type: BrainPageType;

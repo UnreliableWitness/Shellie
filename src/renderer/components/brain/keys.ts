@@ -1,5 +1,5 @@
 /** Whether a key went to a terminal, a field, or a menu or dialog laid over the view: there it is not ours. */
-export function typing(target: EventTarget | null): boolean {
+function typing(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(

@@ -124,7 +124,7 @@ export function activityRows(
 }
 
 /** The address in `Name <address>`, or the whole when it is an address; null for a name alone. */
-export function bareAddress(from: string): string | null {
+function bareAddress(from: string): string | null {
   const inBrackets = /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim();
   const addr = inBrackets ?? from.trim();
   return addr.includes('@') ? addr : null;

@@ -241,7 +241,7 @@ type SessionRun = Prepared & {
   mode: 'session';
   work: WorkToLearn;
   /** The ways the work was given that are still there: how many steps each had then, and as the agent was shown it. */
-  given: Map<string, { then: number; shown: number }>;
+  given: Map<string, { had: number; shown: number }>;
   /** The agent was asked for its own routes too. */
   own: boolean;
   /**
@@ -391,11 +391,11 @@ export function createWaysHooks(d: {
       }
       const state = row ? row.state : await wayPageState(dir, page);
       if (state === 'gone' || state === 'removed') continue;
-      const { then, shown } = b.given.get(page) ?? {};
-      const fits = then === shown && then === row?.steps.length;
+      const { had, shown } = b.given.get(page) ?? {};
+      const fits = had === shown && had === row?.steps.length;
       ways = joinUsed(ways, [
-        then !== undefined && fits
-          ? { page, steps, of: then }
+        had !== undefined && fits
+          ? { page, steps, of: had }
           : { page, steps: [], of: 0 },
       ]);
     }
@@ -842,9 +842,9 @@ export function createWaysHooks(d: {
       // As the pages are now: what the brain no longer has cannot be asked about.
       const givenNow = (
         d.usesReady(job.brainId) ? (work.given ?? []) : []
-      ).flatMap(({ page, steps: then }) => {
+      ).flatMap(({ page, steps: had }) => {
         const row = pages.get(page) ?? merged.get(page);
-        return row ? [{ row, then }] : [];
+        return row ? [{ row, had }] : [];
       });
       const own = asksOwn(work);
       if (bot && !givenNow.length && !own) return skip(NONE_GIVEN);
@@ -868,9 +868,9 @@ export function createWaysHooks(d: {
         known,
         unshown: told.unshown,
         given: new Map(
-          givenNow.map(({ row, then }) => [
+          givenNow.map(({ row, had }) => [
             row.page,
-            { then, shown: row.steps.length },
+            { had, shown: row.steps.length },
           ]),
         ),
         own,

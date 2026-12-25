@@ -10,7 +10,7 @@ import {
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.ApiManagement version (`az provider show -n Microsoft.ApiManagement`, 2026-12-12). */
-export const APIM_API = '2024-05-01';
+const APIM_API = '2024-05-01';
 
 /** API Management: its APIs (current revisions) and backends. */
 export const apimReader: DeepReader = {
