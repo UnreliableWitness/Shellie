@@ -526,6 +526,8 @@ export const BuildSchema = z.object({
   taskLeaves: z.boolean().optional(),
   /** The addresses of those of `pulls` that were there already, and were only linked. */
   linkedPulls: z.array(z.string()).default([]),
+  /** The bot opened its pull requests by itself, or tried to: once, whatever came of it. Else a person pressed. */
+  byItself: z.literal(true).optional(),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
 });

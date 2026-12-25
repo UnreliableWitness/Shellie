@@ -6,12 +6,12 @@ export const BUILD_MAY = [
   'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
   'Start the item and assign it to you, when nobody has it',
   'Comment on the item when it is stuck',
-  'Push its branch and make a pull request in your name, when you press the button',
+  'Push its branch and make a pull request in your name, when you press the button or let it do that for a kind of work',
 ];
 
 export const BUILD_NEVER = [
   'Merges, or pushes to the main branch',
-  'Pushes or opens a pull request by itself: you press the button, and Shellie does it',
+  'Pushes or opens a pull request by itself, unless you switched that on for the kind of work, on its Overview',
   'Builds more than one item at a time',
   'Works on something a colleague has',
 ];

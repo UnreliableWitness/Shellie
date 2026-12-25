@@ -81,6 +81,8 @@ export type LaneDeps = {
     build: Pick<Build, 'project' | 'bot' | 'model' | 'practising'>,
   ) => Promise<BuildBlock | null>;
   modelOf: (project: string, bot: string) => string | null;
+  /** Whether a person lets the bot open the pull requests of this kind of work by itself (`opensNow`). */
+  opensItself: (build: Build) => Promise<boolean>;
   /** Whether the person's OK on this computer covers building, with this model or the bot's own. */
   mayBuild: (project: string, bot: BotPage, model?: string) => boolean;
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
@@ -556,6 +558,38 @@ export function createLane(d: LaneDeps) {
   };
 
   const isOff = () => closed || asleep !== null;
+  /**
+   * Opens the pull requests of the builds that became ready and may go by themselves, by the way of a person's press.
+   * Each once: what stands in the way is then for the person.
+   */
+  const openThem = async (): Promise<void> => {
+    for (const { id } of d.projects().flatMap((p) => builds.all(p))) {
+      const b = builds.get(id);
+      if (b?.state !== 'ready' || b.practising || b.byItself) continue;
+      if (isOff() || acting.has(id) || !d.connected(b.project)) continue;
+      const may = await d.opensItself(b).catch(() => false);
+      if (!may || (await d.blocked(b))) continue;
+      const as = await alone(id, async () => {
+        const now = builds.get(id);
+        if (isOff() || now?.state !== 'ready' || now.byItself) return null;
+        await builds.save({ ...now, byItself: true });
+        return d.steps
+          .unchanged(now, new AbortController().signal)
+          .catch(() => false);
+      });
+      if (as === null) continue;
+      const r = as
+        ? await acts.openPulls(id)
+        : { ok: false, reason: 'The branch was changed after the last check.' };
+      const left = builds.get(id);
+      if (!r.ok && left?.state === 'ready')
+        await builds.save({
+          ...left,
+          reason: `The bot did not open it by itself: ${'reason' in r ? r.reason : ''}`,
+        });
+      windows.now();
+    }
+  };
   const look = async (): Promise<void> => {
     // Before the page says it: a person may have changed what failed.
     for (const project of d.projects())
@@ -563,6 +597,7 @@ export function createLane(d: LaneDeps) {
         await restNow(project, repository);
     await ends.pay((id) => acting.has(id));
     await tidy();
+    await openThem();
     if (isOff() || going) return;
     const isFree = (b: Build | null): b is Build =>
       b !== null && mine.has(b.id) && !acting.has(b.id);
@@ -667,6 +702,7 @@ export function createLane(d: LaneDeps) {
     },
     opened: counter.opened,
   };
+  const acts = createLaneActs(core);
 
   const whyNot: NonNullable<Builder['whyNot']> = ({
     project,
@@ -907,7 +943,7 @@ export function createLane(d: LaneDeps) {
       await stopped;
       return tell;
     },
-    ...createLaneActs(core),
+    ...acts,
   };
 }
 

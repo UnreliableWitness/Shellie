@@ -10,6 +10,7 @@ const ABOVE = 900;
 const MAX = PR_DESCRIPTION_MAX - ABOVE;
 /** The last line of a pull request the bot made. */
 export const MADE_BY = 'Made by the Implementer, by Shellie.';
+const BY_ITSELF = 'It opened this by itself: nobody looked at it before.';
 const PART = 260;
 const SUMMARY = 700;
 const LINES = 5;
@@ -27,7 +28,7 @@ const listed = (xs: string[]): string[] => [
  * criteria get their room first; of what does not fit then, the least important part is left out whole.
  */
 export function pullBody(
-  b: Pick<Build, 'criteria' | 'rounds'>,
+  b: Pick<Build, 'criteria' | 'rounds' | 'byItself'>,
   o: {
     /** Somebody changed the branch after the last check. */
     changedSince?: boolean;
@@ -101,7 +102,8 @@ export function pullBody(
         : '',
     },
   ].filter((p) => p.text !== '');
-  let left = MAX - MADE_BY.length;
+  const signed = b.byItself ? `${BY_ITSELF} ${MADE_BY}` : MADE_BY;
+  let left = MAX - signed.length;
   const kept = new Set(
     parts
       .toSorted((x, y) => x.keep - y.keep)
@@ -111,7 +113,7 @@ export function pullBody(
         return fits;
       }),
   );
-  return [...parts.filter((p) => kept.has(p)).map((p) => p.text), MADE_BY].join(
+  return [...parts.filter((p) => kept.has(p)).map((p) => p.text), signed].join(
     '\n\n',
   );
 }

@@ -219,6 +219,66 @@ async function outcome(o: Parameters<typeof setup>[0]) {
   return t.end.mock.calls[0]?.[2] ?? (r.left ? 'waits' : 'stopped');
 }
 
+describe('the record of a bot', () => {
+  const built = {
+    state: 'opened' as const,
+    endedAt: SINCE,
+    itemTags: ['size-m'],
+    pulls: [pull(1)],
+  };
+  const mine = done({ botBuild: 'b1', pullRequest: pull(1), ways: undefined });
+
+  it('is written of a build that was given no ways, with the type of its item', async () => {
+    const t = setup({ task: mine, build: built, use: 'gone', signals: true });
+    await t.watch();
+    await t.pass.run();
+    expect(t.end.mock.calls[0]?.[2]).toBe('good');
+    const more = t.end.mock.calls[0]?.[4];
+    expect(more?.fresh).toMatchObject({ by: 'bot', ways: [] });
+    expect(more?.fresh).not.toHaveProperty('given');
+    // The item's own size goes before the one of when the bot began.
+    expect(more?.figures).toMatchObject({
+      type: t.build?.item.type,
+      size: 's',
+    });
+  });
+
+  it('takes the size of when it began when the item says none now', async () => {
+    const t = setup({ task: mine, build: built, use: 'gone', signals: true });
+    t.figures.mockResolvedValueOnce({
+      size: null,
+      cost: null,
+      days: null,
+      rounds: 0,
+    });
+    await t.watch();
+    await t.pass.run();
+    expect(t.end.mock.calls[0]?.[4]?.figures.size).toBe('m');
+  });
+
+  it('says bad when a person took the work over', async () => {
+    const t = setup({
+      task: mine,
+      build: { ...built, state: 'taken-over' },
+      use: 'gone',
+      signals: true,
+    });
+    await t.watch();
+    await t.pass.run();
+    expect(t.end.mock.calls[0]?.[2]).toBe('bad');
+  });
+
+  it('is not made of a person’s work without ways', async () => {
+    expect(
+      await outcome({
+        task: done({ pullRequest: pull(1) }),
+        use: 'gone',
+        signals: true,
+      }),
+    ).toBe('stopped');
+  });
+});
+
 describe('what a pass asks', () => {
   const two = done({ pullRequest: pull(1), extraWorkspaces: [extra(2)] });
   const offline = new TrackerError('unreachable', 'It did not answer');

@@ -2122,6 +2122,11 @@ export type Channels = {
    * Opens the pull requests, or links those that are there. Pressed again after one failed, it opens the others.
    * `leak`: a push was refused for a stored secret in it, or because that could not be checked.
    */
+  /** A person's word on a kind of work: whether the bot opens its pull requests by itself. On only when its record is ready. */
+  'bot:opensOf': {
+    args: [connectionId: string, botId: string, kind: string, on: boolean];
+    result: void;
+  };
   'build:openPulls': {
     args: [connectionId: string, buildId: string];
     result:

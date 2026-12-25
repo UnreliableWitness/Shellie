@@ -1,3 +1,4 @@
+import { keepUse } from '../../brain/ways/store';
 import { beforeReview, TIDY_WAY } from '../../brain/ways/beforeReview';
 import { GitClient } from '../../services/GitClient';
 import { makeRepo } from '../../test-helpers/gitRepo';
@@ -472,6 +473,54 @@ describe('tidying up before the review', () => {
     await expect(handlers['bot:tidyOf'](P, 'nobody', true)).rejects.toThrow(
       'not in the brain',
     );
+  });
+});
+
+describe('opening pull requests by itself', () => {
+  const NOW = '2026-12-25T12:00:00.000Z';
+  const brainWith = async (n: number) => {
+    const brain = makeRepo('brain');
+    for (let i = 1; i <= n; i += 1)
+      await keepUse(new GitClient(), brain, {
+        format: 1,
+        work: `item-${i}`,
+        title: `Item ${i}`,
+        at: NOW,
+        install: 'aaaaaaaa',
+        by: 'bot',
+        ways: [],
+        end: 'good',
+        endAt: `2026-12-0${i}T12:00:00.000Z`,
+        type: 'Bug',
+        size: 's',
+      });
+    return brain;
+  };
+  const makeOn = (dir: string) =>
+    make({ git: new GitClient(), brainOf: () => ({ dir }) as never });
+
+  it('is switched on by a person when the record is there, and off again', async () => {
+    const { handlers } = makeOn(await brainWith(5));
+    await handlers['bot:opensOf'](P, 'implementer', 'bug|s', true);
+    expect(botsOf(all, P).opens.implementer).toMatchObject([
+      { kind: 'bug|s', on: true },
+    ]);
+    await handlers['bot:opensOf'](P, 'implementer', 'bug|s', false);
+    expect(botsOf(all, P).opens.implementer).toMatchObject([
+      { kind: 'bug|s', on: false },
+    ]);
+  });
+
+  it('is refused without the record, whatever the page showed', async () => {
+    const { handlers } = makeOn(await brainWith(4));
+    for (const kind of ['bug|s', 'task|m'])
+      await expect(
+        handlers['bot:opensOf'](P, 'implementer', kind, true),
+      ).rejects.toThrow(BUILD_REFUSALS.noRecord);
+    await expect(
+      handlers['bot:opensOf'](P, 'triage', 'bug|s', true),
+    ).rejects.toThrow(BUILD_REFUSALS.bot);
+    expect(botsOf(all, P).opens).toEqual({});
   });
 });
 

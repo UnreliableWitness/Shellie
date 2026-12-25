@@ -115,6 +115,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         text: JSON.stringify(aDone()),
       }),
       review: aReview(),
+      /** A person lets the bot open its pull requests of this kind by itself. */
+      opens: false,
     };
     const order: string[] = [];
     const events: Record<string, unknown>[] = [];
@@ -276,6 +278,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       connected: () => flags.connected,
       blocked: async () => flags.block,
       modelOf: () => 'claude-code:haiku',
+      opensItself: async () => flags.opens,
       mayBuild: () => flags.allowed,
       room,
       usage: { setBillable: billable },
@@ -1592,6 +1595,73 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       expect(s.builds.get('b1')).toMatchObject({
         state: 'opened',
         linkedPulls: [ref.url],
+      });
+    });
+
+    describe('by itself', () => {
+      const itself = async (
+        over: Partial<Build> = {},
+        first: (s: Shellie) => void = () => undefined,
+      ) => {
+        const s = await ready(over);
+        opens(s);
+        s.flags.opens = true;
+        first(s);
+        await s.later();
+        return s;
+      };
+
+      it('opens them when a person lets it, and says so in them', async () => {
+        const s = await itself();
+        expect(s.state()).toBe('opened');
+        expect(s.builds.get('b1')?.byItself).toBe(true);
+        expect(s.openAll).toHaveBeenCalledTimes(1);
+        expect(s.openAll.mock.calls[0][1][0].text).toContain(
+          'It opened this by itself',
+        );
+        await s.later();
+        expect(s.openAll).toHaveBeenCalledTimes(1);
+      });
+
+      it('opens nothing without that', async () => {
+        const without = await itself({}, (s) => (s.flags.opens = false));
+        expect(without.state()).toBe('ready');
+        expect(without.openAll).not.toHaveBeenCalled();
+      });
+
+      it('leaves a practice build to the person', async () => {
+        const s = await itself({ practising: true });
+        expect(s.state()).toBe('ready');
+        expect(s.openAll).not.toHaveBeenCalled();
+      });
+
+      it('waits while the bot is off', async () => {
+        const s = await itself({}, (x) => {
+          x.flags.block = { wait: 'off', stops: true };
+        });
+        expect(s.openAll).not.toHaveBeenCalled();
+        expect(s.builds.get('b1')?.byItself).toBeUndefined();
+        s.flags.block = null;
+        await s.later();
+        expect(s.state()).toBe('opened');
+      });
+
+      it('tries once: what stands in the way is for the person, who can still press', async () => {
+        const s = await itself({}, (x) => {
+          x.openAll.mockResolvedValueOnce([
+            {
+              workspaceId: 't-b1',
+              result: { ok: false, error: 'A secret is in it.', leak: true },
+            },
+          ]);
+        });
+        expect(s.builds.get('b1')).toMatchObject({
+          state: 'ready',
+          reason: 'The bot did not open it by itself: A secret is in it.',
+        });
+        await s.later();
+        expect(s.openAll).toHaveBeenCalledTimes(1);
+        expect(await s.lane.openPulls('b1')).toMatchObject({ ok: true });
       });
     });
 

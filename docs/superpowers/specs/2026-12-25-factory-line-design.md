@@ -168,3 +168,13 @@ Built in parts: first Understand, evidence and the route; then tidying up as a p
   again on the same items, to compare before and after training.
 - Tidying up is the page `wiki/way-tidy-up-before-the-review.md` with `at: review`. As a rule in the brain it holds for
   the whole team, where the setting was for one computer.
+
+## As built, release C
+
+Built in parts: first opening pull requests by record, then answering comments.
+
+- The record is in the brain (`sources/way-uses/`), so it is the team's. The switch is per computer: pull requests are made
+  in that person's name.
+- The end of every build is kept now, also of one that was given no ways of working.
+- Whether a kind is on follows from the record each time it is asked. A bad end since the switch stops it.
+- Builds that were ready before the switch stay for a person's press.

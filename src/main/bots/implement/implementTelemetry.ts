@@ -129,6 +129,10 @@ export function stepCounter(d: { event?: ImplementEvent; now: () => number }): {
       begin(now);
     },
     opened: (b, ok) =>
-      send(b, { step: 'pull-request', outcome: ok ? 'ok' : 'failed' }),
+      send(b, {
+        step: 'pull-request',
+        outcome: ok ? 'ok' : 'failed',
+        ...(b.byItself ? { byItself: true } : {}),
+      }),
   };
 }

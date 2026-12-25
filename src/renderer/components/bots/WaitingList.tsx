@@ -30,7 +30,8 @@ export function waitingItems(
   lines: BotLine[],
 ): Waiting[] {
   return botNeeds(view, lines).map((n): Waiting => {
-    const { key, creature, text, sub, tone, action, runId, dreamsOf } = n;
+    const { key, creature, text, sub, tone, action, runId, dreamsOf, botId } =
+      n;
     return {
       key,
       creature,
@@ -40,15 +41,17 @@ export function waitingItems(
       action,
       ...(runId
         ? { open: { kind: 'bot-run', runId } as const }
-        : dreamsOf
-          ? {
-              open: {
-                kind: 'brain',
-                brainId: dreamsOf,
-                focus: 'dreams',
-              } as const,
-            }
-          : {}),
+        : botId
+          ? { open: { kind: 'bot', botId } as const }
+          : dreamsOf
+            ? {
+                open: {
+                  kind: 'brain',
+                  brainId: dreamsOf,
+                  focus: 'dreams',
+                } as const,
+              }
+            : {}),
       card: n.fix ? (
         <FixCard
           project={project}

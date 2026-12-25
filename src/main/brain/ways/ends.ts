@@ -14,8 +14,10 @@
  * looked back at after it, only a merge after that end counts. No merge counts twice (`WaysQueue.usedMerge`): a look back
  * may well come after the merge, so the time a route was held does not tell an old one. Nor does one without a date, which
  * could not be told from the next: the route waits on, and goes after `NO_PULL_DAYS`. Work that was given no ways is
- * watched for that alone, and nothing is written of it.
+ * watched for that alone, and nothing is written of it. But of a bot's work the end is always written, with the type of
+ * its item: it is the bot's record (`kindRecords`).
  */
+import { sizeOf } from '../../../shared/botTags';
 import { isEnded, type Build } from '../../../shared/botBuild';
 import {
   reviewReady,
@@ -142,6 +144,10 @@ type Found = {
   review: ReviewWork | null;
   task: Task | undefined;
   how: HowMerged;
+  /** The type of the item the bot built. */
+  type?: string;
+  /** Its size when the bot began, for when the item no longer says. */
+  size?: WorkFigures['size'];
   /** A person approved or completed every pull request that was merged. */
   byPerson: boolean;
   /** The newest merge of its pull requests, also when it did not end well. */
@@ -152,6 +158,14 @@ type Found = {
   /** There is no use to write it in: it only says what becomes of the own routes held for the work. */
   isForHeld: boolean;
 };
+
+/** The figures with what the bot's build says of the item. */
+const ofBuild = (
+  f: WorkFigures,
+  type: string | undefined,
+  size: WorkFigures['size'],
+): WorkFigures =>
+  type === undefined ? f : { ...f, type, size: f.size ?? size ?? null };
 
 export function createEndsPass(d: {
   queue: WaysQueue;
@@ -285,7 +299,8 @@ export function createEndsPass(d: {
   ): Promise<{ use: FreshUse; buildId: string | null } | 'wait' | 'stop'> => {
     const task = w.taskId === null ? undefined : d.task(w.taskId);
     const given = givenInFull(task?.ways);
-    if (!task || !given.length || w.unasked) return 'stop';
+    const isBuild = (w.buildId ?? task?.botBuild ?? null) !== null;
+    if (!task || (!given.length && !isBuild) || w.unasked) return 'stop';
     // Its branch got another name since: a look back kept its use under that one.
     const key = workKey(task);
     if (key !== w.work) {
@@ -295,7 +310,7 @@ export function createEndsPass(d: {
     }
     const { buildId, isBots, at } = doneOf(w, task);
     if (at === null) return 'wait';
-    if (isOver(at)) return 'stop';
+    if (isOver(at) || (!given.length && !isBots)) return 'stop';
     const isWaiting = d.queue
       .pending(w.brainId)
       .some((p) => p.work === w.work || p.work === key);
@@ -312,7 +327,7 @@ export function createEndsPass(d: {
         at,
         by: isBots ? 'bot' : 'person',
         ways: [],
-        given,
+        ...(given.length ? { given } : {}),
         looked: false,
       },
       buildId,
@@ -337,8 +352,10 @@ export function createEndsPass(d: {
     let use: Pick<FreshUse, 'by' | 'title'>;
     let fresh: FreshUse | undefined;
     const heldBy = d.queue.heldBy(w);
+    const first = w.taskId === null ? undefined : d.task(w.taskId);
     const wasGiven =
-      w.taskId !== null && givenInFull(d.task(w.taskId)?.ways).length > 0;
+      givenInFull(first?.ways).length > 0 ||
+      (signals !== null && (w.buildId ?? first?.botBuild ?? null) !== null);
     // An end that was written stays; what was done since is judged by its own pull requests.
     const isForHeld =
       heldBy !== null && (kept === 'gone' ? !wasGiven : kept.end !== null);
@@ -383,6 +400,9 @@ export function createEndsPass(d: {
       byPerson: false,
       lastMerge: null,
       isNewMerge: false,
+      ...(isBots && build
+        ? { type: build.item.type, size: sizeOf(build.itemTags ?? []) }
+        : {}),
       ...(fresh ? { fresh } : {}),
     };
     // Whatever its pull requests say, and also when its task is gone. One that was ready when a person finished its
@@ -483,10 +503,13 @@ export function createEndsPass(d: {
         if (found === 'wait' || !still()) continue;
         let answer: EndAnswer | 'stop' = 'stop';
         if (found !== 'stop' && !found.isForHeld) {
-          const { end, task, how, fresh } = found;
+          const { end, task, how, fresh, type, size } = found;
           const more: EndMore | undefined =
             figures && d.signals?.ready(w.brainId)
-              ? { figures: await figures(task, how), ...(fresh && { fresh }) }
+              ? {
+                  figures: ofBuild(await figures(task, how), type, size),
+                  ...(fresh && { fresh }),
+                }
               : undefined;
           answer = await d.end(w.brainId, w.work, end, still, more);
         }
@@ -537,7 +560,8 @@ export function createEndsPass(d: {
 }
 
 /**
- * Watches the work of a task that was just given ways of a brain that is `ready` (`signalsReady`). A first task on the
+ * Watches the work of a task that was just given ways of a brain that is `ready` (`signalsReady`), and that of a bot's
+ * task also without any. A first task on the
  * same work keeps the watch while it goes on or has pull requests: only one that is done (`doneAt`) without any hands it over.
  */
 export const createGivenWatch =
@@ -549,7 +573,9 @@ export const createGivenWatch =
     now: () => Date;
   }) =>
   async (task: Task, brainId: string): Promise<void> => {
-    if (!d.ready(brainId) || !givenInFull(task.ways).length) return;
+    const isWatched =
+      givenInFull(task.ways).length > 0 || task.botBuild !== undefined;
+    if (!d.ready(brainId) || !isWatched) return;
     await d.queue.watchGiven(
       {
         brainId,

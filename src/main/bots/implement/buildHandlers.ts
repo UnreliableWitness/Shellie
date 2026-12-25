@@ -1,3 +1,5 @@
+import { kindRecords } from '../../../shared/botRecord';
+import { readUses } from '../../brain/ways/store';
 import { dayKey } from '../../../shared/time';
 import type { GitClient } from '../../services/GitClient';
 import { setTidy } from '../../brain/ways/beforeReview';
@@ -59,7 +61,7 @@ import { createLiveLogs } from './liveLog';
 type Channel = Extract<keyof Handlers, `build:${string}`>;
 export type BuildHandlers = Pick<
   Handlers,
-  Channel | 'bot:buildLimitOf' | 'bot:tidyOf' | 'bot:work'
+  Channel | 'bot:buildLimitOf' | 'bot:tidyOf' | 'bot:opensOf' | 'bot:work'
 >;
 
 /** How many builds that are over a view holds; an older one comes with its run. */
@@ -550,6 +552,33 @@ export function createBuildHandlers(d: Deps) {
       await d.update(project, (s) => ({ ...s, tidies: [] }));
     },
 
+    'bot:opensOf': async (project, botId, kind, on) => {
+      d.connectionOf(project);
+      if (!d.builds) throw new Error(BUILD_REFUSALS.off);
+      await mustBuild(project, botId);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.gone);
+      const answers = d.settingsOf(project).opens[botId] ?? [];
+      const record = kindRecords(await readUses(brain.dir), answers).find(
+        (r) => r.kind === kind,
+      );
+      if (!record) throw new Error(BUILD_REFUSALS.noRecord);
+      if (on && record.state === 'on') return;
+      if (on && record.state !== 'ready')
+        throw new Error(BUILD_REFUSALS.noRecord);
+      const at = new Date(d.now()).toISOString();
+      await d.update(project, (s) => ({
+        ...s,
+        opens: {
+          ...s.opens,
+          [botId]: [
+            ...(s.opens[botId] ?? []).filter((a) => a.kind !== kind),
+            { kind, on: on === true, at },
+          ],
+        },
+      }));
+    },
+
     'build:openPulls': (project, buildId) =>
       act(project, buildId, 'openPulls', async (lane) => {
         const r = await lane.openPulls(buildId);
@@ -626,6 +655,7 @@ export const BUILD_CHANNELS = [
   'bot:work',
   'bot:buildLimitOf',
   'bot:tidyOf',
+  'bot:opensOf',
   'build:openPulls',
   'build:takeOver',
   'build:stop',

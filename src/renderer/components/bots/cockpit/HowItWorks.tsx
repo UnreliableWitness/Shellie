@@ -146,7 +146,7 @@ const BUILD_STEPS = [
   },
   {
     title: 'You open the pull request',
-    says: 'You see what was built, what shows it and what nobody could check. Nothing is pushed before you press the button.',
+    says: 'You see what was built, what shows it and what nobody could check. Nothing is pushed before you press the button, unless you let it open this kind of work by itself.',
   },
 ];
 

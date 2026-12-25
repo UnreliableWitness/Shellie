@@ -590,7 +590,7 @@ async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
  * that has its end is never changed: what is followed after did not earn that end. What a bot followed is joined with
  * what a person did in the same work, and stays a bot's: it began it. One that says what was given is joined with the
  * one before too: a look back that saw nothing followed does not undo what an earlier one saw. A use that followed
- * nothing is kept only when it says what was given. False when nothing was written. Run with the brain's git held.
+ * nothing is kept only when it says what was given, or how a bot's work ended: that is its record. False when nothing was written. Run with the brain's git held.
  */
 export async function keepUse(
   git: Git,
@@ -598,7 +598,8 @@ export async function keepUse(
   use: WayUse,
 ): Promise<boolean> {
   const now = WayUseSchema.parse(use);
-  if (!now.ways.length && !now.given?.length) return false;
+  const isRecord = now.by === 'bot' && now.end !== null;
+  if (!now.ways.length && !now.given?.length && !isRecord) return false;
   const had = await readUse(dir, now.work, now.install);
   if (!had) return putUse(git, dir, now);
   if (had.end !== null) return false;

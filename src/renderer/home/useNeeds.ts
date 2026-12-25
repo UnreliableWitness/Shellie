@@ -194,6 +194,7 @@ function useGathered() {
       holds: b.holds,
       project: active!,
       runId: b.runId ?? null,
+      ...(b.botId ? { botId: b.botId } : {}),
     })),
     approvals: pending.flatMap((r) => {
       const t = tasks.find((x) => x.id === r.taskId);
