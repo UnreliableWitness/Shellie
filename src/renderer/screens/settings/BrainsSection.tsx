@@ -1,3 +1,4 @@
+import { brainRunsOn } from '../../components/models/BrainModels';
 import { LimitLine } from '../../components/cost/LimitLine';
 import { healthUsed } from '../../components/cost/limitWords';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -5,7 +6,6 @@ import type { AgentsDetected } from '../../../shared/agents';
 import {
   agentReady,
   BRAIN_AGENT_LABELS,
-  isOpencodeModel,
   writeReady,
   type Brain,
   type BrainAgent,
@@ -41,13 +41,17 @@ type Action =
   | 'open-folder'
   | 'archive'
   | 'restore';
-const trackBrain = (action: Action, field?: 'agent' | 'opencodeModel') =>
-  track('settings.brain', field ? { action, field } : { action });
+const trackBrain = (action: Action) => track('settings.brain', { action });
 
 const TOGGLES: {
   key: Exclude<
     keyof BrainOptions,
-    'dailyTokenCap' | 'dailyEurCap' | 'model' | 'agent' | 'opencodeModel'
+    | 'dailyTokenCap'
+    | 'dailyEurCap'
+    | 'model'
+    | 'agent'
+    | 'opencodeModel'
+    | 'workModels'
   >;
   label: string;
 }[] = [
@@ -261,87 +265,9 @@ export function CreateBrainForm({
   );
 }
 
-/** The OpenCode model: a select of the models `opencode models` lists, or a text field when the list cannot be read. */
-function OpenCodeModelControl({
-  id,
-  value,
-  disabled,
-  onChange,
-}: {
-  id: string;
-  value: string | null;
-  disabled: boolean;
-  onChange: (model: string | null) => void;
-}) {
-  // undefined: still reading; null: could not be read.
-  const [models, setModels] = useState<string[] | null | undefined>(undefined);
-  const [typed, setTyped] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:opencodeModels')
-      .then((m) => live && setModels(m))
-      .catch(() => live && setModels(null));
-    return () => {
-      live = false;
-    };
-  }, []);
-  if (models === null) {
-    // It reaches OpenCode's command line as `-m`: anything but a plain provider/model stays unsaved.
-    const invalid =
-      (typed ?? '').trim() !== '' && !isOpencodeModel(typed!.trim());
-    const commit = () => {
-      const next = (typed ?? value ?? '').trim() || null;
-      if (next !== null && !isOpencodeModel(next)) return;
-      setTyped(null);
-      if (next !== value) onChange(next);
-    };
-    return (
-      <>
-        <input
-          id={id}
-          className="field"
-          placeholder="provider/model"
-          value={typed ?? value ?? ''}
-          disabled={disabled}
-          aria-invalid={invalid || undefined}
-          onChange={(e) => setTyped(e.target.value)}
-          onBlur={commit}
-        />
-        {invalid ? (
-          <span className="small muted">
-            Use provider/model, without spaces or quotes
-          </span>
-        ) : null}
-      </>
-    );
-  }
-  const listed = models ?? [];
-  return (
-    <select
-      id={id}
-      className="field"
-      value={value ?? ''}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value || null)}
-    >
-      <option value="">OpenCode's default</option>
-      {value && !listed.includes(value) ? (
-        <option value={value}>{value}</option>
-      ) : null}
-      {listed.map((m) => (
-        <option key={m} value={m}>
-          {m}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function BrainCard({ brain }: { brain: BrainView }) {
   const [phone] = useReaderStatus();
   const go = useStore((s) => s.go);
-  const id = useId();
   const [error, setError] = useState<string | null>(null);
   const [diff, setDiff] = useState<
     { path: string; status: 'same' | 'changed' | 'missing' }[] | null
@@ -353,17 +279,13 @@ function BrainCard({ brain }: { brain: BrainView }) {
   const [asking, setAsking] = useState<'archive' | 'delete' | null>(null);
 
   /** One call at a time per card; `action` null: not counted (a read that is not the use itself). */
-  const run = async (
-    action: Action | null,
-    fn: () => Promise<unknown>,
-    field?: 'agent' | 'opencodeModel',
-  ) => {
+  const run = async (action: Action | null, fn: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
       await fn();
-      if (action) trackBrain(action, field);
+      if (action) trackBrain(action);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -371,15 +293,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
     }
   };
   const update = (options: Partial<BrainOptions>) =>
-    run(
-      'update',
-      () => api().invoke('brain:update', brain.id, { options }),
-      'agent' in options
-        ? 'agent'
-        : 'opencodeModel' in options
-          ? 'opencodeModel'
-          : undefined,
-    );
+    run('update', () => api().invoke('brain:update', brain.id, { options }));
 
   const wiki = wikiLabel(brain);
   const archive = () =>
@@ -463,52 +377,21 @@ function BrainCard({ brain }: { brain: BrainView }) {
           limit={brainLimitOf(brain.options)}
           used={brain.health ? healthUsed(brain.health) : null}
         />
-        <label htmlFor={`${id}-agent`}>Agent</label>
-        <select
-          id={`${id}-agent`}
-          className="field"
-          value={brain.options.agent}
-          disabled={busy}
-          onChange={(e) => void update({ agent: e.target.value as BrainAgent })}
-        >
-          {BRAIN_AGENTS.map((a) => (
-            <option key={a} value={a}>
-              {BRAIN_AGENT_LABELS[a]}
-            </option>
-          ))}
-        </select>
+        <span>
+          Runs on <strong>{brainRunsOn(brain)}</strong>{' '}
+          <button
+            type="button"
+            className="link"
+            aria-label={`Change what ${brain.name} runs on`}
+            onClick={() => go({ kind: 'cost', tab: 'limits' })}
+          >
+            Change
+          </button>
+        </span>
         {!agentReady(brain) ? (
           <span className="small muted">Update skills first</span>
         ) : null}
-        <label htmlFor={`${id}-model`}>Model</label>
-        {brain.options.agent === 'opencode' ? (
-          <OpenCodeModelControl
-            id={`${id}-model`}
-            value={brain.options.opencodeModel}
-            disabled={busy}
-            onChange={(opencodeModel) => void update({ opencodeModel })}
-          />
-        ) : (
-          <select
-            id={`${id}-model`}
-            className="field"
-            value={brain.options.model}
-            disabled={busy}
-            onChange={(e) =>
-              void update({ model: e.target.value as BrainOptions['model'] })
-            }
-          >
-            <option value="haiku">Haiku</option>
-            <option value="sonnet">Sonnet</option>
-            <option value="opus">Opus</option>
-          </select>
-        )}
       </div>
-      {brain.options.agent === 'opencode' ? (
-        <div className="small muted">
-          Pictures are read only by models that can see images.
-        </div>
-      ) : null}
       <div className="actions">
         <button
           type="button"

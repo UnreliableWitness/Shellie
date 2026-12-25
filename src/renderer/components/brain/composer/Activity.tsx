@@ -1,3 +1,4 @@
+import { brainModel } from '../../../../shared/brain';
 import { useState } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
 import {
@@ -304,6 +305,9 @@ function ActivityLine({
     );
     if (def) onTerminal?.(def);
   };
+  // Said when it is not the brain's own: a choice for this add, or for its kind of work.
+  const model = job?.ranOn ?? job?.model;
+  const ranOn = model && model !== brainModel(brain) ? model : null;
   const failed = job?.status === 'failed';
   const stopped = job?.status === 'stopped';
   // A job waiting or under way can be stopped; the book's sync and background passes run to their end.
@@ -344,9 +348,7 @@ function ActivityLine({
           {sourceRow && !mail.title && (
             <span className="muted small"> · {sourceRow.type}</span>
           )}
-          {job?.model && (
-            <span className="muted small"> · {modelLabel(job.model)}</span>
-          )}
+          {ranOn && <span className="muted small"> · {modelLabel(ranOn)}</span>}
         </span>
         {mail.attachmentOf && (
           <span className="muted small brain-contents">
@@ -354,9 +356,7 @@ function ActivityLine({
           </span>
         )}
         {job?.status === 'running' && <LiveStep jobId={job.id} />}
-        {failed && job && (
-          <JobFailure job={job} connectionId={brain.connectionId} inActivity />
-        )}
+        {failed && job && <JobFailure job={job} inActivity />}
         {stopped && <span className="muted small">Nothing was changed.</span>}
         {sourceRow?.contents && (
           <span className="muted small brain-contents">

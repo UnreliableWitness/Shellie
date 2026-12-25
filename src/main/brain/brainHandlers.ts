@@ -1,3 +1,6 @@
+import { botAgentOf, isBotModel } from '../../shared/agentModel';
+import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
+import { NO_PRICE } from '../../shared/bots';
 import type { BrainRun } from '../../shared/brainRuns';
 import { onlyWayPages } from './projectGuard';
 import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
@@ -13,6 +16,8 @@ import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  BRAIN_AGENT_LABELS,
+  brainLimitOf,
   BrainOptionsSchema,
   BrainSchema,
   ontologyReady,
@@ -300,6 +305,7 @@ type BrainChannels =
   | 'brain:forNewTask'
   | 'brain:create'
   | 'brain:update'
+  | 'brain:model'
   | 'brain:delete'
   | 'brain:pickFolder'
   | 'brain:wikis'
@@ -430,6 +436,7 @@ export type BrainRunner = Pick<
   | 'dropQueued'
   | 'held'
   | 'release'
+  | 'roomChanged'
   | 'stopJob'
   | 'markByHand'
 >;
@@ -451,6 +458,13 @@ export type BrainHandlerDeps = {
   rasterize?: Rasterize;
   git: GitClient;
   runner: BrainRunner;
+  /** One real call of a model (agent and model in one string); null when it alone answered. Absent in tests. */
+  testModel?: (
+    model: string,
+    connectionId: string,
+  ) => Promise<{ message: string } | null>;
+  /** Whether the model has a price: a limit in euros needs one. */
+  modelPriced?: (model: string) => boolean;
   /** Questions from a task's Brain tab (BrainAsks); absent in tests that ask none. */
   asks?: Pick<BrainAsks, 'ask' | 'stop'>;
   /** What was asked and answered, kept over a restart; absent in tests that keep none. */
@@ -942,6 +956,9 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
+  /** Counts the choices of a model, and which was kept last for each kind of work. */
+  let modelAsks = 0;
+  const modelKept = new Map<string, number>();
   const remoteUrl = d.remoteUrl ?? gitRemoteUrl(d.git);
   /**
    * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
@@ -1679,8 +1696,53 @@ export function createBrainHandlers(
       if (name) d.remember([name]);
       // Jobs held for the old agent's skills may run on the new one.
       if (updated.options.agent !== b.options.agent) d.runner.release(id);
+      // A raised limit has room again.
+      if (patch.options) d.runner.roomChanged();
       changed(id);
       return view(updated);
+    },
+    'brain:model': async (id, work, model) => {
+      const b = brainOf(id);
+      if (work !== null && !isBrainWork(work))
+        throw new Error(`${String(work)} is no kind of brain work`);
+      const key = `${id} ${work ?? ''}`;
+      const n = (modelAsks += 1);
+      if (model === null) {
+        if (work === null) throw new Error('A brain needs a model');
+      } else {
+        if (typeof model !== 'string' || !isBotModel(model))
+          return {
+            ok: false,
+            message: `${String(model)} is not a model a brain can run with`,
+          };
+        if (work !== null && botAgentOf(model) !== b.options.agent)
+          return {
+            ok: false,
+            message: `This brain runs on ${BRAIN_AGENT_LABELS[b.options.agent]}`,
+          };
+        if (
+          brainLimitOf(b.options).kind === 'eur' &&
+          d.modelPriced?.(model) === false
+        )
+          return { ok: false, message: NO_PRICE };
+        const failure = await d.testModel?.(model, b.connectionId);
+        if (failure) return { ok: false, message: failure.message };
+      }
+      // Of two choices at once for the same work, the one made last stays.
+      if ((modelKept.get(key) ?? 0) > n) return { ok: true };
+      modelKept.set(key, n);
+      // Read again: the options may have changed while the model was tested.
+      const now = brainOf(id).options;
+      const updated = await d.brains.patch(id, {
+        options: BrainOptionsSchema.parse({
+          ...now,
+          ...brainModelPatch(now, work, model),
+        }),
+      });
+      if (updated.options.agent !== now.agent) d.runner.release(id);
+      d.runner.roomChanged();
+      changed(id);
+      return { ok: true };
     },
     'brain:delete': (id, deleteFolder) => deleteBrain(id, deleteFolder),
     'brain:pickFolder': () => d.pickFolder(),

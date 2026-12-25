@@ -139,6 +139,7 @@ describe('brain handlers', () => {
   ][];
   let pending: BrainJob[];
   let released: string[];
+  const roomChanged = vi.fn();
   let killed: string[];
   let opened: string[];
   let openArgs: [string | null | undefined, string | undefined][];
@@ -190,6 +191,7 @@ describe('brain handlers', () => {
     asked = [];
     stopped = [];
     marked = [];
+    roomChanged.mockClear();
     deps = {
       brains,
       git,
@@ -206,6 +208,7 @@ describe('brain handlers', () => {
         release: (id) => {
           released.push(id);
         },
+        roomChanged,
         stopJob: (_id, jobId) => jobId === 'j-running',
         markByHand: (_id, jobId) => {
           marked.push(jobId);
@@ -360,6 +363,71 @@ describe('brain handlers', () => {
       only,
     );
     expect(asked).toEqual([]);
+  });
+
+  describe('brain:model', () => {
+    const made = () =>
+      h['brain:create']({
+        name: 'Models',
+        connectionId: 'c1',
+        project: 'P',
+        path: null,
+        wiki: null,
+        agent: 'claude',
+      });
+
+    it('keeps a model that answers, for one kind of work or for the brain, and the standard again', async () => {
+      const testModel = vi.fn(async () => null);
+      h = createBrainHandlers({ ...deps, testModel });
+      const { id } = await made();
+      const kept = () => brains.get(id)!.options;
+      expect(
+        await h['brain:model'](id, 'reading', 'claude-code:haiku'),
+      ).toEqual({ ok: true });
+      expect(testModel).toHaveBeenCalledWith('claude-code:haiku', 'c1');
+      expect(kept().workModels).toEqual({ reading: 'claude-code:haiku' });
+      expect(kept().model).toBe('sonnet');
+      await h['brain:model'](id, 'reading', null);
+      expect(testModel).toHaveBeenCalledTimes(1);
+      expect(kept().workModels).toEqual({});
+      await h['brain:model'](id, null, 'zai/glm-5');
+      expect(kept()).toMatchObject({
+        agent: 'opencode',
+        opencodeModel: 'zai/glm-5',
+      });
+      // Jobs held for the old agent's skills may run on the new one.
+      expect(released).toEqual([id]);
+    });
+
+    it('changes nothing for one that fails, is of the other agent, or has no price under a limit in euros', async () => {
+      const testModel = vi.fn(async () => ({ message: 'No such model' }));
+      h = createBrainHandlers({
+        ...deps,
+        testModel,
+        modelPriced: (m) => m !== 'zai/glm-5',
+      });
+      const { id } = await made();
+      const before = brains.get(id)!.options;
+      expect(await h['brain:model'](id, 'wiki', 'claude-code:haiku')).toEqual({
+        ok: false,
+        message: 'No such model',
+      });
+      expect(await h['brain:model'](id, 'wiki', 'zai/glm-5')).toMatchObject({
+        ok: false,
+        message: 'This brain runs on Claude Code',
+      });
+      expect(await h['brain:model'](id, null, 'x y')).toMatchObject({
+        ok: false,
+      });
+      expect(brains.get(id)!.options).toEqual(before);
+      await h['brain:update'](id, { options: { dailyEurCap: 2 } });
+      expect(roomChanged).toHaveBeenCalled();
+      testModel.mockClear();
+      expect(await h['brain:model'](id, null, 'zai/glm-5')).toMatchObject({
+        ok: false,
+      });
+      expect(testModel).not.toHaveBeenCalled();
+    });
   });
 
   describe('brain:ontology:map', () => {

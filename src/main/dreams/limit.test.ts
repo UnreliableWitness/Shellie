@@ -201,6 +201,16 @@ describe('limitChecks', () => {
     expect(c.hasRoom('p1')).toBe(true); // a new dream sees zero
   });
 
+  it('one that started by itself leaves the last fifth, one a person asked for does not', () => {
+    // The limit is 1 000 tokens; the dreams of p1 use 500 and the brain 300.
+    const { c, clock } = make({
+      brainUsed: () => ({ tokens: 300, eur: 0 }),
+    });
+    expect(c.usage('p1').tokens).toBe(800);
+    expect(c.overLimitFor('p1', clock.t)).toBe(true);
+    expect(c.overLimitFor('p1', clock.t, true)).toBe(false);
+  });
+
   it('tokens pass through', () => {
     const { c, dreamTokens } = make();
     expect(c.tokens('p1', at(20, 0, 0), 2)).toBe(500);

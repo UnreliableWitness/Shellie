@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { brainModel, type BrainView } from '../../../../shared/brain';
+import type { BrainView } from '../../../../shared/brain';
+import {
+  claudeWorkModel,
+  opencodeWorkModel,
+} from '../../../../shared/brainWork';
 import { api } from '../../../api';
 
 const CLAUDE: { id: string; label: string }[] = [
@@ -15,7 +19,7 @@ export const modelLabel = (model: string) =>
   CLAUDE.find((m) => m.id === model)?.label ?? model;
 
 /**
- * Capture with: the model for this one add. The brain's own model is listed first-class as "(brain default)" and
+ * Capture with: the model for this one add. The model it reads with is listed first-class as "(brain default)" and
  * stands for null; for an OpenCode brain the models `opencode models` lists.
  */
 export function ModelPicker({
@@ -45,7 +49,9 @@ export function ModelPicker({
     };
   }, [opencode]);
 
-  const own = brainModel(brain);
+  const own = opencode
+    ? opencodeWorkModel(brain.options, 'reading')
+    : claudeWorkModel(brain.options, 'reading');
   const options = opencode
     ? [
         {
@@ -59,7 +65,7 @@ export function ModelPicker({
     : [
         {
           id: DEFAULT,
-          label: `${modelLabel(brain.options.model)} (brain default)`,
+          label: `${modelLabel(own ?? '')} (brain default)`,
         },
         ...CLAUDE.filter((m) => m.id !== own),
       ];

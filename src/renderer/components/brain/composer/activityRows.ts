@@ -31,6 +31,11 @@ function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
     case 'queued':
       if (job.waitsFor === 'budget')
         return { kind: 'queued', text: 'waits: monthly budget used up' };
+      if (job.waitsFor === 'limit')
+        return {
+          kind: 'queued',
+          text: 'waits until tomorrow: the rest of today’s limit is yours',
+        };
       return queuePaused === 'cap' ? CAP : { kind: 'queued', text: 'queued' };
     case 'running':
       return {

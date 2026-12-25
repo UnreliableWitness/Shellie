@@ -1,3 +1,4 @@
+import { claudeWorkModel } from '../../../../shared/brainWork';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AddSourceResult,
@@ -64,7 +65,10 @@ const nameOnly = (name: string) => name.replace(/\.[^.]+$/, '');
 const modelKind = (brain: BrainView, model: string | null) =>
   brain.options.agent === 'opencode'
     ? 'opencode'
-    : ((model ?? brain.options.model) as 'haiku' | 'sonnet' | 'opus');
+    : ((model ?? claudeWorkModel(brain.options, 'reading')) as
+        | 'haiku'
+        | 'sonnet'
+        | 'opus');
 
 /**
  * The composer's state for a brain: its draft (text, files, note, model), what could not be added, and what the

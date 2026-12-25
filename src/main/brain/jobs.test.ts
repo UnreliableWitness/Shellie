@@ -305,11 +305,11 @@ describe('BrainJobRunner', () => {
         ['queued', 'budget'],
         ['queued', 'budget'],
       ]);
-      r.budgetChanged();
+      r.roomChanged();
       await vi.waitFor(() => expect(r.running('b1')).toBe(false));
       expect(calls).toHaveLength(1);
       usedUp = false;
-      r.budgetChanged();
+      r.roomChanged();
       await vi.waitFor(() =>
         expect(waiting.map((j) => j.status)).toEqual(['done', 'done', 'done']),
       );
@@ -323,6 +323,33 @@ describe('BrainJobRunner', () => {
         byHand: true,
       });
       await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+  });
+
+  describe('the last fifth of the day', () => {
+    it('is kept for what a person asks: Shellie’s own work waits for tomorrow', async () => {
+      const waited: string[] = [];
+      const r = runner({ waited: (j) => void waited.push(j.kind) });
+      const cap = 500_000;
+      tokens = cap * 0.8;
+      const own = r.enqueue('b1', 'tidy', null, { background: true });
+      const mine = r.enqueue('b1', 'lint');
+      await vi.waitFor(() => expect(mine.status).toBe('done'));
+      await vi.waitFor(() => expect(r.running('b1')).toBe(false));
+      expect([own.status, own.waitsFor]).toEqual(['queued', 'limit']);
+      expect(waited).toEqual(['tidy']);
+      // The queue itself is not paused: a new day, or a raised limit, lets it go on.
+      tokens = 0;
+      r.resumeNewDay();
+      await vi.waitFor(() => expect(own.status).toBe('done'));
+      expect(own.waitsFor).toBeUndefined();
+    });
+
+    it('starts Shellie’s own work just below it', async () => {
+      const r = runner();
+      tokens = 500_000 * 0.8 - 1;
+      const own = r.enqueue('b1', 'digest');
+      await vi.waitFor(() => expect(own.status).toBe('done'));
     });
   });
 
@@ -1279,17 +1306,24 @@ describe('a job’s own rights', () => {
     ...over,
   });
 
-  it('runs on the model its rights name on Claude Code, whatever the brain’s', async () => {
+  it('runs on the model of its kind of work, or the one asked for, and says which', async () => {
     const r = runner({
-      model: () => 'opus',
-      rights: () => rights({ claudeModel: 'haiku' }),
+      model: (_id, work) => (work === 'connections' ? 'haiku' : 'opus'),
+      rights: () => rights(),
     });
-    r.enqueue('b1', 'sync', null, { model: 'sonnet' });
+    const lastModel = () => {
+      const { args } = calls.at(-1)!.cmd;
+      return args[args.indexOf('--model') + 1];
+    };
+    const link = r.enqueue('b1', 'link');
     await idle(r, 'b1');
-    const args = calls[0].cmd.args;
-    expect(args[args.indexOf('--model') + 1]).toBe('haiku');
-    // Activity names the model it ran on, and the words know the brain's setting cannot change it.
-    expect(r.jobs('b1')[0]).toMatchObject({ model: 'haiku', modelFixed: true });
+    expect([lastModel(), link.ranOn]).toEqual(['haiku', 'haiku']);
+    const capture = r.enqueue('b1', 'capture', 'sources/a.md');
+    await idle(r, 'b1');
+    expect([lastModel(), capture.ranOn]).toEqual(['opus', 'opus']);
+    const asked = r.enqueue('b1', 'sync', null, { model: 'sonnet' });
+    await idle(r, 'b1');
+    expect([lastModel(), asked.ranOn]).toEqual(['sonnet', 'sonnet']);
   });
 
   it('gives no tools at all as one argument, `--tools=`, never the default set', async () => {
@@ -1307,7 +1341,7 @@ describe('a job’s own rights', () => {
     const r = runner({
       agent: () => 'opencode',
       opencodeModel: () => 'opencode/big-pickle',
-      rights: () => rights({ claudeModel: 'haiku' }),
+      rights: () => rights(),
     });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');

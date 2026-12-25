@@ -1,3 +1,5 @@
+import { OWN_WORK_SHARE } from '../../shared/brain';
+import { WORK_OF, type BrainWork } from '../../shared/brainWork';
 import { MIRROR_SOURCE } from './pictures';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -187,8 +189,6 @@ export type JobRights = {
    * characters. The file is in a temporary folder of its own, removed after the run.
    */
   claudeSettings?: object;
-  /** The Claude Code model this job runs on whatever the brain's (a relate job: Haiku). OpenCode keeps the brain's. */
-  claudeModel?: BrainModel;
   opencodePermission: object;
 };
 
@@ -246,16 +246,16 @@ export type BrainJobDeps = {
   usedToday: (brainId: string) => number;
   cap: (brainId: string) => number;
   brainDir: (brainId: string) => string;
-  /** The Claude Code model. */
-  model: (brainId: string) => BrainModel;
+  /** The Claude Code model for a kind of work. */
+  model: (brainId: string, work: BrainWork) => BrainModel;
   /** The agent a job of the brain runs on. */
   agent: (brainId: string) => BrainAgent;
   /** The OpenCode model (`provider/model`); null is OpenCode's own default. */
-  opencodeModel: (brainId: string) => string | null;
+  opencodeModel: (brainId: string, work: BrainWork) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
   /** The monthly budget the brain's agent is paid from is used up: what no person asked for waits in the queue. */
-  budgetUsedUp?: (brainId: string) => boolean;
+  budgetUsedUp?: (brainId: string, work: BrainWork) => boolean;
   /** An archived brain, or one that is gone: a queue paused at the cap stays paused on a new day. */
   asleep?: (brainId: string) => boolean;
   onChange: (brainId: string, jobs: BrainJob[]) => void;
@@ -283,7 +283,7 @@ export type BrainJobDeps = {
   unattended?: (job: BrainJob) => boolean;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
-  /** Called each time a job is paused at the daily limit; a throw is logged, never breaks the queue. */
+  /** Called each time a job is paused at the daily limit, or waits for tomorrow; a throw is logged, never breaks the queue. */
   waited?: (job: BrainJob) => void;
   /** Called when a finished job is turned to failed (`fail`); a throw is logged. */
   failedAfter?: (job: BrainJob) => void;
@@ -619,29 +619,57 @@ export class BrainJobRunner {
   resumeNewDay(): void {
     for (const [brainId, l] of this.lanes)
       if (this.pausedEarlier(brainId, l)) this.resume(brainId);
-    this.budgetChanged();
+    this.roomChanged();
   }
 
-  /** Lets the jobs go on that waited for a budget, when it has room again or a person let them. */
-  budgetChanged(): void {
+  /** Lets the jobs go on that waited for a budget or the day's limit, when there is room again or a person let them. */
+  roomChanged(): void {
     for (const [brainId, l] of this.lanes)
       if (l.queue.some((j) => j.waitsFor)) this.pump(brainId);
   }
 
-  /** Marks the queued jobs that a used-up budget holds; whether any mark changed. */
-  private markBudget(brainId: string, l: Lane): boolean {
+  /**
+   * Marks the queued jobs Shellie started by itself that must wait: for the monthly budget, or for tomorrow once the
+   * day's share for them is used (`OWN_WORK_SHARE`). Whether any mark changed.
+   */
+  private markWaiting(brainId: string, l: Lane): boolean {
+    const d = this.deps;
     let changed = false;
-    let usedUp: boolean | null = null;
+    let used: boolean | null = null;
+    /** A brain that is gone fails its job when that starts, as before. */
+    const shareUsed = (): boolean => {
+      if (used !== null) return used;
+      try {
+        used = d.usedToday(brainId) >= d.cap(brainId) * OWN_WORK_SHARE;
+      } catch {
+        used = false;
+      }
+      return used;
+    };
     for (const j of l.queue) {
       if (j.status !== 'queued') continue;
-      const waits =
-        byItself(j) && (usedUp ??= this.deps.budgetUsedUp?.(brainId) ?? false);
-      if (waits === (j.waitsFor === 'budget')) continue;
-      if (waits) j.waitsFor = 'budget';
+      const waits = !byItself(j)
+        ? undefined
+        : d.budgetUsedUp?.(brainId, WORK_OF[j.kind])
+          ? 'budget'
+          : shareUsed()
+            ? 'limit'
+            : undefined;
+      if (waits === j.waitsFor) continue;
+      if (waits) j.waitsFor = waits;
       else delete j.waitsFor;
       changed = true;
+      if (waits === 'limit') this.tellWaited(j);
     }
     return changed;
+  }
+
+  private tellWaited(job: BrainJob): void {
+    try {
+      this.deps.waited?.(job);
+    } catch (e) {
+      console.error('brain waited failed', e);
+    }
   }
 
   private pausedEarlier(brainId: string, l: Lane): boolean {
@@ -669,7 +697,7 @@ export class BrainJobRunner {
     const l = this.lane(brainId);
     if (this.pausedEarlier(brainId, l)) this.unpause(l);
     if (this.stopped || l.busy || l.pausedOn !== null || l.retry) return;
-    if (this.markBudget(brainId, l)) this.changed(brainId);
+    if (this.markWaiting(brainId, l)) this.changed(brainId);
     // Background jobs wait until nothing else is queued.
     const next = l.queue.filter((j) => j.status === 'queued' && !j.waitsFor);
     const job = next.find((j) => !j.background) ?? next[0];
@@ -717,11 +745,7 @@ export class BrainJobRunner {
         job.status = 'paused';
         l.pausedOn = dayKey(this.now());
         this.changed(brainId);
-        try {
-          d.waited?.(job);
-        } catch (e) {
-          console.error('brain waited failed', e);
-        }
+        this.tellWaited(job);
         return;
       }
     } catch (e) {
@@ -882,20 +906,21 @@ export class BrainJobRunner {
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;
+    const work = WORK_OF[job.kind];
     // The steps only: what the agent writes as it thinks is not shown.
     const log = progressLog((p) => d.progress?.(brainId, job.id, p), {
       everyMs: 1000,
     });
     try {
       if (job.agent === 'opencode') {
+        const model =
+          opencodeModelArg(job.model) ?? d.opencodeModel(brainId, work);
+        if (model) job.ranOn = model;
         const stdout = await d
           .run(
             d.platform.opencodeCommand(
               undefined,
-              opencodeJobArgs(
-                job.kind,
-                opencodeModelArg(job.model) ?? d.opencodeModel(brainId),
-              ),
+              opencodeJobArgs(job.kind, model),
             ),
             {
               cwd: dir,
@@ -919,13 +944,9 @@ export class BrainJobRunner {
           });
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
-        // A job whose rights name a model runs on it (and Activity says so); else its own, else the brain's.
-        if (ownRights?.claudeModel) {
-          job.model = ownRights.claudeModel;
-          job.modelFixed = true;
-        }
-        const model =
-          job.model && isBrainModel(job.model) ? job.model : d.model(brainId);
+        const own = d.model(brainId, work);
+        const model = job.model && isBrainModel(job.model) ? job.model : own;
+        job.ranOn = model;
         const stdout = await withSettingsFile(
           ownRights?.claudeSettings,
           (settings) =>

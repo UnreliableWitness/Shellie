@@ -333,6 +333,7 @@ export async function brainServices() {
       dropQueued: () => 0,
       held: () => false,
       release: () => undefined,
+      roomChanged: () => undefined,
       stopJob: () => false,
       markByHand: () => false,
     },

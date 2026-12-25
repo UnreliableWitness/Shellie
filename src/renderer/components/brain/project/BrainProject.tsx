@@ -613,7 +613,6 @@ export function BrainProject({
             !relate.error && failure && 'job' in failure ? failure.job : null
           }
           agent={agent}
-          connectionId={connectionId}
           // Only parts on the map: a part left out has no card to choose.
           waiting={relate.waiting.filter((w) =>
             onMap.some((m) => m.path === w.path),

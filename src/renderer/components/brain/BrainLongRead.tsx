@@ -92,7 +92,6 @@ export function BrainLongRead({
   marks,
   onMark,
   jobs,
-  connectionId = null,
   canWrite,
   canBack,
   canForward,
@@ -110,8 +109,6 @@ export function BrainLongRead({
   marks: ReadMarks;
   onMark: (row: { path: string; hash: string }, read: boolean) => void;
   jobs: BrainJob[];
-  /** The brain's project: a failed update's fix can open the brain's settings. */
-  connectionId?: string | null;
   /** False when the brain's skills cannot write long reads (`writeReady`). */
   canWrite: boolean;
   canBack: boolean;
@@ -287,10 +284,7 @@ export function BrainLongRead({
                 {update?.job.status === 'failed' && (
                   <>
                     {`. The last update failed. ${jobReasonWords(update.job).text} See Activity in Add.`}
-                    <JobFixes
-                      fixes={jobReasonWords(update.job).fixes}
-                      connectionId={connectionId}
-                    />
+                    <JobFixes fixes={jobReasonWords(update.job).fixes} />
                   </>
                 )}
               </span>

@@ -285,7 +285,6 @@ export function SettleView({
                         failedIn: s.failure.failedIn,
                         error: null,
                       }}
-                      connectionId={brain.connectionId}
                       elsewhere={s.failure.elsewhere}
                     />
                   ) : (

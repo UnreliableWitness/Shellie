@@ -457,6 +457,8 @@ export type Services = {
     workDir?: (brainId: string) => string;
     /** The syncer's reader of Teams folders' markers; with `workDir`. */
     markers?: MarkerReads;
+    testModel?: BrainHandlerDeps['testModel'];
+    modelPriced?: BrainHandlerDeps['modelPriced'];
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
@@ -1322,6 +1324,7 @@ export function createHandlers(s: Services): Handlers {
       dropQueued: () => 0,
       held: () => false,
       release: () => undefined,
+      roomChanged: () => undefined,
       stopJob: () => false,
       markByHand: () => false,
     },

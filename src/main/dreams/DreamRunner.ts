@@ -152,6 +152,8 @@ type DreamOptions = {
   folders: string[];
   signal: AbortSignal;
   project: string;
+  /** A person asked for it now. */
+  asked?: boolean;
   /** Told what the dream read, once picked (for its telemetry). */
   onMaterial?: (m: { mode: DreamMode; withCode: number }) => void;
 };
@@ -160,6 +162,8 @@ type Running = {
   /** The connection id of the project the dream is for. */
   project: string;
   startedAt: number;
+  /** A person started it: it may use all of the day's limit. */
+  asked?: boolean;
   step: 'reading' | 'checking';
 };
 type Why = 'stopped' | 'limit' | 'suspend';
@@ -227,6 +231,7 @@ export class DreamRunner {
       repoId: repo.id,
       project: o.project,
       startedAt,
+      asked: o.asked,
       step: 'reading',
     };
     try {

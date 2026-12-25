@@ -1,3 +1,4 @@
+import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
 import type { DayLimit } from './dayLimit';
 import type { Lesson, LessonWords } from './lessons';
@@ -1035,6 +1036,14 @@ export type Channels = {
       },
     ];
     result: BrainView;
+  };
+  /**
+   * Tests the model with one real call and, when it answers, keeps it: for one kind of the brain's work, or (`work`
+   * null) as the brain's own agent and model. `model` null: the work runs on its standard again, nothing is tested.
+   */
+  'brain:model': {
+    args: [brainId: string, work: BrainWork | null, model: string | null];
+    result: { ok: true } | { ok: false; message: string };
   };
   'brain:update': {
     args: [

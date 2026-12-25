@@ -316,7 +316,7 @@ export class BrainAsks {
           .run(
             d.platform.opencodeCommand(
               undefined,
-              askOpencodeArgs(d.opencodeModel(brainId), resume),
+              askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
             ),
             {
               ...o,
@@ -338,7 +338,7 @@ export class BrainAsks {
         const stdout = await d.run(
           d.platform.claudeCommand(
             null,
-            askClaudeFlags(d.model(brainId), resume),
+            askClaudeFlags(d.model(brainId, 'questions'), resume),
           ),
           { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
         );

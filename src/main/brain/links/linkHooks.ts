@@ -296,8 +296,6 @@ export function createLinkHooks(d: {
           // CLI on 2026-12-22: `--tools ""` gives none, and the /link command still expands).
           claudeTools: '',
           claudeFlags: [],
-          // Reading a page and naming what it is about: Haiku does that well and cheaply.
-          claudeModel: 'haiku',
           opencodePermission: linkOpencodePermission(own),
         },
       });

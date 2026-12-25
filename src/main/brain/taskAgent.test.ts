@@ -1,3 +1,4 @@
+import { BrainOptionsSchema } from '../../shared/brain';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ const brain = {
   id: 'b1',
   name: 'Acme: "ERP"',
   path: '/brains/acme',
-  options: { model: 'sonnet' as const },
+  options: BrainOptionsSchema.parse({}),
 };
 
 describe('the brain agent as a Claude Code plugin', () => {
@@ -55,7 +56,13 @@ describe('the brain agent as a Claude Code plugin', () => {
     fs.utimesSync(file, old, old);
     brainAgentPlugin(dir, brain);
     expect(fs.statSync(file).mtimeMs).toBe(old.getTime());
-    brainAgentPlugin(dir, { ...brain, options: { model: 'haiku' } });
+    brainAgentPlugin(dir, {
+      ...brain,
+      options: {
+        ...brain.options,
+        workModels: { questions: 'claude-code:haiku' },
+      },
+    });
     expect(fs.readFileSync(file, 'utf8')).toContain('model: haiku');
   });
 });

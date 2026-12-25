@@ -1,3 +1,4 @@
+import { claudeWorkModel } from '../../../../shared/brainWork';
 import {
   Add16Regular,
   ArrowUpload24Regular,
@@ -153,7 +154,7 @@ export function Composer({
     !opencode &&
     stronger &&
     draft.model !== 'opus' &&
-    brain.options.model !== 'opus';
+    claudeWorkModel(brain.options, 'reading') !== 'opus';
 
   const changeView = (v: EditorView) => {
     setView(v);
