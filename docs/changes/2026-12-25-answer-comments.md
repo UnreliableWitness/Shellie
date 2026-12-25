@@ -27,11 +27,15 @@ meanwhile or somebody else changed the branch.
 
 - Tests of the lane on both trackers' settings: a round, the switch, the quiet time, two rounds, stuck, a lost connection,
   a pull request that ended, take over and a restart.
-- Reading comments on real pull requests of both test projects. None had a comment to follow.
+- One whole round for real on each test project (Haiku): a comment asked for one more function, and the bot built it,
+  pushed it and answered. On Azure DevOps the test had first written its comment in a closed thread, which the bot skips
+  as it should; the thread was opened by hand in that run, and the test now writes as a person does
+  (`SHELLIE_REAL_ANSWER=1`, `realBuild.test.ts`).
 
 ## Known gaps
 
-- Posting an answer and a whole round were not done for real yet, on either tracker.
+- The real rounds had one comment each. A second round, a comment on a line of code and a stuck round were only done in tests.
+- The real test sets the ten minutes of quiet aside.
 - A comment that asks for nothing ("thanks") still costs a round.
 - On Azure DevOps a reviewer who never pushes is not answered; the card says so.
 - A pull request older than 60 days is not looked at.
