@@ -4,6 +4,7 @@ import {
   mergeIntervals,
   periodsOf,
   totalMs,
+  without,
   type AgentTool,
   type Interval,
   type PeriodTime,
@@ -30,13 +31,16 @@ export function periodTime(
   const open = mergeIntervals(
     periodsOf(task, now).flatMap(([from, to]) => clip(active, from, to)),
   );
+  const ofTool = (t: AgentTool) => clip(mergeIntervals(agent[t]), fromMs, toMs);
+  const present = mergeIntervals(active);
   return {
     activeSeconds: seconds(totalMs(clip(open, fromMs, toMs))),
     agentSeconds: Object.fromEntries(
-      AGENT_TOOLS.map((t) => [
-        t,
-        seconds(totalMs(clip(mergeIntervals(agent[t]), fromMs, toMs))),
-      ]),
+      AGENT_TOOLS.map((t) => [t, seconds(totalMs(ofTool(t)))]),
     ) as Record<AgentTool, number>,
+    aloneSeconds: AGENT_TOOLS.reduce(
+      (sum, t) => sum + seconds(totalMs(without(ofTool(t), present))),
+      0,
+    ),
   };
 }

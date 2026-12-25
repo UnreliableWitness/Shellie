@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   allAgentSeconds,
   COST_KIND_LABEL,
+  unattendedSeconds,
   type CostExport,
   type CostGroupBy,
   type CostKindTotal,
@@ -100,6 +101,12 @@ const countOf = (k: CostKindTotal): string => {
   const word = k.kind === 'bot' ? 'run' : 'dream';
   return ` (${k.count.toLocaleString('en-GB')} ${word}${k.count === 1 ? '' : 's'})`;
 };
+
+/** For a kind that people attend in part: how much nobody did. */
+const aloneOf = ({ kind, unattendedSeconds: s }: CostKindTotal): string =>
+  s && (kind === 'person' || kind === 'brain')
+    ? ` (${hours(s)} unattended)`
+    : '';
 
 const hours = (seconds: number) => (seconds / 3600).toFixed(2);
 
@@ -390,6 +397,11 @@ export function CostReport() {
               {agentSeconds !== null && (
                 <b>{`${hours(agentSeconds)} h agents`}</b>
               )}
+              {agentSeconds !== null && agentSeconds > 0 && (
+                <span className="muted small">
+                  {`of which ${hours(unattendedSeconds(rep.totals.time, rep.totals.runs) ?? 0)} h nobody attended`}
+                </span>
+              )}
               {!rep.totals.time && agentSeconds === null && <b>–</b>}
             </div>
             <div>
@@ -444,7 +456,7 @@ export function CostReport() {
                       <span className="muted">{COST_KIND_LABEL[k.kind]}</span>{' '}
                       {eur(k.costEur)}
                       {k.agentSeconds !== null &&
-                        `, ${hours(k.agentSeconds)} h agents`}
+                        `, ${hours(k.agentSeconds)} h agents${aloneOf(k)}`}
                       <span className="muted">{countOf(k)}</span>
                     </span>
                   </span>

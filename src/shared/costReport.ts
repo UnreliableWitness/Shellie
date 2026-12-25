@@ -34,7 +34,10 @@ export const COST_KIND_LABEL: Record<CostKind, string> = {
 };
 
 /** The seconds agents worked in runs that Shellie started without a tab, by kind. */
-export type RunSeconds = Record<'bot' | 'dream' | 'brain', number>;
+export type RunSeconds = Record<'bot' | 'dream' | 'brain', number> & {
+  /** The part of them in which a person waited: a question to the brain. */
+  asked: number;
+};
 
 /** All agent seconds of a line, in tabs and in runs: two agents working at once count twice. Null: not measured. */
 export const allAgentSeconds = (
@@ -46,6 +49,19 @@ export const allAgentSeconds = (
     : (time ? agentTotalSeconds(time) : 0) +
       (runs ? runs.bot + runs.dream + runs.brain : 0);
 
+/**
+ * The part of `allAgentSeconds` that nobody attended: runs nobody waited for, and in a person's task the time that
+ * person was not active in it.
+ */
+export const unattendedSeconds = (
+  time: PeriodTime | null,
+  runs: RunSeconds | null,
+): number | null =>
+  time === null && runs === null
+    ? null
+    : (time?.aloneSeconds ?? 0) +
+      (runs ? runs.bot + runs.dream + runs.brain - runs.asked : 0);
+
 /** One kind's part of the report's total. */
 export type CostKindTotal = {
   kind: CostKind;
@@ -53,6 +69,8 @@ export type CostKindTotal = {
   requests: number;
   /** What its agents worked; null when not measured. */
   agentSeconds: number | null;
+  /** The part of it that nobody attended. */
+  unattendedSeconds: number | null;
   /** Bots: the runs (distinct sessions of billable requests, a build as one); dreams: the dreams. Null for the other kinds, and when none is known. */
   count: number | null;
 };

@@ -108,6 +108,11 @@ export const TIME_INFO = (
       are never added together.
     </p>
     <p>
+      <b>Nobody attended</b>: all runs of bots, dreams and the brain, but not a
+      question you ask the brain; and in a person&rsquo;s task, the time its
+      agents worked while that person was not active in the task in Shellie.
+    </p>
+    <p>
       With <b>Billable only</b> on, a task whose AI use is all marked not
       billable is left out with its hours, and so is a run whose cost is own
       work.
@@ -123,7 +128,7 @@ export const EXPORTS_INFO = (
     <p>
       <b>Summary</b>: a line per task, bot and dream with its customer, project
       and work item, a task&rsquo;s person hours and hours per agent, and the
-      hours of bots, dreams and the brain.
+      hours of bots, dreams and the brain, with the hours nobody attended last.
     </p>
     <p>
       <b>Every request</b>: a line per request with its model, tokens, cost,
@@ -133,12 +138,12 @@ export const EXPORTS_INFO = (
       <b>Work items</b>: a line per work item with the person&rsquo;s hours,
       each agent&rsquo;s hours in tasks, the booked hours, the estimate, the
       cost by kind, and the hours of bots, dreams and the brain in columns of
-      their own at the end. Person hours are the time someone was active in the
-      task in Shellie; agent hours are the time each agent was working. They are
-      never added together, and OpenCode&rsquo;s hours are an estimate. A
-      task&rsquo;s hours are only known while it still exists. With Billable
-      only on, a task whose AI use is all marked not billable is left out with
-      its hours.
+      their own at the end, with the hours nobody attended last. Person hours
+      are the time someone was active in the task in Shellie; agent hours are
+      the time each agent was working. They are never added together, and
+      OpenCode&rsquo;s hours are an estimate. A task&rsquo;s hours are only
+      known while it still exists. With Billable only on, a task whose AI use is
+      all marked not billable is left out with its hours.
     </p>
   </>
 );

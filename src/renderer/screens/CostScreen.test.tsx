@@ -108,6 +108,7 @@ const report = (q: CostReportQuery): CostReport => ({
         costEur: 301.2,
         requests: 9000,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
       {
@@ -115,6 +116,7 @@ const report = (q: CostReportQuery): CostReport => ({
         costEur: 64.5,
         requests: 5000,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: 38,
       },
       {
@@ -122,6 +124,7 @@ const report = (q: CostReportQuery): CostReport => ({
         costEur: 14.4,
         requests: 300,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: 1,
       },
       {
@@ -129,6 +132,7 @@ const report = (q: CostReportQuery): CostReport => ({
         costEur: 10.4,
         requests: 1768,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
     ],
@@ -195,6 +199,7 @@ describe('CostScreen', () => {
     const time = (activeSeconds: number, claude: number, opencode: number) => ({
       activeSeconds,
       agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+      aloneSeconds: 0,
     });
     const timed = (q: CostReportQuery): CostReport => {
       const rep = report(q);
@@ -265,15 +270,19 @@ describe('CostScreen', () => {
     it('counts what bots, dreams and the brain worked, on their lines and in the total', async () => {
       const region = await show((q) => {
         const rep = timed(q);
-        const runs = { bot: 5400, dream: 0, brain: 1800 };
+        const runs = { bot: 5400, dream: 0, brain: 1800, asked: 600 };
         return {
           ...rep,
           totals: {
             ...rep.totals,
             runs,
-            notLinkedRuns: { bot: 0, dream: 0, brain: 900 },
+            notLinkedRuns: { bot: 0, dream: 0, brain: 900, asked: 0 },
             kinds: rep.totals.kinds.map((k) =>
-              k.kind === 'bot' ? { ...k, agentSeconds: 5400 } : k,
+              k.kind === 'bot'
+                ? { ...k, agentSeconds: 5400, unattendedSeconds: 5400 }
+                : k.kind === 'person'
+                  ? { ...k, agentSeconds: 10_800, unattendedSeconds: 3600 }
+                  : k,
             ),
           },
           rows: [
@@ -289,9 +298,15 @@ describe('CostScreen', () => {
       // The first row has 2.50 hours in tabs.
       expect(agents).toEqual(['4.50', '2.00', '0.25', '–']);
       expect(within(region).getByText('5.00 h agents')).toBeInTheDocument();
+      // Without the question somebody waited for.
+      expect(
+        within(region).getByText('of which 1.83 h nobody attended'),
+      ).toBeInTheDocument();
       expect(
         within(region).getByRole('group', { name: 'Total by kind' }),
-      ).toHaveTextContent('Bots €64.50, 1.50 h agents (38 runs)');
+      ).toHaveTextContent(
+        'People’s tasks €301.20, 3.00 h agents (1.00 unattended) · Bots €64.50, 1.50 h agents (38 runs)',
+      );
     });
 
     it('shows a dash in the Time tile when no task is measured', async () => {

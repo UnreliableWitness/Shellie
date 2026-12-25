@@ -8,6 +8,8 @@ export { AGENT_TOOLS, type AgentTool } from './agentTools';
 export type PeriodTime = {
   activeSeconds: number;
   agentSeconds: Record<AgentTool, number>;
+  /** The part of the agents' seconds in which the person was not active in the task. */
+  aloneSeconds: number;
 };
 
 /** The agents' seconds added together: two agents working at once count twice. */
@@ -196,6 +198,21 @@ export function clip(list: Interval[], from: number, to: number): Interval[] {
     if (ce > cs) out.push([cs, ce]);
   }
   return out;
+}
+
+/** `list` without the time that is in `out`. */
+export function without(list: Interval[], out: Interval[]): Interval[] {
+  let left = list;
+  for (const [from, to] of out)
+    left = left.flatMap(([s, e]): Interval[] =>
+      e <= from || s >= to
+        ? [[s, e]]
+        : [
+            ...(s < from ? [[s, from] as Interval] : []),
+            ...(e > to ? [[to, e] as Interval] : []),
+          ],
+    );
+  return left;
 }
 
 /** The length of `periods` that falls inside working hours, in local time (walks day by day, so DST days hold). */

@@ -22,7 +22,7 @@ import {
   type Place,
   type ReportNames,
 } from './report';
-import { addRuns, noRuns, type RunWork } from './runHours';
+import { addRuns, noRuns, runsOf, type RunWork } from './runHours';
 import {
   addTime,
   countedTasks,
@@ -114,7 +114,7 @@ const figures = (l: Figures) => [
   l.requests,
   l.runs.size,
   l.tasks.size,
-  ...runCells(l.runTime),
+  ...runCells(l.time, l.runTime),
 ];
 
 /**
@@ -182,12 +182,13 @@ export function workItemsCsv(
       l.bookedSeconds = (l.bookedSeconds ?? 0) + t.bookedSeconds;
     l.estimateHours ??= t.estimateHours;
   }
-  for (const { record: r, seconds } of work) {
+  for (const w of work) {
+    const { record: r } = w;
     const kind = kindOf(r, names);
     if ((q.billableOnly && !r.billable) || !isRunKind(kind)) continue;
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
-    addRuns((l.runTime ??= noRuns()), { ...noRuns(), [kind]: seconds });
+    addRuns((l.runTime ??= noRuns()), runsOf(kind, w));
   }
   const rank = (item: Line['item']) =>
     typeof item === 'number' ? -1 : AFTER_ITEMS.indexOf(item);

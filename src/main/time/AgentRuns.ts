@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { AgentToolSchema, type AgentTool } from '../../shared/agentTools';
-import type { Interval } from '../../shared/time';
+import { without, type Interval } from '../../shared/time';
 import { writeAtomic } from '../fsRetry';
 import type { AgentRunOf, runWithInput } from '../services/prSummary';
 
@@ -176,21 +176,6 @@ export function agentClock(d: {
       for (const end of open) end();
     },
   };
-}
-
-/** `list` without the time that is in `out`. */
-export function without(list: Interval[], out: Interval[]): Interval[] {
-  let left = list;
-  for (const [from, to] of out)
-    left = left.flatMap(([s, e]): Interval[] =>
-      e <= from || s >= to
-        ? [[s, e]]
-        : [
-            ...(s < from ? [[s, from] as Interval] : []),
-            ...(e > to ? [[to, e] as Interval] : []),
-          ],
-    );
-  return left;
 }
 
 /** A task's agent time without that of its builds, which are the bot's hours. */
