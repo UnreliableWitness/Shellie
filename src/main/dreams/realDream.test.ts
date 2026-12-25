@@ -16,6 +16,7 @@ import {
 } from '../test-helpers/gitRepo';
 import type { DreamUsed } from './dreamRun';
 import { DreamRunner } from './DreamRunner';
+import type { RuleWay } from './ruleWays';
 import { DreamStore } from './DreamStore';
 import { limitChecks } from './limit';
 import { readCode } from './taskCode';
@@ -92,6 +93,41 @@ const FILES: Record<string, string> = {
   '.claude/skills/release/SKILL.md':
     '---\nname: release\ndescription: How to release the orders service.\n---\n\nTag `vX.Y.Z` on main.\n',
 };
+
+/** Pinned in the brain: one about this repo's code, in the words a read of the sessions above gave it, and one not. */
+const WAYS: RuleWay[] = [
+  {
+    page: 'wiki/way-an-amount-of-money-is-shown.md',
+    title: 'An amount of money is shown to a user',
+    when: 'an amount of money is shown to a user, or is shown in the wrong format',
+    steps: [
+      {
+        do: "Format the amount with the project's shared money formatter instead of building the string or adding a currency sign yourself.",
+        needs: '',
+        outside: false,
+      },
+    ],
+    ends: '',
+  },
+  {
+    page: 'wiki/way-a-customer-reports-a-wrong-order.md',
+    title: 'A customer reports a wrong order',
+    when: 'a customer reports that an order is wrong',
+    steps: [
+      {
+        do: 'Ask the customer for the order number and a picture of the packing slip before anything else.',
+        needs: '',
+        outside: false,
+      },
+      {
+        do: 'Tell the account manager the same day.',
+        needs: '',
+        outside: false,
+      },
+    ],
+    ends: 'the customer has an answer within a day',
+  },
+];
 
 afterAll(cleanupTempRepos);
 
@@ -181,6 +217,7 @@ describe.skipIf(!MODEL)('a real dream', () => {
         overLimit: () => false,
         folders: () => ['.claude'],
         brainOf: () => ({ id: 'b1', dir: brain, name: 'Orders' }),
+        pinnedWays: async () => WAYS,
         pickOptions: () => ({ merged: {}, brain: true, catchUp: false }),
       });
       const started = Date.now();
@@ -211,7 +248,11 @@ describe.skipIf(!MODEL)('a real dream', () => {
         eur: used.map((u) => u.eur),
         steps,
         found: {
-          money: /^\+.*formatMoney/m.test(all),
+          // From the pinned way, with a link back; the other way is no rule of this repo.
+          money:
+            /^\+.*formatMoney/m.test(all) &&
+            all.includes('wiki/way-an-amount-of-money-is-shown.md'),
+          otherWayLeft: !all.includes('wiki/way-a-customer-reports'),
           tests: /^\+.*npm test/m.test(all) && /^-.*npm run check/m.test(all),
           queue: /^\+.*(queue)/im.test(all),
           march: /^\+.*(restart|March)/im.test(all),

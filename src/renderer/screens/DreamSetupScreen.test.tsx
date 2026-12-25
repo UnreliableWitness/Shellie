@@ -30,6 +30,7 @@ const BY: DreamsWith = {
 
 const state = {
   overLimit: 0,
+  ruledWays: [],
   covered: {},
   sightings: [],
   rejections: [],

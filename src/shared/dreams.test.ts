@@ -523,6 +523,16 @@ describe('what is written about a dream', () => {
     }
   });
 
+  it('names the way of working a rule was made from, in the briefing and the pull request', () => {
+    const way = { page: 'wiki/way-money.md', title: 'Money is shown' };
+    const made = [{ ...proposals[0], way }];
+    const line =
+      'From the way of working "Money is shown" in the project\'s brain (`wiki/way-money.md`)';
+    expect(dreamBriefing(made, 'dream/x')).toContain(`- ${line}`);
+    expect(dreamPrDescription(made)).toContain(line);
+    expect(dreamPrDescription([proposals[0]])).not.toContain('way of working');
+  });
+
   it('dreamPrDescription stays within the limit: the file lists go first, then the end', () => {
     const long = Array.from({ length: 3 }, (_, i) => ({
       title: `Rule ${i}`,

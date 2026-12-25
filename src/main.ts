@@ -114,6 +114,7 @@ import { maskFor } from './main/sessions/workDigest';
 import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { LessonStore } from './main/brain/lessons/LessonStore';
 import { lessonsAsk } from './main/brain/lessons/lessonPages';
+import { readWayPages } from './main/brain/ways/store';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -182,6 +183,7 @@ import {
 import { createDreamHandlers } from './main/dreams/dreamHandlers';
 import type { DreamCallDeps } from './main/dreams/dreamRun';
 import { limitChecks } from './main/dreams/limit';
+import { pinnedWays } from './main/dreams/ruleWays';
 import type { DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
 import {
@@ -3312,6 +3314,10 @@ async function boot(): Promise<void> {
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
         brainOf: dreamBrainOf,
+        pinnedWays: async (repoId) => {
+          const b = dreamBrainOf(repoId);
+          return b ? pinnedWays(await readWayPages(b.dir)) : [];
+        },
         // A keep of the repository switches its folder: no dream starts in it meanwhile.
         repoHeld: (repoId) => fetchQueue?.keeping(repoId) ?? false,
         // Shared with `dream:get`; asked only once the cheap checks pass.

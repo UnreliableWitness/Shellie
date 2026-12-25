@@ -7,7 +7,7 @@ import type { DreamMode } from './material';
 import { MAX_BRAIN_PROPOSALS, MAX_PROPOSALS } from './report';
 import { clip, oneLine } from '../../shared/text';
 
-export const DREAM_PROMPT_VERSION = 5;
+export const DREAM_PROMPT_VERSION = 6;
 
 const REPORT_SHAPE = `{
   "proposals": [
@@ -16,7 +16,8 @@ const REPORT_SHAPE = `{
       "title": "short title, one line",
       "why": "the reason, two or three sentences",
       "evidence": [{ "task": "task id from the index", "date": "YYYY-MM-DD", "quote": "the developer's own words, copied exactly, without the label" }],
-      "files": ["repo-relative/path/you/changed.md"]
+      "files": ["repo-relative/path/you/changed.md"],
+      "way": "wiki/way-....md: the pinned way it is made from; leave it out when there is none"
     }
   ],
   "sightings": [{ "note": "something seen once, worth watching", "task": "task id", "quote": "the quoted line" }]
@@ -64,6 +65,8 @@ interface PromptOptions {
   folders: string[];
   mode: DreamMode;
   brain: DreamBrainPrompt | null;
+  /** Whether there are pinned ways of working to make rules from (`<dataDir>/ways.md`). */
+  ways: boolean;
 }
 
 const BRAIN_REPORT_SHAPE = `For a brain proposal the kind is "new-page", "changed-page", "fix-page" or "conflict", and "files" are relative to the brain (wiki/...). Evidence of a brain proposal is a developer quote, or a commit: { "task": "task id", "date": "YYYY-MM-DD", "commit": "<full sha from the code file>", "quote": "" }. A "conflict" proposal has no files and adds this field:
@@ -112,19 +115,33 @@ export function proposePrompt(o: PromptOptions): string {
 ${rules(o.dataDir, o.folders, o.brain, o.mode)}
 
 Look for:
-- a correction the developer gave more than once;
-- a skill or rule that exists but was not followed or not picked up;
-- sources that contradict each other or the way the work was actually done;
-- steps the developer walked the agent through by hand more than once.
+- a skill, rule or agent that the sessions show to be wrong or out of date: correct it where it stands;
+- one that exists but was not followed or not picked up: make it clear, or easier to find;
+- sources that contradict each other or the way the work was actually done.
+${newRules(o)}
 
 Write at most ${MAX_PROPOSALS} ${kinds}proposals. Make each by editing or adding files in the allowed folders. Every file belongs to exactly one proposal; two proposals must not touch the same file. Make each new or changed file well formed for its kind (frontmatter, name).
-Only propose what the sessions really show, and quote them. Evidence quotes are the developer's own words: one or two sentences copied exactly from a line that starts with **Developer:** in the session files, without the label. Each ${kinds}proposal needs at least one such quote; without one, do not make the proposal. Never invent a proposal: no proposal is a good answer, then change no file and write an empty list.
+Only propose what the sessions really show, and quote them. Evidence quotes are the developer's own words: one or two sentences copied exactly from a line that starts with **Developer:** in the session files, without the label. Each ${kinds}proposal ${o.ways ? 'that is not made from a pinned way ' : ''}needs at least one such quote; without one, do not make the proposal. Never invent a proposal: no proposal is a good answer, then change no file and write an empty list.
 Something seen once, that is not yet a proposal, goes in "sightings".
 ${brain}${brainOnly}
 Then write ${o.dataDir}/report.json, as JSON of exactly this shape (nothing else in the file):
 ${REPORT_SHAPE}
 "files" lists every file you changed or added for that proposal, relative to the repo root.${o.brain ? `\n${BRAIN_REPORT_SHAPE}` : ''}`;
 }
+
+/** Where a new rule comes from: a way a person pinned, never the sessions by themselves. */
+const newRules = (o: PromptOptions): string =>
+  o.ways
+    ? `
+Something new, a rule, skill or agent the repo does not have, comes only from ${o.dataDir}/ways.md: the ways of working a person pinned for this project. Read them all. For each, ask whether it is about this repo's own code: how code is written, tested, built or released here, naming things this repo has. Look in the repo to be sure, and name what it really has (files, commands, functions).
+- When it is, and no skill, rule or agent says it yet: propose it, in the form that fits. A habit of a line or two belongs in a rule, steps to walk through in a skill. Give its page in "way", with "evidence" an empty list or the quotes that show it. The file you add or change ends with this line: From the project's brain: <the page, as wiki/way-....md>
+- When one there already says it, or says something else about it, change that one the same way.
+- When it is about how people work together, about another system or about another repo: leave it.
+A habit you see in the sessions that is not in that file is not yours to propose: Shellie offers it to the developer as a way of working, and it becomes a rule once they pin it.
+`
+    : `
+Propose nothing new: no rule, skill or agent file that the repo does not have. A habit you see in the sessions is offered to the developer as a way of working, and becomes a rule once they pin it.
+`;
 
 const brainCheck = (b: DreamBrainPrompt, dataDir: string): string => `
 
@@ -143,7 +160,7 @@ Read ${o.dataDir}/report.json, ${o.dataDir}/changes.diff and the changed files i
 The files in the worktree already contain the proposed changes. ${o.dataDir}/changes.diff shows exactly what the proposals added and removed: lines with a leading + were added by them, lines with a leading - were removed by them.
 
 For each proposal ask:
-- Is the evidence really in the sessions (${o.dataDir}/tasks/), with those words? Each quote must be found word for word in a line that starts with **Developer:**. A ${o.brain ? 'rule, skill or agent ' : ''}proposal without such a quote, or with a quote that is not found word for word in the session files: fail it.${o.brain ? ' A brain proposal needs such a quote or a commit listed in the code files; a quote of the agent alone is not evidence.' : ''}
+- Is the evidence really in the sessions (${o.dataDir}/tasks/), with those words? Each quote must be found word for word in a line that starts with **Developer:**. A ${o.brain ? 'rule, skill or agent ' : ''}proposal without such a quote, or with a quote that is not found word for word in the session files: fail it${o.ways ? `, unless it names a "way": then judge it by that way in ${o.dataDir}/ways.md instead, and fail it when the rule says something else than the way, when it is not about this repo's own code, or when it names a file, command or function the repo does not have` : ''}.${o.brain ? ' A brain proposal needs such a quote or a commit listed in the code files; a quote of the agent alone is not evidence.' : ''}
 - Does it repeat, or contradict, a skill, rule or agent that already exists? "Repeats or contradicts an existing source" means something that was in the repo before these changes: lines without a leading + in changes.diff, and files it does not list. Never fail a proposal because its own added text is now in the file.
 - Is the file well formed for its kind (frontmatter, name)?${o.brain ? brainCheck(o.brain, o.dataDir) : ''}
 

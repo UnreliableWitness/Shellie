@@ -427,6 +427,25 @@ describe('DreamScreen', () => {
     ]);
   });
 
+  it('shows the way of working a rule was made from', async () => {
+    const r = twoProposals();
+    r.proposals[0].way = {
+      page: 'wiki/way-migrations.md',
+      title: 'The database changes',
+    };
+    r.proposals[0].evidence = [];
+    fakeMain(r);
+    render(<DreamScreen repoId="r1" />);
+    const part = await screen.findByRole('region', {
+      name: 'The way of working it is made from',
+    });
+    expect(part).toHaveTextContent('The database changes');
+    expect(part).toHaveTextContent('wiki/way-migrations.md');
+    expect(
+      screen.queryByRole('region', { name: 'Where it comes from' }),
+    ).toBeNull();
+  });
+
   it('links evidence to a task in the store and leaves a missing one plain', async () => {
     fakeMain(twoProposals());
     render(<DreamScreen repoId="r1" />);

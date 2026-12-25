@@ -464,6 +464,14 @@ export const DreamConflictSchema = z.object({
 });
 export type DreamConflict = z.infer<typeof DreamConflictSchema>;
 
+/** The pinned way of working a rule, skill or agent for a repo was made from. */
+const DreamWaySchema = z.object({
+  /** `wiki/way-<slug>.md` in the project's brain. */
+  page: z.string(),
+  title: z.string(),
+});
+export type DreamWay = z.infer<typeof DreamWaySchema>;
+
 const DreamProposalSchema = z.object({
   id: z.string(),
   kind: z.enum(DREAM_PROPOSAL_KINDS),
@@ -477,6 +485,8 @@ const DreamProposalSchema = z.object({
   target: z.enum(['repo', 'brain']).default('repo'),
   /** Only a `conflict` proposal, which has no files and no commit. */
   conflict: DreamConflictSchema.optional(),
+  /** Missing when it rests on what was said in the sessions alone. */
+  way: DreamWaySchema.optional(),
   /**
    * A brain proposal after Add to the brain: true when it did not apply (the page changed since) and waits for an
    * ask or a drop, false once it was added; missing before any add.
@@ -670,6 +680,7 @@ const DreamOpenedSchema = z.object({
         why: z.string(),
         files: z.array(z.string()),
         evidence: z.array(DreamEvidenceSchema),
+        way: DreamWaySchema.optional(),
       }),
     )
     .optional(),
@@ -696,6 +707,8 @@ export const DreamRepoStateSchema = z.object({
   merged: z.record(z.string(), z.string()).default({}),
   /** How often in a row a dream was stopped by the daily limit: each time the next one reads half as many tasks. */
   overLimit: z.number().int().min(0).default(0),
+  /** The pages of the pinned ways a rule was proposed from: each once, whatever came of it. */
+  ruledWays: z.array(z.string()).default([]),
 });
 export type DreamRepoState = z.infer<typeof DreamRepoStateSchema>;
 
@@ -807,6 +820,7 @@ export function dreamBriefing(
     lines.push(`### ${i + 1}. ${oneLine(p.title)}`, '');
     lines.push(`- Files: ${p.files.map(codeSpan).join(', ')}`);
     lines.push(`- Why: ${oneLine(p.why)}`);
+    if (p.way) lines.push(`- ${fromWay(p.way)}`);
     for (const e of p.evidence)
       lines.push(
         `- ${WHO[e.who]}, in the task ${oneLine(e.label)} (${e.date}): > ${oneLine(e.quote)}`,
@@ -815,6 +829,10 @@ export function dreamBriefing(
   });
   return lines.join('\n');
 }
+
+/** Where a rule made from a way of working comes from, in a pull request and a task's briefing. */
+const fromWay = (way: DreamWay): string =>
+  `From the way of working "${oneLine(way.title)}" in the project's brain (${codeSpan(way.page)})`;
 
 /** The title of the pull request made from a dream. */
 export const dreamPrTitle = (titles: string[]): string =>
@@ -827,7 +845,7 @@ export const dreamPrTitle = (titles: string[]): string =>
  * reason. No quotes from sessions: a pull request is read by more people than the sessions were.
  */
 export function dreamPrDescription(
-  proposals: { title: string; why: string; files: string[] }[],
+  proposals: { title: string; why: string; files: string[]; way?: DreamWay }[],
   /** The most characters the description may have (Azure DevOps refuses more than 4000). */
   max = 4000,
 ): string {
@@ -839,6 +857,7 @@ export function dreamPrDescription(
     for (const p of proposals) {
       lines.push(`### ${oneLine(p.title)}`, '');
       lines.push(oneLine(p.why), '');
+      if (p.way) lines.push(fromWay(p.way), '');
       if (withFiles) lines.push(...p.files.map((f) => `- ${codeSpan(f)}`), '');
     }
     return lines.join('\n').trimEnd();

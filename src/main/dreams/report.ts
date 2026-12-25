@@ -145,6 +145,8 @@ const ProposalSchema = z.object({
   evidence: z.array(EvidenceSchema).max(10),
   files: z.array(FileSchema).max(50),
   conflict: ConflictSchema.optional(),
+  /** The page of the pinned way it was made from; anything else counts as none. */
+  way: BrainPageSchema.transform(normalise).optional().catch(undefined),
   verdict: z.enum(['pass', 'fail']).optional(),
   verdictWhy: z.string().max(1000).optional(),
 });
@@ -238,6 +240,7 @@ interface DreamGroup {
   evidence: Proposal['evidence'];
   files: string[];
   conflict?: Proposal['conflict'];
+  way?: string;
 }
 
 /** `first` was earlier in the report: its kind leads; title and why are capped like the schema's. */
@@ -247,6 +250,7 @@ const join = (first: DreamGroup, next: DreamGroup): DreamGroup => ({
   why: clip(`${first.why} ${next.why}`.trim(), 1000),
   evidence: [...first.evidence, ...next.evidence],
   files: [...new Set([...first.files, ...next.files])],
+  ...((first.way ?? next.way) ? { way: first.way ?? next.way } : {}),
 });
 
 /**
@@ -286,6 +290,7 @@ export function groupProposals(
       evidence: p.evidence,
       files,
       ...(isConflict ? { conflict: p.conflict } : {}),
+      ...(p.way ? { way: p.way } : {}),
     });
   }
 

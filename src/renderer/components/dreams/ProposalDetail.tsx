@@ -84,6 +84,13 @@ export function ProposalDetail({
         </div>
         {actions}
       </div>
+      {p.way && (
+        <section aria-labelledby={`${id}-way`} className="dream-detail-part">
+          <h3 id={`${id}-way`}>The way of working it is made from</h3>
+          <p>{p.way.title}</p>
+          <p className="muted small mono">{p.way.page}</p>
+        </section>
+      )}
       {p.evidence.length > 0 && (
         <section aria-labelledby={`${id}-ev`} className="dream-detail-part">
           <h3 id={`${id}-ev`}>Where it comes from</h3>

@@ -24,6 +24,7 @@ const state = (over: Partial<DreamRepoState> = {}): DreamRepoState => ({
   brainSince: null,
   merged: {},
   overLimit: 0,
+  ruledWays: [],
   result: null,
   ...over,
 });

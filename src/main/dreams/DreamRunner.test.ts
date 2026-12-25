@@ -23,6 +23,7 @@ import {
 } from '../test-helpers/gitRepo';
 import { DreamStore } from './DreamStore';
 import { DreamRunner, type DreamRunnerDeps } from './DreamRunner';
+import type { RuleWay } from './ruleWays';
 import type { TaskSessions } from './material';
 import type { TaskCode } from './taskCode';
 
@@ -51,7 +52,7 @@ const proposal = (
   file: string,
   taskRef = 't1',
 ): Record<string, unknown> => ({
-  kind: 'new-rule',
+  kind: 'changed-rule',
   title,
   why: `Because ${title}.`,
   evidence: [{ task: taskRef, date: '2026-11-19', quote: 'use the helper' }],
@@ -93,6 +94,11 @@ beforeEach(async () => {
   mkdirSync(path.join(repo, '.apm'));
   mkdirSync(path.join(repo, 'src'));
   writeFileSync(path.join(repo, '.apm', 'keep.md'), 'keep\n');
+  // The rules the dreams below correct: a file the repo does not have needs a pinned way.
+  mkdirSync(path.join(repo, '.apm', 'rules'));
+  for (const f of ['a.md', 'b.md', 'c.md', 'd.md', 'x.md'])
+    writeFileSync(path.join(repo, '.apm', 'rules', f), 'old\n');
+  writeFileSync(path.join(repo, 'AGENTS.md'), 'old\n');
   writeFileSync(path.join(repo, 'src', 'app.ts'), 'base\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'base files');
@@ -137,6 +143,7 @@ function runner(runs: FakeRun[], over: Partial<DreamRunnerDeps> = {}) {
     overLimit: () => limited,
     folders: () => ['.apm'],
     brainOf: () => null,
+    pinnedWays: async () => [],
     pickOptions: () => ({ merged: {}, brain: false, catchUp: false }),
     ...over,
   });
@@ -197,7 +204,7 @@ describe('DreamRunner', () => {
     );
     expect(result.proposals[0]).toMatchObject({
       id: 'p1',
-      kind: 'new-rule',
+      kind: 'changed-rule',
       title: 'Rule A',
       files: ['.apm/rules/a.md'],
       dropped: false,
@@ -333,8 +340,11 @@ describe('DreamRunner', () => {
       show(repo, 'show', '--name-only', '--format=', out.result.branch),
     ).toBe('.apm/rules/a.md');
     expect(
-      existsSync(path.join(out.result.worktreePath, '.apm/rules/b.md')),
-    ).toBe(false);
+      readFileSync(
+        path.join(out.result.worktreePath, '.apm/rules/b.md'),
+        'utf8',
+      ),
+    ).toBe('old\n');
     expect(store.journal()[0]).toMatchObject({
       proposals: 1,
       removedByCheck: 1,
@@ -534,8 +544,11 @@ describe('DreamRunner', () => {
       show(repo, 'rev-list', '--count', `main..${out.result.branch}`),
     ).toBe('1');
     expect(
-      existsSync(path.join(out.result.worktreePath, '.apm/rules/b.md')),
-    ).toBe(false);
+      readFileSync(
+        path.join(out.result.worktreePath, '.apm/rules/b.md'),
+        'utf8',
+      ),
+    ).toBe('old\n');
     expect(store.journal()).toMatchObject([
       { outcome: 'proposed', proposals: 1, removedByCheck: 1 },
     ]);
@@ -980,6 +993,109 @@ describe('DreamRunner', () => {
   });
 });
 
+describe('new rules', () => {
+  const PAGE = 'wiki/way-money-is-shown.md';
+  const way = (page = PAGE): RuleWay => ({
+    page,
+    title: 'Money is shown',
+    when: 'money is shown',
+    steps: [{ do: 'Use the helper.', needs: '', outside: false }],
+    ends: '',
+  });
+  const FILE = '.apm/rules/money.md';
+  const fresh = (over: Record<string, unknown> = {}) => ({
+    ...proposal('Money goes through the helper', FILE),
+    kind: 'new-rule',
+    evidence: [],
+    way: PAGE,
+    ...over,
+  });
+  const dream = (
+    p: Record<string, unknown>,
+    text = `Use the helper.\n\nFrom the project's brain: ${PAGE}\n`,
+    over: Partial<DreamRunnerDeps> = {},
+  ) =>
+    runner(
+      [
+        { sessionId: 'ses_p', edits: { [FILE]: text }, report: report(p) },
+        { sessionId: 'ses_c', verdicts: ['pass'] },
+      ],
+      { pinnedWays: async () => [way()], ...over },
+    ).dream(repoArg(), opts());
+
+  it('is made from a pinned way, without a quote, and says which', async () => {
+    const out = await dream(fresh());
+    expect(out).toMatchObject({
+      outcome: 'proposed',
+      result: {
+        proposals: [
+          { kind: 'new-rule', way: { page: PAGE, title: 'Money is shown' } },
+        ],
+      },
+    });
+    const { dataDir } = store.repo('r1').result!;
+    expect(readFileSync(path.join(dataDir, 'ways.md'), 'utf8')).toContain(
+      `## ${PAGE}\n\nWhen money is shown:\n\n1. Use the helper.`,
+    );
+    expect(store.repo('r1').ruledWays).toEqual([PAGE]);
+  });
+
+  it.each([
+    [
+      'no way, only a quote',
+      { way: undefined, evidence: proposal('x', FILE).evidence },
+    ],
+    ['a way it was not given', { way: 'wiki/way-other.md' }],
+    // Called a correction, but the repo has no such file.
+    [
+      'a quote for a file that is new',
+      {
+        way: undefined,
+        kind: 'changed-rule',
+        evidence: proposal('x', FILE).evidence,
+      },
+    ],
+  ])('is not made from %s', async (_what, over) => {
+    expect((await dream(fresh(over))).outcome).toBe('nothing');
+    expect(store.repo('r1').ruledWays).toEqual([]);
+  });
+
+  it('is not kept when its file does not point back at the way', async () => {
+    expect((await dream(fresh(), 'Use the helper.\n')).outcome).toBe('nothing');
+  });
+
+  it('is asked once per way, and not for a way a rule here names', async () => {
+    writeFileSync(
+      path.join(repo, '.apm', 'rules', 'there.md'),
+      `x\n\nFrom the project's brain: wiki/way-there.md\n`,
+    );
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'a rule from a way');
+    git(repo, 'push', '-q', 'origin', 'main');
+    const pinned = async () => [way(), way('wiki/way-there.md')];
+    const out = await dream(fresh(), undefined, { pinnedWays: pinned });
+    expect(out.outcome).toBe('proposed');
+    const ways = path.join(store.repo('r1').result!.dataDir, 'ways.md');
+    expect(readFileSync(ways, 'utf8')).not.toContain('wiki/way-there.md');
+    // Left out by the person: the next dream is not given it again.
+    await store.setResult('r1', null);
+    expect(store.repo('r1').ruledWays).toEqual([PAGE]);
+    tasks = [task('t2')];
+    fake?.dispose();
+    expect(
+      (await dream(fresh(), undefined, { pinnedWays: pinned })).outcome,
+    ).toBe('nothing');
+    expect(fake!.calls()[0].input).toContain('Propose nothing new');
+  });
+
+  it('goes on without ways when the brain cannot be read', async () => {
+    const out = await runner(twoProposals(), {
+      pinnedWays: () => Promise.reject(new Error('away')),
+    }).dream(repoArg(), opts());
+    expect(out.outcome).toBe('proposed');
+  });
+});
+
 describe('DreamRunner with a brain', () => {
   const MERGE = 'f'.repeat(40);
   const COMMIT = `c0ffee${'1'.repeat(34)}`;
@@ -1089,7 +1205,7 @@ describe('DreamRunner with a brain', () => {
       done: null,
     });
     expect(result.proposals.map((p) => [p.id, p.target, p.kind])).toEqual([
-      ['p1', 'repo', 'new-rule'],
+      ['p1', 'repo', 'changed-rule'],
       ['p2', 'brain', 'new-page'],
     ]);
     const commits = show(

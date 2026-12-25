@@ -332,6 +332,7 @@ export async function startDreams(
        * skills are newer than this Shellie knows.
        */
       brainOf: DreamRunnerDeps['brainOf'];
+      pinnedWays: DreamRunnerDeps['pinnedWays'];
     },
 ) {
   await d.store.load();
@@ -423,6 +424,7 @@ export async function startDreams(
       return r?.on ? r.folders : [];
     },
     brainOf,
+    pinnedWays: d.pinnedWays,
     pickOptions: (repoId) => {
       const state = d.store.repo(repoId);
       const brain = brainOf(repoId) !== null;
