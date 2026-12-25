@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuildLive, BuildLiveChange } from '../../../shared/buildLive';
@@ -13,20 +20,13 @@ import {
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BuildSteps } from './BuildSteps';
 import { counted, quietWords } from './liveWords';
-import { COUNT_MS } from './useBuildLive';
+import { COUNT_MS, useChangedCounts } from './useBuildLive';
 
 const P = 'c1';
-const FILES = {
-  repos: [
-    {
-      workspaceId: 'home',
-      files: [
-        { added: 120, removed: 30 },
-        { added: 4, removed: 4 },
-      ],
-    },
-  ],
-} as never;
+const COUNTS = [
+  { workspaceId: 'home', files: 1, added: 120, removed: 30 },
+  { workspaceId: 'web', files: 1, added: 4, removed: 4 },
+];
 
 beforeEach(() => {
   localStorage.clear();
@@ -36,7 +36,7 @@ afterEach(() => vi.useRealTimers());
 const show = async (b: BuildView, live: BuildLive | null = null) => {
   const api = installFakeApi({
     ...(live ? { 'build:log': () => live } : {}),
-    'review:files': () => FILES,
+    'review:counts': () => COUNTS,
   });
   const page = (x: BuildView) => (
     <BuildSteps project={P} b={x} clear={null} hasUse />
@@ -164,7 +164,7 @@ describe('what goes on now', () => {
     const live = liveSamples().worktree.live;
     installFakeApi({
       'build:log': () => ({ ...live, now: { ...live.now, what: 'pulls' } }),
-      'review:files': () => FILES,
+      'review:counts': () => COUNTS,
     });
     render(
       <BuildSteps
@@ -357,7 +357,7 @@ describe('the following', () => {
     let answer: (l: BuildLive) => void = () => undefined;
     const api = installFakeApi({
       'build:log': () => new Promise<BuildLive>((r) => (answer = r)),
-      'review:files': () => FILES,
+      'review:counts': () => COUNTS,
     });
     render(<BuildSteps project={P} b={b} clear={null} />);
     const line = { ...live.lines[0], n: 99, text: 'Came meanwhile' };
@@ -378,11 +378,13 @@ describe('the following', () => {
 });
 
 describe('what was done so far', () => {
-  it('has the use, the files with + and −, and how long the finished steps took', async () => {
-    await showSample('check');
+  it('has the use, the files with + and − over all repos, and how long the finished steps took', async () => {
+    const { calls } = await showSample('check');
     const text = screen.getByText('So far').parentElement!;
     expect(text).toHaveTextContent('1.9M tokens');
     expect(text).toHaveTextContent('2 files changed, +124 −34');
+    // The lean count, never the whole Changes listing.
+    expect(calls.some((c) => c.channel === 'review:files')).toBe(false);
     expect(
       screen.getByText(
         /worktree and setup 7 min, tests before the change 4 min/,
@@ -394,7 +396,7 @@ describe('what was done so far', () => {
     vi.useFakeTimers();
     const { calls } = await showSample('check');
     const counts = () =>
-      calls.filter((c) => c.channel === 'review:files').length;
+      calls.filter((c) => c.channel === 'review:counts').length;
     expect(counts()).toBe(1);
     await act(async () => void vi.advanceTimersByTime(COUNT_MS));
     expect(counts()).toBe(2);
@@ -402,6 +404,17 @@ describe('what was done so far', () => {
     seen.mockReturnValue('hidden');
     await act(async () => void vi.advanceTimersByTime(COUNT_MS * 3));
     expect(counts()).toBe(2);
+    seen.mockRestore();
+  });
+
+  it('counts once without ticks even when the window is hidden', async () => {
+    installFakeApi({ 'review:counts': () => COUNTS });
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    seen.mockReturnValue('hidden');
+    const { result } = renderHook(() =>
+      useChangedCounts('t1', '2:done', false),
+    );
+    await waitFor(() => expect(result.current).toEqual(COUNTS));
     seen.mockRestore();
   });
 });

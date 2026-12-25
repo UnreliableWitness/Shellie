@@ -5,6 +5,7 @@ import {
   type FileContent,
   type NewReviewComment,
   type ReviewFile,
+  type ReviewCount,
   type ReviewFileRef,
   type ReviewFiles,
   type ReviewRepo,
@@ -21,6 +22,7 @@ import { requireWorktree } from '../workspaces/existing';
 import type { ReviewStore } from './ReviewStore';
 import {
   assertRelPath,
+  countChanges,
   countFiles,
   countUncommitted,
   listCommits,
@@ -141,6 +143,31 @@ export class ReviewService {
       }),
     );
     return counts.reduce((a, b) => a + b, 0);
+  }
+
+  /** The files and lines All changes holds, per repo; a repo that is missing or fails is left out. */
+  async counts(task: Task): Promise<ReviewCount[]> {
+    const counts = await Promise.all(
+      this.workspaces(task).map(async (ws): Promise<ReviewCount | null> => {
+        if (!existsSync(ws.worktreePath)) return null;
+        try {
+          const wt = ws.worktreePath;
+          const range = await rangeFor(
+            this.d.git,
+            wt,
+            { kind: 'all' },
+            await this.base(ws),
+          );
+          return {
+            workspaceId: ws.id,
+            ...(await countChanges(this.d.git, wt, range)),
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return counts.filter((c) => c !== null);
   }
 
   /** Marks the files whose added lines hold a stored value. A failed look flags nothing, as before leak watch. */

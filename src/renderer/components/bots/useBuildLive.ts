@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   withChange,
   type BuildLive,
   type BuildLiveChange,
 } from '../../../shared/buildLive';
 import { FOLLOW_MS } from '../../../shared/buildView';
+import type { ReviewCount } from '../../../shared/review';
 import { api } from '../../api';
 import { local } from '../../localStorage';
 import { botError } from './useBotActions';
@@ -69,36 +70,27 @@ export function useBuildLive(
 export type ChangedSoFar = { files: number; added: number; removed: number };
 
 /**
- * What the task changed so far, over all its worktrees; null until that is known. Counted when `stamp` changes and,
- * while `ticks`, every `COUNT_MS` that the window is to be seen.
+ * The files and lines the task changed in each worktree that could be counted; null until that is known. Counted
+ * when `stamp` changes and, while `ticks`, every `COUNT_MS` that the window is to be seen. Without `ticks` nothing
+ * would count again, so it counts even when the window is hidden. A failed count keeps the last numbers.
  */
-export function useChangedSoFar(
+export function useChangedCounts(
   taskId: string | null,
   stamp: string,
   ticks: boolean,
-): ChangedSoFar | null {
-  const [changed, setChanged] = useState<ChangedSoFar | null>(null);
+): ReviewCount[] | null {
+  const [counts, setCounts] = useState<ReviewCount[] | null>(null);
   useEffect(() => {
-    if (taskId === null) return setChanged(null);
+    if (taskId === null) return setCounts(null);
     let isHere = true;
     let isBusy = false;
     const count = () => {
-      if (isBusy || document.visibilityState === 'hidden') return;
+      if (isBusy || (ticks && document.visibilityState === 'hidden')) return;
       isBusy = true;
       api()
-        .invoke('review:files', taskId, { kind: 'all' })
+        .invoke('review:counts', taskId)
         .then(
-          ({ repos }) => {
-            if (!isHere) return;
-            const files = repos
-              .filter((r) => r.error === undefined)
-              .flatMap((r) => r.files);
-            setChanged({
-              files: files.length,
-              added: files.reduce((n, f) => n + f.added, 0),
-              removed: files.reduce((n, f) => n + f.removed, 0),
-            });
-          },
+          (c) => isHere && setCounts(c),
           () => undefined,
         )
         .finally(() => {
@@ -112,7 +104,29 @@ export function useChangedSoFar(
       clearInterval(timer);
     };
   }, [taskId, stamp, ticks]);
-  return changed;
+  return counts;
+}
+
+/** What the task changed so far, over all its worktrees; null until that is known. Counted as `useChangedCounts`. */
+export function useChangedSoFar(
+  taskId: string | null,
+  stamp: string,
+  ticks: boolean,
+): ChangedSoFar | null {
+  const counts = useChangedCounts(taskId, stamp, ticks);
+  return useMemo(
+    () =>
+      counts &&
+      counts.reduce<ChangedSoFar>(
+        (s, c) => ({
+          files: s.files + c.files,
+          added: s.added + c.added,
+          removed: s.removed + c.removed,
+        }),
+        { files: 0, added: 0, removed: 0 },
+      ),
+    [counts],
+  );
 }
 
 const SHUT = 'shellie.buildLogShut';

@@ -16,6 +16,7 @@ import type { ReviewService } from './ReviewService';
 type ReviewChannels =
   | 'review:files'
   | 'review:count'
+  | 'review:counts'
   | 'review:file'
   | 'review:state'
   | 'review:addComment'
@@ -46,6 +47,7 @@ export function createReviewHandlers(
     'review:files': async (taskId, scope) =>
       d.review.files(task(taskId), ReviewScopeSchema.parse(scope)),
     'review:count': async (taskId) => d.review.count(task(taskId)),
+    'review:counts': async (taskId) => d.review.counts(task(taskId)),
     'review:file': async (taskId, workspaceId, file, scope) =>
       d.review.file(
         task(taskId),

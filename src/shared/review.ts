@@ -60,6 +60,13 @@ export type ReviewRepo = {
   error?: string;
 };
 export type ReviewFiles = { repos: ReviewRepo[] };
+/** What All changes holds in one repo, as numbers only. */
+export type ReviewCount = {
+  workspaceId: string;
+  files: number;
+  added: number;
+  removed: number;
+};
 /** Text is null for binary files and files over the size limit; sizes are in bytes. */
 export type FileContent = {
   before: string | null;

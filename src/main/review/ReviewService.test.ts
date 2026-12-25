@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { GitClient, GitError } from '../services/GitClient';
 import {
   cleanupTempRepos,
@@ -84,6 +84,52 @@ describe('ReviewService', () => {
     const all = await service.files(task, { kind: 'all' });
     expect(await service.count(task)).toBe(all.repos[0].files.length);
     expect(await service.count(task)).toBe(4);
+  });
+
+  it('counts files and lines per repo, leaving out a missing one, without commits or the leak scan', async () => {
+    const { task, repo } = setup();
+    const web = makeRepo();
+    const webBase = git(web, 'rev-parse', 'HEAD').trim();
+    writeFileSync(path.join(web, 'w.ts'), 'w1\nw2\n');
+    const gitClient = new GitClient();
+    const run = vi.spyOn(gitClient, 'run');
+    const leakMatcher = vi.fn();
+    const service = new ReviewService({
+      git: gitClient,
+      store: new ReviewStore(
+        mkdtempSync(path.join(os.tmpdir(), 'shellie-rs-')),
+      ),
+      repoName: () => 'web',
+      collapseOf: async () => [],
+      leakMatcher,
+    });
+    const extra = (id: string, worktreePath: string, baseSha: string) => ({
+      id,
+      repoId: id,
+      branch: 'task',
+      worktreePath,
+      baseRef: 'main',
+      baseSha,
+      source: 'manual' as const,
+      summary: null,
+      pullRequest: null,
+      reopen: null,
+      dropped: false,
+    });
+    const many = testTask({
+      ...task,
+      worktreePath: repo,
+      extraWorkspaces: [
+        extra('web', web, webBase),
+        extra('gone', path.join(web, 'nope'), webBase),
+      ],
+    });
+    expect(await service.counts(many)).toEqual([
+      { workspaceId: 'home', files: 2, added: 3, removed: 1 },
+      { workspaceId: 'web', files: 1, added: 2, removed: 0 },
+    ]);
+    expect(run.mock.calls.some(([, args]) => args[0] === 'log')).toBe(false);
+    expect(leakMatcher).not.toHaveBeenCalled();
   });
 
   it('reports a missing worktree and no base per repo instead of failing', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type BuildAct, type BuildView } from '../../../shared/buildView';
 import type { BotCreature } from '../../../shared/bots';
 import type { Task } from '../../../shared/types';
@@ -7,6 +7,7 @@ import { BOT_TAB, useStore, useTaskConnectionId } from '../../store';
 import { finishWaits, isHandedOver } from './buildWords';
 import { botError } from './useBotActions';
 import { useBotsState } from './useBots';
+import { useChangedCounts } from './useBuildLive';
 
 type OfTask = Pick<Task, 'id' | 'repoId' | 'connectionId' | 'botBuild'>;
 
@@ -210,27 +211,10 @@ export function useChangedFiles(
   /** Counted again when this changes. */
   stamp: string,
 ): Record<string, number> | null {
-  const [files, setFiles] = useState<Record<string, number> | null>(null);
-  useEffect(() => {
-    if (taskId === null) return setFiles(null);
-    let live = true;
-    api()
-      .invoke('review:files', taskId, { kind: 'all' })
-      .then(
-        ({ repos }) =>
-          live &&
-          setFiles(
-            Object.fromEntries(
-              repos
-                .filter((r) => r.error === undefined)
-                .map((r) => [r.workspaceId, r.files.length]),
-            ),
-          ),
-        () => live && setFiles(null),
-      );
-    return () => {
-      live = false;
-    };
-  }, [taskId, stamp]);
-  return files;
+  const counts = useChangedCounts(taskId, stamp, false);
+  return useMemo(
+    () =>
+      counts && Object.fromEntries(counts.map((c) => [c.workspaceId, c.files])),
+    [counts],
+  );
 }

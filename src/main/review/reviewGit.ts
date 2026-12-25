@@ -317,6 +317,42 @@ export async function countFiles(
   return parseNameStatus(ns).length + untracked.length;
 }
 
+export type ChangeCount = { files: number; added: number; removed: number };
+
+/**
+ * The files `listFiles` lists for the range and their added and removed lines, summed, without its hashes
+ * or submodule looks: the Build page only shows the three numbers, and counts them while the bot works.
+ */
+export async function countChanges(
+  git: GitClient,
+  worktree: string,
+  range: DiffRange,
+): Promise<ChangeCount> {
+  const refs = range.to === null ? [range.from] : [range.from, range.to];
+  const [ns, num, untracked] = await Promise.all([
+    git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
+    git.run(worktree, [...DIFF, '--numstat', ...refs, '--']),
+    untrackedPaths(git, worktree, range),
+  ]);
+  const stats = parseNumstat(num);
+  const c: ChangeCount = { files: 0, added: 0, removed: 0 };
+  for (const r of parseNameStatus(ns)) {
+    const s = stats.get(r.path);
+    c.files++;
+    c.added += s?.added ?? 0;
+    c.removed += s?.removed ?? 0;
+  }
+  const untrackedStatsList = await Promise.all(
+    untracked.map((p) => untrackedStats(worktree, p).catch(() => null)),
+  );
+  for (const s of untrackedStatsList) {
+    if (!s) continue;
+    c.files++;
+    c.added += s.added;
+  }
+  return c;
+}
+
 export async function listCommits(
   git: GitClient,
   worktree: string,
