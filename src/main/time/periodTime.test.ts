@@ -55,6 +55,8 @@ describe('periodTime', () => {
     expect(t).toEqual({
       activeSeconds: 600,
       agentSeconds: { 'claude-code': 900, 'copilot-cli': 0, opencode: 1200 },
+      // Five minutes of Claude Code after the person went, and all of OpenCode.
+      aloneSeconds: 1500,
     });
   });
 });

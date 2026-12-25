@@ -4,14 +4,35 @@ import { clip, totalMs } from '../../shared/time';
 import type { AgentRun } from '../time/AgentRuns';
 
 /** The seconds that agents worked by themselves in one session, with a request of it that says whose they are. */
-export type RunWork = { record: CostRecord; seconds: number };
+export type RunWork = {
+  record: CostRecord;
+  seconds: number;
+  /** The part of them in which a person waited for the answer. */
+  askedSeconds: number;
+};
 
-export const noRuns = (): RunSeconds => ({ bot: 0, dream: 0, brain: 0 });
+export const noRuns = (): RunSeconds => ({
+  bot: 0,
+  dream: 0,
+  brain: 0,
+  asked: 0,
+});
+
+/** What one session worked, as a kind's. */
+export const runsOf = (
+  kind: 'bot' | 'dream' | 'brain',
+  w: RunWork,
+): RunSeconds => ({
+  ...noRuns(),
+  [kind]: w.seconds,
+  asked: w.askedSeconds,
+});
 
 export const addRuns = (to: RunSeconds, r: RunSeconds): void => {
   to.bot += r.bot;
   to.dream += r.dream;
   to.brain += r.brain;
+  to.asked += r.asked;
 };
 
 /**
@@ -28,13 +49,19 @@ export function runWork(
     toMs: number;
   },
 ): RunWork[] {
-  const bySession = new Map<string, { ms: number; record?: CostRecord }>();
+  const bySession = new Map<
+    string,
+    { ms: number; askedMs: number; record?: CostRecord }
+  >();
   for (const run of o.runs) {
     const ms = totalMs(clip(run.at, o.fromMs, o.toMs));
     if (ms === 0) continue;
     const s = bySession.get(run.session);
-    if (s) s.ms += ms;
-    else bySession.set(run.session, { ms });
+    const askedMs = run.asked ? ms : 0;
+    if (s) {
+      s.ms += ms;
+      s.askedMs += askedMs;
+    } else bySession.set(run.session, { ms, askedMs });
   }
   if (bySession.size === 0) return [];
   for (const r of records) {
@@ -47,7 +74,15 @@ export function runWork(
     // The first of them: a person can go on in the session of a build.
     if (more > 0 || (more === 0 && r.at < was!.at)) s.record = r;
   }
-  return [...bySession.values()].flatMap(({ ms, record }) =>
-    record ? [{ record, seconds: Math.round(ms / 1000) }] : [],
+  return [...bySession.values()].flatMap(({ ms, askedMs, record }) =>
+    record
+      ? [
+          {
+            record,
+            seconds: Math.round(ms / 1000),
+            askedSeconds: Math.round(askedMs / 1000),
+          },
+        ]
+      : [],
   );
 }

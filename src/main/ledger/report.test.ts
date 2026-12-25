@@ -146,8 +146,8 @@ describe('costReport', () => {
   it('the summary ends with the cost not linked to a task and the total, so it adds up to the page', () => {
     const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
     const sum = reportCsv(costReport(records, q, names)).split('\n');
-    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,,,,');
-    expect(sum.at(-1)).toBe('Total,,,,7,28.00,1,,,,,,,,');
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,,,,,');
+    expect(sum.at(-1)).toBe('Total,,,,7,28.00,1,,,,,,,,,');
   });
 
   it('a title that a spreadsheet would run as a formula is written as text', () => {
@@ -174,10 +174,10 @@ describe('costReport', () => {
     const q = { ...nov, groupBy: 'customer' as const, billableOnly: true };
     const sum = reportCsv(costReport(records, q, names)).split('\n');
     expect(sum[0]).toBe(
-      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,bot hours,dream hours,brain hours',
+      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,bot hours,dream hours,brain hours,unattended hours',
     );
     expect(sum).toContain(
-      'acme,Shop,412 Token refresh,Token refresh,2,15.00,0,person,,,,,,,',
+      'acme,Shop,412 Token refresh,Token refresh,2,15.00,0,person,,,,,,,,',
     );
     const lines = requestsCsv(records, q, names).split('\n');
     expect(lines[0]).toBe(
@@ -339,15 +339,31 @@ describe('costReport', () => {
         costEur: 16,
         requests: 2,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
-      { kind: 'bot', costEur: 15.5, requests: 5, agentSeconds: null, count: 2 },
-      { kind: 'dream', costEur: 6, requests: 3, agentSeconds: null, count: 2 },
+      {
+        kind: 'bot',
+        costEur: 15.5,
+        requests: 5,
+        agentSeconds: null,
+        unattendedSeconds: null,
+        count: 2,
+      },
+      {
+        kind: 'dream',
+        costEur: 6,
+        requests: 3,
+        agentSeconds: null,
+        unattendedSeconds: null,
+        count: 2,
+      },
       {
         kind: 'brain',
         costEur: 7,
         requests: 1,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
       {
@@ -355,6 +371,7 @@ describe('costReport', () => {
         costEur: 9,
         requests: 2,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
     ]);
@@ -380,12 +397,20 @@ describe('costReport', () => {
       names,
     );
     expect(rep.totals.kinds).toEqual([
-      { kind: 'bot', costEur: 2, requests: 1, agentSeconds: null, count: null },
+      {
+        kind: 'bot',
+        costEur: 2,
+        requests: 1,
+        agentSeconds: null,
+        unattendedSeconds: null,
+        count: null,
+      },
       {
         kind: 'dream',
         costEur: 1,
         requests: 1,
         agentSeconds: null,
+        unattendedSeconds: null,
         count: null,
       },
     ]);
@@ -402,12 +427,12 @@ describe('costReport', () => {
     };
     const sum = reportCsv(costReport([a, b, c], q, lookup)).split('\n');
     expect(sum).toContain(
-      'acme,Shop,Dreams,Dream 2026-11-09-1 (web): =SUM(1),1,3.00,0,dream,,,,,,,',
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web): =SUM(1),1,3.00,0,dream,,,,,,,,',
     );
     expect(sum).toContain(
-      'acme,Shop,Pull requests and builds,Bot: reviewer,1,1.00,0,bot,,,,,,,',
+      'acme,Shop,Pull requests and builds,Bot: reviewer,1,1.00,0,bot,,,,,,,,',
     );
-    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,,,,');
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,2.00,0,,,,,,,,,');
     const lines = requestsCsv([a, b, c], q, lookup).split('\n');
     expect(lines[1]).toContain(
       ',acme,Shop,,,Dream 2026-11-09-1 (web): =SUM(1),',
@@ -444,7 +469,14 @@ describe('costReport', () => {
       { ...names, dreams: { 'web/2026-11-09-1': 'Cache the sprint read' } },
     );
     expect(rep.totals.kinds).toEqual([
-      { kind: 'dream', costEur: 9, requests: 3, agentSeconds: null, count: 3 },
+      {
+        kind: 'dream',
+        costEur: 9,
+        requests: 3,
+        agentSeconds: null,
+        unattendedSeconds: null,
+        count: 3,
+      },
     ]);
     const acme = rep.rows.find((x) => x.label === 'acme')!;
     expect(
@@ -485,25 +517,25 @@ describe('costReport', () => {
       ),
     ).split('\n');
     expect(sum).toContain(
-      'acme,Shop,Dreams,Dream 2026-11-09-1 (web),1,3.00,0,dream,,,,,,,',
+      'acme,Shop,Dreams,Dream 2026-11-09-1 (web),1,3.00,0,dream,,,,,,,,',
     );
     expect(sum).toContain(
-      'fab,Api,Dreams,Dream 2026-11-09-1 (web),1,4.00,0,dream,,,,,,,',
+      'fab,Api,Dreams,Dream 2026-11-09-1 (web),1,4.00,0,dream,,,,,,,,',
     );
-    expect(sum).toContain('acme,Shop,Dreams,Dreams,1,1.00,0,dream,,,,,,,');
-    expect(sum).toContain('fab,Api,Dreams,Dreams,1,2.00,0,dream,,,,,,,');
+    expect(sum).toContain('acme,Shop,Dreams,Dreams,1,1.00,0,dream,,,,,,,,');
+    expect(sum).toContain('fab,Api,Dreams,Dreams,1,2.00,0,dream,,,,,,,,');
     expect(sum).toContain(
-      'acme,Shop,Pull requests and builds,Bot: reviewer,1,5.00,0,bot,,,,,,,',
+      'acme,Shop,Pull requests and builds,Bot: reviewer,1,5.00,0,bot,,,,,,,,',
     );
     expect(sum).toContain(
-      'fab,Shop,Pull requests and builds,Bot: reviewer,1,6.00,0,bot,,,,,,,',
+      'fab,Shop,Pull requests and builds,Bot: reviewer,1,6.00,0,bot,,,,,,,,',
     );
     // A bot's runs on two work items are two lines, each under its own.
     expect(sum).toContain(
-      'acme,Shop,412 Token refresh,Bot: Triage,1,7.00,0,bot,,,,,,,',
+      'acme,Shop,412 Token refresh,Bot: Triage,1,7.00,0,bot,,,,,,,,',
     );
     expect(sum).toContain(
-      'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot,,,,,,,',
+      'acme,Shop,413 Token refresh,Bot: Triage,1,8.00,0,bot,,,,,,,,',
     );
   });
 });
@@ -516,6 +548,7 @@ describe('costReport: time', () => {
   ): PeriodTime => ({
     activeSeconds,
     agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+    aloneSeconds: 0,
   });
   const wt = (
     taskId: string,
@@ -736,22 +769,22 @@ describe('costReport: time', () => {
     );
     const sum = reportCsv(rep).split('\n');
     expect(sum[0]).toBe(
-      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,bot hours,dream hours,brain hours',
+      'customer,project,work item,task,requests,cost EUR,not priced,kind,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,bot hours,dream hours,brain hours,unattended hours',
     );
     expect(sum[1]).toBe(
-      'acme,Shop,412,Token refresh,1,2.00,0,person,1.00,2.00,0.00,0.50,,,',
+      'acme,Shop,412,Token refresh,1,2.00,0,person,1.00,2.00,0.00,0.50,,,,0.00',
     );
-    expect(sum[2]).toMatch(/,1,1\.00,0,bot,,,,,,,$/);
-    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,3.00,0,,,,,,,,');
-    expect(sum.at(-1)).toBe('Total,,,,3,6.00,0,,1.00,2.00,0.00,0.50,,,');
+    expect(sum[2]).toMatch(/,1,1\.00,0,bot,,,,,,,,$/);
+    expect(sum.at(-2)).toBe('Not linked to a task,,,,1,3.00,0,,,,,,,,,');
+    expect(sum.at(-1)).toBe('Total,,,,3,6.00,0,,1.00,2.00,0.00,0.50,,,,0.00');
   });
 
   it('leaves the hours of the summary file empty when no task is measured', () => {
     const sum = reportCsv(
       costReport([r(task('gone', 'acme', 'Shop', 412), 2)], q, tn),
     ).split('\n');
-    expect(sum[1]).toMatch(/,person,,,,,,,$/);
-    expect(sum.at(-1)).toBe('Total,,,,1,2.00,0,,,,,,,,');
+    expect(sum[1]).toMatch(/,person,,,,,,,,$/);
+    expect(sum.at(-1)).toBe('Total,,,,1,2.00,0,,,,,,,,,');
   });
 
   it("keeps two customers' tasks apart when grouped by task", () => {
@@ -843,7 +876,8 @@ describe('the hours of runs', () => {
     run('reviewer', at(10, 12), 0.25, { build }),
     run('triage', at(10, 9), 0.1),
     run('dream', at(10, 2), 3),
-    run('brain', at(10, 2), 1),
+    run('brain', at(10, 2), 0.5),
+    run('brain', at(10, 5), 0.5, { asked: true }),
     run('try', at(10, 2), 0.05),
     run('night', at(1, 0) - H, 2),
     run('no-request', at(10, 2), 7),
@@ -868,6 +902,7 @@ describe('the hours of runs', () => {
     time: {
       activeSeconds: 7200,
       agentSeconds: { 'claude-code': 3600, 'copilot-cli': 0, opencode: 0 },
+      aloneSeconds: 900,
     },
     bookedSeconds: null,
     estimateHours: null,
@@ -888,27 +923,58 @@ describe('the hours of runs', () => {
       label: '412 Token refresh',
       costEur: 20,
       tasks: 1,
-      runs: { bot: 2.35 * 3600, dream: 0, brain: 0 },
+      runs: { bot: 2.35 * 3600, dream: 0, brain: 0, asked: 0 },
     });
     expect(
       first!.children.map((c) => [c.label, c.costEur, c.time !== null, c.runs]),
     ).toEqual([
       ['Token refresh', 13, true, null],
-      ['Bot: Implementer', 5, false, { bot: 8100, dream: 0, brain: 0 }],
-      ['Bot: Triage', 2, false, { bot: 360, dream: 0, brain: 0 }],
+      [
+        'Bot: Implementer',
+        5,
+        false,
+        { bot: 8100, dream: 0, brain: 0, asked: 0 },
+      ],
+      ['Bot: Triage', 2, false, { bot: 360, dream: 0, brain: 0, asked: 0 }],
     ]);
     expect(totals.kinds).toMatchObject([
-      { kind: 'person', costEur: 13, agentSeconds: 3600 },
-      { kind: 'bot', costEur: 7, agentSeconds: 8460, count: 2 },
+      {
+        kind: 'person',
+        costEur: 13,
+        agentSeconds: 3600,
+        unattendedSeconds: 900,
+      },
+      {
+        kind: 'bot',
+        costEur: 7,
+        agentSeconds: 8460,
+        unattendedSeconds: 8460,
+        count: 2,
+      },
       { kind: 'dream', costEur: 5, agentSeconds: 10_800 },
     ]);
-    expect(totals.runs).toEqual({ bot: 8460, dream: 10_800, brain: 0 });
+    expect(totals.runs).toEqual({
+      bot: 8460,
+      dream: 10_800,
+      brain: 0,
+      asked: 0,
+    });
   });
 
   it('are all there with own work, also of what no customer has and of a run over the end of a month', () => {
     const { totals } = rep(false);
-    expect(totals.runs).toEqual({ bot: 8640, dream: 10_800, brain: 7200 });
-    expect(totals.notLinkedRuns).toEqual({ bot: 180, dream: 0, brain: 0 });
+    expect(totals.runs).toEqual({
+      bot: 8640,
+      dream: 10_800,
+      brain: 7200,
+      asked: 1800,
+    });
+    expect(totals.notLinkedRuns).toEqual({
+      bot: 180,
+      dream: 0,
+      brain: 0,
+      asked: 0,
+    });
   });
 
   it.each([true, false])(
@@ -920,14 +986,18 @@ describe('the hours of runs', () => {
         '\n',
       );
       const hours = (seconds: number) => (seconds / 3600).toFixed(2);
-      const { bot, dream, brain } = page.totals.runs!;
+      const { bot, dream, brain, asked } = page.totals.runs!;
+      // A quarter of an hour of the person's own task, and no question they waited for.
+      const alone = 900 + bot + dream + brain - asked;
       for (const file of [summary, items]) {
-        expect(file[0]).toMatch(/,bot hours,dream hours,brain hours$/);
-        const cells = file.map((l) => l.split(',').slice(-3));
-        expect(cells.at(-1)).toEqual([hours(bot), hours(dream), hours(brain)]);
+        expect(file[0]).toMatch(
+          /,bot hours,dream hours,brain hours,unattended hours$/,
+        );
+        const cells = file.map((l) => l.split(',').slice(-4));
+        expect(cells.at(-1)).toEqual([bot, dream, brain, alone].map(hours));
         const sum = (i: number) =>
           cells.slice(1, -1).reduce((n, c) => n + Number(c[i]), 0);
-        [bot, dream, brain].forEach((n, i) =>
+        [bot, dream, brain, alone].forEach((n, i) =>
           expect(Math.abs(sum(i) - n / 3600)).toBeLessThan(0.02),
         );
       }
@@ -939,6 +1009,7 @@ describe('the hours of runs', () => {
       expect(column('Claude Code hours')).toBe('1.00');
       expect(column('bot hours')).toBe('2.35');
       expect(column('bot runs')).toBe('2');
+      expect(column('unattended hours')).toBe('2.60');
     },
   );
 

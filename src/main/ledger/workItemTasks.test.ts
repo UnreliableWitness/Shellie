@@ -77,6 +77,7 @@ describe('workItemTasks', () => {
         time: {
           activeSeconds: 3600,
           agentSeconds: { 'claude-code': 1800, 'copilot-cli': 0, opencode: 0 },
+          aloneSeconds: 0,
         },
         bookedSeconds: 7200,
         estimateHours: 8,
@@ -92,6 +93,7 @@ describe('workItemTasks', () => {
         time: {
           activeSeconds: 0,
           agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+          aloneSeconds: 0,
         },
         bookedSeconds: null,
         estimateHours: null,

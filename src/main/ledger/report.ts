@@ -1,6 +1,7 @@
 import { dreamKey, type CostRecord } from '../../shared/ledger';
 import {
   COST_KINDS,
+  unattendedSeconds,
   type CostGroupBy,
   type CostKind,
   type CostKindTotal,
@@ -17,7 +18,7 @@ import {
   type PeriodTime,
 } from '../../shared/time';
 import type { BuildOf } from '../budget/buildSessions';
-import { addRuns, noRuns, type RunWork } from './runHours';
+import { addRuns, noRuns, runsOf, type RunWork } from './runHours';
 import {
   addTime,
   countedTasks,
@@ -71,7 +72,7 @@ export function kindOf(r: CostRecord, names: ReportNames): CostKind {
     : 'other';
 }
 
-export const isRunKind = (k: CostKind): k is keyof RunSeconds =>
+export const isRunKind = (k: CostKind): k is 'bot' | 'dream' | 'brain' =>
   k === 'bot' || k === 'dream' || k === 'brain';
 
 /** The bot's name as the report says it. */
@@ -420,10 +421,11 @@ export function costReport(
   }
   let runs: RunSeconds | null = null;
   let notLinkedRuns: RunSeconds | null = null;
-  for (const { record: r, seconds } of work) {
+  for (const w of work) {
+    const { record: r } = w;
     const kind = kindOf(r, names);
     if ((q.billableOnly && !r.billable) || !isRunKind(kind)) continue;
-    const own = { ...noRuns(), [kind]: seconds };
+    const own = runsOf(kind, w);
     addRuns((runs ??= noRuns()), own);
     const place = placeOf(r, names);
     if (!place) {
@@ -480,6 +482,12 @@ export function costReport(
                 costEur: round2(k.costEur),
                 requests: k.requests,
                 agentSeconds,
+                unattendedSeconds:
+                  agentSeconds === null
+                    ? null
+                    : kind === 'person'
+                      ? time!.aloneSeconds
+                      : agentSeconds - (kind === 'brain' ? runs!.asked : 0),
                 count: k.ids.size > 0 ? k.ids.size : null,
               },
             ]
@@ -510,11 +518,20 @@ export const hourCells = (t: PeriodTime | null): string[] =>
     : AGENT_TOOLS.map(() => '').concat('');
 
 /** The hours of the runs, at the very end of a file: a sheet from before them keeps its columns. */
-export const RUN_COLUMNS = ['bot hours', 'dream hours', 'brain hours'];
-export const runCells = (r: RunSeconds | null): string[] =>
-  r
-    ? [r.bot, r.dream, r.brain].map((s) => (s / 3600).toFixed(2))
-    : ['', '', ''];
+export const RUN_COLUMNS = [
+  'bot hours',
+  'dream hours',
+  'brain hours',
+  'unattended hours',
+];
+export const runCells = (
+  t: PeriodTime | null,
+  r: RunSeconds | null,
+): string[] =>
+  [
+    ...(r ? [r.bot, r.dream, r.brain] : [null, null, null]),
+    unattendedSeconds(t, r),
+  ].map((s) => (s === null ? '' : (s / 3600).toFixed(2)));
 
 /** The hour cells' column names, in `AGENT_TOOLS` order. */
 export const HOUR_COLUMNS = [
@@ -556,7 +573,7 @@ export function reportCsv(rep: CostReport): string {
           row.unpriced,
           row.path.kind,
           ...hourCells(row.time),
-          ...runCells(row.runs),
+          ...runCells(row.time, row.runs),
         ]),
       );
     for (const c of row.children) walk(c);
@@ -575,7 +592,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedUnpriced,
       '',
       ...hourCells(null),
-      ...runCells(t.notLinkedRuns),
+      ...runCells(null, t.notLinkedRuns),
     ]),
   );
   out.push(
@@ -589,7 +606,7 @@ export function reportCsv(rep: CostReport): string {
       t.unpriced.requests,
       '',
       ...hourCells(t.time),
-      ...runCells(t.runs),
+      ...runCells(t.time, t.runs),
     ]),
   );
   return out.join('\n');

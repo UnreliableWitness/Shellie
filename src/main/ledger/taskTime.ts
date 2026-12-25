@@ -6,10 +6,12 @@ import type { WorkItemTask } from './workItemsCsv';
 export const noTime = (): PeriodTime => ({
   activeSeconds: 0,
   agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+  aloneSeconds: 0,
 });
 
 export const addTime = (to: PeriodTime, t: PeriodTime): void => {
   to.activeSeconds += t.activeSeconds;
+  to.aloneSeconds += t.aloneSeconds;
   for (const tool of AGENT_TOOLS) to.agentSeconds[tool] += t.agentSeconds[tool];
 };
 

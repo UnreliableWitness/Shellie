@@ -7,6 +7,7 @@ import type { WorkItemTask } from './workItemsCsv';
 const time = (activeSeconds: number, opencode = 0): PeriodTime => ({
   activeSeconds,
   agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode },
+  aloneSeconds: 0,
 });
 const wt = (taskId: string): WorkItemTask => ({
   taskId,
