@@ -1,3 +1,4 @@
+import { COMMENT_WORDS } from '../../shared/commentWords';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
@@ -55,15 +56,17 @@ const cut = (text: string, max: number): string =>
 /** The description's shape and rules: the headless prompt and the request to a tab both use them. */
 export const PR_SHAPE = `Write Markdown in this shape:
 ## What changed
-2 to 6 bullets in plain words, grouped by behaviour or area, not file by file.
+2 to 4 short bullets in plain words, grouped by behaviour or area, not file by file.
 ## Why
-1 to 3 sentences: the problem or goal, from the work item (its description and acceptance criteria), the session and the commit bodies.
+1 or 2 sentences: the problem or goal, from the work item (its description and acceptance criteria), the session and the commit bodies.
 ## How it works
-Only when the approach is not obvious from the bullets: the solution chosen, and what was tried or ruled out, in 2 to 4 sentences.
+Only when the approach is not obvious from the bullets: the solution chosen, and what was tried or ruled out, in 1 or 2 sentences.
 ## How it was verified
 Only when the session shows it: the tests or checks that ran and what they showed, and what was not verified.
 ## How to review
 Only when something needs a reviewer's attention (a risky spot, a migration, a manual step, a known gap).
+
+${COMMENT_WORDS}
 
 Rules: at most ${PR_SUMMARY_MAX - 500} characters; no title line (the PR has its own); no commit list and no cost line (both are added below your text); do not mention AI, agents or how this description was written; do not invent anything the material does not show; write in the language of the commits.`;
 

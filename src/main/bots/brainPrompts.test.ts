@@ -1,3 +1,5 @@
+import { COMMENT_WORDS } from '../../shared/commentWords';
+import { PR_SHAPE } from '../services/prSummary';
 import { describe, expect, it } from 'vitest';
 import type { BotBlocks } from '../../shared/bots';
 import { customPrompt } from './custom/prompt';
@@ -101,5 +103,13 @@ describe('the Brain keeper’s pull request files', () => {
     expect(
       keeperPrompt({ job: 'j', out: '/o', repos: [], prFiles: ['8.md'] }),
     ).toContain('`prs/8.md`');
+  });
+});
+
+describe('what people read', () => {
+  it('is asked short and in everyday words, by every bot and for a pull request', () => {
+    for (const [bot, prompt] of Object.entries(prompts()))
+      expect(prompt, bot).toContain(COMMENT_WORDS);
+    expect(PR_SHAPE).toContain(COMMENT_WORDS);
   });
 });

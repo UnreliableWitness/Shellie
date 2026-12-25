@@ -1,3 +1,4 @@
+import { COMMENT_WORDS } from '../../../shared/commentWords';
 import path from 'node:path';
 import type { BotBlocks } from '../../../shared/bots';
 import { WIKI_LIMITS } from '../../../shared/botWiki';
@@ -61,6 +62,7 @@ You can read and search. You cannot run anything, reach the web, or change these
 - You make at most one change, to one page. Most pull requests change nothing the wiki describes: then write \`{ "nothing": true }\`. That is a good answer, and the usual one.
 - Change the wiki only for something the pull request really changed and you can point at in \`change.diff\`. Do not tidy, reword or correct anything else on the page.
 - Write in the page's own words, tone and markup, and no more than the change needs. No names of people, and no secrets, tokens or passwords, also when the change shows one.
+${COMMENT_WORDS} That is for \`why\`; a page keeps its own words.
 - Read the page's file before you change the page.${o.emptyWiki ? '' : ' Prefer a page that is there over a new one.'}
 
 ## What you hand back
