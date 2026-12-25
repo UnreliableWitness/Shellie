@@ -375,12 +375,9 @@ describe.skipIf(!MODEL)(
                 40,
               );
             const headBefore = head();
-            await real.pulls.answer(
-              place,
-              repoId,
-              id,
-              null,
-              `Please also export \`itemCount(lines)\` from the same file: the sum of the quantities. Add a test for it.`,
+            await side.comment(
+              pr,
+              'Please also export `itemCount(lines)` from the same file: the sum of the quantities. Add a test for it.',
             );
             const { bots } = app.settings;
             bots.projects[conn.id].answers = {
@@ -388,7 +385,9 @@ describe.skipIf(!MODEL)(
             };
             await until(
               'the answer',
-              () => {
+              async () => {
+                // The clock's timers are this test's.
+                if (!s.lane.busy()) await s.tick();
                 const b = buildOf(total);
                 out.build = b && { ...b, assignedTo: undefined };
                 return !s.lane.busy() && b?.asked?.at(-1)?.end != null;

@@ -37,6 +37,11 @@ export type Side = {
     id: number;
     repositoryId: string;
   }) => Promise<{ title: string; text: string }>;
+  /** Writes on a pull request as a person does: on Azure DevOps that thread is open, unlike one of a bot. */
+  comment: (
+    pr: { id: number; repositoryId: string },
+    text: string,
+  ) => Promise<unknown>;
   /** Closes a pull request without merging it. */
   abandon: (pr: { id: number; repositoryId: string }) => Promise<unknown>;
 };
@@ -109,6 +114,16 @@ function azure(dir: string): Side {
       )) as unknown as { title: string; description: string };
       return { title: now.title, text: now.description };
     },
+    comment: (pr, content) =>
+      patch(
+        `/${PROJECT}/_apis/git/repositories/${pr.repositoryId}/pullRequests/${pr.id}/threads?api-version=7.1`,
+        'POST',
+        {
+          comments: [{ parentCommentId: 0, content, commentType: 1 }],
+          status: 1,
+        },
+        'application/json',
+      ),
     abandon: (pr) =>
       patch(
         `/${PROJECT}/_apis/git/repositories/${pr.repositoryId}/pullrequests/${pr.id}?api-version=7.1`,
@@ -169,6 +184,8 @@ async function github(dir: string): Promise<Side> {
       );
       return { title: now.title, text: now.body };
     },
+    comment: (pr, body) =>
+      client.rest('POST', `${issues}/${pr.id}/comments`, { body }),
     abandon: (pr) =>
       client.rest('PATCH', `/repos/${OWNER}/${TEST_REPO}/pulls/${pr.id}`, {
         state: 'closed',
