@@ -3,9 +3,13 @@ import { parse as parseYaml } from 'yaml';
 import type { PageState } from '../../shared/ipc';
 import type { RepoInspection } from '../../shared/repoInspection';
 import type { Connection } from '../../shared/types';
-import { ShellieYmlSchema } from '../../shared/shellieYml';
+import { projectBrainOf, projectReady } from '../../shared/brain';
+import type { RepositoryRole } from '../../shared/projectPages';
+import { pageSettingsOfYml, ShellieYmlSchema } from '../../shared/shellieYml';
+import { addToProject } from '../addToProject';
 import { api, tryInvoke } from '../api';
 import { errorMessage } from '../../shared/errors';
+import { ROLE_PHRASE } from '../components/brain/project/partWords';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrains } from '../hooks/useBrains';
 import { nextStep, stepsFrom } from '../onboardingState';
@@ -142,7 +146,7 @@ function Facts({
       ) : (
         'None found'
       ),
-      note: f.devScript ? 'kept in .shellie.yml for later' : undefined,
+      note: f.devScript ? 'kept for later' : undefined,
     },
     {
       label: 'Agent packages',
@@ -267,8 +271,18 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
   }, [foundFolder, connectionId]);
   const inProject = page !== null && page.state !== 'none';
 
+  // The brain of the project it is added to: it describes the repository for everyone, so nothing goes in a file.
+  const linked = connections.find((c) => c.id === connectionId);
+  const brain = projectBrainOf(brains, connectionId, linked?.project);
+  const brainId =
+    brain && projectReady(brain) && page?.state === 'none' ? brain.id : null;
+  const [describe, setDescribe] = useState(true);
+  const [role, setRole] = useState<RepositoryRole>('work');
+
   const hasProposal = !!found?.proposal && !inProject;
-  const problem = hasProposal && write ? yamlProblem(text) : null;
+  /** The proposal shown is used: written to the file, or to the project. */
+  const using = brainId ? describe : write;
+  const problem = hasProposal && using ? yamlProblem(text) : null;
   const canAdd = !!found && page !== null && !problem && !busy;
 
   const leave = () =>
@@ -291,12 +305,28 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
     const added = await tryInvoke(
       () =>
         api().invoke('repos:add', found.folder, {
-          ...(hasProposal && write ? { writeConfig: text } : {}),
+          ...(hasProposal && write && !brainId ? { writeConfig: text } : {}),
           baseBranch: found.baseBranch,
           connectionId,
         }),
       notify,
     );
+    if (added && brainId && connectionId && describe) {
+      const proposed = hasProposal ? pageSettingsOfYml(parseYaml(text)) : null;
+      const why = await addToProject({
+        brainId,
+        connectionId,
+        repoId: added.id,
+        role,
+        settings: hasProposal ? proposed && { proposed } : 'file',
+      });
+      track('repo.described', { outcome: why ? 'refused' : 'done' });
+      if (why)
+        notify(
+          'warn',
+          `${added.name} is on this computer, but not all of it is in the project. ${why}`,
+        );
+    }
     setBusy(false);
     // The store follows the repos:changed broadcast.
     if (!added) return;
@@ -406,10 +436,12 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
               <div className="section-head">
                 <h3>
                   {hasProposal
-                    ? 'Proposed .shellie.yml'
+                    ? brainId
+                      ? 'Proposed settings'
+                      : 'Proposed .shellie.yml'
                     : 'Existing .shellie.yml'}
                 </h3>
-                {hasProposal && write && (
+                {hasProposal && using && (
                   <button
                     type="button"
                     className="link"
@@ -422,7 +454,9 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
               {editing && hasProposal ? (
                 <textarea
                   className="field add-repo-yml"
-                  aria-label="Proposed .shellie.yml"
+                  aria-label={
+                    brainId ? 'Proposed settings' : 'Proposed .shellie.yml'
+                  }
                   spellCheck={false}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
@@ -439,14 +473,63 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
               )}
               {!hasProposal && (
                 <p className="small muted">
-                  This repository already has a .shellie.yml. Shellie uses it as
-                  it is.
+                  {brainId && describe
+                    ? 'These settings move into the project, and Shellie reads them there. You can delete the file in a pull request.'
+                    : 'This repository already has a .shellie.yml. Shellie uses it as it is.'}
                 </p>
               )}
             </div>
           )}
         </div>
-        {found && hasProposal && (
+        {found && brainId && (
+          <fieldset className="card add-repo-choice">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={describe}
+                onChange={(e) => {
+                  setDescribe(e.target.checked);
+                  setEditing(false);
+                }}
+              />
+              <span>
+                <strong>Add it to the project, for everyone</strong>{' '}
+                <span className="muted">
+                  &mdash; {brain!.name} then describes it, with these settings
+                </span>
+              </span>
+            </label>
+            {describe ? (
+              <>
+                <label className="add-repo-link">
+                  What do you do with it?{' '}
+                  <select
+                    className="field"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as RepositoryRole)}
+                  >
+                    {(['work', 'reference', 'sample'] as const).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_PHRASE[r].we}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="small muted">
+                  This also accepts the commands above on this computer.
+                  Colleagues are asked on theirs.
+                </p>
+              </>
+            ) : (
+              <p className="small muted">
+                Only this computer then knows it, with{' '}
+                {hasProposal ? 'Shellie’s defaults' : 'its .shellie.yml'}. You
+                can add it later in the brain.
+              </p>
+            )}
+          </fieldset>
+        )}
+        {found && hasProposal && !brainId && (
           <fieldset className="card add-repo-choice">
             <label className="checkbox">
               <input

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { agentsCheckedPatch } from '../agentsPretick';
 import { api, saveSettings, tryInvoke } from '../api';
 import { SetupList } from '../components/setup/SetupList';
+import { ProjectsHere } from '../components/setup/ProjectsHere';
 import { useSetup } from '../components/setup/useSetup';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrains } from '../hooks/useBrains';
@@ -63,6 +64,8 @@ export function ComputerScreen() {
           onAgain={again}
           onSetUpEverything={setEverything}
         />
+        {/* The first start has no project yet. */}
+        {!onboarding && <ProjectsHere />}
         <p className="small muted">
           Which agents open as tabs when a task starts is up to you.{' '}
           <button

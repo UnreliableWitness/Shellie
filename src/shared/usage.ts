@@ -161,6 +161,8 @@ export const AppSettingsSchema = z.object({
     migrated: false,
     setupDismissed: [],
   }),
+  /** Repositories (ids) whose `.shellie.yml` the person keeps: Needs you does not ask to move it again. */
+  keepShellieYml: z.array(z.string()).optional(),
   /** The version whose What's new card on Home was dismissed (or a fresh install's first version); unset before #126. */
   whatsNewSeen: z.string().nullable().optional(),
   /** Auto-update (packaged Windows builds). No UI yet: set false in settings.json to turn it off. */

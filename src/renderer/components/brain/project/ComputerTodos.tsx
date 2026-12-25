@@ -1,8 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ReportLine } from '../../../../shared/projectReport';
+import { isProblem } from '../../../../shared/setup';
 import { useStore } from '../../../store';
 import { SetupTerminal } from '../../setup/SetupTerminal';
+import { fixText } from '../../setup/setupWords';
 import { useSetup } from '../../setup/useSetup';
 import { useSetupFix } from '../../setup/useSetupFix';
 import { Loading } from '../../ui/LoadState';
@@ -131,6 +133,7 @@ function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
     connectionId,
     brainId,
   );
+  const go = useStore((s) => s.go);
   const setup = useSetup({ run: false });
   const setupFix = useSetupFix(setup.report);
   const project = useStore(
@@ -156,19 +159,24 @@ function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
   const todos = report ? todosOf(lines, fetches) : [];
   const rest = restOf(lines);
   const name = project ?? 'this project';
-  const title = report ? heading(todos.length, lines) : NOT_CHECKED;
+  // What every project needs and the report does not look at: git, and who you are in it.
+  const basics = (setup.report?.checks ?? [])
+    .filter((c) => c.needed && isProblem(c.state) && c.id.startsWith('git'))
+    .map((c) => c.id);
+  const count = todos.length + (basics.length > 0 ? 1 : 0);
+  const title = report ? heading(count, lines) : NOT_CHECKED;
   // Nothing to do (and not still checking): the top is one status line, with the things to check yourself as tags.
-  const status = !!report && todos.length === 0 && !checkingNow(lines);
+  const status = !!report && count === 0 && !checkingNow(lines);
   const lead = !report
     ? null
     : todos.some(isDownload)
       ? DOWNLOAD_LEAD
-      : todos.length > 0
+      : count > 0
         ? `Do these and you can work on every part of ${name}.`
         : null;
   const checkedCount =
     rest.fine.length + rest.unchecked.length + rest.yours.length;
-  const open = shown ?? (todos.length === 0 && rest.unchecked.length > 0);
+  const open = shown ?? (count === 0 && rest.unchecked.length > 0);
   const visible = all ? todos : todos.slice(0, FIRST);
   const ctx: FixContext = {
     connectionId,
@@ -251,8 +259,25 @@ function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
       {againFailed && report && (
         <p className="brain-project-note muted small">{AGAIN_FAILED}</p>
       )}
-      {visible.length > 0 && (
+      {report && count > 0 && (
         <div className="computer-todos-grid">
+          {basics.length > 0 && (
+            <div role="group" aria-label="Set up git" className="computer-todo">
+              <div className="computer-todo-words">
+                <h3>Set up git</h3>
+                <p className="muted">{fixText(setup.report!, basics)}</p>
+              </div>
+              <div className="computer-todo-action">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => go({ kind: 'computer', from: 'home' })}
+                >
+                  Fix
+                </button>
+              </div>
+            </div>
+          )}
           {visible.map((t) => (
             <Card
               key={t.id}
