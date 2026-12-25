@@ -11,6 +11,7 @@ import {
 } from '../test-helpers/gitRepo';
 import {
   assertRelPath,
+  countChanges,
   EMPTY_TREE,
   listCommits,
   listFiles,
@@ -70,6 +71,45 @@ describe('assertRelPath', () => {
     for (const bad of ['/etc/passwd', '../x', 'a/../../x', 'a\0b', '', 'C:\\x'])
       expect(() => assertRelPath(bad)).toThrow('Outside the worktree');
     expect(() => assertRelPath('src/a b.ts')).not.toThrow();
+  });
+});
+
+describe('countChanges', () => {
+  const summed = (files: { added: number; removed: number }[]) => ({
+    files: files.length,
+    added: files.reduce((n, f) => n + f.added, 0),
+    removed: files.reduce((n, f) => n + f.removed, 0),
+  });
+
+  it('gives the files and lines listFiles lists, in every scope, without hashing', async () => {
+    const { repo, base } = taskRepo();
+    const sha = git(repo, 'rev-list', '--reverse', `${base}..HEAD`)
+      .trim()
+      .split('\n')[0];
+    for (const scope of [
+      { kind: 'all' as const },
+      { kind: 'uncommitted' as const },
+      { kind: 'commits' as const, workspaceId: 'home', from: sha, to: sha },
+    ]) {
+      const range = await rangeFor(client, repo, scope, base);
+      const spy = vi.spyOn(client, 'run');
+      const counted = await countChanges(client, repo, range);
+      expect(
+        spy.mock.calls.some(
+          ([, args]) =>
+            args.includes('hash-object') || args.includes('ls-tree'),
+        ),
+      ).toBe(false);
+      spy.mockRestore();
+      expect(counted).toEqual(summed(await listFiles(client, repo, range)));
+    }
+    const all = await rangeFor(client, repo, { kind: 'all' }, base);
+    // committed 2, gone −1, keep +1 −1, staged 1, untracked 3.
+    expect(await countChanges(client, repo, all)).toEqual({
+      files: 6,
+      added: 7,
+      removed: 2,
+    });
   });
 });
 

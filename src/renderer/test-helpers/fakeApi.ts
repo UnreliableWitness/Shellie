@@ -324,6 +324,7 @@ const defaults: FakeHandlers = {
   'docs:watch': () => ({ live: true }),
   'review:files': () => ({ repos: [] }),
   'review:count': () => 0,
+  'review:counts': () => [],
   'review:state': () => ({ version: 1, comments: [] }),
   'review:watch': () => ({ live: true }),
   'docs:resolve': () => null,

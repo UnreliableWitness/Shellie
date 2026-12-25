@@ -185,6 +185,7 @@ import type { PulseSnapshot } from './pulse';
 import type {
   FileContent,
   NewReviewComment,
+  ReviewCount,
   ReviewFileRef,
   ReviewFiles,
   ReviewScope,
@@ -640,6 +641,8 @@ export type Channels = {
   };
   /** How many files All changes lists across the task's repos, for the Changes badge; a failing repo counts none. */
   'review:count': { args: [taskId: string]; result: number };
+  /** The files and lines All changes holds, per repo, for the Build page; a failing repo is left out. */
+  'review:counts': { args: [taskId: string]; result: ReviewCount[] };
   'review:file': {
     args: [
       taskId: string,

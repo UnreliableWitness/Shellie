@@ -66,24 +66,13 @@ const open = async (b: BuildView, extra: Extra = {}, listed = true) => {
       itemUrl: null,
     }),
     'shell:openExternal': () => undefined,
-    'review:files': () => ({
-      repos: ['home', 'web'].map((workspaceId, i) => ({
+    'review:counts': () =>
+      ['home', 'web'].map((workspaceId, i) => ({
         workspaceId,
-        name: workspaceId,
-        base: null,
-        commits: [],
-        files: Array.from({ length: i === 0 ? 3 : 1 }, (_, n) => ({
-          path: `f${n}`,
-          status: 'M' as const,
-          added: 1,
-          removed: 0,
-          binary: false,
-          hash: `${n}`,
-        })),
-        uncommitted: 0,
-        collapse: [],
+        files: i === 0 ? 3 : 1,
+        added: i === 0 ? 3 : 1,
+        removed: 0,
       })),
-    }),
     ...extra,
   });
   const drawn = render(<BotRunScreen runId="im1" />);
