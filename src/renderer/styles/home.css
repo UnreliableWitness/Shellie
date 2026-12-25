@@ -330,6 +330,9 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.home-need-holds {
+  display: block;
+}
 .home-need-x {
   width: 24px;
   height: 24px;
