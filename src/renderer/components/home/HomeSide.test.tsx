@@ -38,7 +38,7 @@ beforeEach(() =>
 afterEach(cleanup);
 
 describe('HomeSide', () => {
-  it('says the month’s cost in Shellie’s tasks, with a bar for each budget that is set', async () => {
+  it('says the month’s cost of tasks, bots and dreams, with a bar for each budget that is set', async () => {
     installFakeApi({
       'home:stats': (period) =>
         period === 'month'
@@ -58,7 +58,9 @@ describe('HomeSide', () => {
     );
     const cost = await screen.findByRole('region', { name: 'AI cost' });
     expect(await within(cost).findByText('€212.40')).toBeInTheDocument();
-    expect(within(cost).getByText('in Shellie’s tasks')).toBeInTheDocument();
+    expect(
+      within(cost).getByText('tasks, bots and dreams'),
+    ).toBeInTheDocument();
     const bars = within(cost).getAllByRole('meter');
     expect(bars).toHaveLength(1);
     expect(bars[0]).toHaveAccessibleName('Claude budget');
@@ -92,7 +94,7 @@ describe('HomeSide', () => {
     expect(within(cost).getByText('955%')).toHaveClass('text-red');
     expect(
       within(cost).getByText(
-        'Budgets count all use this month, not only tasks',
+        'Budgets count all use in their own month, outside Shellie too',
       ),
     ).toBeInTheDocument();
   });
@@ -185,7 +187,7 @@ describe('HomeSide', () => {
       />,
     );
     const places = await screen.findByRole('navigation', { name: 'Places' });
-    for (const name of ['Sprint', 'Week', 'Secrets', 'Settings'])
+    for (const name of ['Sprint', 'Week', 'Cost', 'Secrets', 'Settings'])
       expect(
         within(places).getByRole('button', { name: new RegExp(`^${name}`) }),
       ).toBeInTheDocument();

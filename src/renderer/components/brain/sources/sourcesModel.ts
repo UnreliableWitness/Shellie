@@ -703,7 +703,7 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
     lines.push({
       label: 'Sessions read this week',
       value: String(weekOf(log, 'sessions').filter(ran).length),
-      help: `How many times a finished task's sessions were read for lessons ${WEEK_HELP}`,
+      help: `How many times a finished task's sessions were read for lessons and ways of working ${WEEK_HELP}`,
     });
   const base: SourceRow = {
     ...row,
@@ -1005,7 +1005,7 @@ export function tiles(input: SourcesInput): {
       value: health ? `${compact(health.tokensToday)} of ${compact(cap)}` : '…',
       note: "This brain's own jobs: captures, tidy, long reads",
       share: health ? Math.min(1, health.tokensToday / cap) : null,
-      help: "Tokens this brain's own agent jobs used today, from the cost ledger, against its daily budget.",
+      help: "Tokens this brain's own agent jobs used today, from the cost ledger, against its daily limit.",
     },
   ];
 }

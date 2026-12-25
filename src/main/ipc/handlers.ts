@@ -170,6 +170,7 @@ import {
   billableEurByTask,
   costConnectionOf,
   ledgerEurByTask,
+  ledgerEurByTool,
   homeStats,
 } from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
@@ -5633,6 +5634,10 @@ export function createHandlers(s: Services): Handlers {
       const records = await ledger();
       if (!records) return billableEurByTask(s.usage, taskIds);
       return ledgerEurByTask(records, taskIds, range);
+    },
+    'usage:costByTool': async (taskId) => {
+      const records = await ledger();
+      return records ? ledgerEurByTool(records, taskId) : null;
     },
     'usage:setBillable': async (taskId, sessionId, billable) => {
       await s.usage.setBillable(taskId, sessionId, billable);

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BudgetTokens } from '../../shared/budget';
+import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
+import { priceBook } from '../pricing/priceBook';
 import {
   dayWindow,
   hasPrice,
@@ -92,6 +94,28 @@ describe('pricing', () => {
     const t = { ...zero, inputTokens: 1_000_000 };
     expect(priceDreamEur('anthropic/claude-sonnet-5-5', t)).toBeGreaterThan(0);
     expect(priceDreamEur('nobody/not-a-model-7', t)).toBeNull();
+  });
+  it('a price the person set in Settings counts, and stops counting when it is taken away', () => {
+    const t = { ...zero, inputTokens: 1_000_000 };
+    priceBook.set({
+      own: [
+        {
+          model: 'not-a-model-7',
+          inputPerM: 2,
+          cachedInputPerM: 0,
+          cacheWritePerM: 0,
+          outputPerM: 0,
+        },
+      ],
+      usdToEur: 0.5,
+    });
+    try {
+      expect(hasPrice('nobody/not-a-model-7')).toBe(true);
+      expect(priceDreamEur('nobody/not-a-model-7', t)).toBe(1);
+    } finally {
+      priceBook.set({ own: [], usdToEur: OFFICIAL_USD_TO_EUR });
+    }
+    expect(hasPrice('nobody/not-a-model-7')).toBe(false);
   });
 });
 

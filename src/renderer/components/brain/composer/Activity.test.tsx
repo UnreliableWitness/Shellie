@@ -341,14 +341,14 @@ describe('Activity', () => {
         jobs: [
           brainJob({
             source: 'sources/sow.md',
-            error: 'daily token cap reached',
+            error: 'daily limit reached',
           }),
         ],
       }),
       { sources: [source('sources/sow.md')] },
     );
     expect(screen.getByRole('list', { name: 'Needs you' })).toHaveTextContent(
-      'daily token cap reached',
+      'daily limit reached',
     );
     expect(screen.queryByRole('list', { name: 'Earlier' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
@@ -408,7 +408,7 @@ describe('Activity', () => {
     ]);
   });
 
-  it('a capture held by the token cap is paused and offers no Capture', () => {
+  it('a capture held by the daily limit is paused and offers no Capture', () => {
     installFakeApi();
     const brain = brainView({
       jobs: [
@@ -428,7 +428,7 @@ describe('Activity', () => {
     });
     brain.health = { ...brain.health!, queuePaused: 'cap' };
     show(brain, { sources: [source('sources/a.md'), source('sources/b.md')] });
-    expect(screen.getAllByText('paused: daily token cap')).toHaveLength(2);
+    expect(screen.getAllByText('paused: daily limit')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /^Capture/ })).toBeNull();
   });
 

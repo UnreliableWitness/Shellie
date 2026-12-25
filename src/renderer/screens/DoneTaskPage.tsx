@@ -1,4 +1,4 @@
-import { useTaskCost } from '../hooks/useTaskCosts';
+import { useTaskCost, useTaskCostByTool } from '../hooks/useTaskCosts';
 import { ArrowUndo16Regular } from '@fluentui/react-icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AgentId } from '../../shared/agents';
@@ -258,6 +258,7 @@ function PendingCleanupStatus({ task }: { task: TaskView }) {
 export function DoneTaskPage({ task }: { task: TaskView }) {
   // The ledger's total: what the report and the cost server count for this task.
   const invoiced = useTaskCost(task.id);
+  const byTool = useTaskCostByTool(task.id);
   const notify = useStore((s) => s.notify);
   const go = useStore((s) => s.go);
   const select = useStore((s) => s.select);
@@ -391,10 +392,18 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
               <>
                 {eur(invoiced || usage.billable.costEur)}{' '}
                 <span className="muted">
-                  (Claude {eur(usage.byTool['claude-code'].costEur)}, Copilot{' '}
-                  {eur(usage.byTool['copilot-cli'].costEur)}
-                  {usage.byTool.opencode.costEur !== 0 &&
-                    `, OpenCode ${eur(usage.byTool.opencode.costEur)}`}
+                  (Claude{' '}
+                  {eur(
+                    byTool?.['claude-code'] ??
+                      usage.byTool['claude-code'].costEur,
+                  )}
+                  , Copilot{' '}
+                  {eur(
+                    byTool?.['copilot-cli'] ??
+                      usage.byTool['copilot-cli'].costEur,
+                  )}
+                  {(byTool?.opencode ?? usage.byTool.opencode.costEur) !== 0 &&
+                    `, OpenCode ${eur(byTool?.opencode ?? usage.byTool.opencode.costEur)}`}
                   )
                 </span>
               </>

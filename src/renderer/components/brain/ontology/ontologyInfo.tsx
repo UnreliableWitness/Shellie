@@ -16,7 +16,7 @@ export const ADD_HELP =
 export const CHECK_HELP =
   'Shellie compares every page with the sentences, without AI, so it is instant and costs nothing. A page does not fit when it lacks something a sentence says it must have, or names something that does not exist. The count is pages, each counted once.';
 export const TAG_HELP =
-  'An agent reads the pages and fills in what the sentences ask for, from what each page already says. It runs in batches of 15 pages, costs tokens and stays under this brain’s daily token cap. New pages are written this way from the start.';
+  'An agent reads the pages and fills in what the sentences ask for, from what each page already says. It runs in batches of 15 pages, costs tokens and stays under this brain’s daily limit. New pages are written this way from the start.';
 export const TAG_UNFIT_HELP =
   'Only the pages the check has a finding on. The cheapest: the agent reads those pages and nothing else.';
 export const TAG_ALL_HELP =
@@ -120,4 +120,4 @@ export function questionsProblem(text: string): string | null {
 }
 
 /** Why an ontology job waits: the runner pauses the brain's jobs once its tokens today reach its cap. */
-export const CAP_PAUSE = 'paused: this brain reached its daily token cap';
+export const CAP_PAUSE = 'paused: this brain reached its daily limit';

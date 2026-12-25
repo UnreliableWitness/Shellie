@@ -1,6 +1,6 @@
 import { dayKey, type BudgetTokens } from '../../shared/budget';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
-import { OFFICIAL_RATES } from '../pricing/officialRates';
+import { priceBook } from '../pricing/priceBook';
 import type { OpenCodeReader } from '../budget/openCode';
 import { priceRecord } from '../ledger/price';
 import { selectRate } from '../pricing/RateTable';
@@ -54,14 +54,16 @@ export function overLimit(limit: DreamLimit, usage: DreamUsage): boolean {
 /** The model id without its provider (`anthropic/claude-sonnet-5-5` is priced as `claude-sonnet-5-5`), as the ledger prices a record. */
 const modelOf = (model: string) => model.slice(model.indexOf('/') + 1);
 
-/** The ledger's list price in EUR for a `provider/model`; null without a rate. */
+/** The ledger's price in EUR for a `provider/model`, from the same price book (the person's own prices included); null without a rate. */
 export function priceDreamEur(model: string, t: BudgetTokens): number | null {
-  return priceRecord(OFFICIAL_RATES, modelOf(model), false, t)?.costEur ?? null;
+  return (
+    priceRecord(priceBook.rates(), modelOf(model), false, t)?.costEur ?? null
+  );
 }
 
-/** Whether the model has a rate; a euro limit is offered only then. */
+/** Whether the model has a rate, official or the person's own; a euro limit is offered only then. */
 export function hasPrice(model: string): boolean {
-  return selectRate(OFFICIAL_RATES, modelOf(model), 0, false) !== null;
+  return selectRate(priceBook.rates(), modelOf(model), 0, false) !== null;
 }
 
 /** Each project's limit as the runner and the scheduler use it. A limit not chosen yet (null) leaves no room. */

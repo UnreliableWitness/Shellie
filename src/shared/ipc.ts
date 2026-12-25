@@ -158,6 +158,7 @@ import type {
   UnpricedModel,
   ReceiverStatus,
   TaskUsage,
+  UsageTool,
 } from './usage';
 import type { AgentId, AgentsDetected } from './agents';
 import type {
@@ -910,6 +911,14 @@ export type Channels = {
   'usage:costs': {
     args: [taskIds: string[], range?: { from: string; to: string }];
     result: Record<string, number>;
+  };
+  /**
+   * One task's billable EUR per tool from the ledger, so a split shown under the task's total adds up to it; null
+   * when the ledger has nothing for the task (the usage store's split is shown then).
+   */
+  'usage:costByTool': {
+    args: [taskId: string];
+    result: Record<UsageTool, number> | null;
   };
   'usage:setBillable': {
     args: [taskId: string, sessionId: string, billable: boolean];

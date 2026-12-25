@@ -1,0 +1,33 @@
+# Words
+
+One word per thing, on screen, in docs and in what agents are told. When a text needs one of these things, it uses
+the word in the first column. The second column lists words that meant the same and are no longer used.
+
+The story these words serve is at the top of `CLAUDE.md`.
+
+| Word | Means | Not |
+| --- | --- | --- |
+| project | What a team works on: one tracker project with its brain, repositories and bots. | workspace (that is a task's checkout) |
+| brain | The project's memory and definition: pages, sources, structure, ways of working, the project's repositories. | wiki (that is the tracker's or Confluence's own), knowledge base |
+| page | One Markdown page in a brain. | article, note, doc |
+| repository | One git repository of a project. In the brain's map a repository is drawn as a part; "part" is used only there. | repo (on screen) |
+| task | One piece of work with its own checkout, branch and terminals, started by a person or a bot. | job (that is a brain's own run), session |
+| work item | The tracker's item a task is for. On GitHub the screen says issue. | ticket, PBI |
+| agent | A coding tool that does the work: Claude Code, GitHub Copilot CLI, OpenCode. | AI, assistant, model (a model is what an agent runs on) |
+| bot | An agent with one small job that Shellie starts by itself. | automation, keeper (a keeper is a bot's name) |
+| dreaming | Shellie looking back at finished work. A dream is one such look. | look back, reflect, lessons (as a feature's name) |
+| way of working | One of the things a dream concludes: how a kind of work goes well in this project. An idea an agent may beat, unless it is pinned. | habit, procedure, playbook |
+| rule | What a dream concludes for the agents in one repository: a rule or skill file there. | |
+| Needs you | The list of things that wait for a person, wherever it is shown. One thing in it "waits for you". | Waiting for you (as a list's name), For you, inbox |
+| daily limit | The most that unattended work may use in a day, in tokens or euros. | cap, daily budget, limit a day |
+| monthly budget | The amount a person or company set for a month of Claude or Copilot use. The only use of "budget". | |
+| AI cost | What the agents' requests cost, in euros, at Shellie's price table. | spend, usage (usage is tokens and sessions) |
+| person hours | A person's own time on a task. | active time (on new screens) |
+| agent hours | The time agents worked on a task; each agent's own hours added together. | agent time (on new screens) |
+| billable | Counts for the customer. | invoiced |
+
+## Rules
+
+- A figure says what it is made of, behind a `HelpTip`.
+- Person hours and agent hours are never added into one figure.
+- A new word for an existing thing is a defect; add a row here first when a new thing needs a name.

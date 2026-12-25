@@ -116,7 +116,7 @@ describe('BrainHealth', () => {
     b.jobs = [brainJob({ kind: 'tidy', status: 'paused' })];
     render(<BrainHealth brain={b} />);
     expect(health()).toHaveTextContent(
-      '1 small thing to tidy · paused: daily token cap',
+      '1 small thing to tidy · paused: daily limit',
     );
   });
 

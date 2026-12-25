@@ -553,7 +553,7 @@ function SprintGrid({
         {columns.time && <span role="columnheader">Spent / est.</span>}
         <span
           role="columnheader"
-          title="The item's task in Shellie: its status and AI cost, or Start to make one"
+          title="The item's task in Shellie: its status and the task's whole AI cost (also from before this sprint), or Start to make one"
         >
           Task
         </span>

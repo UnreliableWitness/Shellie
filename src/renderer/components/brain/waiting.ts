@@ -8,7 +8,7 @@ export type WaitReason = {
   text: string;
 };
 
-const CAP_TEXT = 'paused: daily token cap';
+const CAP_TEXT = 'paused: daily limit';
 
 /**
  * The sources the Add view lists as waiting: not captured yet, not a DevOps wiki mirror page, not read from Azure, not

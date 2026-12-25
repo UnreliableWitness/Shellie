@@ -1,4 +1,5 @@
 import { formatDuration } from '../../../shared/time';
+import { HelpTip } from '../ui/HelpTip';
 import { useBudget } from '../../hooks/useBudget';
 import { eur } from '../../format';
 import type { HomeStats } from '../../../shared/home';
@@ -63,6 +64,12 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
         name: 'Week',
         line: 'Time per task',
         go: () => go({ kind: 'week' }),
+      },
+      {
+        key: 'cost',
+        name: 'Cost',
+        line: 'AI cost and hours, to export',
+        go: () => go({ kind: 'cost' }),
       },
       ...brains.map((b) => ({
         key: `brain-${b.id}`,
@@ -135,7 +142,18 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
           <span className="home-side-big">
             {month ? eur(month.costEur) : '–'}
           </span>
-          <span className="muted small">in Shellie’s tasks</span>
+          <span className="muted small">tasks, bots and dreams</span>
+          <HelpTip label="what AI cost this month counts">
+            <p>
+              The billable AI cost of this calendar month on this computer: your
+              tasks, the bots’ runs and the dreams, at the prices the Cost page
+              uses.
+            </p>
+            <p>
+              Not in it: the brain’s own jobs, use that is marked not billable
+              and what you use outside Shellie. The Cost page shows those too.
+            </p>
+          </HelpTip>
         </p>
         {budgets.map((b) => (
           <div key={b.name} className="home-side-budget">
@@ -170,7 +188,7 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
         ))}
         {budgets.length > 0 && (
           <p className="muted small home-side-note">
-            Budgets count all use this month, not only tasks
+            Budgets count all use in their own month, outside Shellie too
           </p>
         )}
       </section>

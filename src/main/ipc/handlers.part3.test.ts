@@ -1377,6 +1377,42 @@ describe('handlers: usage', () => {
     expect((await hx.h['home:stats']('month')).costEur).toBe(4.5);
   });
 
+  it('a task’s cost per tool comes from the ledger and adds up to its total; null for a task the ledger does not know', async () => {
+    const of = (id: string, tool: string, costEur: number, billable = true) =>
+      ({
+        id,
+        tool,
+        at: new Date().toISOString(),
+        costEur,
+        billable,
+        attribution: {
+          level: 'task',
+          taskId: 'tx',
+          organization: 'https://dev.azure.com/x',
+          project: 'P',
+          workItemId: null,
+          workItemTitle: null,
+          workItemType: null,
+          repo: 'r',
+        },
+      }) as never;
+    const hx = await harness(undefined, {
+      ledgerRecords: () => [
+        of('l1', 'claude-code', 4.5),
+        of('l2', 'opencode', 1.25),
+        of('l3', 'claude-code', 0.5),
+        of('l4', 'copilot-cli', 9, false),
+      ],
+    });
+    expect(await hx.h['usage:costByTool']('tx')).toEqual({
+      'claude-code': 5,
+      'copilot-cli': 0,
+      opencode: 1.25,
+    });
+    expect(await hx.h['usage:costs'](['tx'])).toEqual({ tx: 6.25 });
+    expect(await hx.h['usage:costByTool']('nope')).toBeNull();
+  });
+
   it('Week’s AI cost waits for the ledger to load', async () => {
     let records: unknown[] = [];
     let loaded!: () => void;

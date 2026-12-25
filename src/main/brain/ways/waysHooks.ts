@@ -635,7 +635,7 @@ export function createWaysHooks(d: {
     name: Pick<WorkToLearn, 'work' | 'by'> | null,
   ) => d.queue.pending(brainId).find((w) => isSame(w, name));
 
-  /** The brain's `ways` jobs that have not ended. One the daily budget paused goes on by itself. */
+  /** The brain's `ways` jobs that have not ended. One the daily limit paused goes on by itself. */
   const liveJobs = (brainId: string) =>
     d
       .runner()

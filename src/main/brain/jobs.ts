@@ -280,7 +280,7 @@ export type BrainJobDeps = {
   unattended?: (job: BrainJob) => boolean;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
-  /** Called each time a job is paused at the daily budget; a throw is logged, never breaks the queue. */
+  /** Called each time a job is paused at the daily limit; a throw is logged, never breaks the queue. */
   waited?: (job: BrainJob) => void;
   /** Called when a finished job is turned to failed (`fail`); a throw is logged. */
   failedAfter?: (job: BrainJob) => void;

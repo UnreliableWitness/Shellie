@@ -22,7 +22,7 @@ export type RunInput = Omit<BrainRun, Defaulted> &
 export type RunRecorder = {
   /** Logs a job that ended (done, failed or stopped); any other job is ignored. */
   job(j: BrainJob): void;
-  /** Logs a job paused at the daily budget, once per job per day. */
+  /** Logs a job paused at the daily limit, once per job per day. */
   waited(j: BrainJob): void;
   /** Logs a run that is not a job (a refresh, a dream, a team pass). */
   record(run: RunInput): void;

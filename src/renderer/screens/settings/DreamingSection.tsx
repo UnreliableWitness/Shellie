@@ -30,7 +30,7 @@ export function DreamingSection({
         id="project-dreaming-state"
         category="Dreaming"
         title="Dreaming"
-        description="While you are away, Shellie reads what was said in the agent sessions of this project's repos and proposes better skills and rules on a branch you review."
+        description="While you are away, Shellie reads what was said in the agent sessions of this project's repos and proposes better skills and rules on a branch you review and, when you allow it, updates to the project's brain."
         keywords={['dream', 'dreams', 'opencode', 'skills', 'rules']}
       >
         {view === null ? (

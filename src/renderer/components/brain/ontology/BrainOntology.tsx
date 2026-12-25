@@ -325,7 +325,7 @@ export function BrainOntology({
         (j.target ?? 'propose') === mode,
     );
   const proposing = jobIs('propose', ['queued', 'running']);
-  // Held by the brain's daily token cap: it waits for tomorrow (or a higher cap), nothing runs meanwhile.
+  // Held by the brain's daily limit: it waits for tomorrow (or a higher cap), nothing runs meanwhile.
   const proposePaused = jobIs('propose', ['paused']);
   const applying = jobIs('apply', ['queued', 'running']);
   const applyPaused = jobIs('apply', ['paused']);
@@ -479,7 +479,7 @@ export function BrainOntology({
         : `${unfit} pages don’t fit`;
   const tagWords =
     applyPaused && !applying
-      ? 'Waiting for the daily token cap'
+      ? 'Waiting for the daily limit'
       : tagging
         ? backfill
           ? `${backfill.offered} of ${backfill.total} pages done`

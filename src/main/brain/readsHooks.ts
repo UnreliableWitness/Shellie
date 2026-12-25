@@ -9,7 +9,7 @@ import { nextToWrite, stampReads, writePrompt, written } from './reads';
 export const MAX_READ_FAILURES = 2;
 /** Days after its last failure that a long read is tried again: the pages under it have grown since. */
 export const READ_RETRY_DAYS = 7;
-/** Long reads a brain writes by itself on one day, whatever the token cap leaves. */
+/** Long reads a brain writes by itself on one day, whatever the daily limit leaves. */
 export const MAX_READS_A_DAY = 2;
 
 type Failure = NonNullable<Brain['readsPass']>['failures'][string];
@@ -26,7 +26,7 @@ const expired = (f: Failure, today: string) =>
  * The write job's hooks. `promptFor` hands `/write` its target (an update with the commit and the pages that
  * changed); `stamp` records, before the job's commit, what the long read was written from; `afterJob` counts an
  * automatic write that left no long read; `readsPass` is the scheduler's: for a brain with "Write long reads" on it
- * queues one background write when nothing else is waiting, under half of the day's token cap, at most
+ * queues one background write when nothing else is waiting, under half of the day’s limit, at most
  * `MAX_READS_A_DAY` a day, passing over a target that failed `MAX_READ_FAILURES` times until `READ_RETRY_DAYS`
  * have gone by. `runner` is read late: the runner is built with these hooks.
  */

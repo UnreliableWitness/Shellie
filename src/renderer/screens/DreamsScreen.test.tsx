@@ -160,7 +160,7 @@ describe('DreamsScreen: on', () => {
     open(withResults());
     render(<DreamsScreen />);
     const waiting = await screen.findByRole('region', {
-      name: 'Waiting for you',
+      name: 'Needs you',
     });
     expect(
       within(waiting).getAllByRole('button', { name: 'Review' }),
@@ -188,7 +188,7 @@ describe('DreamsScreen: on', () => {
     open(v);
     render(<DreamsScreen />);
     const waiting = await screen.findByRole('region', {
-      name: 'Waiting for you',
+      name: 'Needs you',
     });
     expect(waiting).toHaveTextContent('Invoices are rounded per line');
     expect(waiting).not.toHaveTextContent('write migrations by hand');
@@ -200,7 +200,7 @@ describe('DreamsScreen: on', () => {
     open(v);
     render(<DreamsScreen />);
     const waiting = await screen.findByRole('region', {
-      name: 'Waiting for you',
+      name: 'Needs you',
     });
     expect(waiting).toHaveTextContent(
       'portal · 2 kept proposals on dream/2026-11-20-1, no task yet',
@@ -346,7 +346,7 @@ describe('DreamsScreen: on', () => {
     open(v);
     render(<DreamsScreen />);
     const waiting = await screen.findByRole('region', {
-      name: 'Waiting for you',
+      name: 'Needs you',
     });
     expect(waiting).toHaveTextContent('<img src=x onerror=alert(1)>');
     expect(waiting.querySelector('img')).toBeNull();

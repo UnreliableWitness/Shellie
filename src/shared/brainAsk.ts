@@ -110,7 +110,7 @@ type BrainAnswer = {
   restarted?: true;
 };
 
-/** Why a question was not run: the brain's daily token cap, or its jobs being held. */
+/** Why a question was not run: the brain's daily limit, or its jobs being held. */
 type AskRefusal = 'cap' | 'held';
 
 export type AskOutcome =

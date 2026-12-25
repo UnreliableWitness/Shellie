@@ -590,9 +590,7 @@ function Tidying({
     line = (
       <span>
         {tidyCount(n)} to tidy ·{' '}
-        {job.status === 'paused'
-          ? 'paused: daily token cap'
-          : 'waiting its turn'}
+        {job.status === 'paused' ? 'paused: daily limit' : 'waiting its turn'}
       </span>
     );
   else if (n > 0 && !tidyReady(brain))

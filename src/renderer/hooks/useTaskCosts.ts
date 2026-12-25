@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import type { AgentTool } from '../../shared/time';
 
 const NONE: Costs = {};
 /** At most one read per this long while the ledger stores records. */
@@ -135,4 +136,37 @@ function useTaskCostsOrNull(taskIds: string[], range?: Range): Costs | null {
     });
   }, [key, from, to]);
   return costs;
+}
+
+/**
+ * One task's billable EUR per tool from the ledger, read again when the ledger stores records; null until it is
+ * known or when the ledger has nothing for the task (a caller then shows the usage store's split).
+ */
+export function useTaskCostByTool(
+  taskId: string,
+): Record<AgentTool, number> | null {
+  const [got, setGot] = useState<{
+    taskId: string;
+    costs: Record<AgentTool, number> | null;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void api()
+        .invoke('usage:costByTool', taskId)
+        .then(
+          (costs) => {
+            if (live) setGot({ taskId, costs });
+          },
+          // What was shown stays.
+          () => undefined,
+        );
+    read();
+    const off = api().on('ledger:changed', read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [taskId]);
+  return got?.taskId === taskId ? got.costs : null;
 }

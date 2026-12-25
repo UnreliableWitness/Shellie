@@ -234,7 +234,7 @@ export const targetsOf = (view: ProjectView): Targets =>
     }),
   );
 
-/** The pass is queued, running or paused at the daily budget. */
+/** The pass is queued, running or paused at the daily limit. */
 const relatePending = (jobs: readonly BrainJob[]) =>
   jobs.some(
     (j) =>

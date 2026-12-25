@@ -439,6 +439,7 @@ const defaults: FakeHandlers = {
   'prices:unpriced': () => [],
   'usage:task': (taskId) => emptyUsage(taskId),
   'usage:costs': () => ({}),
+  'usage:costByTool': () => null,
   'repos:list': () => [],
   'repos:githubNames': () => [],
   'repos:pageState': () => ({ state: 'none' }),

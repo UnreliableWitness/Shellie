@@ -231,7 +231,7 @@ describe('BrainLongReads', () => {
   it.each([
     ['running', 'Writing…'],
     ['queued', 'Queued'],
-    ['paused', 'Paused: daily token cap'],
+    ['paused', 'Paused: daily limit'],
   ] as const)(
     'a chapter being written (%s) says so, without Write',
     (status, text) => {

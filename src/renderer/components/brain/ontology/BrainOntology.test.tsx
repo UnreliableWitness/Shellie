@@ -128,7 +128,7 @@ describe('BrainOntology', () => {
     await ownBox();
   });
 
-  it('says all pages fit, the tagging progress, and the wait for the token cap', async () => {
+  it('says all pages fit, the tagging progress, and the wait for the daily limit', async () => {
     const fits = sample();
     for (const k of fits.kinds)
       for (const p of k.inside) Object.assign(p, { missing: 0, issues: [] });
@@ -145,11 +145,11 @@ describe('BrainOntology', () => {
     await ownBox();
   });
 
-  it('waits for the daily token cap when the tagging job is paused', async () => {
+  it('waits for the daily limit when the tagging job is paused', async () => {
     setup(sample(), {
       jobs: [brainJob({ kind: 'ontology', target: 'apply', status: 'paused' })],
     });
-    expect(steps()).toHaveTextContent('Waiting for the daily token cap');
+    expect(steps()).toHaveTextContent('Waiting for the daily limit');
     await ownBox();
   });
 

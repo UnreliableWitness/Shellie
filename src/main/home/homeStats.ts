@@ -122,6 +122,25 @@ export function ledgerEurByTask(
   return out;
 }
 
+/** One task's billable cost per tool from the ledger; null when the ledger has no billable record of the task. */
+export function ledgerEurByTool(
+  records: Iterable<CostRecord>,
+  taskId: string,
+): Record<UsageTool, number> | null {
+  const out: Record<UsageTool, number> = {
+    'claude-code': 0,
+    'copilot-cli': 0,
+    opencode: 0,
+  };
+  let any = false;
+  for (const r of records) {
+    if (!taskCost(r) || r.attribution.taskId !== taskId) continue;
+    out[r.tool as UsageTool] += r.costEur;
+    any = true;
+  }
+  return any ? out : null;
+}
+
 const bare = (url: string) => url.replace(/\/+$/, '');
 
 /**

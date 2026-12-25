@@ -2,7 +2,9 @@
 
 <a href="https://github.com/UnreliableWitness/Shellie/releases/latest"><img src="docs/screenshots/banner.jpg" alt="Shellie. Every task its own workspace. Every agent briefed. Every euro counted." width="100%" /></a>
 
-### The desktop app for teams that build software with AI agents
+### Your agents write the code. Shellie runs the project.
+
+The desktop app for teams that build software with AI agents.
 
 Pick a work item, press **Start**. Shellie makes the workspace, briefs your agents, counts what they cost<br />
 and opens the pull request.
@@ -94,6 +96,11 @@ turns them into a linked wiki with sources, and every task's Claude Code and Ope
 - **Share it with one link.** A new colleague pastes the link, signs in once, and gets the project: its connection, its
   brain and its repositories.
 
+- **It has a structure.** Kinds of pages, what each must say and how they connect, written as plain sentences, so
+  an agent finds the decision and not just a page that mentions it.
+- **It is the project.** The brain holds the project's repositories, what each is for and how to set them up, so a
+  task or a bot starts from the brain alone.
+
 A brain is a plain git folder of Markdown. It is yours, on your machine, and readable without Shellie.
 
 ## Bots with one small job each
@@ -117,12 +124,20 @@ They run on your own computer, on the agent and model you choose, and you see wh
 colleague allows a bot before it runs in their name, a new one can practise before it goes live, and none of them can
 merge. Need another? **Say what it should do** and Shellie drafts it.
 
+There is also an **Implementer**: for a small, low-risk bug or task it works as a senior developer of your team. It
+asks on the item when something is unclear, builds in a task of its own, and leaves the pull request for a person to
+open.
+
 ## Dreams that make your agents better
 
 You told the agent "cents, not euros" on Monday. And again on Thursday. While your machine is idle, Shellie reads back
 over past sessions and proposes the rule or skill that would have saved you the trouble, **with your own words as
 the evidence**. Keep it, drop it or ask for a change, and it becomes a pull request. Dreams are off until you switch
 them on, and run on the OpenCode model and within the daily limit you set.
+
+Shellie also learns **ways of working**: how a kind of work went well in this project, step by step, learned from
+your team's sessions and from what happened to the pull request afterwards. They live in the brain, you look at each
+one before it is kept, and the next task and the bots start from them as ideas, not as orders.
 
 <p align="center">
   <img src="docs/screenshots/dream.png" alt="A dream's result: a proposed rule that money is always in cents, two quotes it comes from, and the file it adds" width="100%" />
@@ -138,7 +153,8 @@ them on, and run on the OpenCode model and within the daily limit you set.
 </table>
 
 - Every Claude Code, Copilot CLI and OpenCode request becomes a priced record in euros, on the task that made it.
-- People's tasks, bots, dreams and the brain are counted apart, with person hours and agent hours beside the cost.
+- People's tasks, bots, dreams and the brain are counted apart, with person hours and agent hours beside the cost:
+  what you need to invoice work that agents did.
 - Set a monthly Claude or Copilot budget and see today's allowance and the forecast.
 - Mark a task as not billable. Export to CSV. Or connect your company's own cost server.
 - Prices come from one built-in table, so everyone on the team gets the same number.
