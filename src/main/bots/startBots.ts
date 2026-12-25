@@ -1,3 +1,6 @@
+import { lookKey } from '../../shared/botLook';
+import { azRunner } from '../brain/azure/az';
+import { readAzureConfig } from '../brain/azure/config';
 import { kindOf, kindRecords, opensNow } from '../../shared/botRecord';
 import { sizeOf } from '../../shared/botTags';
 import { readUses } from '../brain/ways/store';
@@ -187,7 +190,7 @@ export type StartBotsDeps = {
   git: GitClient;
   platform: Pick<
     Platform,
-    'opencodeCommand' | 'claudeCommand' | 'shellCommand'
+    'opencodeCommand' | 'claudeCommand' | 'shellCommand' | 'toolCommand'
   >;
   run: typeof runWithInput;
   reader: Pick<
@@ -697,6 +700,17 @@ export async function startBots(d: StartBotsDeps): Promise<
         },
         room,
         root,
+        look: {
+          environments: async (project, bot) => {
+            const brain = d.brainOf(project);
+            const on = settingsOf(project).looks[bot] ?? [];
+            if (!brain || on.length === 0) return [];
+            const { environments } = await readAzureConfig(brain.dir);
+            return environments.filter((e) => on.includes(lookKey(e)));
+          },
+          az: azRunner(d.platform),
+          fetcher: fetch,
+        },
         onLine: (build, line) => b.onLine?.(build.id, line),
         live: b.live,
         now: Date.now,

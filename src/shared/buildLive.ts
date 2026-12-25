@@ -15,6 +15,7 @@ export type BuildPhase =
   | 'setup'
   | 'start-item'
   | 'tests-before'
+  | 'look'
   | 'understand'
   | 'agent'
   | 'tidy'
@@ -124,6 +125,8 @@ export function phaseWords(
       return 'Starting the work item';
     case 'tests-before':
       return `Running the tests before the change${where}`;
+    case 'look':
+      return 'Looking at the log of the running app';
     case 'understand':
       return p.spoken === false
         ? 'Waiting for the builder’s first word'

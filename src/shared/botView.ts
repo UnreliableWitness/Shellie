@@ -1,3 +1,4 @@
+import type { LookEnvironment } from './botLook';
 import type { KindRecord } from './botRecord';
 import type { PastView } from './botPast';
 import type { DayLimit, Used } from './dayLimit';
@@ -222,6 +223,8 @@ export type BotsView = {
   past: PastView;
   /** The Implementer's record per kind of work, by its id. */
   records: Record<string, KindRecord[]>;
+  /** The Azure environments of the brain, and which of them the Implementer may look at, by its id. */
+  looks: Record<string, LookEnvironment[]>;
   /** The ways the Implementer goes by between Shellie's check and the review: the brain's rules for that; none: it does nothing then. */
   beforeReview: string[];
   /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */

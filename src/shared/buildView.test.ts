@@ -364,6 +364,16 @@ describe('the steps', () => {
     expect(
       at({ understanding: anUnderstanding({ came: 'time' }) }, true),
     ).toMatchObject({ understand: 'stopped', build: 'busy' });
+    // An agent reads the log of the app: no round has its session.
+    const reads = aRound({
+      session: null,
+      workedMs: 0,
+      callAt: '2026-12-25T10:00:00.000Z',
+    });
+    expect(at({ rounds: [reads] }, true)).toMatchObject({
+      understand: 'busy',
+      build: 'todo',
+    });
     // From before there was such a step.
     expect(at({}, true)).not.toHaveProperty('understand');
   });

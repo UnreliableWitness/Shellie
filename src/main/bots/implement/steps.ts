@@ -1,3 +1,6 @@
+import { LOOK_MS } from '../../../shared/botLook';
+import { openLook, type LookDeps } from '../look/look';
+import type { LookServer } from '../look/lookServer';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { openAsked } from '../../../shared/botAsked';
@@ -33,12 +36,14 @@ import {
   BUILD_TIMES,
   buildLogId,
   type buildAgent,
+  LOOK_MARK,
   type BuildAgentCall,
 } from './buildAgent';
 import type { BuildTeller, Came, MaskPart } from './buildLive';
 import {
   buildOnPrompt,
   buildPrompt,
+  lookPrompt,
   nextRoundPrompt,
   reviewPrompt,
   tidyPrompt,
@@ -90,6 +95,8 @@ export type StepsDeps = {
   jobOf: (project: string, bot: string) => Promise<string>;
   /** What the project's rules have the agent do with its change before the review; none: nothing. */
   beforeReview: (project: string) => Promise<GivenWay[]>;
+  /** How it looks at the log of the running app; left out, it does not. */
+  look?: LookDeps;
   /** What is left today for the builds of this bot. */
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   /**
@@ -322,7 +329,11 @@ export function createSteps(d: StepsDeps): PipelineSteps {
   };
 
   /** Keeps a session on the task before its process is there: what it uses is the task's from the first request. */
-  const keepSession = async (b: Build, id: string): Promise<void> => {
+  const keepSession = async (
+    b: Build,
+    id: string,
+    looks = false,
+  ): Promise<void> => {
     const { taskId } = b;
     if (taskId === null) return;
     // A build that practised costs a customer nothing until a person uses what it made.
@@ -330,6 +341,8 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     if (!taskOf(b).botSessions?.includes(id))
       await ops.mutateTask(taskId, (t) => {
         t.botSessions = [...new Set([...(t.botSessions ?? []), id])];
+        if (looks)
+          t.lookSessions = [...new Set([...(t.lookSessions ?? []), id])];
       });
   };
 
@@ -351,6 +364,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         | 'onLine'
       >,
     ) => BuildAgentCall,
+    looks = false,
   ): Promise<AgentEnd> => {
     // Also what joined the task since: whoever can write there could tell the agent what to do.
     const blocked = await taskBlocked(
@@ -366,7 +380,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       mark && isOpencodeModel(b.model)
         ? await askOpencode(() => d.sessionOfMark(mark))
         : null;
-    if (lost !== null) await keepSession(b, lost);
+    if (lost !== null) await keepSession(b, lost, mark?.startsWith(LOOK_MARK));
     let used: { tokens: number; eur: number | null } = { tokens: 0, eur: 0 };
     try {
       return await withCeiling({
@@ -383,10 +397,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
               mask: maskOf(b),
               heard: {
                 session: async (id) => {
-                  await keepSession(b, id);
+                  await keepSession(b, id, looks);
                   await heard.session(id);
                 },
-                helper: (id) => keepSession(b, id),
+                helper: (id) => keepSession(b, id, looks),
                 mark: heard.mark,
                 used: (total) => {
                   used = total;
@@ -479,8 +493,79 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           .map((name) => ({ name, path: null })),
       ],
       baseline: b.baseline,
+      looked: b.looked?.found ?? null,
     };
   };
+
+  const lookSteps = (look: LookDeps): PipelineSteps['look'] => ({
+    wanted: async (b) => (await look.environments(b.project, b.bot)).length > 0,
+    run: async (b, heard, signal, asked) => {
+      let way: LookServer | null;
+      try {
+        way = await openLook(
+          look,
+          await look.environments(b.project, b.bot),
+          asked,
+          signal,
+        );
+      } catch (e) {
+        signal.throwIfAborted();
+        return { end: 'failed', reason: errorMessage(e) };
+      }
+      if (!way) return { end: 'failed', reason: 'There is no log in Azure.' };
+      const { url, headers, close } = way;
+      const dir = path.join(buildDir(d.root, b.id), 'look');
+      try {
+        const work = path.join(dir, 'work');
+        await fs.rm(work, { recursive: true, force: true, maxRetries: 5 });
+        await fs.mkdir(work, { recursive: true });
+        const itemFile = path.join(work, 'item.md');
+        await fs.writeFile(
+          itemFile,
+          `# Work item ${b.item.itemId}\n\n${workItemSection(await detailsOf(b), b.item.url)}\n`,
+        );
+        const prompt = lookPrompt({
+          itemFile,
+          criteria: b.criteria,
+          repositories: (await placesOf(b)).map(({ w, name }) => ({
+            name,
+            path: w.worktreePath,
+          })),
+          minutes: LOOK_MS / 60_000,
+        });
+        return await during(
+          b,
+          { what: 'look', limitMs: LOOK_MS, quietMs: BUILD_TIMES.quiet },
+          () =>
+            agentCall(
+              b,
+              heard,
+              signal,
+              (common) => ({
+                ...common,
+                kind: 'review',
+                look: { url, headers },
+                work,
+                prompt,
+                out: path.join(dir, 'out'),
+                log: {
+                  project: b.project,
+                  id: buildLogId(b.id, 'build', b.rounds.length),
+                },
+              }),
+              true,
+            ),
+          agentCame,
+        );
+      } finally {
+        await close();
+        // The key of the server is in it.
+        await fs
+          .rm(dir, { recursive: true, force: true, maxRetries: 5 })
+          .catch(() => undefined);
+      }
+    },
+  });
 
   return {
     save: (b) => d.builds.save(b),
@@ -637,6 +722,8 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         return [];
       }
     },
+
+    ...(d.look ? { look: lookSteps(d.look) } : {}),
 
     understand: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');

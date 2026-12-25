@@ -59,11 +59,12 @@ export function quietWords(n: BuildNow, at: number): string | null {
       return limit
         ? `${head} They may take ${limit}; then Shellie ends them and goes on.`
         : head;
+    case 'look':
     case 'understand':
     case 'agent':
     case 'review': {
       if (n.quietMs !== null)
-        return `${head} After ${whole(n.quietMs)} without a word Shellie stops the agent and tries again later.`;
+        return `${head} After ${whole(n.quietMs)} without a word Shellie stops the agent and ${n.what === 'look' ? 'goes on without' : 'tries again later'}.`;
       return waitsForIt(head, limit);
     }
     case 'tidy':
@@ -84,7 +85,7 @@ export function lastOfAgent(
     did: null,
     said: null,
   };
-  if (!['understand', 'agent', 'tidy', 'review'].includes(now.what))
+  if (!['look', 'understand', 'agent', 'tidy', 'review'].includes(now.what))
     return last;
   for (const l of lines.toReversed()) {
     if (l.who === 'shellie' || l.at === null || l.at < now.since) break;

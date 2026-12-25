@@ -1,3 +1,5 @@
+import { lookEnvironments } from '../../shared/botLook';
+import { readAzureConfig } from '../brain/azure/config';
 import { kindRecords } from '../../shared/botRecord';
 import { readUses } from '../brain/ways/store';
 import { NO_PAST } from '../../shared/botPast';
@@ -366,6 +368,20 @@ export function modelCost(
     eur: priced.reduce((n, r) => n + r.eur!, 0) / priced.length,
   };
 }
+
+const looksOf = async (
+  brainDir: string | null,
+  ids: string[],
+  on: Record<string, string[]>,
+) => {
+  if (brainDir === null || ids.length === 0) return {};
+  const { environments } = await readAzureConfig(brainDir).catch(() => ({
+    environments: [],
+  }));
+  return Object.fromEntries(
+    ids.map((id) => [id, lookEnvironments(environments, on[id] ?? [])]),
+  );
+};
 
 export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const settingsOf = (project: string) =>
@@ -870,6 +886,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             ),
           )
         : {},
+      looks: await looksOf(
+        brain?.dir ?? null,
+        bots.filter((b) => b.kind === 'implementer').map((b) => b.id),
+        s.looks,
+      ),
       beforeReview: !brain
         ? []
         : s.tidies.length > 0

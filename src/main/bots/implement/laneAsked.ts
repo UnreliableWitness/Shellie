@@ -1,3 +1,4 @@
+import { withoutCopied } from '../look/keptOut';
 import {
   ASK_LIMITS,
   ASKED_ROUNDS,
@@ -92,7 +93,7 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
           ask.repositoryId,
           ask.pull,
           says.thread,
-          says.text,
+          withoutCopied(says.text, b.looked?.found),
         );
       const all = kept.asked ?? [];
       const asks = all.at(-1)!.asks.with(i, { ...ask, said: true });

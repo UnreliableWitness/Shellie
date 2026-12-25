@@ -1,3 +1,4 @@
+import type { Looked } from './botLook';
 import { openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
@@ -256,6 +257,8 @@ export type BuildView = {
   };
   /** What it found before it built; null before that, and when it did not look. */
   understanding: BuildUnderstandingView | null;
+  /** What it saw in the log of the running app; null when it did not look. */
+  looked: Looked | null;
   /** The round it is in, of at most so many; 0 before the first. */
   round: { now: number; of: number };
   rounds: BuildRoundView[];
@@ -758,6 +761,17 @@ function tagsOf(b: Build): string[] {
 /** Tags and marks the Implementer sets itself. */
 const BOTS_OWN = /^implementer-/i;
 
+/**
+ * Before its first round works: also while an agent reads the log first, whose session no round has. A build from before
+ * there was such a step has none of it.
+ */
+const isBeforeFirst = ({ rounds: [first, ...later], looked }: Build): boolean =>
+  later.length === 0 &&
+  (!first ||
+    (first.session === null &&
+      first.workedMs === 0 &&
+      (looked !== undefined || first.callAt !== null)));
+
 export function buildView(b: Build, f: BuildFacts): BuildView {
   const hide = hiding(f.folders);
   const hidden = (s: string | null) => (s === null ? null : hide(s));
@@ -889,8 +903,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     n < at ? 'done' : n > at ? 'todo' : isOnReview ? 'failed' : now;
   const looked = b.understanding;
   const looks =
-    isUnderstanding(b) ||
-    (!looked && b.step === 'build' && b.rounds.length === 0);
+    isUnderstanding(b) || (!looked && b.step === 'build' && isBeforeFirst(b));
   const understand: BuildStepState | undefined = looks
     ? now
     : looked
@@ -947,6 +960,13 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
       review: step(2),
       pullRequest: step(3),
     },
+    looked: b.looked
+      ? {
+          ...b.looked,
+          found: hidden(b.looked.found),
+          why: hidden(b.looked.why),
+        }
+      : null,
     understanding: looked
       ? {
           came: looked.came,

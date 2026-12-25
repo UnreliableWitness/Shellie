@@ -1,3 +1,5 @@
+import { LOOK_SERVER, LOOK_TOOL } from '../look/lookServer';
+import { reportKind, type ReportKind } from './buildCli';
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -128,12 +130,14 @@ function builderRules(o: Folders): Rules {
   };
 }
 
-function reviewerRules(o: Folders): Rules {
+function reviewerRules(o: Folders, looks: boolean): Rules {
   return {
     '*': 'deny',
     ...LOOKS,
     read: { '*': 'allow', ...each(bothWays(o.cwd, o.secrets), 'deny') },
-    edit: { '*': 'deny', [`${toRel(o.cwd, o.out)}/**`]: 'allow' },
+    ...(looks
+      ? { edit: 'deny', [`${LOOK_SERVER}_${LOOK_TOOL}`]: 'allow' }
+      : { edit: { '*': 'deny', [`${toRel(o.cwd, o.out)}/**`]: 'allow' } }),
     external_directory: {
       '*': 'deny',
       ...each(
@@ -170,7 +174,7 @@ const isLimit = (r: Extract<GuardLine, { says: 'retry' }>): boolean =>
   (r.attempt >= TRIES && TOO_FAST.test(r.message));
 
 export function opencodeListener(
-  kind: BuildAgentCall['kind'],
+  kind: ReportKind,
   model: string,
   /** Whether Shellie's guard is there. */
   guarded: () => boolean,
@@ -411,6 +415,7 @@ export function opencodeCli(d: {
     );
     homes.set(o.out, home);
     const builds = o.kind === 'build';
+    const look = o.kind === 'review' ? o.look : undefined;
     const put = async (name: string, content: unknown) => {
       const file = path.join(home, name);
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -453,7 +458,7 @@ export function opencodeCli(d: {
           [BUILDER]: builderRules(folders),
           [HELPER]: { ...builderRules(folders), task: 'deny' },
         }
-      : { [REVIEWER]: reviewerRules(folders) };
+      : { [REVIEWER]: reviewerRules(folders, look !== undefined) };
     const guard: GuardOptions = {
       ready: path.join(home, 'ready'),
       events: path.join(home, 'events'),
@@ -468,7 +473,7 @@ export function opencodeCli(d: {
       read: builds
         ? null
         : [cwd, out, ...worktrees, ...(given.brain ? [given.brain] : [])],
-      write: builds ? [...worktrees, out] : [out],
+      write: builds ? [...worktrees, out] : look ? [] : [out],
       keep: worktrees.map((w) => path.join(w, '.git')),
       commandEnv: {
         ...noPush,
@@ -508,6 +513,9 @@ export function opencodeCli(d: {
       snapshot: false,
       experimental: { continue_loop_on_deny: true },
       plugin: [plugin],
+      ...(look
+        ? { mcp: { [LOOK_SERVER]: { type: 'remote', ...look, oauth: false } } }
+        : {}),
       instructions,
       // Nothing is allowed here: the guard puts the rules in.
       permission: deny,
@@ -545,7 +553,10 @@ export function opencodeCli(d: {
       args: cmd.args,
       cwd,
       named: session ?? buildTitle(mark),
-      secrets: provider.keys,
+      secrets: [
+        ...provider.keys,
+        ...(look ? [look.headers.authorization] : []),
+      ],
       follow: follower(guard.events),
       ready: () => existsSync(guard.ready),
       env: {
@@ -611,7 +622,7 @@ export function opencodeCli(d: {
     },
     clean,
     listen: (o, _resumed, started) =>
-      opencodeListener(o.kind, o.model, started.ready ?? (() => false)),
+      opencodeListener(reportKind(o), o.model, started.ready ?? (() => false)),
     tidy,
     saysGone: (why) => /session not found/i.test(why),
   };

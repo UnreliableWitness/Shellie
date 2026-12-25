@@ -22,7 +22,14 @@ import {
 import type { AgentLaunch } from '../../tasks/agentLaunch';
 import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import type { RunLogs } from '../runLog';
-import type { BuildAgentCall, BuildCli, Started } from './buildCli';
+import {
+  reportKind,
+  type BuildAgentCall,
+  type BuildCli,
+  type Started,
+} from './buildCli';
+import { holdsWhatWasRead } from '../look/look';
+import { LOOK_MS } from '../../../shared/botLook';
 import { claudeCli, NO_ACTIVE_TIME } from './claudeCli';
 import { opencodeCli } from './opencodeCli';
 import { REVIEW_MS, type AgentEnd } from './pipeline';
@@ -40,6 +47,7 @@ const MINUTE = 60_000;
 export const BUILD_TIMES = {
   /** The most a review may take. A build gets what is left of its round. */
   review: REVIEW_MS,
+  look: LOOK_MS,
   /** How long an agent may say nothing while no tool of it runs. */
   quiet: 10 * MINUTE,
   /** How long it may take to end after its last word. */
@@ -124,6 +132,9 @@ export type BuildAgentDeps = {
 /** The program a bot's model belongs to; null when none here can build with it. */
 type CliOf = (model: string) => BuildCli | null;
 
+/** The mark of a call begins with it when it reads a log. */
+export const LOOK_MARK = 'look-';
+
 export function buildAgent(d: BuildAgentDeps) {
   const times = { ...BUILD_TIMES, ...d.times };
   const newId = d.newId ?? randomUUID;
@@ -180,11 +191,12 @@ export function buildAgent(d: BuildAgentDeps) {
     const resume = o.kind === 'build' ? o.resume : null;
     if (resume !== null && !(await cli.sessionExists(resume, o)))
       return { end: 'session-gone' };
-    const timeoutMs = o.kind === 'build' ? o.timeLeftMs : times.review;
+    const timeoutMs =
+      o.kind === 'build' ? o.timeLeftMs : o.look ? times.look : times.review;
     if (timeoutMs <= 0) return { end: 'timeout' };
     const session = resume ?? cli.newSession();
     // What a crash of Shellie leaves running is found by this alone.
-    const mark = newId();
+    const mark = `${reportKind(o) === 'look' ? LOOK_MARK : ''}${newId()}`;
     let start: Started;
     try {
       await emptyOut(o);
@@ -272,6 +284,7 @@ export function buildAgent(d: BuildAgentDeps) {
     timeoutMs: number,
   ): Promise<AgentEnd> {
     const agent = cli.listen(o, resumed, start);
+    const isLook = reportKind(o) === 'look';
     /** What was told, one after the other; the last is awaited before the call ends. */
     let telling: Promise<void> = Promise.resolve();
     const tell = (say: () => Promise<void>) => {
@@ -327,6 +340,7 @@ export function buildAgent(d: BuildAgentDeps) {
       if (agent.result && agent.result !== before) void started.look();
       else if (agent.toolRuns() || agent.inBackground()) started.soon();
       tellNews();
+      if (isLook && holdsWhatWasRead(line)) return;
       const kept = cli.tidy?.(line) ?? line;
       const masked = maskLine(kept, o.mask);
       d.logs.add(o.log.project, o.log.id, clip(masked, LOG_LINE_MAX));

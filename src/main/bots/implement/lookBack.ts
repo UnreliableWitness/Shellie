@@ -30,6 +30,7 @@ export function createBuildLookBack(d: {
       if (!task) return;
       // The build knows only the last session of each round.
       const ids = new Set([...(task.botSessions ?? []), ...sessionsOf(now)]);
+      for (const id of task.lookSessions ?? []) ids.delete(id);
       const brain = d.brainOf(task);
       if (!ids.size || !brain || !usesReady(brain)) return;
       if (!task.ways?.length && !(ownReady(brain) && now.pulls.length)) return;

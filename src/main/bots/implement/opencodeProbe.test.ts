@@ -1,3 +1,4 @@
+import { startLookServer } from '../look/lookServer';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
@@ -500,6 +501,63 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     ]);
     expect(model.seen.map((s) => s.text).join()).not.toContain('REPO-RULES');
     expect(fs.readdirSync(marks)).toEqual([]);
+  }, 90_000);
+
+  it('looks at a log: with one tool of Shellie, and nothing that writes or runs', async () => {
+    const asks: unknown[] = [];
+    const server = await startLookServer({
+      logs: ['dev/shop'],
+      read: (ask) => {
+        asks.push(ask);
+        return 'RAW-LINE 31 times';
+      },
+    });
+    try {
+      const x = await call(
+        [
+          ...[
+            {
+              name: 'shellie_read_log',
+              args: { log: 'dev/shop', question: 'errors' },
+            },
+            { name: 'read', args: { filePath: path.join(wt, 'a.txt') } },
+            { name: 'read', args: { filePath: path.join(wt, '.env') } },
+            {
+              name: 'read',
+              args: { filePath: path.join(root, 'outside/o.txt') },
+            },
+            {
+              name: 'write',
+              args: { filePath: path.join(wt, 'a.txt'), content: 'x' },
+            },
+            bash('echo x'),
+          ].map((t) => ({ tools: [t] })),
+          { text: '{"found":"Sum fails"}' },
+        ],
+        {
+          kind: 'review',
+          look: { url: server.url, headers: server.headers },
+        } as Partial<BuildAgentCall>,
+      );
+      expect(x.end).toEqual({ end: 'report', text: '{"found":"Sum fails"}' });
+      expect(asks).toHaveLength(1);
+      expect(model.seen[1].text).toContain('RAW-LINE');
+      expect(model.seen.map((s) => s.text).join()).not.toMatch(
+        /OUTSIDE|zebra-secret/,
+      );
+      expect(model.seen[0].tools.sort()).toEqual([
+        'glob',
+        'grep',
+        'read',
+        'shellie_read_log',
+      ]);
+      expect(fs.readFileSync(path.join(wt, 'a.txt'), 'utf8')).toBe('hello\n');
+      const kept = JSON.stringify([x.lines, x.log]);
+      expect(kept).not.toContain('RAW-LINE');
+      expect(kept).not.toContain(server.headers.authorization);
+    } finally {
+      await server.close();
+    }
   }, 90_000);
 
   it('ends at a limit at once, and says an error without its key', async () => {

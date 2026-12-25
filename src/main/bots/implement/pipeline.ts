@@ -1,3 +1,5 @@
+import { LOOK_MS, type Looked, type LookedAsk } from '../../../shared/botLook';
+import { readFound } from '../look/look';
 import { isDeepStrictEqual } from 'node:util';
 import { openAsked } from '../../../shared/botAsked';
 import {
@@ -167,6 +169,16 @@ export interface PipelineSteps {
   ) => Promise<Pick<Build, 'baseline' | 'before'>>;
   /** The ways of working the task was given, as the reports name them. None when they cannot be read. */
   ideas: (build: Build) => Promise<BuildIdea[]>;
+  /** Another agent looks at the log of the running app first. Left out: it never does. */
+  look?: {
+    wanted: (build: Build) => Promise<boolean>;
+    run: (
+      build: Build,
+      heard: Heard,
+      signal: AbortSignal,
+      asked: (ask: LookedAsk) => void,
+    ) => Promise<AgentEnd>;
+  };
   /** The builder looks for the cause and makes a plan, in the session it then builds in. */
   understand: (
     build: Build,
@@ -269,7 +281,8 @@ async function nextStep(run: Run): Promise<void> {
   if (b.step === 'build') {
     if (!round || round.endedAt !== null) return beginRound(run);
     if (round.report) return check(run);
-    return looksFirst(b) ? understand(run) : buildRound(run);
+    if (!looksFirst(b)) return buildRound(run);
+    return (await wantsLook(run)) ? lookAround(run) : understand(run);
   }
   if (round?.review) return finish(run, round.review);
   switch (openTidy(b)?.at) {
@@ -547,6 +560,54 @@ function looksFirst(b: Build): boolean {
   if (b.understanding) return isUnderstanding(b);
   const [round, ...later] = b.rounds;
   return later.length === 0 && round.session === null && round.workedMs === 0;
+}
+
+/** Once, before anything else of the first round. Whether it may is not worth a failure. */
+async function wantsLook(run: Run): Promise<boolean> {
+  const { look } = run.steps;
+  if (!look || run.build.looked || run.build.understanding) return false;
+  const may = await look.wanted(run.build).catch(() => false);
+  run.signal.throwIfAborted();
+  return may;
+}
+
+/** Whatever it comes to, the build goes on: only a limit and a stop hold it up. */
+async function lookAround(run: Run): Promise<void> {
+  const { look } = run.steps;
+  if (!look) return;
+  const asks: LookedAsk[] = [];
+  const clock = clockOf(run, LOOK_MS);
+  let end: AgentEnd;
+  end = await callAgent(
+    run,
+    'build',
+    // The builder does not go on in its session: it would have the log then.
+    () => ({}),
+    (heard, signal) =>
+      look.run(run.build, clock.listen(heard), signal, (a) => asks.push(a)),
+  );
+  await saveRound(run, { callAt: null });
+  if (end.end !== 'report') run.signal.throwIfAborted();
+  if (end.end === 'session-gone')
+    end = { end: 'failed', reason: 'The agent did not start.' };
+  if (end.end === 'limit' || end.end === 'no-room') return otherEnd(run, end);
+  const over = (looked: Partial<Looked> & Pick<Looked, 'came'>) => {
+    run.cutOff = false;
+    return save(run, {
+      ...MOVED,
+      looked: { found: null, why: null, asks, at: nowOf(run), ...looked },
+    });
+  };
+  if (end.end === 'timeout') return over({ came: 'time' });
+  if (end.end === 'failed')
+    return over({ came: 'failed', why: clip(end.reason, BUILD_LIMITS.reason) });
+  const read = readFound(end.text);
+  if (!read) {
+    // One that was stopped had no time for its last word.
+    run.signal.throwIfAborted();
+    return over({ came: 'failed', why: 'Its report could not be read.' });
+  }
+  return over({ came: read.found ? 'found' : 'nothing', found: read.found });
 }
 
 const NOT_KNOWN: Understanding = {

@@ -1,3 +1,4 @@
+import { LooksAtLog } from '../components/bots/cockpit/LooksAtLog';
 import { useEffect, useRef, useState } from 'react';
 import { botSeen } from '../../shared/bots';
 import { botState, STATE_WORDS } from '../../shared/botState';
@@ -373,6 +374,7 @@ function Cockpit({
                     view={view}
                     botId={bot.id}
                   />
+                  <LooksAtLog project={project} view={view} botId={bot.id} />
                   <PastTests project={project} view={view} botId={bot.id} />
                 </>
               )}

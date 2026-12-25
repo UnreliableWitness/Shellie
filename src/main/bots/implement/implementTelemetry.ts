@@ -55,6 +55,8 @@ function finished(
   const at = now.rounds.length - 1;
   const [a, b] = [was.rounds.at(at), now.rounds.at(at)];
   if (!a || !b) return null;
+  if (now.looked && !was.looked)
+    return { step: 'look', outcome: now.looked.came };
   const looked = now.understanding;
   if (looked?.came && !was.understanding?.came)
     return { step: 'understand', outcome: looked.came };

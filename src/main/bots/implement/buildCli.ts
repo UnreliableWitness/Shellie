@@ -40,8 +40,29 @@ export type BuildAgentCall = {
       timeLeftMs: number;
     }
   /** `work`: where the reviewer stands, a sibling of `out` that holds the item and the diffs. Always a new session. */
-  | { kind: 'review'; work: string }
+  | {
+      kind: 'review';
+      work: string;
+      /**
+       * It looks at the log of the running app instead: with this one way to read it, and without a tool that writes. Its
+       * report is its last word.
+       */
+      look?: LookWay;
+    }
 );
+
+/** Where an agent reads through Shellie (`lookServer.ts`). */
+export type LookWay = { url: string; headers: { authorization: string } };
+
+/** What the report of a call is known by. */
+export type ReportKind = 'build' | 'review' | 'look';
+export const reportKind = (o: BuildAgentCall): ReportKind =>
+  o.kind === 'review' && o.look ? 'look' : o.kind;
+const REPORT_HAS: Record<ReportKind, string> = {
+  build: 'result',
+  review: 'criteria',
+  look: 'found',
+};
 
 /** An agent that is to be started. */
 export type Started = {
@@ -181,10 +202,7 @@ function fencedBlocks(text: string): string[] {
 }
 
 /** The last JSON in a text that looks like the report of this kind of call: fenced, else the whole of the text. */
-export function lastReport(
-  text: string,
-  kind: 'build' | 'review',
-): string | null {
+export function lastReport(text: string, kind: ReportKind): string | null {
   const whole = text.slice(
     Math.max(text.indexOf('{'), 0),
     text.lastIndexOf('}') + 1,
@@ -193,7 +211,7 @@ export function lastReport(
     [whole, ...fencedBlocks(text)].findLast((c) => {
       try {
         const r = obj(JSON.parse(c));
-        return r !== null && (kind === 'build' ? 'result' : 'criteria') in r;
+        return r !== null && REPORT_HAS[kind] in r;
       } catch {
         return false;
       }
