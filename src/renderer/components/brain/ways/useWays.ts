@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
+import type { Lesson } from '../../../../shared/lessons';
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { useWindowHidden } from '../../../hooks/useWindowHidden';
@@ -23,6 +24,17 @@ export function useWays(brainId: string, on: boolean, shown = true) {
   );
 }
 export type Ways = ReturnType<typeof useWays>;
+
+/** What tasks taught and waits for a person's yes, read again when the brain changes. */
+export function useLessons(brainId: string, on: boolean): Lesson[] {
+  const { value } = useBrainQuery(
+    on ? () => api().invoke('brain:lessons:list', brainId) : null,
+    brainId,
+    useWindowHidden(),
+  );
+  return value ?? NO_LESSONS;
+}
+const NO_LESSONS: Lesson[] = [];
 
 /**
  * How many rows wait for a look, for the tab: from the ways themselves while the tab is `shown`, else from main, which

@@ -84,6 +84,9 @@ import {
 import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
 import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
 import { createLinkActions } from './links/linkActions';
+import type { LessonStore } from './lessons/LessonStore';
+import { keepLesson, LESSON_BUSY } from './lessons/lessonPages';
+import { LESSON_PARTS, LessonWordsSchema } from '../../shared/lessons';
 import { createWaysActions, type WaysDeps } from './ways/training';
 import { SKILLS_NOT_READY } from '../../shared/pageLinks';
 import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
@@ -139,7 +142,11 @@ import {
 import { brainActivity, forgetBrainActivity } from './activity';
 import { keptAtHead } from './atHead';
 import { getInstallId } from '../installId';
-import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
+import {
+  LESSON_KEPT_MESSAGE,
+  INDEX_MESSAGE,
+  VERIFIED_PREFIX,
+} from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
 import {
@@ -334,6 +341,8 @@ type BrainChannels =
   | 'brain:ways:stop'
   | 'brain:ways:accept'
   | 'brain:ways:forget'
+  | 'brain:lessons:list'
+  | 'brain:lessons:answer'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -541,6 +550,8 @@ export type BrainHandlerDeps = {
   >;
   /** Learning ways of working from the sessions on this computer; absent: its channels are off. */
   ways?: WaysDeps;
+  /** What finished work taught and waits for a yes; absent: nothing waits. */
+  lessons?: LessonStore;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
   /**
@@ -2153,6 +2164,46 @@ export function createBrainHandlers(
     'brain:ways:accept': (id, keep, drop) =>
       onWays(id, (w, b) => w.accept(b, keep, drop)),
     'brain:ways:forget': (id) => onWays(id, (w, b) => w.forget(b)),
+    'brain:lessons:list': async (id) => {
+      const b = brainOf(id);
+      await d.lessons?.load();
+      return d.lessons?.waiting(b.id) ?? [];
+    },
+    'brain:lessons:answer': async (id, lessonId, keep) => {
+      const b = live(id);
+      await d.lessons?.load();
+      const it = d.lessons?.waiting(id).find((l) => l.id === lessonId);
+      // Answered before, in another window.
+      if (!d.lessons || !it) return;
+      const words = keep === null ? null : LessonWordsSchema.parse(keep);
+      if (words) {
+        // A job's lock is only taken once it writes; its own change must not go into this commit.
+        if (d.runner.running(id)) throw new Error(LESSON_BUSY);
+        const at = now();
+        await keepLesson(b.path, words, {
+          today: dayKey(at),
+          at: at.toISOString(),
+          from: it.from,
+          repository: it.repository,
+          commit: (what) =>
+            commitJobOutput(
+              d.git,
+              b.path,
+              what === 'outside' ? OUTSIDE_EDIT_MESSAGE : LESSON_KEPT_MESSAGE,
+              b.name,
+              { onlyForPages: isFolderHome(b.sharing) },
+            ),
+        });
+      }
+      await d.lessons.answered(id, lessonId, words === null);
+      d.event('brain.lesson', {
+        action: words ? 'kept' : 'leftOut',
+        reworded:
+          !!words &&
+          LESSON_PARTS.some((k) => oneLine(words[k]) !== oneLine(it[k])),
+      });
+      changed(id);
+    },
     'brain:links:view': (id) => {
       const b = brainOf(id);
       return links.view(id, b.path, linkReady(b));

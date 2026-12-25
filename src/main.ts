@@ -53,6 +53,7 @@ import {
   brainTaskId,
   projectReady,
   type Brain,
+  lessonsReady,
   ownReady,
   usesReady,
   waysReady,
@@ -111,6 +112,8 @@ import { createWaysDigestHook } from './main/brain/ways/digest';
 import { createFigures } from './main/brain/ways/figures';
 import { maskFor } from './main/sessions/workDigest';
 import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
+import { LessonStore } from './main/brain/lessons/LessonStore';
+import { lessonsAsk } from './main/brain/lessons/lessonPages';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -1635,6 +1638,8 @@ async function boot(): Promise<void> {
     });
     // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
     const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
+    // What that same read says the work taught, until a person says yes or no.
+    const lessonStore = new LessonStore(path.join(userData, 'lessons.json'));
     const workTurns = workTurnsOf({
       claudeFile: (id) => findClaudeSessionFile(id),
       opencode: (ids) =>
@@ -1732,6 +1737,27 @@ async function boot(): Promise<void> {
       ownReady: (id) => {
         const b = brains.get(id);
         return !!b && ownReady(b);
+      },
+      lessons: {
+        store: lessonStore,
+        ask: async (w) => {
+          const b = brains.get(w.brainId);
+          if (!b || !lessonsReady(b)) return null;
+          const worked = store.state.repos.filter((r) =>
+            w.repoIds.includes(r.id),
+          );
+          return lessonsAsk(
+            b.path,
+            await Promise.all(
+              worked.map(async (r) => ({
+                name: r.name,
+                remoteUrl: await git
+                  .remoteUrl(r.path, 'origin')
+                  .catch(() => null),
+              })),
+            ),
+          );
+        },
       },
       comments: workComments({
         task: taskOf,
@@ -2668,6 +2694,7 @@ async function boot(): Promise<void> {
         runLog,
         ontology: ontologyPass,
         ways: waysTraining,
+        lessons: lessonStore,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,

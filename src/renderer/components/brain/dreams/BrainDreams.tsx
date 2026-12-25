@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { KeeperProposalView } from '../../../../shared/botView';
+import type { Lesson } from '../../../../shared/lessons';
 import { useBotsState } from '../../bots/useBots';
 import { DreamsOverview } from '../../dreams/DreamsOverview';
 import { useDreamsState } from '../../dreams/useDreams';
@@ -16,7 +17,7 @@ const KINDS: { kind: Kind; label: string; title: string; says: string }[] = [
     kind: 'know',
     label: 'Something to know',
     title: 'Something the brain should know',
-    says: 'Pages, decisions and places where documents disagree. What you keep goes into the brain.',
+    says: 'What a task taught, pages, decisions and places where documents disagree. What you keep goes into the brain.',
   },
   {
     kind: 'ways',
@@ -35,16 +36,19 @@ const KINDS: { kind: Kind; label: string; title: string; says: string }[] = [
 /**
  * The brain's Dreams tab: everything Shellie concluded from finished work and a person decides about, by kind and one
  * at a time, then how dreaming stands. `project`: the connection whose dreams come to this brain; null for a brain that
- * is not its project's, which has only ways to look at.
+ * is not its project's, which has only what its tasks showed to look at.
  */
 export function BrainDreams({
   brainId,
   project,
+  lessons,
   ways,
   shown,
 }: {
   brainId: string;
   project: string | null;
+  /** What tasks taught and waits here for a yes. */
+  lessons: Lesson[];
   ways: Ways;
   /** The tab is in front. */
   shown: boolean;
@@ -63,8 +67,11 @@ export function BrainDreams({
   /** All of a kind, and how many of those a person has still to decide about. */
   const counts: Record<Kind, { all: number; open: number }> = {
     know: {
-      all: keeper.length + know.length,
-      open: keeper.length + know.filter((i) => !isDecided(i, kept)).length,
+      all: lessons.length + keeper.length + know.length,
+      open:
+        lessons.length +
+        keeper.length +
+        know.filter((i) => !isDecided(i, kept)).length,
     },
     ways: {
       all: proposals.rows.length + proposals.removed.length,
@@ -130,11 +137,13 @@ export function BrainDreams({
           onDone={toBody}
         />
       )}
-      {kind && kind.kind !== 'ways' && project !== null && (
+      {kind && kind.kind !== 'ways' && (
         <ProposalQueue
           key={kind.kind}
           title={kind.title}
+          brainId={brainId}
           project={project}
+          lessons={kind.kind === 'know' ? lessons : undefined}
           keeper={kind.kind === 'know' ? keeper : []}
           items={kind.kind === 'know' ? know : rules}
           onDone={toBody}

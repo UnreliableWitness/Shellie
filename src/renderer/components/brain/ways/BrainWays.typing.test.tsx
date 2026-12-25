@@ -79,7 +79,7 @@ const Host = () => {
         onLook={() => undefined}
         onUpdateSkills={() => undefined}
       />
-      <BrainDreams brainId="b1" project={null} ways={ways} shown />
+      <BrainDreams brainId="b1" project={null} lessons={[]} ways={ways} shown />
     </>
   );
 };

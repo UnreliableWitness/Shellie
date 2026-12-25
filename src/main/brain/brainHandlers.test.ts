@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
 import { updateConflicts } from './conflicts';
+import { LessonStore } from './lessons/LessonStore';
+import { LESSON_BUSY, LESSON_EMPTY } from './lessons/lessonPages';
 import { WaysQueue } from './ways/WaysQueue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunInput } from './runRecorder';
@@ -47,6 +49,7 @@ import {
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
+import { parsePage } from './pages';
 import { acquireLock, releaseLock } from './state';
 import { brainHealth } from './health';
 import { isBrainFolder, scaffoldBrain } from './scaffold';
@@ -479,6 +482,92 @@ describe('brain handlers', () => {
       }).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(PrivateMessageError);
       expect(e).toMatchObject({ publicMessage: PROJECT_FAILED_PUBLIC });
+    });
+  });
+
+  describe('what finished work taught', () => {
+    const FOUND = {
+      title: 'Times are local: always',
+      rule: 'Read the time as local time.',
+      happened: 'Parcels came too early.',
+      cause: '',
+      fix: '',
+      repository: 'wiki/shellie-repo-shop.md',
+    };
+    const withLesson = async () => {
+      const store = new LessonStore(path.join(userData, 'lessons.json'));
+      h = createBrainHandlers({ ...deps, lessons: store });
+      const v = await h['brain:create'](NEW);
+      await store.add(
+        v.id,
+        { work: 'item-7', from: 'Orders', at: '2026-12-25T09:00:00.000Z' },
+        [FOUND, { ...FOUND, title: 'Another' }],
+      );
+      return { v, store, ids: store.waiting(v.id).map((l) => l.id) };
+    };
+    const lessonPages = async (dir: string) =>
+      (await fs.readdir(path.join(dir, 'wiki'))).filter((f) =>
+        f.startsWith('lesson-'),
+      );
+
+    it('becomes a page in a commit of its own on a yes, with the words the person made of it', async () => {
+      const { v, store, ids } = await withLesson();
+      await h['brain:lessons:answer'](v.id, ids[0], {
+        ...FOUND,
+        rule: 'Read it as local time,\nalways.',
+      });
+      const [name] = await lessonPages(v.path);
+      expect(name).toMatch(
+        /^lesson-\d{4}-\d\d-\d\d-times-are-local-always\.md$/,
+      );
+      const page = parsePage(
+        `wiki/${name}`,
+        await fs.readFile(path.join(v.path, 'wiki', name), 'utf8'),
+      );
+      expect(page.title).toBe(FOUND.title);
+      expect(page.summary).toBe('Read it as local time, always.');
+      const text = await fs.readFile(path.join(v.path, 'wiki', name), 'utf8');
+      expect(text).toContain(
+        'livesInRepository:\n  - wiki/shellie-repo-shop.md',
+      );
+      expect(text).toContain('## What happened\n\nParcels came too early.');
+      expect(text).not.toContain('## Cause');
+      expect(sh(v.path, 'log', '-1', '--format=%s').trim()).toBe(
+        'Brain: lesson kept',
+      );
+      expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
+      expect(
+        await fs.readFile(path.join(v.path, 'index.md'), 'utf8'),
+      ).toContain(name);
+      expect((await h['brain:lessons:list'](v.id)).map((l) => l.id)).toEqual([
+        ids[1],
+      ]);
+      expect(store.leftOut(v.id)).toEqual([]);
+      // Answered again, in another window: nothing more.
+      await h['brain:lessons:answer'](v.id, ids[0], FOUND);
+      expect(await lessonPages(v.path)).toHaveLength(1);
+    });
+
+    it('writes nothing on a no, and remembers it', async () => {
+      const { v, store, ids } = await withLesson();
+      const head = sh(v.path, 'rev-parse', 'HEAD');
+      await h['brain:lessons:answer'](v.id, ids[0], null);
+      expect(sh(v.path, 'rev-parse', 'HEAD')).toBe(head);
+      expect(store.leftOut(v.id)).toEqual([FOUND.title]);
+    });
+
+    it('waits on when it cannot be kept: no rule, a secret, or a job that holds the brain', async () => {
+      const { v, store, ids } = await withLesson();
+      const keep = (over: object) =>
+        h['brain:lessons:answer'](v.id, ids[0], { ...FOUND, ...over });
+      await expect(keep({ rule: ' ' })).rejects.toThrow(LESSON_EMPTY);
+      await expect(keep({ fix: `ghp_${'a1B2'.repeat(9)}` })).rejects.toThrow(
+        /secret/,
+      );
+      await acquireLock(v.path);
+      await expect(keep({})).rejects.toThrow(LESSON_BUSY);
+      expect(store.waiting(v.id)).toHaveLength(2);
+      expect(await lessonPages(v.path)).toEqual([]);
     });
   });
 

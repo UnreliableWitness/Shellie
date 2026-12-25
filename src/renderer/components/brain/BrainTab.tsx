@@ -315,7 +315,8 @@ export function BrainTab({
                 <span className="muted small">
                   A specification, an e-mail, a meeting transcript. The brain
                   turns it into pages the next task can use. When you finish
-                  this task, Shellie also offers to save its lessons.
+                  this task, Shellie can dream about it: it proposes what is
+                  worth keeping, and you decide.
                 </span>
               </div>
               <div className="brain-guide-add-actions">

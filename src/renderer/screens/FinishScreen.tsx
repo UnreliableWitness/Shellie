@@ -28,7 +28,7 @@ import { blankPrDraft, prDraftBusy, type PrDraft } from '../../shared/prDraft';
 import { eur, plural } from '../format';
 import { useTaskUsage } from '../hooks/useTaskUsage';
 import { useTaskBrain } from '../hooks/useBrains';
-import { waysReady, type BrainView } from '../../shared/brain';
+import { lessonsReady, waysReady, type BrainView } from '../../shared/brain';
 import { trackBrain } from '../components/brain/brainActions';
 import { TimeSpentSection } from '../components/TimeSpentSection';
 import { useEstimateHours } from '../hooks/useEstimateHours';
@@ -184,7 +184,7 @@ function CloseTerminalsOption({
 }
 
 /**
- * "Learn from how I worked": ticked unless this project's last Finish left it unticked; never ticked, and not offered,
+ * "Dream about this task": ticked unless this project's last Finish left it unticked; never ticked, and not offered,
  * when the brain's skills do not know ways of working. `save` keeps the choice, when Finish is pressed.
  */
 function useLearnWays(brain: BrainView | null) {
@@ -193,6 +193,8 @@ function useLearnWays(brain: BrainView | null) {
   const learn = offered && (choice ?? !readWaysOff(brain.connectionId));
   return {
     offered,
+    /** Its skills also say what the task taught. */
+    lessons: brain !== null && lessonsReady(brain),
     learn,
     /** What Finish is told: also a no, which is not the same as not being asked. */
     answer: offered ? { learnWays: learn } : {},
@@ -204,21 +206,17 @@ function useLearnWays(brain: BrainView | null) {
 }
 
 /**
- * What a Finish can give the brain: two captures, each tracked the first time it is ticked (`help` adds a line under
- * each), and learning from how the task went.
+ * What a Finish can give the brain: a capture of task.md, tracked when it is ticked (`help` adds a line under it), and
+ * a dream about the task.
  */
 function BrainCaptureOptions({
   taskMd,
-  lessons,
   onTaskMd,
-  onLessons,
   ways,
   help = false,
 }: {
   taskMd: boolean;
-  lessons: boolean;
   onTaskMd: (checked: boolean) => void;
-  onLessons: (checked: boolean) => void;
   ways: ReturnType<typeof useLearnWays>;
   help?: boolean;
 }) {
@@ -240,23 +238,6 @@ function BrainCaptureOptions({
           Adds this task&apos;s task.md as a source and runs a capture.
         </div>
       )}
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={lessons}
-          onChange={(e) => {
-            if (e.target.checked) trackBrain('lessons-option');
-            onLessons(e.target.checked);
-          }}
-        />
-        Save what this task taught into the brain
-      </label>
-      {help && (
-        <div className="muted small">
-          A digest of this task&apos;s Claude sessions becomes a source and the
-          brain writes lesson pages from it.
-        </div>
-      )}
       {ways.offered && (
         <>
           <label className="checkbox">
@@ -265,12 +246,12 @@ function BrainCaptureOptions({
               checked={ways.learn}
               onChange={(e) => ways.setLearn(e.target.checked)}
             />
-            Learn from how I worked
+            Dream about this task
           </label>
           <div className="muted small">
-            The brain&apos;s agent reads what you asked your agent in this task
-            and keeps the habits that helped, in general words. Your own words
-            are not kept in the brain.
+            {ways.lessons
+              ? 'Shellie looks back at the sessions and proposes what the brain should keep: something to know, or a way of working. You decide.'
+              : 'Shellie looks back at the sessions and proposes ways of working for the brain. You decide. Update the brain’s skills in its settings and it also proposes things to know.'}
           </div>
         </>
       )}
@@ -291,7 +272,6 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const [closeTerminals, setCloseTerminals] = useState(true);
   const [removeFolder, setRemoveFolder] = useState(false);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
-  const [captureLessons, setCaptureLessons] = useState(false);
   const ways = useLearnWays(brain);
   const [busy, setBusy] = useState(false);
   useEscape(back);
@@ -308,7 +288,6 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
         removeWorktree: removeFolder,
         deleteBranch: false,
         ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
-        ...(brain && captureLessons ? { captureLessons: true } : {}),
         ...ways.answer,
       });
       return true;
@@ -348,9 +327,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
           {brain && (
             <BrainCaptureOptions
               taskMd={captureTaskMd}
-              lessons={captureLessons}
               onTaskMd={setCaptureTaskMd}
-              onLessons={setCaptureLessons}
               ways={ways}
             />
           )}
@@ -386,7 +363,6 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const [deleteBranch, setDeleteBranch] = useState(true);
   const brain = useTaskBrain(taskId);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
-  const [captureLessons, setCaptureLessons] = useState(false);
   const ways = useLearnWays(brain);
   const [busy, setBusy] = useState(false);
   const [checksFailed, setChecksFailed] = useState<string | null>(null);
@@ -715,7 +691,6 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           ...(discards || unsavedError ? { confirmDiscardUnsaved: true } : {}),
           ...options,
           ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
-          ...(brain && captureLessons ? { captureLessons: true } : {}),
           ...ways.answer,
           ...(Object.keys(prSummaries).length > 0 ? { prSummaries } : {}),
           ...(!withoutTime && time && bookValue !== null
@@ -1235,9 +1210,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           {brain && (
             <BrainCaptureOptions
               taskMd={captureTaskMd}
-              lessons={captureLessons}
               onTaskMd={setCaptureTaskMd}
-              onLessons={setCaptureLessons}
               ways={ways}
               help
             />

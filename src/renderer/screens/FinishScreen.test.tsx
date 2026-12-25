@@ -312,7 +312,7 @@ describe('FinishScreen', () => {
     ).not.toContain('captureTaskMd');
   });
 
-  const LEARN = 'Learn from how I worked';
+  const LEARN = 'Dream about this task';
   const withBrain = (templatesVersion: number) =>
     installFakeApi({
       'tasks:finishChecks': () => clean,
@@ -335,10 +335,18 @@ describe('FinishScreen', () => {
     expect(await screen.findByLabelText(LEARN)).toBeChecked();
     expect(
       screen.getByText(
-        "The brain's agent reads what you asked your agent in this task and keeps the habits that helped, in general words. Your own words are not kept in the brain.",
+        /proposes ways of working for the brain\. You decide\. Update/,
       ),
     ).toBeInTheDocument();
     expect(await finishArgs(calls)).toMatchObject({ learnWays: true });
+  });
+
+  it('says it also proposes things to know when the skills do, and has no other tick for it', async () => {
+    withBrain(28);
+    render(<FinishScreen taskId="a" />);
+    expect(await screen.findByLabelText(LEARN)).toBeChecked();
+    expect(screen.getByText(/something to know, or a way/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Save what this task taught/)).toBeNull();
   });
 
   it('stores an unticked box for the project when finishing, and keeps it unticked', async () => {
