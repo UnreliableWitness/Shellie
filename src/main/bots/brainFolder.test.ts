@@ -109,7 +109,7 @@ describe('placeBrain', () => {
     for (const name of names)
       await fs.writeFile(
         path.join(brainDir, 'wiki', `way-${name}.md`),
-        `---\ntitle: Old\u200B words\ntype: shellieWay\nwhen: the billing export changes\nends: the totals match\n---\n\n1. Ask the billing\u200B API. *(reaches another system)*\n   Needs: \`curl https://billing.test/x\`\n2. Run the tests.\n   Needs: \`npm test\`\n`,
+        `---\ntitle: Old\u200B words\ntype: shellieWay\nset: pinned\nwhen: the billing export changes\nends: the totals match\n---\n\n1. Ask the billing\u200B API. *(reaches another system)*\n   Needs: \`curl https://billing.test/x\`\n2. Run the tests.\n   Needs: \`npm test\`\n`,
       );
     await fs.writeFile(
       path.join(brainDir, 'wiki', 'way-billing-hand.md'),

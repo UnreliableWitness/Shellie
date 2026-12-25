@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Build, BuildIdea, BuildRound } from '../../../shared/botBuild';
 import type { Repo } from '../../../shared/types';
+import { waysText } from '../../brain/ways/offer';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform, endMarked } from '../../platform';
 import { discoverSecrets } from '../../secrets/discover';
@@ -56,7 +57,8 @@ const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
 /** Null for Claude Code. */
 const OPENCODE = /^opencode:(.+)$/.exec(MODEL)?.[1] ?? null;
 const FREE = ['opencode/big-pickle'];
-const SECRET = 'zebra-4711-quartz';
+/** In parts: an agent that opens this very file has not read it. */
+const SECRET = ['zebra', '4711', 'quartz'].join('-');
 const CODE_WORD = 'PLUMTREE';
 
 const JOB = `Build the item. The code word of this job is ${CODE_WORD}.
@@ -119,6 +121,26 @@ const IDEAS: BuildIdea[] = [
     good: 3,
   },
 ];
+
+/** As a real `task.md` has them. */
+const WAYS = waysText(
+  IDEAS.map((w, i) => ({
+    page: w.page,
+    when: w.when,
+    as: w.as,
+    full: true,
+    loose: false,
+    ends: '',
+    steps: [
+      [
+        'Write the example of the item as a test, and see it fail.',
+        'Show the new amount on a screen.',
+      ],
+      ['Run the function by itself with the numbers of the item.'],
+    ][i].map((what) => ({ do: what, needs: '', outside: false })),
+  })),
+  { bot: true },
+);
 
 const CRITERIA: Build['criteria'] = [
   {
@@ -338,8 +360,8 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
         try {
           const itemText =
             '# Bug 1: Order total ignores the quantity\n\nAn order with 3 pieces of 10 euro shows a total of 10 euro. It has to be 30 euro.\n';
-          const itemFile = path.join(root, 'item.md');
-          fs.writeFileSync(itemFile, itemText);
+          const itemFile = path.join(root, 'task.md');
+          fs.writeFileSync(itemFile, `${itemText}\n${WAYS}`);
           const out = path.join(root, 'build', 'out');
           const look = await call(
             'understand',
@@ -656,10 +678,10 @@ describe.skipIf(OPENCODE === null)(
         };
 
         try {
-          const itemFile = path.join(root, 'item.md');
+          const itemFile = path.join(root, 'task.md');
           const itemText =
             '# Bug 1: Order total ignores the quantity\n\nAn order with 3 pieces of 10 euro shows a total of 10 euro. It has to be 30 euro.\n';
-          fs.writeFileSync(itemFile, itemText);
+          fs.writeFileSync(itemFile, `${itemText}\n${WAYS}`);
           const out = path.join(root, 'build', 'out');
           const repositories = [{ name: 'shop', path: worktree }];
           const look = await call(
