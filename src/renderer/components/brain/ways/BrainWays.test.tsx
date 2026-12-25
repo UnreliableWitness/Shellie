@@ -504,7 +504,8 @@ describe('BrainWays: the ways', () => {
     await filter('Your rules · 2');
     const moved = screen.getByRole('textbox', { name: 'Step 1: what to do' });
     expect(moved).toHaveValue('Mine');
-    expect(moved).toHaveFocus();
+    // The form of the moved row takes the cursor in an effect, which can run after the row is drawn.
+    await waitFor(() => expect(moved).toHaveFocus());
     await userEvent.type(moved, ' too');
     expect(moved).toHaveValue('Mine too');
   });

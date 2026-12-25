@@ -589,7 +589,7 @@ describe('validateOntology: existing brains', () => {
     expect(out.counts.meeting.count).toBe(1);
   });
 
-  it('2,000 generated pages with an incoming rule validate in linear time', async () => {
+  it('16,000 generated pages with an incoming rule validate in linear time', async () => {
     const { ontology, problems } = await load();
     const make = (n: number) => {
       const pages = Array.from({ length: n }, (_, i) =>
@@ -603,22 +603,26 @@ describe('validateOntology: existing brains', () => {
       pages.push(page('component-x', ''));
       return pages;
     };
-    const best = (n: number) => {
-      const pages = make(n);
-      let min = Infinity;
-      for (let r = 0; r < 7; r++) {
-        const start = performance.now();
-        const out = validateOntology(ontology, problems, pages);
-        min = Math.min(min, performance.now() - start);
-        expect(out.issues).toEqual([]);
-      }
-      return min;
+    const time = (pages: ReturnType<typeof make>) => {
+      const start = performance.now();
+      const out = validateOntology(ontology, problems, pages);
+      const ms = performance.now() - start;
+      expect(out.issues).toEqual([]);
+      return ms;
     };
-    const small = best(500);
-    const large = best(2000);
-    expect(large).toBeLessThan(2000);
-    // linear is 4 times as long, quadratic 16; best of 7 and room for a runner's noise (it measured 8.4 once)
-    expect(large).toBeLessThan(12 * Math.max(small, 1));
+    // 16 times the pages: linear is 16 times as long (measured 21), quadratic 256. The two sizes take turns, so a
+    // runner's slow moment falls on both, and the best of 9 counts. Four times the pages left too little between
+    // linear and quadratic for a runner's noise: 4.4 here, but 8.4 and 12.3 on CI, where the large size was timed
+    // after the small one.
+    const few = make(1000);
+    const many = make(16_000);
+    let small = Infinity;
+    let large = Infinity;
+    for (let r = 0; r < 9; r++) {
+      small = Math.min(small, time(few));
+      large = Math.min(large, time(many));
+    }
+    expect(large).toBeLessThan(80 * small);
   });
 });
 

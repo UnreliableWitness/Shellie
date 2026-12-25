@@ -271,15 +271,17 @@ async function sameAsLine(
   rel: string,
   line: string,
 ): Promise<boolean> {
-  try {
-    const [onDisk, inLine] = await Promise.all([
-      b.git.run(b.dir, ['hash-object', '--', rel]),
-      b.git.run(b.dir, ['rev-parse', '--verify', '--quiet', `${line}:${rel}`]),
-    ]);
-    return onDisk.trim() === inLine.trim();
-  } catch {
-    return false;
-  }
+  // Both are waited for, also when one fails (a file that is not there): Promise.all answered at the first failure
+  // and left the other git running in the brain's folder, which then could not be removed on Windows (EBUSY).
+  const [onDisk, inLine] = await Promise.allSettled([
+    b.git.run(b.dir, ['hash-object', '--', rel]),
+    b.git.run(b.dir, ['rev-parse', '--verify', '--quiet', `${line}:${rel}`]),
+  ]);
+  return (
+    onDisk.status === 'fulfilled' &&
+    inLine.status === 'fulfilled' &&
+    onDisk.value.trim() === inLine.value.trim()
+  );
 }
 
 type Aside = { from: string; to: string }[];
