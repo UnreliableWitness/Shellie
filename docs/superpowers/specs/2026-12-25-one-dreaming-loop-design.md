@@ -107,3 +107,8 @@ lessons off.
 
 **The owner's choice (2026-12-25): the one read now.** Built for lessons and ways of working; rules for a repository
 follow. What was measured before it took their place is in `docs/changes/2026-12-25-one-read-of-a-task.md`.
+
+## Release B, the second part (2026-12-25)
+
+Dreaming takes its agent, model and daily limit from the brain, on Claude Code as well as OpenCode:
+`docs/changes/2026-12-25-dreaming-follows-the-brain.md`. The last part, rules for a repository from a pinned way, follows.

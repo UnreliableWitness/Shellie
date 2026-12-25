@@ -3,6 +3,7 @@
  * file name, path, title or any text of a dream ever goes in them.
  */
 
+import { botAgentOf } from '../../shared/agentModel';
 import type {
   DreamingSettings,
   DreamJournalEntry,
@@ -16,10 +17,13 @@ import { TO_BRAIN } from './toBrain';
 /** Sends one event; main passes the telemetry client's `event`. */
 export type DreamEvent = (name: string, props: TelemetryProps) => void;
 
-/** `dream.enabled`: the kind of limit and how many repos dream. */
-export function enabledProps(s: DreamingSettings): TelemetryProps {
+/** `dream.enabled`: the agent it dreams on and how many repos dream. */
+export function enabledProps(
+  s: DreamingSettings,
+  model: string | null,
+): TelemetryProps {
   return {
-    limit: s.limit?.kind ?? 'none',
+    agent: botAgentOf(model),
     repos: Object.values(s.repos).filter((r) => r.on).length,
   };
 }

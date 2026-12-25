@@ -8,13 +8,14 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { botAgentOf } from '../../shared/agentModel';
 import {
   NO_PROGRESS,
   type AskProgress,
   type DreamAskEnded,
   type AskStep,
 } from '../../shared/askProgress';
-import { opencodeStep, progressLog } from '../ask/steps';
+import { claudeEvent, opencodeStep, progressLog } from '../ask/steps';
 import { isOpencodeModel } from '../../shared/brain';
 import {
   canSwitchOn,
@@ -28,11 +29,11 @@ import {
   DREAM_QUOTE_MAX,
   type DreamBrainPart,
   type DreamResult,
+  type DreamsWith,
   type DreamUsage,
   type DreamView,
   dreamingOf,
   pruneDreaming,
-  projectsOnModel,
   type DreamingAll,
   dreamBriefing,
   askEndedBadly,
@@ -75,6 +76,7 @@ import {
 } from './dreamGit';
 import {
   dreamCall,
+  type DreamCallDeps,
   DreamFailed,
   DreamStopped,
   RUN_GRACE_MS,
@@ -89,7 +91,6 @@ import {
   toBrainProps,
   type DreamEvent,
 } from './dreamTelemetry';
-import { hasPrice } from './limit';
 import type { OpencodeModelList } from './models';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 import { adjustPrompt } from './prompts';
@@ -122,7 +123,9 @@ const ASK = {
   empty: 'Type what should change',
   long: 'The ask is too long: at most 4 000 characters',
   dropped: 'Take the proposal back to change it',
-  untested: 'Test the dreaming model first',
+  noModel: 'The brain has no model to do this with: choose one in its settings',
+  switchedOff:
+    'Dreaming switched itself off: set it up again before you ask for a change',
   notSetUp: 'This repo is not set up to dream',
   start: 'The change could not be started',
   stopped: 'It was stopped',
@@ -295,14 +298,18 @@ export type DreamHandlerDeps = {
     GitClient,
     'run' | 'branchExists' | 'worktreeRemove' | 'worktreePrune'
   >;
-  platform: Pick<Platform, 'opencodeCommand'>;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+  /** What a Claude Code run used (`DreamCallDeps`). */
+  onUsed?: DreamCallDeps['onUsed'];
   /** The spawn helper the runner uses (main: the pty host's); it kills the process on its timeout. */
   run: typeof runWithInput;
   /** The models of every assistant message of a session and its child sessions. */
   sessionModels: (sessionId: string) => string[];
-  /** OpenCode's model list, shared with the scheduler: `dream:get` only reads what is known, `dream:test` may ask. */
-  models: Pick<OpencodeModelList, 'known' | 'get'>;
-  /** Today's dream usage of a project (`limitChecks(...).usage`). */
+  /** OpenCode's model list, for `testModel`. */
+  models: Pick<OpencodeModelList, 'get'>;
+  /** What the project's brain has dreams run on; null without a brain here. */
+  dreamsWith: (project: string) => DreamsWith | null;
+  /** What the project's brain used today, its dreams included (`limitChecks(...).usage`). */
   usage: (project: string) => DreamUsage;
   /** Every dream's folder lies in it; nothing outside it is ever removed. */
   dreamsDir: string;
@@ -319,7 +326,7 @@ export type DreamHandlerDeps = {
   /** Told what a repo's ask is doing while its run is under way (`ask:progress`). */
   progress?: (repoId: string, p: AskProgress) => void;
   now?: () => number;
-  /** `dream.enabled`, `dream.switched_off`, `dream.test`, `dream.result`, `dream.adjust`, `dream.to_brain` (`docs/telemetry.md`); none when absent. */
+  /** `dream.enabled`, `dream.switched_off`, `dream.result`, `dream.adjust`, `dream.to_brain` (`docs/telemetry.md`); none when absent. */
   event?: DreamEvent;
 };
 
@@ -331,7 +338,6 @@ export function noDreams(): DreamApi {
   return {
     handlers: {
       'dream:get': no,
-      'dream:test': no,
       'dream:save': no,
       'dream:switchOn': no,
       'dream:switchOff': no,
@@ -371,7 +377,6 @@ const REMOVED_STOP_MS = 15_000;
 export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   const now = d.now ?? Date.now;
   const event: DreamEvent = (name, props) => sendSafely(d.event, name, props);
-  let testing = false;
   // Drop, discard and open as task change the open result: one after another.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -1223,9 +1228,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             // After Stop nothing more is said of the run.
             if (a.stop.signal.aborted) return;
             // The agent's note for Shellie and the session digests lie in the data folder: not steps of the change.
-            const step = opencodeStep(line, a.cwd, {
-              quiet: [r.dataDir],
-            });
+            const step =
+              botAgentOf(a.model) === 'claude'
+                ? claudeEvent(line, a.cwd, { quiet: [r.dataDir] })?.step
+                : opencodeStep(line, a.cwd, { quiet: [r.dataDir] });
             if (step) log.step(step);
           },
           model: a.model,
@@ -1298,7 +1304,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   };
 
   /**
-   * One call with the model, as a dream makes it, in an empty folder; null when the model alone answered, else the
+   * One call with an OpenCode model, as a dream makes it, in an empty folder (a bot's model is tried so); null when the model alone answered, else the
    * fixed phrase and, when another model answered, which. The folder lies in the dreams folder, so the ledger counts
    * its usage as a dream's (never sent to the cost server).
    */
@@ -1364,57 +1370,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         console.error('[dreams] the test folder could not be removed', e),
       );
     }
-  };
-
-  /**
-   * A re-test of the project's saved model failed. Another model answered (`others`): as after a dream answered by
-   * another model, every project that dreams on the model gets the switch-off record, goes off and forgets the
-   * passed test. Any other failure: this project goes off and forgets the test, so setup asks to test the model
-   * first; no record. A running dream of a project that went off stops.
-   */
-  const retestFailed = async (
-    project: string,
-    model: string,
-    others: string[] | null,
-  ) => {
-    const s = d.scheduler();
-    if (others && s) {
-      // The scheduler's own rule, in its chain: one write, and the switch-off holds even when it cannot be recorded.
-      // A test call is no repo's.
-      await s.switchOffModel({
-        project,
-        model,
-        answered: others.join(', '),
-        repoId: '',
-      });
-      d.broadcast();
-      return;
-    }
-    // Before the scheduler started the dream store is not loaded: no record, the settings hold on their own.
-    const affected = others
-      ? [
-          ...new Set([
-            project,
-            ...projectsOnModel(d.settings.get().dreaming, model),
-          ]),
-        ]
-      : [project];
-    let wasOn = false;
-    for (const p of affected) {
-      const { before } = await saveDreaming(p, (cur) =>
-        // Still the model that was tested: a new pick saved meanwhile is left alone.
-        cur.model !== model
-          ? cur
-          : { ...cur, enabled: false, testedModel: null },
-      );
-      wasOn ||= before.enabled;
-      s?.stopDream(p);
-    }
-    if (wasOn)
-      event('dream.switched_off', {
-        by: others ? 'wrong-model' : 'test-failed',
-      });
-    d.broadcast();
   };
 
   const usageNow = (project: string): DreamUsage => {
@@ -1494,6 +1449,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       phrased('Dreams could not be read', async (): Promise<DreamView> => {
         const project = projectOf(connectionId);
         const settings = dreamingOf(d.settings.get().dreaming, project);
+        const by = d.dreamsWith(project);
         const st = status(project);
         // The project's repos, and a repo without a project that still has something to review.
         const shown = d.repos().flatMap((r) => {
@@ -1526,9 +1482,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         );
         return {
           settings,
-          // Never asked here: only what the scheduler or another screen already read.
-          models: d.models.known(),
-          euroLimitOffered: settings.model !== null && hasPrice(settings.model),
+          with: by,
           usage: usageNow(project),
           waiting: st?.wait ?? null,
           next: st?.next ?? null,
@@ -1549,55 +1503,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         };
       }),
 
-    'dream:test': async (connectionId, model) => {
-      if (testing) return { ok: false, message: 'A test is already running' };
-      testing = true;
-      let ok = false;
-      try {
-        const project = projectOf(connectionId);
-        const listed = async (fresh: boolean) =>
-          (await d.models.get(fresh))?.includes(model) ?? false;
-        const failure =
-          typeof model !== 'string' ||
-          !isOpencodeModel(model) ||
-          !((await listed(false)) || (await listed(true)))
-            ? { message: `${String(model)} is not available in OpenCode` }
-            : await testCall(model, project);
-        if (failure) {
-          // A failed re-test of the dreaming model is not ignored: the next dream would spend a whole run first.
-          if (dreamingOf(d.settings.get().dreaming, project).model === model)
-            await phrased(SETTINGS_FAILED, () =>
-              retestFailed(project, model, failure.others ?? null),
-            );
-          return { ok: false, message: failure.message };
-        }
-        const { before } = await phrased(SETTINGS_FAILED, () =>
-          saveDreaming(project, (cur) => ({
-            ...cur,
-            model,
-            testedModel: model,
-            // A new model is confirmed again before it dreams.
-            enabled: cur.model === model ? cur.enabled : false,
-          })),
-        );
-        // A dream still running on the old model stops with it.
-        if (before.enabled && before.model !== model)
-          d.scheduler()?.stopDream(project);
-        d.broadcast();
-        ok = true;
-        return { ok: true };
-      } catch (e) {
-        console.error('[dreams] the test could not be run', e);
-        return {
-          ok: false,
-          message: e instanceof Refusal ? e.message : TEST_FAILED,
-        };
-      } finally {
-        testing = false;
-        event('dream.test', { ok });
-      }
-    },
-
     'dream:save': (connectionId, next, acknowledged) =>
       phrased(SETTINGS_FAILED, async () => {
         const project = projectOf(connectionId);
@@ -1614,8 +1519,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const merged: DreamingSettings = {
             ...parsed.data,
             enabled: prev.enabled,
-            model: prev.model,
-            testedModel: prev.testedModel,
             repos: Object.fromEntries(named),
           };
           if (
@@ -1649,6 +1552,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         );
         if (reason)
           throw refuse(`Dreaming cannot be switched on yet: ${reason}`);
+        const by = d.dreamsWith(project);
+        if (by === null) throw refuse('This project has no brain here');
+        if (by.model === null)
+          throw refuse("Choose a model in the brain's settings first");
         if (acknowledged !== true) throw refuse('Tick the box first');
         let on: DreamingSettings | null = null;
         await started().switchOn(project, async () => {
@@ -1660,7 +1567,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             return { ...confirmedBrains(cur), enabled: true };
           }));
         });
-        if (on) event('dream.enabled', enabledProps(on));
+        if (on) event('dream.enabled', enabledProps(on, by.model));
         d.broadcast();
         return dreamingOf(d.settings.get().dreaming, project);
       }),
@@ -1734,7 +1641,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           if (asks.has(repoId)) throw refuse(ASK.running);
           const repo = repoOf(repoId);
           if (!repo) throw refuse(ASK.start);
-          // The project's dream model, tested: after a switch-off for another model's answer no ask runs on it.
+          // On the brain's model, as a dream: after a switch-off for another model's answer no ask runs on it.
           const s =
             repo.connectionId === null
               ? null
@@ -1742,8 +1649,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const folders = brain ? brainFoldersOf(repo) : foldersOf(repo);
           if (!s || repo.connectionId === null || folders.length === 0)
             throw refuse(ASK.notSetUp);
-          if (s.model === null || s.testedModel !== s.model)
-            throw refuse(ASK.untested);
+          if (d.store.switchedOff(repo.connectionId))
+            throw refuse(ASK.switchedOff);
+          const model = d.dreamsWith(repo.connectionId)?.model ?? null;
+          if (model === null) throw refuse(ASK.noModel);
           // Before any git: the record must be the dream's own, and its worktree there to work in. A brain proposal's
           // run starts in the repo's worktree when it is there (to check pages against the code), else in the brain's.
           const { dir, worktree } = await checked(repoId, r);
@@ -1762,7 +1671,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             ask: text,
             ...(about === '' ? {} : { quote: about }),
             project: repo.connectionId,
-            model: s.model,
+            model,
             folders,
             brain,
             cwd,

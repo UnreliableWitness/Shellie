@@ -6,7 +6,8 @@ import {
   SettingsCategory,
 } from '../../components/settings/SettingRow';
 import { useStore } from '../../store';
-import { limitLabel } from '../../components/dreams/folders';
+import { modelWords } from '../../components/dreams/dreamWords';
+import { spacedNumber } from '../../components/dreams/folders';
 
 const stateLine = (v: DreamView): string => {
   if (v.settings.enabled) return 'Dreaming is on';
@@ -39,12 +40,10 @@ export function DreamingSection({
           <div className="conn-form">
             <span>{stateLine(view)}</span>
             <span>
-              Model:{' '}
-              <span className="mono">
-                {view.settings.model ?? 'Not chosen'}
-              </span>
+              {view.with
+                ? `Runs on the ${view.with.brainName} brain's agent, model and daily limit: ${modelWords(view) || 'no model chosen'}, ${spacedNumber(view.with.perDay)} tokens a day.`
+                : 'This project has no brain here, and dreams need one.'}
             </span>
-            <span>Limit: {limitLabel(view.settings.limit)}</span>
             <div className="actions">
               <button
                 type="button"

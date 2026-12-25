@@ -174,13 +174,19 @@ describe('nowLine and waitLine', () => {
     ['active', 'Waiting until you are away'],
     ['agents-busy', 'Waiting: an agent is working'],
     ['battery', 'Waiting for mains power'],
-    ['limit', "Today's limit reached"],
+    ['limit', "Waiting: the brain has too little of today's limit left"],
     ['model-missing', `${MODEL} is not available in OpenCode`],
     ['nothing-ready', 'Nothing new to dream about'],
     ['running-elsewhere', 'Another project is dreaming'],
   ] as const)('%s', (waiting, line) => {
     expect(nowLine(viewOf({ waiting }), NOW)).toBe(line);
-    expect(waitLine(waiting, MODEL)).toBe(line);
+    expect(waitLine(waiting, viewOf().with)).toBe(line);
+  });
+  it('says that a model is missing when the brain names none', () => {
+    const by = { ...viewOf().with!, model: null };
+    expect(waitLine('model-missing', by)).toBe(
+      "Waiting for a model: the brain's settings name none",
+    );
   });
   it('never says nothing before the first check', () =>
     expect(nowLine(viewOf({ waiting: null }), NOW)).not.toBe(''));
@@ -245,48 +251,39 @@ describe('navLine', () => {
       model: `${MODEL} · 4 min`,
       tone: 'active',
     }));
-  it('on with no limit', () =>
+  it('names Claude Code with its model', () =>
     expect(
-      navLine(viewOf({ settings: settings({ limit: { kind: 'none' } }) })),
-    ).toEqual({ line: 'Dreams on · no limit', model: MODEL, tone: 'warn' }));
+      navLine(
+        viewOf({ with: { ...viewOf().with!, model: 'claude-code:sonnet' } }),
+      ).model,
+    ).toBe('Claude Code · Sonnet'));
 });
 
 describe('usageText', () => {
-  const usage = (
-    tokens: number,
-    eur: number | null,
-    limit = settings().limit,
-  ) =>
+  const usage = (tokens: number, perDay = 5_000_000) =>
     usageText(
       viewOf({
-        usage: { day: 'd', tokens, eur },
-        settings: settings({ limit }),
+        usage: { day: 'd', tokens, eur: 0 },
+        with: { ...viewOf().with!, perDay },
       }),
     );
   it('tokens in millions when both are large', () =>
-    expect(usage(1_200_000, 0)).toEqual({
+    expect(usage(1_200_000)).toEqual({
       text: '1.2 of 5 million tokens',
       percent: 24,
     }));
   it('spaced whole numbers when one is small', () =>
-    expect(usage(90_000, 0, { kind: 'tokens', perDay: 500_000 })).toEqual({
+    expect(usage(90_000, 500_000)).toEqual({
       text: '90 000 of 500 000 tokens',
       percent: 18,
     }));
-  it('euros', () =>
-    expect(usage(0, 0.4, { kind: 'eur', perDay: 2 })).toEqual({
-      text: '€ 0.40 of € 2.00',
-      percent: 20,
-    }));
-  it('an unmeasurable spend has no bar', () =>
-    expect(usage(0, null, { kind: 'eur', perDay: 2 }).percent).toBeNull());
-  it('no limit, no bar', () =>
-    expect(usage(1_200_000, 0, { kind: 'none' })).toEqual({
-      text: '1.2 million tokens · no limit',
-      percent: null,
-    }));
-  it('caps the bar at 100', () =>
-    expect(usage(9_000_000, 0).percent).toBe(100));
+  it('no brain, no bar', () =>
+    expect(
+      usageText(
+        viewOf({ usage: { day: 'd', tokens: 1_200_000, eur: 0 }, with: null }),
+      ),
+    ).toEqual({ text: '1.2 million tokens', percent: null }));
+  it('caps the bar at 100', () => expect(usage(9_000_000).percent).toBe(100));
 });
 
 describe('stepLine', () => {

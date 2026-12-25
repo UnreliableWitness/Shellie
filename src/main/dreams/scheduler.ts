@@ -7,13 +7,14 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { botAgentOf } from '../../shared/agentModel';
 import {
   brainTicked,
   dreamingOf,
-  projectsOnModel,
   type DreamingAll,
   type DreamRepoState,
   type DreamSwitchedOff,
+  type DreamsWith,
 } from '../../shared/dreams';
 import type { AppSettings } from '../../shared/usage';
 import { pathExists, removeTree } from '../fsRetry';
@@ -42,7 +43,7 @@ export const DREAM_TICK_MS = 60_000;
 const MATERIAL_MS = 60 * 60_000;
 /** The empty hooks folders of a sweep, inside the dreams folder; one left by a crash goes in the next sweep. */
 const SWEEP_PREFIX = '.sweep-';
-/** A test call's folder older than this is a crash's leftover (a test gives up after 2 minutes). */
+/** A bot's test call's folder older than this is a crash's leftover (a test gives up after 2 minutes). */
 const TEST_LEFT_MS = 5 * 60_000;
 /** The branch name a dream gets (`DreamRunner`): `dream/<YYYY-MM-DD>-<n>`. */
 const DREAM_BRANCH = /^dream\/\d{4}-\d{2}-\d{2}-\d+$/;
@@ -56,7 +57,7 @@ type Repo = {
 };
 
 export type DreamSchedulerDeps = {
-  /** Reads `dreaming`; writes only `enabled: false` and `testedModel: null`, after a call answered by another model. */
+  /** Reads `dreaming`; writes only `enabled: false`, after a call answered by another model. */
   settings: {
     get(): AppSettings;
     updateDreaming(fn: (current: DreamingAll) => DreamingAll): Promise<unknown>;
@@ -93,8 +94,10 @@ export type DreamSchedulerDeps = {
   brainIdOf?: (repoId: string) => string | null;
   /** The folders of every brain (archived ones too): the sweep removes the dream worktrees and branches left there. */
   brainDirs?: () => string[];
-  /** Whether the project (its connection id) has room under its own daily limit. */
-  limit: { hasRoom(project: string): boolean };
+  /** What the project's brain has dreams run on; null without a brain here. */
+  dreamsWith: (project: string) => DreamsWith | null;
+  /** Whether the project's brain has room under its daily limit; one a person asked for may use what is left. */
+  limit: { hasRoom(project: string, asked?: boolean): boolean };
   /** Sends `dream:changed`. */
   broadcast: () => void;
   now: () => number;
@@ -179,9 +182,9 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   };
   const unsubscribe = d.store.onChange(() => material.clear());
 
-  const hasRoom = (project: string): boolean => {
+  const hasRoom = (project: string, asked: boolean): boolean => {
     try {
-      return d.limit.hasRoom(project);
+      return d.limit.hasRoom(project, asked);
     } catch {
       // A usage that cannot be read leaves no room.
       return false;
@@ -253,6 +256,9 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   const projectOf = (repoId: string): string | null =>
     d.repos().find((r) => r.id === repoId)?.connectionId ?? null;
 
+  const modelOf = (project: string): string | null =>
+    d.dreamsWith(project)?.model ?? null;
+
   /** One project's facts, cheapest first; a repo's sessions only once nothing else stands in the way. */
   const decideFor = async (
     project: string,
@@ -271,10 +277,12 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       return { wait: 'no-brain' };
     // The list as known, without asking: a known list without the model says so first (the order of `nextDream`);
     // an unknown one is asked for only once the cheap checks pass, so OpenCode is not started while the owner works.
+    const model = modelOf(project);
     const listedNow = d.models.known();
     const base: ReadyInput = {
       settings: s,
-      models: listedNow ?? (s.model === null ? null : [s.model]),
+      model,
+      models: listedNow ?? (model === null ? null : [model]),
       idleSeconds: d.idleSeconds(),
       onBattery: d.onBattery(),
       agentWorking: d.agentWorking(),
@@ -285,11 +293,11 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     };
     const cheap = nextDream(base, manual);
     if ('wait' in cheap && cheap.wait !== 'nothing-ready') return cheap;
-    // At most every 10 minutes, a failed ask kept as long.
-    base.models = await d.models.get();
+    // At most every 10 minutes, a failed ask kept as long; OpenCode is not asked about Claude Code's models.
+    if (botAgentOf(model) === 'opencode') base.models = await d.models.get();
     const listed = nextDream(base, manual);
     if ('wait' in listed && listed.wait !== 'nothing-ready') return listed;
-    base.overLimit = !hasRoom(project);
+    base.overLimit = !hasRoom(project, manual !== undefined);
     if (base.overLimit) return { wait: 'limit' };
     // Only the project's own repos: one moved to another project no longer dreams for this one.
     const candidates = d.repos().filter((r) => {
@@ -350,7 +358,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   };
 
   /**
-   * Another model answered a call of `project` on `model` (a dream, or the setup's re-test with `repoId` ''): the
+   * Another model answered a call of `project` on `model` (a dream, or an ask about one of its proposals): the
    * fault is the model's, so every project that dreams on it stops, each with its own record. Run in the serial chain.
    */
   const switchOffModel = async (off: {
@@ -360,7 +368,10 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     repoId: string;
   }) => {
     const affected = [
-      ...new Set([off.project, ...projectsOnModel(all(), off.model)]),
+      ...new Set([
+        off.project,
+        ...Object.keys(all().projects).filter((p) => modelOf(p) === off.model),
+      ]),
     ];
     // The event means a project's dreaming went from on to off: a re-test can find every affected project already off.
     if (affected.some((p) => dreamingOf(all(), p).enabled))
@@ -395,9 +406,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   };
 
   /**
-   * After another model answered: saves `enabled: false` and forgets the model's passed test for each of the
-   * projects, in one write, so switching on again needs a new test. False (logged) when it could not; the next
-   * check tries again.
+   * After another model answered: saves `enabled: false` for each of the projects, in one write. False (logged) when
+   * it could not; the next check tries again.
    */
   const switchOff = async (projects: string[]): Promise<boolean> => {
     try {
@@ -409,7 +419,6 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
             next.projects[p] = {
               ...next.projects[p],
               enabled: false,
-              testedModel: null,
             };
         return next;
       });
@@ -433,8 +442,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       d.store.switchedOff(project)
     )
       return false;
-    if (!cfg || s.model === null) return false;
-    const model = s.model;
+    const model = modelOf(project);
+    if (!cfg || model === null) return false;
     const stop = new AbortController();
     const startedAt = d.now();
     let read: RunMaterial | undefined;
@@ -742,8 +751,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       });
     },
     /**
-     * Another model answered a call on `model` (the setup's re-test): as after such a dream, every project on the
-     * model is recorded and saved off, its passed test forgotten, and its running dream stops. The caller broadcasts.
+     * Another model answered a call on `model` (an ask about a proposal): as after such a dream, every project on the
+     * model is recorded and saved off, and its running dream stops. The caller broadcasts.
      */
     switchOffModel(off: {
       project: string;
@@ -791,6 +800,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     },
     status(project: string): DreamStatus {
       const s = dreamingOf(all(), project);
+      const model = modelOf(project);
       const own = new Set(
         d
           .repos()
@@ -802,7 +812,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       );
       const pick = nextDream({
         settings: s,
-        models: s.model === null ? [] : [s.model],
+        model,
+        models: model === null ? [] : [model],
         idleSeconds: Infinity,
         onBattery: false,
         agentWorking: false,

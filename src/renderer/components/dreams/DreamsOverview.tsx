@@ -5,6 +5,7 @@ import { api } from '../../api';
 import {
   dreamTaskName,
   journalLine,
+  modelWords,
   nowLine,
   openedResults,
   openResults,
@@ -17,7 +18,7 @@ import {
 import { spacedNumber } from './folders';
 import { SwitchedOffNotice } from './SwitchedOffNotice';
 import { UsageBar } from './UsageBar';
-import { ConfirmBar } from '../ui';
+import { ConfirmBar, HelpTip } from '../ui';
 import { plural } from '../../format';
 import { useStore } from '../../store';
 
@@ -211,14 +212,21 @@ function Strip({ view, now }: { view: DreamView; now: number }) {
   return (
     <section aria-label="Status" className="dream-strip">
       <div className="dream-cell">
-        <span className="muted small">Model</span>
-        <span className="mono">{view.settings.model}</span>
-        <span className="muted small">
-          through OpenCode · every call checked
-        </span>
+        <span className="muted small">Dreams with</span>
+        <span>{modelWords(view) || 'No model chosen'}</span>
+        <span className="muted small">the brain&rsquo;s agent and model</span>
       </div>
       <div className="dream-cell">
-        <span className="muted small">Today</span>
+        <span className="muted small">
+          The brain today{' '}
+          <HelpTip label="What counts here">
+            Every token the brain&rsquo;s own runs and its projects&rsquo;
+            dreams used today on this computer, text read again from the cache
+            included, against the brain&rsquo;s daily limit. A dream starts by
+            itself while at least half of the day is left, and stops when the
+            limit is reached.
+          </HelpTip>
+        </span>
         <UsageBar view={view} />
       </div>
       <div className="dream-cell">
@@ -403,8 +411,7 @@ function Repos({ view, now }: { view: DreamView; now: number }) {
   const dreamNow = async (repoId: string) => {
     try {
       const answer = await api().invoke('dream:now', repoId);
-      if ('wait' in answer)
-        note(repoId, waitLine(answer.wait, view.settings.model));
+      if ('wait' in answer) note(repoId, waitLine(answer.wait, view.with));
     } catch (e) {
       note(repoId, errorMessage(e));
     }

@@ -3,6 +3,7 @@
  * the facts. The waits are checked in the order of `Wait`; the first that holds is the answer.
  */
 
+import { claudeModelOf } from '../../shared/agentModel';
 import type {
   DreamingSettings,
   DreamRepoState,
@@ -13,7 +14,9 @@ export type Wait = DreamWait;
 
 export type ReadyInput = {
   settings: DreamingSettings;
-  /** OpenCode's model list; null when it is not known (OpenCode missing or failing). */
+  /** The model to dream with (`DreamsWith`); null when the brain names none. */
+  model: string | null;
+  /** OpenCode's model list; null when it is not known (OpenCode missing or failing). Not asked about a Claude model. */
   models: string[] | null;
   idleSeconds: number;
   onBattery: boolean;
@@ -52,6 +55,11 @@ export function backoffUntil(
     : at + BACKOFF_MS[state.failures - 1];
 }
 
+/** Whether the model can be dreamt with, as far as known: Claude Code always has its own. */
+const canUse = (model: string | null, models: string[] | null): boolean =>
+  model !== null &&
+  (claudeModelOf(model) !== null || (models?.includes(model) ?? false));
+
 const dreamtAt = (s: DreamRepoState): number =>
   s.lastDreamAt === null ? -Infinity : Date.parse(s.lastDreamAt);
 
@@ -62,8 +70,7 @@ export function nextDream(
 ): { repoId: string } | { wait: Wait } {
   const s = i.settings;
   if (!s.enabled) return { wait: 'off' };
-  if (s.model === null || !i.models?.includes(s.model))
-    return { wait: 'model-missing' };
+  if (!canUse(i.model, i.models)) return { wait: 'model-missing' };
   if (!manual) {
     if (i.idleSeconds < s.idleMinutes * 60) return { wait: 'active' };
     if (i.onBattery) return { wait: 'battery' };

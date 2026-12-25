@@ -133,6 +133,7 @@ export function opencodeStep(
 export function claudeEvent(
   line: string,
   cwd: string,
+  o: { quiet?: string[] } = {},
 ): { step?: AskStep; text?: string; reset?: true } | null {
   const e = parsed(line);
   if (!e) return null;
@@ -146,7 +147,7 @@ export function claudeEvent(
         (b as { type?: unknown }).type === 'tool_use' &&
         typeof (b as { name?: unknown }).name === 'string',
     );
-    const step = call ? stepOf(call.name, call.input, cwd) : null;
+    const step = call ? stepOf(call.name, call.input, cwd, o.quiet) : null;
     return step ? { step, reset: true } : null;
   }
   if (e.type === 'stream_event') {

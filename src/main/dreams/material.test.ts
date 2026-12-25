@@ -9,6 +9,7 @@ import {
   MAX_DREAM_TASKS,
   pickMaterial,
   readMaterialCode,
+  tasksWithin,
   writeMaterial,
   type TaskSessions,
 } from './material';
@@ -350,5 +351,11 @@ describe('writeMaterial', () => {
     const name = path.basename(files[1], '.md');
     expect(name.toLowerCase()).not.toBe('con');
     expect(name).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+});
+
+describe('tasksWithin', () => {
+  it('halves after every dream the limit stopped, down to one', () => {
+    expect([0, 1, 2, 4, 9].map(tasksWithin)).toEqual([20, 10, 5, 1, 1]);
   });
 });

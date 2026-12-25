@@ -120,11 +120,10 @@ describe('pricing', () => {
 });
 
 describe('limitChecks', () => {
-  /** Project `p1` used 500 tokens on the 20th; every other project nothing. */
-  const make = (
-    limit: Parameters<typeof limitChecks>[0]['limit'],
-    clock: { t: number },
-  ) => {
+  const NONE = { tokens: 0, eur: 0 };
+  /** `p1` and `p2` dream for brain `b1`; OpenCode has 500 tokens of `p1`'s dreams on the 20th. */
+  const make = (over: Partial<Parameters<typeof limitChecks>[0]> = {}) => {
+    const clock = { t: at(20, 10, 0) };
     const dreamTokens = vi.fn(
       (since: number, _until: number, prefix?: string) => ({
         tokens:
@@ -135,48 +134,70 @@ describe('limitChecks', () => {
     const c = limitChecks({
       reader: { dreamTokens },
       priceEur: () => 0,
-      limit,
+      dreamsWith: (p) =>
+        p === 'none'
+          ? null
+          : { brainId: 'b1', brainName: 'B', model: 'x/y', perDay: 1000 },
+      projectsOf: () => ['p1', 'p2'],
+      brainUsed: () => NONE,
+      reported: () => NONE,
       now: () => clock.t,
+      ...over,
     });
-    return { c, dreamTokens };
+    return { c, clock, dreamTokens };
   };
-  it('no limit chosen means no room', () => {
-    expect(make(() => null, { t: at(20, 10, 0) }).c.hasRoom('p1')).toBe(false);
+
+  it('has no room without a brain', () => {
+    expect(make().c.hasRoom('none', true)).toBe(false);
+    expect(make().c.overLimitFor('none', at(20, 10, 0))).toBe(true);
   });
-  it('room while under the limit, none once over', () => {
-    const clock = { t: at(20, 10, 0) };
-    expect(
-      make(() => ({ kind: 'tokens', perDay: 501 }), clock).c.hasRoom('p1'),
-    ).toBe(true);
-    expect(
-      make(() => ({ kind: 'tokens', perDay: 500 }), clock).c.hasRoom('p1'),
-    ).toBe(false);
-    expect(make(() => ({ kind: 'none' }), clock).c.hasRoom('p1')).toBe(true);
+
+  it('starts by itself while half of the day is left; one asked for may use the rest', () => {
+    const using = (tokens: number) =>
+      make({ brainUsed: () => ({ tokens, eur: 0 }) }).c;
+    // With the 500 the dreams used, half of 1000 is gone.
+    expect(using(0).hasRoom('p1')).toBe(false);
+    expect(using(499).hasRoom('p1', true)).toBe(true);
+    expect(using(500).hasRoom('p1', true)).toBe(false);
+    expect(make({ projectsOf: () => ['p2'] }).c.hasRoom('p2')).toBe(true);
   });
-  it('each project has its own limit and its own usage', () => {
-    const clock = { t: at(20, 10, 0) };
-    const { c } = make(
-      (p) => ({ kind: 'tokens', perDay: p === 'p1' ? 500 : 100 }),
-      clock,
-    );
-    expect(c.hasRoom('p1')).toBe(false);
-    expect(c.hasRoom('p2')).toBe(true);
-    expect(c.usage('p2').tokens).toBe(0);
+
+  it('adds the brain, the dreams of every project of it, and what Claude Code reported', () => {
+    const { c } = make({
+      brainUsed: (id) => ({ tokens: id === 'b1' ? 30 : 9999, eur: 0.5 }),
+      reported: (p, day) =>
+        p === 'p2' && day === '2026-11-20' ? { tokens: 7, eur: 1 } : NONE,
+    });
+    const all = { day: '2026-11-20', tokens: 537, eur: 1.5 };
+    expect(c.usage('p1')).toEqual(all);
+    expect(c.usage('p2')).toEqual(all);
+    // Without the brain's own runs, which add these themselves.
+    expect(c.dreamsToday('b1')).toEqual({ tokens: 507, eur: 1 });
   });
-  it('a run is measured against the day it started in, also after midnight', () => {
-    const clock = { t: at(20, 23, 59) };
-    const { c } = make(() => ({ kind: 'tokens', perDay: 500 }), clock);
-    const startedAt = clock.t;
+
+  it('counts a Claude Code run while it runs, until it ended', () => {
+    const { c, clock } = make();
+    c.using('p1', { tokens: 600, eur: null });
+    expect(c.usage('p1')).toMatchObject({ tokens: 1100, eur: null });
+    expect(c.overLimitFor('p1', clock.t)).toBe(true);
+    c.using('p1', null);
+    expect(c.usage('p1').tokens).toBe(500);
+    expect(c.overLimitFor('p1', clock.t)).toBe(false);
+  });
+
+  it('measures a run against the day it started in, also after midnight', () => {
+    const { c, clock } = make({
+      brainUsed: (_id, t) => ({ tokens: t < at(21, 0, 0) ? 500 : 0, eur: 0 }),
+    });
+    const startedAt = (clock.t = at(20, 23, 59));
     expect(c.overLimitFor('p1', startedAt)).toBe(true);
     clock.t = at(21, 0, 1);
     expect(c.overLimitFor('p1', startedAt)).toBe(true); // still yesterday's day
     expect(c.hasRoom('p1')).toBe(true); // a new dream sees zero
-    expect(c.overLimitFor('p1', clock.t)).toBe(false);
   });
-  it('overLimitFor with no limit chosen is over; usage and tokens pass through', () => {
-    const { c, dreamTokens } = make(() => null, { t: at(20, 10, 0) });
-    expect(c.overLimitFor('p1', at(20, 10, 0))).toBe(true);
-    expect(c.usage('p1')).toEqual({ day: '2026-11-20', tokens: 500, eur: 0 });
+
+  it('tokens pass through', () => {
+    const { c, dreamTokens } = make();
     expect(c.tokens('p1', at(20, 0, 0), 2)).toBe(500);
     expect(dreamTokens).toHaveBeenLastCalledWith(
       at(20, 0, 0),

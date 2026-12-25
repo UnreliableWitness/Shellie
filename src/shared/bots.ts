@@ -1,12 +1,8 @@
 import { z } from 'zod';
-import {
-  BRAIN_AGENT_LABELS,
-  isBrainModel,
-  isOpencodeModel,
-  type BrainAgent,
-  type BrainModel,
-} from './brain';
+import { botAgentOf, isOpencodeBot } from './agentModel';
 import { DreamLimitSchema, type DreamLimit } from './dreams';
+
+export * from './agentModel';
 
 /** The title every bot session carries, so its usage is counted apart from tasks, brain jobs and dreams. */
 export const BOT_JOB_TITLE = 'Shellie bot';
@@ -733,46 +729,6 @@ export function botDoes(bot: Pick<BotPage, 'id' | 'kind' | 'job'>): string {
   const line = first.replace(/\s+/g, ' ').trim();
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
-
-/**
- * The agent and model a colleague's computer runs bots with, as one string in `BotsSettings.model`: an OpenCode
- * `provider/model`, or `claude-code:<sonnet|opus|haiku>` for Claude Code. One string, so "tested" stays one comparison.
- */
-export type BotAgent = BrainAgent;
-export const BOT_AGENTS: BotAgent[] = ['claude', 'opencode'];
-export const BOT_AGENT_LABELS = BRAIN_AGENT_LABELS;
-const CLAUDE_BOT = 'claude-code:';
-/** Claude Code's models as bot model strings, in the order a person is offered them. */
-export const CLAUDE_BOT_MODELS: string[] = (
-  ['sonnet', 'opus', 'haiku'] satisfies BrainModel[]
-).map((m) => `${CLAUDE_BOT}${m}`);
-/** Claude Code's model of a bot model string; null when it is an OpenCode one (or names no model Claude Code has). */
-export function claudeModelOf(model: string | null): BrainModel | null {
-  if (!model?.startsWith(CLAUDE_BOT)) return null;
-  const m = model.slice(CLAUDE_BOT.length);
-  return isBrainModel(m) ? m : null;
-}
-export const botAgentOf = (model: string | null): BotAgent =>
-  model?.startsWith(CLAUDE_BOT) ? 'claude' : 'opencode';
-const isOpencodeBot = (model: string | null): boolean =>
-  model !== null && botAgentOf(model) === 'opencode';
-/** A model a bot can run with: a Claude Code one or an OpenCode `provider/model`. */
-export const isBotModel = (model: string): boolean =>
-  botAgentOf(model) === 'claude'
-    ? claudeModelOf(model) !== null
-    : isOpencodeModel(model);
-/** The model without its agent: "Sonnet", or OpenCode's own `provider/model`. */
-export function botModelName(model: string): string {
-  const c = claudeModelOf(model);
-  return c ? `${c[0].toUpperCase()}${c.slice(1)}` : model;
-}
-/** The model as a person reads it: "Claude Code · Sonnet", or OpenCode's own `provider/model`. */
-export const botModelLabel = (model: string): string =>
-  botAgentOf(model) === 'claude'
-    ? claudeModelOf(model)
-      ? `${BOT_AGENT_LABELS.claude} · ${botModelName(model)}`
-      : BOT_AGENT_LABELS.claude
-    : model;
 
 /**
  * Why the Implementer cannot build with this model on this computer, in a sentence; null when it can. `opencode`: what

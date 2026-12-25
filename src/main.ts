@@ -169,6 +169,7 @@ import { readBotPages } from './main/bots/pages';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
+import { brainModelString } from './shared/agentModel';
 import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
 import type { SetupCheckId, SetupReport } from './shared/setup';
 import { DreamStore } from './main/dreams/DreamStore';
@@ -179,8 +180,9 @@ import {
   taskAgentWorking,
 } from './main/dreams/startDreams';
 import { createDreamHandlers } from './main/dreams/dreamHandlers';
+import type { DreamCallDeps } from './main/dreams/dreamRun';
 import { limitChecks } from './main/dreams/limit';
-import { dreamingOf } from './shared/dreams';
+import type { DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
 import {
   commitJobOutput,
@@ -227,7 +229,7 @@ import {
   readMiacWindowsKey,
   type TokenMigration,
 } from './main/migrate/tokens';
-import { budgetMonth, VENDORS, type Vendor } from './shared/budget';
+import { budgetMonth, dayKey, VENDORS, type Vendor } from './shared/budget';
 import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
@@ -1565,7 +1567,62 @@ async function boot(): Promise<void> {
         usageDir,
         'brain',
       );
-    const brainToday = (id: string) => ledgerToday(ledgerStore.values(), id);
+    // OpenCode's sessions: a brain terminal's, a task's, a dream's and a bot's.
+    const openCodeSessions = new OpenCodeReader(openCodeDbPath());
+    /** The project's brain on this computer that a dream may use; an archived or newer one is none. */
+    const projectBrain = (connectionId: string | null) => {
+      const b = taskBrainOf(brains, connectionId, null, (id) =>
+        connectionProject(connections, id),
+      );
+      // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
+      return b && !shellieOutdated(b) ? b : null;
+    };
+    /** What a project dreams with: its brain's agent, model and daily limit. */
+    const dreamsWith = (connectionId: string): DreamsWith | null => {
+      const b = projectBrain(connectionId);
+      return (
+        b && {
+          brainId: b.id,
+          brainName: b.name,
+          model: brainModelString(b.options),
+          perDay: b.options.dailyTokenCap,
+        }
+      );
+    };
+    // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
+    const dreamLimit = limitChecks({
+      reader: openCodeSessions,
+      dreamsWith,
+      projectsOf: (id) =>
+        connections
+          .list()
+          .map((c) => c.id)
+          .filter((c) => projectBrain(c)?.id === id),
+      brainUsed: (id, at) => {
+        const used = ledgerToday(ledgerStore.values(), id, new Date(at));
+        return { tokens: used.tokens, eur: used.costEur };
+      },
+      reported: (project, day) => dreamStore.reportedOn(project, day),
+      now: Date.now,
+    });
+    // What a Claude Code run of a dream used: counted while it runs, and kept once it ended.
+    const dreamUsed: DreamCallDeps['onUsed'] = (project, used, done) => {
+      dreamLimit.using(project, done ? null : used);
+      if (done)
+        void dreamStore
+          .addReported(project, dayKey(new Date()), used)
+          .catch((e: unknown) =>
+            console.error('[dreams] what a run used was not kept', e),
+          );
+    };
+    // What the brain used today: its own runs, and the dreams of the projects it is the brain of. One limit holds both.
+    const brainToday = (id: string) => {
+      const own = ledgerToday(ledgerStore.values(), id);
+      const dreamt = dreamLimit.dreamsToday(id);
+      own.tokens += dreamt.tokens;
+      own.costEur += dreamt.eur ?? 0;
+      return own;
+    };
     const brainOf = (id: string): Brain => {
       const b = brains.get(id);
       if (!b) throw new Error(`Unknown brain ${id}`);
@@ -2034,8 +2091,6 @@ async function boot(): Promise<void> {
         return null;
       }
     };
-    // OpenCode's sessions: the brain terminal's, and a task's for its lessons at Finish.
-    const openCodeSessions = new OpenCodeReader(openCodeDbPath());
     /** The attention route for agent tabs and the brain terminal; the port is read at each spawn. */
     const attentionEnv = (): Record<string, string> => ({
       SHELLIE_ATTENTION_URL: `http://127.0.0.1:${settings.get().receiverPort}/v1/attention`,
@@ -2084,12 +2139,6 @@ async function boot(): Promise<void> {
     });
     // OpenCode's model list for dreams, one for the scheduler and `dream:get` (which never asks), fed also by
     // `agents:opencodeModels`: `opencode models` runs at most every 10 minutes, a failed ask kept as long.
-    // The day's dream limit, one for `dream:get`, the scheduler and the runner.
-    const dreamLimit = limitChecks({
-      reader: openCodeSessions,
-      limit: (project) => dreamingOf(settings.get().dreaming, project).limit,
-      now: Date.now,
-    });
     const dreamModels = opencodeModelList({
       ask: () => opencodeModels(platform, runProbe),
       now: Date.now,
@@ -2098,13 +2147,8 @@ async function boot(): Promise<void> {
     const dreamBrainOf = (repoId: string) => {
       const connectionId =
         repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
-      const b = taskBrainOf(brains, connectionId, null, (id) =>
-        connectionProject(connections, id),
-      );
-      // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
-      return b && !shellieOutdated(b)
-        ? { id: b.id, dir: b.path, name: b.name }
-        : null;
+      const b = projectBrain(connectionId);
+      return b && { id: b.id, dir: b.path, name: b.name };
     };
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
@@ -2120,6 +2164,8 @@ async function boot(): Promise<void> {
       run: (cmd, o) => ptyHost.run(cmd, o),
       sessionModels: (id) => openCodeSessions.sessionModels(id),
       models: dreamModels,
+      dreamsWith,
+      onUsed: dreamUsed,
       usage: dreamLimit.usage,
       dreamsDir,
       broadcast: () => broadcast('dream:changed', {}),
@@ -3256,6 +3302,8 @@ async function boot(): Promise<void> {
         run: (cmd, o) => ptyHost.run(cmd, o),
         reader: openCodeSessions,
         limit: dreamLimit,
+        dreamsWith,
+        onUsed: dreamUsed,
         dreamsDir,
         tasks: () => store.state.tasks,
         repos: () => repos.list(),

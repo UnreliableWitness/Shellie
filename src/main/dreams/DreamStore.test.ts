@@ -46,7 +46,37 @@ describe('DreamStore', () => {
       opened: null,
       brainSince: null,
       merged: {},
+      overLimit: 0,
     });
+  });
+
+  it('adds what Claude Code runs used, per project and day, also after a restart', async () => {
+    const { s, dir } = await make();
+    await s.addReported('p1', '2026-11-20', { tokens: 5, eur: 1 });
+    await s.addReported('p1', '2026-11-20', { tokens: 7, eur: 2 });
+    const again = (await make(() => T0, dir)).s;
+    expect(again.reportedOn('p1', '2026-11-20')).toEqual({
+      tokens: 12,
+      eur: 3,
+    });
+    expect(again.reportedOn('p2', '2026-11-20')).toEqual({ tokens: 0, eur: 0 });
+    // The next day starts at nothing; one run without a price leaves its euros unknown.
+    expect(again.reportedOn('p1', '2026-11-21')).toEqual({ tokens: 0, eur: 0 });
+    await again.addReported('p1', '2026-11-21', { tokens: 1, eur: null });
+    await again.addReported('p1', '2026-11-21', { tokens: 1, eur: 1 });
+    expect(again.reportedOn('p1', '2026-11-21')).toEqual({
+      tokens: 2,
+      eur: null,
+    });
+  });
+
+  it('counts the dreams in a row the daily limit stopped', async () => {
+    const { s } = await make();
+    await s.hitLimit('r', true);
+    await s.hitLimit('r', true);
+    expect(s.repo('r').overLimit).toBe(2);
+    await s.hitLimit('r', false);
+    expect(s.repo('r').overLimit).toBe(0);
   });
 
   it('loads a dreams.json written before `opened` and `repoName` existed', async () => {

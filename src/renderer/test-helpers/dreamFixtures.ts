@@ -23,9 +23,6 @@ export const settings = (
 ): DreamingSettings => ({
   ...defaultDreaming(),
   enabled: true,
-  model: MODEL,
-  testedModel: MODEL,
-  limit: { kind: 'tokens', perDay: 5_000_000 },
   repos: {
     r1: { on: true, folders: ['.apm'], brain: false },
     r2: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false },
@@ -47,6 +44,7 @@ export const emptyState = (
   opened: null,
   brainSince: null,
   merged: {},
+  overLimit: 0,
   result: null,
   ...patch,
 });
@@ -103,8 +101,7 @@ export const journalEntry = (
 
 export const viewOf = (patch: Partial<DreamView> = {}): DreamView => ({
   settings: settings(),
-  models: [MODEL],
-  euroLimitOffered: false,
+  with: { brainId: 'b1', brainName: 'Portal', model: MODEL, perDay: 5_000_000 },
   usage: { day: '2026-11-20', tokens: 1_200_000, eur: 0.4 },
   waiting: 'active',
   next: null,

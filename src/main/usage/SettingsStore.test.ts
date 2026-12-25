@@ -323,7 +323,6 @@ describe('SettingsStore', () => {
       s.updateDreamingOf('p1', (d) => ({
         ...d,
         enabled: true,
-        model: 'zai/glm-5',
       }));
     const p1 = (s: SettingsStore) => s.get().dreaming.projects.p1;
 
@@ -332,7 +331,7 @@ describe('SettingsStore', () => {
       await s.load();
       await on(s);
       await s.updateDreamingOf('p2', (d) => ({ ...d, idleMinutes: 30 }));
-      expect(p1(s)).toMatchObject({ enabled: true, model: 'zai/glm-5' });
+      expect(p1(s)).toMatchObject({ enabled: true });
       await s.updateDreamingOf('p1', (d) => ({ ...d, enabled: false }));
       expect(p1(s).enabled).toBe(false);
       expect(s.get().dreaming.projects.p2).toEqual({

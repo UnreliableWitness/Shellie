@@ -38,12 +38,7 @@ const open = (
 ) => installFakeApi({ 'dream:get': () => view, ...extra });
 
 /** The calls of a channel. A call about a project's setup must name the active project; what follows it is returned. */
-const OF_PROJECT = [
-  'dream:save',
-  'dream:test',
-  'dream:switchOn',
-  'dream:switchOff',
-];
+const OF_PROJECT = ['dream:save', 'dream:switchOn', 'dream:switchOff'];
 const callsOf = (
   calls: { channel: string; args: unknown[] }[],
   channel: string,
@@ -94,7 +89,7 @@ describe('DreamsScreen: off', () => {
     expect(alert).toHaveTextContent('github-copilot/gpt-5');
     expect(alert).toHaveTextContent('zai/glm-5.3');
     await userEvent.click(
-      within(alert).getByRole('button', { name: 'Test the model again' }),
+      within(alert).getByRole('button', { name: 'Open the setup' }),
     );
     expect(useStore.getState().screen).toEqual({ kind: 'dream-setup' });
   });
@@ -158,10 +153,10 @@ describe('DreamsScreen: on', () => {
     ).toBeInTheDocument();
   });
 
-  it('has no bar without a limit', async () => {
-    open(viewOf({ settings: settings({ limit: { kind: 'none' } }) }));
+  it('has no bar without a brain', async () => {
+    open(viewOf({ with: null }));
     render(<Overview />);
-    await screen.findByText('1.2 million tokens · no limit');
+    await screen.findByText('1.2 million tokens');
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 

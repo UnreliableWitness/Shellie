@@ -26,10 +26,6 @@ describe('DreamNavStatus', () => {
   it.each([
     ['off', viewOf({ settings: defaultDreaming() })],
     ['on', viewOf()],
-    [
-      'on without a limit',
-      viewOf({ settings: settings({ limit: { kind: 'none' } }) }),
-    ],
   ])(
     'shows nothing while dreaming is %s and no dream runs',
     async (_state, view) => {

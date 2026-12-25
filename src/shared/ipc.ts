@@ -2149,20 +2149,15 @@ export type Channels = {
    * their journal. Every call about a setup takes the project; the ones about one repo's result take the repo.
    */
   'dream:get': { args: [connectionId: string]; result: DreamView };
-  /** One small call with the model, as a dream makes it; on success the model is saved as chosen and tested. */
-  'dream:test': {
-    args: [connectionId: string, model: string];
-    result: { ok: true } | { ok: false; message: string };
-  };
   /**
-   * Saves the limit, repos, folders and idle minutes (never `enabled`, `model` or `testedModel`). While dreaming is
+   * Saves the repos, folders and idle minutes (never `enabled`). While dreaming is
    * on, a change that widens it needs `acknowledged`. A repo of another project is refused.
    */
   'dream:save': {
     args: [connectionId: string, next: DreamingSettings, acknowledged: boolean];
     result: DreamingSettings;
   };
-  /** The only way a project's dreaming is switched on: with every step done and the owner's tick. */
+  /** The only way a project's dreaming is switched on: with a brain that has a model, a repo ticked and the owner's tick. */
   'dream:switchOn': {
     args: [connectionId: string, acknowledged: boolean];
     result: DreamingSettings;

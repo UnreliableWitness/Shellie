@@ -639,6 +639,8 @@ describe('DreamRunner', () => {
     expect(await done).toEqual({ outcome: 'interrupted', why: 'limit' });
     expectNothingLeft();
     expect(store.journal()).toMatchObject([{ outcome: 'limit' }]);
+    // The next dream reads half as much.
+    expect(store.repo('r1').overLimit).toBe(1);
     expect(store.repo('r1').covered).toEqual({});
   });
 

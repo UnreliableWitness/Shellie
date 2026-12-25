@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useClock } from '../../hooks/useClock';
 import { useStore } from '../../store';
-import { minutesSince, navLine, stepLine } from './dreamWords';
+import { minutesSince, modelWords, navLine, stepLine } from './dreamWords';
 import { UsageBar } from './UsageBar';
 import { useDreamsState } from './useDreams';
 
@@ -80,7 +80,7 @@ export function DreamNavStatus({ rail }: { rail: boolean }) {
           <span className="muted small">
             {stepLine(running.step, repo ? repo.newSessions : null)}
           </span>
-          <code className="small">{view.settings.model}</code>
+          <span className="small">{modelWords(view)}</span>
           <UsageBar view={view} />
           <div className="actions">
             <button

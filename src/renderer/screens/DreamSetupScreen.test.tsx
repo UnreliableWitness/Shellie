@@ -5,6 +5,7 @@ import {
   confirmSentence,
   defaultDreaming,
   type DreamingSettings,
+  type DreamsWith,
   type DreamView,
 } from '../../shared/dreams';
 import { useStore } from '../store';
@@ -16,14 +17,19 @@ const MODEL = 'zai/glm-5.3';
 
 const ready = (patch: Partial<DreamingSettings> = {}): DreamingSettings => ({
   ...defaultDreaming(),
-  model: MODEL,
-  testedModel: MODEL,
-  limit: { kind: 'tokens', perDay: 5_000_000 },
   repos: { r1: { on: true, folders: ['.apm'], brain: false } },
   ...patch,
 });
 
+const BY: DreamsWith = {
+  brainId: 'b1',
+  brainName: 'Portal',
+  model: MODEL,
+  perDay: 5_000_000,
+};
+
 const state = {
+  overLimit: 0,
   covered: {},
   sightings: [],
   rejections: [],
@@ -43,8 +49,7 @@ const viewOf = (
   patch: Partial<DreamView> = {},
 ): DreamView => ({
   settings,
-  models: [MODEL, 'opencode/big-pickle'],
-  euroLimitOffered: false,
+  with: BY,
   usage: { day: '2026-11-20', tokens: 0, eur: 0 },
   waiting: null,
   next: null,
@@ -73,24 +78,17 @@ const viewOf = (
   ...patch,
 });
 
-/** The picker's list comes from `agents:opencodeModels`; the view's `models` is not read for it. */
 const open = (
   view: DreamView,
   extra: Parameters<typeof installFakeApi>[0] = {},
 ) =>
   installFakeApi({
     'dream:get': () => view,
-    'agents:opencodeModels': () => view.models,
     ...extra,
   });
 
 /** The calls of a channel. A call about a project's setup must name the active project; what follows it is returned. */
-const OF_PROJECT = [
-  'dream:save',
-  'dream:test',
-  'dream:switchOn',
-  'dream:switchOff',
-];
+const OF_PROJECT = ['dream:save', 'dream:switchOn', 'dream:switchOff'];
 const callsOf = (
   calls: { channel: string; args: unknown[] }[],
   channel: string,
@@ -119,35 +117,49 @@ beforeEach(() => {
 
 describe('DreamSetupScreen: switching on', () => {
   it.each([
-    [{ model: null, testedModel: null }, /Choose a model/],
-    [{ testedModel: null }, /Test the model/],
-    [{ limit: null }, /Choose its daily limit/],
-    [{ repos: {} }, /Tick a repo/],
+    [{ with: null }, /has no brain here/],
+    [{ with: { ...BY, model: null } }, /Choose a model in the brain/],
+    [{ settings: ready({ repos: {} }) }, /Tick a repo/],
   ] as const)('is disabled and says why: %j', async (patch, reason) => {
-    open(viewOf(ready(patch)));
+    open(viewOf(ready(), patch as Partial<DreamView>));
     render(<DreamSetupScreen />);
     await screen.findByRole('heading', { name: 'What you are switching on' });
     expect(switchOn()).toBeDisabled();
+    // The box cannot be ticked while something is missing.
+    expect(tick()).toBeDisabled();
     expect(within(panel()).getByText(reason)).toBeInTheDocument();
   });
 
-  it('after a wrong-model switch-off the model is untested and Switch on waits for a new test', async () => {
-    open(
-      viewOf(ready({ enabled: false, testedModel: null }), {
-        switchedOff: { answered: 'a/b', chosen: MODEL, repoId: 'r1' },
+  it('says what it runs on, and opens the settings of the brain', async () => {
+    open(viewOf(ready(), { with: { ...BY, model: 'claude-code:sonnet' } }));
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        "The Portal brain's agent, model and daily limit: Claude Code · Sonnet, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Change them in the brain’s settings',
       }),
     );
-    render(<DreamSetupScreen />);
-    await screen.findByRole('heading', { name: 'What you are switching on' });
-    expect(screen.queryByText('Tested')).toBeNull();
-    expect(within(panel()).getByText(/Test the model/)).toBeInTheDocument();
-    // The box cannot be ticked while a step is missing.
-    expect(tick()).toBeDisabled();
-    expect(tick()).not.toBeChecked();
-    expect(switchOn()).toBeDisabled();
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'settings',
+      connectionId: PROJECT_ID,
+      section: 'project-brains',
+    });
   });
 
-  it('is disabled with all four done until the box is ticked, and the box starts empty', async () => {
+  it('offers to make a brain for a project without one', async () => {
+    open(viewOf(ready(), { with: null }));
+    render(<DreamSetupScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Make a brain' }),
+    );
+    expect(useStore.getState().screen).toMatchObject({ kind: 'settings' });
+  });
+
+  it('is disabled with all of it done until the box is ticked, and the box starts empty', async () => {
     open(viewOf(ready()));
     render(<DreamSetupScreen />);
     await screen.findByText(/Dreams run on OpenCode/);
@@ -170,34 +182,16 @@ describe('DreamSetupScreen: switching on', () => {
     ).not.toBeChecked();
   });
 
-  it('shows the exact sentence and updates it when the limit or a repo changes', async () => {
+  it('shows the exact sentence and updates it when a repo changes', async () => {
     open(viewOf(ready()));
     render(<DreamSetupScreen />);
     expect(
-      await screen.findByText(confirmSentence(ready(), ['portal'], [])),
+      await screen.findByText(confirmSentence(BY, ['portal'], [])),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'billing' }));
     expect(
-      await screen.findByText(
-        confirmSentence(
-          ready({
-            repos: {
-              r1: { on: true, folders: ['.apm'], brain: false },
-              r2: { on: true, folders: ['.apm'], brain: false },
-            },
-          }),
-          ['portal', 'billing'],
-          [],
-        ),
-      ),
+      await screen.findByText(confirmSentence(BY, ['portal', 'billing'], [])),
     ).toBeInTheDocument();
-    const tokens = screen.getByLabelText('Tokens a day');
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '2.000.000{Enter}');
-    expect(
-      await screen.findByText(/up to 2 million tokens a day/),
-    ).toBeInTheDocument();
-    expect(tokens).toHaveValue('2 000 000');
   });
 
   it('ticking is blocked for a repo with no folder', async () => {
@@ -212,7 +206,7 @@ describe('DreamSetupScreen: switching on', () => {
   it('calls dream:switchOn(true) and shows a refusal in words', async () => {
     const a = open(viewOf(ready()), {
       'dream:switchOn': () => {
-        throw new Error('Test the model first.');
+        throw new Error('Choose a model first.');
       },
     });
     render(<DreamSetupScreen />);
@@ -222,7 +216,7 @@ describe('DreamSetupScreen: switching on', () => {
     await userEvent.click(switchOn());
     expect(callsOf(a.calls, 'dream:switchOn')).toEqual([[true]]);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Test the model first.',
+      'Choose a model first.',
     );
   });
 });
@@ -295,24 +289,6 @@ describe('DreamSetupScreen: changes while off and on', () => {
           }),
           false,
         ],
-      ]),
-    );
-  });
-
-  it('asks twice for "No limit", naming the model', async () => {
-    const a = open(viewOf(ready()));
-    render(<DreamSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('radio', { name: 'No limit' }),
-    );
-    expect(
-      screen.getByText(`Dreams may spend without a limit on ${MODEL}.`),
-    ).toBeInTheDocument();
-    expect(callsOf(a.calls, 'dream:save')).toHaveLength(0);
-    await userEvent.click(screen.getByRole('button', { name: 'Use no limit' }));
-    await waitFor(() =>
-      expect(callsOf(a.calls, 'dream:save')).toEqual([
-        [ready({ limit: { kind: 'none' } }), false],
       ]),
     );
   });
@@ -474,133 +450,6 @@ describe('DreamSetupScreen: the brain tick', () => {
 });
 
 describe('DreamSetupScreen: steps', () => {
-  it('disables the euro row with the reason when the model has no price', async () => {
-    open(viewOf(ready()));
-    render(<DreamSetupScreen />);
-    expect(await screen.findByRole('radio', { name: 'Euros' })).toBeDisabled();
-    expect(
-      screen.getByText(`Not available: Shellie has no price for ${MODEL}`),
-    ).toBeInTheDocument();
-  });
-
-  it('reads "OpenCode was not found" when agents:opencodeModels has no list', async () => {
-    open(viewOf(ready(), { models: [MODEL] }), {
-      'agents:opencodeModels': () => null,
-    });
-    render(<DreamSetupScreen />);
-    expect(
-      await screen.findByText('OpenCode was not found'),
-    ).toBeInTheDocument();
-  });
-
-  it('picks from agents:opencodeModels, never from the view, and says it is reading meanwhile', async () => {
-    let answer!: (m: string[] | null) => void;
-    const { calls } = open(viewOf(ready(), { models: null }), {
-      'agents:opencodeModels': () =>
-        new Promise<string[] | null>((r) => (answer = r)),
-    });
-    render(<DreamSetupScreen />);
-    expect(
-      await screen.findByText('Reading OpenCode’s models…'),
-    ).toBeInTheDocument();
-    answer([MODEL, 'opencode/big-pickle']);
-    const picker = await screen.findByLabelText(/Model, from OpenCode/);
-    expect(
-      within(picker)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual([MODEL, 'opencode/big-pickle']);
-    expect(
-      calls.filter((c) => c.channel === 'agents:opencodeModels'),
-    ).toHaveLength(1);
-  });
-
-  it('tests a picked model at once and shows Tested only when it passed', async () => {
-    const a = open(viewOf(ready()));
-    render(<DreamSetupScreen />);
-    expect(await screen.findByText('Tested')).toBeInTheDocument();
-    await userEvent.selectOptions(
-      await screen.findByLabelText(/Model, from OpenCode/),
-      'opencode/big-pickle',
-    );
-    expect(callsOf(a.calls, 'dream:test')).toEqual([['opencode/big-pickle']]);
-    expect(
-      await screen.findByText(/opencode\/big-pickle answered/),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Tested')).toBeInTheDocument();
-  });
-
-  it('never offers Switch on while the select and the saved model differ', async () => {
-    open(viewOf(ready()), {
-      'dream:test': () => ({ ok: false, message: 'No answer from the model.' }),
-    });
-    render(<DreamSetupScreen />);
-    const select = await screen.findByLabelText(/Model, from OpenCode/);
-    await userEvent.selectOptions(select, 'opencode/big-pickle');
-    expect(
-      await screen.findByText('Not tested: No answer from the model.'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Tested')).toBeNull();
-    expect(select).toHaveValue('opencode/big-pickle');
-    expect(
-      within(panel()).getByText(/Test the model first/),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Switch on dreaming' }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Confirm the change' }),
-    ).toBeNull();
-    await userEvent.click(
-      screen.getByRole('button', { name: `Back to ${MODEL}` }),
-    );
-    expect(select).toHaveValue(MODEL);
-    expect(screen.getByText('Tested')).toBeInTheDocument();
-    expect(switchOn()).toBeDisabled();
-  });
-
-  it('shows progress and cannot be pressed twice while a test runs', async () => {
-    let finish: (v: { ok: true }) => void = () => undefined;
-    const a = open(viewOf(ready({ testedModel: null })), {
-      'dream:test': () => new Promise((r) => (finish = r)),
-    });
-    render(<DreamSetupScreen />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Test' }));
-    const busy = screen.getByRole('button', { name: /Testing/ });
-    expect(busy).toBeDisabled();
-    await userEvent.click(busy);
-    expect(callsOf(a.calls, 'dream:test')).toHaveLength(1);
-    await act(async () => finish({ ok: true }));
-    expect(
-      await screen.findByText(`${MODEL} answered.`, { exact: false }),
-    ).toBeInTheDocument();
-  });
-
-  it('shows a failed test message', async () => {
-    open(viewOf(ready({ testedModel: null })), {
-      'dream:test': () => ({ ok: false, message: 'No answer from the model.' }),
-    });
-    render(<DreamSetupScreen />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Test' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'No answer from the model.',
-    );
-  });
-
-  it('warns that dreaming switches off when another model is picked while on', async () => {
-    open(viewOf(ready({ enabled: true })), {
-      'dream:test': () => new Promise(() => undefined),
-    });
-    render(<DreamSetupScreen />);
-    await userEvent.selectOptions(
-      await screen.findByLabelText(/Model, from OpenCode/),
-      'opencode/big-pickle',
-    );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      /Dreaming will switch off until opencode\/big-pickle is tested/,
-    );
-  });
-
   it('refuses a folder with the reason in words and saves a good one', async () => {
     const a = open(viewOf(ready()));
     render(<DreamSetupScreen />);
@@ -677,7 +526,7 @@ describe('DreamSetupScreen: steps', () => {
   });
 
   it('follows dream:changed', async () => {
-    let current = viewOf(ready({ limit: null }));
+    let current = viewOf(ready({ repos: {} }));
     const a = open(current, { 'dream:get': () => current });
     render(<DreamSetupScreen />);
     await screen.findByText(/Not ready to switch on yet/);
@@ -686,42 +535,6 @@ describe('DreamSetupScreen: steps', () => {
     expect(
       await screen.findByText(/Dreams run on OpenCode/),
     ).toBeInTheDocument();
-  });
-
-  it('shows the saved limit in the field again after Undo', async () => {
-    open(viewOf(ready({ enabled: true })));
-    render(<DreamSetupScreen />);
-    const tokens = await screen.findByLabelText('Tokens a day');
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '10.000.000{Enter}');
-    await screen.findByRole('button', { name: 'Confirm the change' });
-    expect(tokens).toHaveValue('10 000 000');
-    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(tokens).toHaveValue('5 000 000');
-  });
-
-  it('shows a limit changed elsewhere in the field', async () => {
-    let current = viewOf(ready());
-    const a = open(current, { 'dream:get': () => current });
-    render(<DreamSetupScreen />);
-    const tokens = await screen.findByLabelText('Tokens a day');
-    current = viewOf(ready({ limit: { kind: 'tokens', perDay: 3_000_000 } }));
-    act(() => a.emit('dream:changed', {}));
-    await waitFor(() => expect(tokens).toHaveValue('3 000 000'));
-  });
-
-  it('keeps the radio on the saved limit until a number is committed', async () => {
-    const a = open(viewOf(ready({ limit: { kind: 'none' } })));
-    render(<DreamSetupScreen />);
-    await userEvent.click(await screen.findByRole('radio', { name: 'Tokens' }));
-    expect(screen.getByRole('radio', { name: 'Tokens' })).not.toBeChecked();
-    expect(screen.getByRole('radio', { name: 'No limit' })).toBeChecked();
-    expect(screen.getByText(/Not saved yet/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Tokens a day')).toHaveFocus();
-    expect(screen.getByText(/with no limit/)).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Tokens a day'), '1 000{Enter}');
-    await waitFor(() => expect(callsOf(a.calls, 'dream:save')).toHaveLength(1));
-    expect(await screen.findByRole('radio', { name: 'Tokens' })).toBeChecked();
   });
 
   it('empties the box after Switch on, and again when dreaming is switched off elsewhere', async () => {
@@ -756,9 +569,7 @@ describe('DreamSetupScreen: steps', () => {
       await screen.findByRole('checkbox', { name: 'billing' }),
     );
     await screen.findByRole('button', { name: 'Confirm the change' });
-    current = viewOf(
-      ready({ enabled: true, limit: { kind: 'tokens', perDay: 3_000_000 } }),
-    );
+    current = viewOf(ready({ enabled: true, idleMinutes: 45 }));
     act(() => a.emit('dream:changed', {}));
     expect(
       await screen.findByText(
@@ -854,62 +665,6 @@ describe('DreamSetupScreen: steps', () => {
     ).toBeInTheDocument();
   });
 
-  it('says why a held change was dropped when a passing test switches dreaming off', async () => {
-    open(viewOf(ready({ enabled: true })));
-    render(<DreamSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: 'billing' }),
-    );
-    await screen.findByRole('button', { name: 'Confirm the change' });
-    await userEvent.selectOptions(
-      await screen.findByLabelText(/Model, from OpenCode/),
-      'opencode/big-pickle',
-    );
-    expect(
-      await screen.findByText(
-        'Your unconfirmed change was dropped: dreaming switched off for the new model.',
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Confirm the change' }),
-    ).toBeNull();
-  });
-
-  it('re-testing the saved model changes nothing: no warning, panel and held change stay', async () => {
-    let finish: (v: { ok: true }) => void = () => undefined;
-    open(viewOf(ready({ enabled: true })), {
-      'dream:test': () => new Promise((r) => (finish = r)),
-    });
-    render(<DreamSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: 'billing' }),
-    );
-    await screen.findByRole('button', { name: 'Confirm the change' });
-    await userEvent.click(screen.getByRole('button', { name: 'Test again' }));
-    expect(screen.queryByText(/Dreaming will switch off/)).toBeNull();
-    expect(within(panel()).queryByText(/Test the model first/)).toBeNull();
-    await act(async () => finish({ ok: true }));
-    expect(
-      screen.getByRole('button', { name: 'Confirm the change' }),
-    ).toBeInTheDocument();
-  });
-
-  it('enables only the field of the kind being edited, and the radio in force cancels', async () => {
-    open(viewOf(ready(), { euroLimitOffered: true }));
-    render(<DreamSetupScreen />);
-    const tokens = await screen.findByLabelText('Tokens a day');
-    const euros = screen.getByLabelText('Euros a day');
-    expect(tokens).toBeEnabled();
-    expect(euros).toBeDisabled();
-    await userEvent.click(screen.getByRole('radio', { name: 'Euros' }));
-    expect(euros).toBeEnabled();
-    expect(tokens).toBeDisabled();
-    await userEvent.click(screen.getByRole('radio', { name: 'Tokens' }));
-    expect(euros).toBeDisabled();
-    expect(tokens).toBeEnabled();
-    expect(screen.queryByText(/Not saved yet/)).toBeNull();
-  });
-
   it('commits a number once when Enter is followed by leaving the field', async () => {
     const a = open(viewOf(ready()), {
       'dream:save': () => new Promise(() => undefined),
@@ -919,25 +674,7 @@ describe('DreamSetupScreen: steps', () => {
     await userEvent.clear(minutes);
     await userEvent.type(minutes, '45{Enter}');
     await userEvent.tab();
-    const tokens = screen.getByLabelText('Tokens a day');
-    await userEvent.clear(tokens);
-    await userEvent.type(tokens, '2 000{Enter}');
-    await userEvent.tab();
-    expect(callsOf(a.calls, 'dream:save')).toHaveLength(2);
-  });
-
-  it('makes steps 2 to 4 read only while a model test runs', async () => {
-    open(viewOf(ready()), {
-      'dream:test': () => new Promise(() => undefined),
-    });
-    render(<DreamSetupScreen />);
-    await userEvent.selectOptions(
-      await screen.findByLabelText(/Model, from OpenCode/),
-      'opencode/big-pickle',
-    );
-    expect(screen.getByLabelText('Tokens a day')).toBeDisabled();
-    expect(screen.getByLabelText('Minutes idle')).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'billing' })).toBeDisabled();
+    expect(callsOf(a.calls, 'dream:save')).toHaveLength(1);
   });
 });
 
