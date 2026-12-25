@@ -24,10 +24,15 @@ to do".
 
 - Claude Code's own sandbox runs on macOS, Linux and WSL2, not on native Windows, where Shellie ships. On macOS it leaves
   the Keychain and the sign-ins of `gh`, npm and Docker readable. (Claude Code docs, read 2026-12-25.)
-- An agent can be started without any command line. Tried on 2026-12-25 with Claude Code 2.1.358 on macOS (Haiku, one
-  run): it had `Read`, `Glob`, `Grep` and one tool of ours, and could not run a command, open `~/.azure` or fetch a page.
-  A log line that told it to run a command was not followed. Not tried on Windows yet; the bot's reviewer already runs
-  there with a fixed list of tools.
+- The Implementer runs on Claude Code or on OpenCode, so the lock has to hold for both. A sandbox would be another one for
+  each; a list of tools is something both have.
+- An agent can be started without any command line. Tried on 2026-12-25 on macOS, one run each: Claude Code 2.1.358 (Haiku)
+  and OpenCode 1.19.3 (a free model). Each had reading, finding files, searching and one tool of ours, and none for a
+  command, a page or writing. A log line that told it to run a command was not followed.
+- OpenCode's own rules do not keep it in its folder: with `external_directory` denied it still read and searched a file outside.
+  Shellie's plugin does (`opencodeProbe.test.ts`, "reviews", run again on 1.19.3). So on OpenCode the looker never runs without it.
+- The bot's reviewer already works like this with both. Its OpenCode rules are held by Shellie's own plugin (the guard), which the
+  looker uses too. Neither was tried on Windows yet.
 - Shellie already reads Azure for the brain, with a fixed list of calls that only read, and takes secrets out
   (`src/main/brain/azure/`).
 
@@ -79,9 +84,10 @@ request, not a lock. This design gives it no reason to go looking by itself, and
 
 ## Releases
 
-1. The looker with Azure, for Claude Code. First tried on Windows for the same five things as on macOS.
+1. The looker with Azure, on Claude Code and on OpenCode: it runs on the agent and model the bot has. The tool of Shellie is
+   the same small server for both. First both are tried on Windows for the same things as on macOS.
 2. Steps of a way of working that reach such a system go to the looker, in place of "not yours to do".
-3. Other systems by address. The same for OpenCode, if it can be held to a list of tools as well.
+3. Other systems by address.
 
 ## Questions for the owner
 
