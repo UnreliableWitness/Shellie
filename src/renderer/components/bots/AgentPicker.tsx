@@ -33,6 +33,7 @@ const HOLD_SAYS: Record<NonNullable<BotCard['hold']>['why'], string | null> = {
     'It failed the last times and waits. Test it again to carry on now.',
   'no-price': 'Your limit is in euros and Shellie has no price for this model.',
   'bot-limit': null,
+  budget: null,
   'repository-unread': null,
 };
 

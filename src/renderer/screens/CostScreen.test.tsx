@@ -8,12 +8,91 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CostReport, CostReportQuery } from '../../shared/costReport';
+import type { UnattendedView } from '../../shared/unattended';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { CostScreen } from './CostScreen';
 
 afterEach(cleanup);
 beforeEach(() => useStore.setState({ notices: [] }));
+
+describe('unattended work', () => {
+  const show = (over: Partial<UnattendedView>) => {
+    const invoke = installFakeApi({
+      'cost:report': (q: CostReportQuery) => report(q),
+      'budget:unattended': () => ({
+        usedUp: [],
+        spentEur: 21,
+        from: '2026-12-01',
+        until: '2026-12-31',
+        aboutEur: 16,
+        atMostEur: 48,
+        noLimit: [],
+        ...over,
+      }),
+      'budget:goOn': (vendor, on) => void went.push([vendor, on]),
+    });
+    render(<CostScreen />);
+    return invoke;
+  };
+  let went: unknown[][] = [];
+  beforeEach(() => (went = []));
+  const usedUp = {
+    vendor: 'claude' as const,
+    budgetEur: 150,
+    spentEur: 152,
+    unattendedEur: 21,
+    nextDay: '2027-01-01',
+    company: false,
+    goesOn: false,
+  };
+
+  it('says what it cost and may still cost', async () => {
+    show({});
+    const band = await screen.findByRole('region', { name: 'Unattended work' });
+    expect(band).toHaveTextContent('€21.00 since 1 Dec');
+    expect(band).toHaveTextContent(
+      'About €16.00 more by 31 Dec, at most €48.00',
+    );
+  });
+  it('names what has no limit', async () => {
+    show({
+      atMostEur: null,
+      noLimit: [{ name: 'the bots of Shop', why: 'none' }],
+    });
+    expect(
+      await screen.findByText(
+        'No “at most”: there is no daily limit on the bots of Shop.',
+      ),
+    ).toBeInTheDocument();
+  });
+  it('a used-up budget can be passed by the person who set it', async () => {
+    show({ usedUp: [usedUp] });
+    expect(
+      await screen.findByText(/unattended work on it waits until 1 Jan/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Go on this month' }),
+    );
+    expect(went).toEqual([['claude', true]]);
+  });
+  it('a budget of the company cannot', async () => {
+    show({ usedUp: [{ ...usedUp, company: true }] });
+    expect(
+      await screen.findByText(/Your company set this budget/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Go on this month' }),
+    ).toBeNull();
+  });
+  it('one that goes on can be stopped again', async () => {
+    show({ usedUp: [{ ...usedUp, goesOn: true }] });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Stop unattended work' }),
+    );
+    expect(went).toEqual([['claude', false]]);
+  });
+});
 
 const report = (q: CostReportQuery): CostReport => ({
   query: q,

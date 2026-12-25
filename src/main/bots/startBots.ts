@@ -201,6 +201,8 @@ export type StartBotsDeps = {
   configBase: (repoPath: string) => Promise<string>;
   models: Pick<OpencodeModelList, 'known' | 'get'>;
   onBattery: () => boolean;
+  /** The monthly budget the model is paid from is used up. */
+  budgetUsedUp?: (model: string | null) => boolean;
   agentWorking: () => boolean;
   dreamRunning: () => boolean;
   changed: () => void;
@@ -755,6 +757,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     modelPriced: botModelPriced,
     hasRoom: (project) => limit.hasRoom(project),
     computerHasRoom: () => limit.computerHasRoom(),
+    budgetUsedUp: d.budgetUsedUp,
     agentWorking: d.agentWorking,
     onBattery: d.onBattery,
     dreamRunning: d.dreamRunning,

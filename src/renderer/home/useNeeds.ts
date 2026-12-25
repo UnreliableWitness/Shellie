@@ -1,3 +1,4 @@
+import { useUnattended } from '../hooks/useUnattended';
 import {
   createContext,
   createElement,
@@ -109,6 +110,7 @@ function useGathered() {
     setup?.kind === 'fix' ? [...setup.ids].sort().join(',') : null;
   const commands = useCommandNeeds();
   const pending = usePendingRuns();
+  const unattended = useUnattended();
   const askUnseen = useStore((s) => s.askUnseen);
 
   // Read each render: the pulse and the agents' attention come through `signal`.
@@ -242,6 +244,7 @@ function useGathered() {
           ]
         : []),
     ],
+    budgets: unattended?.usedUp.filter((b) => !b.goesOn),
     branches: dreams
       ? openedResults(dreams).flatMap((r) =>
           r.state.opened

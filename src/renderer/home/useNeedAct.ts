@@ -35,6 +35,13 @@ export function useNeedAct(): (r: NeedRow) => void {
         return go(to);
       case 'bots':
         return go(to);
+      case 'cost':
+        return go({ kind: 'cost' });
+      case 'budget-go-on':
+        return void tryInvoke(
+          () => api().invoke('budget:goOn', to.vendor, true),
+          notify,
+        );
       case 'bot-run':
         return go(to);
       case 'answer':

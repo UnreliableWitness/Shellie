@@ -1,3 +1,4 @@
+import { MIRROR_SOURCE } from './pictures';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -253,6 +254,8 @@ export type BrainJobDeps = {
   opencodeModel: (brainId: string) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
+  /** The monthly budget the brain's agent is paid from is used up: what no person asked for waits in the queue. */
+  budgetUsedUp?: (brainId: string) => boolean;
   /** An archived brain, or one that is gone: a queue paused at the cap stays paused on a new day. */
   asleep?: (brainId: string) => boolean;
   onChange: (brainId: string, jobs: BrainJob[]) => void;
@@ -325,6 +328,14 @@ const prompt = (j: BrainJob) =>
         : j.source
           ? `/${j.kind} ${j.source}`
           : `/${j.kind}`;
+
+/** Whether Shellie started the job by itself. One that follows from what a person added is theirs. */
+const byItself = (j: BrainJob): boolean =>
+  !j.byHand &&
+  (j.background ||
+    j.cause === 'refresh' ||
+    j.kind === 'digest' ||
+    (j.kind === 'pictures' && j.source === MIRROR_SOURCE));
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -608,6 +619,29 @@ export class BrainJobRunner {
   resumeNewDay(): void {
     for (const [brainId, l] of this.lanes)
       if (this.pausedEarlier(brainId, l)) this.resume(brainId);
+    this.budgetChanged();
+  }
+
+  /** Lets the jobs go on that waited for a budget, when it has room again or a person let them. */
+  budgetChanged(): void {
+    for (const [brainId, l] of this.lanes)
+      if (l.queue.some((j) => j.waitsFor)) this.pump(brainId);
+  }
+
+  /** Marks the queued jobs that a used-up budget holds; whether any mark changed. */
+  private markBudget(brainId: string, l: Lane): boolean {
+    let changed = false;
+    let usedUp: boolean | null = null;
+    for (const j of l.queue) {
+      if (j.status !== 'queued') continue;
+      const waits =
+        byItself(j) && (usedUp ??= this.deps.budgetUsedUp?.(brainId) ?? false);
+      if (waits === (j.waitsFor === 'budget')) continue;
+      if (waits) j.waitsFor = 'budget';
+      else delete j.waitsFor;
+      changed = true;
+    }
+    return changed;
   }
 
   private pausedEarlier(brainId: string, l: Lane): boolean {
@@ -635,10 +669,10 @@ export class BrainJobRunner {
     const l = this.lane(brainId);
     if (this.pausedEarlier(brainId, l)) this.unpause(l);
     if (this.stopped || l.busy || l.pausedOn !== null || l.retry) return;
+    if (this.markBudget(brainId, l)) this.changed(brainId);
     // Background jobs wait until nothing else is queued.
-    const job =
-      l.queue.find((j) => j.status === 'queued' && !j.background) ??
-      l.queue.find((j) => j.status === 'queued');
+    const next = l.queue.filter((j) => j.status === 'queued' && !j.waitsFor);
+    const job = next.find((j) => !j.background) ?? next[0];
     if (!job) return;
     if (!this.isReady(brainId)) {
       // Held, not failed: no timer; release starts the queue again.

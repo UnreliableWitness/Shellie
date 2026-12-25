@@ -3,6 +3,8 @@ import { HelpTip } from '../ui/HelpTip';
 import { useBudget } from '../../hooks/useBudget';
 import { eur } from '../../format';
 import type { HomeStats } from '../../../shared/home';
+import { forecastWords } from '../cost/unattendedWords';
+import { useUnattended } from '../../hooks/useUnattended';
 import { useHomeStats } from '../../hooks/useHomeStats';
 import { useProjectBrains } from '../../hooks/useProjectBrains';
 import { activeConnection, useStore } from '../../store';
@@ -35,6 +37,7 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
   const go = useStore((s) => s.go);
   const month = useHomeStats('month');
   const budgets = useBudgets();
+  const unattended = useUnattended();
   const connection = useStore(activeConnection);
   const sprint = useStore((s) =>
     connection ? s.sprints[connection.id]?.sprint.iteration?.name : undefined,
@@ -155,6 +158,20 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
             </p>
           </HelpTip>
         </p>
+        {unattended &&
+          (unattended.spentEur > 0 || unattended.aboutEur !== null) && (
+            <p className="muted small">
+              Unattended work: {eur(unattended.spentEur)}.{' '}
+              {forecastWords(unattended)}.{' '}
+              <HelpTip label="what unattended work counts">
+                <p>
+                  What bots, dreams and the brain cost on this computer in the
+                  budget&rsquo;s period, and what they may still cost. The Cost
+                  page says how the forecast is made.
+                </p>
+              </HelpTip>
+            </p>
+          )}
         {budgets.map((b) => (
           <div key={b.name} className="home-side-budget">
             <div className="home-side-budget-line small">

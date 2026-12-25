@@ -622,6 +622,16 @@ describe('the dream scheduler', () => {
     expect(deps.broadcast).toHaveBeenCalledTimes(2);
   });
 
+  it('a used-up monthly budget stops what starts by itself, not Dream now', async () => {
+    const budgetUsedUp = vi.fn(() => true);
+    start({ budgetUsedUp });
+    await tick();
+    expect(scheduler!.status(P).wait).toBe('budget');
+    expect(budgetUsedUp).toHaveBeenCalledWith(MODEL);
+    expect(fake.calls).toEqual([]);
+    expect(await scheduler!.dreamNow(REPO.id)).toEqual({ started: true });
+  });
+
   it('switchOn() forgets the wait of a check made while dreaming was off', async () => {
     setBlock(dreaming({ enabled: false }));
     start();

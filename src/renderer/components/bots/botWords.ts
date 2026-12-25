@@ -34,6 +34,7 @@ export type BotAction =
   | 'bots'
   | 'open-bot'
   | 'change-limit'
+  | 'open-cost'
   | 'carry-on'
   | 'share-brain'
   | 'resume-team'
@@ -314,6 +315,8 @@ export const holdWords = (
       return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
     case 'bot-limit':
       return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+    case 'budget':
+      return 'It waits: the monthly budget is used up. You can still start it yourself.';
     case 'repository-unread':
       return `It waits: ${h.reason ?? 'its repositories could not be read'}. It tries again within an hour.`;
   }
@@ -438,6 +441,13 @@ function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {
       tone: 'calm',
       text: 'Waiting: reading OpenCode’s models.',
       sub: 'If this stays, check that OpenCode works on this computer.',
+    };
+  if (held.every((x) => x.hold.why === 'budget'))
+    return {
+      tone: 'warn',
+      text: 'The bots wait: the monthly budget is used up.',
+      sub: 'What you start yourself still runs.',
+      action: { kind: 'open-cost', label: 'Open Cost' },
     };
   if (held.length === 1) return holdLine(held[0].b, held[0].hold);
   const first = held.find((x) => needsAgent(x.b)) ?? held[0];

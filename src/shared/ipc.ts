@@ -178,6 +178,7 @@ import type { LocalItemTime, TaskTime, WeekTime } from './time';
 import type { AttentionSnapshot, AttentionView } from './attention';
 import type { Vendor } from './budget';
 import type { BudgetView } from './budgetView';
+import type { UnattendedView } from './unattended';
 import type { CostServerStatus } from './costServer';
 import type { ReaderMarkSet, ReaderStatus } from './reader';
 import type { ReadingBrain } from './reading';
@@ -871,6 +872,10 @@ export type Channels = {
     args: [vendor: Vendor, monthOffset: number];
     result: BudgetView;
   };
+  /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
+  'budget:unattended': { args: []; result: UnattendedView };
+  /** Lets unattended work go on past a used-up budget until its period ends, or stops it again. */
+  'budget:goOn': { args: [vendor: Vendor, on: boolean]; result: void };
   /** The cost server connection, what was last sent and what waits. Never carries the key. */
   'costServer:status': { args: []; result: CostServerStatus };
   /** Checks the server with `hello` and saves the connection only when it answers; `error` says what went wrong. */

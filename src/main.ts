@@ -166,7 +166,6 @@ import {
   type Bots,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
-import { readBotPages } from './main/bots/pages';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
@@ -235,6 +234,10 @@ import { budgetMonth, dayKey, VENDORS, type Vendor } from './shared/budget';
 import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
+import { createBrake } from './main/budget/brake';
+import { createUnattended, dailyLimits } from './main/budget/unattended';
+import { vendorOfModel } from './shared/unattended';
+import { readBotPages } from './main/bots/pages';
 import { BudgetStore } from './main/budget/BudgetStore';
 import { budgetRecordsFromUsage } from './main/budget/usageRecords';
 import { ClaudeTranscriptReader } from './main/budget/claudeTranscripts';
@@ -1436,6 +1439,7 @@ async function boot(): Promise<void> {
         ).start.getTime(),
       ),
     );
+    const companyBudget = (v: Vendor) => Boolean(costServer.budgets?.[v]);
     const budget = new BudgetService({
       store: budgetStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir(), {
@@ -1591,6 +1595,17 @@ async function boot(): Promise<void> {
         }
       );
     };
+    // A used-up monthly budget stops what nobody asked for.
+    const brake = createBrake({
+      view: (v) => budget.view(v, 0),
+      company: companyBudget,
+      settings: {
+        get: () => settings.get(),
+        save: (budgetGoOn) => settings.update((c) => ({ ...c, budgetGoOn })),
+      },
+    });
+    const budgetUsedUp = (model: string | null) =>
+      brake.stops(vendorOfModel(model));
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
       reader: openCodeSessions,
@@ -1947,6 +1962,10 @@ async function boot(): Promise<void> {
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       asleep: (id) => brains.get(id)?.archived ?? true,
+      budgetUsedUp: (id) => {
+        const b = brains.get(id);
+        return b ? budgetUsedUp(brainModelString(b.options)) : false;
+      },
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
@@ -2137,6 +2156,34 @@ async function boot(): Promise<void> {
       telemetry: {
         event: (...a) => telemetry.event(...a),
         exception: (...a) => telemetry.exception(...a),
+      },
+    });
+    const unattended = createUnattended({
+      budget,
+      brake,
+      company: companyBudget,
+      records: () => ledgerStore.values(),
+      bots: () => settings.get().bots,
+      limits: () => {
+        const projects = connections.list();
+        return dailyLimits({
+          projects,
+          bots: settings.get().bots,
+          brains: brains
+            .list()
+            .filter((b) => !b.archived)
+            .map((b) => ({
+              id: b.id,
+              name: b.name,
+              model: brainModelString(b.options),
+              tokensADay: b.options.dailyTokenCap,
+              projects: projects.filter((p) => projectBrain(p.id)?.id === b.id),
+            })),
+          pagesOf: async (id) => {
+            const b = projectBrain(id);
+            return b ? (await readBotPages(git, b.path)).bots : [];
+          },
+        });
       },
     });
     // OpenCode's model list for dreams, one for the scheduler and `dream:get` (which never asks), fed also by
@@ -2766,6 +2813,14 @@ async function boot(): Promise<void> {
       },
       terminalFailures,
       budget,
+      unattended: {
+        view: unattended,
+        goOn: async (vendor, on) => {
+          await brake.goOn(vendor, on);
+          brainRunner.budgetChanged();
+          broadcast('budget:changed', {});
+        },
+      },
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
@@ -3304,6 +3359,7 @@ async function boot(): Promise<void> {
         run: (cmd, o) => ptyHost.run(cmd, o),
         reader: openCodeSessions,
         limit: dreamLimit,
+        budgetUsedUp,
         dreamsWith,
         onUsed: dreamUsed,
         dreamsDir,
@@ -3363,6 +3419,7 @@ async function boot(): Promise<void> {
         },
         configBase,
         models: dreamModels,
+        budgetUsedUp,
         onBattery: () => powerMonitor.isOnBatteryPower(),
         agentWorking: () =>
           taskAgentWorking(

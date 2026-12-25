@@ -1,3 +1,4 @@
+import type { UsedUpBudget } from '../../shared/unattended';
 import { describe, expect, it } from 'vitest';
 import { foldNeeds, navNeeds, needsYou, type NeedsInput } from './needsYou';
 
@@ -355,6 +356,43 @@ describe('needsYou', () => {
     expect(navNeeds(rows.filter((r) => r.kind !== 'answer'))).toEqual({
       shown: [],
       more: 0,
+    });
+  });
+});
+
+describe('a used-up monthly budget', () => {
+  const b: UsedUpBudget = {
+    vendor: 'claude',
+    budgetEur: 100,
+    spentEur: 101,
+    unattendedEur: 20,
+    nextDay: '2027-01-01',
+    company: false,
+    goesOn: false,
+  };
+  const row = (budgets: UsedUpBudget[]) =>
+    needsYou({
+      refused: [],
+      captureOff: null,
+      tasks: [],
+      reviews: [],
+      dreams: null,
+      reading: [],
+      news: null,
+      budgets,
+    })[0];
+  it('holds up unattended work and can be passed from its row', () => {
+    expect(row([b])).toMatchObject({
+      text: 'The monthly Claude budget is used up',
+      holds: 'Bots, dreams and the brain’s own jobs on it wait until 1 Jan',
+      action: 'Go on this month',
+      to: { kind: 'budget-go-on', vendor: 'claude' },
+    });
+  });
+  it('of the company only leads to the Cost page', () => {
+    expect(row([{ ...b, company: true }])).toMatchObject({
+      action: 'Look',
+      to: { kind: 'cost' },
     });
   });
 });

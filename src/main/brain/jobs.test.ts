@@ -289,6 +289,43 @@ describe('BrainJobRunner', () => {
     expect(calls).toHaveLength(1);
   });
 
+  describe('a used-up monthly budget', () => {
+    it('holds what Shellie started by itself, runs what a person did, and goes on when it has room', async () => {
+      let usedUp = true;
+      const r = runner({ budgetUsedUp: () => usedUp });
+      r.enqueue('b1', 'tidy', null, { background: true });
+      r.enqueue('b1', 'sync', null, { cause: 'refresh' });
+      r.enqueue('b1', 'digest');
+      const mine = r.enqueue('b1', 'lint');
+      await vi.waitFor(() => expect(mine.status).toBe('done'));
+      await vi.waitFor(() => expect(r.running('b1')).toBe(false));
+      const waiting = r.jobs('b1').filter((j) => j !== mine);
+      expect(waiting.map((j) => [j.status, j.waitsFor])).toEqual([
+        ['queued', 'budget'],
+        ['queued', 'budget'],
+        ['queued', 'budget'],
+      ]);
+      r.budgetChanged();
+      await vi.waitFor(() => expect(r.running('b1')).toBe(false));
+      expect(calls).toHaveLength(1);
+      usedUp = false;
+      r.budgetChanged();
+      await vi.waitFor(() =>
+        expect(waiting.map((j) => j.status)).toEqual(['done', 'done', 'done']),
+      );
+      expect(waiting.some((j) => j.waitsFor)).toBe(false);
+    });
+
+    it('lets background work go that a person asked for', async () => {
+      const r = runner({ budgetUsedUp: () => true });
+      const job = r.enqueue('b1', 'tidy', null, {
+        background: true,
+        byHand: true,
+      });
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+  });
+
   describe('a queue paused at the cap', () => {
     let day: Date;
     const paused = async (over: Partial<BrainJobDeps> = {}) => {

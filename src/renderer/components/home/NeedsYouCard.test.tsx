@@ -244,3 +244,44 @@ describe('NeedsYouCard', () => {
     ).toBeInTheDocument();
   });
 });
+
+it('a used-up budget goes on from its row, and the row goes once it does', async () => {
+  let goesOn = false;
+  const api = installFakeApi({
+    'budget:unattended': () => ({
+      usedUp: [
+        {
+          vendor: 'claude',
+          budgetEur: 150,
+          spentEur: 152,
+          unattendedEur: 21,
+          nextDay: '2027-01-01',
+          company: false,
+          goesOn,
+        },
+      ],
+      spentEur: 21,
+      from: '2026-12-01',
+      until: '2026-12-31',
+      aboutEur: null,
+      atMostEur: null,
+      noLimit: [],
+    }),
+    'budget:goOn': (_vendor, on) => void (goesOn = on),
+  });
+  render(
+    <NeedsProvider>
+      <NeedsYouCard />
+    </NeedsProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Go on this month' }),
+  );
+  await waitFor(() => expect(goesOn).toBe(true));
+  api.emit('budget:changed', {});
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Go on this month' }),
+    ).toBeNull(),
+  );
+});

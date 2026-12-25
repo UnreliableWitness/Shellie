@@ -146,6 +146,8 @@ import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
+import { VENDORS, type Vendor } from '../../shared/budget';
+import type { UnattendedView } from '../../shared/unattended';
 import {
   CostServerError,
   hello as costServerHello,
@@ -607,6 +609,10 @@ export type Services = {
   /** Told when the pulse snapshot changed (a pull request completed, say). */
   pulseChanged?: () => void;
   budget?: BudgetService;
+  unattended?: {
+    view: () => Promise<UnattendedView>;
+    goOn: (vendor: Vendor, on: boolean) => Promise<void>;
+  };
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
   /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
@@ -5515,6 +5521,15 @@ export function createHandlers(s: Services): Handlers {
     'budget:get': async (vendor, monthOffset) => {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.view(vendor, monthOffset);
+    },
+    'budget:unattended': async () => {
+      if (!s.unattended) throw new Error('Budget is not available');
+      return s.unattended.view();
+    },
+    'budget:goOn': async (vendor, on) => {
+      if (!VENDORS.includes(vendor) || typeof on !== 'boolean')
+        throw new Error('That budget is not known');
+      await s.unattended?.goOn(vendor, on);
     },
     'costServer:status': async () => costServerStatus(),
     'costServer:connect': async (c) => {

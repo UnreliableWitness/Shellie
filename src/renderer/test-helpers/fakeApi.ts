@@ -128,6 +128,15 @@ const defaults: FakeHandlers = {
     scanned: true,
     alertsDue: [],
   }),
+  'budget:unattended': () => ({
+    usedUp: [],
+    spentEur: 0,
+    from: '2026-10-01',
+    until: '2026-10-31',
+    aboutEur: null,
+    atMostEur: null,
+    noLimit: [],
+  }),
   'home:get': () => null,
   'costServer:status': () => ({
     connected: false,

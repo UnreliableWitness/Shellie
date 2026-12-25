@@ -736,6 +736,8 @@ export type DreamWait =
   /** A dream of another project runs (one at a time on the machine); only the screens' status has it. */
   | 'running-elsewhere'
   | 'limit'
+  /** The monthly budget its model is paid from is used up; a dream a person asked for still starts. */
+  | 'budget'
   | 'nothing-ready';
 
 /** What was used in one local day. */

@@ -104,6 +104,8 @@ export function holdOf(o: {
   /** The bot's tokens today, and its own limit; null when it has none. */
   used: number;
   own: number | null;
+  /** The monthly budget its model is paid from is used up: nothing starts by itself. */
+  budgetUsedUp?: boolean;
   now: number;
 }): Exclude<BotHold, 'repository-unread'> | null {
   if (o.model === null) return 'no-model';
@@ -113,6 +115,7 @@ export function holdOf(o: {
   if (backsOff(o.setup, o.now)) return 'agent-waits';
   if (o.limit.kind === 'eur' && !o.priced) return 'no-price';
   if (o.own !== null && o.used >= o.own) return 'bot-limit';
+  if (o.budgetUsedUp) return 'budget';
   return null;
 }
 
@@ -136,6 +139,8 @@ const holdReason = (
       return NO_PRICE;
     case 'bot-limit':
       return BOT_USED_UP;
+    case 'budget':
+      return 'The monthly budget is used up';
   }
 };
 
@@ -250,6 +255,8 @@ export type BotSchedulerDeps = {
   /** Whether Shellie has a price for the model. */
   modelPriced: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
+  /** The monthly budget the model is paid from is used up. Not asked for what a person starts. */
+  budgetUsedUp?: (model: string | null) => boolean;
   /** This computer's limit for all projects is not reached yet. */
   computerHasRoom?: () => boolean;
   agentWorking: () => boolean;
@@ -602,7 +609,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     bot: Pick<BotPage, 'id'>,
   ): { hold: BotHold | null; reason: string | null } => {
     const facts = holdFacts(project, bot.id);
-    const hold = holdOf(facts);
+    const hold = holdOf({
+      ...facts,
+      budgetUsedUp: d.budgetUsedUp?.(facts.model) ?? false,
+    });
     if (hold) return { hold, reason: holdReason(hold, facts.setup) };
     const rest = resting.get(restKey(project, bot.id));
     return rest && facts.now - rest.at < UNREAD_REST_MS
@@ -1624,6 +1634,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             setup: d.store.modelSetup(project, model),
             priced: d.modelPriced(model),
             own: null,
+            budgetUsedUp: !person && (d.budgetUsedUp?.(model) ?? false),
           }),
         hasRoom: true,
         // A person who started it said that it may go now.
