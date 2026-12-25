@@ -102,5 +102,9 @@ request, not a lock. This design gives it no reason to go looking by itself, and
 - "Raw lines are not kept" holds for what Shellie keeps: the build, its run log and its page. Claude Code and OpenCode keep
   their own session on this computer, with the cleaned answers, because Shellie counts the cost from it. The brain never
   learns from that session.
+- Release 2 is built too: the looker gets the steps of the given ways that reach another system, and answers what it can of
+  them with its three questions.
 - Copied parts are taken out, eight words in a row or more, not sent back to the agent.
 - How it works and what was tried: `docs/changes/2026-12-25-look-at-the-log.md`.
+- Tried on Windows on 2026-12-25 with OpenCode 1.19.3 on a runner of GitHub: the looker had the same four tools, and could not read
+  `.env` or a file outside. Claude Code's looker was not tried on Windows: a runner has no sign-in.

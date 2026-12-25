@@ -174,6 +174,17 @@ export const ideasOf = (
     ];
   });
 
+/** The steps of the given ways that reach another system, for the agent that reads the app's log. */
+export const outsideSteps = (
+  ways: readonly Pick<WayRow, 'page' | 'steps'>[],
+  given: readonly { page: string }[],
+): string[] =>
+  given
+    .flatMap(({ page }) => ways.find((w) => w.page === page)?.steps ?? [])
+    .filter(isOutside)
+    .map((s) => withoutHidden(s.do))
+    .slice(0, WAY_LIMITS.steps);
+
 const TITLE = '### Ways of working that fit this work';
 /** A person pinned these: they bind. */
 const RULES =
