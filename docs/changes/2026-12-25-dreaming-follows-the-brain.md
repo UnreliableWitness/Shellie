@@ -51,4 +51,4 @@ the brain.
   it: it is stopped, and reads less the next time.
 - Changing the brain's model changes where the sessions of a dream are sent, without asking again. The setup's sentence
   names the model of that moment.
-- Rules for a repository do not start from a pinned way yet: that is the last part of step 4.
+- Rules for a repository from a pinned way: see `2026-12-25-rules-from-pinned-ways.md`.

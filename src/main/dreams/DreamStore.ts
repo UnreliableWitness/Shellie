@@ -76,6 +76,7 @@ const emptyRepo = (): DreamRepoState => ({
   brainSince: null,
   merged: {},
   overLimit: 0,
+  ruledWays: [],
 });
 
 /** What dreams remember between runs: covered sessions, sightings, rejections, failures, the open result and a journal. */
@@ -215,6 +216,9 @@ export class DreamStore {
   setResult(repoId: string, result: DreamResult | null): Promise<void> {
     return this.change(repoId, (r) => {
       r.result = result;
+      // Proposed once: kept, it is a rule; left out, it is not asked again.
+      const ways = (result?.proposals ?? []).flatMap((p) => p.way?.page ?? []);
+      r.ruledWays = [...new Set([...r.ruledWays, ...ways])];
     });
   }
 

@@ -47,6 +47,7 @@ describe('DreamStore', () => {
       brainSince: null,
       merged: {},
       overLimit: 0,
+      ruledWays: [],
     });
   });
 

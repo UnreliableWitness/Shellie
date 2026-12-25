@@ -41,7 +41,7 @@ const GROUPS: readonly {
     name: 'Your rules',
     states: ['pinned'],
     about:
-      'Ways you pinned. Agents follow these; every other way is an idea they may improve on.',
+      'Ways you pinned. Agents follow these; every other way is an idea they may improve on. One about the code of a repository is also proposed as a rule there.',
     none: 'You have no rules yet. Open a way and choose "Make it a rule".',
   },
   {

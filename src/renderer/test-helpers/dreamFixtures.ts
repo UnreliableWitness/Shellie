@@ -45,6 +45,7 @@ export const emptyState = (
   brainSince: null,
   merged: {},
   overLimit: 0,
+  ruledWays: [],
   result: null,
   ...patch,
 });

@@ -11,6 +11,7 @@ const o = {
   folders: ['.apm', 'AGENTS.md'],
   mode: 'repo-only' as const,
   brain: null,
+  ways: false,
 };
 const withBrain = {
   ...o,
@@ -28,7 +29,7 @@ describe('prompts', () => {
     check: checkPrompt(o),
   };
   it('has a version', () => {
-    expect(DREAM_PROMPT_VERSION).toBe(5);
+    expect(DREAM_PROMPT_VERSION).toBe(6);
   });
   it.each(Object.entries(texts))(
     '%s names data dir, folders and report',
@@ -88,6 +89,21 @@ describe('prompts', () => {
     expect(texts.check).toContain(
       'Never fail a proposal because its own added text is now in the file.',
     );
+  });
+});
+
+describe('new rules', () => {
+  const ways = { ...o, ways: true };
+  it('come only from the pinned ways, with a link back', () => {
+    const t = proposePrompt(ways);
+    expect(t).toContain('comes only from /data/dreams/d1/ways.md');
+    expect(t).toContain("From the project's brain: <the page");
+    expect(checkPrompt(ways)).toContain('/data/dreams/d1/ways.md');
+  });
+  it('are not asked for without pinned ways', () => {
+    expect(proposePrompt(o)).toContain('Propose nothing new');
+    expect(proposePrompt(o)).not.toContain('ways.md');
+    expect(checkPrompt(o)).not.toContain('ways.md');
   });
 });
 

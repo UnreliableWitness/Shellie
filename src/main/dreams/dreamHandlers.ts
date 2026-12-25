@@ -205,7 +205,7 @@ export type DreamToSend = {
   worktreePath: string;
   branch: string;
   baseSha: string;
-  kept: { title: string; why: string; files: string[] }[];
+  kept: Pick<DreamProposal, 'title' | 'why' | 'files' | 'way'>[];
 };
 
 /** How a dream's branch left the machine. */
@@ -1887,6 +1887,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               why: p.why,
               files: p.files,
               evidence: p.evidence,
+              ...(p.way ? { way: p.way } : {}),
             })),
           };
           if (brainOpen(r)) {

@@ -14,6 +14,7 @@ import type {
   DreamEvidence,
   DreamJournalEntry,
   DreamProposal,
+  DreamWay,
   DreamResult,
   DreamSighting,
 } from '../../shared/dreams';
@@ -59,6 +60,7 @@ import {
   type PickOptions,
   type TaskSessions,
 } from './material';
+import { filesAt, waysForRules, writeRuleWays, type RuleWay } from './ruleWays';
 import type { TaskCode, TaskMerge } from './taskCode';
 import { cleanQuote, commitWho, quoteWho } from './evidence';
 import { checkPrompt, proposePrompt } from './prompts';
@@ -137,6 +139,8 @@ export type DreamRunnerDeps = {
    * the brain is archived, or its skills are newer than this Shellie knows.
    */
   brainOf: (repoId: string) => { id: string; dir: string; name: string } | null;
+  /** The ways a person pinned in the brain of the repo's project, whether or not a dream may change that brain. */
+  pinnedWays: (repoId: string) => Promise<RuleWay[]>;
   /** How the repo's material is picked now (`pickMaterial`). */
   pickOptions: (repoId: string) => PickOptions;
 };
@@ -405,6 +409,18 @@ export class DreamRunner {
       d.readCode(repoPath, config, merge),
     );
     await writeMaterial(m.dataDir, m.material, d.store.repo(m.repo.id));
+    // A brain that cannot be read gives no ways: then no new rule is made this time.
+    const ways =
+      m.material.mode === 'brain-only'
+        ? []
+        : await waysForRules(git, {
+            worktree: m.worktree,
+            folders: m.folders,
+            ways: await d.pinnedWays(m.repo.id).catch(() => []),
+            state: d.store.repo(m.repo.id),
+            config,
+          });
+    await writeRuleWays(m.dataDir, ways);
     const brainConfig = brainGitConfig(config);
     const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
@@ -421,6 +437,7 @@ export class DreamRunner {
       folders: m.folders,
       mode: m.material.mode,
       brain: brainPrompt,
+      ways: ways.length > 0,
     };
 
     await this.run(m, 'propose', proposePrompt(prompt));
@@ -535,7 +552,42 @@ export class DreamRunner {
       // A page the dream removed cites nothing.
       if (text !== null && !citesNote(f, text, note)) uncited.add(f);
     }
-    // A rule proposal rests on a developer quote; a brain proposal on one or on a merged commit, never on an agent's.
+    // The way a rule was made from: one the dream was given, and that each file it adds names.
+    const wayOf = (page: string | undefined): DreamWay | undefined => {
+      const w = page && ways.find((x) => x.page === page);
+      return w ? { page: w.page, title: w.title } : undefined;
+    };
+    const changedFiles = new Set(allowed);
+    const repoFiles = [
+      ...new Set(
+        checked.proposals
+          .filter((p) => !isBrainKind(p.kind))
+          .flatMap((p) => p.files)
+          .filter((f) => changedFiles.has(f)),
+      ),
+    ];
+    const had = await step(REASON.changes, () =>
+      filesAt(git, m.worktree, baseSha, repoFiles, config),
+    );
+    const text = new Map<string, string>();
+    for (const f of repoFiles)
+      text.set(
+        f,
+        await fs.readFile(path.join(m.worktree, f), 'utf8').catch(() => ''),
+      );
+    /** Whether a proposal for the repo adds something the agents had not: then it rests on a way, not on a quote. */
+    const isNew = (p: DreamReport['proposals'][number]): boolean =>
+      p.kind.startsWith('new-') ||
+      p.files.some((f) => changedFiles.has(f) && !had.has(f));
+    const restsOnWay = (p: DreamReport['proposals'][number]): boolean => {
+      const way = wayOf(p.way);
+      return (
+        way !== undefined &&
+        p.files.some((f) => text.get(f)?.includes(way.page))
+      );
+    };
+    // A new rule rests on a pinned way, a corrected one on that or a developer quote; a brain proposal on a quote or on a
+    // merged commit, never on an agent's words.
     const heard: DreamReport = {
       ...checked,
       proposals: checked.proposals.map((p) => {
@@ -544,11 +596,12 @@ export class DreamRunner {
           const who = evidence(e).who;
           return who === 'you' || (brain && who === 'commit');
         });
+        const stands = brain ? rests : restsOnWay(p) || (rests && !isNew(p));
         const leaks =
           (brain && p.files.some((f) => secret.has(f) || uncited.has(f))) ||
           (p.conflict !== undefined &&
             findSecrets(conflictText(p.conflict)).length > 0);
-        return rests && !leaks ? p : { ...p, verdict: 'fail' };
+        return stands && !leaks ? p : { ...p, verdict: 'fail' };
       }),
     };
     const withEvidence = <G extends { evidence: Quoted[] }>(g: G) => ({
@@ -609,6 +662,7 @@ export class DreamRunner {
         commit,
         dropped: false,
         target: 'repo',
+        ...(wayOf(g.way) ? { way: wayOf(g.way) } : {}),
       });
     }
     // Ids go on across the groups: p1… for the repo, then the brain's.
