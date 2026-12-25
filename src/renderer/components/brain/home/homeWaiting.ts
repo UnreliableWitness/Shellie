@@ -3,10 +3,17 @@ import { plural } from '../../../../shared/text';
 
 /** One line of what waits for the person, and where it is answered. */
 export type HomeWait = {
-  id: 'conflicts' | 'keeper' | 'ontology' | 'links' | 'files' | 'limit';
+  id:
+    | 'conflicts'
+    | 'keeper'
+    | 'ontology'
+    | 'links'
+    | 'ways'
+    | 'files'
+    | 'limit';
   text: string;
   detail: string;
-  action: 'settle' | 'bots' | 'ontology' | 'links' | 'add';
+  action: 'settle' | 'bots' | 'ontology' | 'links' | 'ways' | 'add';
   /** How many questions it holds; 0 for what is only told. */
   questions: number;
 };
@@ -18,6 +25,7 @@ export function homeWaiting({
   asked = 0,
   ontology,
   links = 0,
+  ways = 0,
   files,
   limit,
 }: {
@@ -30,6 +38,8 @@ export function homeWaiting({
   ontology: boolean;
   /** Questions about which part a page belongs with (a page may have one per part). */
   links?: number;
+  /** Ways of working that wait for a look. */
+  ways?: number;
   /** Files no job has read or is reading. */
   files: number;
   /** Whether today's limit stopped the queue. */
@@ -82,6 +92,14 @@ export function homeWaiting({
       action: 'links',
       questions: links,
     });
+  if (ways > 0)
+    rows.push({
+      id: 'ways',
+      text: `${plural(ways, 'way')} of working to look at`,
+      detail: `Say whether ${ways === 1 ? 'it is' : 'they are'} worth keeping`,
+      action: 'ways',
+      questions: ways,
+    });
   if (files > 0)
     rows.push({
       id: 'files',
@@ -111,6 +129,7 @@ export const homeQuestions = ({
   asked,
   ontology,
   links = 0,
+  ways = 0,
 }: {
   conflicts: BrainConflictRow[];
   proposals: number;
@@ -118,6 +137,7 @@ export const homeQuestions = ({
   ontology: boolean;
   /** Questions about which part a page belongs with. */
   links?: number;
+  ways?: number;
 }): number =>
   questionCount(
     homeWaiting({
@@ -126,6 +146,7 @@ export const homeQuestions = ({
       asked,
       ontology,
       links,
+      ways,
       files: 0,
       limit: false,
     }),

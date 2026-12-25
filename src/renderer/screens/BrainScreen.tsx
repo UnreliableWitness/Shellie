@@ -498,6 +498,7 @@ export function BrainScreen({
     asked: keeper.questions,
     ontology: proposalWaits,
     links: links.view?.unsure.length ?? 0,
+    ways: waysWaiting,
   });
 
   const tab = (to: View, label: ReactNode, name?: string) => (
@@ -737,6 +738,8 @@ export function BrainScreen({
               onRead={() => choose('read')}
               onProject={() => choose('project')}
               onOntology={() => choose('ontology')}
+              onWays={() => choose('ways')}
+              waysWaiting={waysWaiting}
               onBots={() => openForProject({ kind: 'bots' })}
               onSettle={(id) => openSettle(id, 'home')}
               onAdd={(files) => {

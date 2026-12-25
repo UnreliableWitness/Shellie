@@ -1,29 +1,69 @@
-import { useEffect, useState } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { HomeSnapshot } from '../../shared/home';
 import type { WhatsNew } from '../../shared/ipc';
+import { ENVIRONMENT_LABEL } from '../../shared/secrets';
+import { summarize } from '../../shared/setup';
 import { taskConnectionId } from '../../shared/workspaces';
 import { api } from '../api';
+import { botNeedsForList } from '../components/bots/botNeeds';
+import { COMPUTER_LIMIT_LINE } from '../components/bots/botWords';
+import { useBots } from '../components/bots/useBots';
 import { hideKey, readHidden } from '../components/dreams/dreamHidden';
-import { openResults, untaken } from '../components/dreams/dreamWords';
+import {
+  openedResults,
+  openResults,
+  untaken,
+} from '../components/dreams/dreamWords';
 import { useDreams } from '../components/dreams/useDreams';
+import { fixText } from '../components/setup/setupWords';
+import { useSetup } from '../components/setup/useSetup';
 import { taskLabel } from '../format';
+import { usePendingRuns } from '../hooks/usePendingRuns';
 import { useReading, useReadingNudges } from '../hooks/useReadingFeed';
 import { useCaptureOff } from '../hooks/useReceiverStatus';
 import { useProjectBrains } from '../hooks/useProjectBrains';
 import { useSignals } from '../hooks/useTaskSignals';
 import { activeConnection, useStore } from '../store';
 import { taskMark } from '../taskMark';
-import { track } from '../telemetry';
-import { needsYou } from './needsYou';
+import { needsYou, type NeedRow } from './needsYou';
 import { useBrainNeeds } from './useBrainNeeds';
+import { useCommandNeeds } from './useCommandNeeds';
 
-/**
- * The one list of what waits for a person, gathered from what the window already reads. Every place that shows
- * what waits (Home, and in later steps the nav, a brain's Home, Bots and Dreams) takes its rows from here and
- * filters them (`needsOfProject`, `needsOfBrain`, `needsFrom`); none builds rows of its own. See
- * `docs/superpowers/specs/2026-12-25-one-needs-you-list-design.md`.
- */
-export function useNeeds(snapshot: HomeSnapshot | null) {
+/** Home's last snapshot (the reviews), as main has it: asked once and heard after; only Home itself rebuilds it. */
+function useLastSnapshot(): HomeSnapshot | null {
+  const [snapshot, setSnapshot] = useState<HomeSnapshot | null>(null);
+  useEffect(() => {
+    let live = true;
+    let heard = false;
+    const off = api().on('home:updated', (s) => {
+      heard = true;
+      setSnapshot(s);
+    });
+    void api()
+      .invoke('home:get')
+      .then((s) => {
+        if (live && !heard) setSnapshot(s);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+  return snapshot;
+}
+
+/** The one list of what waits for a person, gathered from what the window already reads. */
+function useGathered() {
+  const snapshot = useLastSnapshot();
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
   const tasks = useStore((s) => s.tasks);
@@ -44,18 +84,25 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
     void api()
       .invoke('app:whatsNew')
       .then((c) => {
-        if (!live || !c) return;
-        setNews(c);
-        track('whatsNew.shown', {
-          releases: c.releases.length,
-          fetched: c.fetched,
-        });
+        if (live && c) setNews(c);
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, []);
+
+  const bots = useBots(active);
+  const botRows = bots && active ? botNeedsForList(bots) : [];
+  const builds = new Set(botRows.map((b) => b.key));
+  const { report } = useSetup({ run: false });
+  const dismissed = useStore((s) => s.settings?.onboarding.setupDismissed);
+  const setup = report && summarize(report);
+  const missing =
+    setup?.kind === 'fix' ? [...setup.ids].sort().join(',') : null;
+  const commands = useCommandNeeds();
+  const pending = usePendingRuns();
+  const askUnseen = useStore((s) => s.askUnseen);
 
   // Read each render: the pulse and the agents' attention come through `signal`.
   const rows = needsYou({
@@ -70,6 +117,14 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
     captureOff,
     tasks: tasks.flatMap((t) => {
       const mark = taskMark(t, signal(t), botWork[t.id]);
+      // The build of a bot has a row of its own, which says more.
+      const work = botWork[t.id];
+      if (
+        work &&
+        mark?.label === work.says &&
+        builds.has(`build:${work.buildId}`)
+      )
+        return [];
       return mark &&
         (mark.kind === 'waits' ||
           mark.kind === 'merged' ||
@@ -82,7 +137,6 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
               since: null,
               merged: mark.kind === 'merged',
               project: taskConnectionId(t, repos),
-              bot: botWork[t.id] !== undefined,
             },
           ]
         : [];
@@ -135,7 +189,127 @@ export function useNeeds(snapshot: HomeSnapshot | null) {
       : [],
     news: news ? { version: news.version } : null,
     brains: brainNeeds,
+    bots: botRows.map((b) => ({
+      key: b.key,
+      text: b.text,
+      holds: b.holds,
+      project: active!,
+      runId: b.runId ?? null,
+    })),
+    approvals: pending.flatMap((r) => {
+      const t = tasks.find((x) => x.id === r.taskId);
+      return t
+        ? [
+            {
+              id: r.id,
+              taskId: t.id,
+              label: taskLabel(t),
+              command: r.name,
+              environment: ENVIRONMENT_LABEL[r.environment],
+              project: taskConnectionId(t, repos),
+            },
+          ]
+        : [];
+    }),
+    commands,
+    computer:
+      setup?.kind === 'fix' &&
+      missing !== null &&
+      dismissed &&
+      !dismissed.includes(missing)
+        ? { text: fixText(report!, setup.ids, true), ids: missing }
+        : null,
+    limits: [
+      ...projectBrains.flatMap((b) =>
+        b.health?.queuePaused === 'cap'
+          ? [
+              {
+                of: 'brain' as const,
+                brainId: b.id,
+                name: b.name,
+                project: b.connectionId,
+              },
+            ]
+          : [],
+      ),
+      ...(active &&
+      bots?.settings.enabled &&
+      (bots.wait === 'limit' || bots.wait === 'computer-limit')
+        ? [
+            {
+              of: 'bots' as const,
+              text:
+                bots.wait === 'limit'
+                  ? 'The bots reached their daily limit on this computer'
+                  : COMPUTER_LIMIT_LINE.split('. ')[0]!,
+              project: active,
+            },
+          ]
+        : []),
+    ],
+    branches: dreams
+      ? openedResults(dreams).flatMap((r) =>
+          r.state.opened
+            ? [
+                {
+                  repoId: r.id,
+                  repoName: r.name,
+                  kept: r.state.opened.kept,
+                  at: r.state.opened.at,
+                  project: active,
+                },
+              ]
+            : [],
+        )
+      : [],
+    answers: Object.entries(askUnseen).map(([key, s]) => ({
+      key,
+      label: s.label,
+    })),
   });
 
   return { rows, active, news, setNews, hidden, setHidden, dreams };
 }
+
+type Needs = ReturnType<typeof useGathered>;
+
+const NONE: Needs = {
+  rows: [],
+  active: null,
+  news: null,
+  setNews: () => undefined,
+  hidden: {},
+  setHidden: () => undefined,
+  dreams: null,
+};
+const NeedsContext = createContext<Needs>(NONE);
+
+const sameRows = (a: NeedRow[], b: NeedRow[]) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Gathers the list once for the whole window: Home and the nav show the same rows, and each source is asked once.
+ * It works the list out on every beat of the agents, and hands it on only when a row changed. See
+ * `docs/superpowers/specs/2026-12-25-one-needs-you-list-design.md`.
+ */
+export function NeedsProvider({ children }: { children: ReactNode }) {
+  const now = useGathered();
+  const kept = useRef(now);
+  const was = kept.current;
+  if (
+    was.active !== now.active ||
+    was.news !== now.news ||
+    was.hidden !== now.hidden ||
+    was.dreams !== now.dreams ||
+    !sameRows(was.rows, now.rows)
+  )
+    kept.current = now;
+  return createElement(
+    NeedsContext.Provider,
+    { value: kept.current },
+    children,
+  );
+}
+
+/** The one list, inside a `NeedsProvider` (`Shell`); empty outside one. */
+export const useNeeds = (): Needs => useContext(NeedsContext);

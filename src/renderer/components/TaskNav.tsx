@@ -1,7 +1,9 @@
 import {
   Add16Regular,
   Add20Regular,
+  Alert20Regular,
   ArrowSprint20Regular,
+  MoreHorizontal20Regular,
   Bot20Regular,
   Brain20Regular,
   CheckmarkCircle12Filled,
@@ -57,11 +59,12 @@ import {
   rowTitle,
   taskMark,
 } from '../taskMark';
+import { navNeeds, type NeedKind } from '../home/needsYou';
+import { useNeedAct } from '../home/useNeedAct';
+import { useNeeds } from '../home/useNeeds';
 import { track } from '../telemetry';
 import { clampNavWidth, NAV_WIDTH } from '../uiPrefs';
 import { DreamNavStatus } from './dreams/DreamNavStatus';
-import { waitingCount } from './dreams/dreamWords';
-import { useDreamsState } from './dreams/useDreams';
 import { BOT_KINDS } from '../../shared/bots';
 import { BotFace } from './bots/BotAvatar';
 import { navMark } from './bots/botWords';
@@ -477,7 +480,7 @@ function NavItem({
   label: string;
   current: boolean;
   rail: boolean;
-  /** A dot whose reason the label already gives (a For you line). */
+  /** A dot whose reason the label already gives (a Needs you line). */
   dot?: boolean;
   /** What a dot on this item means, when its label does not say (a brain with something to read). */
   note?: string;
@@ -706,6 +709,18 @@ function NavResize({
   );
 }
 
+/** The icon of a kind of row; a bell for the others. */
+const NEED_ICON: Partial<Record<NeedKind, ReactNode>> = {
+  dream: <WeatherMoon20Regular aria-hidden="true" />,
+  answer: <ChatSparkle20Regular aria-hidden="true" />,
+  bot: <Bot20Regular aria-hidden="true" />,
+  conflict: <Brain20Regular aria-hidden="true" />,
+  proposal: <Brain20Regular aria-hidden="true" />,
+  structure: <Brain20Regular aria-hidden="true" />,
+  links: <Brain20Regular aria-hidden="true" />,
+  ways: <Brain20Regular aria-hidden="true" />,
+};
+
 export function TaskNav() {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
@@ -745,10 +760,11 @@ export function TaskNav() {
           text: `${connection.name}: ${statusText(connection, true).text}`,
         };
   usePlaceCommands(brains, toRead);
-  const dreams = useDreamsState().view;
-  const dreamsWaiting = dreams ? waitingCount(dreams) : 0;
-  const askUnseen = useStore((s) => s.askUnseen);
-  const showAsk = useStore((s) => s.showAsk);
+  const { rows } = useNeeds();
+  // Home shows the whole list beside the nav: saying it twice in one window helps nobody.
+  const onHome = useStore((s) => s.screen.kind === 'home');
+  const needs = navNeeds(onHome ? [] : rows);
+  const follow = useNeedAct();
   // The palette can open the Done list, which lives here.
   const hasDone = done.length > 0;
   const commands = useMemo<Command[]>(
@@ -823,7 +839,7 @@ export function TaskNav() {
         />
       ))}
       {connections.length > 0 && <BotsItem rail={rail} />}
-      {/* The list and, over its foot, the For you block: one box, so the block takes no height from the list. */}
+      {/* The list and, over its foot, the Needs you block: one box, so the block takes no height from the list. */}
       <div className="leftnav-main">
         <div className="leftnav-scroll">
           <TasksHead rail={rail} />
@@ -871,32 +887,43 @@ export function TaskNav() {
         its scroll position, and has room at its end to scroll the last rows clear. Each line is there only while
         its reason holds; the heading hides with the last of them (shell.css).
       */}
-        <div className="nav-foryou" role="group" aria-label="For you">
-          {!rail && <div className="nav-section">For you</div>}
+        <div
+          className="nav-foryou"
+          role="group"
+          aria-label={needs.shown.length > 0 ? 'Needs you' : 'Now'}
+        >
+          {/* A dream that runs, or a brain to join, stands here too and needs nobody: no heading for those alone. */}
+          {!rail && needs.shown.length > 0 && (
+            <div className="nav-section">Needs you</div>
+          )}
           <div className="nav-foryou-lines">
-            {dreamsWaiting > 0 && (
+            {/* The first of Home's list, but for what the nav says elsewhere; the rest is one line to Home. */}
+            {needs.shown.map((r) => (
               <NavItem
-                icon={<WeatherMoon20Regular aria-hidden="true" />}
-                label={`${plural(dreamsWaiting, 'dream')} to review`}
-                rail={rail}
-                current={false}
-                dot
-                onClick={() => go({ kind: 'dreams' })}
-              />
-            )}
-            {/* A run that ended while its thread was not looked at: the way to it, until it has been seen. */}
-            {Object.entries(askUnseen).map(([key, sign]) => (
-              <NavItem
-                key={key}
-                icon={<ChatSparkle20Regular aria-hidden="true" />}
-                label={sign.label}
+                key={r.key}
+                icon={
+                  NEED_ICON[r.kind] ?? <Alert20Regular aria-hidden="true" />
+                }
+                label={r.text}
                 rail={rail}
                 current={false}
                 dot
                 oneLine
-                onClick={() => showAsk(key)}
+                onClick={() => {
+                  track('home.clicked', { band: `nav-needs-${r.kind}` });
+                  follow(r);
+                }}
               />
             ))}
+            {needs.more > 0 && (
+              <NavItem
+                icon={<MoreHorizontal20Regular aria-hidden="true" />}
+                label={`${needs.more} more`}
+                rail={rail}
+                current={false}
+                onClick={() => go({ kind: 'home' })}
+              />
+            )}
             <DreamNavStatus rail={rail} />
             {!rail && connection && (
               <JoinCard

@@ -109,3 +109,9 @@ when one moves.
 2. The brain kinds and `needs:brains`; a brain's Home and its badge read the list.
 3. The bot, command, approval, computer and limit kinds, with `holds`; the Bots and Dreams pages and the nav read
    the list.
+
+## As built
+
+All three steps are in the app. What differs from the above, and why, is in
+`docs/changes/2026-12-25-one-needs-you-list-everywhere.md`: rows carry no `from` or `brainId`, there is no
+`needs:brains` call and no `needs.shown` event, and the nav leaves out what it already says.

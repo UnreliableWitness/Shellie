@@ -8,7 +8,7 @@ import { UsageBar } from './UsageBar';
 import { useDreamsState } from './useDreams';
 
 /**
- * The nav's For you line while a dream runs for the active project: "Dreaming about <repo>". A click opens a small
+ * The nav's line, under what needs you, while a dream runs for the active project: "Dreaming about <repo>". A click opens a small
  * panel with the step and Stop this dream (Escape and a click outside close it, and focus returns to the line).
  * Nothing shows otherwise: Dreams' other states are on Home's Dreams tile.
  */

@@ -8,8 +8,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HomeSnapshot } from '../../../shared/home';
-import type { AppSettings } from '../../../shared/usage';
+import { defaultSettings, type AppSettings } from '../../../shared/usage';
+import { NeedsProvider } from '../../home/useNeeds';
 import { useStore } from '../../store';
+import { botsView } from '../../test-helpers/botFixtures';
 import { listedBrain } from '../../test-helpers/brainFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { NeedsYouCard } from './NeedsYouCard';
@@ -67,7 +69,7 @@ const fake = (over: Record<string, unknown> = {}) =>
       error: null,
       copilot: { records: 0, unreadable: 0 },
     }),
-    'settings:get': () => ({}) as AppSettings,
+    'settings:get': () => defaultSettings(),
     'settings:save': (s: Partial<AppSettings>) => {
       saved.push(s);
       return s as AppSettings;
@@ -89,6 +91,7 @@ beforeEach(() => {
       } as never,
     ],
     tasks: [],
+    repos: [],
     reading: [],
     screen: { kind: 'home' },
   });
@@ -115,7 +118,7 @@ describe('NeedsYouCard', () => {
       }),
       'brain:ways:count': () => 1,
     });
-    render(<NeedsYouCard snapshot={null} />);
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
     expect(
       await screen.findByText('2 places where documents disagree in Shop'),
     ).toBeInTheDocument();
@@ -130,6 +133,40 @@ describe('NeedsYouCard', () => {
     });
   });
 
+  it('gathers what holds unattended work up: commands and a limit', async () => {
+    useStore.setState({
+      connectionId: 'c1',
+      repos: [{ id: 'r1', name: 'portal', connectionId: 'c1' }],
+    } as never);
+    fake({
+      'brain:list': () => [
+        listedBrain({
+          id: 'b1',
+          name: 'Shop',
+          connectionId: 'c1',
+          project: 'Shop',
+          templatesVersion: 999,
+        }),
+      ],
+      'project:commands': () => ({ name: 'portal', state: 'waiting' }),
+      'bot:get': () => botsView({ wait: 'limit' }),
+    });
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
+    expect(
+      await screen.findByText(
+        'The bots reached their daily limit on this computer',
+      ),
+    ).toBeInTheDocument();
+    const row = (await screen.findByText(/portal's commands/)).closest('li')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Review' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'project',
+      repoId: 'r1',
+    });
+  });
+
   it('says capture off in the receiver’s own words, leading to the cost settings', async () => {
     fake({
       'usage:receiverStatus': () => ({
@@ -139,7 +176,7 @@ describe('NeedsYouCard', () => {
         copilot: { records: 0, unreadable: 0 },
       }),
     });
-    render(<NeedsYouCard snapshot={null} />);
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
     const row = (
       await screen.findByText(/^AI usage capture is off: Port 4319/)
     ).closest('li')!;
@@ -154,10 +191,10 @@ describe('NeedsYouCard', () => {
   });
 
   it('opens a review in the browser, and leaves out a removed project’s', async () => {
-    const a = fake();
     const snap = snapshot([{ id: 214, url: 'https://x/pr/214' }]);
     snap.connections.push({ ...snap.connections[0], connectionId: 'gone' });
-    render(<NeedsYouCard snapshot={snap} />);
+    const a = fake({ 'home:get': () => snap });
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
     const rows = await screen.findAllByText(/waits for your review/);
     expect(rows).toHaveLength(1);
     await userEvent.click(
@@ -171,7 +208,7 @@ describe('NeedsYouCard', () => {
 
   it('shows what is new by version, says so, and puts it away for good', async () => {
     const a = fake({ 'app:whatsNew': () => news });
-    render(<NeedsYouCard snapshot={null} />);
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
     const show = await screen.findByRole('button', { name: 'Show' });
     expect(show).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(show);
@@ -200,7 +237,7 @@ describe('NeedsYouCard', () => {
     fake({
       'app:whatsNew': () => ({ ...news, fetched: false, releases: [] }),
     });
-    render(<NeedsYouCard snapshot={null} />);
+    render(<NeedsYouCard />, { wrapper: NeedsProvider });
     await userEvent.click(await screen.findByRole('button', { name: 'Show' }));
     expect(
       screen.getByText('The notes could not be loaded.'),

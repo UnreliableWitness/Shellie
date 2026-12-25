@@ -11,6 +11,7 @@ import { BotAvatar } from './BotAvatar';
 import { ItemId } from './BotBits';
 import { botError } from './useBotActions';
 import { useTrackerWords } from './useBots';
+import { pageName } from './botNeeds';
 import { wordDiff } from './wordDiff';
 
 /** What a Brain keeper's run came to, for a row. */
@@ -21,8 +22,6 @@ export const KEEPER_SAID: Record<KeeperResult, string> = {
   skipped: 'Nothing left to read',
   duplicate: 'Already proposed',
 };
-
-export const pageName = (page: string) => page.replace(/^wiki\//, '');
 
 function Evidence({ e }: { e: KeeperEvidence }) {
   const { item } = useTrackerWords();

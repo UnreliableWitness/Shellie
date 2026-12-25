@@ -1,23 +1,13 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
-import {
-  BOT_KINDS,
-  removedBotName,
-  type BotCreature,
-} from '../../../shared/bots';
-import { itemName } from '../../../shared/botPr';
+import type { BotCreature } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
 import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
-import { buildsForYou, buildWaitsWords } from './buildHere';
-import {
-  implementSaid,
-  inSentence,
-  type BotAction,
-  type BotLine,
-} from './botWords';
+import { botNeeds } from './botNeeds';
+import type { BotAction, BotLine } from './botWords';
 import { FixCard } from './FixCards';
-import { pageName, ProposalCard, QuestionCard } from './KeeperCards';
+import { ProposalCard, QuestionCard } from './KeeperCards';
 
 /** One thing that waits for the person, as a row: who, what in one line, and either an action or the card behind it. */
 type Waiting = {
@@ -33,93 +23,37 @@ type Waiting = {
   open?: Screen;
 };
 
-/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's questions and builds. */
+/** What `botNeeds` says waits, with the card each fix, proposal and question is answered on. */
 export function waitingItems(
   project: string,
   view: BotsView,
   lines: BotLine[],
 ): Waiting[] {
-  const creatureOf = (botId?: string) =>
-    view.bots.find((b) => b.bot.id === botId)?.creature ?? null;
-  const keeper = view.bots.find((b) => b.bot.kind === 'keeper');
-  const keeperName = keeper?.bot.name ?? 'Brain keeper';
-  const out: Waiting[] = lines.map((l) => ({
-    key: `line:${l.text}`,
-    creature: creatureOf(l.action?.botId),
-    text: l.text,
-    sub: l.sub,
-    tone: l.tone,
-    action: l.action,
-  }));
-  for (const f of view.fixes) {
-    const card = view.bots.find((b) => b.bot.id === f.botId);
-    const name = card?.bot.name ?? removedBotName(f);
-    const creature = card?.creature ?? 'shrimp';
-    out.push({
-      key: `fix:${f.runId}`,
+  return botNeeds(view, lines).map((n): Waiting => {
+    const { key, creature, text, sub, tone, action, runId } = n;
+    return {
+      key,
       creature,
-      tone: 'warn',
-      text: `${name} · ${f.pipeline} ${f.buildNumber} failed at ${f.step} · ${f.state === 'stale' ? 'the branch moved since the fix' : 'a fix is ready'}`,
-      card: (
+      text,
+      sub,
+      tone,
+      action,
+      ...(runId ? { open: { kind: 'bot-run', runId } as const } : {}),
+      card: n.fix ? (
         <FixCard
           project={project}
-          fix={f}
-          creature={creature}
-          name={name}
+          fix={n.fix}
+          creature={n.creature ?? 'shrimp'}
+          name={n.name}
           inRow
         />
-      ),
-    });
-  }
-  for (const p of view.proposals)
-    out.push({
-      key: `proposal:${p.id}`,
-      creature: 'snail',
-      tone: 'warn',
-      text: `${keeperName} · ${p.before === '' ? 'a new page' : 'a change to'} ${p.pageTitle ?? pageName(p.page)}`,
-      card: <ProposalCard project={project} p={p} inRow />,
-    });
-  for (const q of view.questions)
-    out.push({
-      key: `question:${q.id}`,
-      creature: 'snail',
-      tone: 'warn',
-      text: `${keeperName} · a question about #${q.itemId}`,
-      card: <QuestionCard project={project} q={q} inRow />,
-    });
-  const asker = view.bots.find((b) => b.bot.kind === 'implementer');
-  for (const r of view.asks)
-    out.push({
-      key: `questions:${r.id}`,
-      creature: asker?.creature ?? null,
-      tone: 'warn',
-      text: `${asker?.bot.name} · ${inSentence(implementSaid(r))} on ${itemName(r.itemId, null, r.repo)} ${r.itemTitle}`,
-      sub: asker?.bot.shadow
-        ? 'The bot is practising, so nothing was posted.'
-        : 'Nothing was posted yet.',
-      open: { kind: 'bot-run', runId: r.id },
-    });
-  for (const b of buildsForYou(view)) {
-    const card = view.bots.find((x) => x.bot.id === b.bot);
-    const { text, sub } = buildWaitsWords(b);
-    out.push({
-      key: `build:${b.id}`,
-      creature: card?.creature ?? BOT_KINDS.implementer.creature,
-      tone: 'warn',
-      text: `${card?.bot.name ?? BOT_KINDS.implementer.name} · ${text}`,
-      sub,
-      open: { kind: 'bot-run', runId: b.runId },
-    });
-  }
-  if (view.keeperUnreadable)
-    out.push({
-      key: 'keeper-unreadable',
-      creature: 'snail',
-      tone: 'calm',
-      text: `${keeperName} · its proposals were written by a newer Shellie`,
-      sub: 'Update Shellie to see and answer them.',
-    });
-  return out;
+      ) : n.proposal ? (
+        <ProposalCard project={project} p={n.proposal} inRow />
+      ) : n.question ? (
+        <QuestionCard project={project} q={n.question} inRow />
+      ) : undefined,
+    };
+  });
 }
 
 /** "5 things wait for you", "1 thing waits for you". */

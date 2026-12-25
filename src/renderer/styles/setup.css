@@ -72,19 +72,6 @@
 .page-body.computer-page {
   gap: 16px;
 }
-.setup-home-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  background: var(--bg-card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-}
-.setup-home-line .grow {
-  flex: 1;
-  min-width: 0;
-}
 /* Fixes: the line's button beside its state, what goes under its text (form, Other ways, download page). */
 .setup-line-fix {
   display: flex;
