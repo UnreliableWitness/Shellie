@@ -208,7 +208,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         text: JSON.stringify(flags.review),
       }),
       tidy: {
-        wanted: () => false,
+        wanted: async () => false,
         run: () => Promise.reject(new Error('Off.')),
         left: async () => null,
         files: async () => 0,

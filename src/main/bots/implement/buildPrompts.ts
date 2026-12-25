@@ -13,6 +13,7 @@ import {
   type Understanding,
 } from '../../../shared/botBuild';
 import { oneLine } from '../../../shared/text';
+import { wayLines, type GivenWay } from '../../brain/ways/offer';
 import { brainReading, type BrainFiles } from '../brainFolder';
 import {
   PLAIN_SENTENCES,
@@ -549,6 +550,8 @@ export function tidyPrompt(o: {
   cutOff: boolean;
   /** How long it has. */
   minutes: number;
+  /** The project's rules for a change that is ready for review: what it does. */
+  rules: readonly GivenWay[];
 }): string {
   return `${
     o.fresh
@@ -568,16 +571,15 @@ Only what this change did, in these repositories. The commit is where the change
 
 ${o.repositories.map((r) => `- \`${r.name}\`: \`git diff ${r.from} HEAD\` in \`${r.path}\``).join('\n')}
 
-Read the whole diff, and the code around it. Look for:
+Read the whole diff, and the code around it.
 
-- What the codebase has already: a new helper, type or component that does what an existing one does. Use the existing one.
-- What is more than it needs to be: code that is never used, options nobody asked for, copies of the same lines, a detour where a straight way does it.
-- Wasted work: the same thing read or computed again and again, or done for everything where a part is enough.
-- A quick patch: a special case where the cause is one place deeper. Put it right there, when that stays within what this change is about.
+## What you do with it
+
+${o.rules.map((w) => [`When ${w.when}, a rule on this project:`, '', ...wayLines(w, true)].join('\n')).join('\n\n')}
 
 ## How you do it
 
-- What the code does stays the same, and so does what the tests prove. Change nothing outside of this change.
+- What the code does stays the same, and so does what the tests prove. Change nothing outside of this change, unless a step above says so.
 - When nothing is worth it, change nothing: that is a good outcome. Taste is no reason.
 - Do it yourself, in one go: start no other agents.
 - ${AS_THE_CODE_AROUND}

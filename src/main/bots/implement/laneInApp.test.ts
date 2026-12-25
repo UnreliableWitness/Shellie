@@ -319,6 +319,8 @@ describe('the lane in the app', () => {
         'review',
       ]);
       expect(b.tidy).toMatchObject({ at: 'over', came, stayed: null });
+      // What was a setting is a rule in the brain by now.
+      expect(a.settings.bots.projects.c1.tidies).toEqual([]);
       expect(git(wt, 'log', '--format=%s', '-1').trim()).toBe(last);
       expect(git(wt, 'status', '--porcelain')).toBe('');
       expect(b.rounds).toHaveLength(1);

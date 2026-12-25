@@ -9,7 +9,8 @@ import {
 } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
 import { isOpencodeModel } from '../../../shared/brain';
-import { ideasOf } from '../../brain/ways/offer';
+import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
+import { ideasOf, type GivenWay } from '../../brain/ways/offer';
 import { readWays } from '../../brain/ways/store';
 import { errorMessage } from '../../../shared/errors';
 import { workItemSection } from '../../../shared/naming';
@@ -86,8 +87,8 @@ export type StepsDeps = {
   brainOf: (project: string) => { dir: string } | null;
   /** The bot's job, in the team's words, as its page has it now. */
   jobOf: (project: string, bot: string) => Promise<string>;
-  /** Whether the bot's agent tidies up its change before the review, in this project on this computer. */
-  tidies: (build: Pick<Build, 'project' | 'bot'>) => boolean;
+  /** What the project's rules have the agent do with its change before the review; none: nothing. */
+  beforeReview: (project: string) => Promise<GivenWay[]>;
   /** What is left today for the builds of this bot. */
   room: (build: Pick<Build, 'project' | 'bot'>) => Room;
   /**
@@ -695,7 +696,14 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     },
 
     tidy: {
-      wanted: d.tidies,
+      wanted: async (b) => {
+        try {
+          return (await d.beforeReview(b.project)).length > 0;
+        } catch (e) {
+          console.error('[builds] what to do before the review', e);
+          return false;
+        }
+      },
       run: async (b, ask, heard, signal) => {
         const out = path.join(buildDir(d.root, b.id), 'build', 'out');
         const task = taskOf(b);
@@ -706,8 +714,11 @@ export function createSteps(d: StepsDeps): PipelineSteps {
             from: await baseOf(w),
           })),
         );
+        const rules = await d.beforeReview(b.project).catch(() => []);
         const prompt = tidyPrompt({
           out,
+          // Taken away while it was at work: it ends what it began.
+          rules: rules.length > 0 ? rules : [TIDY_WAY_GIVEN],
           repositories,
           fresh:
             ask.resume === null

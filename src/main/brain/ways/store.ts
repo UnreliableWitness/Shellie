@@ -267,6 +267,7 @@ function pageRows(pages: readonly WayPage[]): WayPageRow[] {
     ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
     merged: merged.get(page) ?? [],
     loose: !readsAsSteps(body),
+    ...(data.at === 'review' ? { at: 'review' as const } : {}),
   }));
 }
 
@@ -408,6 +409,7 @@ export function wayPageText(w: {
   today: string;
   set?: 'pinned' | 'removed';
   setBy?: 'person';
+  at?: 'review';
 }): string {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -422,6 +424,7 @@ export function wayPageText(w: {
     ...(ends ? { ends } : {}),
     ...(w.set ? { set: w.set } : {}),
     ...(w.setBy ? { setBy: w.setBy } : {}),
+    ...(w.at ? { at: w.at } : {}),
   };
   return `---\n${stringify(front, { lineWidth: 0 })}---\n\n${stepsText(w.steps)}\n`;
 }
@@ -691,6 +694,26 @@ export const setWay = (
     if (set === null) front.delete('set');
     else front.set('set', set);
   });
+
+/**
+ * Makes the page of a way of Shellie's own, a rule from the start. False, and nothing written, when a file has its name:
+ * whatever a person made of it stays. Run with the brain's git held.
+ */
+export async function addRule(
+  git: Git,
+  dir: string,
+  page: string,
+  w: WayWords & { today: string; at?: 'review' },
+): Promise<boolean> {
+  if ((await readText(dir, page)) !== null) return false;
+  await writeAndCommit(
+    git,
+    dir,
+    new Map([[page, wayPageText({ ...w, set: 'pinned' })]]),
+    WAY_ADDED_MESSAGE,
+  );
+  return true;
+}
 
 /**
  * A person changes a way's words, or takes a proposed change: Shellie never rewrites them after, and bad ends of work

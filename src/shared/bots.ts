@@ -779,7 +779,7 @@ export const BotsSettingsSchema = z.object({
   /** Bot id to the tokens a day its builds may use on this computer; left out, `BUILD_LIMIT_DEFAULT`. */
   buildLimits: z.record(z.string(), z.number().int().positive()).default({}),
   buildLimitsEur: z.record(z.string(), z.number().positive()).optional(),
-  /** The bots whose agent tidies up its change before the review, on this computer. */
+  /** Until 2026-12-25 the bots whose agent tidies up its change; now a way in the brain (`moveTidySetting`), then empty. */
   tidies: z.array(z.string()).default([]),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;

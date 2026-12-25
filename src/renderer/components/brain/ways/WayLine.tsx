@@ -159,6 +159,13 @@ export const WayLine = memo(function WayLine({
                 </p>
               )}
               {way.intoGone && <p>Folded into a way that was removed</p>}
+              {way.at === 'review' && (
+                <p>
+                  {way.state === 'pinned'
+                    ? 'The Implementer does this with its own change, after Shellie’s check and before the review.'
+                    : 'The Implementer does this before the review only while it is a rule.'}
+                </p>
+              )}
               {way.loose && (
                 <p>
                   This page is not written as numbered steps, so bots do not get

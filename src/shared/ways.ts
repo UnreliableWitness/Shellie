@@ -449,6 +449,11 @@ export type WayRow = {
   merged: string[];
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
   loose: boolean;
+  /**
+   * The page says `at: review`: it is about a change that is ready for review, not about a kind of work. A bot that
+   * builds does it then, while it is a rule, and is not given it before.
+   */
+  at?: 'review';
 };
 
 /** What a way's page alone says of it, without a look at its record: `state` is only what a person set. */

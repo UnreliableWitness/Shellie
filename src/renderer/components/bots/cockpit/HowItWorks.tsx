@@ -151,14 +151,14 @@ const BUILD_STEPS = [
 ];
 
 const TIDIES =
-  ' Then the agent tidies up its change once, and Shellie checks again.';
+  ' Then the agent goes over its change once, by the rule in the brain, and Shellie checks again.';
 
 /** From a clear item to a pull request, and what a person should know before they let a bot do that. */
-function HowItBuilds({ tidies }: { tidies: boolean }) {
+function HowItBuilds({ rules }: { rules: string[] }) {
   return (
     <section aria-label="How it builds" className="bots-section">
       <h2 className="home-band-title">How it builds</h2>
-      <ol className="bot-steps is-five">
+      <ol className="bot-steps is-six">
         {BUILD_STEPS.map((s, i) => (
           <li key={s.title} className="card bot-step">
             <strong>
@@ -166,7 +166,7 @@ function HowItBuilds({ tidies }: { tidies: boolean }) {
             </strong>
             <span className="muted small">
               {s.says}
-              {tidies && s.title === 'Shellie checks' && TIDIES}
+              {rules.length > 0 && s.title === 'Shellie checks' && TIDIES}
             </span>
           </li>
         ))}
@@ -238,7 +238,6 @@ export function HowItWorks({
             : go({ kind: 'bot-edit', botId: bot.id, at })
       : undefined;
   const steps = stepsOf(bot, trackerWords(view));
-  const tidies = view.settings.tidies.includes(bot.id);
   const agent: ReactNode = asksOk ? (
     <>
       <strong>
@@ -274,7 +273,12 @@ export function HowItWorks({
           <span className="muted small">3. This agent does the job</span>
           {agent}
           {bot.kind === 'implementer' && (
-            <TidyUp project={project} botId={bot.id} isOn={tidies} />
+            <TidyUp
+              project={project}
+              botId={bot.id}
+              isOn={view.beforeReview.length > 0}
+              brainId={view.brain?.id ?? null}
+            />
           )}
         </li>
         <StepCard
@@ -285,15 +289,13 @@ export function HowItWorks({
         />
       </ol>
       <p className="muted small">
-        {bot.kind === 'implementer'
-          ? 'The agent, and whether it tidies up, are your choice, for this computer only.'
-          : 'The agent is your choice, for this computer only.'}{' '}
-        The rest is the same for the whole team
+        The agent is your choice, for this computer only. The rest is the same
+        for the whole team
         {bot.kind === 'custom'
           ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
           : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}
       </p>
-      {bot.kind === 'implementer' && <HowItBuilds tidies={tidies} />}
+      {bot.kind === 'implementer' && <HowItBuilds rules={view.beforeReview} />}
     </section>
   );
 }

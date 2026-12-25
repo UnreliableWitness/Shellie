@@ -1,3 +1,6 @@
+import { beforeReview, TIDY_WAY } from '../../brain/ways/beforeReview';
+import { GitClient } from '../../services/GitClient';
+import { makeRepo } from '../../test-helpers/gitRepo';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -71,6 +74,8 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
     work: (w) => works.push(w),
     buildLive: (c) => lines.push(c),
     botsDir,
+    git: { run: async () => '' },
+    brainOf: () => null,
     runLog: async (_p, id) =>
       logs[id] === undefined
         ? null
@@ -441,15 +446,23 @@ describe('Take over', () => {
 });
 
 describe('tidying up before the review', () => {
-  it('is kept for the Implementer, once, and taken off', async () => {
-    const { handlers } = make();
-    const now = () => botsOf(all, P).tidies;
-    expect(now()).toEqual([]);
+  it('is a rule in the brain, once, and an idea again', async () => {
+    const brain = makeRepo('brain');
+    const { handlers } = make({
+      git: new GitClient(),
+      brainOf: () => ({ dir: brain }),
+    });
+    all = {
+      projects: { [P]: { ...botsOf(all, P), tidies: ['implementer'] } },
+    };
+    const rules = async () => (await beforeReview(brain)).map((w) => w.page);
+    expect(await rules()).toEqual([]);
     await handlers['bot:tidyOf'](P, 'implementer', true);
     await handlers['bot:tidyOf'](P, 'implementer', true);
-    expect(now()).toEqual(['implementer']);
+    expect(await rules()).toEqual([TIDY_WAY]);
+    expect(botsOf(all, P).tidies).toEqual([]);
     await handlers['bot:tidyOf'](P, 'implementer', false);
-    expect(now()).toEqual([]);
+    expect(await rules()).toEqual([]);
   });
   it('is only for a bot that builds', async () => {
     const { handlers } = make();

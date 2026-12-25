@@ -1,3 +1,5 @@
+import { dayKey } from '../../shared/time';
+import { beforeReview, moveTidySetting } from '../brain/ways/beforeReview';
 import path from 'node:path';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
@@ -677,7 +679,15 @@ export async function startBots(d: StartBotsDeps): Promise<
           if (!page) throw new Error('The bot is not in the brain now.');
           return page.job;
         },
-        tidies: (build) => settingsOf(build.project).tidies.includes(build.bot),
+        beforeReview: async (project) => {
+          const brain = d.brainOf(project);
+          if (!brain) return [];
+          await moveTidySetting(d.git, brain.dir, dayKey(new Date()), {
+            settings: () => settingsOf(project),
+            update: (fn) => d.settings.updateBotsOf(project, fn),
+          });
+          return beforeReview(brain.dir);
+        },
         room,
         root,
         onLine: (build, line) => b.onLine?.(build.id, line),

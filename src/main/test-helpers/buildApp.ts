@@ -133,7 +133,12 @@ export async function buildApp(o: {
       userData: data,
       installId: 'i1',
       store,
-      settings: { get: () => settings, updateBotsOf: async () => undefined },
+      settings: {
+        get: () => settings,
+        updateBotsOf: async (id, fn) => {
+          settings.bots.projects[id] = fn(settings.bots.projects[id]);
+        },
+      },
       git,
       platform,
       run: o.run,

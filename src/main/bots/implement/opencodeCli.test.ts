@@ -1,3 +1,4 @@
+import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -419,6 +420,7 @@ describe('how OpenCode is started', () => {
         fresh: null,
         cutOff: false,
         minutes: 20,
+        rules: [TIDY_WAY_GIVEN],
       }),
     } as Partial<BuildAgentCall>);
     expect(x.started().args.slice(-2)).toEqual(['--session', 'old']);
