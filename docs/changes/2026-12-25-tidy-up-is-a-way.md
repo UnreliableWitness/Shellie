@@ -26,6 +26,8 @@ Implementer").
 
 - Tests of the page, the tick, the old setting that moves over, the prompt, and the whole lane with real git: a change
   that got simpler, one that broke the tests, one left uncommitted, and nothing to do.
+- A real build on the GitHub test project with Claude Code (Haiku) and tidying on, from item to pull request. The rule
+  ran in 7 seconds and found nothing to tidy.
 - The Implementer's page and the way looked at with made-up data, light and dark.
 
 ## Known gaps

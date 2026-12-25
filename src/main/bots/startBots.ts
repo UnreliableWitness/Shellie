@@ -1,3 +1,5 @@
+import { pastScore } from '../../shared/botPast';
+import { createPast, type Past } from './implement/past/past';
 import { dayKey } from '../../shared/time';
 import { beforeReview, moveTidySetting } from '../brain/ways/beforeReview';
 import path from 'node:path';
@@ -254,6 +256,8 @@ export async function startBots(d: StartBotsDeps): Promise<
      * person's own doing), its use counted as the bots'.
      */
     askCall: (project: string) => AskCall;
+    /** What the Implementer would have done with items people finished. */
+    past: Past;
   }
 > {
   await d.store.load();
@@ -831,6 +835,39 @@ export async function startBots(d: StartBotsDeps): Promise<
   void cleanLeftCalls();
   // A build an earlier start left goes on without waiting for the first minute.
   void lane?.tick();
+  const past = createPast({
+    git: d.git,
+    baseBranch,
+    rootOf: (project) => path.join(botsDirOf(d.userData), project),
+    brainOf: d.brainOf,
+    world: async (project) => {
+      const conn = connection(project);
+      const t = tracker(project);
+      if (!conn || !t) throw new Error('The project’s connection is not there');
+      return {
+        place: conn.project,
+        items: t.items,
+        repositories: await implement.repositories(project),
+        link: (id, repo) => t.items.link(botItemKey(conn.project, repo, id)),
+      };
+    },
+    agent: triageDeps,
+    alone: (project, abort, fn) => scheduler.alone(project, abort, fn),
+    ended: (test) => {
+      const { good, of } = pastScore(test);
+      d.event?.('bot.past', {
+        outcome: test.state,
+        items: test.items.length,
+        judged: of,
+        good,
+        tokens: test.tokens,
+        ms: Date.now() - Date.parse(test.at),
+      });
+    },
+    changed: () => d.changed(),
+    now: Date.now,
+  });
+
   return {
     ...scheduler,
     lane,
@@ -850,6 +887,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     },
     atWork: () => scheduler.running() !== null || lane?.busy() === true,
     runLog: (project, runId) => logs.read(project, runId),
+    past,
     askCall: (project) => (o) =>
       agentCall(
         {

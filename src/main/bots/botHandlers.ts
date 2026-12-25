@@ -1,3 +1,4 @@
+import { NO_PAST } from '../../shared/botPast';
 import { beforeReview, TIDY_WORDS } from '../brain/ways/beforeReview';
 import { readDayLimit, type DayLimit, type Used } from '../../shared/dayLimit';
 import type { BotWork } from '../../shared/buildView';
@@ -847,6 +848,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
+      past:
+        (await d
+          .bots()
+          ?.past.view(project)
+          .catch(() => null)) ?? NO_PAST,
       beforeReview: !brain
         ? []
         : s.tidies.length > 0
@@ -1998,6 +2004,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       });
     },
 
+    'bot:pastTest': async (project, botId, again) => {
+      connectionOf(project);
+      const bot = (await pagesOf(project)).bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      if (bot.kind !== 'implementer')
+        throw new Error(
+          'Only a bot that builds can be tested on finished items',
+        );
+      const model = askModel(project, botId);
+      const held = scheduler().holdOfBot(project, { id: botId });
+      if (held.hold === 'agent-off' || held.hold === 'model-gone')
+        throw new Error(held.reason ?? BOT_REFUSALS.model);
+      await scheduler().past.start(project, {
+        bot,
+        model,
+        again: again === true,
+      });
+    },
+    'bot:pastStop': async (project) => d.bots()?.past.stop(project),
+
     'bot:askStop': async (project) => {
       const a = asks.get(project);
       if (!a) return;
@@ -2521,6 +2547,8 @@ const BOT_CHANNELS = [
   'bot:try',
   'bot:ask',
   'bot:askStop',
+  'bot:pastTest',
+  'bot:pastStop',
   'bot:askUndo',
   'bot:askRedo',
   'bot:draftEdit',

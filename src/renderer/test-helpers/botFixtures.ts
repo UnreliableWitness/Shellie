@@ -422,6 +422,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
       accepted: { triage: botGrant('triage') },
     },
     beforeReview: [],
+    past: { tests: [], going: null },
     wait: 'nothing-new',
     lastLook: null,
     off: null,

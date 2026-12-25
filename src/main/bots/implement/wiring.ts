@@ -313,6 +313,11 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       o: { project: string } & Parameters<typeof isRowOver>[1],
     ) => isRowOver(await depsOf(o.project, true), o),
     itemDeps: itemDepsOf,
+    /** The project's repositories to work in, those not on this computer too. */
+    repositories: async (project: string): Promise<WorkRepository[]> => {
+      const conn = d.connection(project);
+      return conn ? workOf(project, conn) : [];
+    },
     /** `putRight` for the project; to be called before `releaseOwnClaims`, which then gets `built`. */
     putRight: async (project: string, silent?: readonly string[]) => {
       if (!d.builder) return [];
