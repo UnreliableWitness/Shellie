@@ -319,3 +319,11 @@ export function isLocalRun(line: DigestLine): boolean {
 export const isFileLine = (line: DigestLine): boolean =>
   line.who === 'Ran' &&
   FILE_TOOLS.has(line.text.split(':')[0].trim().toLowerCase());
+
+/** The file of the repositories that a line of the digest says was written or changed; null for any other line. */
+export const changedFile = (line: DigestLine): string | null => {
+  const file = /^(?:write|edit): (.+)$/i.exec(line.text)?.[1];
+  return line.who === 'Ran' && !line.partial && file && isPlain(file)
+    ? file
+    : null;
+};

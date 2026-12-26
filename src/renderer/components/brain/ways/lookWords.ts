@@ -48,6 +48,10 @@ export function fromLine(r: ReviewRow): string {
   if (kind === 'moments')
     return `The weekly look at the ways found the moment of the work that ${plural(r.moments.length, 'way is', 'ways are')} for.`;
   if (own) said.push(OWN[own][1]);
+  if (own === 'bot' && r.steps.some((s) => s.outside))
+    said.push(
+      'It reads from another system: check that agents may do that, and that no real customer or record is in it.',
+    );
   if (tasks.length) {
     const where = `in ${plural(tasks.length, 'task')}, ${named(tasks)}.`;
     said.push(

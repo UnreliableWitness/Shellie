@@ -2424,7 +2424,7 @@ describe("an agent's own route, from skills 27 on", () => {
     expect(t.queue.watched()).toHaveLength(1);
   });
 
-  it('of a bot is left out when a step reaches another system, and is learned when it was given no ways', async () => {
+  it('of a bot is left out when a step changes another system, and is learned when it was given no ways', async () => {
     const t = learning(
       () =>
         JSON.stringify({
@@ -2437,7 +2437,16 @@ describe("an agent's own route, from skills 27 on", () => {
             }),
           ],
         }),
-      { session: BOT },
+      {
+        session: [
+          ...BOT.slice(0, 2),
+          {
+            who: 'Ran',
+            text: 'Bash: curl -X POST https://example.test/orders',
+            at: null,
+          },
+        ],
+      },
     );
     await t.hooks.learn(bots());
     await t.done(1);
