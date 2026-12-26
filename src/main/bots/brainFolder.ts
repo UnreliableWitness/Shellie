@@ -58,7 +58,8 @@ export const NO_BRAIN_FILES: BrainFiles = {
  * Lays the brain in `dest` for a bot: `index.md`, `wiki/**.md`, `ontology/*.yaml`, `related.md` (the pages
  * closest to the work described by `texts`) and `ways.md` (the ways of working that fit it, returned as `given`).
  * Of the ways' own pages only the given ones are there, each made anew as the bot may read it (`botWayPage`): a new or
- * removed way never reaches a bot, nor does what a step that reaches another system needs.
+ * removed way never reaches a bot, nor does what a step that reaches another system needs, but for the Implementer
+ * (`builds`): it does those steps too.
  * `prefix` is how the agent names `dest` from where it stands (`brain/`).
  * A copy that fails is skipped; the list never fails or blocks a run.
  */
@@ -67,13 +68,16 @@ export async function placeBrain(o: {
   dest: string;
   texts: string[];
   prefix: string;
+  builds?: boolean;
 }): Promise<BrainFiles & { given: GivenWay[] }> {
   await fsp.mkdir(o.dest, { recursive: true });
   await fsp
     .copyFile(path.join(o.brainDir, 'index.md'), path.join(o.dest, 'index.md'))
     .catch(() => undefined);
+  const bot = !o.builds;
   const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix, {
-    bot: true,
+    bot,
+    builds: o.builds,
   });
   await copyMarkdown(
     path.join(o.brainDir, 'wiki'),
@@ -92,7 +96,7 @@ export async function placeBrain(o: {
   for (const w of given) {
     try {
       await fsp.mkdir(path.join(o.dest, 'wiki'), { recursive: true });
-      await fsp.writeFile(path.join(o.dest, w.page), botWayPage(w));
+      await fsp.writeFile(path.join(o.dest, w.page), botWayPage(w, bot));
     } catch {
       // Skipped, as a copy that fails is.
     }
@@ -125,10 +129,7 @@ export async function placeBrain(o: {
     'related.md',
     text.trim() && `# The brain pages closest to this work\n\n${text}`,
   );
-  const ways = await write(
-    'ways.md',
-    waysText(given, { pages: true, bot: true }),
-  );
+  const ways = await write('ways.md', waysText(given, { pages: true, bot }));
   return { ontology, related, ways, given: ways ? given : [] };
 }
 

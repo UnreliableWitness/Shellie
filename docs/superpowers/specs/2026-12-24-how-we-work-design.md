@@ -200,6 +200,8 @@ It becomes the first bot that works by the loop. Its fixed order (check, build, 
 
 - **Reading real systems needs a lock first.** The bot has a full terminal with the person's sign-ins, so nothing holds
   it to reading today. Until the lock is there, a way that reaches a real system is "could not" for the bot.
+  **Changed by the owner on 2026-12-26:** the Implementer works by the ways as a person does, real systems included
+  (`docs/changes/2026-12-26-implementer-works-by-the-ways.md`).
 - **Test on the past:** for tasks people finished, the bot writes only its approach, and Shellie compares it with what
   the person did. It gives a number before anyone trusts it, and builds nothing.
 - **Trust follows the record:** where the bot's pull requests keep ending good, it may open them itself for that kind

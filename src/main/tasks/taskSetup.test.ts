@@ -942,7 +942,7 @@ describe('the task of a build', () => {
     expect(x.setup.taskOfBuild('b2')).toBeNull();
   });
 
-  it("gets the ways as a bot gets them, a person's task as they are", async () => {
+  it("gets the ways whole, as a person's task does", async () => {
     const x = await make();
     const brain = path.join(x.deps.userData, 'brain');
     mkdirSync(path.join(brain, 'wiki'), { recursive: true });
@@ -968,9 +968,7 @@ describe('the task of a build', () => {
       x.input({ workItem: null, name: 'Coupon refused', branch: 'coupon' }),
     );
     await setup.setupDone(own.id, x.never);
-    expect(x.taskMd(built.id)).toContain(
-      '1. (Not yours to do: this step reaches another system.)',
-    );
+    expect(x.taskMd(built.id)).toContain('1. Ask the shop API.');
     expect(x.taskMd(own.id)).toContain('1. Ask the shop API.');
   });
 

@@ -82,6 +82,10 @@ Logs can hold names and mail addresses of customers, and what the looker reads g
 The builder still has a command line and runs as the person. It is told to stay in its repositories, as today; that is a
 request, not a lock. This design gives it no reason to go looking by itself, and does not make it safer.
 
+**Changed by the owner on 2026-12-26:** the builder is no longer told to stay in its repositories. It works by the ways in
+the brain as a person does, and may use the development environment. Release 3 (other systems by address, for the looker) is
+not needed for that.
+
 ## Releases
 
 1. The looker with Azure, on Claude Code and on OpenCode: it runs on the agent and model the bot has. The tool of Shellie is

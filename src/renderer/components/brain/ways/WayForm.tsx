@@ -160,8 +160,8 @@ export function WayForm({
       <p className="muted small">
         Put a command, a path or an address between backticks (`). Tick
         &ldquo;Reaches another system&rdquo; for a step that uses something
-        outside the project&apos;s repositories: a bot leaves it out and says
-        so.
+        outside the project&apos;s repositories. The Implementer does it too;
+        the bots that only read leave it out.
       </p>
       {steps.map((s, i) => {
         const n = i + 1;

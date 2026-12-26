@@ -984,7 +984,7 @@ describe('BrainWays: a way as steps', () => {
       c.getByRole('button', { name: 'Help: Reaches another system' }),
     );
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      "This step uses something outside the project's repositories. A bot leaves it out and says so.",
+      "This step uses something outside the project's repositories. The Implementer does it too; the bots that only read leave it out.",
     );
   });
 
@@ -995,10 +995,10 @@ describe('BrainWays: a way as steps', () => {
     expect(li.querySelectorAll('code')).toHaveLength(1);
   });
 
-  it('says of a way that does not read as steps that bots do not get it', async () => {
+  it('says of a way that does not read as steps that only the Implementer gets it', async () => {
     setup(view({ ways: [way('x', { loose: true }), way('y')] }));
     const said =
-      'This page is not written as numbered steps, so bots do not get it. Open Change and save it to put that right.';
+      'This page is not written as numbered steps, so only the Implementer gets it, as one step. Open Change and save it to put that right.';
     expect(
       within(await card('When it is x')).getByText(said),
     ).toBeInTheDocument();

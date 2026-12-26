@@ -28,7 +28,7 @@ export type GivenWay = {
   ends: string;
   as: 'rule' | 'worked' | 'try';
   full: boolean;
-  /** See `WayRow.loose`: never for a bot. */
+  /** See `WayRow.loose`: never for a bot that only reads. */
   loose: boolean;
 };
 
@@ -135,20 +135,22 @@ function fitting(
  * ones last; a doubtful or removed one is not given. Each state is ranked by title, `when` and steps; the proven that
  * fit best then go by the cost of their work beside like work, and by its time where that is the same. The first
  * `WAY_LIMITS.full` are given in full, up to `WAY_LIMITS.named` more are named. The states are ranked apart, so a strong
- * match never cuts a weaker one of an earlier state. A bot gets no way whose page was not read as steps: what such a
- * text reaches cannot be told, none that is for the review (`reviewRules`), and at most one that is worth trying.
+ * match never cuts a weaker one of an earlier state. A bot gets none that is for the review (`reviewRules`), and at
+ * most one that is worth trying. `bot` is one that only reads: it gets no way whose page was not read as steps either,
+ * for what such a text reaches cannot be told. `builds` is the Implementer, which works by the ways as a person does.
  */
 export function waysFor(
   ways: WayRow[],
   texts: string[],
-  o: { bot?: boolean } = {},
+  o: { bot?: boolean; builds?: boolean } = {},
 ): GivenWay[] {
   const words = rankWords(texts);
-  const read = o.bot ? ways.filter((w) => !w.loose && !w.at) : ways;
+  const isBot = o.bot || o.builds;
+  const read = isBot ? ways.filter((w) => !w.at && !(o.bot && w.loose)) : ways;
   const fits = ORDER.flatMap((state) => fitting(read, words, state));
   // Without trying one a new way never gets a record; with more at once nobody could tell which of them did it.
   const tried = fits.find((w) => w.as === 'try');
-  return (o.bot ? fits.filter((w) => w.as !== 'try' || w === tried) : fits)
+  return (isBot ? fits.filter((w) => w.as !== 'try' || w === tried) : fits)
     .slice(0, GIVEN)
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
@@ -196,11 +198,11 @@ const IDEAS =
 const FOR_A_BOT =
   'Do nothing that reaches a system outside these repositories, whether a step is marked or not.';
 
-/** Whether a step reaches another system to a bot: one with an address does, though nobody marked it. */
+/** Whether a step reaches another system: one with an address does, though nobody marked it. */
 export const isOutside = (s: WayStep): boolean =>
   s.outside || `${s.do} ${s.needs}`.includes('://');
 
-/** A step's lines; for a bot, one that reaches another system says only that: any word of it may be a command. */
+/** A step's lines; for a bot that only reads, one that reaches another system says only that: any word of it may be a command. */
 const stepLines = (s: WayStep, n: number, bot: boolean): string => {
   if (bot && isOutside(s))
     return `${n}. (Not yours to do: this step reaches another system.)`;
@@ -226,14 +228,14 @@ export const wayLines = (w: GivenWay, bot: boolean): string[] => [
 ];
 
 /**
- * The page of a given way as a bot gets it in place of the brain's own, which may hold what the bot is not to read:
- * made from the cleaned way alone. The `type:` keeps it a way's page to whoever checks what a bot proposes.
+ * The page of a given way as a bot's run folder has it in place of the brain's own: made from the cleaned way alone,
+ * for a `bot` that only reads without a word of what reaches another system. The `type:` keeps it a way's page to whoever checks what a bot proposes.
  */
-export const botWayPage = (w: GivenWay): string =>
-  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[`When ${w.when} (${PAGE_SAYS[w.as]})`, ...wayLines(w, true)].join('\n')}\n`;
+export const botWayPage = (w: GivenWay, bot = true): string =>
+  `---\n${stringify({ title: wayTitle(w.when), type: WAY_TYPE, when: w.when }, { lineWidth: 0 })}---\n\n${[`When ${w.when} (${PAGE_SAYS[w.as]})`, ...wayLines(w, bot)].join('\n')}\n`;
 
 /**
- * The given ways that `waysText` writes down, in full or by name. A bot gets no loose one, and one that is only named
+ * The given ways that `waysText` writes down, in full or by name. A `bot` that only reads gets no loose one, and one that is only named
  * only with `pages`: the brain's own pages hold what it is not to read.
  */
 export function toldWays(
@@ -245,7 +247,7 @@ export function toldWays(
 
 /**
  * The ways as an agent reads them, '' when there are none. `pages` names the page of each way given in full too, for a
- * bot to cite. `bot`: a step that reaches another system is marked as not its to do, without a word of it. Which of
+ * bot to cite. `bot`, one that only reads: a step that reaches another system is marked as not its to do, without a word of it. Which of
  * the given ways are written: `toldWays`.
  */
 export function waysText(

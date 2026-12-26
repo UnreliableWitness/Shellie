@@ -287,6 +287,7 @@ export function botGrant(
   const bot = typeof of === 'string' ? { kind: of } : of;
   if (bot.kind === 'implementer' && isOpencodeBot(model))
     return `${botGrant('implementer')}|opencode`;
+  if (bot.kind === 'implementer') return `${GRANT_BEFORE_SYSTEMS}|systems`;
   if (bot.kind !== 'custom')
     return `${bot.kind}:${BOT_KINDS[bot.kind].writes.join(',')}`;
   const b = blocksOf(bot);
@@ -295,6 +296,16 @@ export function botGrant(
 
 /** What a colleague accepted of the Implementer before it could build: it still checks and asks on it, and builds nothing. */
 export const GRANT_BEFORE_BUILDS = 'implementer:comment,tags';
+
+/** What a colleague accepted when it could build and was told to stay in its repositories: it builds on a new OK only. */
+export const GRANT_BEFORE_SYSTEMS = `implementer:${BOT_KINDS.implementer.writes.join(',')}`;
+
+/** The older OKs on which the Implementer still checks and asks. */
+const EARLIER_GRANTS: readonly string[] = [
+  GRANT_BEFORE_BUILDS,
+  GRANT_BEFORE_SYSTEMS,
+  `${GRANT_BEFORE_SYSTEMS}|opencode`,
+];
 
 /**
  * What a colleague's tick is given for one bot, as the page they read showed it: the screen sends it back, and
@@ -952,17 +963,18 @@ const isAccepted = (
     s.accepted[b.id] ?? '',
   );
 
-/** Whether the grant kept for the bot lets it run: the one of now, or for the Implementer the one without builds. */
+/** Whether the grant kept for the bot lets it run: the one of now, or for the Implementer an earlier one. */
 const isGranted = (s: BotsSettings, b: BotPage): boolean =>
   isAccepted(s, b, null) ||
-  (b.kind === 'implementer' && s.accepted[b.id] === GRANT_BEFORE_BUILDS);
+  (b.kind === 'implementer' && EARLIER_GRANTS.includes(s.accepted[b.id] ?? ''));
 
 /** Whether the colleague's OK covers the bot as it is now. */
 const accepts = (s: BotsSettings, b: BotPage): boolean =>
   isGranted(s, b) && !reachesBack(s, b);
 
 /**
- * Whether the colleague's OK also covers building. One given before the bot could build does not: with it the bot goes
+ * Whether the colleague's OK also covers building. One given before the bot could build, or before it used other
+ * systems, does not: with it the bot goes
  * on checking and asking, and its page asks again. Nor does one for Claude Code cover OpenCode. `model`: of the build,
  * when it is not the bot's of now.
  */

@@ -605,4 +605,18 @@ Ends well when the totals match.
     );
     expect(text).not.toContain('curl');
   });
+
+  it('gives the Implementer a way that does not read as steps too, but none for the review and one to try', () => {
+    const o = { builds: true };
+    const texts = ['the billing export'];
+    expect(
+      waysFor(fromPage('- Ask.\n- Then ask again.'), texts, o),
+    ).toHaveLength(1);
+    expect(waysFor([way('a', { at: 'review' })], texts, o)).toEqual([]);
+    const tried = [
+      way('a', { state: 'trying' }),
+      way('b', { state: 'trying' }),
+    ];
+    expect(waysFor(tried, texts, o)).toHaveLength(1);
+  });
 });

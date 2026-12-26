@@ -168,8 +168,9 @@ export const WayLine = memo(function WayLine({
               )}
               {way.loose && (
                 <p>
-                  This page is not written as numbered steps, so bots do not get
-                  it. Open Change and save it to put that right.
+                  This page is not written as numbered steps, so only the
+                  Implementer gets it, as one step. Open Change and save it to
+                  put that right.
                 </p>
               )}
               <div className="brain-way-figures">

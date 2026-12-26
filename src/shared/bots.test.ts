@@ -15,6 +15,7 @@ import {
   allowedHere,
   botGrant,
   GRANT_BEFORE_BUILDS,
+  GRANT_BEFORE_SYSTEMS,
   mayBuild,
   whyNoBuild,
   botsOf,
@@ -819,8 +820,9 @@ describe('the Implementer', () => {
       creature: 'jelly',
     });
     expect(botGrant('implementer')).toBe(
-      'implementer:comment,tags,pull-request',
+      'implementer:comment,tags,pull-request|systems',
     );
+    expect(GRANT_BEFORE_SYSTEMS).toBe('implementer:comment,tags,pull-request');
     expect(BOT_STARTS).toContain('triaged-work-item');
   });
 
@@ -859,6 +861,16 @@ describe('the Implementer', () => {
         expect(allowedHere(s, b, 'acme/Shop')).toBe(true);
         expect(waitingForTick(s, [b])).toEqual([]);
         expect(mayBuild(s, b)).toBe(false);
+      }
+    });
+    it('goes on checking on an OK from before it used other systems, and waits with building', () => {
+      for (const was of [
+        GRANT_BEFORE_SYSTEMS,
+        `${GRANT_BEFORE_SYSTEMS}|opencode`,
+      ]) {
+        const s = settings({ accepted: { implementer: was } });
+        expect(allowedHere(s, page, 'acme/Shop')).toBe(true);
+        expect(mayBuild(s, page)).toBe(false);
       }
     });
     it('builds once the person said yes again', () => {

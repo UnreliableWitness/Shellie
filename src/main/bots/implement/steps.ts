@@ -497,7 +497,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     };
   };
 
-  /** The builder is told these are not its to do. That they cannot be read is no reason not to look. */
+  /** The builder has these steps too. That they cannot be read is no reason not to look. */
   const stepsToLookAt = async (b: Build): Promise<string[]> => {
     const brain = d.brainOf(b.project);
     const given = taskOf(b).ways ?? [];

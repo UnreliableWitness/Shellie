@@ -246,6 +246,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
             // A folder of its own: a run takes away the repositories it does not name, and these are not Triage's.
             root: path.join(d.rootOf(project), 'implement'),
             brainDir: brain.dir,
+            builds: true,
             repos: repositories
               .filter((r) => r.here)
               .map((r) => ({ name: r.name, path: r.path })),
