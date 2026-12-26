@@ -248,6 +248,19 @@ async function readAgentSignIn(d: ProbeDeps, id: AgentId): Promise<SignIn> {
     const n = r?.stdout.replace(ANSI, '').match(/(\d+)\s+credentials?/)?.[1];
     return n && Number(n) >= 1 ? { state: 'ok', detail: null } : UNKNOWN;
   }
+  if (id === 'codex') {
+    // It says so in words, on one stream or the other; its exit code is 1 without a sign-in.
+    const r = await attempt(
+      d,
+      d.platform.toolCommand('codex', ['login', 'status']),
+    );
+    const said = `${r?.stdout ?? ''}\n${r?.stderr ?? ''}`;
+    if (/not logged in/i.test(said))
+      return { state: 'signed-out', detail: null };
+    return r?.code === 0 && /logged in/i.test(said)
+      ? { state: 'ok', detail: null }
+      : UNKNOWN;
+  }
   // Copilot hangs without a terminal, so its sign-in is only read from its config file.
   const raw = await d.readFile(path.join(d.home, '.copilot', 'config.json'));
   const o = raw === null ? null : parseObject(raw);

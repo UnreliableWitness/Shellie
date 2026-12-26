@@ -236,11 +236,11 @@ describe('handlers: agents', () => {
     });
     const first = await h['agents:detect']();
     expect(first.agents.claude.found).toBe(false);
-    expect(runs).toBe(3);
+    expect(runs).toBe(4);
     expect(await h['agents:detect']()).toBe(first);
-    expect(runs).toBe(3);
+    expect(runs).toBe(4);
     await h['agents:detect'](true);
-    expect(runs).toBe(6);
+    expect(runs).toBe(8);
   });
 
   it('callers that ask while a detection runs share it; a forced one looks again', async () => {
@@ -257,9 +257,9 @@ describe('handlers: agents', () => {
       h['agents:detect'](false),
     ]);
     expect(a).toBe(b);
-    expect(runs).toBe(3);
+    expect(runs).toBe(4);
     await Promise.all([h['agents:detect'](true), h['agents:detect'](true)]);
-    expect(runs).toBe(9);
+    expect(runs).toBe(12);
   });
 
   it('shares its detection with the setup check', async () => {

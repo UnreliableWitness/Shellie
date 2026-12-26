@@ -1179,6 +1179,7 @@ describe('defaultInput', () => {
       openShell: false,
       openCopilot: false,
       openOpencode: false,
+      openCodex: false,
       environment: 'development',
     });
     x.config.fileError = '.shellie.yml: not valid YAML';

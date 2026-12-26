@@ -12,11 +12,7 @@ import {
 } from '../../shared/costReport';
 import { readyBot } from '../../shared/bots';
 import { csvField } from '../../shared/csv';
-import {
-  AGENT_TOOLS,
-  agentTotalSeconds,
-  type PeriodTime,
-} from '../../shared/time';
+import { agentTotalSeconds, type PeriodTime } from '../../shared/time';
 import type { BuildOf } from '../budget/buildSessions';
 import { addRuns, noRuns, runsOf, type RunWork } from './runHours';
 import {
@@ -509,31 +505,35 @@ export function costReport(
 export const line = (vs: (string | number | null)[]) =>
   vs.map(csvField).join(',');
 
+/** The agents whose hours come right after the person's. A later agent goes to `END_COLUMNS`, so no column moves. */
+const FIRST_TOOLS = ['claude-code', 'copilot-cli', 'opencode'] as const;
 /** A line's hour cells in the CSV files: the person's and each agent's, never added; empty when not measured. */
 export const hourCells = (t: PeriodTime | null): string[] =>
   t
-    ? [t.activeSeconds, ...AGENT_TOOLS.map((tool) => t.agentSeconds[tool])].map(
+    ? [t.activeSeconds, ...FIRST_TOOLS.map((tool) => t.agentSeconds[tool])].map(
         (s) => (s / 3600).toFixed(2),
       )
-    : AGENT_TOOLS.map(() => '').concat('');
+    : FIRST_TOOLS.map(() => '').concat('');
 
-/** The hours of the runs, at the very end of a file: a sheet from before them keeps its columns. */
-export const RUN_COLUMNS = [
+/** What came later, at the very end of a file: a sheet from before it keeps its columns. A new one goes last. */
+export const END_COLUMNS = [
   'bot hours',
   'dream hours',
   'brain hours',
   'unattended hours',
+  'Codex hours',
 ];
-export const runCells = (
+export const endCells = (
   t: PeriodTime | null,
   r: RunSeconds | null,
 ): string[] =>
   [
     ...(r ? [r.bot, r.dream, r.brain] : [null, null, null]),
     unattendedSeconds(t, r),
+    t?.agentSeconds.codex ?? null,
   ].map((s) => (s === null ? '' : (s / 3600).toFixed(2)));
 
-/** The hour cells' column names, in `AGENT_TOOLS` order. */
+/** The hour cells' column names, in `FIRST_TOOLS` order. */
 export const HOUR_COLUMNS = [
   'person hours',
   'Claude Code hours',
@@ -557,7 +557,7 @@ export function reportCsv(rep: CostReport): string {
       'not priced',
       'kind',
       ...HOUR_COLUMNS,
-      ...RUN_COLUMNS,
+      ...END_COLUMNS,
     ]),
   ];
   const walk = (row: CostReportRow) => {
@@ -573,7 +573,7 @@ export function reportCsv(rep: CostReport): string {
           row.unpriced,
           row.path.kind,
           ...hourCells(row.time),
-          ...runCells(row.time, row.runs),
+          ...endCells(row.time, row.runs),
         ]),
       );
     for (const c of row.children) walk(c);
@@ -592,7 +592,7 @@ export function reportCsv(rep: CostReport): string {
       t.notLinkedUnpriced,
       '',
       ...hourCells(null),
-      ...runCells(null, t.notLinkedRuns),
+      ...endCells(null, t.notLinkedRuns),
     ]),
   );
   out.push(
@@ -606,7 +606,7 @@ export function reportCsv(rep: CostReport): string {
       t.unpriced.requests,
       '',
       ...hourCells(t.time),
-      ...runCells(t.time, t.runs),
+      ...endCells(t.time, t.runs),
     ]),
   );
   return out.join('\n');

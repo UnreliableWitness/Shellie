@@ -1,5 +1,6 @@
 import { Failed, Loading } from '../ui/LoadState';
 import { useState } from 'react';
+import { AGENT_TOOLS, TOOL_NAME } from '../../../shared/agentTools';
 import type { HomePeriod } from '../../../shared/home';
 import { eur, formatDuration } from '../../format';
 import { useHomeStatsQuery } from '../../hooks/useHomeStats';
@@ -70,11 +71,9 @@ export function StatsBand() {
             label="AI cost"
             value={eur(stats.costEur)}
             title={[
-              `Claude Code ${eur(stats.costByTool['claude-code'])}`,
-              `Copilot CLI ${eur(stats.costByTool['copilot-cli'])}`,
-              ...(stats.costByTool.opencode > 0
-                ? [`OpenCode ${eur(stats.costByTool.opencode)}`]
-                : []),
+              ...AGENT_TOOLS.filter(
+                (t, i) => i < 2 || stats.costByTool[t] > 0,
+              ).map((t) => `${TOOL_NAME[t]} ${eur(stats.costByTool[t])}`),
               ...stats.costByConnection.map(
                 (c) => `${nameOf(c.connectionId)} ${eur(c.costEur)}`,
               ),

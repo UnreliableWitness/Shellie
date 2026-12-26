@@ -19,6 +19,7 @@ function detected(found: Partial<Record<string, string>>): AgentsDetected {
       claude: a('claude'),
       copilot: a('copilot'),
       opencode: a('opencode'),
+      codex: a('codex'),
     },
     shell: { label: 'zsh' },
   };
@@ -126,6 +127,7 @@ describe('createSetupCheck', () => {
       'claude',
       'opencode',
       'copilot',
+      'codex',
       'node',
       'ado:c1',
     ]);
@@ -475,6 +477,7 @@ describe('createSetupCheck', () => {
       gitIdentity: true,
       claude: false,
       opencode: false,
+      codex: false,
       copilot: false,
       node: true,
       needed: 1,

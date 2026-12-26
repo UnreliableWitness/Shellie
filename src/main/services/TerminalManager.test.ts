@@ -304,9 +304,12 @@ describe('TerminalManager', () => {
     m.on('exit', (id, code) => {
       if (id === 'live') exits.push(code);
     });
+    const restarts: string[] = [];
+    m.on('restart', (id) => restarts.push(id));
     m.restart('live');
     await sleep(300);
     expect(exits).toEqual([]);
+    expect(restarts).toEqual(['live']);
     expect(m.isRunning('live')).toBe(true);
     m.kill('live');
   });

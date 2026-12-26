@@ -440,7 +440,12 @@ describe('Overview', () => {
         from: '',
         to: '',
         costEur: 3,
-        costByTool: { 'claude-code': 3, 'copilot-cli': 0, opencode: 0 },
+        costByTool: {
+          'claude-code': 3,
+          'copilot-cli': 0,
+          opencode: 0,
+          codex: 0,
+        },
         costByConnection: [{ connectionId: 'c1', costEur: 2.5, tasks: 2 }],
         activeSeconds: 0,
         activeByTask: {},

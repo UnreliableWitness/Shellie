@@ -211,7 +211,12 @@ describe('CostScreen', () => {
   describe('hours', () => {
     const time = (activeSeconds: number, claude: number, opencode: number) => ({
       activeSeconds,
-      agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+      agentSeconds: {
+        'claude-code': claude,
+        'copilot-cli': 0,
+        opencode,
+        codex: 0,
+      },
       aloneSeconds: 0,
     });
     const timed = (q: CostReportQuery): CostReport => {
@@ -611,6 +616,22 @@ describe('CostScreen', () => {
       channel: 'shell:showInFolder',
       args: ['/d/shellie-cost.csv'],
     });
+  });
+
+  it('says that Codex sessions are missing from the cost, only when some are', async () => {
+    const { rerender } = render(<div />);
+    installFakeApi({
+      'cost:report': (q) => ({ ...report(q), codexUncounted: 2 }),
+    });
+    rerender(<CostScreen />);
+    expect(
+      await screen.findByText(/2 Codex sessions not counted/),
+    ).toBeInTheDocument();
+    cleanup();
+    installFakeApi({ 'cost:report': (q) => report(q) });
+    render(<CostScreen />);
+    await screen.findByRole('region', { name: 'Report' });
+    expect(screen.queryByText(/Codex sessions? not counted/)).toBeNull();
   });
 
   it('what has no price leads to Prices', async () => {

@@ -1,0 +1,285 @@
+import { promises as fs, type Stats } from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { zstdDecompress } from 'node:zlib';
+import { z } from 'zod';
+import type { BudgetRecord } from '../../shared/budget';
+import { tick } from '../async';
+
+const unzstd = promisify(zstdDecompress);
+
+/** What a session file said so far: a request's own line leaves these out. */
+const SaidSchema = z.object({
+  /** The file's own session; a helper's file names the session that started it as `root`. */
+  session: z.string(),
+  root: z.string(),
+  fork: z.boolean(),
+  provider: z.string(),
+  cwd: z.string().nullable(),
+  model: z.string(),
+  /** What was asked for: `priority` or `fast` (fast mode, dearer), `flex` (slower, half the price), or none. */
+  tier: z.string(),
+  /** A request was counted from this file. */
+  counted: z.boolean(),
+  /** When a Codex from before 0.153 last used tokens in it: those have no line per request. */
+  uncountedAt: z.string().nullable(),
+});
+type Said = z.infer<typeof SaidSchema>;
+
+export const CodexCursorSchema = z.object({
+  /** Bytes of the text that were read, also when the file is compressed. */
+  offset: z.number(),
+  size: z.number(),
+  mtimeMs: z.number(),
+  ino: z.number(),
+  zst: z.boolean(),
+  /** Null for a file that was skipped as too old: it is read from the start once someone goes on with it. */
+  said: SaidSchema.nullable(),
+});
+/** Where the reading of a session stands; its key is the file's name, which stays when Codex moves or compresses it. */
+export type CodexCursor = z.infer<typeof CodexCursorSchema>;
+
+export type CodexRead = {
+  records: BudgetRecord[];
+  cursors: Record<string, CodexCursor>;
+  found: boolean;
+  /** When each session with use that cannot be counted, or that cannot be read, last had some. */
+  uncounted: string[];
+};
+
+/** Codex's own folder. */
+export const codexHome = (
+  env: Record<string, string | undefined>,
+  home: string,
+): string => env.CODEX_HOME || path.join(home, '.codex');
+
+const nothingSaid = (): Said => ({
+  session: '',
+  root: '',
+  fork: false,
+  provider: 'openai',
+  cwd: null,
+  model: '',
+  tier: '',
+  counted: false,
+  uncountedAt: null,
+});
+
+const n = (x: unknown) =>
+  typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0;
+const text = (x: unknown, or: string) => (typeof x === 'string' && x ? x : or);
+
+/** The lines that matter; the others (messages, tool output) are most of a file and are not parsed. */
+const MATTERS =
+  /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
+
+/** Takes one line in: remembers what it says, and returns the request it is, if it is one. */
+function take(line: string, said: Said): BudgetRecord | null {
+  if (!MATTERS.test(line)) return null;
+  let d: { timestamp?: unknown; type?: unknown; payload?: unknown } | null;
+  try {
+    d = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const p = d?.payload as Record<string, unknown> | null | undefined;
+  if (!d || !p || typeof p !== 'object') return null;
+  const at = text(d.timestamp, '');
+  if (d.type === 'session_meta') {
+    // A fork copies its parent's lines, this one too: only the first is the file's own.
+    if (said.session) return null;
+    said.session = text(p.id, '');
+    said.root = text(p.session_id, said.session);
+    said.fork = typeof p.forked_from_id === 'string';
+    said.provider = text(p.model_provider, 'openai');
+    said.cwd = text(p.cwd, '') || null;
+  } else if (d.type === 'turn_context') {
+    said.cwd = text(p.cwd, '') || said.cwd;
+    said.model = text(p.model, said.model);
+  } else if (d.type === 'event_msg' && p.type === 'thread_settings_applied') {
+    const s = p.thread_settings as { service_tier?: unknown } | undefined;
+    said.tier = text(s?.service_tier, '');
+  } else if (d.type === 'event_msg' && p.type === 'token_count') {
+    // A Codex that counts writes the request's own line first.
+    if (!said.counted && !said.fork && at && p.info) said.uncountedAt = at;
+  } else if (d.type === 'event_msg' && p.type === 'raw_response_completed') {
+    // Codex had a model check an approval: it says so in the file of the session that asked.
+    const g = p.guardian as { model?: unknown } | null | undefined;
+    if (!g) return null;
+    return request(p, p.token_usage, text(g.model, said.model), '', at, said);
+  } else if (d.type === 'token_usage_record') {
+    const model = text(p.model, said.model);
+    const r = request(p, p.usage, model, said.tier, at, said);
+    if (r) said.counted = true;
+    return r;
+  }
+  return null;
+}
+
+function request(
+  p: Record<string, unknown>,
+  usage: unknown,
+  model: string,
+  tier: string,
+  at: string,
+  said: Said,
+): BudgetRecord | null {
+  const u = usage as Record<string, unknown> | null | undefined;
+  const id = text(p.response_id, '');
+  if (!u || !id || !at) return null;
+  // A fork copies its parent's requests: those stay with the session that made them.
+  const session = text(p.thread_id, said.session);
+  const root =
+    session === said.session ? said.root : text(p.session_id, session);
+  const cached = n(u.cached_input_tokens);
+  const written = n(u.cache_write_input_tokens);
+  return {
+    id: `cx:${id}`,
+    tool: 'codex',
+    sessionId: session,
+    ...(root !== session ? { parentSessionId: root } : {}),
+    // Flex has its own prices, so it is a model of its own.
+    model: tier === 'flex' ? `${model}-flex` : model,
+    provider: said.provider,
+    at,
+    cwd: said.cwd,
+    fast: tier === 'priority' || tier === 'fast',
+    // The input holds the cached and the written tokens; reasoning is in the output.
+    inputTokens: Math.max(0, n(u.input_tokens) - cached - written),
+    cacheReadTokens: cached,
+    cacheWrite5mTokens: written,
+    cacheWrite1hTokens: 0,
+    outputTokens: n(u.output_tokens),
+  };
+}
+
+type Listed = { file: string; st: Stats; zst: boolean };
+
+/** Every session under `dir` by its name; a plain file goes before its compressed twin. */
+async function list(dir: string, into: Map<string, Listed>): Promise<void> {
+  const entries = await fs
+    .readdir(dir, { withFileTypes: true })
+    .catch(() => []);
+  for (const e of entries) {
+    const file = path.join(dir, e.name);
+    if (e.isDirectory()) await list(file, into);
+    const name = /^(.+\.jsonl)(\.zst)?$/.exec(e.name);
+    if (!e.isFile() || !name || (name[2] && into.get(name[1]!)?.zst === false))
+      continue;
+    try {
+      into.set(name[1]!, { file, st: await fs.stat(file), zst: !!name[2] });
+    } catch {
+      // Gone since its folder was read.
+    }
+  }
+}
+
+const CHUNK = 1024 * 1024;
+
+/** Calls `line` for each whole line from byte `from` on, and returns the byte after the last one. */
+async function lines(
+  f: Listed,
+  from: number,
+  line: (text: string, start: number) => void,
+): Promise<number> {
+  const each = (data: Buffer, at: number) => {
+    let start = 0;
+    for (;;) {
+      const end = data.indexOf(0x0a, start);
+      if (end < 0) return start;
+      if (end > start) line(data.toString('utf8', start, end), at + start);
+      start = end + 1;
+    }
+  };
+  if (f.zst) {
+    const all = await unzstd(await fs.readFile(f.file));
+    return from + each(all.subarray(from), from);
+  }
+  const fh = await fs.open(f.file, 'r');
+  try {
+    let done = from;
+    let carry: Buffer = Buffer.alloc(0);
+    for (let pos = from; pos < f.st.size;) {
+      const chunk = Buffer.alloc(Math.min(CHUNK, f.st.size - pos));
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, pos);
+      if (bytesRead === 0) break;
+      pos += bytesRead;
+      const data = Buffer.concat([carry, chunk.subarray(0, bytesRead)]);
+      const used = each(data, done);
+      done += used;
+      carry = data.subarray(used);
+      await tick();
+    }
+    return done;
+  } finally {
+    await fh.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Follows every Codex session on this computer, reading only what was added since the last pass. A session read again
+ * (Codex compresses, archives and forks them) gives the same record ids, so nothing is counted twice.
+ */
+export class CodexSessionReader {
+  constructor(
+    private readonly home: string,
+    private readonly opts: { since?: number } = {},
+  ) {}
+
+  async read(cursors: Record<string, CodexCursor>): Promise<CodexRead> {
+    const out: CodexRead = {
+      records: [],
+      cursors: {},
+      found: false,
+      uncounted: [],
+    };
+    const files = new Map<string, Listed>();
+    for (const dir of ['sessions', 'archived_sessions'])
+      await list(path.join(this.home, dir), files);
+    out.found = files.size > 0;
+    for (const [name, f] of files) {
+      const prev = cursors[name];
+      const next = await this.one(f, prev, out.records).catch((err) => {
+        console.warn('[codex] skipping unreadable session', f.file, err);
+        out.uncounted.push(f.st.mtime.toISOString());
+        return prev;
+      });
+      if (!next) continue;
+      out.cursors[name] = next;
+      if (next.said?.uncountedAt) out.uncounted.push(next.said.uncountedAt);
+    }
+    return out;
+  }
+
+  private async one(
+    f: Listed,
+    prev: CodexCursor | undefined,
+    records: BudgetRecord[],
+  ): Promise<CodexCursor> {
+    const { size, mtimeMs, ino } = f.st;
+    const now = { size, mtimeMs, ino, zst: f.zst };
+    if (!prev && this.opts.since !== undefined && mtimeMs < this.opts.since)
+      return { ...now, offset: f.zst ? 0 : size, said: null };
+    if (
+      prev &&
+      prev.zst === f.zst &&
+      prev.size === size &&
+      prev.mtimeMs === mtimeMs
+    )
+      return prev;
+    // Written anew rather than added to: read it whole.
+    const anew =
+      !prev ||
+      (!f.zst && size < prev.offset) ||
+      (!f.zst && !prev.zst && ino !== prev.ino);
+    const said = anew || !prev.said ? nothingSaid() : { ...prev.said };
+    const known = anew ? 0 : prev.offset;
+    const mine: BudgetRecord[] = [];
+    const offset = await lines(f, anew || !prev.said ? 0 : known, (l, at) => {
+      const r = take(l, said);
+      if (r && at >= known) mine.push(r);
+    });
+    for (const r of mine) records.push(r);
+    return { ...now, offset, said };
+  }
+}

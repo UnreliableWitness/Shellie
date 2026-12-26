@@ -63,6 +63,9 @@ describe('vendorOf', () => {
       'copilot',
     );
     expect(vendorOf({ tool: 'opencode', provider: 'openai' })).toBe('openai');
+    expect(vendorOf({ tool: 'codex', provider: 'openai' })).toBe('openai');
+    // Someone else's server behind Codex sends its own bill.
+    expect(vendorOf({ tool: 'codex', provider: 'azure' })).toBe('other');
     expect(vendorOf({ tool: 'opencode', provider: 'zai' })).toBe('other');
     expect(vendorOf({ tool: 'opencode', provider: '' })).toBe('other');
   });

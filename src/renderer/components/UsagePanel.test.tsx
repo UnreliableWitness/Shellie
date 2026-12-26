@@ -103,6 +103,7 @@ const usage: TaskUsage = {
     },
     'copilot-cli': { costUsd: 0, costEur: 0, sessions: 1, tokens: 1010 },
     opencode: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+    codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
   },
   byModel: [
     {

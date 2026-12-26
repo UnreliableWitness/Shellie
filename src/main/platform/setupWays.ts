@@ -6,6 +6,7 @@ const SIGN_IN: Record<AgentId, string> = {
   claude: 'claude auth login',
   opencode: 'opencode auth login',
   copilot: 'copilot login',
+  codex: 'codex login',
 };
 
 export const signInWay = (agent: AgentId): SetupWay => ({
@@ -39,9 +40,9 @@ export const scriptWay = (commandLine: string): SetupWay => ({
   commandLine,
 });
 
-/** The npm way for OpenCode and Copilot (Copilot's needs Node 22 or later); Claude Code's vendor script is used instead. */
+/** The npm way for OpenCode, Codex and Copilot (Copilot's needs Node 22 or later); Claude Code's vendor script is used instead. */
 export const npmWay = (
-  agent: 'opencode' | 'copilot',
+  agent: 'opencode' | 'copilot' | 'codex',
   has: { npm: boolean; node22: boolean },
 ): SetupWay[] =>
   has.npm && (agent !== 'copilot' || has.node22)

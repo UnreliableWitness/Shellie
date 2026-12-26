@@ -201,6 +201,70 @@ describe('OFFICIAL_RATES', () => {
   });
 });
 
+/** OpenAI's price list, read 2026-12-26: [input, cached, written, output] per million tokens. */
+describe('OpenAI prices', () => {
+  const at = (model: string, input: number, fast = false) => {
+    const r = selectRate(OFFICIAL_RATES, model, input, fast)!;
+    return [r.inputPerM, r.cachedInputPerM, r.cacheWritePerM, r.outputPerM];
+  };
+  it.each([
+    ['gpt-6.3-astra', [8, 0.4, 10, 40], [16, 0.8, 20, 60]],
+    ['gpt-6.2-astra', [8, 0.4, 10, 40], [16, 0.8, 20, 60]],
+    ['gpt-6-astra', [10, 1, 12.5, 50], [20, 2, 25, 75]],
+    ['gpt-6.2-sol', [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]],
+    ['gpt-6.1-sol', [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]],
+    ['gpt-6-sol', [2, 0.2, 2.5, 10], [4, 0.4, 5, 15]],
+    ['gpt-6.1-terra', [1, 0.05, 1.25, 5], [2, 0.1, 2.5, 7.5]],
+    ['gpt-6-luna', [0.1, 0.01, 0.125, 0.5], [0.2, 0.02, 0.25, 0.75]],
+  ])('%s, also above 272,000 tokens and in fast mode', (model, short, long) => {
+    const twice = (p: number[]) => p.map((x) => Math.round(x * 2e6) / 1e6);
+    expect(at(model, 271_999)).toEqual(short);
+    expect(at(model, 272_001)).toEqual(long);
+    expect(at(model, 1000, true)).toEqual(twice(short));
+    expect(at(model, 300_000, true)).toEqual(twice(long));
+  });
+});
+
+describe('OpenAI fast mode and flex, for models Copilot lists too', () => {
+  const at = (model: string, input: number, fast = false) => {
+    const r = selectRate(OFFICIAL_RATES, model, input, fast)!;
+    return [r.inputPerM, r.cachedInputPerM, r.cacheWritePerM, r.outputPerM];
+  };
+  it.each([
+    ['gpt-5.6-sol', [10, 1, 12.5, 60], [20, 2, 25, 90]],
+    ['gpt-5.6-terra', [4, 0.4, 5, 24], [8, 0.8, 10, 36]],
+    ['gpt-5.6-luna', [0.4, 0.04, 0.5, 2.4], [0.8, 0.08, 1, 3.6]],
+    ['gpt-5.5', [12.5, 1.25, 0, 75], [12.5, 1.25, 0, 75]],
+    ['gpt-5.4', [5, 0.5, 0, 30], [5, 0.5, 0, 30]],
+    ['gpt-5.4-mini', [1.5, 0.15, 0, 9], [1.5, 0.15, 0, 9]],
+    ['gpt-5.3-codex', [3.5, 0.35, 0, 28], [3.5, 0.35, 0, 28]],
+  ])('%s in fast mode', (model, short, long) => {
+    expect(at(model, 1000, true)).toEqual(short);
+    expect(at(model, 300_000, true)).toEqual(long);
+  });
+  it.each([
+    ['gpt-6-astra', [5, 0.5, 6.25, 25], [10, 1, 12.5, 37.5]],
+    ['gpt-6.1-sol', [1, 0.05, 1.25, 5], [2, 0.1, 2.5, 7.5]],
+    ['gpt-6-sol', [1, 0.1, 1.25, 5], [2, 0.2, 2.5, 7.5]],
+    ['gpt-6.1-terra', [0.5, 0.025, 0.625, 2.5], [1, 0.05, 1.25, 3.75]],
+    ['gpt-6-luna', [0.05, 0.005, 0.0625, 0.25], [0.1, 0.01, 0.125, 0.375]],
+    ['gpt-5.6-sol', [2.5, 0.25, 3.125, 15], [5, 0.5, 6.25, 22.5]],
+    ['gpt-5.6-terra', [1, 0.1, 1.25, 6], [2, 0.2, 2.5, 9]],
+    ['gpt-5.6-luna', [0.1, 0.01, 0.125, 0.6], [0.2, 0.02, 0.25, 0.9]],
+    ['gpt-5.5', [2.5, 0.25, 0, 15], [5, 0.5, 0, 22.5]],
+    ['gpt-5.4', [1.25, 0.13, 0, 7.5], [2.5, 0.25, 0, 11.25]],
+    ['gpt-5.4-mini', [0.375, 0.0375, 0, 2.25], [0.375, 0.0375, 0, 2.25]],
+  ])('%s with flex', (model, short, long) => {
+    expect(at(`${model}-flex`, 1000)).toEqual(short);
+    expect(at(`${model}-flex`, 300_000)).toEqual(long);
+  });
+  it('has no flex price for a model that OpenAI does not list one for', () => {
+    expect(
+      selectRate(OFFICIAL_RATES, 'gpt-6.2-sol-flex', 1000, false),
+    ).toBeNull();
+  });
+});
+
 describe('1-hour cache writes', () => {
   it('prices every Anthropic rate at twice its input price', () => {
     const anthropic = OFFICIAL_RATES.filter((r) =>

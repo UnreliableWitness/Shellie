@@ -76,6 +76,7 @@ const settings = (
     claude: false,
     copilot: false,
     opencode: true,
+    codex: false,
     shell: true,
   },
   onboarding: {
@@ -700,6 +701,7 @@ describe('Open setup at the point of use', () => {
           claude: { found: false, version: null, path: null },
           copilot: { found: false, version: null, path: null },
           opencode: { found: false, version: null, path: null },
+          codex: { found: false, version: null, path: null },
         },
         shell: { label: 'zsh' },
       }),

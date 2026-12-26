@@ -189,6 +189,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
       claude: present('claude'),
       opencode: present('opencode'),
       copilot: present('copilot'),
+      codex: present('codex'),
       node: present('node'),
       needed: problems.filter((c) => c.needed).length,
       optional: problems.filter(

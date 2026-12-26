@@ -78,6 +78,7 @@ function make(over: Partial<Deps> = {}) {
       }),
       opencodeCommand: () => ({ command: 'opencode', args: [] }),
       copilotCommand: () => ({ command: 'copilot', args: [] }),
+      codexCommand: () => ({ command: 'codex', args: [] }),
       setupCommands: (c) => ({ command: 'setup', args: c }),
       runCommand: (c, a = []) => ({ command: c, args: a }),
       interactiveShell: () => ({ command: 'shell', args: [] }),

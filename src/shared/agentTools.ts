@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { AGENTS, type AgentCard } from './agents';
 
 /** The agent CLIs Shellie counts usage, time and cost for, in the order they are shown. */
-export const AGENT_TOOLS = ['claude-code', 'copilot-cli', 'opencode'] as const;
+export const AGENT_TOOLS = [
+  'claude-code',
+  'copilot-cli',
+  'opencode',
+  'codex',
+] as const;
 export type AgentTool = (typeof AGENT_TOOLS)[number];
 export const AgentToolSchema = z.enum(AGENT_TOOLS);
 

@@ -46,26 +46,35 @@ describe('the agents’ cards', () => {
 
   // These names are in tasks and records on people's computers.
   it('keeps the names that are stored', () => {
-    expect(AGENT_IDS).toEqual(['claude', 'copilot', 'opencode']);
+    expect(AGENT_IDS).toEqual(['claude', 'copilot', 'opencode', 'codex']);
     expect(perTool((t) => t)).toEqual({
       'claude-code': 'claude-code',
       'copilot-cli': 'copilot-cli',
       opencode: 'opencode',
+      codex: 'codex',
     });
     expect(setupTabsFrom(onlyAgent('copilot', true))).toEqual({
       startClaude: false,
       openCopilot: true,
       openOpencode: false,
+      openCodex: false,
       openShell: true,
     });
   });
 
   it('gives each choice its own tab, in order, with the shell last', () => {
-    const all = { claude: true, copilot: true, opencode: true, shell: true };
+    const all = {
+      claude: true,
+      copilot: true,
+      opencode: true,
+      codex: true,
+      shell: true,
+    };
     expect(setupTabLabels(setupTabsFrom(all), 'zsh')).toEqual([
       'Claude Code',
       'Copilot CLI',
       'OpenCode',
+      'Codex',
       'zsh',
     ]);
     expect(TOOL_NAME['copilot-cli']).toBe('Copilot CLI');

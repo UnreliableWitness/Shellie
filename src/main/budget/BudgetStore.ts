@@ -17,6 +17,7 @@ import {
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
 import { JsonFileStore } from '../usage/JsonFileStore';
+import { type CodexCursor, CodexCursorSchema } from './codexSessions';
 import type { FileCursor } from './claudeTranscripts';
 
 type SeenContribution = BudgetTokens & {
@@ -32,9 +33,10 @@ type BudgetFile = {
   seen: Record<string, string | SeenContribution>;
   claudeCursors: Record<string, FileCursor>;
   openCodeCursor: number;
+  codexCursors: Record<string, CodexCursor>;
   /** '<vendor>:<budget month start day key>' → alerts fired for that budget in that month. */
   alerts: Record<string, AlertKind[]>;
-  sources: { claudeCode: boolean; openCode: boolean };
+  sources: { claudeCode: boolean; openCode: boolean; codex: boolean };
   /** Local day key of the last maintenance run (compaction, pruning, repricing); '' never. */
   maintainedOn: string;
   /** True once the first pass has been applied; the band shows a loading line until then. */
@@ -143,11 +145,17 @@ const FileSchema: z.ZodType<BudgetFile> = z.preprocess(
       }),
     ),
     openCodeCursor: z.number(),
+    // Absent from before Codex was read (2026-12-26).
+    codexCursors: z.record(z.string(), CodexCursorSchema).default({}),
     alerts: z.record(
       z.string(),
       z.array(z.enum(['at80', 'forecastOver', 'at100'])),
     ),
-    sources: z.object({ claudeCode: z.boolean(), openCode: z.boolean() }),
+    sources: z.object({
+      claudeCode: z.boolean(),
+      openCode: z.boolean(),
+      codex: z.boolean().default(false),
+    }),
     maintainedOn: z.string().default(''),
     scanned: z.boolean().default(false),
   }),
@@ -158,8 +166,9 @@ const empty = (): BudgetFile => ({
   seen: {},
   claudeCursors: {},
   openCodeCursor: 0,
+  codexCursors: {},
   alerts: {},
-  sources: { claudeCode: false, openCode: false },
+  sources: { claudeCode: false, openCode: false, codex: false },
   maintainedOn: '',
   scanned: false,
 });
@@ -270,7 +279,8 @@ export class BudgetStore {
     monthStartDay: number;
     claudeCursors?: Record<string, FileCursor>;
     openCodeCursor?: number;
-    sources: { claudeCode: boolean; openCode: boolean };
+    codexCursors?: Record<string, CodexCursor>;
+    sources: { claudeCode: boolean; openCode: boolean; codex: boolean };
   }): Promise<boolean> {
     const rates = this.rates();
     const keepFrom = dayKey(
@@ -303,8 +313,11 @@ export class BudgetStore {
         sameCursors(cur.claudeCursors, input.claudeCursors)) &&
       (input.openCodeCursor === undefined ||
         input.openCodeCursor === cur.openCodeCursor) &&
+      (!input.codexCursors ||
+        sameCursors(cur.codexCursors, input.codexCursors)) &&
       cur.sources.claudeCode === input.sources.claudeCode &&
-      cur.sources.openCode === input.sources.openCode
+      cur.sources.openCode === input.sources.openCode &&
+      cur.sources.codex === input.sources.codex
     )
       return false;
     let changed = false;
@@ -467,9 +480,11 @@ export class BudgetStore {
         if (input.claudeCursors) f.claudeCursors = input.claudeCursors;
         if (input.openCodeCursor !== undefined)
           f.openCodeCursor = input.openCodeCursor;
+        if (input.codexCursors) f.codexCursors = input.codexCursors;
         if (
           f.sources.claudeCode !== input.sources.claudeCode ||
-          f.sources.openCode !== input.sources.openCode
+          f.sources.openCode !== input.sources.openCode ||
+          f.sources.codex !== input.sources.codex
         )
           changed = true;
         f.sources = input.sources;

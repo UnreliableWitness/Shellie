@@ -289,6 +289,7 @@ export function createNewTasks(
         openShell: input.openShell,
         openCopilot: input.openCopilot ?? false,
         openOpencode: input.openOpencode ?? false,
+        openCodex: input.openCodex ?? false,
         summary,
         ...(o.startItem === 'after' ? { itemLater: true as const } : {}),
       },
@@ -341,6 +342,7 @@ export function createNewTasks(
       openShell: task.setup.openShell,
       openCopilot: task.setup.openCopilot ?? false,
       openOpencode: task.setup.openOpencode ?? false,
+      openCodex: task.setup.openCodex ?? false,
       commands: task.setup.commands.length,
     });
     await tasksChanged();

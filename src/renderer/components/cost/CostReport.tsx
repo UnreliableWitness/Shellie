@@ -11,6 +11,7 @@ import {
   type CostReportRow,
   type RunSeconds,
 } from '../../../shared/costReport';
+import { plural } from '../../../shared/text';
 import type { PeriodTime } from '../../../shared/time';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
@@ -25,6 +26,7 @@ import {
   EXPORTS_INFO,
   KIND_INFO,
   NOT_LINKED_INFO,
+  CODEX_UNCOUNTED_INFO,
   NOT_PRICED_INFO,
   PERSON_HOURS_INFO,
   REQUESTS_INFO,
@@ -431,6 +433,14 @@ export function CostReport() {
                 >
                   Set prices
                 </button>
+              )}
+              {!!rep.codexUncounted && (
+                <span className="small text-warn">
+                  {`${plural(rep.codexUncounted, 'Codex session')} not counted`}
+                  <HelpTip label="why Codex sessions are not counted">
+                    {CODEX_UNCOUNTED_INFO}
+                  </HelpTip>
+                </span>
               )}
             </div>
             <div>

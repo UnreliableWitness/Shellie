@@ -43,7 +43,7 @@ const base = {
   inShellie: () => false,
   now,
   monthStartDay: 1,
-  sources: { claudeCode: true, openCode: true },
+  sources: { claudeCode: true, openCode: true, codex: false },
 };
 const store = async (rates: Rate[] = [opus]) => {
   const s = new BudgetStore(
@@ -232,6 +232,21 @@ describe('BudgetStore.apply', () => {
     expect(Object.values(again.value.days)[0]).toHaveLength(2);
   });
 
+  it('reads a file from before Codex and goes on from it', async () => {
+    const s = await store();
+    await s.apply({ ...base, records: [rec()] });
+    await s.flush();
+    const f = JSON.parse(readFileSync(s.file, 'utf8'));
+    delete f.codexCursors;
+    delete f.sources.codex;
+    writeFileSync(s.file, JSON.stringify(f));
+    const again = new BudgetStore(s.file, () => [opus]);
+    await again.load();
+    expect(again.value.codexCursors).toEqual({});
+    expect(again.value.sources.codex).toBe(false);
+    expect(Object.values(again.value.days)[0]).toHaveLength(1);
+  });
+
   it('migrates a v1 file without a rescan', async () => {
     const file = path.join(
       mkdtempSync(path.join(os.tmpdir(), 'bs-')),
@@ -289,7 +304,7 @@ describe('BudgetStore.apply', () => {
         claudeCursors: cursors,
         openCodeCursor: 42,
         alerts: { '2026-10-01': ['at80'] },
-        sources: { claudeCode: true, openCode: true },
+        sources: { claudeCode: true, openCode: true, codex: false },
         maintainedOn: '2026-10-19',
         scanned: true,
       }),
@@ -375,7 +390,7 @@ describe('BudgetStore.apply', () => {
         // v1 read past the GPT-through-Copilot request and dropped it.
         openCodeCursor: 42,
         alerts: {},
-        sources: { claudeCode: true, openCode: true },
+        sources: { claudeCode: true, openCode: true, codex: false },
         maintainedOn: '2026-10-19',
         scanned: true,
       }),
@@ -702,7 +717,7 @@ describe('BudgetStore.apply', () => {
         claudeCursors: {},
         openCodeCursor: 3,
         alerts: {},
-        sources: { claudeCode: true, openCode: false },
+        sources: { claudeCode: true, openCode: false, codex: false },
       }),
     );
     const old = new BudgetStore(file, () => [opus]);

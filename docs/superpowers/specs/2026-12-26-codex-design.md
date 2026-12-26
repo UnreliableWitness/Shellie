@@ -1,6 +1,6 @@
 # Codex CLI in Shellie: design
 
-2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Nothing of it is built yet.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Release 0 (#691) and release A are built; release B is not.
 
 ## Why
 
@@ -34,9 +34,11 @@ Codex 0.180.0 on macOS, 2026-12-26, in a scratch folder, with its own `CODEX_HOM
 Two warnings from this:
 
 - **`-c` is marked deprecated** in Codex's own help. The other way, `--profile <name>`, reads `<name>.config.toml` from the person's Codex folder.
-- **`input_tokens` includes the cached ones.** 1,000 input with 400 cached is 600 new tokens. Adding them up as for Claude Code would charge the cached part twice. Reasoning tokens are part of the output.
+- **`input_tokens` includes the cached ones.** 1,000 input with 400 cached and 100 written to the cache is 500 new tokens. Adding them up as for Claude Code would charge the cached part twice. Reasoning tokens are part of the output.
 
 The session file's format is not documented as stable by OpenAI.
+
+Codex's source added this while release A was built: each request has a line of its own (`token_usage_record`) since 0.153, fast mode is said on a separate line, a session is compressed after a week and moved when archived, and a fork copies its parent's lines. See `docs/superpowers/plans/2026-12-26-codex-counted.md`.
 
 ## Approaches
 

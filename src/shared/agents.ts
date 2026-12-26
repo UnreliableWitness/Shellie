@@ -1,7 +1,11 @@
 import type { AgentTool } from './agentTools';
 
 /** The choice in a task's setup that opens an agent's tab. Stored with every task, so a name never changes. */
-export type AgentSetupFlag = 'startClaude' | 'openCopilot' | 'openOpencode';
+export type AgentSetupFlag =
+  | 'startClaude'
+  | 'openCopilot'
+  | 'openOpencode'
+  | 'openCodex';
 
 /** What Shellie knows about one agent. The app reads this instead of asking which agent it is. */
 export type AgentCard = {
@@ -84,6 +88,22 @@ export const AGENTS = {
     signals: 'plugin',
     resume: (id) => `opencode --session ${id}`,
   },
+  codex: {
+    tool: 'codex',
+    label: 'Codex CLI',
+    tab: 'Codex',
+    short: 'Codex',
+    command: 'codex',
+    color: 'var(--chart-codex)',
+    npm: 'npm i -g @openai/codex',
+    installHint:
+      'Install Codex (npm install -g @openai/codex) so `codex` runs in a terminal',
+    setupFlag: 'openCodex',
+    countedBy: 'Per task, from its session files',
+    briefed: false,
+    signals: 'terminal',
+    resume: (id) => `codex resume ${id}`,
+  },
 } as const satisfies Record<string, AgentCard>;
 
 export type AgentId = keyof typeof AGENTS;
@@ -105,7 +125,12 @@ export type AgentsDetected = {
 export const AGENT_IDS = Object.keys(AGENTS) as [AgentId, ...AgentId[]];
 
 /** The order Shellie picks a person's agent in, when several are on the computer. */
-export const AGENT_PICK_ORDER: AgentId[] = ['claude', 'opencode', 'copilot'];
+export const AGENT_PICK_ORDER: AgentId[] = [
+  'claude',
+  'opencode',
+  'copilot',
+  'codex',
+];
 
 /** The card of an agent as the general type, for what differs between them. */
 export const agentCard = (id: AgentId): AgentCard => AGENTS[id];

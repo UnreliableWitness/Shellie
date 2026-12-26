@@ -219,6 +219,7 @@ describe('darwinPlatform', () => {
     );
   });
   it('starts Copilot CLI through a login shell', () => {
+    expect(p.codexCommand().args).toEqual(['-l', '-c', 'exec codex']);
     expect(p.copilotCommand()).toEqual({
       command: '/bin/zsh',
       args: ['-l', '-c', 'exec copilot'],
@@ -255,7 +256,14 @@ describe('darwinPlatform setup recipes', () => {
   });
   it('never offers winget', () => {
     const all = { winget: true, brew: true, npm: true, node22: true };
-    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+    for (const id of [
+      'git',
+      'node',
+      'claude',
+      'opencode',
+      'copilot',
+      'codex',
+    ] as const)
       expect(p.installWays(id, all).map((w) => w.id)).not.toContain('winget');
   });
   it('marks the command line tools way hands-off (Apple’s installer window carries on after it exits)', () => {

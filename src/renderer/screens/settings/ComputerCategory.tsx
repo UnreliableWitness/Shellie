@@ -22,6 +22,7 @@ export function ComputerCategory() {
           'Claude Code',
           'OpenCode',
           'Copilot',
+          'Codex',
           'Azure DevOps',
           'signed in',
           'installed',

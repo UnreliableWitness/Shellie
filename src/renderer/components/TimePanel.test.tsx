@@ -25,7 +25,12 @@ const time = {
   activeSeconds: 11400,
   realisticSeconds: 12000,
   wallClockSeconds: 20000,
-  agentSeconds: { 'claude-code': 6000, 'copilot-cli': 0, opencode: 0 },
+  agentSeconds: {
+    'claude-code': 6000,
+    'copilot-cli': 0,
+    opencode: 0,
+    codex: 0,
+  },
 };
 
 describe('TimePanel', () => {

@@ -263,6 +263,7 @@ import { readBotPages } from './main/bots/pages';
 import { BudgetStore } from './main/budget/BudgetStore';
 import { budgetRecordsFromUsage } from './main/budget/usageRecords';
 import { ClaudeTranscriptReader } from './main/budget/claudeTranscripts';
+import { codexHome, CodexSessionReader } from './main/budget/codexSessions';
 import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
@@ -368,6 +369,7 @@ import {
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
 import { ActivityTracker } from './main/time/ActivityTracker';
+import { AgentStateTimer } from './main/time/AgentStateTimer';
 import { TerminalAgentTimer } from './main/time/TerminalAgentTimer';
 import { TimeStore } from './main/time/TimeStore';
 import { SettingsStore } from './main/usage/SettingsStore';
@@ -1354,6 +1356,17 @@ async function boot(): Promise<void> {
       },
       onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'opencode', iv)),
     });
+    // Codex says itself when it works, waits and is done.
+    const codexTimer = new AgentStateTimer({
+      now: Date.now,
+      watch: (terminalId) => {
+        const t = store.state.tasks.find((x) =>
+          x.terminals.some((d) => d.id === terminalId && d.kind === 'codex'),
+        );
+        return t && terminals.isRunning(terminalId) ? { taskId: t.id } : null;
+      },
+      onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'codex', iv)),
+    });
     time.on('changed', (taskId) => broadcast('time:changed', { taskId }));
     /** Brings the main window to the front for a notification click; false when there is no window to show. */
     const focusMain = (): boolean => {
@@ -1419,7 +1432,10 @@ async function boot(): Promise<void> {
       },
       setBadgeCount: (n) => app.setBadgeCount(n),
       changed: (snapshot) => broadcast('attention:changed', snapshot),
-      status: (id, state) => retheme.status(id, state),
+      status: (id, state) => {
+        retheme.status(id, state);
+        codexTimer.status(id, state);
+      },
       open: (taskId, terminalId) => {
         if (focusMain()) broadcast('attention:open', { taskId, terminalId });
       },
@@ -1475,12 +1491,14 @@ async function boot(): Promise<void> {
       ),
     );
     const companyBudget = (v: Vendor) => Boolean(costServer.budgets?.[v]);
+    const codexDir = codexHome(process.env, os.homedir());
     const budget = new BudgetService({
       store: budgetStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir(), {
         since: budgetSince,
       }),
       openCode: openCodeRemote.reader(openCodeDbPath(), { since: budgetSince }),
+      codex: new CodexSessionReader(codexDir, { since: budgetSince }),
       settings: budgetSettings,
       extra: () => budgetRecordsFromUsage(usage.allRecords()),
       inShellie: inShellieFor(
@@ -1554,6 +1572,7 @@ async function boot(): Promise<void> {
       store: ledgerStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir()),
       openCode: openCodeRemote.reader(openCodeDbPath()),
+      codex: new CodexSessionReader(codexDir),
       usageRecords: () => usage.allRecords(),
       context: () =>
         attributionContext(
@@ -2912,6 +2931,7 @@ async function boot(): Promise<void> {
         },
       },
       ledgerRecords: () => ledgerStore.values(),
+      codexUncounted: () => ledger.codexUncounted(),
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
       buildOf: buildRequests,
@@ -3246,6 +3266,9 @@ async function boot(): Promise<void> {
     terminals.on('data', (id) => agentTimer.output(id));
     terminals.on('data', (_id, data) => terminalOutput.add(data.length));
     terminals.on('exit', (id) => agentTimer.close(id));
+    terminals.on('exit', (id) => codexTimer.close(id));
+    // The old process ends without an exit; the new one may first wait for a sign-in.
+    terminals.on('restart', (id) => codexTimer.close(id));
     terminals.on('data', (id, data) => attention.data(id, data));
     terminals.on('exit', (id) => attention.exit(id));
     terminals.on('data', (id) => retheme.output(id));
@@ -3265,6 +3288,7 @@ async function boot(): Promise<void> {
     const timeTick = setInterval(() => {
       tracker.tick();
       agentTimer.tick();
+      codexTimer.tick();
     }, 15_000);
     // Task PR status: every 3 minutes while the window is focused (and on focus, below).
     const pulseTick = setInterval(() => {
@@ -3287,7 +3311,10 @@ async function boot(): Promise<void> {
       clearInterval(retick);
       // Closes the open intervals at now; will-quit waits for their writes.
       tracker.setFocused(false);
-      for (const id of terminals.ids()) agentTimer.close(id);
+      for (const id of terminals.ids()) {
+        agentTimer.close(id);
+        codexTimer.close(id);
+      }
     };
     // A price the person set, or a new euro rate: the ledger and the budget price again at once (a fresh ledger
     // pass, not one already under way); each announces its own change, and the usage store its tasks'.

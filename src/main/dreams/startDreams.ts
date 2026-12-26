@@ -5,6 +5,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { AGENT_IDS } from '../../shared/agents';
 import type { AttentionState } from '../../shared/attention';
 import {
   brainTicked,
@@ -41,7 +42,7 @@ const CODE_HOOKS_PREFIX = '.sweep-code-';
 
 const AGENTS = ['claude', 'opencode'] as const;
 /** The tabs that use the owner's agent licences. */
-const AGENT_TABS = new Set(['claude', 'opencode', 'copilot']);
+const AGENT_TABS: ReadonlySet<string> = new Set(AGENT_IDS);
 
 /**
  * Some open task's agent tab last reported `working`. Only agent tabs of tasks count: every tab gets the attention

@@ -1,0 +1,265 @@
+import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { codexHome, CodexSessionReader } from './codexSessions';
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(path.join(os.tmpdir(), 'shellie-codex-'));
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+const AT = '2026-12-26T06:47:09.455Z';
+const line = (type: string, payload: object) =>
+  `${JSON.stringify({ timestamp: AT, type, payload })}\n`;
+const meta = (o: object = {}) =>
+  line('session_meta', {
+    session_id: 'root',
+    id: 'root',
+    cwd: '/work',
+    cli_version: '0.180.0',
+    model_provider: 'openai',
+    ...o,
+  });
+const turn = (o: object = {}) =>
+  line('turn_context', { cwd: '/work', model: 'gpt-6.2-sol', ...o });
+const tier = (service_tier?: string) =>
+  line('event_msg', {
+    type: 'thread_settings_applied',
+    thread_settings: { model: 'gpt-6.2-sol', service_tier },
+  });
+const usage = {
+  input_tokens: 1000,
+  cached_input_tokens: 400,
+  cache_write_input_tokens: 100,
+  output_tokens: 50,
+  reasoning_output_tokens: 20,
+  total_tokens: 1050,
+};
+const request = (id: string, o: object = {}) =>
+  line('token_usage_record', {
+    response_id: id,
+    model: 'gpt-6.2-sol',
+    usage,
+    ...o,
+  });
+const count = line('event_msg', {
+  type: 'token_count',
+  info: { last_token_usage: usage },
+});
+
+const NAME = 'rollout-2026-12-26T07-47-08-root.jsonl';
+const day = () => path.join(home, 'sessions', '2026', '12', '26');
+async function put(text: string | Buffer, name = NAME, dir = day()) {
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, name), text);
+}
+const add = (text: string) => fs.appendFile(path.join(day(), NAME), text);
+const reader = () => new CodexSessionReader(home);
+
+describe('CodexSessionReader', () => {
+  it('reads one record per request, without counting cached tokens twice', async () => {
+    await put(meta() + turn() + request('r1') + count);
+    const r = await reader().read({});
+    expect(r.found).toBe(true);
+    expect(r.uncounted).toEqual([]);
+    expect(r.records).toEqual([
+      {
+        id: 'cx:r1',
+        tool: 'codex',
+        sessionId: 'root',
+        model: 'gpt-6.2-sol',
+        provider: 'openai',
+        at: AT,
+        cwd: '/work',
+        fast: false,
+        inputTokens: 500,
+        cacheReadTokens: 400,
+        cacheWrite5mTokens: 100,
+        cacheWrite1hTokens: 0,
+        outputTokens: 50,
+      },
+    ]);
+  });
+
+  it('is not found without a Codex folder', async () => {
+    expect(
+      await new CodexSessionReader(path.join(home, 'no')).read({}),
+    ).toEqual({ records: [], cursors: {}, found: false, uncounted: [] });
+  });
+
+  it('reads only what was added, and keeps what the file said before', async () => {
+    await put(meta({ cwd: '/old' }) + turn({ cwd: '/new' }) + tier('priority'));
+    const a = await reader().read({});
+    expect(a.records).toEqual([]);
+    await add(request('r1', { model: undefined }));
+    // Cursors go through a file between passes.
+    const b = await reader().read(JSON.parse(JSON.stringify(a.cursors)));
+    expect(b.records).toMatchObject([
+      { id: 'cx:r1', cwd: '/new', model: 'gpt-6.2-sol', fast: true },
+    ]);
+    expect((await reader().read(b.cursors)).records).toEqual([]);
+    await add(tier('default') + request('r2'));
+    expect((await reader().read(b.cursors)).records).toMatchObject([
+      { id: 'cx:r2', fast: false },
+    ]);
+  });
+
+  it('leaves a line that is written half for the next pass', async () => {
+    const whole = request('r1');
+    await put(meta() + turn() + whole.slice(0, 40));
+    const a = await reader().read({});
+    expect(a.records).toEqual([]);
+    await add(whole.slice(40));
+    expect((await reader().read(a.cursors)).records).toHaveLength(1);
+  });
+
+  it('does not read a session again once it is compressed or archived', async () => {
+    const text = meta() + turn() + request('r1');
+    await put(text);
+    const a = await reader().read({});
+    rmSync(path.join(home, 'sessions'), { recursive: true });
+    const archive = path.join(home, 'archived_sessions');
+    await put(zstdCompressSync(Buffer.from(text)), `${NAME}.zst`, archive);
+    expect((await reader().read(a.cursors)).records).toEqual([]);
+    // A Shellie that first starts now still counts it.
+    expect((await reader().read({})).records).toMatchObject([{ id: 'cx:r1' }]);
+  });
+
+  it('reads the rest of a session that was compressed before it was all read', async () => {
+    const text = meta() + turn() + request('r1');
+    await put(text);
+    const a = await reader().read({});
+    rmSync(path.join(day(), NAME));
+    await put(
+      zstdCompressSync(Buffer.from(text + request('r2'))),
+      `${NAME}.zst`,
+    );
+    const b = await reader().read(a.cursors);
+    expect(b.records).toMatchObject([{ id: 'cx:r2', cwd: '/work' }]);
+    // And going on with it makes it a plain file again.
+    rmSync(path.join(day(), `${NAME}.zst`));
+    await put(text + request('r2') + request('r3'));
+    expect((await reader().read(b.cursors)).records).toMatchObject([
+      { id: 'cx:r3' },
+    ]);
+  });
+
+  it('gives cheap, slow requests a model name of their own, which has its own price', async () => {
+    await put(meta() + turn() + tier('flex') + request('r1'));
+    expect((await reader().read({})).records).toMatchObject([
+      { model: 'gpt-6.2-sol-flex', fast: false },
+    ]);
+  });
+
+  it('reads what Codex’s own check of an approval used', async () => {
+    const check = (o: object) =>
+      line('event_msg', {
+        type: 'raw_response_completed',
+        response_id: 'g1',
+        token_usage: usage,
+        ...o,
+      });
+    await put(
+      meta() +
+        turn() +
+        check({ guardian: { parent_turn_id: 't', model: 'gpt-6-luna' } }) +
+        // Without that mark it is a request that has its own line.
+        check({ response_id: 'r1' }),
+    );
+    expect((await reader().read({})).records).toMatchObject([
+      { id: 'cx:g1', model: 'gpt-6-luna', sessionId: 'root', inputTokens: 500 },
+    ]);
+  });
+
+  it('leaves a request that a fork copied with the session that made it', async () => {
+    await put(
+      meta({ id: 'fork', session_id: 'fork', forked_from_id: 'root' }) +
+        turn() +
+        request('r1', { thread_id: 'root', session_id: 'root' }) +
+        request('r2', { thread_id: 'fork', session_id: 'fork' }),
+    );
+    const { records } = await reader().read({});
+    expect(records.map((r) => [r.id, r.sessionId, r.parentSessionId])).toEqual([
+      ['cx:r1', 'root', undefined],
+      ['cx:r2', 'fork', undefined],
+    ]);
+  });
+
+  it('gives a helper’s requests the session that started it', async () => {
+    await put(meta({ id: 'child' }) + turn() + request('r1'));
+    expect((await reader().read({})).records).toMatchObject([
+      { sessionId: 'child', parentSessionId: 'root' },
+    ]);
+  });
+
+  it('keeps the provider a person set themselves', async () => {
+    await put(meta({ model_provider: 'azure' }) + turn() + request('r1'));
+    expect((await reader().read({})).records[0]!.provider).toBe('azure');
+  });
+
+  it('says when a Codex too old to count was used', async () => {
+    await put(meta({ cli_version: '0.140.0' }) + turn() + count);
+    const a = await reader().read({});
+    expect(a).toMatchObject({ records: [], uncounted: [AT] });
+    // Still said on a pass that finds nothing new.
+    expect((await reader().read(a.cursors)).uncounted).toEqual([AT]);
+  });
+
+  it('does not take a fork of a counted session for an old Codex', async () => {
+    // A fork copies the counts of its parent, not its requests.
+    await put(meta({ id: 'fork', forked_from_id: 'root' }) + count);
+    expect((await reader().read({})).uncounted).toEqual([]);
+  });
+
+  it('takes only the first header for the file’s own: a fork copies its parent’s', async () => {
+    await put(
+      meta({ id: 'fork', session_id: 'fork', forked_from_id: 'root' }) +
+        meta() +
+        turn() +
+        request('r1'),
+    );
+    const [r] = (await reader().read({})).records;
+    expect(r!.sessionId).toBe('fork');
+    expect(r!.parentSessionId).toBeUndefined();
+  });
+
+  it('counts a session it cannot read among those that are missing', async () => {
+    await put('not zstd', 'rollout-x-broken.jsonl.zst');
+    const r = await reader().read({});
+    expect(r.uncounted).toEqual([
+      (
+        await fs.stat(path.join(day(), 'rollout-x-broken.jsonl.zst'))
+      ).mtime.toISOString(),
+    ]);
+  });
+
+  it('skips a file that cannot be read and lines that are no JSON', async () => {
+    await put('not zstd', 'rollout-x-broken.jsonl.zst');
+    await put(`${meta()}nonsense\nnull\n${turn()}${request('r1')}`);
+    expect((await reader().read({})).records).toHaveLength(1);
+  });
+
+  it('leaves out files from before `since`', async () => {
+    await put(meta() + turn() + request('r1'));
+    const old = new Date('2026-01-01');
+    await fs.utimes(path.join(day(), NAME), old, old);
+    const r = new CodexSessionReader(home, { since: Date.now() - 1000 });
+    const a = await r.read({});
+    expect(a.records).toEqual([]);
+    await add(request('r2'));
+    // Gone on with now: what was said before is known, what was spent before stays out.
+    expect((await r.read(a.cursors)).records).toMatchObject([
+      { id: 'cx:r2', cwd: '/work', sessionId: 'root' },
+    ]);
+  });
+});
+
+describe('codexHome', () => {
+  it('follows CODEX_HOME, else .codex in the home folder', () => {
+    expect(codexHome({ CODEX_HOME: '/c' }, '/home/me')).toBe('/c');
+    expect(codexHome({}, '/home/me')).toBe(path.join('/home/me', '.codex'));
+  });
+});

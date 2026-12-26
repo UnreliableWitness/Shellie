@@ -86,6 +86,8 @@ const AgentSecondsSchema = z.object({
   'claude-code': z.number(),
   'copilot-cli': z.number(),
   opencode: z.number(),
+  // Absent on what was booked before Codex.
+  codex: z.number().default(0),
 });
 
 /** What was booked when the task was finished, kept for the time report. */

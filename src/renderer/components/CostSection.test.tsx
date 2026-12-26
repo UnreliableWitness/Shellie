@@ -69,6 +69,7 @@ const settings = {
     claude: true,
     copilot: false,
     opencode: false,
+    codex: false,
     shell: true,
   },
 };
@@ -173,6 +174,7 @@ describe('CostSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     });

@@ -91,6 +91,7 @@ describe('timeline', () => {
       'claude-code': 2,
       'copilot-cli': 1.5,
       opencode: 0,
+      codex: 0,
     });
     expect(bins[22].dominant).toBe('claude-code');
   });

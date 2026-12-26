@@ -22,7 +22,7 @@ const conn = {
   project: 'Shop',
   provider: 'azure-devops' as const,
 };
-const none = { 'claude-code': [], 'copilot-cli': [], opencode: [] };
+const none = { 'claude-code': [], 'copilot-cli': [], opencode: [], codex: [] };
 
 describe('workItemTasks', () => {
   const deps = {
@@ -76,7 +76,12 @@ describe('workItemTasks', () => {
         workItemType: 'Bug',
         time: {
           activeSeconds: 3600,
-          agentSeconds: { 'claude-code': 1800, 'copilot-cli': 0, opencode: 0 },
+          agentSeconds: {
+            'claude-code': 1800,
+            'copilot-cli': 0,
+            opencode: 0,
+            codex: 0,
+          },
           aloneSeconds: 0,
         },
         bookedSeconds: 7200,
@@ -92,7 +97,12 @@ describe('workItemTasks', () => {
         workItemType: null,
         time: {
           activeSeconds: 0,
-          agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+          agentSeconds: {
+            'claude-code': 0,
+            'copilot-cli': 0,
+            opencode: 0,
+            codex: 0,
+          },
           aloneSeconds: 0,
         },
         bookedSeconds: null,

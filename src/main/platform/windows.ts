@@ -434,12 +434,15 @@ export function windowsPlatform(
           return npmWay('opencode', has);
         case 'copilot':
           return [...winget('GitHub.Copilot'), ...npmWay('copilot', has)];
+        case 'codex':
+          return npmWay('codex', has);
       }
     },
     setupStandIn: (text, fail) =>
       `Write-Output ${psQuote(text)}; ${fail ? 'exit 1' : 'Start-Sleep 2'}`,
     toolCommand,
     copilotCommand: () => tool('copilot', []),
+    codexCommand: () => tool('codex', []),
     // The prompt is the value of the last flag, passed like Claude's first message (an env var through a shim).
     opencodeCommand: (base, args = [], prompt) =>
       tool(

@@ -130,4 +130,6 @@ export type CostReport = {
     notLinkedRuns: RunSeconds | null;
   };
   rows: CostReportRow[];
+  /** Codex sessions of the period with use that cannot be counted (a Codex from before 0.153); absent for none. */
+  codexUncounted?: number;
 };

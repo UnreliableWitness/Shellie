@@ -9,7 +9,7 @@ export const TOTAL_INFO = (
     <p>
       Every AI request in the period, priced at the model&rsquo;s list price and
       turned into euros. Shellie reads the requests from Claude Code, Copilot
-      CLI and OpenCode on this computer.
+      CLI, OpenCode and Codex on this computer.
     </p>
     <p>
       With <b>Billable only</b> on, it counts billable work: people&rsquo;s
@@ -28,6 +28,14 @@ export const REQUESTS_INFO = (
   </p>
 );
 
+export const CODEX_UNCOUNTED_INFO = (
+  <p>
+    A Codex from before version 0.153 does not write down what each request
+    used, so its cost is missing from this page and its files. Update Codex to
+    have it counted from then on. A session whose file cannot be read is in the
+    number too. The number is of the sessions last used in this period.
+  </p>
+);
 export const NOT_PRICED_INFO = (
   <p>
     Requests to a model Shellie has no price for yet. They count as €0 in every
@@ -86,9 +94,10 @@ export const AGENT_HOURS_INFO = (
   <>
     <p>
       The time the agents were working. In a task&rsquo;s tabs: Claude Code,
-      Copilot CLI and OpenCode, whose part is an estimate. For bots, dreams and
-      the brain: from the start of each agent to its end, without the time a run
-      waited or Shellie ran the tests. Two agents working at once count twice.
+      Copilot CLI, Codex, and OpenCode, whose part is an estimate. For bots,
+      dreams and the brain: from the start of each agent to its end, without the
+      time a run waited or Shellie ran the tests. Two agents working at once
+      count twice.
     </p>
     <p>
       The hours of bots, dreams and the brain start on the day this computer got

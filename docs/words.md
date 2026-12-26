@@ -15,7 +15,7 @@ The story these words serve is at the top of `CLAUDE.md`.
 | repository | One git repository of a project. In the brain's map a repository is drawn as a part; "part" is used only there. | repo (on screen) |
 | task | One piece of work with its own checkout, branch and terminals, started by a person or a bot. | job (that is a brain's own run), session |
 | work item | The tracker's item a task is for. On GitHub the screen says issue. | ticket, PBI |
-| agent | A coding tool that does the work: Claude Code, GitHub Copilot CLI, OpenCode. | AI, assistant, model (a model is what an agent runs on) |
+| agent | A coding tool that does the work: Claude Code, GitHub Copilot CLI, OpenCode, Codex. | AI, assistant, model (a model is what an agent runs on) |
 | bot | An agent with one small job that Shellie starts by itself. | automation, keeper (a keeper is a bot's name) |
 | dreaming | Shellie looking back at finished work. A dream is one such look. | look back, reflect, lessons (as a feature's name) |
 | way of working | One of the things a dream concludes: how a kind of work goes well in this project. An idea an agent may beat, unless it is pinned. | habit, procedure, playbook |

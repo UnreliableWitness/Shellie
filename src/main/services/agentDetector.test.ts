@@ -81,8 +81,8 @@ describe('detectAgents', () => {
       open -= 1;
       return { code: 1, stdout: '' };
     });
-    expect(seen).toEqual([5000, 5000, 5000]);
-    expect(peak).toBe(3);
+    expect(seen).toEqual([5000, 5000, 5000, 5000]);
+    expect(peak).toBe(4);
   });
 
   it('counts a printed path as found when --version times out or fails', async () => {

@@ -548,6 +548,7 @@ describe('SettingsScreen', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     };
@@ -623,6 +624,7 @@ describe('SettingsScreen', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     });
@@ -678,6 +680,7 @@ describe('SettingsScreen', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     };
@@ -754,6 +757,7 @@ describe('SettingsScreen', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     });

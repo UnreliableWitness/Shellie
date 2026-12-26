@@ -77,6 +77,7 @@ const usage = {
     'claude-code': { costUsd: 1.5, costEur: 1.38, sessions: 1, tokens: 800 },
     'copilot-cli': { costUsd: 0.5, costEur: 0.46, sessions: 1, tokens: 200 },
     opencode: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+    codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
   },
 };
 
@@ -122,7 +123,7 @@ describe('DoneTaskPage', () => {
     expect(screen.queryByText('Environment', { selector: 'dt' })).toBeNull();
   });
 
-  it('adds OpenCode to the AI cost split when it has a cost', async () => {
+  it('adds OpenCode and Codex to the AI cost split when they have a cost', async () => {
     installFakeApi({
       'usage:task': () => ({
         ...usage,
@@ -130,13 +131,14 @@ describe('DoneTaskPage', () => {
         byTool: {
           ...usage.byTool,
           opencode: { costUsd: 1, costEur: 0.92, sessions: 1, tokens: 100 },
+          codex: { costUsd: 2, costEur: 1.84, sessions: 1, tokens: 100 },
         },
       }),
     });
     render(<DoneTaskPage task={task} />);
     await waitFor(() =>
       expect(fact('AI cost')).toHaveTextContent(
-        '€2.76 (Claude €1.38, Copilot €0.46, OpenCode €0.92)',
+        '€2.76 (Claude €1.38, Copilot €0.46, OpenCode €0.92, Codex €1.84)',
       ),
     );
   });
@@ -258,7 +260,12 @@ describe('DoneTaskPage', () => {
       'tasks:reopen': () => ({ setup: false }),
       'agents:detect': () => ({
         checkedAt: '',
-        agents: { claude: found, copilot: found, opencode: found },
+        agents: {
+          claude: found,
+          copilot: found,
+          opencode: found,
+          codex: found,
+        },
         shell: { label: 'zsh' },
       }),
     });
@@ -518,7 +525,12 @@ describe('DoneTaskPage', () => {
       measuredSeconds: 11400,
       realisticSeconds: 12000,
       wallClockSeconds: 20000,
-      agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+      agentSeconds: {
+        'claude-code': 0,
+        'copilot-cli': 0,
+        opencode: 0,
+        codex: 0,
+      },
       bookedAt: '2026-10-15T12:00:00Z',
     };
     installFakeApi({

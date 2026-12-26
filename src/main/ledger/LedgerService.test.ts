@@ -73,10 +73,22 @@ const task1 = {
   finishedAt: null,
 } as unknown as Task;
 
+const codexCursor = {
+  offset: 1,
+  size: 1,
+  mtimeMs: 1,
+  ino: 1,
+  zst: false,
+  said: null,
+};
+
 function setup(
   o: {
     claude?: BudgetRecord[][];
     openCode?: BudgetRecord[][];
+    codex?: BudgetRecord[][];
+    /** When Codex sessions that cannot be counted were used. */
+    uncounted?: string[];
     usage?: UsageRecord[];
     now?: () => Date;
     /** Wire `billableVersion` to `state.billableVersion`, as main does. */
@@ -119,6 +131,13 @@ function setup(
     cursor: cursor + 1,
     found: true,
   }));
+  const codexQueue = [...(o.codex ?? [])];
+  const codexRead = vi.fn(async (cursors: object) => ({
+    records: codexQueue.shift() ?? [],
+    cursors: { ...cursors, 'a.jsonl': codexCursor },
+    found: true,
+    uncounted: o.uncounted ?? [],
+  }));
   const toUsage = vi.fn();
   const changed = vi.fn();
   const telemetry = vi.fn();
@@ -127,6 +146,7 @@ function setup(
     store,
     claude: { read: claudeRead },
     openCode: { read: openCodeRead },
+    codex: { read: codexRead },
     usageRecords: () => o.usage ?? [],
     context: () =>
       attributionContext(
@@ -156,6 +176,7 @@ function setup(
     state,
     claudeRead,
     openCodeRead,
+    codexRead,
     toUsage,
     changed,
     telemetry,
@@ -172,6 +193,54 @@ describe('LedgerService', () => {
   afterEach(() => {
     botCostSending.on = true;
   });
+  it('counts Codex for the task whose folder it ran in, and shows it on its Usage tab', async () => {
+    const codex = (id: string, o: Partial<BudgetRecord> = {}) =>
+      rec({
+        id: `cx:${id}`,
+        tool: 'codex',
+        sessionId: 'CX',
+        provider: 'openai',
+        model: 'gpt-6.2-sol',
+        cwd: '/wt/t1/src',
+        ...o,
+      });
+    const s = setup({
+      codex: [
+        [
+          codex('a'),
+          codex('b', { cwd: '/src/web' }),
+          codex('c', { cwd: '/else' }),
+        ],
+      ],
+      uncounted: ['2026-10-12T10:00:00.000Z'],
+    });
+    s.state.tasks = [task1];
+    await s.svc.pass();
+    expect(s.store.get('cx:a')).toMatchObject({
+      tool: 'codex',
+      attribution: { level: 'task', taskId: 't1', workItemId: 42 },
+      billable: true,
+      rateId: 'openai-gpt-6-2-sol',
+    });
+    expect(s.store.get('cx:b')!.attribution.level).toBe('repo');
+    expect(s.store.get('cx:c')!.attribution.level).toBe('none');
+    expect(s.toUsage.mock.calls.flatMap(([e]) => e)).toMatchObject([
+      { id: 'cx:a', taskId: 't1', tool: 'codex', sessionId: 'CX' },
+    ]);
+    expect(s.svc.codexUncounted()).toEqual(['2026-10-12T10:00:00.000Z']);
+    // The next pass goes on from where this one stopped.
+    await s.svc.pass();
+    expect(s.codexRead.mock.calls[1]![0]).toEqual({ 'a.jsonl': codexCursor });
+  });
+
+  it('goes on without Codex when its sessions cannot be read', async () => {
+    const s = setup({ claude: [[rec({ id: 'cc:1' })]] });
+    s.codexRead.mockRejectedValue(new Error('locked'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await s.svc.pass();
+    expect(s.store.get('cc:1')).toBeDefined();
+  });
+
   it('waits for what the context needs read first before it attributes a record', async () => {
     let release!: () => void;
     const read = new Promise<void>((r) => {
@@ -1003,6 +1072,7 @@ describe('LedgerService', () => {
         'bot',
         'brain',
         'claudeCode',
+        'codex',
         'copilotCli',
         'dream',
         'none',

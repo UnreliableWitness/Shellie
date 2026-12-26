@@ -2,7 +2,7 @@ import { AGENT_PICK_ORDER, type AgentsDetected } from '../shared/agents';
 import { onlyAgent, type DefaultTerminals } from '../shared/terminals';
 import type { AppSettings } from '../shared/usage';
 
-/** The first found of Claude Code, OpenCode, Copilot is ticked; the shell always. */
+/** The first found of Claude Code, OpenCode, Copilot, Codex is ticked; the shell always. */
 export function pretick(detected: AgentsDetected): DefaultTerminals {
   return onlyAgent(
     AGENT_PICK_ORDER.find((id) => detected.agents[id].found),
