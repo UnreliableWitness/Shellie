@@ -488,3 +488,20 @@
   align-items: center;
   gap: 10px;
 }
+
+/* An offer: one feature in one line, with its button and Not now. */
+.home-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--accent-bg);
+  border-radius: var(--radius-card);
+}
+.home-offer-words {
+  flex: 1 1 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

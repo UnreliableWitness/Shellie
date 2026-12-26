@@ -4,22 +4,26 @@ import { stepsFrom } from '../../onboardingState';
 import { dismissOnboarding, StepCards } from '../../screens/GetStartedScreen';
 import { useStore } from '../../store';
 
-/** Home's reminder of the unfinished first-run steps, until all are done or it is dismissed. */
-export function GetStartedBand() {
+/** Whether first-run steps are left and not put away; false until that is known. */
+export function useGetStarted(): boolean {
   const settings = useStore((s) => s.settings);
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
   const { brains, loaded } = useActiveBrainsLoaded();
-  const notify = useStore((s) => s.notify);
   const fetching = useFetching();
   // Before the brains are in, the brain step would read as todo and flash the band.
   if (!settings || !loaded || settings.onboarding.dismissedAt !== null)
-    return null;
-  if (
-    stepsFrom({ settings, connections, repos, brains, fetching }).current ===
+    return false;
+  return (
+    stepsFrom({ settings, connections, repos, brains, fetching }).current !==
     null
-  )
-    return null;
+  );
+}
+
+/** Home's reminder of the unfinished first-run steps, until all are done or it is dismissed. */
+export function GetStartedBand() {
+  const notify = useStore((s) => s.notify);
+  if (!useGetStarted()) return null;
   return (
     <section aria-label="Get started" className="home-band get-started-band">
       <div className="section-head">

@@ -6,6 +6,7 @@ import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
+import { OfferBand } from '../components/home/OfferBand';
 import { PrBand } from '../components/home/PrBand';
 import { TodayBudgets } from '../components/budget/TodayBudgets';
 import { HomeSide } from '../components/home/HomeSide';
@@ -113,6 +114,7 @@ export function HomeScreen() {
         <GetStartedBand />
         <HomeDreamOff />
         <NeedsYouCard />
+        <OfferBand snapshot={snapshot} />
         <TodayBudgets />
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         {failed && snapshot && (
