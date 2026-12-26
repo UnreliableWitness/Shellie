@@ -17,6 +17,7 @@ type Draft = {
   monthlyEur: string;
   monthStartDay: string;
   alerts: BudgetSettings['alerts'];
+  spread: boolean;
 };
 type Drafts = Record<Vendor, Draft>;
 
@@ -30,6 +31,7 @@ const toDraft = (b: BudgetSettings): Draft => ({
   monthlyEur: b.monthlyEur === null ? '' : String(b.monthlyEur),
   monthStartDay: String(b.monthStartDay),
   alerts: b.alerts,
+  spread: b.spread !== false,
 });
 
 /** Settings: the monthly budgets, their reset days and which warnings to show. */
@@ -75,6 +77,7 @@ export function BudgetSection({
           monthlyEur,
           monthStartDay: Number(draft.monthStartDay),
           alerts: draft.alerts,
+          spread: draft.spread,
         };
         continue;
       }
@@ -96,6 +99,7 @@ export function BudgetSection({
         monthlyEur,
         monthStartDay: day,
         alerts: draft.alerts,
+        spread: draft.spread,
       };
     }
     setError(null);
@@ -258,6 +262,28 @@ export function BudgetSection({
                 />
               </SettingRow>
               <SettingRow
+                id={`user-budget-${vendor}-spread`}
+                category="Budgets"
+                title={`${name} spread over the month`}
+                description="Today’s share is what is left of the budget, divided by the days left. Once it is used, bots, dreams and the brain’s own jobs wait until tomorrow. Off: they go on until the month’s budget is used up."
+                keywords={['today’s share', 'per day', 'unattended work']}
+                modified={stored.spread === false}
+                onReset={() =>
+                  void reset(vendor, { spread: true }, { spread: true })
+                }
+              >
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={d.spread}
+                    onChange={(e) =>
+                      update(vendor, { spread: e.target.checked })
+                    }
+                  />
+                  Spread over the month
+                </label>
+              </SettingRow>
+              <SettingRow
                 id={`user-budget-${vendor}-alerts`}
                 category="Budgets"
                 title={`${name} warnings`}
@@ -279,7 +305,11 @@ export function BudgetSection({
                     'forecastOver',
                     'Warn when the forecast goes over',
                   )}
-                  {alertBox(vendor, 'at100', 'Warn when the budget is used up')}
+                  {alertBox(
+                    vendor,
+                    'at100',
+                    'Warn when the budget, or today’s share of it, is used',
+                  )}
                 </div>
               </SettingRow>
             </div>

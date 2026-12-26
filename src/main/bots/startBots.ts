@@ -99,7 +99,11 @@ import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix/fix';
 import { collectFix, prepareFix } from './fix/prepare';
 import { prepareRun } from './prepare';
 import { createRunLogs, type RunLogs } from './runLog';
-import { startBotScheduler, type BotScheduler } from './scheduler';
+import {
+  startBotScheduler,
+  type BotScheduler,
+  type BotSchedulerDeps,
+} from './scheduler';
 import { releaseOwnClaims } from './run/itemLock';
 import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
 
@@ -212,8 +216,8 @@ export type StartBotsDeps = {
   configBase: (repoPath: string) => Promise<string>;
   models: Pick<OpencodeModelList, 'known' | 'get'>;
   onBattery: () => boolean;
-  /** The monthly budget the model is paid from is used up. */
-  budgetUsedUp?: (model: string | null) => boolean;
+  /** Whether the monthly budget the model is paid from stops unattended work. */
+  budgetStops?: BotSchedulerDeps['budgetStops'];
   agentWorking: () => boolean;
   dreamRunning: () => boolean;
   changed: () => void;
@@ -720,6 +724,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       putRight: (project, silent) => implement.putRight(project, silent),
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
+      budgetStops: d.budgetStops,
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
       answersSince: (project, bot) => settingsOf(project).answers[bot] ?? null,
       askedPulls: (project) => {
@@ -804,7 +809,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     modelPriced: botModelPriced,
     hasRoom: (project) => limit.hasRoom(project),
     computerHasRoom: () => limit.computerHasRoom(),
-    budgetUsedUp: d.budgetUsedUp,
+    budgetStops: d.budgetStops,
     agentWorking: d.agentWorking,
     onBattery: d.onBattery,
     dreamRunning: d.dreamRunning,

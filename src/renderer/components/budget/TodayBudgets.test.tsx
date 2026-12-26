@@ -21,6 +21,7 @@ const claude: BudgetToday = {
   leftEur: 3,
   unpriced: false,
   state: 'room',
+  holds: false,
 };
 afterEach(cleanup);
 
@@ -36,6 +37,7 @@ describe('TodayBudgets', () => {
           leftEur: 0,
           forecastEur: null,
           state: 'used',
+          holds: true,
         },
       ],
     });
@@ -52,6 +54,8 @@ describe('TodayBudgets', () => {
     const used = screen.getByRole('listitem', { name: 'Copilot budget' });
     expect(used).toHaveTextContent('Today’s share is used');
     expect(used).not.toHaveTextContent('on pace');
+    expect(used).toHaveTextContent('wait until tomorrow');
+    expect(row).not.toHaveTextContent('wait until tomorrow');
     expect(within(used).getByRole('meter')).toHaveAttribute(
       'aria-valuenow',
       '100',

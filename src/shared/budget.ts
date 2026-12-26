@@ -12,6 +12,8 @@ export const BudgetSettingsSchema = z.object({
     forecastOver: z.boolean(),
     at100: z.boolean(),
   }),
+  /** Unattended work waits for tomorrow once today's share is used; left out means it does. */
+  spread: z.boolean().optional(),
 });
 export type BudgetSettings = z.infer<typeof BudgetSettingsSchema>;
 export const defaultBudgetSettings = (): BudgetSettings => ({

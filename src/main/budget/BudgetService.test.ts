@@ -45,6 +45,8 @@ async function setup(
     codex?: BudgetRecord[];
     extra?: () => BudgetRecord[];
     forecastAlert?: boolean;
+    at100?: boolean;
+    spread?: boolean;
     now?: () => Date;
     store?: BudgetStore;
   } = {},
@@ -78,8 +80,9 @@ async function setup(
       alerts: {
         at80: true,
         forecastOver: o.forecastAlert ?? true,
-        at100: true,
+        at100: o.at100 ?? true,
       },
+      ...(o.spread === undefined ? {} : { spread: o.spread }),
     }),
     extra: o.extra ?? (() => []),
     inShellie: () => () => false,
@@ -301,5 +304,46 @@ describe('inShellieFor', () => {
   it('matches OpenCode by working directory inside any task worktree', () => {
     expect(f(r({ tool: 'opencode', cwd: '/w/b/src' }))).toBe(true);
     expect(f(r({ tool: 'opencode', cwd: '/elsewhere' }))).toBe(false);
+  });
+});
+
+describe('the notice that today’s share is used', () => {
+  const at = (day: number) => () => new Date(2026, 9, day, 12);
+  /** €3.68 on the 10th, of €50. */
+  const titles = (n: { mock: { calls: unknown[][] } }) =>
+    n.mock.calls.map((c) => (c[0] as { title: string }).title);
+  const USED = 'Claude budget: today’s share is used';
+
+  it('comes once a day, also after a restart, and says what waits', async () => {
+    const a = await setup([rec('cc:a')], 50, { now: at(10) });
+    await a.svc.pass();
+    await a.svc.pass();
+    expect(titles(a.notify)).toEqual([USED]);
+    expect(a.notify.mock.calls[0]![0].body).toContain(
+      'wait until tomorrow. What you start yourself still runs.',
+    );
+    expect(a.telemetry).toHaveBeenCalledWith('claude', 'today');
+    const b = await setup([rec('cc:a')], 50, { now: at(10), store: a.store });
+    await b.svc.pass();
+    expect(titles(b.notify)).toEqual([]);
+    const next = { ...rec('cc:b'), at: new Date(2026, 9, 11, 9).toISOString() };
+    const c = await setup([next], 50, { now: at(11), store: a.store });
+    await c.svc.pass();
+    expect(titles(c.notify)).toEqual([USED]);
+  });
+
+  it('does not come when nothing waits, when it is not wanted, or beside "used up"', async () => {
+    for (const o of [{ spread: false }, { at100: false }]) {
+      const x = await setup([rec('cc:a')], 50, { now: at(10), ...o });
+      await x.svc.pass();
+      expect(titles(x.notify)).toEqual([]);
+    }
+    // Nothing was spent today: a share of nothing is no news.
+    const rest = await setup([rec('cc:a')], 3.69, { now: at(11) });
+    await rest.svc.pass();
+    expect(titles(rest.notify)).not.toContain(USED);
+    const over = await setup([rec('cc:a', 2)], 4, { now: at(10) });
+    await over.svc.pass();
+    expect(titles(over.notify)).not.toContain(USED);
   });
 });

@@ -739,6 +739,8 @@ export type DreamWait =
   | 'limit'
   /** The monthly budget its model is paid from is used up; a dream a person asked for still starts. */
   | 'budget'
+  /** Today's share of that budget is used: it goes on tomorrow. */
+  | 'budget-today'
   | 'nothing-ready';
 
 /** What was used in one local day. */

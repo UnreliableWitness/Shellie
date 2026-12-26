@@ -8,6 +8,7 @@ import {
 } from '../../../shared/botBuild';
 import { whyNoOpencode, type AgentProbe } from '../../../shared/agents';
 import { finishWaitsWords } from '../../../shared/buildView';
+import type { BudgetStop } from '../../../shared/unattended';
 import type { NotBuilt } from '../../../shared/botImplement';
 import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
@@ -82,6 +83,8 @@ export type LaneDeps = {
   blocked: (
     build: Pick<Build, 'project' | 'bot' | 'model' | 'practising'>,
   ) => Promise<BuildBlock | null>;
+  /** Whether the monthly budget the model is paid from stops work no person asked for: asked before an item is taken. */
+  budgetStops?: (model: string | null) => BudgetStop | null;
   modelOf: (project: string, bot: string) => string | null;
   /** Whether a person lets the bot open the pull requests of this kind of work by itself (`opensNow`). */
   opensItself: (build: Build) => Promise<boolean>;
@@ -744,6 +747,14 @@ export function createLane(d: LaneDeps) {
       return no('day');
     if (core.taken()) return no('turn');
     if (d.room({ project, bot: bot.id }).left <= 0) return no('limit');
+    const stop = wish === undefined && d.budgetStops?.(by);
+    if (stop)
+      return no(
+        'other',
+        stop === 'month'
+          ? 'The monthly budget is used up.'
+          : 'Today’s share of the monthly budget is used.',
+      );
     if (isUnread(project))
       return no('other', 'A newer Shellie began a build in this project.');
     return isOff() ? no('other', 'Shellie was closing.') : null;

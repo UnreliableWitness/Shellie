@@ -28,6 +28,7 @@ const view = (o: Partial<BudgetView> = {}): BudgetView => ({
   ],
   todayEur: 14,
   todayAllowanceEur: 20,
+  spread: true,
   weekEur: 71,
   outsideShare: 0.38,
   unpriced: [],

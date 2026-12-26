@@ -286,8 +286,9 @@ describe('why one bot is held', () => {
     o = { ...o, now: SETUP_BACKOFF_MS };
     expect(holdOf(o)).toBe('no-price');
     o = { ...o, priced: true };
-    expect(holdOf({ ...o, budgetUsedUp: true })).toBe('bot-limit');
-    expect(holdOf({ ...o, own: null, budgetUsedUp: true })).toBe('budget');
+    expect(holdOf({ ...o, budget: 'month' })).toBe('bot-limit');
+    expect(holdOf({ ...o, own: null, budget: 'month' })).toBe('budget');
+    expect(holdOf({ ...o, own: null, budget: 'today' })).toBe('budget-today');
   });
 });
 
@@ -3755,7 +3756,9 @@ describe('what a person starts on an item', () => {
   });
 
   it('a used-up monthly budget holds what starts by itself, not what a person starts', async () => {
-    const s = start({ budgetUsedUp: (m) => m === 'claude-code:haiku' });
+    const s = start({
+      budgetStops: (m) => (m === 'claude-code:haiku' ? 'month' : null),
+    });
     const model = 'claude-code:haiku';
     settings.c1 = both({ model, testedModel: model });
     implementFinds = { found: [{ itemId: 9, takeOver: false }] };
@@ -3777,6 +3780,24 @@ describe('what a person starts on an item', () => {
     expect(await s.buildBlock({ ...o, person: true })).toBeNull();
     await s.tryItem('c1', 'implementer', 7);
     expect(tryImplementJobs).toMatchObject([{ itemId: 7 }]);
+  });
+
+  it('today’s used-up share holds every bot, not a build that is there: its lane would stand still', async () => {
+    const model = 'claude-code:haiku';
+    const s = start({ budgetStops: () => 'today' });
+    settings.c1 = both({ model, testedModel: model });
+    await tick();
+    expect(new Set(s.status('c1').held.map((h) => h.hold))).toEqual(
+      new Set(['budget-today']),
+    );
+    const o = {
+      project: 'c1',
+      bot: 'implementer',
+      model,
+      practising: false,
+      claim: 'c0c0c0',
+    };
+    expect(await s.buildBlock(o)).toBeNull();
   });
 
   it('its build goes on beside an agent at work and on the battery', async () => {

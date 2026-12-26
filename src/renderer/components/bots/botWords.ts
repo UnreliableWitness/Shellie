@@ -1,3 +1,4 @@
+import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
 import { itemName } from '../../../shared/botPr';
 import {
@@ -316,6 +317,8 @@ export const holdWords = (
       return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
     case 'budget':
       return 'It waits: the monthly budget is used up. You can still start it yourself.';
+    case 'budget-today':
+      return `It waits until tomorrow: today’s share of the ${budgetName(card.agent.model)} is used. You can still start it yourself.`;
     case 'repository-unread':
       return `It waits: ${h.reason ?? 'its repositories could not be read'}. It tries again within an hour.`;
   }
@@ -445,6 +448,13 @@ function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {
     return {
       tone: 'warn',
       text: 'The bots wait: the monthly budget is used up.',
+      sub: 'What you start yourself still runs.',
+      action: { kind: 'open-cost', label: 'Open Cost' },
+    };
+  if (held.every((x) => x.hold.why === 'budget-today'))
+    return {
+      tone: 'calm',
+      text: 'The bots wait until tomorrow: today’s share of the monthly budget is used.',
       sub: 'What you start yourself still runs.',
       action: { kind: 'open-cost', label: 'Open Cost' },
     };

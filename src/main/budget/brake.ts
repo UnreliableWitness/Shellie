@@ -1,11 +1,14 @@
 import type { Vendor } from '../../shared/budget';
+import { shareIsUsed } from '../../shared/budgetToday';
 import type { BudgetView } from '../../shared/budgetView';
+import type { BudgetStop } from '../../shared/unattended';
 import type { AppSettings } from '../../shared/usage';
 
 /**
  * A used-up monthly budget stops new unattended work that is paid from it (owner, 2026-12-25): bots, dreams that start
  * by themselves and the brain's own jobs. What a person asks for never comes here. A person may let it go on until the
- * period ends, but not past a budget the company's cost server set.
+ * period ends, but not past a budget the company's cost server set. Today's share stops it until tomorrow, so that the
+ * month lasts (owner, 2026-12-26).
  */
 export function createBrake(d: {
   /** The budget in its current period. */
@@ -22,13 +25,15 @@ export function createBrake(d: {
     d.settings.get().budgetGoOn?.[vendor] === d.view(vendor).startDay;
   return {
     goesOn,
-    /** Whether work paid from this budget may not start; work whose budget is not known always may. */
-    stops(vendor: Vendor | null): boolean {
-      if (vendor === null) return false;
+    /** Why work paid from this budget may not start; null when it may, as work whose budget is not known always does. */
+    stops(vendor: Vendor | null): BudgetStop | null {
+      if (vendor === null) return null;
       const v = d.view(vendor);
-      if (v.budgetEur === null) return false;
+      if (v.budgetEur === null) return null;
       // Not read yet since Shellie was installed: it may be used up.
-      return (!v.scanned || v.status === 'over') && !goesOn(vendor);
+      if (!v.scanned || v.status === 'over')
+        return goesOn(vendor) ? null : 'month';
+      return v.spread && shareIsUsed(v) ? 'today' : null;
     },
     async goOn(vendor: Vendor, on: boolean): Promise<void> {
       if (on && d.company(vendor))

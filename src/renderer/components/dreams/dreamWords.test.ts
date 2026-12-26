@@ -188,6 +188,15 @@ describe('nowLine and waitLine', () => {
       "Waiting for a model: the brain's settings name none",
     );
   });
+  it('names the budget whose share is used', () => {
+    const by = { ...viewOf().with!, model: 'claude-code:sonnet' };
+    expect(waitLine('budget-today', by)).toBe(
+      'Waiting until tomorrow: today’s share of the Claude budget is used',
+    );
+    expect(waitLine('budget-today', { ...by, model: null })).toContain(
+      'the monthly budget',
+    );
+  });
   it('never says nothing before the first check', () =>
     expect(nowLine(viewOf({ waiting: null }), NOW)).not.toBe(''));
   it('is a function of the view', () => expect(nowLine(v, NOW)).toBeTruthy());

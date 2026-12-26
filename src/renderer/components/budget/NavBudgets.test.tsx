@@ -22,6 +22,7 @@ const today = (o: Partial<BudgetToday>): BudgetToday => ({
   leftEur: 3,
   unpriced: false,
   state: 'room',
+  holds: false,
   ...o,
 });
 afterEach(cleanup);

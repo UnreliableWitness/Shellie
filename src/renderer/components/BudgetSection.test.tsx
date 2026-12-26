@@ -63,6 +63,9 @@ describe('BudgetSection', () => {
     fireEvent.change(claude.getByLabelText('Month starts on day'), {
       target: { value: '15' },
     });
+    const spread = claude.getByLabelText('Spread over the month');
+    expect(spread).toBeChecked();
+    fireEvent.click(spread);
     fireEvent.click(claude.getByLabelText('Warn when the forecast goes over'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
@@ -72,6 +75,7 @@ describe('BudgetSection', () => {
         monthlyEur: 500,
         monthStartDay: 15,
         alerts: { at80: true, forecastOver: false, at100: true },
+        spread: false,
       });
     });
   });
@@ -215,6 +219,7 @@ describe('BudgetSection', () => {
         monthlyEur: 80,
         monthStartDay: 3,
         alerts: { at80: false, forecastOver: true, at100: true },
+        spread: true,
       });
     });
   });

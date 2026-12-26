@@ -1,3 +1,4 @@
+import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
 import type {
   DreamJournalEntry,
@@ -91,6 +92,8 @@ export function waitLine(wait: DreamWait, by: DreamView['with']): string {
       return "Waiting: the brain has too little of today's limit left";
     case 'budget':
       return 'Waiting: the monthly budget is used up';
+    case 'budget-today':
+      return `Waiting until tomorrow: today’s share of the ${budgetName(by?.model ?? null)} is used`;
     case 'nothing-ready':
       return 'Nothing new to dream about';
   }

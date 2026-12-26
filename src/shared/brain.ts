@@ -653,10 +653,10 @@ export type BrainJob = {
   /** Why a failed job failed, set by main (`brainJobReason`); the window shows its words, never the raw error. */
   reason?: BrainJobReason;
   /**
-   * What a queued job waits for besides its turn: a monthly budget that is used up (`budget`), or tomorrow, as the
-   * rest of today's limit is kept for the person (`limit`).
+   * What a queued job waits for besides its turn: a monthly budget that is used up (`budget`), or tomorrow, as today's
+   * share of that budget is used (`today`) or the rest of today's limit is kept for the person (`limit`).
    */
-  waitsFor?: 'budget' | 'limit';
+  waitsFor?: 'budget' | 'today' | 'limit';
   /** The model it ran on, as its agent names it; none while OpenCode chose. */
   ranOn?: string;
 };

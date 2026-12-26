@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
 import { brainOpencodePermission } from './templates';
 import { ExitError } from '../services/prSummary';
@@ -291,8 +292,8 @@ describe('BrainJobRunner', () => {
 
   describe('a used-up monthly budget', () => {
     it('holds what Shellie started by itself, runs what a person did, and goes on when it has room', async () => {
-      let usedUp = true;
-      const r = runner({ budgetUsedUp: () => usedUp });
+      let stop: BudgetStop | null = 'month';
+      const r = runner({ budgetStops: () => stop });
       r.enqueue('b1', 'tidy', null, { background: true });
       r.enqueue('b1', 'sync', null, { cause: 'refresh' });
       r.enqueue('b1', 'digest');
@@ -305,10 +306,17 @@ describe('BrainJobRunner', () => {
         ['queued', 'budget'],
         ['queued', 'budget'],
       ]);
+      // The next period began, but today's share is used.
+      stop = 'today';
       r.roomChanged();
       await vi.waitFor(() => expect(r.running('b1')).toBe(false));
+      expect(waiting.map((j) => j.waitsFor)).toEqual([
+        'today',
+        'today',
+        'today',
+      ]);
       expect(calls).toHaveLength(1);
-      usedUp = false;
+      stop = null;
       r.roomChanged();
       await vi.waitFor(() =>
         expect(waiting.map((j) => j.status)).toEqual(['done', 'done', 'done']),
@@ -316,8 +324,16 @@ describe('BrainJobRunner', () => {
       expect(waiting.some((j) => j.waitsFor)).toBe(false);
     });
 
+    it('goes at once when a person asks for work that waits', async () => {
+      const r = runner({ budgetStops: () => 'today' });
+      const job = r.enqueue('b1', 'tidy', null, { background: true });
+      expect(job.waitsFor).toBe('today');
+      r.markByHand('b1', job.id);
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+
     it('lets background work go that a person asked for', async () => {
-      const r = runner({ budgetUsedUp: () => true });
+      const r = runner({ budgetStops: () => 'today' });
       const job = r.enqueue('b1', 'tidy', null, {
         background: true,
         byHand: true,

@@ -147,7 +147,7 @@ import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
-import { VENDORS, type Vendor } from '../../shared/budget';
+import { BUDGETS, VENDORS, type Vendor } from '../../shared/budget';
 import type { UnattendedView } from '../../shared/unattended';
 import {
   CostServerError,
@@ -630,6 +630,8 @@ export type Services = {
   unattended?: {
     view: () => Promise<UnattendedView>;
     goOn: (vendor: Vendor, on: boolean) => Promise<void>;
+    /** The settings changed: what waited for a budget may go now. */
+    roomChanged?: () => void;
     limits: () => Promise<LimitRow[]>;
   };
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
@@ -5865,6 +5867,8 @@ export function createHandlers(s: Services): Handlers {
             message: `AI usage is now received on port ${saved.receiverPort}. Terminals started before this change keep using the old port until you restart them.`,
           });
       }
+      if (VENDORS.some((v) => changed.includes(BUDGETS[v].settingsKey)))
+        s.unattended?.roomChanged?.();
       s.broadcast('usage:changed', { taskId: '*' });
       void s.budget?.pass().catch(() => undefined);
       s.broadcast('budget:changed', {});

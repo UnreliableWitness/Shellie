@@ -5,6 +5,7 @@
  * until something that can change them happens (at most an hour).
  */
 
+import type { BudgetStop } from '../../shared/unattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { botAgentOf } from '../../shared/agentModel';
@@ -98,8 +99,8 @@ export type DreamSchedulerDeps = {
   dreamsWith: (project: string) => DreamsWith | null;
   /** Whether the project's brain has room under its daily limit; one a person asked for may use what is left. */
   limit: { hasRoom(project: string, asked?: boolean): boolean };
-  /** The monthly budget the model is paid from is used up. Not asked for what a person starts. */
-  budgetUsedUp?: (model: string | null) => boolean;
+  /** Whether the monthly budget the model is paid from stops work. Not asked for what a person starts. */
+  budgetStops?: (model: string | null) => BudgetStop | null;
   /** Sends `dream:changed`. */
   broadcast: () => void;
   now: () => number;
@@ -301,7 +302,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     if ('wait' in listed && listed.wait !== 'nothing-ready') return listed;
     base.overLimit = !hasRoom(project, manual !== undefined);
     if (base.overLimit) return { wait: 'limit' };
-    if (!manual && d.budgetUsedUp?.(model)) return { wait: 'budget' };
+    const stop = manual ? null : d.budgetStops?.(model);
+    if (stop) return { wait: stop === 'month' ? 'budget' : 'budget-today' };
     // Only the project's own repos: one moved to another project no longer dreams for this one.
     const candidates = d.repos().filter((r) => {
       const cfg = s.repos[r.id];

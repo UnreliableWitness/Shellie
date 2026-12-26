@@ -611,6 +611,10 @@ describe('holdWords: why a held bot waits', () => {
       'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
     ],
     [
+      words('budget-today', 'x'),
+      'It waits until tomorrow: today’s share of the Claude budget is used. You can still start it yourself.',
+    ],
+    [
       words('repository-unread', 'web could not be read on this computer'),
       'It waits: web could not be read on this computer. It tries again within an hour.',
     ],
@@ -618,6 +622,17 @@ describe('holdWords: why a held bot waits', () => {
 });
 
 describe('bots that are held', () => {
+  it('all wait for tomorrow: said once, calmly, for nothing is wrong', () => {
+    const card = botCard({
+      state: 'on',
+      hold: { why: 'budget-today', reason: 'x' },
+    });
+    const v = botsView({ bots: [card, card], wait: 'held' });
+    expect(nowLine(v, null)).toMatchObject({
+      tone: 'calm',
+      text: 'The bots wait until tomorrow: today’s share of the monthly budget is used.',
+    });
+  });
   type Why = NonNullable<BotCard['hold']>['why'];
   const guardBot = readyBot('scope-guard')!;
   const guard = (why: Why | null, own = 'opencode/gone') =>

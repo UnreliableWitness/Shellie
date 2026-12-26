@@ -228,7 +228,7 @@ export function createOntologyPass(d: {
     !!b && !b.archived && ontologyReady(b) && d.automatic(b.id);
 
   /** Queues the back-fill's next job, or ends the back-fill when no page is left; settles once queued or skipped. */
-  const next = async (b: Brain): Promise<void> => {
+  const next = async (b: Brain, byHand: boolean): Promise<void> => {
     if (ontologyPending(b.id)) return;
     const record = await readRecord(b.path);
     if (!record.backfill || waits(record)) return;
@@ -263,8 +263,17 @@ export function createOntologyPass(d: {
       background: true,
       target: 'apply',
       input: JSON.stringify(batch),
+      ...(byHand ? { byHand: true } : {}),
     });
   };
+
+  /** A person asked for the back-fill that is under way: its next batch waits for no budget either. */
+  const lastApplyByHand = (id: string): boolean =>
+    d
+      .runner()
+      .jobs(id)
+      .filter((j) => j.kind === 'ontology' && j.target === 'apply' && j.endedAt)
+      .sort((x, y) => y.endedAt!.localeCompare(x.endedAt!))[0]?.byHand === true;
 
   /** Starts the back-fill of the brain's own module (after an accept); settles once recorded and, here, queued. */
   const queueBackfill = async (id: string): Promise<void> => {
@@ -272,7 +281,7 @@ export function createOntologyPass(d: {
     if (!b || b.archived || !(await hasOwnModule(b.path))) return;
     if (!(await readRecord(b.path)).backfill)
       await saveRecord(d.git, b.path, (r) => ({ ...r, backfill: true }));
-    if (runsHere(b)) await next(b);
+    if (runsHere(b)) await next(b, true);
   };
 
   /**
@@ -310,7 +319,7 @@ export function createOntologyPass(d: {
       failedAt: null,
       backfill: true,
     }));
-    if (runsHere(b)) await next(b);
+    if (runsHere(b)) await next(b, true);
     return left;
   };
 
@@ -406,7 +415,7 @@ export function createOntologyPass(d: {
         const record = await readRecord(b.path);
         if (waits(record)) return;
         if (record.backfill) {
-          await next(b);
+          await next(b, lastApplyByHand(id));
           return;
         }
         if (!(await propose(b, record)) || anyPending(d.runner(), id)) return;

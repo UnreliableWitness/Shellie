@@ -1,3 +1,4 @@
+import type { BudgetStop } from '../../shared/unattended';
 import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
 import { MIRROR_SOURCE } from './pictures';
@@ -254,8 +255,8 @@ export type BrainJobDeps = {
   opencodeModel: (brainId: string, work: BrainWork) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
-  /** The monthly budget the brain's agent is paid from is used up: what no person asked for waits in the queue. */
-  budgetUsedUp?: (brainId: string, work: BrainWork) => boolean;
+  /** Whether the monthly budget the brain's agent is paid from stops work: what no person asked for waits in the queue. */
+  budgetStops?: (brainId: string, work: BrainWork) => BudgetStop | null;
   /** An archived brain, or one that is gone: a queue paused at the cap stays paused on a new day. */
   asleep?: (brainId: string) => boolean;
   onChange: (brainId: string, jobs: BrainJob[]) => void;
@@ -525,6 +526,8 @@ export class BrainJobRunner {
     )
       return false;
     job.byHand = true;
+    // It may have waited for tomorrow.
+    this.pump(brainId);
     return true;
   }
 
@@ -648,10 +651,15 @@ export class BrainJobRunner {
     };
     for (const j of l.queue) {
       if (j.status !== 'queued') continue;
+      const stop = byItself(j)
+        ? d.budgetStops?.(brainId, WORK_OF[j.kind])
+        : null;
       const waits = !byItself(j)
         ? undefined
-        : d.budgetUsedUp?.(brainId, WORK_OF[j.kind])
-          ? 'budget'
+        : stop
+          ? stop === 'month'
+            ? 'budget'
+            : 'today'
           : shareUsed()
             ? 'limit'
             : undefined;

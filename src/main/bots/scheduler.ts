@@ -28,6 +28,7 @@ import {
   type BotsSettings,
   ownLimitOf,
 } from '../../shared/bots';
+import type { BudgetStop } from '../../shared/unattended';
 import { SHADOW_PER_DAY } from '../../shared/bots';
 import { kindTags } from '../../shared/botTags';
 import {
@@ -106,8 +107,8 @@ export function holdOf(o: {
   /** What the bot used today, and its own limit; null when it has none. */
   used: Used;
   own: DayLimit | null;
-  /** The monthly budget its model is paid from is used up: nothing starts by itself. */
-  budgetUsedUp?: boolean;
+  /** The monthly budget its model is paid from, or today's share of it, is used up: nothing starts by itself. */
+  budget?: BudgetStop | null;
   now: number;
 }): Exclude<BotHold, 'repository-unread'> | null {
   if (o.model === null) return 'no-model';
@@ -117,7 +118,8 @@ export function holdOf(o: {
   if (backsOff(o.setup, o.now)) return 'agent-waits';
   if (o.limit.kind === 'eur' && !o.priced) return 'no-price';
   if (o.own && usedOf(o.own, o.used) >= o.own.perDay) return 'bot-limit';
-  if (o.budgetUsedUp) return 'budget';
+  if (o.budget === 'month') return 'budget';
+  if (o.budget === 'today') return 'budget-today';
   return null;
 }
 
@@ -143,6 +145,8 @@ const holdReason = (
       return BOT_USED_UP;
     case 'budget':
       return 'The monthly budget is used up';
+    case 'budget-today':
+      return 'Today’s share of the monthly budget is used';
   }
 };
 
@@ -257,8 +261,8 @@ export type BotSchedulerDeps = {
   /** Whether Shellie has a price for the model. */
   modelPriced: (model: string) => boolean;
   hasRoom: (connectionId: string) => boolean;
-  /** The monthly budget the model is paid from is used up. Not asked for what a person starts. */
-  budgetUsedUp?: (model: string | null) => boolean;
+  /** Whether the monthly budget the model is paid from stops work. Not asked for what a person starts. */
+  budgetStops?: (model: string | null) => BudgetStop | null;
   /** This computer's limit for all projects is not reached yet. */
   computerHasRoom?: () => boolean;
   agentWorking: () => boolean;
@@ -606,6 +610,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       now,
     };
   };
+  /** Today's share does not hold a build that has its item: it would keep the lane from every other until tomorrow. */
+  const monthStops = (model: string): BudgetStop | null =>
+    d.budgetStops?.(model) === 'month' ? 'month' : null;
   const holdOfBot = (
     project: string,
     bot: Pick<BotPage, 'id'>,
@@ -613,7 +620,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const facts = holdFacts(project, bot.id);
     const hold = holdOf({
       ...facts,
-      budgetUsedUp: d.budgetUsedUp?.(facts.model) ?? false,
+      budget: d.budgetStops?.(facts.model) ?? null,
     });
     if (hold) return { hold, reason: holdReason(hold, facts.setup) };
     const rest = resting.get(restKey(project, bot.id));
@@ -1636,7 +1643,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             setup: d.store.modelSetup(project, model),
             priced: d.modelPriced(model),
             own: null,
-            budgetUsedUp: !person && (d.budgetUsedUp?.(model) ?? false),
+            budget: person ? null : monthStops(model),
           }),
         hasRoom: true,
         // A person who started it said that it may go now.
