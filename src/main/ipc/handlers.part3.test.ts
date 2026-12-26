@@ -1555,6 +1555,14 @@ describe('handlers: usage', () => {
     expect(view).toHaveBeenCalledWith('copilot', -1);
   });
 
+  it('gets today’s share of the budgets', async () => {
+    const today = [{ vendor: 'openai', leftEur: 3 }];
+    const hx = await harness(undefined, {
+      budget: { today: () => today } as never,
+    });
+    expect(await hx.h['budget:today']()).toEqual(today);
+  });
+
   it('reports the app version', async () => {
     const hx = await harness();
     expect(await hx.h['app:info']()).toEqual({

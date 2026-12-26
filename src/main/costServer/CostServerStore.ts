@@ -9,6 +9,8 @@ const BudgetSchema = z
 const BudgetsSchema = z.object({
   claude: BudgetSchema,
   copilot: BudgetSchema,
+  openai: BudgetSchema.optional(),
+  other: BudgetSchema.optional(),
 });
 const FileSchema = z.object({
   version: z.literal(1),

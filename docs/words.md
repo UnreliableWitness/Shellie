@@ -22,7 +22,8 @@ The story these words serve is at the top of `CLAUDE.md`.
 | rule | What a dream concludes for the agents in one repository: a rule or skill file there. | |
 | Needs you | The list of things that wait for a person, wherever it is shown. One thing in it "waits for you". | Waiting for you (as a list's name), For you, inbox |
 | daily limit | The most that unattended work may use in a day, in tokens or euros. | cap, daily budget, limit a day |
-| monthly budget | The amount a person or company set for a month of Claude or Copilot use. The only use of "budget". | |
+| monthly budget | The amount a person or company set for a month of use with one provider: Claude, Copilot, OpenAI or Other. | |
+| today's share | What was left of a monthly budget this morning, spread over the days left, today included. | daily budget, allowance |
 | AI cost | What the agents' requests cost, in euros, at Shellie's price table. | spend, usage (usage is tokens and sessions) |
 | person hours | A person's own time on a task. | active time (on new screens) |
 | agent hours | The time agents worked on a task; each agent's own hours added together. | agent time (on new screens) |

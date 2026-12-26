@@ -7,6 +7,7 @@ import { Band } from '../components/home/Band';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import { GetStartedBand } from '../components/home/GetStartedBand';
 import { PrBand } from '../components/home/PrBand';
+import { TodayBudgets } from '../components/budget/TodayBudgets';
 import { HomeSide } from '../components/home/HomeSide';
 import { useHomeStats } from '../hooks/useHomeStats';
 import { TasksBand, UpNextBand } from '../components/home/TasksBand';
@@ -112,6 +113,7 @@ export function HomeScreen() {
         <GetStartedBand />
         <HomeDreamOff />
         <NeedsYouCard />
+        <TodayBudgets />
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         {failed && snapshot && (
           <Stale

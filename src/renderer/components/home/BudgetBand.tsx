@@ -1,6 +1,6 @@
 import { Failed, Loading } from '../ui/LoadState';
 import { useEffect, useState } from 'react';
-import type { Vendor } from '../../../shared/budget';
+import { BUDGETS, type Vendor } from '../../../shared/budget';
 import type { BudgetView } from '../../../shared/budgetView';
 import { compact, eur } from '../../format';
 import { useBudgetQuery } from '../../hooks/useBudget';
@@ -10,23 +10,7 @@ import { track } from '../../telemetry';
 import { CaptureOffLine } from '../CaptureOffLine';
 import { Band } from './Band';
 
-const INFO: Record<Vendor, string> = {
-  claude:
-    "Estimated at Anthropic API list prices in EUR. Your company's invoice may differ. Claude models through GitHub Copilot count in the Copilot budget.",
-  copilot:
-    "Estimated at GitHub Copilot list prices in EUR. Credits included with your seat aren't subtracted.",
-};
-const TITLE: Record<Vendor, string> = {
-  claude: 'Claude budget',
-  copilot: 'Copilot budget',
-};
-
 export { modelColor };
-const PROVIDERS: Record<string, string> = {
-  'github-copilot': 'GitHub Copilot',
-  openai: 'OpenAI',
-};
-const providerName = (id: string) => PROVIDERS[id] ?? id;
 const monthName = (day: string) =>
   new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short' });
 const shortDate = (day: string) =>
@@ -271,7 +255,7 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
     track('home.clicked', { band: 'budget-month' });
     setOffset((o) => Math.min(0, o + d));
   };
-  // Copilot is optional: no band until this month has spend, a budget or unpriced
+  // Every budget but Claude's is optional: no band until this month has spend, a budget or unpriced
   // usage. Once shown it stays, so stepping to an empty month cannot hide it.
   const [revealed, setRevealed] = useState(vendor === 'claude');
   const hasUsage =
@@ -283,7 +267,7 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
   }, [hasUsage]);
   if (!revealed) return null;
   return (
-    <Band title={TITLE[vendor]}>
+    <Band title={`${BUDGETS[vendor].name} budget`}>
       {vendor === 'claude' && <CaptureOffLine />}
       {!v &&
         (query.error ? (
@@ -320,9 +304,7 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
             )}
           </div>
           {!v.scanned ? (
-            <p className="muted">
-              Reading {vendor === 'claude' ? 'Claude' : 'Copilot'} usage…
-            </p>
+            <p className="muted">Reading {BUDGETS[vendor].name} usage…</p>
           ) : vendor === 'claude' &&
             !v.sources.claudeCode &&
             !v.sources.openCode ? (
@@ -361,8 +343,8 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
                 )}
                 <span
                   className="budget-info"
-                  title={INFO[vendor]}
-                  aria-label={INFO[vendor]}
+                  title={BUDGETS[vendor].info}
+                  aria-label={BUDGETS[vendor].info}
                 >
                   ⓘ
                 </span>
@@ -382,12 +364,6 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
               {offset === 0 && (
                 <p className="muted small">{`This week ${eur(v.weekEur)} · ${Math.round(v.outsideShare * 100)}% outside Shellie`}</p>
               )}
-              {v.notCounted.map((x) => (
-                <p
-                  key={`${x.provider}|${x.model}`}
-                  className="muted small"
-                >{`Not in a budget: ${x.model} via ${providerName(x.provider)}, ${x.requests} requests`}</p>
-              ))}
               {v.unpriced.map((x) => (
                 <p key={x.model} className="budget-warn small">
                   {unpricedSentence(x)}

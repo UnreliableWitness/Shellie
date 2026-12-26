@@ -61,6 +61,11 @@ const PLACES: { id: string; title: string; screen: Screen; code?: string }[] = [
   { id: 'goto.week', title: 'Week', screen: { kind: 'week' }, code: 'KeyW' },
   { id: 'goto.cost', title: 'AI and cost', screen: { kind: 'cost' } },
   {
+    id: 'goto.budgets',
+    title: 'Budgets',
+    screen: { kind: 'cost', tab: 'budgets' },
+  },
+  {
     id: 'goto.limits',
     title: 'Limits and models',
     screen: { kind: 'cost', tab: 'limits' },

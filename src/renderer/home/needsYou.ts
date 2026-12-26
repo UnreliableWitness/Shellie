@@ -1,6 +1,6 @@
-import type { Vendor } from '../../shared/budget';
+import { BUDGETS, type Vendor } from '../../shared/budget';
 import type { UsedUpBudget } from '../../shared/unattended';
-import { shortDay, VENDOR_NAMES } from '../components/cost/unattendedWords';
+import { shortDay } from '../components/cost/unattendedWords';
 import { plural } from '../../shared/text';
 
 /**
@@ -420,7 +420,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       kind: 'limit',
       project: null,
       holds: `Bots, dreams and the brain’s own jobs on it wait until ${shortDay(b.nextDay)}`,
-      text: `The monthly ${VENDOR_NAMES[b.vendor]} budget is used up`,
+      text: `The monthly ${BUDGETS[b.vendor].name} budget is used up`,
       since: null,
       action: b.company ? 'Look' : 'Go on this month',
       to: b.company

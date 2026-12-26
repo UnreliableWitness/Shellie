@@ -2,6 +2,9 @@ export type ServerBudget = { monthlyEur: number; monthStartDay: number };
 export type ServerBudgets = {
   claude: ServerBudget | null;
   copilot: ServerBudget | null;
+  /** Left out by a server that does not know this budget. */
+  openai?: ServerBudget | null;
+  other?: ServerBudget | null;
 };
 
 /** What Settings shows about the cost server. Never carries the key. */

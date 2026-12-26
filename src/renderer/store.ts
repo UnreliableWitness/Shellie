@@ -229,7 +229,7 @@ export type Screen =
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
   /** What AI cost, and with `limits` what may be spent without a person (out of Home since 2026-11-29). */
-  | { kind: 'cost'; tab?: 'limits' }
+  | { kind: 'cost'; tab?: 'budgets' | 'limits' }
   /** The active project's Overview: what goes on in it. What the project is stands in its brain. */
   | { kind: 'project' }
   /** A brain: the local knowledge folder of one Azure DevOps project. */

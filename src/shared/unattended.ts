@@ -8,7 +8,7 @@ import { botAgentOf } from './bots';
 import type { CostRecord } from './ledger';
 import { dayKey } from './time';
 
-/** The budget a run on this model is paid from; null for a provider in no budget, and when it is not known. */
+/** The budget a run on this model is paid from; null when it is not known. */
 export function vendorOfModel(model: string | null): Vendor | null {
   if (!model) return null;
   if (botAgentOf(model) === 'claude') return 'claude';
@@ -78,7 +78,7 @@ const isUnattended = (r: CostRecord): boolean =>
 export function unattendedView(o: {
   now: Date;
   records: Iterable<CostRecord>;
-  /** Both budgets in their current period. */
+  /** Each budget in its current period. */
   budgets: Record<
     Vendor,
     { view: BudgetView; company: boolean; goesOn: boolean }
@@ -124,7 +124,7 @@ export function unattendedView(o: {
         budgetEur: view.budgetEur,
         spentEur: view.spentEur,
         unattendedEur: sum(
-          (x) => x.r.vendor === vendor && x.day >= view.startDay,
+          (x) => vendorOf(x.r) === vendor && x.day >= view.startDay,
         ),
         nextDay: addDays(view.endDay, 1),
         company,
@@ -157,8 +157,8 @@ export function unattendedView(o: {
     const by = new Map<Vendor | null, number>();
     for (const { r } of past)
       by.set(
-        r.vendor,
-        (by.get(r.vendor) ?? 0) + ((r.costEur ?? 0) / over) * daysAfter,
+        vendorOf(r),
+        (by.get(vendorOf(r)) ?? 0) + ((r.costEur ?? 0) / over) * daysAfter,
       );
     aboutEur = capped(by);
   }

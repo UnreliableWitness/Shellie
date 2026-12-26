@@ -4,8 +4,9 @@ import type {
   BudgetSettings,
   Vendor,
 } from '../../shared/budget';
-import { budgetMonth, dayKey, VENDORS } from '../../shared/budget';
+import { budgetMonth, BUDGETS, dayKey, VENDORS } from '../../shared/budget';
 import { type BudgetView, budgetView } from '../../shared/budgetView';
+import { type BudgetToday, budgetToday } from '../../shared/budgetToday';
 import type { Task } from '../../shared/types';
 import { eur } from '../../shared/text';
 import { taskWorkspaces } from '../../shared/workspaces';
@@ -17,10 +18,6 @@ import type { BudgetStore } from './BudgetStore';
 import type { ClaudeTranscriptReader } from './claudeTranscripts';
 import type { OpenCodeRead } from './openCodeRemote';
 
-const VENDOR_NAME: Record<Vendor, string> = {
-  claude: 'Claude',
-  copilot: 'Copilot',
-};
 const ALERT_TEXT: Record<AlertKind, string> = {
   at80: '80% used',
   forecastOver: 'on pace to go over',
@@ -48,6 +45,8 @@ const label = modelLabeler(OFFICIAL_RATES);
 export class BudgetService {
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** The day of the last pass; null until one succeeded since the app started. */
+  private day: string | null = null;
   constructor(private readonly d: BudgetServiceDeps) {}
 
   private now() {
@@ -67,7 +66,7 @@ export class BudgetService {
 
   private async run() {
     const now = this.now();
-    // Keep enough history for both budgets: the start day whose previous month starts earliest.
+    // Keep enough history for every budget: the start day whose previous month starts earliest.
     const monthStartDay = VENDORS.map((v) => this.d.settings(v).monthStartDay)
       .map((d) => ({ d, t: budgetMonth(now, d, -1).start.getTime() }))
       .reduce((a, b) => (b.t < a.t ? b : a)).d;
@@ -100,13 +99,16 @@ export class BudgetService {
       for (const kind of v.alertsDue) {
         await this.d.store.markAlert(`${vendor}:${v.startDay}`, kind);
         this.d.notify({
-          title: `${VENDOR_NAME[vendor]} budget: ${ALERT_TEXT[kind]}`,
+          title: `${BUDGETS[vendor].name} budget: ${ALERT_TEXT[kind]}`,
           body: `${eur(v.spentEur)} of ${eur(v.budgetEur ?? 0)} spent${v.forecastEur !== null ? `, on pace for ${eur(v.forecastEur)}` : ''}.`,
         });
         this.d.telemetry?.(vendor, kind);
       }
     }
-    if (changed) this.d.changed();
+    // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
+    const newDay = this.day !== dayKey(now);
+    this.day = dayKey(now);
+    if (changed || newDay) this.d.changed();
   }
 
   view(vendor: Vendor, monthOffset: number): BudgetView {
@@ -127,6 +129,13 @@ export class BudgetService {
       scanned: f.scanned,
       label,
     });
+  }
+
+  /** What is left today of each budget that has an amount. */
+  today(): BudgetToday[] {
+    return VENDORS.flatMap(
+      (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
+    );
   }
 
   start(intervalMs = 30_000) {

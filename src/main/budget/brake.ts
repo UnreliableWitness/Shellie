@@ -22,7 +22,7 @@ export function createBrake(d: {
     d.settings.get().budgetGoOn?.[vendor] === d.view(vendor).startDay;
   return {
     goesOn,
-    /** Whether work paid from this budget may not start; work in no budget always may. */
+    /** Whether work paid from this budget may not start; work whose budget is not known always may. */
     stops(vendor: Vendor | null): boolean {
       if (vendor === null) return false;
       const v = d.view(vendor);

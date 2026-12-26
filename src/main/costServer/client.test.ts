@@ -38,6 +38,20 @@ describe('cost server client', () => {
     expect(JSON.parse(i2.body as string)).toEqual({ records });
   });
 
+  it('reads the budgets of a server that knows all four', async () => {
+    const budgets = {
+      ...helloBody.developer.budgets,
+      openai: { monthlyEur: 40, monthStartDay: 1 },
+      other: null,
+    };
+    const f = vi.fn(async () =>
+      json(200, { ...helloBody, developer: { email: 'a@b.c', budgets } }),
+    );
+    expect((await hello(c, f as unknown as typeof fetch)).budgets).toEqual(
+      budgets,
+    );
+  });
+
   it('maps 401 to auth, 503 to server, 400 to rejected, a thrown fetch to network', async () => {
     const kind = async (f: () => Promise<Response>) =>
       hello(c, f as unknown as typeof fetch).catch((e) => e);

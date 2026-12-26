@@ -155,7 +155,7 @@ one before it is kept, and the next task and the bots start from them as ideas, 
 - Every Claude Code, Copilot CLI and OpenCode request becomes a priced record in euros, on the task that made it.
 - People's tasks, bots, dreams and the brain are counted apart, with person hours and agent hours beside the cost:
   what you need to invoice work that agents did.
-- Set a monthly Claude or Copilot budget and see today's allowance and the forecast.
+- Set a monthly budget for Claude, Copilot, OpenAI and every other provider, and see what is left today and the forecast.
 - Mark a task as not billable. Export to CSV. Or connect your company's own cost server.
 - Prices come from one built-in table, so everyone on the team gets the same number.
 

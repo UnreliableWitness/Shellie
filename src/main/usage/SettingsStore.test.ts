@@ -175,6 +175,16 @@ describe('SettingsStore', () => {
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },
       },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
       sendTelemetry: true,
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
@@ -214,6 +224,16 @@ describe('SettingsStore', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       copilotBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
         monthlyEur: null,
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },

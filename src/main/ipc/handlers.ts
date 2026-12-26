@@ -5648,6 +5648,10 @@ export function createHandlers(s: Services): Handlers {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.view(vendor, monthOffset);
     },
+    'budget:today': async () => {
+      if (!s.budget) throw new Error('Budget is not available');
+      return s.budget.today();
+    },
     'budget:unattended': async () => {
       if (!s.unattended) throw new Error('Budget is not available');
       return s.unattended.view();

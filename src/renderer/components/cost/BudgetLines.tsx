@@ -1,18 +1,16 @@
-import type { Vendor } from '../../../shared/budget';
+import { BUDGETS, type Vendor, VENDORS } from '../../../shared/budget';
 import { eur } from '../../format';
 import { useBudgetQuery } from '../../hooks/useBudget';
 import { useStore } from '../../store';
 import { Band } from '../home/Band';
 import { HelpTip } from '../ui/HelpTip';
 
-const NAME: Record<Vendor, string> = { claude: 'Claude', copilot: 'Copilot' };
-
 function Line({ vendor }: { vendor: Vendor }) {
   const go = useStore((s) => s.go);
   const { value: v, error } = useBudgetQuery(vendor, 0);
   return (
     <p>
-      {NAME[vendor]}:{' '}
+      {BUDGETS[vendor].name}:{' '}
       {!v ? (
         <span className="muted">
           {error ? 'could not be read' : 'reading the usage…'}
@@ -32,7 +30,7 @@ function Line({ vendor }: { vendor: Vendor }) {
       <button
         type="button"
         className="link"
-        aria-label={`${v?.budgetEur == null ? 'Set' : 'Change'} the ${NAME[vendor]} budget`}
+        aria-label={`${v?.budgetEur == null ? 'Set' : 'Change'} the ${BUDGETS[vendor].name} budget`}
         onClick={() => go({ kind: 'settings', section: 'budgets' })}
       >
         {v?.budgetEur == null ? 'Set one' : 'Change'}
@@ -45,8 +43,9 @@ function Line({ vendor }: { vendor: Vendor }) {
 export function BudgetLines() {
   return (
     <Band title="Monthly budgets">
-      <Line vendor="claude" />
-      <Line vendor="copilot" />
+      {VENDORS.map((v) => (
+        <Line key={v} vendor={v} />
+      ))}
       <p className="muted small">
         A used-up budget stops the unattended work paid from it.{' '}
         <HelpTip label="Monthly budgets">

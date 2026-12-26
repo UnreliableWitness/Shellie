@@ -181,6 +181,7 @@ import type { DropLogRecord } from './dropLog';
 import type { LocalItemTime, TaskTime, WeekTime } from './time';
 import type { AttentionSnapshot, AttentionView } from './attention';
 import type { Vendor } from './budget';
+import type { BudgetToday } from './budgetToday';
 import type { BudgetView } from './budgetView';
 import type { UnattendedView } from './unattended';
 import type { CostServerStatus } from './costServer';
@@ -873,11 +874,13 @@ export type Channels = {
   'pulse:refresh': { args: []; result: PulseSnapshot };
   /** The developer's own totals for this week or month, from local data. */
   'home:stats': { args: [period: HomePeriod]; result: HomeStats };
-  /** A budget (Claude or Copilot) for a month: 0 is this one, -1 the one before. */
+  /** A budget for a month: 0 is this one, -1 the one before. */
   'budget:get': {
     args: [vendor: Vendor, monthOffset: number];
     result: BudgetView;
   };
+  /** Every budget with an amount, with what is left of today's share. */
+  'budget:today': { args: []; result: BudgetToday[] };
   /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
   'budget:unattended': { args: []; result: UnattendedView };
   /** Every daily limit of this computer, with what each counted today. */
@@ -2373,7 +2376,7 @@ export type Events = {
   'home:updated': HomeSnapshot;
   /** A pulse refresh changed something. */
   'pulse:changed': PulseSnapshot;
-  /** The budget numbers changed (Claude or Copilot). */
+  /** The budget numbers changed, or a new day began. */
   'budget:changed': Record<string, never>;
   /** The cost ledger stored new or changed records (a pass, a price change). */
   'ledger:changed': Record<string, never>;
