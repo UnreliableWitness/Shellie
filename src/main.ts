@@ -2245,16 +2245,16 @@ async function boot(): Promise<void> {
       buildOf: buildRequests,
       limits: (of) => dailyLimits({ ...limitFacts(), buildOf: of }),
     });
-    const limits = () => {
+    const limits = async () => {
       const day = dayKey(new Date());
-      const facts = limitFacts();
+      const buildOf = buildRequests();
       return limitRows({
-        ...facts,
-        brains: facts.brains.map((b) => {
-          const { tokens, costEur, unpriced } = brainToday(b.id);
-          return { ...b, used: { tokens, eur: unpriced ? null : costEur } };
-        }),
+        limits: await dailyLimits({ ...limitFacts(), buildOf }, { all: true }),
         used: {
+          brain: (id) => {
+            const { tokens, costEur, unpriced } = brainToday(id);
+            return { tokens, eur: unpriced ? null : costEur };
+          },
           bots: botUse.usage,
           bot: (project, bot) => botStore.usedBy(project, bot, day),
           builds: (project, bot) =>
@@ -2262,7 +2262,7 @@ async function boot(): Promise<void> {
           computer: botUse.computerUsage,
         },
         priced: botModelPriced,
-        buildOf: buildRequests(),
+        buildOf,
         records: () => ledgerStore.values(),
         now: Date.now(),
       });

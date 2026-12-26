@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { BotsAllSchema, type BotPage } from '../../shared/bots';
+import { describe, expect, it, vi } from 'vitest';
+import { botGrant, BotsAllSchema, type BotPage } from '../../shared/bots';
 import type { CostRecord } from '../../shared/ledger';
 import { limitRows } from './limits';
+import { dailyLimits } from './unattended';
 
 const now = new Date(2026, 11, 25, 12).getTime();
 const p = {
@@ -28,44 +29,56 @@ const rec = (
   }) as CostRecord;
 const at = { organization: p.organizationUrl, project: p.project };
 const u = (n: number) => ({ tokens: n, eur: n / 1000 });
+const page = (id: string, kind: string) =>
+  ({
+    id,
+    name: id,
+    kind,
+    since: '2026-12-01T00:00:00.000Z',
+    job: '',
+  }) as BotPage;
+const brain = {
+  id: 'b1',
+  name: 'Shop',
+  models: ['claude-code:sonnet'],
+  limit: { kind: 'eur', perDay: 2 } as const,
+  projects: [p],
+};
+const used = {
+  brain: () => u(5),
+  bots: () => u(10),
+  bot: (_p: string, bot: string) => u(bot === 'triage' ? 7 : 3),
+  builds: () => u(1),
+  computer: () => u(11),
+};
 
 describe('limitRows', () => {
   it('lists every limit in force with its own use and price', async () => {
-    const page = (id: string, kind: string) =>
-      ({ id, name: id, kind }) as BotPage;
-    const rows = await limitRows({
-      brains: [
-        {
-          id: 'b1',
-          name: 'Shop',
-          models: ['claude-code:sonnet'],
-          limit: { kind: 'eur', perDay: 2 },
-          used: u(5),
-          projects: [p],
-        },
-      ],
-      projects: [p, { ...p, id: 'c2', project: 'other' }],
-      bots: BotsAllSchema.parse({
-        projects: {
-          c1: {
-            enabled: true,
-            off: ['asleep'],
-            agents: { triage: 'claude-code:haiku', scope: 'zai/free' },
-            limits: { triage: 900 },
+    const limits = await dailyLimits(
+      {
+        brains: [brain],
+        projects: [p, { ...p, id: 'c2', project: 'other' }],
+        bots: BotsAllSchema.parse({
+          projects: {
+            c1: {
+              enabled: true,
+              off: ['asleep'],
+              agents: { triage: 'claude-code:haiku', scope: 'zai/free' },
+              limits: { triage: 900 },
+            },
           },
-        },
-      }),
-      pagesOf: async () => [
-        page('triage', 'triage'),
-        page('scope', 'custom'),
-        page('asleep', 'custom'),
-      ],
-      used: {
-        bots: () => u(10),
-        bot: (_p, bot) => u(bot === 'triage' ? 7 : 3),
-        builds: () => u(0),
-        computer: () => u(11),
+        }),
+        pagesOf: async () => [
+          page('triage', 'triage'),
+          page('scope', 'custom'),
+          page('asleep', 'custom'),
+        ],
       },
+      { all: true },
+    );
+    const rows = limitRows({
+      limits,
+      used,
       priced: (m) => m.startsWith('claude-code'),
       records: () => [
         rec({ level: 'brain', brainId: 'b1' }, 1000, 0.01),
@@ -92,6 +105,121 @@ describe('limitRows', () => {
         5e-5,
         false,
       ],
+    ]);
+  });
+
+  it('shares one walk with the brake: its limits are rows that count the same records, the pages read once', async () => {
+    const builder = page('implementer', 'implementer');
+    const pagesOf = vi.fn(async () => [page('triage', 'triage'), builder]);
+    const facts = {
+      brains: [brain],
+      projects: [p],
+      bots: BotsAllSchema.parse({
+        projects: {
+          c1: {
+            enabled: true,
+            agents: {
+              triage: 'claude-code:haiku',
+              implementer: 'claude-code:sonnet',
+            },
+            accepted: { implementer: botGrant(builder) },
+            acceptedSince: { implementer: builder.since },
+          },
+        },
+      }),
+    };
+    const build = rec({ level: 'task', taskId: 't1' }, 1000, 0.02);
+    const buildOf = (r: CostRecord) =>
+      r === build ? { id: 'x', bot: 'implementer', project: 'c1' } : null;
+    const records = [
+      rec({ level: 'brain', brainId: 'b1' }, 1000, 0.01),
+      rec({ level: 'brain', brainId: 'b2' }, 1000, 0.01),
+      rec({ level: 'dream', ...at }, 1000, 0.03),
+      rec({ level: 'dream', ...at, project: 'other' }, 1000, 0.03),
+      rec({ level: 'bot', bot: 'triage', ...at }, 1000, 0.05),
+      rec({ level: 'bot', bot: 'implementer', ...at }, 1000, 0.05),
+      rec({ level: 'bot', bot: 'triage', ...at, project: 'other' }, 1000, 1),
+      rec({ level: 'task', taskId: 't2' }, 1000, 0.5),
+      build,
+    ];
+
+    // One Limits refresh, as main's handler does it.
+    const all = await dailyLimits(
+      { ...facts, pagesOf, buildOf },
+      { all: true },
+    );
+    const rows = limitRows({
+      limits: all,
+      used,
+      priced: () => true,
+      records: () => records,
+      buildOf,
+      now,
+    });
+    expect(pagesOf).toHaveBeenCalledTimes(1);
+    expect(rows.map((r) => [r.what, r.name, r.limit, r.euros])).toEqual([
+      [
+        { of: 'brain', brainId: 'b1' },
+        'Brain Shop',
+        { kind: 'eur', perDay: 2 },
+        true,
+      ],
+      [
+        { of: 'bots', project: 'c1' },
+        'Bots of Shop',
+        { kind: 'tokens', perDay: 500_000 },
+        true,
+      ],
+      [
+        { of: 'bot', project: 'c1', bot: 'triage' },
+        'triage',
+        { kind: 'none' },
+        true,
+      ],
+      [
+        { of: 'bot', project: 'c1', bot: 'implementer' },
+        'implementer',
+        { kind: 'none' },
+        true,
+      ],
+      [
+        { of: 'builds', project: 'c1', bot: 'implementer' },
+        'implementer, builds',
+        expect.anything(),
+        true,
+      ],
+      [
+        { of: 'computer' },
+        'Bots of all projects together',
+        { kind: 'tokens', perDay: 1_000_000 },
+        true,
+      ],
+    ]);
+    expect(rows.map((r) => r.eurPerToken)).toEqual([
+      0.04 / 2000,
+      0.1 / 2000,
+      5e-5,
+      5e-5,
+      2e-5,
+      1.1 / 3000,
+    ]);
+
+    // The brake gets the limits it always had, each one a row of the same walk.
+    const brake = await dailyLimits({ ...facts, pagesOf, buildOf });
+    expect(brake.map((l) => l.name)).toEqual([
+      'the Shop brain',
+      'the bots of Shop',
+      'the builds of implementer in Shop',
+    ]);
+    for (const l of brake) {
+      const same = all.find(
+        (x) => JSON.stringify(x.what) === JSON.stringify(l.what),
+      )!;
+      expect(same.name).toBe(l.name);
+      expect(records.map(same.counts)).toEqual(records.map(l.counts));
+    }
+    expect(brake.map((l) => records.filter(l.counts).length)).toEqual([
+      2, 2, 1,
     ]);
   });
 });
