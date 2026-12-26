@@ -243,8 +243,8 @@ describe('UsagePanel', () => {
     expect(line).not.toHaveTextContent('A Shellie update');
     await userEvent.click(screen.getByRole('button', { name: 'Set prices' }));
     expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'cost',
+      kind: 'cost',
+      tab: 'prices',
     });
     expect(screen.queryByText(/work item/i)).toBeNull();
   });
@@ -675,7 +675,7 @@ describe('UsagePanel', () => {
     render(<UsagePanel taskId="t1" />);
     const line = await screen.findByRole('status');
     expect(line).toHaveTextContent(
-      'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings > AI cost and invoicing.',
+      'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings › This computer.',
     );
     expect(line).toHaveClass('check-warn');
     await userEvent.click(
@@ -683,7 +683,7 @@ describe('UsagePanel', () => {
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
-      section: 'cost',
+      section: 'user-cost-port',
     });
     act(() =>
       emit('usage:receiverStatus', {

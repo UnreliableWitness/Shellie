@@ -98,6 +98,55 @@
   margin: 0;
 }
 
+/* AI and cost › Budgets: each month's budget, changed where it stands. */
+.month-budgets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.month-budget {
+  display: grid;
+  grid-template-columns: 64px 260px minmax(160px, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.month-budget-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.month-budget-amount .field {
+  width: 120px;
+}
+.month-budget-more .month-budget-amount .field {
+  width: 72px;
+}
+.month-budget-spent {
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.month-budget-more {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding-bottom: 4px;
+}
+@media (max-width: 900px) {
+  .month-budget {
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+  }
+  .month-budget-spent {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+}
+
 /* Which agent new tasks start on: one line above what it is about. */
 .starts-on {
   margin: 0 0 8px;

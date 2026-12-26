@@ -1,25 +1,11 @@
 import { render, screen } from '@testing-library/react';
-import { defaultDreamingAll } from '../../shared/dreams';
+import { defaultDreamingAll } from '../../../shared/dreams';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { Rate } from '../../shared/usage';
-import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { CostSection } from './CostSection';
+import { useStore } from '../../store';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { UsagePortRow } from './UsagePortRow';
 
-const rates: Rate[] = [
-  {
-    id: 'anthropic-opus-5-5',
-    label: 'Claude Opus 5.5',
-    match: ['claude-opus-5-5'],
-    minInputTokens: 0,
-    fast: false,
-    inputPerM: 4,
-    cachedInputPerM: 0.2,
-    cacheWritePerM: 5,
-    outputPerM: 20,
-  },
-];
 const settings = {
   version: 1 as const,
   receiverPort: 4319,
@@ -99,30 +85,27 @@ beforeEach(() => {
   });
 });
 
-describe('CostSection', () => {
+describe('UsagePortRow', () => {
   it('has no controls for writing cost to Azure DevOps', async () => {
     installFakeApi({
       'settings:get': () => settings,
-      'rates:list': () => ({ rates, officialAsOf: '2026-10-14' }),
     });
-    render(<CostSection />);
+    render(<UsagePortRow />);
     await screen.findByLabelText('Usage receiver port');
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByText(/Azure DevOps/)).toBeNull();
     expect(screen.queryByText(/Work item fields/)).toBeNull();
   });
 
-  it('saves the port, and has no markup input; the euro rate is under Prices', async () => {
+  it('saves the port, and has no markup or rate input', async () => {
     const { calls } = installFakeApi({
       'settings:get': () => settings,
       'settings:save': (s) => s,
-      'rates:list': () => ({ rates, officialAsOf: '2026-10-14' }),
     });
-    render(<CostSection />);
+    render(<UsagePortRow />);
     await screen.findByLabelText('Usage receiver port');
     expect(screen.queryByLabelText('USD to EUR')).toBeNull();
     expect(screen.queryByLabelText('Markup %')).toBeNull();
-    expect(screen.getByText('EUR, at the rate under Prices')).toBeTruthy();
     await userEvent.click(
       screen.getByRole('button', { name: 'Save settings' }),
     );
@@ -184,7 +167,6 @@ describe('CostSection', () => {
   it('shows the receiver status and Copilot counters', async () => {
     installFakeApi({
       'settings:get': () => settings,
-      'rates:list': () => ({ rates, officialAsOf: '2026-10-14' }),
       'usage:receiverStatus': () => ({
         listening: false,
         port: 4319,
@@ -192,7 +174,7 @@ describe('CostSection', () => {
         copilot: { records: 3, unreadable: 1 },
       }),
     });
-    render(<CostSection />);
+    render(<UsagePortRow />);
     expect(await screen.findByText(/Port 4319 is in use/)).toBeTruthy();
     expect(
       screen.getByText(
@@ -200,46 +182,12 @@ describe('CostSection', () => {
       ),
     ).toBeTruthy();
   });
-  it('shows the official rates read-only', async () => {
-    installFakeApi({
-      'settings:get': () => settings,
-      'rates:list': () => ({ rates, officialAsOf: '2026-10-14' }),
-    });
-    render(<CostSection />);
-    expect(
-      await screen.findByText(
-        'Official list prices as of 2026-10-14 (USD per 1M tokens)',
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText('Claude Opus 5.5')).toBeTruthy();
-    expect(screen.getByText('claude-opus-5-5')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add rate' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Save rates' })).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: 'Reset to official prices' }),
-    ).toBeNull();
-    expect(
-      screen
-        .queryAllByRole('spinbutton')
-        .filter((i) => (i.getAttribute('aria-label') ?? '').includes('per 1M')),
-    ).toHaveLength(0);
-  });
-  it('shows nothing of the rate table until the official prices load', async () => {
-    installFakeApi({
-      'settings:get': () => settings,
-      'rates:list': () => new Promise(() => {}),
-    });
-    render(<CostSection />);
-    expect(await screen.findByLabelText('Usage receiver port')).toBeTruthy();
-    expect(screen.queryByText(/Official list prices as of\s+\(/)).toBeNull();
-  });
   it('refuses to save blank settings numbers', async () => {
     const { calls } = installFakeApi({
       'settings:get': () => settings,
       'settings:save': (s) => s,
-      'rates:list': () => ({ rates, officialAsOf: '2026-10-14' }),
     });
-    render(<CostSection />);
+    render(<UsagePortRow />);
     await userEvent.clear(await screen.findByLabelText('Usage receiver port'));
     await userEvent.click(
       screen.getByRole('button', { name: 'Save settings' }),

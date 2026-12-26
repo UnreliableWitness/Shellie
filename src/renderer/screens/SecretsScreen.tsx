@@ -118,7 +118,7 @@ export function StatusPanel({
   );
 }
 
-/** Settings > Secrets: what Shellie keeps for each repository, where it came from and which tabs get it. */
+/** Secrets, opened from Settings › This computer: what Shellie keeps for each repository, where it came from and which tabs get it. */
 export function SecretsScreen({ repoId }: { repoId?: string }) {
   const repos = useStore((s) => s.repos);
   const notify = useStore((s) => s.notify);
@@ -220,7 +220,7 @@ export function SecretsScreen({ repoId }: { repoId?: string }) {
                       repoId: repo.id,
                       section: 'repo-secrets',
                     }
-                  : { kind: 'settings', section: 'secrets' },
+                  : { kind: 'settings', section: 'user-secrets' },
               )
             }
           >

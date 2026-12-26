@@ -7,10 +7,10 @@ import {
 } from '@testing-library/react';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReaderStatus } from '../../shared/reader';
-import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { PhoneSection } from './PhoneSection';
+import type { ReaderStatus } from '../../../shared/reader';
+import { useStore } from '../../store';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { PhoneRow } from './PhoneRow';
 
 const off: ReaderStatus = {
   connected: false,
@@ -44,14 +44,14 @@ const fill = async () => {
   });
 };
 
-describe('PhoneSection', () => {
+describe('PhoneRow', () => {
   it('connects with an address and an invitation code, then shows the QR code', async () => {
     const { calls } = installFakeApi({
       'reader:status': () => off,
       'reader:connect': () => on,
       'reader:link': () => LINK,
     });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     const connect = await screen.findByRole('button', { name: 'Connect' });
     expect(connect).toBeDisabled();
     const code = screen.getByLabelText('Invitation code') as HTMLInputElement;
@@ -81,7 +81,7 @@ describe('PhoneSection', () => {
         error: 'The reader server refused the invitation code.',
       }),
     });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     await fill();
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -102,7 +102,7 @@ describe('PhoneSection', () => {
       'reader:status': () => on,
       'reader:link': () => LINK,
     });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     const show = await screen.findByRole('button', { name: 'Show QR code' });
     expect(calls.some((c) => c.channel === 'reader:link')).toBe(false);
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
@@ -127,7 +127,7 @@ describe('PhoneSection', () => {
       'reader:status': () => ({ ...on, lastPush: null }),
       'reader:send': () => on,
     });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     expect(await screen.findByText('Nothing sent yet')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
     expect(
@@ -152,7 +152,7 @@ describe('PhoneSection', () => {
 
   it('a refused connection says to connect again, and sends nothing', async () => {
     installFakeApi({ 'reader:status': () => ({ ...on, refused: true }) });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'no longer knows this connection',
     );
@@ -168,7 +168,7 @@ describe('PhoneSection', () => {
           ? off
           : { ...on, error: 'The reader server could not be reached.' },
     });
-    render(<PhoneSection />);
+    render(<PhoneRow />);
     fireEvent.click(
       await screen.findByRole('button', { name: 'Show QR code' }),
     );

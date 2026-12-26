@@ -84,7 +84,7 @@ function BudgetTile({
           type="button"
           className="link"
           aria-label={`Set an amount for ${name}`}
-          onClick={() => go({ kind: 'settings', section: 'budgets' })}
+          onClick={() => go({ kind: 'cost', tab: 'budgets' })}
         >
           Set an amount
         </button>

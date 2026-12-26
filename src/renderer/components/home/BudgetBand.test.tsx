@@ -205,12 +205,12 @@ describe('BudgetBand', () => {
     render(<BudgetBand vendor="claude" />);
     const line = await screen.findByRole('status');
     expect(line).toHaveTextContent(
-      'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings > AI cost and invoicing.',
+      'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings › This computer.',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
-      section: 'cost',
+      section: 'user-cost-port',
     });
     act(() =>
       emit('usage:receiverStatus', { ...off, listening: true, error: null }),
@@ -515,8 +515,9 @@ describe('BudgetBand details', () => {
       await screen.findByRole('button', { name: 'Set a monthly budget' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'budgets',
+      kind: 'cost',
+      tab: 'budgets',
+      at: 'budget-eur-claude',
     });
     expect(
       tracked.some(

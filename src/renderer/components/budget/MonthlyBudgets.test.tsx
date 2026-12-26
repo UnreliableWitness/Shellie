@@ -6,10 +6,10 @@ import {
   within,
 } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { type FakeHandlers, installFakeApi } from '../test-helpers/fakeApi';
-import type { AppSettings } from '../../shared/usage';
-import { defaultDreamingAll } from '../../shared/dreams';
-import { BudgetSection } from './BudgetSection';
+import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
+import type { AppSettings } from '../../../shared/usage';
+import { defaultDreamingAll } from '../../../shared/dreams';
+import { MonthlyBudgets } from './MonthlyBudgets';
 
 const alertsOn = { at80: true, forecastOver: true, at100: true };
 const base: AppSettings = {
@@ -56,6 +56,10 @@ const fill = (field: HTMLElement, value: string) => {
   fireEvent.change(field, { target: { value } });
   fireEvent.blur(field);
 };
+const more = (name: string) =>
+  fireEvent.click(
+    screen.getByRole('button', { name: `More about the ${name} budget` }),
+  );
 /** An api that keeps what is saved, as main does. */
 function keeping(handlers: FakeHandlers = {}) {
   let settings = base;
@@ -66,19 +70,22 @@ function keeping(handlers: FakeHandlers = {}) {
   });
 }
 
-describe('BudgetSection', () => {
+describe('MonthlyBudgets', () => {
   it('saves each change by itself: amount, start day, spread and alerts', async () => {
     const { calls } = keeping();
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
-    fill(await claude.findByLabelText('Monthly budget (€)'), '500');
+    more('Claude');
+    fill(await claude.findByLabelText(/budget a month/), '500');
     fill(claude.getByLabelText('Month starts on day'), '15');
     const spread = claude.getByLabelText('Spread over the month');
     expect(spread).toBeChecked();
     fireEvent.click(spread);
-    fireEvent.click(claude.getByLabelText('Warn when the forecast goes over'));
+    fireEvent.click(
+      claude.getByLabelText('Warn when the month is on pace to go over'),
+    );
     await waitFor(() => {
       const saved = calls.filter((c) => c.channel === 'settings:save').at(-1)
         ?.args[0] as { claudeBudget: unknown };
@@ -93,10 +100,11 @@ describe('BudgetSection', () => {
 
   it('rejects a bad start day without saving', async () => {
     const { calls } = installFakeApi();
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
+    more('Claude');
     fill(claude.getByLabelText('Month starts on day'), '31');
     expect(
       await screen.findByText('Month start day must be 1 to 28.'),
@@ -106,11 +114,11 @@ describe('BudgetSection', () => {
 
   it('edits both budgets', async () => {
     const { calls } = keeping();
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const copilot = within(
       await screen.findByRole('group', { name: 'Copilot budget' }),
     );
-    fill(copilot.getByLabelText('Monthly budget (€)'), '120');
+    fill(copilot.getByLabelText(/budget a month/), '120');
     await waitFor(() => {
       const saved = calls.filter((c) => c.channel === 'settings:save').at(-1)
         ?.args[0] as {
@@ -122,33 +130,13 @@ describe('BudgetSection', () => {
     });
   });
 
-  it('locks a managed budget', async () => {
-    const { calls } = installFakeApi();
-    render(<BudgetSection managed={{ claude: false, copilot: true }} />);
-    const copilot = within(
-      await screen.findByRole('group', { name: 'Copilot budget' }),
-    );
-    expect(
-      (copilot.getByLabelText('Monthly budget (€)') as HTMLInputElement)
-        .disabled,
-    ).toBe(true);
-    expect(
-      (copilot.getByLabelText('Month starts on day') as HTMLInputElement)
-        .disabled,
-    ).toBe(true);
-    expect(copilot.getByText('Set by your cost server')).toBeTruthy();
-    const claude = within(screen.getByRole('group', { name: 'Claude budget' }));
-    expect(claude.queryByText('Set by your cost server')).toBeNull();
-    expect(calls.some((c) => c.channel === 'settings:save')).toBe(false);
-  });
-
   it('keeps an amount typed just before the page is left', async () => {
     const { calls } = keeping();
-    const view = render(<BudgetSection />);
+    const view = render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
-    fireEvent.change(claude.getByLabelText('Monthly budget (€)'), {
+    fireEvent.change(claude.getByLabelText(/budget a month/), {
       target: { value: '77' },
     });
     view.unmount();
@@ -174,13 +162,14 @@ describe('BudgetSection', () => {
         },
       }),
     });
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
-    const eur = claude.getByLabelText('Monthly budget (€)') as HTMLInputElement;
+    const eur = claude.getByLabelText(/budget a month/) as HTMLInputElement;
     await waitFor(() => expect(eur.value).toBe('250'));
     expect(eur.disabled).toBe(true);
+    more('Claude');
     expect(
       (claude.getByLabelText('Month starts on day') as HTMLInputElement).value,
     ).toBe('15');
@@ -189,8 +178,7 @@ describe('BudgetSection', () => {
       screen.getByRole('group', { name: 'Copilot budget' }),
     );
     expect(
-      (copilot.getByLabelText('Monthly budget (€)') as HTMLInputElement)
-        .disabled,
+      (copilot.getByLabelText(/budget a month/) as HTMLInputElement).disabled,
     ).toBe(false);
   });
 
@@ -217,13 +205,14 @@ describe('BudgetSection', () => {
         },
       }),
     });
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
-    const eur = claude.getByLabelText('Monthly budget (€)') as HTMLInputElement;
+    const eur = claude.getByLabelText(/budget a month/) as HTMLInputElement;
     await waitFor(() => expect(eur.value).toBe('250'));
-    fireEvent.click(claude.getByLabelText('Warn at 80% of the budget'));
+    more('Claude');
+    fireEvent.click(claude.getByLabelText('Warn at 80%'));
     await waitFor(() => {
       const saved = calls.filter((c) => c.channel === 'settings:save').at(-1)
         ?.args[0] as { claudeBudget: unknown };
@@ -250,19 +239,41 @@ describe('BudgetSection', () => {
         },
       }),
     });
-    render(<BudgetSection />);
+    render(<MonthlyBudgets />);
     const claude = within(
       await screen.findByRole('group', { name: 'Claude budget' }),
     );
     await waitFor(() =>
-      expect(claude.getByLabelText('Monthly budget (€)')).toBeDisabled(),
+      expect(claude.getByLabelText(/budget a month/)).toBeDisabled(),
     );
     const openai = within(screen.getByRole('group', { name: 'OpenAI budget' }));
-    fill(openai.getByLabelText('Monthly budget (€)'), '40');
+    fill(openai.getByLabelText(/budget a month/), '40');
     await waitFor(() =>
       expect(
         calls.filter((c) => c.channel === 'settings:save').at(-1)?.args[0],
       ).toMatchObject({ openaiBudget: { monthlyEur: 40 } }),
     );
+  });
+
+  it('says what was spent and what is left of it', async () => {
+    keeping({
+      'budget:get': (vendor) =>
+        ({
+          vendor,
+          scanned: true,
+          budgetEur: vendor === 'copilot' ? null : 150,
+          spentEur: vendor === 'openai' ? 162 : 96,
+        }) as never,
+    });
+    render(<MonthlyBudgets />);
+    const of = (name: string) => screen.getByRole('group', { name });
+    await waitFor(() =>
+      expect(of('Claude budget')).toHaveTextContent(
+        '€96.00 spent, €54.00 left',
+      ),
+    );
+    expect(of('Copilot budget')).toHaveTextContent('€96.00 spent');
+    expect(of('Copilot budget')).not.toHaveTextContent('left');
+    expect(of('OpenAI budget')).toHaveTextContent('€162.00 spent, €12.00 over');
   });
 });

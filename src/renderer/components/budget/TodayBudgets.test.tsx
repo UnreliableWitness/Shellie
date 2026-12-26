@@ -82,8 +82,8 @@ describe('TodayBudgets', () => {
     render(<TodayBudgets />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set one' }));
     expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'budgets',
+      kind: 'cost',
+      tab: 'budgets',
     });
   });
 

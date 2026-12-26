@@ -13,7 +13,7 @@ const OFF: ReceiverStatus = {
   copilot: { records: 0, unreadable: 0 },
 };
 const SENTENCE =
-  'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings > AI cost and invoicing.';
+  'AI usage capture is off: Port 4319 is in use by another program. Pick another port in Settings › This computer.';
 const mark = () => document.querySelector('[data-part="capture-off"]');
 
 describe('CostButton', () => {
@@ -83,7 +83,7 @@ describe('CostButton', () => {
     await waitFor(() =>
       expect(screen.getByRole('button')).toHaveAttribute(
         'title',
-        'AI usage capture is off: the usage receiver is not running. Pick another port in Settings > AI cost and invoicing.',
+        'AI usage capture is off: the usage receiver is not running. Pick another port in Settings › This computer.',
       ),
     );
   });

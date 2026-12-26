@@ -42,11 +42,11 @@ export function AgentsSection() {
   };
 
   return (
-    <SettingsCategory id="terminals" title="Agents and terminals">
+    <SettingsCategory id="terminals" title="Coding agents">
       <SettingRow
         id="user-terminals-default"
-        category="Agents and terminals"
-        title="Coding agents"
+        category="Coding agents"
+        title="Agents on this computer"
         description="The agents on this computer and what each one does. Add one, choose who goes first for tasks and who takes over, and pick its model."
         keywords={[
           'Claude Code',
@@ -64,7 +64,7 @@ export function AgentsSection() {
       </SettingRow>
       <SettingRow
         id="user-terminals-shell"
-        category="Agents and terminals"
+        category="Coding agents"
         title="A shell in each new task"
         description="A new task opens a shell beside its agent. Any other tab, a second agent too, is added from the task's + menu."
         keywords={['shell', 'terminal', 'tabs', 'PowerShell', 'zsh']}
@@ -83,7 +83,7 @@ export function AgentsSection() {
       </SettingRow>
       <SettingRow
         id="user-terminals-pr-model"
-        category="Agents and terminals"
+        category="Coding agents"
         title="PR description model"
         description="When Finish cannot ask the task's own agent tab for the pull request description, Claude Code writes it in the background with this model. Haiku costs about a third of Sonnet. OpenCode uses its own default model."
         keywords={['pull request', 'description', 'Sonnet', 'Haiku', 'Finish']}
@@ -103,7 +103,7 @@ export function AgentsSection() {
       </SettingRow>
       <SettingRow
         id="user-terminals-on-quit"
-        category="Agents and terminals"
+        category="Coding agents"
         title="When Shellie quits with terminals running"
         description="Kept terminals run on in the background, and Shellie picks them up when it starts again. A restart to update always keeps them."
         keywords={['quit', 'background', 'keep running', 'stop', 'restart']}

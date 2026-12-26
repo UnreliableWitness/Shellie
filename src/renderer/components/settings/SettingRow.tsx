@@ -12,6 +12,8 @@ import { PopupMenu } from '../ui/PopupMenu';
 import { useSettingsSearch } from './settingsSearch';
 
 const CategoryContext = createContext('');
+/** The one category on screen while nothing is searched; null shows them all. */
+export const ShownCategory = createContext<string | null>(null);
 
 const SOURCE_LABEL: Record<ConfigSource, string> = {
   default: 'Default',
@@ -35,7 +37,11 @@ export function SettingsCategory({
 }) {
   const search = useSettingsSearch();
   const { matching } = search.categoryCount(id);
-  const hidden = search.query.trim() !== '' && matching === 0;
+  const shown = useContext(ShownCategory);
+  const hidden =
+    search.query.trim() !== ''
+      ? matching === 0
+      : shown !== null && shown !== id;
   return (
     <CategoryContext.Provider value={id}>
       <section
@@ -107,7 +113,10 @@ export function SettingRow({
     >
       <div className="setting-head">
         <div className="setting-title">
-          <span className="setting-category">{category}: </span>
+          {/* Beside rows of other sections only: under its own heading it says nothing. */}
+          {search.query.trim() !== '' && (
+            <span className="setting-category">{category}: </span>
+          )}
           {title}
         </div>
         <span ref={setAnchor} className="setting-gear">

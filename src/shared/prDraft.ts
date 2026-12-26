@@ -10,7 +10,7 @@ export const PR_JOB_TITLE = 'Shellie PR description';
 export const PR_REQUEST_PREFIX =
   'Shellie: write the pull request description as asked in ';
 
-/** The models the headless Claude Code writer may use (Settings › Agents and terminals). */
+/** The models the headless Claude Code writer may use (Settings › Coding agents). */
 export const PR_SUMMARY_MODELS = ['sonnet', 'haiku'] as const;
 export type PrSummaryModel = (typeof PR_SUMMARY_MODELS)[number];
 

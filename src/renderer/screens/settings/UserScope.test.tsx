@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '../../../shared/types';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
-import { BudgetSection } from '../../components/BudgetSection';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { SettingsScreen } from '../SettingsScreen';
@@ -45,6 +44,7 @@ const row = (text: string) => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  useStore.setState({ settings: settings({}) });
   useStore.setState({
     repos: [],
     tasks: [],
@@ -61,10 +61,14 @@ describe('UserScope rows', () => {
       'settings:get': () => stored,
       'settings:save': (next) => (stored = next),
     });
+    useStore.setState({
+      settings: stored,
+      screen: { kind: 'settings', section: 'appearance' },
+    });
     render(<SettingsScreen />);
     const select = await screen.findByRole('combobox', { name: 'Theme' });
     await waitFor(() => expect(select).toHaveValue('dark'));
-    const theme = row('Appearance: Theme');
+    const theme = row('Theme');
     expect(theme).toHaveAttribute('data-modified', 'true');
     await userEvent.click(
       within(theme).getByRole('button', { name: 'More actions for Theme' }),
@@ -74,10 +78,10 @@ describe('UserScope rows', () => {
     expect(
       calls.filter((c) => c.channel === 'settings:save').at(-1)?.args[0],
     ).toMatchObject({ theme: 'system' });
-    expect(row('Appearance: Theme')).not.toHaveAttribute('data-modified');
+    expect(row('Theme')).not.toHaveAttribute('data-modified');
   });
 
-  it("search 'idle' finds Time tracking: Idle minutes only", async () => {
+  it("search 'idle' finds Time: Idle minutes only", async () => {
     installFakeApi();
     render(<SettingsScreen />);
     await screen.findByLabelText('Idle minutes');
@@ -88,35 +92,9 @@ describe('UserScope rows', () => {
     const rows = document.querySelectorAll('.settings-scope .setting-row');
     expect(
       [...rows].map((r) => r.querySelector('.setting-title')?.textContent),
-    ).toEqual(['Time tracking: Idle minutes']);
-    expect(screen.getByRole('link', { name: 'Time tracking' })).toBeVisible();
+    ).toEqual(['Time: Idle minutes']);
+    expect(screen.getByRole('link', { name: 'Time' })).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Appearance' })).toBeNull();
-  });
-
-  it('budgets row is read-only when managed', async () => {
-    installFakeApi({
-      'settings:get': () =>
-        settings({
-          claudeBudget: {
-            monthlyEur: 300,
-            monthStartDay: 5,
-            alerts: { at80: true, forecastOver: true, at100: true },
-          },
-        }),
-    });
-    render(<BudgetSection managed={{ claude: true, copilot: false }} />);
-    const claude = within(
-      await screen.findByRole('group', { name: 'Claude budget' }),
-    );
-    expect(claude.getByLabelText('Monthly budget (€)')).toBeDisabled();
-    const amount = row('Budgets: Claude monthly budget');
-    expect(amount).not.toHaveAttribute('data-modified');
-    await userEvent.click(
-      within(amount).getByRole('button', {
-        name: 'More actions for Claude monthly budget',
-      }),
-    );
-    expect(screen.getByRole('menuitem', { name: 'Reset' })).toBeDisabled();
   });
 
   it('deep link conn-<id> still opens the token form', async () => {
@@ -132,7 +110,7 @@ describe('UserScope rows', () => {
     );
     expect(screen.getByLabelText('New personal access token')).toBeVisible();
     expect(document.getElementById('conn-c1')).toBeVisible();
-    expect(row('Projects: Azure DevOps and GitHub')).toContainElement(
+    expect(row('Azure DevOps and GitHub')).toContainElement(
       document.getElementById('conn-c1'),
     );
   });
@@ -141,7 +119,7 @@ describe('UserScope rows', () => {
     installFakeApi();
     useStore.setState({ connections: [conn] });
     render(<SettingsScreen />);
-    const projects = row('Projects: Azure DevOps and GitHub');
+    const projects = row('Azure DevOps and GitHub');
     expect(projects).toHaveTextContent('Connected as Dries Hoebeke');
     expect(
       within(projects).queryByRole('button', { name: 'Verify' }),

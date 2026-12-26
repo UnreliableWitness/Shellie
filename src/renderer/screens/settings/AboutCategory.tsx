@@ -4,10 +4,11 @@ import {
   SettingRow,
   SettingsCategory,
 } from '../../components/settings/SettingRow';
+import { SwitchRow } from '../../components/settings/SwitchRow';
 import { MindMark } from '../../components/ui';
 import { useStore } from '../../store';
 
-/** User › About: the app and its version, and the way back to the Get started page. */
+/** User › About: the app and its version, what it reports, and the way back to the Get started page. */
 export function AboutCategory() {
   const [version, setVersion] = useState('');
   const go = useStore((s) => s.go);
@@ -59,6 +60,15 @@ export function AboutCategory() {
           </div>
         </div>
       </SettingRow>
+      <SwitchRow
+        setting="sendTelemetry"
+        id="user-about-telemetry"
+        category="About"
+        title="Send anonymous usage data"
+        description="Usage events, errors and timings, never names, paths or values."
+        keywords={['Send anonymous usage and error data', 'telemetry']}
+        label="Send anonymous usage and error data"
+      />
       <SettingRow
         id="user-about-get-started"
         category="About"

@@ -2,15 +2,15 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BudgetSection } from '../../components/BudgetSection';
-import { CostSection } from '../../components/CostSection';
-import { CostServerSection } from '../../components/CostServerSection';
-import { EditorSection } from '../../components/EditorSection';
-import { PhoneSection } from '../../components/PhoneSection';
+import { MonthlyBudgets } from '../../components/budget/MonthlyBudgets';
+import { PricesTab } from '../../components/cost/PricesTab';
+import { CostServer } from '../../components/cost/CostServer';
+import { EditorRow } from '../../components/settings/EditorRow';
+import { PhoneRow } from '../../components/settings/PhoneRow';
 import { TimeSection } from '../../components/TimeSection';
 import { useStore } from '../../store';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
-import { BrainHomeSection } from './BrainHomeSection';
+import { BrainHomeRow } from './project/BrainHomeRow';
 
 afterEach(cleanup);
 beforeEach(() => useStore.setState({ notices: [] }));
@@ -21,7 +21,7 @@ const reject = () => Promise.reject(new Error('EACCES'));
 const cases: [string, () => ReactElement, keyof FakeHandlers, string][] = [
   [
     'Budgets',
-    () => <BudgetSection managed={{ claude: false, copilot: false }} />,
+    () => <MonthlyBudgets />,
     'settings:get',
     'Your budgets could not be read.',
   ],
@@ -33,31 +33,31 @@ const cases: [string, () => ReactElement, keyof FakeHandlers, string][] = [
   ],
   [
     'Editor',
-    () => <EditorSection />,
+    () => <EditorRow />,
     'editor:installed',
     'The editors could not be found.',
   ],
   [
     'Rates',
-    () => <CostSection />,
+    () => <PricesTab />,
     'rates:list',
     'The rate table could not be read.',
   ],
   [
     'Cost server',
-    () => <CostServerSection />,
+    () => <CostServer />,
     'costServer:status',
     'The cost server’s status could not be read.',
   ],
   [
     'Phone',
-    () => <PhoneSection />,
+    () => <PhoneRow />,
     'reader:status',
     'The phone reader’s status could not be read.',
   ],
   [
     'Brain home',
-    () => <BrainHomeSection />,
+    () => <BrainHomeRow />,
     'brainHome:get',
     'The brain home could not be read.',
   ],
@@ -68,6 +68,10 @@ describe('a settings section whose read fails', () => {
     it(`${name}: says so in place with Try again, never Loading for good, and adds no notice`, async () => {
       const a = installFakeApi({ [channel]: reject } as FakeHandlers);
       render(el());
+      const show = screen.queryByRole('button', {
+        name: 'Show the list prices',
+      });
+      if (show) await userEvent.click(show);
       expect(await screen.findByText(words)).toBeInTheDocument();
       expect(useStore.getState().notices).toEqual([]);
       await userEvent.click(
