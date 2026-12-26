@@ -453,6 +453,13 @@ describe('LedgerService', () => {
             model: 'gpt-5-mini',
             sessionId: 'O1',
           }),
+          rec({
+            id: 'oc:o2',
+            tool: 'opencode',
+            provider: 'openai',
+            model: 'gpt-5-mini',
+            sessionId: 'O2',
+          }),
         ],
       ],
     });
@@ -474,6 +481,8 @@ describe('LedgerService', () => {
       vendor: 'copilot',
       modelLabel: 'GPT-5 mini',
     });
+    // The cost server and older versions know no other vendors.
+    expect(s.store.get('oc:o2')).toMatchObject({ vendor: null });
     expect(s.changed).toHaveBeenCalledTimes(1);
     // Cursors are kept next to the ledger: a new service carries on from them.
     const again = setup();

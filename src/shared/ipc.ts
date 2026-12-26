@@ -873,7 +873,7 @@ export type Channels = {
   'pulse:refresh': { args: []; result: PulseSnapshot };
   /** The developer's own totals for this week or month, from local data. */
   'home:stats': { args: [period: HomePeriod]; result: HomeStats };
-  /** A budget (Claude or Copilot) for a month: 0 is this one, -1 the one before. */
+  /** A budget for a month: 0 is this one, -1 the one before. */
   'budget:get': {
     args: [vendor: Vendor, monthOffset: number];
     result: BudgetView;

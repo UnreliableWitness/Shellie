@@ -33,6 +33,7 @@
 **Files:** Modify `src/shared/budget.ts`, `budgetView.ts`, `unattended.ts`, `ledger.ts`, `usage.ts`, `costServer.ts`; `src/main/budget/{BudgetStore,BudgetService,unattended}.ts`, `src/main/ledger/LedgerService.ts`, `src/main/costServer/{client,CostServerStore}.ts`, `src/main.ts`; `src/renderer/components/{BudgetSection,home/BudgetBand,cost/BudgetLines,cost/unattendedWords}.tsx`, `src/renderer/screens/CostScreen.tsx`. Tests beside each.
 
 **Produces:**
+
 - `BUDGETS: Record<Vendor, { name; settingsKey; counts; info }>`; `Vendor = keyof typeof BUDGETS`; `VENDORS` in the order claude, copilot, openai, other.
 - `vendorOf(r): Vendor` (never null); `storedVendorOf(r): 'claude' | 'copilot' | null` for files and the server.
 - Settings keys `openaiBudget`, `otherBudget`; `budgetGoOn` takes any vendor.
@@ -48,6 +49,7 @@
 **Files:** Create `src/shared/budgetToday.ts` and its test, `src/renderer/hooks/useBudgetsToday.ts`. Modify `src/shared/ipc.ts`, `src/main/ipc/handlers.ts`, `src/renderer/test-helpers/fakeApi.ts`.
 
 **Produces:**
+
 - `BudgetToday = { vendor; budgetEur; spentEur; forecastEur; shareEur; todayEur; leftEur; state: 'reading' | 'room' | 'low' | 'used' }`
 - `budgetToday(vendor, view): BudgetToday | null` (null without an amount). `low` from 80% of the share, `used` when less than half a cent is left.
 - IPC `'budget:today': { args: []; result: BudgetToday[] }`; hook `useBudgetsToday(): BudgetToday[] | null`.

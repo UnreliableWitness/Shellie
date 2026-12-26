@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
-import { saysMore, vendorOf } from '../../shared/budget';
+import { saysMore, storedVendorOf } from '../../shared/budget';
 import type { AgentTool } from '../../shared/agentTools';
 import type { CostRecord } from '../../shared/ledger';
 import type { UsageEvent, UsageRecord } from '../../shared/usage';
@@ -296,7 +296,7 @@ export class LedgerService {
       id: r.id,
       tool: r.tool,
       provider: r.provider,
-      vendor: vendorOf(r),
+      vendor: storedVendorOf(r),
       model: r.model,
       modelLabel: label(r.model),
       at: r.at,

@@ -24,6 +24,8 @@ const base: AppSettings = {
   theme: 'system',
   claudeBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   copilotBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
+  openaiBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
+  otherBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   sendTelemetry: true,
   terminalsOnQuit: 'ask',
   prices: { own: [], usdToEur: 0.92 },
@@ -214,5 +216,39 @@ describe('BudgetSection', () => {
         alerts: { at80: false, forecastOver: true, at100: true },
       });
     });
+  });
+
+  it('keeps the OpenAI budget one’s own while the cost server knows only two budgets', async () => {
+    const { calls } = installFakeApi({
+      'costServer:status': () => ({
+        connected: true,
+        url: 'https://c.example',
+        email: 'a@b.c',
+        lastSentAt: null,
+        waiting: 0,
+        error: null,
+        budgets: {
+          claude: { monthlyEur: 200, monthStartDay: 1 },
+          copilot: { monthlyEur: 50, monthStartDay: 1 },
+        },
+      }),
+    });
+    render(<BudgetSection />);
+    const claude = within(
+      await screen.findByRole('group', { name: 'Claude budget' }),
+    );
+    await waitFor(() =>
+      expect(claude.getByLabelText('Monthly budget (€)')).toBeDisabled(),
+    );
+    const openai = within(screen.getByRole('group', { name: 'OpenAI budget' }));
+    fireEvent.change(openai.getByLabelText('Monthly budget (€)'), {
+      target: { value: '40' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'settings:save').at(-1)?.args[0],
+      ).toMatchObject({ openaiBudget: { monthlyEur: 40 } }),
+    );
   });
 });

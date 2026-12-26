@@ -1,11 +1,6 @@
-import type { Vendor } from '../../../shared/budget';
+import { BUDGETS } from '../../../shared/budget';
 import type { UnattendedView, UsedUpBudget } from '../../../shared/unattended';
 import { eur } from '../../format';
-
-export const VENDOR_NAMES: Record<Vendor, string> = {
-  claude: 'Claude',
-  copilot: 'Copilot',
-};
 
 /** "31 Dec". */
 export const shortDay = (day: string): string =>
@@ -51,5 +46,5 @@ export function noLimitWords(v: UnattendedView): string | null {
 /** What a used-up budget does to unattended work. */
 export const usedUpWords = (b: UsedUpBudget): string =>
   b.goesOn
-    ? `The ${VENDOR_NAMES[b.vendor]} budget is used up. Unattended work goes on until ${shortDay(b.nextDay)}, because you let it.`
-    : `The ${VENDOR_NAMES[b.vendor]} budget is used up, so unattended work on it waits until ${shortDay(b.nextDay)}.`;
+    ? `The ${BUDGETS[b.vendor].name} budget is used up. Unattended work goes on until ${shortDay(b.nextDay)}, because you let it.`
+    : `The ${BUDGETS[b.vendor].name} budget is used up, so unattended work on it waits until ${shortDay(b.nextDay)}.`;

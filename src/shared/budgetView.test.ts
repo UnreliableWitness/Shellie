@@ -146,10 +146,11 @@ describe('budgetView', () => {
     expect(view({}, { offset: -1 }).todayAllowanceEur).toBeNull();
   });
 
-  it('lists not-counted and unpriced usage apart from the totals', () => {
+  it('lists unpriced usage apart from the totals', () => {
     const v = view({
       '2026-10-19': [
         row({
+          tool: 'opencode',
           vendor: 'copilot',
           costEur: null,
           provider: 'github-copilot',
@@ -160,7 +161,6 @@ describe('budgetView', () => {
       ],
     });
     expect(v.spentEur).toBe(0);
-    expect(v.notCounted).toEqual([]);
     expect(v.unpriced).toEqual([
       { model: 'claude-mystery-9', requests: 2, tokens: 100 },
     ]);
@@ -235,31 +235,31 @@ describe('budgetView', () => {
     ]);
     expect(v.days[1].byModel.map((m) => m.model)).toEqual(['Claude Haiku 4.5']);
     expect(v.unpriced.map((m) => m.model)).toEqual(['Claude Haiku 4.5']);
-    expect(v.notCounted).toEqual([]);
   });
 
-  it('lists only usage with no vendor as not counted', () => {
-    const v = view({
+  it('counts a row by its provider, also one stored without a vendor', () => {
+    const days = {
       '2026-10-19': [
         row({ costEur: 10 }),
-        row({
-          vendor: 'copilot',
-          provider: 'github-copilot',
-          model: 'gpt-5-mini',
-        }),
         row({
           tool: 'opencode',
           vendor: null,
           provider: 'openai',
           model: 'gpt-5',
-          requests: 3,
+          costEur: 2,
+        }),
+        row({
+          tool: 'opencode',
+          vendor: null,
+          provider: 'zai',
+          model: 'glm-5',
+          costEur: 1,
         }),
       ],
-    });
-    expect(v.spentEur).toBe(10);
-    expect(v.notCounted).toEqual([
-      { model: 'gpt-5', provider: 'openai', requests: 3, tokens: 100 },
-    ]);
+    };
+    expect(view(days).spentEur).toBe(10);
+    expect(view(days, { vendor: 'openai' }).spentEur).toBe(2);
+    expect(view(days, { vendor: 'other' }).spentEur).toBe(1);
   });
 
   it('counts only the asked vendor', () => {
@@ -279,7 +279,6 @@ describe('budgetView', () => {
     const v = view(days, { vendor: 'copilot' });
     expect(v.spentEur).toBe(3);
     expect(v.models.map((m) => m.model)).toEqual(['gpt-5-mini']);
-    expect(v.notCounted).toEqual([]);
     expect(view(days).spentEur).toBe(10);
   });
 

@@ -19,14 +19,22 @@ const BRAIN: Attribution = {
   organization: 'o',
   project: 'p',
 };
+const PROVIDER: Record<Vendor, string> = {
+  claude: 'anthropic',
+  copilot: 'github-copilot',
+  openai: 'openai',
+  other: 'zai',
+};
 /** A request of `eur` euros on a day of December, 1000 tokens a euro. */
 const rec = (
   day: number,
   eur: number | null,
   attribution: Attribution = BOT,
-  vendor: Vendor | null = 'claude',
+  vendor: Vendor = 'claude',
 ): CostRecord =>
   ({
+    tool: 'opencode',
+    provider: PROVIDER[vendor],
     at: new Date(2026, 11, day, 10, 0).toISOString(),
     costEur: eur,
     inputTokens: (eur ?? 1) * 1000,
@@ -34,7 +42,8 @@ const rec = (
     cacheReadTokens: 0,
     cacheWrite5mTokens: 0,
     cacheWrite1hTokens: 0,
-    vendor,
+    // As the ledger keeps it.
+    vendor: vendor === 'claude' || vendor === 'copilot' ? vendor : null,
     attribution,
   }) as CostRecord;
 const budget = (over: Partial<BudgetView> = {}) => ({
@@ -64,11 +73,18 @@ const brain = (over: Partial<DailyLimit> = {}): DailyLimit => ({
   counts: (r) => r.attribution.level === 'brain',
   ...over,
 });
+const budgets = (over = {}) => ({
+  claude: budget(),
+  copilot: budget(),
+  openai: budget(),
+  other: budget(),
+  ...over,
+});
 const view = (o: Partial<Parameters<typeof unattendedView>[0]> = {}) =>
   unattendedView({
     now: NOW,
     records: [],
-    budgets: { claude: budget(), copilot: budget() },
+    budgets: budgets(),
     limits: [],
     botsTogether: { kind: 'tokens', perDay: 1e9 },
     ...o,
@@ -105,7 +121,7 @@ describe('vendorOfModel', () => {
     expect(vendorOfModel('claude-code:sonnet')).toBe('claude');
     expect(vendorOfModel('anthropic/claude-sonnet-5-5')).toBe('claude');
     expect(vendorOfModel('github-copilot/gpt-5')).toBe('copilot');
-    expect(vendorOfModel('zai/glm-5')).toBeNull();
+    expect(vendorOfModel('zai/glm-5')).toBe('other');
     expect(vendorOfModel(null)).toBeNull();
   });
 });
@@ -189,14 +205,14 @@ describe('unattendedView', () => {
     });
     const o = { limits: [bots()], records: four };
     const with_ = (c: typeof claude) =>
-      view({ ...o, budgets: { claude: c, copilot: budget() } });
+      view({ ...o, budgets: budgets({ claude: c }) });
     expect(with_(claude)).toMatchObject({ atMostEur: 3, aboutEur: 3 });
     expect(with_({ ...claude, goesOn: true }).atMostEur).toBeCloseTo(22);
     // Another provider's work is not paid from it.
     expect(
       view({
         limits: [bots({ vendor: null })],
-        budgets: { claude, copilot: budget() },
+        budgets: budgets({ claude }),
       }).atMostEur,
     ).toBeCloseTo(22);
   });
@@ -217,11 +233,21 @@ describe('unattendedView', () => {
     });
   });
 
+  it('counts work through OpenAI against the OpenAI budget', () => {
+    const v = view({
+      records: [rec(20, 3, BOT, 'openai'), rec(20, 1)],
+      budgets: budgets({
+        openai: budget({ budgetEur: 10, spentEur: 11, status: 'over' }),
+      }),
+    });
+    expect(v.usedUp).toMatchObject([{ vendor: 'openai', unattendedEur: 3 }]);
+  });
+
   it('says which budget is used up, by whom, and when it goes on', () => {
     const claude = budget({ budgetEur: 100, spentEur: 104, status: 'over' });
     const v = view({
       records: four,
-      budgets: { claude, copilot: budget() },
+      budgets: budgets({ claude }),
     });
     expect(v.usedUp).toEqual([
       {

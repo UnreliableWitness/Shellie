@@ -1,3 +1,4 @@
+import { VENDORS } from '../../shared/budget';
 import { BudgetLines } from '../components/cost/BudgetLines';
 import { CostReport } from '../components/cost/CostReport';
 import { Limits } from '../components/cost/Limits';
@@ -38,8 +39,9 @@ export function CostScreen({ tab = 'cost' }: { tab?: 'cost' | 'limits' }) {
           <>
             <CostReport />
             <StatsBand />
-            <BudgetBand vendor="claude" />
-            <BudgetBand vendor="copilot" />
+            {VENDORS.map((v) => (
+              <BudgetBand key={v} vendor={v} />
+            ))}
           </>
         ) : (
           <>

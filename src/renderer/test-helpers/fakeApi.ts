@@ -122,7 +122,6 @@ const defaults: FakeHandlers = {
     todayAllowanceEur: null,
     weekEur: 0,
     outsideShare: 0,
-    notCounted: [],
     unpriced: [],
     sources: { claudeCode: false, openCode: false },
     scanned: true,
@@ -355,6 +354,16 @@ const defaults: FakeHandlers = {
       alerts: { at80: true, forecastOver: true, at100: true },
     },
     copilotBudget: {
+      monthlyEur: null,
+      monthStartDay: 1,
+      alerts: { at80: true, forecastOver: true, at100: true },
+    },
+    openaiBudget: {
+      monthlyEur: null,
+      monthStartDay: 1,
+      alerts: { at80: true, forecastOver: true, at100: true },
+    },
+    otherBudget: {
       monthlyEur: null,
       monthStartDay: 1,
       alerts: { at80: true, forecastOver: true, at100: true },

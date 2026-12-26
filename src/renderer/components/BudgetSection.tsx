@@ -1,7 +1,12 @@
 import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
 import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
-import { type BudgetSettings, type Vendor, VENDORS } from '../../shared/budget';
+import {
+  BUDGETS,
+  type BudgetSettings,
+  type Vendor,
+  VENDORS,
+} from '../../shared/budget';
 import { api, saveSettings, tryInvoke } from '../api';
 import { type AppSettings, defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
@@ -15,14 +20,11 @@ type Draft = {
 };
 type Drafts = Record<Vendor, Draft>;
 
-const NAMES: Record<Vendor, string> = { claude: 'Claude', copilot: 'Copilot' };
-const KEYS = { claude: 'claudeBudget', copilot: 'copilotBudget' } as const;
-const HELP: Record<Vendor, string> = {
-  claude:
-    'Your monthly Claude budget from your company. Home and the Cost page show the spend of Claude Code and OpenCode (Anthropic) on this computer against it. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.',
-  copilot:
-    'Your monthly GitHub Copilot budget. Home and the Cost page show the spend of Copilot CLI and OpenCode (GitHub Copilot) on this computer against it, including Claude models used through Copilot. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.',
-};
+const help = (v: Vendor) =>
+  `${v === 'other' ? 'Your monthly budget for every other provider' : `Your monthly ${BUDGETS[v].name} budget`}. Home and AI and cost show the spend of ${BUDGETS[v].counts} on this computer against it. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.`;
+
+const perBudget = <T,>(of: (v: Vendor) => T) =>
+  Object.fromEntries(VENDORS.map((v) => [v, of(v)])) as Record<Vendor, T>;
 
 const toDraft = (b: BudgetSettings): Draft => ({
   monthlyEur: b.monthlyEur === null ? '' : String(b.monthlyEur),
@@ -30,20 +32,17 @@ const toDraft = (b: BudgetSettings): Draft => ({
   alerts: b.alerts,
 });
 
-/** Settings: the monthly Claude and Copilot budgets, their reset days and which warnings to show. */
+/** Settings: the monthly budgets, their reset days and which warnings to show. */
 export function BudgetSection({
   managed: managedProp,
 }: {
   /** A budget set by the cost server: its amount and start day are read-only. Default: from the cost server status. */
-  managed?: Record<Vendor, boolean>;
+  managed?: Partial<Record<Vendor, boolean>>;
 }) {
   const notify = useStore((s) => s.notify);
   const [server] = useCostServerStatus();
   const tiers = server?.budgets ?? null;
-  const managed = managedProp ?? {
-    claude: Boolean(tiers?.claude),
-    copilot: Boolean(tiers?.copilot),
-  };
+  const managed = managedProp ?? perBudget((v) => Boolean(tiers?.[v]));
   const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [saved, setSaved] = useState<AppSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,22 +57,21 @@ export function BudgetSection({
     const s = read.value;
     if (!s) return;
     setSaved(s);
-    setDrafts({
-      claude: toDraft(s.claudeBudget),
-      copilot: toDraft(s.copilotBudget),
-    });
+    setDrafts(perBudget((v) => toDraft(s[BUDGETS[v].settingsKey])));
   }, [read.value]);
 
   const save = async () => {
     if (!drafts) return;
-    const patch: Partial<Record<(typeof KEYS)[Vendor], BudgetSettings>> = {};
+    const patch: Partial<
+      Record<(typeof BUDGETS)[Vendor]['settingsKey'], BudgetSettings>
+    > = {};
     for (const vendor of VENDORS) {
       const draft = drafts[vendor];
       const raw = draft.monthlyEur.trim();
       const monthlyEur = raw === '' ? null : Number(raw);
       if (managed[vendor]) {
         // The server sets the amount and start day: keep the local ones as they were, save the alerts.
-        patch[KEYS[vendor]] = {
+        patch[BUDGETS[vendor].settingsKey] = {
           monthlyEur,
           monthStartDay: Number(draft.monthStartDay),
           alerts: draft.alerts,
@@ -85,7 +83,7 @@ export function BudgetSection({
         !(Number.isFinite(monthlyEur) && monthlyEur > 0)
       ) {
         setError(
-          `The ${NAMES[vendor]} budget must be a positive amount, or empty for none.`,
+          `The ${BUDGETS[vendor].name} budget must be a positive amount, or empty for none.`,
         );
         return;
       }
@@ -94,7 +92,7 @@ export function BudgetSection({
         setError('Month start day must be 1 to 28.');
         return;
       }
-      patch[KEYS[vendor]] = {
+      patch[BUDGETS[vendor].settingsKey] = {
         monthlyEur,
         monthStartDay: day,
         alerts: draft.alerts,
@@ -122,7 +120,10 @@ export function BudgetSection({
     const next = await tryInvoke(
       () =>
         saveSettings((fresh) => ({
-          [KEYS[vendor]]: { ...fresh[KEYS[vendor]], ...part },
+          [BUDGETS[vendor].settingsKey]: {
+            ...fresh[BUDGETS[vendor].settingsKey],
+            ...part,
+          },
         })),
       notify,
     );
@@ -166,9 +167,9 @@ export function BudgetSection({
         VENDORS.map((vendor) => {
           const locked = managed[vendor];
           const tier = tiers?.[vendor];
-          const name = NAMES[vendor];
-          const stored = saved[KEYS[vendor]];
-          const initial = defaults[KEYS[vendor]];
+          const name = BUDGETS[vendor].name;
+          const stored = saved[BUDGETS[vendor].settingsKey];
+          const initial = defaults[BUDGETS[vendor].settingsKey];
           // A managed budget shows the server's amount and start day, not the local ones.
           const d =
             locked && tier
@@ -187,7 +188,7 @@ export function BudgetSection({
                 id={`user-budget-${vendor}-amount`}
                 category="Budgets"
                 title={`${name} monthly budget`}
-                description={HELP[vendor]}
+                description={help(vendor)}
                 keywords={['Monthly budget', 'EUR', 'spend', 'limit']}
                 modified={!locked && stored.monthlyEur !== initial.monthlyEur}
                 onReset={
