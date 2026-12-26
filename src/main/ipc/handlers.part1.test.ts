@@ -295,6 +295,37 @@ describe('handlers: agents', () => {
     expect(probes).toBe(6);
   });
 
+  it('says once that an agent came to this computer, and nothing of those found on the first look', async () => {
+    let codex = false;
+    const { h, services, broadcasts } = await harness(undefined, {
+      runProbe: async (cmd) => {
+        const is = (id: 'claude' | 'codex') =>
+          JSON.stringify(cmd) ===
+          JSON.stringify(services.platform.probeCommand(id));
+        return is('claude') || (codex && is('codex'))
+          ? { code: 0, stdout: '/bin/agent\n2.1.0' }
+          : { code: 1, stdout: '' };
+      },
+    });
+    const said = () =>
+      broadcasts.filter(
+        (b) =>
+          b.event === 'notice' &&
+          JSON.stringify(b).includes('is on this computer now'),
+      );
+    const known = async () => (await h['settings:get']()).agentsKnown;
+    await h['setup:check'](true);
+    await vi.waitFor(async () => expect(await known()).toContain('claude'));
+    expect(said()).toEqual([]);
+    codex = true;
+    await h['setup:check'](true);
+    await vi.waitFor(() => expect(said()).toHaveLength(1));
+    expect(await known()).toContain('codex');
+    await h['setup:check'](true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(said()).toHaveLength(1);
+  });
+
   it('lists OpenCode models once per launch, keeping only provider/model lines', async () => {
     const seen: { args: string[]; timeout: number }[] = [];
     const { h } = await harness(undefined, {

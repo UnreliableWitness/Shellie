@@ -167,6 +167,8 @@ import {
 import type { TaskServices } from './main/tasks/taskServices';
 import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
+import { testCodexModel } from './main/services/codexTest';
+import type { AgentId } from './shared/agents';
 import {
   BUILDS_ON,
   botRunsFor,
@@ -2408,6 +2410,22 @@ async function boot(): Promise<void> {
           )
         : dreamApi.testModel(model, project);
     };
+    /** The same for a task's agent; one test at a time per agent folder. */
+    const testTaskModel = (agent: AgentId, model: string) => {
+      const folder = path.join(userData, 'model-test', agent);
+      switch (agent) {
+        case 'claude':
+          return testClaudeBot({ platform, run: agents.run }, model, folder);
+        case 'opencode':
+          return dreamApi.testModel(model, 'tasks');
+        case 'codex':
+          return testCodexModel({ platform, run: agents.run }, model, folder);
+        case 'copilot':
+          return Promise.resolve({
+            message: 'GitHub Copilot CLI picks its model itself',
+          });
+      }
+    };
     const botApi = createBotHandlers({
       store: botStore,
       ...(buildStore ? { builds: buildStore } : {}),
@@ -2909,6 +2927,7 @@ async function boot(): Promise<void> {
         if (!brainLeft) fetchQueue?.forget(connectionId);
       },
       opencodeModelsRead: (m) => dreamModels.seen(m),
+      testTaskModel,
       setupFake: setupFake({
         packaged: app.isPackaged,
         env: process.env,

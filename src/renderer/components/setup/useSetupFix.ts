@@ -20,6 +20,11 @@ export type FixRun = {
   started: boolean;
 };
 
+/** The two lists that run fixes; Settings shows both at once, and only one of them shows a run. */
+export type FixPlace = 'computer' | 'agents';
+let startedIn: FixPlace | null = null;
+const mounted: Record<FixPlace, number> = { computer: 0, agents: 0 };
+
 /**
  * A line with a fix: a problem, or an installed agent whose sign-in could not be checked (Copilot has no status
  * command), whose Sign in is offered under Other ways.
@@ -37,7 +42,10 @@ const hasFix = (r: SetupReport) =>
  * looks up each step's way itself). A run is followed through `setup:fixState`, also one started before this list
  * opened.
  */
-export function useSetupFix(report: SetupReport | null) {
+export function useSetupFix(
+  report: SetupReport | null,
+  place: FixPlace = 'computer',
+) {
   const notify = useStore((s) => s.notify);
   const [fixes, setFixes] = useState<SetupFix[]>([]);
   const [run, setRun] = useState<FixRun | null>(null);
@@ -48,6 +56,12 @@ export function useSetupFix(report: SetupReport | null) {
     checkId: SetupCheckId;
     since: string;
   } | null>(null);
+  useEffect(() => {
+    mounted[place] += 1;
+    return () => {
+      mounted[place] -= 1;
+    };
+  }, [place]);
   const live = useRef(true);
   const asked = useRef(false);
   /** A run is going (its last `setup:fixState`), and the newest report that changed during it. */
@@ -154,6 +168,7 @@ export function useSetupFix(report: SetupReport | null) {
             .find((f) => f.checkId === s.checkId)
             ?.ways.find((w) => w.id === s.wayId)?.commandLine ?? null,
       }));
+      startedIn = place;
       setRun((cur) => ({
         steps: planned,
         state: null,
@@ -167,7 +182,7 @@ export function useSetupFix(report: SetupReport | null) {
         },
       );
     },
-    [notify],
+    [notify, place],
   );
 
   const stop = useCallback(
@@ -186,7 +201,11 @@ export function useSetupFix(report: SetupReport | null) {
 
   return {
     fixes,
-    run,
+    // The list it was started in shows it, while that one is on the page.
+    run:
+      startedIn === null || startedIn === place || mounted[startedIn] === 0
+        ? run
+        : null,
     busy,
     tries,
     start,

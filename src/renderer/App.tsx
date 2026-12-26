@@ -1,4 +1,5 @@
 import type { Notice, NoticeGo } from '../shared/types';
+import { AGENTS_SECTION } from '../shared/setup';
 import { useEffect } from 'react';
 import { api } from './api';
 import { CommandPalette } from './components/CommandPalette';
@@ -279,7 +280,17 @@ export function App() {
         }
         setConnections(connections);
       }),
-      api().on('notice', (n) => notify(n.level, n.message, noticeAction(n.go))),
+      api().on('notice', (n) => {
+        const { kind } = useStore.getState().screen;
+        // Who adds an agent on its own page sees it there.
+        if (
+          n.go?.kind === 'settings' &&
+          n.go.section === AGENTS_SECTION &&
+          (kind === 'settings' || kind === 'agents' || kind === 'computer')
+        )
+          return;
+        notify(n.level, n.message, noticeAction(n.go));
+      }),
       api().on('ask:progress', ({ key, ...p }) =>
         useStore.getState().setAskProgress(key, p),
       ),

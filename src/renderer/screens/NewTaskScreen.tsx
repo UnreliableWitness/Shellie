@@ -1,3 +1,4 @@
+import { openModels } from '../../shared/agentRoles';
 import type { AgentModels, TaskStep } from '../../shared/taskOrder';
 import { StartsOn } from '../components/budget/StartsOn';
 import { useRoomToday } from '../hooks/useRoomToday';
@@ -193,6 +194,8 @@ export function NewTaskScreen({
   const [ticked, setTicked] = useState<{
     tabs: DefaultTerminals;
     order?: TaskStep[];
+    /** The models of the agents outside the order. */
+    own?: AgentModels;
   } | null>(null);
   const room = useRoomToday();
   const live = useMemo(
@@ -218,7 +221,8 @@ export function NewTaskScreen({
       ? reason
       : null;
   const noRoom = own ? null : (live?.noRoom ?? null);
-  const models = (own ?? live)?.models ?? {};
+  const withOwn = (m: AgentModels) => openModels(m, ticked?.order, ticked?.own);
+  const models = withOwn((own ?? live)?.models ?? {});
   const agentMoved = {
     ...(moved ? { agentMoved: moved } : {}),
     ...(Object.keys(models).length > 0 ? { agentModels: models } : {}),
@@ -241,7 +245,11 @@ export function NewTaskScreen({
       if (!live || !s) return;
       setProductionMinutes(s.secrets.productionMinutes);
       setEditorPrefs(s.editor);
-      setTicked({ tabs: s.defaultTerminals, order: s.taskOrder });
+      setTicked({
+        tabs: s.defaultTerminals,
+        order: s.taskOrder,
+        own: s.agentModels,
+      });
     });
     return () => {
       live = false;
@@ -535,7 +543,7 @@ export function NewTaskScreen({
       () =>
         api().invoke('tasks:create', {
           ...input,
-          ...(late ? { agentModels: late.models } : {}),
+          ...(late ? { agentModels: withOwn(late.models) } : {}),
           ...(late?.moved
             ? {
                 ...setupTabsFrom(late.tabs),

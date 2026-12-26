@@ -54,6 +54,6 @@ etc", in "a visually strong configurator".
 
 - Only Shellie's own budgets count. A provider's own usage limit is not seen; see `2026-12-26-plan-limits.md`.
 - Not run for real: a bot or a brain on its second model, a task's model on Claude Code and OpenCode, Windows.
-- A task's model is not tested when it is picked: a wrong one shows in the agent's tab.
+- A task's model was not tested when it is picked; it is since `2026-12-26-coding-agents-page.md`.
 - When a session of Claude Code or Codex is gone, its tab starts a new one, with the model of the card.
 - Reopen with another agent opens that agent with its own model.

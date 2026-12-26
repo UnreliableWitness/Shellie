@@ -12,8 +12,10 @@ import {
   type SetupStep,
   type SetupWay,
 } from '../../shared/setup';
+import { isAgentKind } from '../../shared/agents';
 import type { TerminalDef } from '../../shared/types';
 import type { Platform } from '../platform/Platform';
+import { signInWay } from '../platform/setupWays';
 import type { ProbeRunner } from '../services/agentDetector';
 import type { TerminalManager } from '../services/TerminalManager';
 import { fakeFixes, type SetupFake } from './fake';
@@ -145,6 +147,20 @@ export function createSetupFixes(d: SetupFixesDeps) {
   const find = async (
     step: SetupStep,
   ): Promise<{ fix: SetupFix; way: SetupWay } | null> => {
+    if (step.again && isAgentKind(step.checkId)) {
+      const way = signInWay(step.checkId);
+      return step.wayId === way.id
+        ? {
+            fix: {
+              checkId: step.checkId,
+              kind: 'sign-in',
+              ways: [way],
+              manualUrl: null,
+            },
+            way,
+          }
+        : null;
+    }
     const fix = (await fixes()).find((f) => f.checkId === step.checkId);
     const way = fix?.ways.find((w) => w.id === step.wayId);
     return fix && way ? { fix, way } : null;
@@ -233,7 +249,10 @@ export function createSetupFixes(d: SetupFixesDeps) {
         }
         const r = await report();
         // Fixed meanwhile, or by an earlier step: nothing to run.
-        if (r.checks.find((c) => c.id === step.checkId)?.state === 'ok') {
+        if (
+          !step.again &&
+          r.checks.find((c) => c.id === step.checkId)?.state === 'ok'
+        ) {
           set({ step: i + 1, outcome: 'ok' });
           continue;
         }
@@ -303,7 +322,11 @@ export function createSetupFixes(d: SetupFixesDeps) {
         total: steps.length,
         checkId: null,
         outcome: null,
-        steps: steps.map(({ checkId, wayId }) => ({ checkId, wayId })),
+        steps: steps.map(({ checkId, wayId, again }) => ({
+          checkId,
+          wayId,
+          ...(again === true ? { again } : {}),
+        })),
         commandLine: null,
       };
       let started = () => {};

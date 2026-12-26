@@ -348,6 +348,11 @@ export type Channels = {
   'agents:opencodeModels': { args: []; result: string[] | null };
   /** The models Codex offers, from the list it keeps itself; null when it has none yet. */
   'agents:codexModels': { args: []; result: string[] | null };
+  /** One short question to an agent's model, from an empty folder. Nothing is saved. */
+  'agents:testModel': {
+    args: [agent: AgentId, model: string];
+    result: { ok: true } | { ok: false; message: string };
+  };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
   'repos:config': {
     args: [repoId: string];

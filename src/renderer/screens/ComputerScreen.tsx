@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { agentsCheckedPatch } from '../agentsPretick';
 import { api, saveSettings, tryInvoke } from '../api';
-import { SetupList } from '../components/setup/SetupList';
+import { AGENTS_IN_SETTINGS, SetupList } from '../components/setup/SetupList';
 import { ProjectsHere } from '../components/setup/ProjectsHere';
 import { useSetup } from '../components/setup/useSetup';
 import { PageHeader, StepStrip } from '../components/ui';
@@ -63,24 +63,16 @@ export function ComputerScreen() {
           checking={checking}
           onAgain={again}
           onSetUpEverything={setEverything}
+          onAgents={() =>
+            go(
+              onboarding
+                ? { kind: 'agents', from: 'get-started' }
+                : AGENTS_IN_SETTINGS,
+            )
+          }
         />
         {/* The first start has no project yet. */}
         {!onboarding && <ProjectsHere />}
-        <p className="small muted">
-          Which agents open as tabs when a task starts is up to you.{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={() =>
-              go({
-                kind: 'agents',
-                from: onboarding ? 'get-started' : 'settings',
-              })
-            }
-          >
-            Choose the tabs a new task opens
-          </button>
-        </p>
         <div className="add-repo-actions">
           <button type="button" className="btn" onClick={goBack}>
             Back

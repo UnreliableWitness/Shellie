@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  newAgents,
   isProblem,
   summarize,
   withNeeded,
@@ -174,6 +175,40 @@ describe('withNeeded', () => {
       'git-identity': true,
       node: false,
       'ado:c1': false,
+    });
+  });
+});
+
+describe('newAgents', () => {
+  const at = (id: SetupCheck['id'], state: SetupState, detail?: string) => ({
+    id,
+    state,
+    detail: detail ?? null,
+    needed: false,
+  });
+  const look = (...checks: SetupCheck[]) => ({ checkedAt: '', checks });
+
+  it('what is there on the first look is no news', () => {
+    expect(newAgents(look(at('claude', 'ok'), at('git', 'ok')), null)).toEqual({
+      fresh: [],
+      known: ['claude'],
+    });
+  });
+
+  it('names one that came, signed in or not, and keeps one that left', () => {
+    expect(
+      newAgents(
+        look(
+          at('claude', 'missing'),
+          at('codex', 'signed-out'),
+          at('copilot', 'unknown', 'installed'),
+          at('opencode', 'unknown'),
+        ),
+        ['claude'],
+      ),
+    ).toEqual({
+      fresh: ['codex', 'copilot'],
+      known: ['claude', 'codex', 'copilot'],
     });
   });
 });

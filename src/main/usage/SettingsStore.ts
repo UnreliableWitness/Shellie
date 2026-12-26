@@ -9,6 +9,7 @@ import {
   type AppSettings,
 } from '../../shared/usage';
 import { botsOf, type BotsAll, type BotsSettings } from '../../shared/bots';
+import { oneAgent } from '../../shared/agentRoles';
 import { priceBook, withoutCovered } from '../pricing/priceBook';
 import { JsonFileStore } from './JsonFileStore';
 
@@ -25,6 +26,12 @@ export class SettingsStore {
   }
   async load() {
     const r = await this.store.load();
+    // Two agents at once could be ticked before 2026-12-26.
+    if (oneAgent(this.store.value))
+      await this.update((cur) => ({
+        ...cur,
+        defaultTerminals: oneAgent(cur) ?? cur.defaultTerminals,
+      }));
     // A model that got an official rate since its own price was set: the own one goes (it no longer applied, yet
     // Settings still listed it as theirs).
     const own = this.store.value.prices.own;

@@ -377,6 +377,25 @@ describe('setup:run', () => {
     ]);
   });
 
+  it('signs in again an agent that is signed in, only when asked for', async () => {
+    const step = { checkId: 'claude' as const, wayId: 'login' };
+    const s = setup([line('claude', 'ok')], { after: { claude: 'ok' } });
+    await s.fixes.run([step]);
+    await settle();
+    expect(s.terminals.spawned).toHaveLength(0);
+    await s.fixes.run([{ ...step, again: true }]);
+    expect(s.terminals.spawned[0]).toMatchObject({
+      args: ['-c', 'claude auth login'],
+    });
+    s.terminals.exitWith(0);
+    await settle();
+    expect(s.states.at(-1)?.outcome).toBe('ok');
+    // Nothing but its own sign-in.
+    await s.fixes.run([{ ...step, wayId: 'npm', again: true }]);
+    await settle();
+    expect(s.states.at(-1)?.outcome).toBe('failed');
+  });
+
   it('exit 0 with the line still a problem is not-found', async () => {
     const s = setup([line('node', 'missing')], { installers: { winget: 0 } });
     await s.fixes.run([{ checkId: 'node', wayId: 'winget' }]);

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
-import type { BrainModel } from '../../shared/brain';
 import { tokensOf, type BudgetTokens } from '../../shared/budget';
 import { priceDreamEur } from '../dreams/limit';
 import { folderPaths } from '../paths';
@@ -65,7 +64,7 @@ export function claudeBotSettings(
 
 /** `settingsFile` holds `claudeBotSettings`: a file, so no shell has to carry JSON. */
 export function claudeBotFlags(
-  model: BrainModel,
+  model: string,
   out: string,
   settingsFile: string,
   edit = false,
@@ -256,7 +255,8 @@ export async function claudeBotCall(
     onUsing?: (used: { tokens: number; eur: number | null }) => void;
   },
   o: {
-    model: BrainModel;
+    /** One of Claude Code's own names for its models. */
+    model: string;
     work: string;
     out: string;
     prompt: string;
@@ -331,7 +331,7 @@ export async function claudeBotCall(
  */
 export async function testClaudeBot(
   d: Parameters<typeof claudeBotCall>[0],
-  model: BrainModel,
+  model: string,
   root: string,
   timeoutMs = 120_000,
 ): Promise<{ message: string } | null> {

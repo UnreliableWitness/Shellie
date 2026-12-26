@@ -419,6 +419,7 @@ const defaults: FakeHandlers = {
     shell: { label: 'zsh' },
   }),
   'agents:opencodeModels': () => null,
+  'agents:testModel': () => ({ ok: true }),
   'dream:get': () =>
     viewOf({
       settings: defaultDreaming(),

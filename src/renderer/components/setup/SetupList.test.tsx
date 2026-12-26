@@ -9,7 +9,7 @@ import '../../test-helpers/pagesFirst';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { SetupList } from './SetupList';
-import { setupLine } from './setupWords';
+import { agentsLine, setupLine } from './setupWords';
 
 vi.mock('../TerminalView', () => ({ TerminalView: () => null }));
 
@@ -248,9 +248,12 @@ describe('SetupList', () => {
     expect(
       within(optional).getByRole('listitem', { name: 'Node.js' }),
     ).toBeTruthy();
-    expect(
-      within(optional).getByRole('listitem', { name: 'Claude Code' }),
-    ).toBeTruthy();
+    // The agents are one line, which leads to their own list.
+    const agents = within(needed).getByRole('listitem', {
+      name: 'Coding agents',
+    });
+    expect(agents).toHaveTextContent('Ready · Claude Code');
+    expect(screen.queryByRole('listitem', { name: 'Claude Code' })).toBeNull();
   });
 
   it('an optional missing line is not styled as a problem', () => {
@@ -276,6 +279,26 @@ describe('SetupList', () => {
     const git = screen.getByRole('listitem', { name: 'Git' });
     expect(within(git).getByText('Could not check')).toBeTruthy();
     expect(git).not.toHaveClass('is-problem');
+  });
+});
+
+describe('agentsLine', () => {
+  it.each([
+    [
+      [line('claude', 'ok', false), line('codex', 'ok', false)],
+      'Ready · Claude Code and Codex CLI',
+      false,
+    ],
+    [
+      [line('copilot', 'unknown', false, 'installed')],
+      'GitHub Copilot CLI, sign-in not checked',
+      false,
+    ],
+    [[line('claude', 'signed-out', true)], 'Signed out · Claude Code', true],
+    [[line('claude', 'unknown', false)], 'Could not check', false],
+    [[line('claude', 'missing', true)], 'None yet', true],
+  ])('%#: %s', (checks, state, problem) => {
+    expect(agentsLine(checks)).toMatchObject({ state, problem });
   });
 });
 
@@ -432,7 +455,7 @@ describe('Get started card 1', () => {
     );
     expect(
       within(card()).getByText(
-        'See what Shellie needs on this computer and pick the tabs a new task opens.',
+        'See what Shellie needs on this computer and choose your coding agents.',
       ),
     ).toBeTruthy();
     expect(calls.some((c) => c.channel === 'setup:check')).toBe(false);
@@ -486,7 +509,7 @@ describe('This computer page', () => {
     );
   });
 
-  it('has the step strip, links to the tabs, and Continue saves agentsCheckedAt and goes on', async () => {
+  it('has the step strip, and Continue saves agentsCheckedAt and goes on', async () => {
     useStore.setState({
       screen: { kind: 'computer', from: 'get-started' },
       previous: { kind: 'get-started' },
@@ -507,9 +530,6 @@ describe('This computer page', () => {
     const strip = screen.getByRole('list', { name: 'Setup steps' });
     expect(within(strip).getByText('This computer')).toBeTruthy();
     expect(await screen.findByRole('listitem', { name: 'Git' })).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: 'Choose the tabs a new task opens' }),
-    ).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({
@@ -552,12 +572,14 @@ describe('This computer page', () => {
     );
   });
 
-  it('the tabs link opens the Agents page', async () => {
+  it('the line of the agents opens their page', async () => {
     useStore.setState({ screen: { kind: 'computer', from: 'get-started' } });
     installFakeApi();
     render(<Shell />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'Choose the tabs a new task opens' }),
+      within(
+        await screen.findByRole('listitem', { name: 'Coding agents' }),
+      ).getByRole('button'),
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'agents',
@@ -683,31 +705,6 @@ describe('Open setup at the point of use', () => {
           "Git isn't installed on this computer, or Shellie can't find it. Install git, then quit and reopen Shellie.",
         ),
     );
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Open setup' }),
-    );
-    expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'user-computer',
-    });
-  });
-
-  it('No agent CLI found offers Open setup', async () => {
-    installFakeApi({
-      'settings:get': () => settings(),
-      'agents:detect': () => ({
-        checkedAt: '2026-12-12T10:00:00.000Z',
-        agents: {
-          claude: { found: false, version: null, path: null },
-          copilot: { found: false, version: null, path: null },
-          opencode: { found: false, version: null, path: null },
-          codex: { found: false, version: null, path: null },
-        },
-        shell: { label: 'zsh' },
-      }),
-    });
-    useStore.setState({ screen: { kind: 'settings', section: 'terminals' } });
-    render(<Shell />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Open setup' }),
     );

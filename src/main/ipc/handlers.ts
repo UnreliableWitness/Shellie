@@ -6,7 +6,12 @@ import { z } from 'zod';
 import { readRemote, REMOTE_READS_AT_ONCE } from '../projects/remotes';
 import { repointRepo } from '../projects/repoint';
 import { isInstallPage } from '../setup/installPages';
-import type { SetupCheckId, SetupReport } from '../../shared/setup';
+import {
+  AGENTS_SECTION,
+  newAgents,
+  type SetupCheckId,
+  type SetupReport,
+} from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
   noProjectHandlers,
@@ -183,10 +188,13 @@ import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
 import {
   AGENT_IDS,
+  AGENT_LABELS,
+  type AgentId,
   AGENTS,
   type AgentsDetected,
   isBriefedKind,
 } from '../../shared/agents';
+import { TaskModelSchema } from '../../shared/taskOrder';
 import { tabsWithAgent } from '../../shared/terminals';
 import {
   detectAgents,
@@ -550,6 +558,11 @@ export type Services = {
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
+  /** One short question to an agent's model, for the agent of a task; resolves to why not, or null. */
+  testTaskModel?: (
+    agent: AgentId,
+    model: string,
+  ) => Promise<{ message: string } | null>;
   /** Dev hand checks of setup fixes (`SHELLIE_SETUP_FAKE`): stand-ins instead of installs; absent or null: real fixes. */
   setupFake?: SetupFake | null;
   /** The setup fix runner; built here when absent (tests pass a stub). */
@@ -1089,6 +1102,31 @@ export function createHandlers(s: Services): Handlers {
     readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
     home: os.homedir(),
   };
+  /** An agent that appeared on this computer is said once: until a person says what it does, it does nothing. */
+  const sayNewAgents = async (r: SetupReport) => {
+    // The stand-ins of a test run are not on this computer.
+    if (s.setupFake) return;
+    const before = s.settings.get().agentsKnown;
+    if (before && newAgents(r, before).fresh.length === 0) return;
+    let fresh: AgentId[] = [];
+    try {
+      // Read inside the save: two looks at once must not both say it.
+      await s.settings.update((cur) => {
+        const seen = newAgents(r, cur.agentsKnown ?? null);
+        fresh = seen.fresh;
+        return { ...cur, agentsKnown: seen.known };
+      });
+    } catch (e) {
+      console.error('[setup] the agents seen here could not be kept', e);
+      return;
+    }
+    for (const id of fresh)
+      s.broadcast('notice', {
+        level: 'info',
+        message: `${AGENT_LABELS[id]} is on this computer now. Choose what it does.`,
+        go: { kind: 'settings', section: AGENTS_SECTION },
+      });
+  };
   const setupCheck = createSetupCheck({
     ...probes,
     detect: detectAgentsCached,
@@ -1110,7 +1148,10 @@ export function createHandlers(s: Services): Handlers {
     now: () => Date.now(),
     // The Azure CLI is listed only for someone with a brain that reads Azure.
     azure: () => anyAzureEnvironments(s.brain?.store.list() ?? []),
-    onChanged: (r) => s.broadcast('setup:changed', r),
+    onChanged: (r) => {
+      s.broadcast('setup:changed', r);
+      void sayNewAgents(r);
+    },
     event: (name, props) => tel.event(name, props),
   });
   s.setupReady?.({
@@ -1129,7 +1170,12 @@ export function createHandlers(s: Services): Handlers {
       refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
       fake: s.setupFake ?? null,
       now: () => Date.now(),
-      onState: (state) => s.broadcast('setup:fixState', state),
+      onState: (state) => {
+        // Another provider brings other models.
+        if (state.checkId === 'opencode' && !state.running)
+          opencodeModelsRun = null;
+        s.broadcast('setup:fixState', state);
+      },
       event: (name, props) => tel.event(name, props),
     });
 
@@ -4487,6 +4533,17 @@ export function createHandlers(s: Services): Handlers {
     },
     'agents:codexModels': () =>
       codexModels(codexHome(process.env, os.homedir())),
+    'agents:testModel': async (agent, model) => {
+      if (
+        !(AGENT_IDS as string[]).includes(agent) ||
+        !TaskModelSchema.safeParse(model).success
+      )
+        throw new Error('That model is not known');
+      const failure = s.testTaskModel
+        ? await s.testTaskModel(agent, model)
+        : { message: 'A model cannot be tested now' };
+      return failure ? { ok: false, message: failure.message } : { ok: true };
+    },
     'repos:config': async (repoId) => {
       // A repo kept in Shellie only (no file) starts from the base branch it was added with when that still exists,
       // else the detected default; refresh corrects a stale stored value (#120) before the merge uses it.

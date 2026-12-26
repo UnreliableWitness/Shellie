@@ -11,6 +11,7 @@ import {
 } from '../shared/roomToday';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
+import { openModels } from '../shared/agentRoles';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
@@ -98,7 +99,11 @@ export async function startTaskFor(
     notify('error', fileError);
     return undefined;
   }
-  const model = agent && pickedModel(room, settings.taskOrder, agent);
+  const { taskOrder, agentModels } = settings;
+  const model =
+    agent &&
+    (pickedModel(room, taskOrder, agent) ??
+      openModels({}, taskOrder, agentModels)[agent]);
   const { tabs, moved, noRoom, models } = agent
     ? {
         tabs: onlyAgent(agent, settings.defaultTerminals.shell),
@@ -118,7 +123,7 @@ export async function startTaskFor(
           workItem,
           tabs: setupTabsFrom(tabs),
           moved,
-          models,
+          models: agent ? models : openModels(models, taskOrder, agentModels),
           // Start never puts a task on UAT or Production: those take New task and a confirm.
           environment: isGuarded(repoDefault) ? 'development' : repoDefault,
         }),

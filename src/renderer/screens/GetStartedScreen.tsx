@@ -49,7 +49,7 @@ function computerLine(
   tabs: DefaultTerminals | undefined,
 ): string {
   if (!report)
-    return 'See what Shellie needs on this computer and pick the tabs a new task opens.';
+    return 'See what Shellie needs on this computer and choose your coding agents.';
   const s = summarize(report);
   if (s.kind === 'fix') return fixText(report, s.ids);
   if (s.kind === 'unsure') return unsureText(report, s.ids);

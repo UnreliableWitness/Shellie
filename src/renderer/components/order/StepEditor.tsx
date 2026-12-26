@@ -10,7 +10,7 @@ export type Option = {
 /** More than this many do not fit in a row of buttons. */
 const MAX_BUTTONS = 10;
 
-function Choice({
+export function Choice({
   label,
   options,
   value,

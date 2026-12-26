@@ -68,6 +68,37 @@ const list = (items: string[]) =>
     ? (items[0] ?? '')
     : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
+/** The agents in one line: those that are ready, else what is in the way. */
+export function agentsLine(checks: SetupCheck[]): {
+  state: string;
+  problem: boolean;
+  ready: boolean;
+} {
+  const of = (...states: SetupCheck['state'][]) =>
+    list(checks.filter((c) => states.includes(c.state)).map(title));
+  const problem = checks.some((c) => c.needed);
+  const ready = of('ok');
+  if (ready) return { state: `Ready · ${ready}`, problem, ready: true };
+  const installed = list(
+    checks.filter((c) => c.state === 'unknown' && c.detail).map(title),
+  );
+  if (installed)
+    return {
+      state: `${installed}, sign-in not checked`,
+      problem,
+      ready: false,
+    };
+  const out = of('signed-out');
+  if (out) return { state: `Signed out · ${out}`, problem, ready: false };
+  return {
+    state: checks.some((c) => c.state === 'unknown')
+      ? 'Could not check'
+      : 'None yet',
+    problem,
+    ready: false,
+  };
+}
+
 /** What could not be checked, in a sentence: "Shellie could not check Git and Claude Code." */
 export function unsureText(report: SetupReport, ids: SetupCheckId[]): string {
   const titles = report.checks
