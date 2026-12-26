@@ -83,13 +83,13 @@ export async function appendBrainContext(
   taskMdPath: string,
   indexMd: string,
   detail: string | null = null,
-  o: { bot?: boolean; related?: typeof relatedFor; timeoutMs?: number } = {},
+  o: { builds?: boolean; related?: typeof relatedFor; timeoutMs?: number } = {},
 ): Promise<{ detail: string; ways: NonNullable<Task['ways']> }> {
-  const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS, bot } = o;
+  const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS, builds } = o;
   const taskMd = await fs.readFile(taskMdPath, 'utf8').catch(() => '');
   const { text, pages, ways, given } = await withTimeout(
     related(b.path, taskMd ? [taskWordsText(taskMd)] : [], `${b.path}/`, {
-      bot,
+      builds,
     }),
     timeoutMs,
     () => NOTHING_RELATED,
@@ -104,7 +104,7 @@ export async function appendBrainContext(
       : `context from ${b.name}`;
   return {
     detail: detail ?? made,
-    ways: toldWays(given, { bot }).map((w) => ({
+    ways: toldWays(given).map((w) => ({
       page: w.page,
       steps: w.steps.length,
       ...(w.full ? { full: true as const } : {}),

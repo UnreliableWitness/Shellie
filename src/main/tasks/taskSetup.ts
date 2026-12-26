@@ -197,7 +197,7 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
     const made = await appendBrainContext(b, taskFilePath, indexMd, detail, {
-      bot,
+      builds: bot,
     });
     // Joined with what an earlier setup stored: its agents were given those, and the brain may only have been too slow
     // this time.

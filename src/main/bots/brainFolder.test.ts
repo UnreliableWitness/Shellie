@@ -104,6 +104,27 @@ describe('placeBrain', () => {
     expect(text).not.toContain('GET /invoices');
   });
 
+  it('gives the Implementer every step, in the list and on the page', async () => {
+    const steps =
+      '1. Let the integration test call the dev API.\n   Needs: `https://dev.billing.test`\n2. Put a WireMock stub in its place.';
+    await fs.writeFile(
+      path.join(brainDir, 'wiki', 'way-billing.md'),
+      `---\ntitle: Ask\nwhen: the billing export changes\ntype: shellieWay\n---\n\n${steps}\n`,
+    );
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: ['Fix the billing export'],
+      prefix: 'brain/',
+      builds: true,
+    });
+    for (const file of ['ways.md', 'wiki/way-billing.md']) {
+      const text = await fs.readFile(path.join(dest, file), 'utf8');
+      expect(text).toContain(steps);
+      expect(text).not.toContain('outside these repositories');
+    }
+  });
+
   it('holds the page of a given way only as the bot may read it, named ones too', async () => {
     const names = Array.from({ length: 5 }, (_, i) => `billing-${i}`);
     for (const name of names)

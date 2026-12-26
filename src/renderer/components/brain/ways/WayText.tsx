@@ -89,7 +89,8 @@ export function WayText({
                 <HelpTip label={OUTSIDE}>
                   <p>
                     This step uses something outside the project&apos;s
-                    repositories. A bot leaves it out and says so.
+                    repositories. The Implementer does it too; the bots that
+                    only read leave it out.
                   </p>
                 </HelpTip>
               </span>

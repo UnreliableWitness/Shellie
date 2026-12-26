@@ -239,6 +239,8 @@ export async function prepareRun(
     prsByRepo?: boolean;
     /** A bot that may not read the brain: the folder gets none. */
     noBrain?: boolean;
+    /** The Implementer's check: what it finds clear it builds, so it gets the ways whole. */
+    builds?: boolean;
     /** Every repo at this commit, which is there already, instead of at its base branch. */
     at?: string;
     /** Sleep, quit or Stop: no further repo is placed. */
@@ -281,6 +283,7 @@ export async function prepareRun(
         dest: brain,
         texts: workItemTexts(o.item),
         prefix: 'brain/',
+        builds: o.builds,
       });
 
   // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with

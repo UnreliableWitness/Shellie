@@ -16,6 +16,7 @@ import {
   botSeen,
   defaultBots,
   GRANT_BEFORE_BUILDS,
+  GRANT_BEFORE_SYSTEMS,
   readyBot,
 } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
@@ -2029,6 +2030,16 @@ describe('the Implementer', () => {
       expect(callsOf(api.calls, 'bot:accept')).toEqual([
         ['implementer', botSeen(bot)],
       ]);
+    });
+
+    it('says that it now uses other systems, to who let it build before', async () => {
+      at({}, undefined, GRANT_BEFORE_SYSTEMS);
+      render(<BotScreen botId="implementer" />);
+      await asks();
+      expect(
+        screen.getByText(/It now also uses other systems, as you do/),
+      ).toBeVisible();
+      expect(screen.queryByText(/It can now build as well/)).toBeNull();
     });
 
     it('"Not now" changes nothing, and the way back is there', async () => {

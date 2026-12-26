@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { botGrant, botModelLabel, botSeen } from '../../../../shared/bots';
+import {
+  GRANT_BEFORE_BUILDS,
+  botGrant,
+  botModelLabel,
+  botSeen,
+} from '../../../../shared/bots';
 import { itemName } from '../../../../shared/botPr';
 import { needsPerson } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
@@ -64,7 +69,7 @@ export function AllowCard({
       <h2 id="bot-allow">Allow {bot.name} on this computer?</h2>
       <p>
         {onLater
-          ? `${isForClaude ? 'You allowed it to build with Claude Code. With OpenCode a command or a script can reach more, so that needs your OK again.' : 'You allowed it before. It can now build as well, so it needs your OK again.'} Until then it goes on checking and asking.`
+          ? `${isForClaude ? 'You allowed it to build with Claude Code. With OpenCode a command or a script can reach more, so that needs your OK again.' : view.settings.accepted[bot.id] === GRANT_BEFORE_BUILDS ? 'You allowed it before. It can now build as well, so it needs your OK again.' : 'You allowed it to build before. It now also uses other systems, as you do, so it needs your OK again.'} Until then it goes on checking and asking.`
           : before
             ? 'You allowed it before. Since then it may do something else, or look back at older work, so it needs your OK again.'
             : 'It runs on this computer only after you read what it may do and allow it.'}{' '}

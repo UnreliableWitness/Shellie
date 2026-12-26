@@ -182,7 +182,7 @@ describe('brain context', () => {
       );
     });
     afterEach(() => fs.rm(dir, { recursive: true, force: true }));
-    const run = async (taskMd: string | null, bot?: boolean) => {
+    const run = async (taskMd: string | null, builds?: boolean) => {
       const file = path.join(dir, 'task.md');
       if (taskMd !== null) await fs.writeFile(file, taskMd);
       const b = { name: 'Acme', path: path.join(dir, 'brain') };
@@ -191,7 +191,7 @@ describe('brain context', () => {
         file,
         '- index\n',
         null,
-        { bot },
+        { builds },
       );
       const md = await fs.readFile(file, 'utf8').catch(() => '');
       return { detail, ways, md };
@@ -216,7 +216,7 @@ describe('brain context', () => {
       expect(detail).toBe('context from Acme, 1 related page');
     });
 
-    it("marks a step that reaches another system for a bot's task, not for a person's", async () => {
+    it('gives the Implementer a step that reaches another system as a person gets it', async () => {
       await fs.writeFile(
         path.join(dir, 'brain', 'wiki', 'way-export.md'),
         '---\ntitle: Try it\nwhen: an export changes\nset: pinned\ntype: shellieWay\n---\n\n1. Ask the billing API. *(reaches another system)*\n   Needs: `GET /invoices/{id}`\n',
@@ -226,15 +226,10 @@ describe('brain context', () => {
       expect(person).toContain(
         '1. Ask the billing API.\n   Needs: `GET /invoices/{id}`\n',
       );
-      expect(person).not.toContain('Not yours to do');
-      const bot = (await run(taskMd, true)).md;
-      expect(bot).toContain(
-        '1. (Not yours to do: this step reaches another system.)\n',
-      );
-      expect(bot).not.toContain('GET /invoices');
+      expect((await run(taskMd, true)).md).toBe(person);
     });
 
-    it("names no way's page in a bot's task", async () => {
+    it('names the pages of further ways, to the Implementer too', async () => {
       for (let n = 0; n < 6; n++)
         await fs.writeFile(
           path.join(dir, 'brain', 'wiki', `way-export-${n}.md`),
@@ -255,10 +250,8 @@ describe('brain context', () => {
         ...Array(3).fill(undefined),
       ]);
       const { md, ways } = await run(taskMd, true);
-      // A way only named is not in a bot's brief, so the bot was not given it.
-      expect(ways).toHaveLength(3);
-      expect(md).toContain('##### When an export changes');
-      expect(md).not.toContain('wiki/way-');
+      expect(ways).toEqual(person.ways);
+      expect(md).toBe(person.md);
     });
 
     it('is as before when nothing is close', async () => {

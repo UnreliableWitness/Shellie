@@ -262,7 +262,7 @@ export async function relatedFor(
   texts: string[],
   prefix: string,
   /** `bot`: the text is for a bot (`waysText`). */
-  o: { bot?: boolean } = {},
+  o: { bot?: boolean; builds?: boolean } = {},
 ): Promise<Related> {
   try {
     const [pages, allWays, loaded] = await Promise.all([
