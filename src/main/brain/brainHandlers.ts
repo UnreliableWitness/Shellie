@@ -606,6 +606,8 @@ const OPENABLE = new Set([
   '.wmf',
 ]);
 const BUSY = 'A brain job is running; try again later';
+const ONTOLOGY_WAITED =
+  'Shellie’s own work on the ontology waited for tomorrow. It starts now; try again when it is done.';
 const ONTOLOGY_BUSY =
   'Shellie is working on the ontology; try again when that is done.';
 const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
@@ -1218,6 +1220,20 @@ export function createBrainHandlers(
   };
   /** Whether an ontology job of the brain is queued, running or paused here. */
   const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
+  /** Lets the ontology jobs go that wait for a budget or tomorrow; whether there were any. */
+  const goOnWithOntology = (id: string): boolean => {
+    const held = d.runner
+      .jobs(id)
+      .filter(
+        (j) => j.kind === 'ontology' && j.status === 'queued' && j.waitsFor,
+      );
+    for (const j of held) d.runner.markByHand(id, j.id);
+    return held.length > 0;
+  };
+  const refuseWhileOntologyRuns = (id: string): void => {
+    if (!ontologyPending(id)) return;
+    throw new Error(goOnWithOntology(id) ? ONTOLOGY_WAITED : ONTOLOGY_BUSY);
+  };
   /** Whether a relate pass of the brain is queued, running or paused here. */
   const relatePending = (id: string) =>
     d.runner.jobs(id).some((j) => j.kind === 'relate' && PENDING.has(j.status));
@@ -1977,7 +1993,7 @@ export function createBrainHandlers(
       if (typeof text !== 'string')
         throw new Error('The text could not be read.');
       // A batch running here would tag its pages against the module as it was.
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       await (asYaml === true ? saveOntologyYaml : saveOntologyText)(
         b.path,
         d.git,
@@ -1999,7 +2015,7 @@ export function createBrainHandlers(
       live(id);
       if (which !== 'unfit' && which !== 'all')
         throw new Error('The choice could not be read.');
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
       if (pages === 0)
         throw new Error(
@@ -2018,7 +2034,7 @@ export function createBrainHandlers(
       // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
       // brain's keeper may be running one: its batch counts under the older accept, so the merge keeps the newer lists and
       // those pages are offered again.
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       const { skipped } = await acceptProposal(
         b.path,
         d.git,
@@ -2040,7 +2056,7 @@ export function createBrainHandlers(
     'brain:ontology:dismiss': async (id) => {
       const b = live(id);
       // A proposal being made would land on top of the dismissal.
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       await dismissProposal(b.path, d.git, now());
       d.event('brain.ontology', { action: 'dismissed' });
       changed(id);
@@ -2058,7 +2074,7 @@ export function createBrainHandlers(
             : 'The Shellie that keeps this brain proposes its ontology; ask there.',
         );
       }
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       // The waiting proposal stays until the new job writes its own: one that fails, is stopped or is refused puts
       // the file back as it was (the propose guard), so nothing a person was reviewing is lost.
       // A person asked: Shellie may propose by itself again after this.
@@ -2073,7 +2089,7 @@ export function createBrainHandlers(
     },
     'brain:ontology:takeBack': async (id) => {
       const b = live(id);
-      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      refuseWhileOntologyRuns(id);
       const r = await takeBackOntology(d.git, b.path, now());
       if (!r.ok) throw new Error(r.reason);
       d.event('brain.ontology', {
@@ -2090,7 +2106,7 @@ export function createBrainHandlers(
         (await readRecord(b.path)).failedAt !== null
       )
         await saveRecord(d.git, b.path, (r) => ({ ...r, failedAt: null }));
-      await d.ontology?.queueBackfill(id);
+      if (!goOnWithOntology(id)) await d.ontology?.queueBackfill(id);
       changed(id);
     },
     'brain:project:get': async (id) => (await projectViewOf(brainOf(id))).view,

@@ -324,6 +324,14 @@ describe('BrainJobRunner', () => {
       expect(waiting.some((j) => j.waitsFor)).toBe(false);
     });
 
+    it('goes at once when a person asks for work that waits', async () => {
+      const r = runner({ budgetStops: () => 'today' });
+      const job = r.enqueue('b1', 'tidy', null, { background: true });
+      expect(job.waitsFor).toBe('today');
+      r.markByHand('b1', job.id);
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+
     it('lets background work go that a person asked for', async () => {
       const r = runner({ budgetStops: () => 'today' });
       const job = r.enqueue('b1', 'tidy', null, {

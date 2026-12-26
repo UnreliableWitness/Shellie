@@ -526,6 +526,8 @@ export class BrainJobRunner {
     )
       return false;
     job.byHand = true;
+    // It may have waited for tomorrow.
+    this.pump(brainId);
     return true;
   }
 

@@ -79,6 +79,17 @@ describe('createBrake', () => {
     it('names the month when that is used up too', () => {
       expect(day({ status: 'over' }).stops('claude')).toBe('month');
     });
+    it('is kept to again once a higher budget leaves something to share', async () => {
+      const x = setup({
+        status: 'over',
+        spread: true,
+        todayAllowanceEur: 0,
+        todayEur: 7,
+      });
+      await x.brake.goOn('claude', true);
+      Object.assign(x.view, { status: 'onTrack', todayAllowanceEur: 2 });
+      expect(x.brake.stops('claude')).toBe('today');
+    });
     it('does not hold a month that a person let go on: its share is nothing', async () => {
       const brake = day({ status: 'over', todayAllowanceEur: 0 });
       await brake.goOn('claude', true);

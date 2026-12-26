@@ -29,10 +29,10 @@ export function createBrake(d: {
     stops(vendor: Vendor | null): BudgetStop | null {
       if (vendor === null) return null;
       const v = d.view(vendor);
-      // A month that goes on has no share left to keep to.
-      if (v.budgetEur === null || goesOn(vendor)) return null;
+      if (v.budgetEur === null) return null;
       // Not read yet since Shellie was installed: it may be used up.
-      if (!v.scanned || v.status === 'over') return 'month';
+      if (!v.scanned || v.status === 'over')
+        return goesOn(vendor) ? null : 'month';
       return v.spread && shareIsUsed(v) ? 'today' : null;
     },
     async goOn(vendor: Vendor, on: boolean): Promise<void> {

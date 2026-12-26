@@ -2944,6 +2944,7 @@ async function boot(): Promise<void> {
       unattended: {
         view: unattended,
         limits,
+        roomChanged: () => brainRunner.roomChanged(),
         goOn: async (vendor, on) => {
           await brake.goOn(vendor, on);
           brainRunner.roomChanged();

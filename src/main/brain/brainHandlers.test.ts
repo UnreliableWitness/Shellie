@@ -1427,6 +1427,14 @@ describe('brain handlers', () => {
       await expect(h['brain:ontology:takeBack'](v.id)).rejects.toThrow(
         'Shellie is working on the ontology',
       );
+      // One that waits for a budget would hold the person up until tomorrow.
+      const held = job(v.id, 'ontology', null);
+      pending = [{ ...held, status: 'queued', waitsFor: 'today' }];
+      await expect(h['brain:ontology:dismiss'](v.id)).rejects.toThrow(
+        'It starts now; try again when it is done.',
+      );
+      expect(marked).toEqual([held.id]);
+      pending = [{ ...held, status: 'running' }];
       await expect(
         h['brain:ontology:accept'](v.id, { vendor: 'keep' }, await idOf(v.id)),
       ).rejects.toThrow('Shellie is working on the ontology');

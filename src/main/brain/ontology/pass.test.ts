@@ -156,6 +156,7 @@ const make = () =>
           background: o?.background ?? false,
           target: o?.target,
           input: o?.input,
+          byHand: o?.byHand,
         } as BrainJob;
         jobs.unshift(j);
         return j;
@@ -178,6 +179,7 @@ async function end(
   },
 ) {
   j.status = status;
+  j.endedAt = new Date(now).toISOString();
   if (status === 'failed') Object.assign(j, how);
   if (status === 'done' && j.target === 'apply') {
     const listed = JSON.parse(j.input ?? '[]') as string[];
@@ -381,7 +383,12 @@ describe('the back-fill', () => {
     const batches: string[][] = [];
     for (let i = 0; i < 5 && jobs[0]?.status === 'queued'; i++) {
       const j = jobs[0];
-      expect(j).toMatchObject({ kind: 'ontology', target: 'apply' });
+      // A person asked for all of it, so no batch waits for a budget.
+      expect(j).toMatchObject({
+        kind: 'ontology',
+        target: 'apply',
+        byHand: true,
+      });
       batches.push(inputOf(j));
       await end(p, j, 'done');
       // The scheduler's next look queues the next batch.

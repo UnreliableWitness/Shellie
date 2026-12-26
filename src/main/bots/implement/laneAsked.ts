@@ -259,6 +259,8 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
     const task = core.taskOf(b);
     if (!task || task.status === 'done') return;
     if (await d.blocked(b)) return;
+    // A colleague asked, not the person at this computer.
+    if (!b.person && d.budgetStops?.(b.model)) return;
     notBefore.set(b.id, d.now() + ASKED_EVERY_MS);
     const asks = await freshOf(b, since);
     if (!asks || isOver || isOff()) return;

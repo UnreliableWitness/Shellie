@@ -724,6 +724,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       putRight: (project, silent) => implement.putRight(project, silent),
       connected: (project) => connection(project) !== null,
       blocked: (build) => scheduler.buildBlock(build),
+      budgetStops: d.budgetStops,
       modelOf: (project, bot) => botModelOf(settingsOf(project), bot),
       answersSince: (project, bot) => settingsOf(project).answers[bot] ?? null,
       askedPulls: (project) => {

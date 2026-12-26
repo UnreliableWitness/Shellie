@@ -17,9 +17,12 @@ Release 3 of `docs/superpowers/specs/2026-12-26-budgets-share-the-work-design.md
 - `brake.stops` (`src/main/budget/brake.ts`) answers `month`, `today` or null. Bots, dreams and brain jobs ask it before
   each start, so what waits goes on by itself after midnight (the brain within 15 minutes).
 - All use counts, the person's own too: it is one budget.
-- Work that runs is not stopped, so a day can end over its share; the next days get less. A build that has its task goes
-  on; only a new one waits. A used-up month still holds both.
-- "Go on this month" also lifts the day's share: what is left to share is nothing then.
+- Work that runs is not stopped, so a day can end over its share; the next days get less. A build that has its
+  item goes on, or it would keep every other build waiting; before a new one takes an item, and before a new round on
+  what a colleague asked on a pull request, the budget is asked. A used-up month holds all of them.
+- "Go on this month" also lifts the day's share: what is left to share is nothing then. With a higher budget there is a
+  share again, and it is kept to.
+- Work of the brain that waits goes at once when a person asks for it.
 - That the notice was given is kept in `budget.json` under `<budget>:today:<day>`, as a kind older versions can read.
 
 ## Known gaps

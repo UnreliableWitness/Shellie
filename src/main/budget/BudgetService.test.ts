@@ -338,6 +338,10 @@ describe('the notice that today’s share is used', () => {
       await x.svc.pass();
       expect(titles(x.notify)).toEqual([]);
     }
+    // Nothing was spent today: a share of nothing is no news.
+    const rest = await setup([rec('cc:a')], 3.69, { now: at(11) });
+    await rest.svc.pass();
+    expect(titles(rest.notify)).not.toContain(USED);
     const over = await setup([rec('cc:a', 2)], 4, { now: at(10) });
     await over.svc.pass();
     expect(titles(over.notify)).not.toContain(USED);

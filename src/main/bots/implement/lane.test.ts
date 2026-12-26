@@ -1,3 +1,4 @@
+import type { BudgetStop } from '../../../shared/unattended';
 import type { PullsPart } from '../../trackers/Tracker';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,6 +94,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await builds.load();
     const flags = {
       block: null as BuildBlock | null,
+      budget: null as BudgetStop | null,
       offline: false,
       connected: true,
       /** The setup command of shop-api, and whether it waits for a yes. */
@@ -287,6 +289,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       },
       connected: () => flags.connected,
       blocked: async () => flags.block,
+      budgetStops: () => flags.budget,
       modelOf: () => 'claude-code:haiku',
       opensItself: async () => flags.opens,
       answersSince: () => flags.answers,
@@ -425,6 +428,27 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     );
     await s.lane.quit();
   });
+
+  it.each(['month', 'today'] as const)(
+    'takes no item while the %s’s budget is used up, but for a person',
+    async (stop) => {
+      const s = await shellie();
+      const ask = {
+        project: P,
+        bot: bot,
+        model: 'claude-code:haiku',
+        practising: false,
+      };
+      expect(s.lane.builder.free(ask)).toBe(true);
+      s.flags.budget = stop;
+      expect(s.lane.builder.whyNot!(ask)).toMatchObject({
+        why: 'other',
+        says: expect.stringContaining('monthly budget is used'),
+      });
+      expect(s.lane.builder.free({ ...ask, wish: 'w1' })).toBe(true);
+      await s.lane.quit();
+    },
+  );
 
   it('a pause ends the agent, and the build goes on in its session after it', async () => {
     const s = await shellie();
@@ -1651,6 +1675,20 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         await s.later(11 * MIN);
         await until(() => !s.lane.busy() && last(s)?.end != null);
       };
+
+      it('waits with what a colleague asks while today’s share of the budget is used', async () => {
+        const s = await opened();
+        ask(s, said('a', 30));
+        s.flags.build = answers('It counts once now.');
+        s.flags.budget = 'today';
+        await s.later(11 * MIN);
+        await until(() => !s.lane.busy());
+        expect(last(s)).toBeUndefined();
+        s.flags.budget = null;
+        await round(s);
+        expect(last(s)).toMatchObject({ end: 'answered' });
+        await s.lane.quit();
+      });
 
       it('changes it, pushes, and answers each comment, without the item', async () => {
         const s = await opened();

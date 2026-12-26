@@ -127,8 +127,9 @@ export class BudgetService {
     for (const vendor of VENDORS) {
       if (!this.d.settings(vendor).alerts.at100) continue;
       const b = budgetToday(vendor, this.view(vendor, 0), true);
-      if (!b?.holds || !(await this.d.store.markShareUsed(vendor, today)))
-        continue;
+      // Of a share that was nothing to begin with there is no news.
+      if (!b?.holds || b.todayEur < 0.005) continue;
+      if (!(await this.d.store.markShareUsed(vendor, today))) continue;
       this.d.notify({
         title: `${BUDGETS[vendor].name} budget: today’s share is used`,
         body: `${eur(b.todayEur)} of ${eur(b.shareEur)} spent today. Bots, dreams and the brain’s own jobs on it wait until tomorrow. What you start yourself still runs.`,

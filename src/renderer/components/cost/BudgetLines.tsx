@@ -47,8 +47,9 @@ export function BudgetLines() {
         <Line key={v} vendor={v} />
       ))}
       <p className="muted small">
-        A used-up budget stops the unattended work paid from it. Today&rsquo;s
-        share stops it until tomorrow.{' '}
+        A used-up budget stops the unattended work paid from it. With
+        &ldquo;Spread over the month&rdquo; on, today&rsquo;s share does so
+        until tomorrow.{' '}
         <HelpTip label="Monthly budgets">
           <p>
             Everything spent on this computer with that provider counts, your

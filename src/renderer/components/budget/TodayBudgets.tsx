@@ -108,8 +108,8 @@ export function TodayBudgets() {
             <p>
               All use on this computer counts, your own tasks and use outside
               Shellie too, at the prices the Cost page uses. Once it is used,
-              unattended work waits until tomorrow. Nothing you start yourself
-              is stopped by it.
+              unattended work waits until tomorrow, unless you switched that off
+              in Settings. Nothing you start yourself is stopped by it.
             </p>
           </HelpTip>
           <button type="button" className="link" onClick={open(settings)}>

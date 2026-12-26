@@ -3782,7 +3782,7 @@ describe('what a person starts on an item', () => {
     expect(tryImplementJobs).toMatchObject([{ itemId: 7 }]);
   });
 
-  it('today’s used-up share holds a new build and every bot, not a build that has begun', async () => {
+  it('today’s used-up share holds every bot, not a build that is there: its lane would stand still', async () => {
     const model = 'claude-code:haiku';
     const s = start({ budgetStops: () => 'today' });
     settings.c1 = both({ model, testedModel: model });
@@ -3797,12 +3797,7 @@ describe('what a person starts on an item', () => {
       practising: false,
       claim: 'c0c0c0',
     };
-    expect(await s.buildBlock({ ...o, taskId: null })).toEqual({
-      wait: 'held',
-      stops: false,
-    });
-    expect(await s.buildBlock({ ...o, taskId: 't1' })).toBeNull();
-    expect(await s.buildBlock({ ...o, taskId: null, person: true })).toBeNull();
+    expect(await s.buildBlock(o)).toBeNull();
   });
 
   it('its build goes on beside an agent at work and on the battery', async () => {

@@ -610,11 +610,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       now,
     };
   };
-  /** Today's share holds only a build that has no task yet: half a build is worth nothing. */
-  const stopOfBuild = (model: string, isNew: boolean): BudgetStop | null => {
-    const stop = d.budgetStops?.(model) ?? null;
-    return stop === 'today' && !isNew ? null : stop;
-  };
+  /** Today's share does not hold a build that has its item: it would keep the lane from every other until tomorrow. */
+  const monthStops = (model: string): BudgetStop | null =>
+    d.budgetStops?.(model) === 'month' ? 'month' : null;
   const holdOfBot = (
     project: string,
     bot: Pick<BotPage, 'id'>,
@@ -1644,7 +1642,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             setup: d.store.modelSetup(project, model),
             priced: d.modelPriced(model),
             own: null,
-            budget: person ? null : stopOfBuild(model, taskId === null),
+            budget: person ? null : monthStops(model),
           }),
         hasRoom: true,
         // A person who started it said that it may go now.
