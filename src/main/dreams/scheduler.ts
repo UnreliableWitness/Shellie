@@ -303,6 +303,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     base.overLimit = !hasRoom(project, manual !== undefined);
     if (base.overLimit) return { wait: 'limit' };
     const stop = manual ? null : d.budgetStops?.(model);
+    if (stop === 'plan') return { wait: 'plan-limit' };
     if (stop) return { wait: stop === 'month' ? 'budget' : 'budget-today' };
     // Only the project's own repos: one moved to another project no longer dreams for this one.
     const candidates = d.repos().filter((r) => {

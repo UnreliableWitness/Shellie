@@ -741,6 +741,8 @@ export type DreamWait =
   | 'budget'
   /** Today's share of that budget is used: it goes on tomorrow. */
   | 'budget-today'
+  /** Its agent reached the limit of the person's own plan. */
+  | 'plan-limit'
   | 'nothing-ready';
 
 /** What was used in one local day. */

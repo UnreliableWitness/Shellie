@@ -1,3 +1,4 @@
+import { BUDGET_STOPS } from '../../shared/unattended';
 import { addUsed, type Used } from '../../shared/dayLimit';
 import path from 'node:path';
 import { z } from 'zod';
@@ -45,7 +46,7 @@ const RunSchema = z.object({
   model: z.string(),
   /** It ran on the bot's second model: the first one, and what of that one's budget was used. */
   instead: z
-    .object({ of: z.string().nullable(), why: z.enum(['month', 'today']) })
+    .object({ of: z.string().nullable(), why: z.enum(BUDGET_STOPS) })
     .optional()
     .catch(undefined),
   tokens: z.number().nullable(),

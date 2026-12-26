@@ -657,9 +657,9 @@ export type BrainJob = {
   reason?: BrainJobReason;
   /**
    * What a queued job waits for besides its turn: a monthly budget that is used up (`budget`), or tomorrow, as today's
-   * share of that budget is used (`today`) or the rest of today's limit is kept for the person (`limit`).
+   * share of that budget is used (`today`) or the rest of today's limit is kept for the person (`limit`), or its agent's plan that is at its limit (`plan`).
    */
-  waitsFor?: 'budget' | 'today' | 'limit';
+  waitsFor?: 'budget' | 'today' | 'limit' | 'plan';
   /** It runs on the brain's second model `by` (agent and model in one string): why. */
   instead?: Instead & { by: string };
   /** The model it ran on, as its agent names it; none while OpenCode chose. */

@@ -94,6 +94,8 @@ export function waitLine(wait: DreamWait, by: DreamView['with']): string {
       return 'Waiting: the monthly budget is used up';
     case 'budget-today':
       return `Waiting until tomorrow: today’s share of the ${budgetName(by?.model ?? null)} is used`;
+    case 'plan-limit':
+      return 'Waiting: its agent has reached the limit of your plan';
     case 'nothing-ready':
       return 'Nothing new to dream about';
   }

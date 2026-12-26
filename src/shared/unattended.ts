@@ -2,6 +2,7 @@
 
 import type { Vendor } from './budget';
 import { tokensOf, VENDORS, vendorOf } from './budget';
+import { type PlanLimit, planLimitOf } from './planLimit';
 import type { DayLimit } from './dayLimit';
 import type { BudgetView } from './budgetView';
 import { botAgentOf } from './bots';
@@ -15,8 +16,21 @@ export function vendorOfModel(model: string | null): Vendor | null {
   return vendorOf({ tool: 'opencode', provider: model.split('/')[0]! });
 }
 
-/** Why unattended work may not start: its monthly budget is used up, or today's share of it. */
-export type BudgetStop = 'month' | 'today';
+/** The limit of the person's plan that stops a run on this model; OpenCode does not run on one. */
+export const planLimitOfModel = (
+  limits: readonly PlanLimit[] | undefined,
+  model: string | null,
+): PlanLimit | null =>
+  model && botAgentOf(model) === 'claude'
+    ? planLimitOf(limits, { agent: 'claude', model })
+    : null;
+
+/**
+ * Why unattended work may not start: its monthly budget is used up, or today's share of it, or its agent reached the
+ * limit of the person's own plan (`plan`), whatever the budget says.
+ */
+export const BUDGET_STOPS = ['month', 'today', 'plan'] as const;
+export type BudgetStop = (typeof BUDGET_STOPS)[number];
 
 /** A monthly budget that is used up. */
 export type UsedUpBudget = {

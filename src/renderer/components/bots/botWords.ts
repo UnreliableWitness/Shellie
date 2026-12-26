@@ -319,6 +319,8 @@ export const holdWords = (
       return 'It waits: the monthly budget is used up. You can still start it yourself.';
     case 'budget-today':
       return `It waits until tomorrow: today’s share of the ${budgetName(card.agent.model)} is used. You can still start it yourself.`;
+    case 'plan-limit':
+      return `It waits: ${model} has reached the limit of your plan. It goes on when that resets.`;
     case 'repository-unread':
       return `It waits: ${h.reason ?? 'its repositories could not be read'}. It tries again within an hour.`;
   }
@@ -456,6 +458,13 @@ function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {
       tone: 'calm',
       text: 'The bots wait until tomorrow: today’s share of the monthly budget is used.',
       sub: 'What you start yourself still runs.',
+      action: { kind: 'open-cost', label: 'Open Cost' },
+    };
+  if (held.every((x) => x.hold.why === 'plan-limit'))
+    return {
+      tone: 'calm',
+      text: 'The bots wait: their agent has reached the limit of your plan.',
+      sub: 'They go on when that resets. A second model lets them go on now.',
       action: { kind: 'open-cost', label: 'Open Cost' },
     };
   if (held.length === 1) return holdLine(held[0].b, held[0].hold);

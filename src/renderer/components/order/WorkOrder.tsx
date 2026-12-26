@@ -20,6 +20,8 @@ import { useLiveQuery } from '../../hooks/useLiveQuery';
 import { useRoomToday } from '../../hooks/useRoomToday';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
+import { planLimitOfModel } from '../../../shared/unattended';
+import { vendorOfModel } from '../../../shared/unattended';
 import { useBots } from '../bots/useBots';
 import { healthUsed, shareOf } from '../cost/limitWords';
 import { Loading } from '../ui/LoadState';
@@ -167,7 +169,7 @@ const NOT_ON: Partial<Record<BotCard['state'], string>> = {
 };
 
 /** A hold that comes from a budget: the lane works that out itself, also as a try. */
-const BY_BUDGET = new Set(['budget', 'budget-today']);
+const BY_BUDGET = new Set(['budget', 'budget-today', 'plan-limit']);
 
 function BotLane({
   project,
@@ -311,15 +313,18 @@ export function WorkOrder() {
   };
   const budgets: Budgets = {
     of,
-    stops: (v) => {
+    limit: (m) => planLimitOfModel(now.limits, m),
+    stops: (m) => {
+      const v = vendorOfModel(m);
       const b = of(v);
-      if (!b) return null;
+      const plan = planLimitOfModel(now.limits, m) ? 'plan' : null;
+      if (!b) return plan;
       if (b.state === 'over')
         return !tried.has(b.vendor) &&
           usedUp?.some((u) => u.vendor === v && u.goesOn)
-          ? null
+          ? plan
           : 'month';
-      return b.holds ? 'today' : null;
+      return plan ?? (b.holds ? 'today' : null);
     },
   };
   const loose = brains.filter(
@@ -328,13 +333,19 @@ export function WorkOrder() {
   return (
     <div className="order">
       <p>
-        Who goes first, and who takes over when a budget is used.{' '}
+        Who goes first, and who takes over when a budget or a plan is used.{' '}
         <HelpTip label="who does the work">
           <p>
             The lit card does the next piece of work. The bar on a card is what
             today&rsquo;s share of its budget has left, all use on this computer
             counted. &ldquo;Try used up&rdquo; shows what would happen, and
             changes nothing.
+          </p>
+          <p>
+            Your plan with Anthropic or OpenAI has limits of its own, for
+            example per five hours. When Claude Code or Codex says that one is
+            reached, its card waits until that resets, also when the budget has
+            room.
           </p>
           <p>
             A second model of a bot or a brain is only for what it starts by

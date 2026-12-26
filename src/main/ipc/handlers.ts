@@ -5682,6 +5682,7 @@ export function createHandlers(s: Services): Handlers {
         paid: s.budget.paidLately(),
         share: s.settings.get().shareTasks,
         order: s.settings.get().taskOrder,
+        limits: s.budget.limits(),
       });
     },
     'budget:unattended': async () => {

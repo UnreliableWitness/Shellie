@@ -14,6 +14,7 @@ import {
 } from '../../shared/budget';
 import { type BudgetView, budgetView } from '../../shared/budgetView';
 import { type BudgetToday, budgetToday } from '../../shared/budgetToday';
+import { type PlanLimit, planLimits } from '../../shared/planLimit';
 import type { Task } from '../../shared/types';
 import { eur } from '../../shared/text';
 import { taskWorkspaces } from '../../shared/workspaces';
@@ -44,6 +45,8 @@ type BudgetServiceDeps = {
   inShellie: () => (r: BudgetRecord) => boolean;
   now?: () => Date;
   changed: () => void;
+  /** A plan's limit was reached, or is over. */
+  planChanged?: (limits: PlanLimit[]) => void;
   notify: (n: { title: string; body: string }) => void;
   telemetry?: (vendor: Vendor, kind: AlertKind | 'today') => void;
 };
@@ -96,6 +99,7 @@ export class BudgetService {
       codex = {
         records: [],
         cursors: f.codexCursors,
+        limits: [],
         found: f.sources.codex,
       };
     }
@@ -143,10 +147,20 @@ export class BudgetService {
       });
       this.d.telemetry?.(vendor, 'today');
     }
+    const had = this.d.store.value.planLimits;
+    const limited = await this.d.store.setPlanLimits(
+      planLimits(
+        had,
+        [...(claude.limits ?? []), ...(codex.limits ?? [])],
+        claude.records,
+        now,
+      ),
+    );
     // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
     const newDay = this.day !== dayKey(now);
     this.day = dayKey(now);
-    if (changed || newDay) this.d.changed();
+    if (changed || newDay || limited) this.d.changed();
+    if (limited) this.d.planChanged?.(this.limits());
   }
 
   view(vendor: Vendor, monthOffset: number): BudgetView {
@@ -173,6 +187,14 @@ export class BudgetService {
   today(): BudgetToday[] {
     return VENDORS.flatMap(
       (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
+    );
+  }
+
+  /** The limits of the person's plans that hold now. */
+  limits(): PlanLimit[] {
+    const now = this.now().getTime();
+    return this.d.store.value.planLimits.filter(
+      (l) => Date.parse(l.until) > now,
     );
   }
 

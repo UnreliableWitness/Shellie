@@ -3824,6 +3824,15 @@ describe('what a person starts on an item', () => {
       await tick();
       expect(jobs).toEqual([]);
     });
+    it('takes over at the limit of the plan too, which holds the bot without one', async () => {
+      const s = start({ budgetStops: (m) => (m === FIRST ? 'plan' : null) });
+      expect(s.holdOfBot('c1', { id: 'triage' }).hold).toBeNull();
+      const all = start({ budgetStops: () => 'plan' });
+      expect(all.holdOfBot('c1', { id: 'triage' })).toEqual({
+        hold: 'plan-limit',
+        reason: 'Its agent has reached the limit of your plan',
+      });
+    });
     it('that fails is held itself: the first is not switched off for it', async () => {
       const s = start({ budgetStops: (m) => (m === FIRST ? 'today' : null) });
       has();

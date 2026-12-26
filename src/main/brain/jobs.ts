@@ -666,7 +666,7 @@ export class BrainJobRunner {
         : stop
           ? stop === 'month'
             ? 'budget'
-            : 'today'
+            : stop
           : shareUsed()
             ? 'limit'
             : undefined;

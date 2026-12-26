@@ -108,12 +108,15 @@ export function TodayBudgets() {
   const settings = { kind: 'settings', section: 'budgets' } as const;
   if (budgets.length === 0)
     return (
-      <p className="muted small today-budgets-none">
-        No budgets set, so Shellie does not say what is left today.{' '}
-        <button type="button" className="link" onClick={open(settings)}>
-          Set one
-        </button>
-      </p>
+      <>
+        <NewTasksGo />
+        <p className="muted small today-budgets-none">
+          No budgets set, so Shellie does not say what is left today.{' '}
+          <button type="button" className="link" onClick={open(settings)}>
+            Set one
+          </button>
+        </p>
+      </>
     );
   return (
     <Band

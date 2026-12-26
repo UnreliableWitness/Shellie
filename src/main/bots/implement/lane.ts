@@ -753,7 +753,9 @@ export function createLane(d: LaneDeps) {
         'other',
         stop === 'month'
           ? 'The monthly budget is used up.'
-          : 'Today’s share of the monthly budget is used.',
+          : stop === 'plan'
+            ? 'Its agent has reached the limit of your plan.'
+            : 'Today’s share of the monthly budget is used.',
       );
     if (isUnread(project))
       return no('other', 'A newer Shellie began a build in this project.');

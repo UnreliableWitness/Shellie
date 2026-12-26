@@ -121,6 +121,49 @@ describe('ClaudeTranscriptReader', () => {
     expect(second.records.map((r) => r.id)).toEqual(['cc:c']);
   });
 
+  it('reads the limit of the plan from Claude Code’s own line only', async () => {
+    const root = setup();
+    const limit = (o: object = {}, q: object = {}) =>
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-10-19T10:00:00.000Z',
+        isApiErrorMessage: true,
+        error: 'rate_limit',
+        quotaLimits: {
+          status: 'rejected',
+          resetsAt: 1000,
+          rateLimitType: 'five_hour',
+          ...q,
+        },
+        message: {
+          model: '<synthetic>',
+          content: [{ type: 'text', text: "You've hit your 5-hour limit" }],
+        },
+        ...o,
+      });
+    const f = path.join(root, 'proj', 's1.jsonl');
+    writeFileSync(
+      f,
+      `${[
+        limit(),
+        // Said by an agent, only a warning, or without a time.
+        limit({ isApiErrorMessage: undefined }),
+        limit({}, { status: 'allowed_warning' }),
+        limit({}, { resetsAt: undefined }),
+      ].join('\n')}\n`,
+    );
+    const r = await new ClaudeTranscriptReader(root).read({});
+    expect(r.records).toEqual([]);
+    expect(r.limits).toEqual([
+      {
+        agent: 'claude',
+        model: null,
+        at: '2026-10-19T10:00:00.000Z',
+        until: new Date(1_000_000).toISOString(),
+      },
+    ]);
+  });
+
   it('leaves a half-written last line for the next pass', async () => {
     const root = setup();
     const f = path.join(root, 'proj', 's1.jsonl');
@@ -207,7 +250,7 @@ describe('ClaudeTranscriptReader', () => {
 
   it('reports a missing folder as not found', async () => {
     const r = await new ClaudeTranscriptReader('/no/such/dir').read({});
-    expect(r).toEqual({ records: [], cursors: {}, found: false });
+    expect(r).toEqual({ records: [], cursors: {}, limits: [], found: false });
   });
 
   it('two readers that start together ask for each file once, and a later pass sees what was written since', async () => {

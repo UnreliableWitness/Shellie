@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import { defaultBudgetSettings } from '../../shared/budget';
+import type { PlanSaid } from '../../shared/planLimit';
 import type { Rate } from '../../shared/usage';
 import { BudgetService, inShellieFor } from './BudgetService';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
@@ -49,6 +50,7 @@ async function setup(
     spread?: boolean;
     now?: () => Date;
     store?: BudgetStore;
+    limits?: PlanSaid[];
     inShellie?: (r: BudgetRecord) => boolean;
   } = {},
 ) {
@@ -62,7 +64,13 @@ async function setup(
   const notify = vi.fn();
   const changed = vi.fn();
   const telemetry = vi.fn();
-  const claudeRead = vi.fn(async () => ({ records, cursors: {}, found: true }));
+  const planChanged = vi.fn();
+  const claudeRead = vi.fn(async () => ({
+    records,
+    cursors: {},
+    limits: o.limits,
+    found: true,
+  }));
   const svc = new BudgetService({
     store,
     codex: {
@@ -89,10 +97,11 @@ async function setup(
     inShellie: () => o.inShellie ?? (() => false),
     now: o.now ?? (() => new Date(2026, 9, 19, 12)),
     changed,
+    planChanged,
     notify,
     telemetry,
   });
-  return { svc, store, notify, changed, claudeRead, telemetry };
+  return { planChanged, svc, store, notify, changed, claudeRead, telemetry };
 }
 
 describe('BudgetService', () => {
@@ -100,6 +109,35 @@ describe('BudgetService', () => {
     const { svc, claudeRead } = await setup([]);
     await Promise.all([svc.pass(), svc.pass()]);
     expect(claudeRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a plan’s limit until it resets, says so once, and again when it is over', async () => {
+    let now = new Date(2026, 9, 19, 12);
+    const limit = {
+      agent: 'claude' as const,
+      model: null,
+      at: now.toISOString(),
+      until: new Date(2026, 9, 19, 15).toISOString(),
+    };
+    const limits = [limit];
+    const { svc, store, planChanged, changed } = await setup([], 5, {
+      limits,
+      now: () => now,
+    });
+    await svc.pass();
+    expect(svc.limits()).toEqual([limit]);
+    expect(planChanged).toHaveBeenCalledTimes(1);
+    limits.length = 0;
+    changed.mockClear();
+    await svc.pass();
+    expect(changed).not.toHaveBeenCalled();
+    expect(store.value.planLimits).toEqual([limit]);
+    now = new Date(2026, 9, 19, 15, 1);
+    expect(svc.limits()).toEqual([]);
+    await svc.pass();
+    expect(planChanged).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalled();
+    expect(store.value.planLimits).toEqual([]);
   });
 
   it('counts Codex in the OpenAI budget', async () => {

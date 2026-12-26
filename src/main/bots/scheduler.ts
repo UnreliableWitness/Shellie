@@ -121,6 +121,7 @@ export function holdOf(o: {
   if (o.own && usedOf(o.own, o.used) >= o.own.perDay) return 'bot-limit';
   if (o.budget === 'month') return 'budget';
   if (o.budget === 'today') return 'budget-today';
+  if (o.budget === 'plan') return 'plan-limit';
   return null;
 }
 
@@ -148,6 +149,8 @@ const holdReason = (
       return 'The monthly budget is used up';
     case 'budget-today':
       return 'Today’s share of the monthly budget is used';
+    case 'plan-limit':
+      return 'Its agent has reached the limit of your plan';
   }
 };
 
@@ -635,7 +638,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     };
     const first = look();
     const second = botsOf(d.settings(), project).seconds?.[botId];
-    const byBudget = first.hold === 'budget' || first.hold === 'budget-today';
+    const byBudget =
+      first.hold === 'budget' ||
+      first.hold === 'budget-today' ||
+      first.hold === 'plan-limit';
     if (!byBudget || !first.budget || !second) return first;
     const { facts, hold } = look(second);
     return hold

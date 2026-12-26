@@ -132,10 +132,9 @@ export function StartAgentMenu({
     const model =
       (moved?.to === id ? moved.model : modelsOf(room?.order ?? [])[id]) ??
       null;
+    const paid = room && paidFrom(room, { agent: id, model });
     const words =
-      a && room
-        ? roomWords({ ...a, ...paidFrom(room, { agent: id, model }) }, eur)
-        : null;
+      a && paid ? roomWords({ ...a, ...paid }, eur, paid.limit) : null;
     return words && id === takesOver ? `${words}, will be used` : words;
   };
   const what = hasBots ? (onPick ? 'agent or bot' : 'bot') : 'agent';

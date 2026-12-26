@@ -371,6 +371,16 @@ describe('BrainJobRunner', () => {
       expect(pictures.waitsFor).toBe('today');
     });
 
+    it('waits while its agent is at the limit of the plan', async () => {
+      let stop: BudgetStop | null = 'plan';
+      const r = runner({ budgetStops: () => stop });
+      const job = r.enqueue('b1', 'digest');
+      expect(job.waitsFor).toBe('plan');
+      stop = null;
+      r.roomChanged();
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+
     it('starts what waited once a second model is chosen', async () => {
       let second: { of: string; by: string } | null = null;
       const r = runner({ budgetStops: () => 'month', second: () => second });

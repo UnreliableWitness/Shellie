@@ -179,7 +179,7 @@ it('gives a brain a second model, kept only when it answers', async () => {
     },
   });
   const l = await lane('Brain Shop');
-  expect(l).toHaveTextContent('It waits when this budget is used.');
+  expect(l).toHaveTextContent('It waits when this budget or plan is used.');
   await userEvent.click(inLane(l, /^Add a second/));
   await userEvent.click(inLane(l, 'OpenCode'));
   await userEvent.click(inLane(l, 'openai/gpt-6'));
@@ -312,4 +312,33 @@ it('lights no bot that will not run: switched off here, or a second that cannot 
   const off = await lane('Wiki keeper');
   expect(lit(off)).toBeNull();
   expect(off).toHaveTextContent('Switched off here');
+});
+
+it('says that a plan is at its limit, and moves tasks and a bot on while the budget has room', async () => {
+  const limits = [
+    {
+      agent: 'claude' as const,
+      model: null,
+      at: '',
+      until: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  ];
+  show({
+    settings: { taskOrder: [OPUS, ASTRA] },
+    bots: [{ hold: { why: 'plan-limit', reason: null } }],
+    botSettings: { seconds: { triage: 'openai/gpt-6' } },
+    api: {
+      'agents:room': () => ({
+        ...bothHaveRoom,
+        order: [OPUS, ASTRA],
+        limits,
+      }),
+    },
+  });
+  const l = await lane('Tasks');
+  expect(l).toHaveTextContent('At its plan’s limit until');
+  expect(lit(l)).toContain('GPT-6.3-Astra');
+  const bot = await lane('Triage');
+  expect(bot).toHaveTextContent('At its plan’s limit until');
+  expect(lit(bot)).toContain('gpt-6');
 });
