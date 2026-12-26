@@ -14,8 +14,13 @@ export type BudgetToday = {
   todayEur: number;
   /** What is left of today's share, never below 0. */
   leftEur: number;
-  /** `reading`: the usage was not read yet, so the amounts say nothing. `low`: 80% of the share is used. */
-  state: 'reading' | 'room' | 'low' | 'used';
+  /** Some of this month's use has no price, so more is used than the amounts say. */
+  unpriced: boolean;
+  /**
+   * `reading`: the usage was not read since the app started, so the amounts say nothing. `low`: 80% of the share is
+   * used. `used`: all of it, and tomorrow has a new one. `over`: the month's budget is used up.
+   */
+  state: 'reading' | 'room' | 'low' | 'used' | 'over';
 };
 
 /** Less than this shows as €0.00. */
@@ -25,6 +30,8 @@ const HALF_A_CENT = 0.005;
 export function budgetToday(
   vendor: Vendor,
   view: BudgetView,
+  /** The usage was read since the app started: what was kept from before misses what ran in between. */
+  read: boolean,
 ): BudgetToday | null {
   if (view.budgetEur === null || view.todayAllowanceEur === null) return null;
   const shareEur = view.todayAllowanceEur;
@@ -37,12 +44,15 @@ export function budgetToday(
     shareEur,
     todayEur: view.todayEur,
     leftEur,
-    state: !view.scanned
+    unpriced: view.unpriced.length > 0,
+    state: !read
       ? 'reading'
-      : leftEur < HALF_A_CENT
-        ? 'used'
-        : view.todayEur >= shareEur * 0.8
-          ? 'low'
-          : 'room',
+      : view.spentEur >= view.budgetEur
+        ? 'over'
+        : leftEur < HALF_A_CENT
+          ? 'used'
+          : view.todayEur >= shareEur * 0.8
+            ? 'low'
+            : 'room',
   };
 }

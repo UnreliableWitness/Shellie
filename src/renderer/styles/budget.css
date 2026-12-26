@@ -14,7 +14,8 @@
 .budget-bar.is-low > i {
   background: var(--warn);
 }
-.budget-bar.is-used > i {
+.budget-bar.is-used > i,
+.budget-bar.is-over > i {
   background: var(--red);
 }
 .nav-budget-left,
@@ -25,14 +26,18 @@
   color: var(--muted);
 }
 .nav-budget-left {
+  min-width: 58px;
   text-align: right;
+  white-space: nowrap;
 }
 .nav-budget-left.is-low,
 .today-budget-left.is-low {
   color: var(--warn);
 }
 .nav-budget-left.is-used,
-.today-budget-left.is-used {
+.nav-budget-left.is-over,
+.today-budget-left.is-used,
+.today-budget-left.is-over {
   color: var(--red);
 }
 .nav-budgets {
@@ -53,7 +58,7 @@
 }
 .nav-budget {
   display: grid;
-  grid-template-columns: 52px minmax(20px, 1fr) 58px;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
 }
@@ -92,6 +97,9 @@
   .today-budget > :nth-child(5) {
     grid-column: 2 / -1;
   }
+}
+.today-budget-note {
+  grid-column: 2 / -1;
 }
 .today-budget-name {
   font-weight: 600;

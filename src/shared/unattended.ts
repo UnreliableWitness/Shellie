@@ -78,7 +78,7 @@ const isUnattended = (r: CostRecord): boolean =>
 export function unattendedView(o: {
   now: Date;
   records: Iterable<CostRecord>;
-  /** Each budget in their current period. */
+  /** Each budget in its current period. */
   budgets: Record<
     Vendor,
     { view: BudgetView; company: boolean; goesOn: boolean }

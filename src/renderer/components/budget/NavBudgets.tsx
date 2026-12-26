@@ -11,7 +11,9 @@ const words = (b: BudgetToday): string =>
     ? 'reading…'
     : b.state === 'used'
       ? 'used'
-      : eur(b.leftEur);
+      : b.state === 'over'
+        ? 'month used'
+        : eur(b.leftEur);
 
 /** What is left today of each monthly budget, always in view at the foot of the left bar. */
 export function NavBudgets({ rail }: { rail: boolean }) {

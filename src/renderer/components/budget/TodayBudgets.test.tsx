@@ -19,6 +19,7 @@ const claude: BudgetToday = {
   shareEur: 4,
   todayEur: 1,
   leftEur: 3,
+  unpriced: false,
   state: 'room',
 };
 afterEach(cleanup);
@@ -78,5 +79,28 @@ describe('TodayBudgets', () => {
       kind: 'settings',
       section: 'budgets',
     });
+  });
+
+  it('says that the month is used up, without a share of nothing', async () => {
+    installFakeApi({
+      'budget:today': () => [
+        { ...claude, spentEur: 151, shareEur: 0, leftEur: 0, state: 'over' },
+      ],
+    });
+    render(<TodayBudgets />);
+    const row = await screen.findByRole('listitem', { name: 'Claude budget' });
+    expect(row).toHaveTextContent('This month’s budget is used');
+    expect(row).not.toHaveTextContent('of €0.00');
+    expect(within(row).getByText(/^month/)).toHaveClass('text-red');
+  });
+
+  it('marks a month on pace to go over, and use without a price', async () => {
+    installFakeApi({
+      'budget:today': () => [{ ...claude, forecastEur: 210, unpriced: true }],
+    });
+    render(<TodayBudgets />);
+    const row = await screen.findByRole('listitem', { name: 'Claude budget' });
+    expect(within(row).getByText(/^month/)).toHaveClass('text-warn');
+    expect(row).toHaveTextContent('Some use has no price, so more is used.');
   });
 });

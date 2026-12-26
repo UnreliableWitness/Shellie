@@ -23,7 +23,9 @@ function Row({ budget: b }: { budget: BudgetToday }) {
         aria-valuetext={
           reading
             ? 'Reading the usage'
-            : `${eur(b.todayEur)} of ${eur(b.shareEur)}`
+            : b.state === 'over'
+              ? 'This month’s budget is used'
+              : `${eur(b.todayEur)} of ${eur(b.shareEur)}`
         }
       >
         <BudgetBar budget={b} />
@@ -33,17 +35,34 @@ function Row({ budget: b }: { budget: BudgetToday }) {
       ) : (
         <>
           <span className={`today-budget-left is-${b.state}`}>
-            {b.state === 'used'
-              ? 'Today’s share is used'
-              : `${eur(b.leftEur)} left today`}
+            {b.state === 'over'
+              ? 'This month’s budget is used'
+              : b.state === 'used'
+                ? 'Today’s share is used'
+                : `${eur(b.leftEur)} left today`}
           </span>
           <span className="muted">
-            {`${eur(b.todayEur)} of ${eur(b.shareEur)}`}
+            {b.state === 'over'
+              ? `${eur(b.todayEur)} today`
+              : `${eur(b.todayEur)} of ${eur(b.shareEur)}`}
           </span>
-          <span className="muted">
+          <span
+            className={
+              b.state === 'over'
+                ? 'text-red'
+                : b.forecastEur !== null && b.forecastEur > b.budgetEur
+                  ? 'text-warn'
+                  : 'muted'
+            }
+          >
             {`month ${eur(b.spentEur)} of ${eur(b.budgetEur)}`}
             {b.forecastEur !== null && `, on pace for ${eur(b.forecastEur)}`}
           </span>
+          {b.unpriced && (
+            <span className="today-budget-note muted small">
+              Some use has no price, so more is used.
+            </span>
+          )}
         </>
       )}
     </li>

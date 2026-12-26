@@ -1555,19 +1555,12 @@ describe('handlers: usage', () => {
     expect(view).toHaveBeenCalledWith('copilot', -1);
   });
 
-  it('gets today’s share of each budget that has an amount', async () => {
-    const view = vi.fn((vendor: string) => ({
-      budgetEur: vendor === 'openai' ? 100 : null,
-      spentEur: 10,
-      forecastEur: null,
-      todayAllowanceEur: 4,
-      todayEur: 1,
-      scanned: true,
-    }));
-    const hx = await harness(undefined, { budget: { view } as never });
-    expect(await hx.h['budget:today']()).toEqual([
-      expect.objectContaining({ vendor: 'openai', leftEur: 3 }),
-    ]);
+  it('gets today’s share of the budgets', async () => {
+    const today = [{ vendor: 'openai', leftEur: 3 }];
+    const hx = await harness(undefined, {
+      budget: { today: () => today } as never,
+    });
+    expect(await hx.h['budget:today']()).toEqual(today);
   });
 
   it('reports the app version', async () => {

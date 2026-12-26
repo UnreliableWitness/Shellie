@@ -6,6 +6,7 @@ import type {
 } from '../../shared/budget';
 import { budgetMonth, BUDGETS, dayKey, VENDORS } from '../../shared/budget';
 import { type BudgetView, budgetView } from '../../shared/budgetView';
+import { type BudgetToday, budgetToday } from '../../shared/budgetToday';
 import type { Task } from '../../shared/types';
 import { eur } from '../../shared/text';
 import { taskWorkspaces } from '../../shared/workspaces';
@@ -44,7 +45,7 @@ const label = modelLabeler(OFFICIAL_RATES);
 export class BudgetService {
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  /** The day of the last pass. */
+  /** The day of the last pass; null until one succeeded since the app started. */
   private day: string | null = null;
   constructor(private readonly d: BudgetServiceDeps) {}
 
@@ -104,8 +105,8 @@ export class BudgetService {
         this.d.telemetry?.(vendor, kind);
       }
     }
-    // Each day has its own share of the budget, also when nothing was used since.
-    const newDay = this.day !== null && this.day !== dayKey(now);
+    // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
+    const newDay = this.day !== dayKey(now);
     this.day = dayKey(now);
     if (changed || newDay) this.d.changed();
   }
@@ -128,6 +129,13 @@ export class BudgetService {
       scanned: f.scanned,
       label,
     });
+  }
+
+  /** What is left today of each budget that has an amount. */
+  today(): BudgetToday[] {
+    return VENDORS.flatMap(
+      (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
+    );
   }
 
   start(intervalMs = 30_000) {

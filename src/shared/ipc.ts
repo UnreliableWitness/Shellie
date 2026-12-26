@@ -2376,7 +2376,7 @@ export type Events = {
   'home:updated': HomeSnapshot;
   /** A pulse refresh changed something. */
   'pulse:changed': PulseSnapshot;
-  /** The budget numbers changed (Claude or Copilot). */
+  /** The budget numbers changed, or a new day began. */
   'budget:changed': Record<string, never>;
   /** The cost ledger stored new or changed records (a pass, a price change). */
   'ledger:changed': Record<string, never>;

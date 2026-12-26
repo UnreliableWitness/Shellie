@@ -4,7 +4,7 @@ import type { BudgetToday } from '../../../shared/budgetToday';
 export const usedPct = (b: BudgetToday): number =>
   b.state === 'reading'
     ? 0
-    : b.state === 'used'
+    : b.state === 'used' || b.state === 'over'
       ? 100
       : Math.min(100, Math.round((100 * b.todayEur) / b.shareEur));
 

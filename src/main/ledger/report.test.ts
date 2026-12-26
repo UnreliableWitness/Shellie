@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Attribution, CostRecord } from '../../shared/ledger';
+import {
+  defaultBudgetSettings,
+  storedVendorOf,
+  VENDORS,
+} from '../../shared/budget';
+import { budgetView } from '../../shared/budgetView';
 import type { CostReportRow } from '../../shared/costReport';
 import type { PeriodTime } from '../../shared/time';
 import { costReport, kindOf, reportCsv, requestsCsv } from './report';
@@ -105,6 +111,53 @@ describe('costReport', () => {
       ['acme', 19, 2, 4],
       ['fab', 7, 1, 2],
     ]);
+  });
+
+  it('costs what the four budgets hold together: no euro is in two of them, or in none', () => {
+    const a = task('t1', 'acme', 'Shop', 412);
+    const oc = (provider: string, eur: number) =>
+      r(a, eur, {
+        tool: 'opencode',
+        provider,
+        vendor: storedVendorOf({ tool: 'opencode', provider }),
+      });
+    const all = [
+      r(a, 1),
+      r(a, 2, {
+        tool: 'copilot-cli',
+        provider: 'github-copilot',
+        vendor: 'copilot',
+      }),
+      oc('anthropic', 4),
+      oc('github-copilot', 8),
+      oc('openai', 16),
+      oc('zai', 32),
+    ];
+    const inBudgets = VENDORS.map(
+      (vendor) =>
+        budgetView({
+          days: {
+            '2026-11-10': all.map((x) => ({
+              ...x,
+              inShellie: true,
+              requests: 1,
+            })),
+          },
+          vendor,
+          settings: defaultBudgetSettings(),
+          now: new Date(2026, 10, 20),
+          monthOffset: 0,
+          fired: [],
+          sources: { claudeCode: true, openCode: true },
+        }).spentEur,
+    );
+    expect(inBudgets).toEqual([5, 10, 16, 32]);
+    const rep = costReport(
+      all,
+      { ...nov, groupBy: 'customer', billableOnly: true },
+      names,
+    );
+    expect(inBudgets.reduce((x, y) => x + y)).toBe(rep.totals.costEur);
   });
 
   it('opens a customer to its projects, a project to its work items, a work item to its tasks', () => {

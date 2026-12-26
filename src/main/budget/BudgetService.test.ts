@@ -45,13 +45,16 @@ async function setup(
     extra?: () => BudgetRecord[];
     forecastAlert?: boolean;
     now?: () => Date;
+    store?: BudgetStore;
   } = {},
 ) {
-  const store = new BudgetStore(
-    path.join(mkdtempSync(path.join(os.tmpdir(), 'bsv-')), 'budget.json'),
-    () => [opus],
-  );
-  await store.load();
+  const store =
+    o.store ??
+    new BudgetStore(
+      path.join(mkdtempSync(path.join(os.tmpdir(), 'bsv-')), 'budget.json'),
+      () => [opus],
+    );
+  if (!o.store) await store.load();
   const notify = vi.fn();
   const changed = vi.fn();
   const telemetry = vi.fn();
@@ -167,6 +170,19 @@ describe('BudgetService', () => {
     };
     await svc.pass();
     expect(store.value.openCodeCursor).toBe(42);
+  });
+
+  it('says today is being read until the first pass since the start, also with a kept file', async () => {
+    const first = await setup([rec('m1')], 100);
+    await first.svc.pass();
+    // A new start on the same file, with nothing new to read.
+    const again = await setup([], 100, { store: first.store });
+    expect(again.svc.today()).toMatchObject([
+      { vendor: 'claude', state: 'reading' },
+    ]);
+    await again.svc.pass();
+    expect(again.svc.today()[0]?.state).not.toBe('reading');
+    expect(again.changed).toHaveBeenCalledTimes(1);
   });
 
   it('reports a new day, without new usage: each day has its own share', async () => {

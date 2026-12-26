@@ -3,7 +3,7 @@ import type { AgentTool } from './agentTools';
 import { dayKey } from './time';
 
 export const BudgetSettingsSchema = z.object({
-  /** The monthly budget in EUR ; null means no budget (spend shown, no alerts). */
+  /** The monthly budget in EUR; null means no budget (spend shown, no alerts). */
   monthlyEur: z.number().positive().nullable(),
   /** Day of the month the budget resets on (1-28). */
   monthStartDay: z.number().int().min(1).max(28),

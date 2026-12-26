@@ -13,6 +13,7 @@ const today = (o: Partial<BudgetToday>): BudgetToday => ({
   shareEur: 4,
   todayEur: 1,
   leftEur: 3,
+  unpriced: false,
   state: 'room',
   ...o,
 });
@@ -68,5 +69,17 @@ describe('NavBudgets', () => {
     left = 1;
     a.emit('budget:changed', {} as never);
     expect(await screen.findByText('€1.00')).toBeInTheDocument();
+  });
+
+  it('says that the month is used up, not only the day', async () => {
+    installFakeApi({
+      'budget:today': () => [today({ leftEur: 0, state: 'over' })],
+    });
+    render(<NavBudgets rail={false} />);
+    expect(
+      await screen.findByRole('button', {
+        name: 'Left today: Claude month used',
+      }),
+    ).toHaveTextContent('month used');
   });
 });
