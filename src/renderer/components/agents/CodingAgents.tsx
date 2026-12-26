@@ -7,21 +7,28 @@ import {
   isAgentKind,
 } from '../../../shared/agents';
 import {
+  choicePatch,
   firstAgent,
   modelOf,
   roleOf,
   type TaskChoice,
   taskLine,
 } from '../../../shared/agentRoles';
+import { BOT_AGENTS, type BotAgent } from '../../../shared/agentModel';
 import type { RoomToday } from '../../../shared/roomToday';
-import type { SetupCheck, SetupFix, SetupStep } from '../../../shared/setup';
+import {
+  type AgentStand,
+  agentStand,
+  type SetupCheck,
+  type SetupFix,
+  type SetupStep,
+} from '../../../shared/setup';
 import { stepLabel, taskModelName } from '../../../shared/taskOrder';
 import { agentsCheckedPatch } from '../../agentsPretick';
 import { api, saveSettings, tryInvoke } from '../../api';
 import { useRoomToday } from '../../hooks/useRoomToday';
 import { useStore } from '../../store';
-import { useAgents } from '../models/ModelChoice';
-import { type TaskModels, useTaskModels } from '../models/taskModels';
+import { useSectionHidden } from '../settings/SettingRow';
 import { useLineFix } from '../setup/SetupList';
 import { SetupTerminal } from '../setup/SetupTerminal';
 import { useSetup } from '../setup/useSetup';
@@ -30,24 +37,16 @@ import { Failed, Loading } from '../ui/LoadState';
 import { AgentEdit, type ChangeTasks, words } from './AgentEdit';
 import { useWorkers } from './useWorkers';
 
-/** `unsure`: it is here, and nobody can say whether it is signed in. `unknown`: not even whether it is here. */
-type Stand = 'ready' | 'unsure' | 'signed-out' | 'missing' | 'unknown';
-
-function standOf(c: SetupCheck | undefined): Stand {
-  if (!c || c.state === 'missing') return 'missing';
-  if (c.state === 'ok') return 'ready';
-  if (c.state === 'signed-out') return 'signed-out';
-  return c.detail === null ? 'unknown' : 'unsure';
-}
-
-const STAND: Record<Stand, string> = {
+const STAND: Record<AgentStand, string> = {
   ready: 'Ready',
   unsure: 'On this computer, sign-in not checked',
   'signed-out': 'Not signed in',
   missing: 'Not on this computer',
   unknown: 'Could not check',
 };
-const isHere = (s: Stand) => s === 'ready' || s === 'unsure';
+const isBotAgent = (id: AgentId): id is BotAgent =>
+  (BOT_AGENTS as readonly AgentId[]).includes(id);
+const isHere = (s: AgentStand) => s === 'ready' || s === 'unsure';
 
 /** "New tasks go to Claude Code · Opus, then Codex". */
 function TopLine({
@@ -57,7 +56,7 @@ function TopLine({
 }: {
   room: RoomToday | null;
   choice: TaskChoice;
-  stands: Record<AgentId, Stand>;
+  stands: Record<AgentId, AgentStand>;
 }) {
   const go = useStore((s) => s.go);
   const line = taskLine(room, choice);
@@ -176,11 +175,7 @@ function AgentSteps({
         {!here && way}
       </Step>
       <Step n={2} title="Sign in" done={false} now={here}>
-        <p className="muted">
-          {check.id === 'opencode'
-            ? 'Pick a provider and sign in, in OpenCode’s own window.'
-            : 'With your own account, in the browser.'}
-        </p>
+        <p className="muted">{AGENTS[check.id].signInHint}</p>
         {here && way}
       </Step>
       <Step n={3} title="Say what it does" done={false} now={false}>
@@ -224,9 +219,8 @@ export function CodingAgents() {
   const last = useRef(read);
   if (read) last.current = read;
   const room = last.current;
-  const { listed } = useAgents(report?.checkedAt);
-  const models: TaskModels = useTaskModels(listed, report?.checkedAt);
-  const workers = useWorkers();
+  // Settings keeps every section on the page: what bots run on is read only while this one is seen.
+  const workers = useWorkers(!useSectionHidden());
   const [open, setOpen] = useState<AgentId | null>(null);
 
   // The first time, the agent that is there goes first by itself. Once only, also when nobody could look.
@@ -250,11 +244,7 @@ export function CodingAgents() {
     const saved = await tryInvoke(
       () =>
         saveSettings((fresh) => {
-          const { defaultTerminals, taskOrder, agentModels } = next(
-            taskLine(room, fresh),
-            fresh,
-          );
-          return { defaultTerminals, taskOrder, agentModels };
+          return choicePatch(next(taskLine(room, fresh), fresh));
         }),
       notify,
       'The change was not saved.',
@@ -265,8 +255,8 @@ export function CodingAgents() {
 
   const checks = report?.checks ?? [];
   const stands = Object.fromEntries(
-    AGENT_IDS.map((id) => [id, standOf(checks.find((c) => c.id === id))]),
-  ) as Record<AgentId, Stand>;
+    AGENT_IDS.map((id) => [id, agentStand(checks.find((c) => c.id === id))]),
+  ) as Record<AgentId, AgentStand>;
 
   const { run } = fix;
 
@@ -302,7 +292,14 @@ export function CodingAgents() {
     const here = isHere(stand);
     const isOpen = open === id;
     const check = checks.find((c) => c.id === id);
-    const runs = id === 'claude' || id === 'opencode' ? workers[id] : null;
+    const runs = isBotAgent(id) ? workers[id] : null;
+    const verb = isOpen
+      ? 'Close'
+      : here
+        ? 'Change'
+        : stand === 'missing'
+          ? 'Add'
+          : 'Sign in';
     const does = here
       ? doesWords(room, settings, id)
       : stand === 'signed-out'
@@ -359,16 +356,10 @@ export function CodingAgents() {
                 stand === 'signed-out' && !isOpen ? 'btn btn-primary' : 'btn'
               }
               aria-expanded={isOpen}
-              aria-label={`${isOpen ? 'Close' : here ? 'Change' : stand === 'missing' ? 'Add' : 'Sign in to'} ${AGENT_LABELS[id]}`}
+              aria-label={`${verb === 'Sign in' ? 'Sign in to' : verb} ${AGENT_LABELS[id]}`}
               onClick={() => setOpen(isOpen ? null : id)}
             >
-              {isOpen
-                ? 'Close'
-                : here
-                  ? 'Change'
-                  : stand === 'missing'
-                    ? 'Add'
-                    : 'Sign in'}
+              {verb}
             </button>
           )}
         </div>
@@ -388,7 +379,7 @@ export function CodingAgents() {
             id={id}
             room={room}
             choice={settings}
-            models={models}
+            fresh={report.checkedAt}
             workers={runs}
             onChange={change}
             busy={fix.busy}

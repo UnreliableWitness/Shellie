@@ -100,10 +100,7 @@ export async function startTaskFor(
     return undefined;
   }
   const { taskOrder, agentModels } = settings;
-  const model =
-    agent &&
-    (pickedModel(room, taskOrder, agent) ??
-      openModels({}, taskOrder, agentModels)[agent]);
+  const model = agent && pickedModel(room, taskOrder, agent, agentModels);
   const { tabs, moved, noRoom, models } = agent
     ? {
         tabs: onlyAgent(agent, settings.defaultTerminals.shell),

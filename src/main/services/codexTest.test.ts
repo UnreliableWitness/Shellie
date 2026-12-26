@@ -69,6 +69,11 @@ it('has words for silence, a missing program and a test that takes too long', as
   ).toEqual({ message: 'Codex was not found' });
   expect(
     await ask(async () => {
+      throw Object.assign(new Error('spawn codex'), { code: 'ENOENT' });
+    }),
+  ).toEqual({ message: 'Codex was not found' });
+  expect(
+    await ask(async () => {
       throw new Error('timed out after 120 s');
     }),
   ).toEqual({ message: 'The test timed out' });

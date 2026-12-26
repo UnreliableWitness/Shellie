@@ -31,6 +31,14 @@ export type AgentCard = {
   briefed: boolean;
   /** How it says that it works, waits or is done: `terminal` (OSC 7501), `plugin` (Shellie's own), or only the bell. */
   signals: 'terminal' | 'plugin' | 'bell';
+  /** How a person signs in to it, before the first time. */
+  signInHint: string;
+  /** The button that signs in once more. */
+  signInAgain: string;
+  /** What it is paid from, where that is no single budget. */
+  paidFrom?: string;
+  /** What is worth knowing before a task runs on it. */
+  note?: string;
   /** The command that goes on with a session; null when a recorded session cannot be gone on with. */
   resume: ((sessionId: string) => string) | null;
 };
@@ -53,6 +61,8 @@ export const AGENTS = {
     setupFlag: 'startClaude',
     countedBy: 'Per task, via OpenTelemetry',
     briefed: true,
+    signInHint: 'With your own account, in the browser.',
+    signInAgain: 'Sign in again',
     signals: 'terminal',
     resume: (id) => `claude --resume ${id}`,
   },
@@ -69,6 +79,8 @@ export const AGENTS = {
     setupFlag: 'openCopilot',
     countedBy: 'Per task, via its log',
     briefed: false,
+    signInHint: 'With your own account, in the browser.',
+    signInAgain: 'Sign in again',
     signals: 'bell',
     resume: null,
   },
@@ -85,6 +97,9 @@ export const AGENTS = {
     setupFlag: 'openOpencode',
     countedBy: 'Per task, from its database',
     briefed: true,
+    signInHint: 'Pick a provider and sign in, in OpenCode’s own window.',
+    signInAgain: 'Add a provider',
+    paidFrom: 'The budget of the provider its model comes from.',
     signals: 'plugin',
     resume: (id) => `opencode --session ${id}`,
   },
@@ -101,6 +116,9 @@ export const AGENTS = {
     setupFlag: 'openCodex',
     countedBy: 'Per task, from its session files',
     briefed: true,
+    signInHint: 'With your own account, in the browser.',
+    signInAgain: 'Sign in again',
+    note: 'In a task it cannot read secret files, so full access becomes the normal level there.',
     signals: 'terminal',
     // A session keeps the name of its task's permissions, which are gone with the task: name one that is always there.
     resume: (id) => `codex resume ${id} -c default_permissions=:workspace`,

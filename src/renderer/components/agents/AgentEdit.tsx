@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AGENTS, type AgentId } from '../../../shared/agents';
+import { AGENTS, agentCard, type AgentId } from '../../../shared/agents';
 import {
   type AgentRole,
   modelOf,
@@ -9,18 +9,21 @@ import {
   withModel,
   withRole,
 } from '../../../shared/agentRoles';
+import { BOT_AGENT_LABELS, BOT_AGENTS } from '../../../shared/bots';
 import { BUDGETS } from '../../../shared/budget';
 import { paidFrom, type RoomToday } from '../../../shared/roomToday';
-import { MAX_TASK_STEPS } from '../../../shared/taskOrder';
+import { MAX_TASK_STEPS, type TaskStep } from '../../../shared/taskOrder';
+import { andList } from '../../../shared/text';
 import { eur } from '../../format';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
 import {
   modelOptions,
   OWN_CHOICE,
-  type TaskModels,
+  useModelsOf,
   useModelTest,
 } from '../models/taskModels';
+import { ModelTestNote } from '../models/ModelTestNote';
 import { Choice } from '../order/StepEditor';
 
 /** Saves one change of the settings; false when that failed. */
@@ -33,9 +36,8 @@ type RoleCard = { role: AgentRole; name: string; text: string; off?: string };
 function roleCards(
   id: AgentId,
   room: RoomToday | null,
-  choice: TaskChoice,
+  line: TaskStep[],
 ): RoleCard[] {
-  const line = taskLine(room, choice);
   const { briefed } = AGENTS[id];
   const share = room?.share === true;
   const alone = line.every((s) => s.agent === id);
@@ -86,7 +88,7 @@ export function AgentEdit({
   id,
   room,
   choice,
-  models,
+  fresh,
   workers,
   onChange,
   onSignIn,
@@ -96,7 +98,8 @@ export function AgentEdit({
   id: AgentId;
   room: RoomToday | null;
   choice: TaskChoice;
-  models: TaskModels;
+  /** Another value reads its models again: it may be signed in to more. */
+  fresh: string;
   /** The brains and bots on it; null when they cannot run on it. */
   workers: string[] | null;
   onChange: ChangeTasks;
@@ -112,7 +115,8 @@ export function AgentEdit({
   const role = roleOf(line, choice.defaultTerminals, id);
   const model = modelOf(line, choice, id);
   const paid = room && paidFrom(room, { agent: id, model });
-  const list = models[id];
+  const list = useModelsOf(id, fresh);
+  const card = agentCard(id);
 
   const pickRole = (next: AgentRole) => {
     if (next === role) return;
@@ -137,7 +141,7 @@ export function AgentEdit({
     <div className="agent-edit" role="group" aria-label={`Change ${tab}`}>
       <Fact name="For new tasks">
         <div className="agent-roles" role="group" aria-label="For new tasks">
-          {roleCards(id, room, choice).map((r) => (
+          {roleCards(id, room, line).map((r) => (
             <button
               key={r.role}
               type="button"
@@ -163,33 +167,20 @@ export function AgentEdit({
             busy={testing !== null}
             onPick={pickModel}
           />
-          <p
-            role="status"
-            className={
-              said && !testing
-                ? said.ok
-                  ? 'small text-green'
-                  : 'small text-warn'
-                : 'small muted'
-            }
-          >
-            {testing
-              ? `Trying ${testing} with one short question…`
-              : said
-                ? said.text
-                : list === undefined
-                  ? 'Reading the models…'
-                  : list === null
-                    ? `${tab}’s models could not be read. Start it once, then look again.`
-                    : 'A model you pick is tried with one short question, and kept only when it answers.'}
-          </p>
+          <ModelTestNote testing={testing} said={said}>
+            {list === undefined
+              ? 'Reading the models…'
+              : list === null
+                ? `${tab}’s models could not be read. Start it once, then look again.`
+                : 'A model you pick is tried with one short question, and kept only when it answers.'}
+          </ModelTestNote>
         </div>
       ) : (
         <Fact name="Model">It picks its model itself.</Fact>
       )}
       <Fact name="Bots and brains">
         {workers === null ? (
-          `Not with ${tab}: they run on Claude Code or OpenCode.`
+          `Not with ${tab}: they run on ${BOT_AGENTS.map((a) => BOT_AGENT_LABELS[a]).join(' or ')}.`
         ) : (
           <>
             {workers.length > 0 ? `${words(workers)}. ` : 'None on it now. '}
@@ -215,19 +206,12 @@ export function AgentEdit({
               Budgets
             </button>
           </>
-        ) : id === 'opencode' ? (
-          'The budget of the provider its model comes from.'
         ) : (
-          'Not known yet: it was not used here lately.'
+          (card.paidFrom ?? 'Not known yet: it was not used here lately.')
         )}
       </Fact>
       <Fact name="Cost counted">{AGENTS[id].countedBy}.</Fact>
-      {id === 'codex' && (
-        <Fact name="Good to know">
-          In a task it cannot read secret files, so full access becomes the
-          normal level there.
-        </Fact>
-      )}
+      {card.note && <Fact name="Good to know">{card.note}</Fact>}
       <div className="agent-foot">
         <button
           type="button"
@@ -235,7 +219,7 @@ export function AgentEdit({
           disabled={busy}
           onClick={onSignIn}
         >
-          {id === 'opencode' ? 'Add a provider' : 'Sign in again'}
+          {card.signInAgain}
         </button>
         <span className="small muted">Opens {tab}&rsquo;s own sign-in.</span>
         <button type="button" className="btn btn-primary" onClick={onClose}>
@@ -248,9 +232,6 @@ export function AgentEdit({
 
 /** "The brain Shellie, Triage and Wiki keeper". */
 export function words(names: string[]): string {
-  const all =
-    names.length < 2
-      ? (names[0] ?? '')
-      : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const all = andList(names);
   return all.charAt(0).toUpperCase() + all.slice(1);
 }

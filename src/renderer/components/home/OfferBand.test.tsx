@@ -7,6 +7,7 @@ import type { HomeSnapshot } from '../../../shared/home';
 import type { Connection, TaskView } from '../../../shared/types';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
 import { offerNow } from '../../home/offers';
+import { HomeScreen } from '../../screens/HomeScreen';
 import { useStore } from '../../store';
 import { botsView } from '../../test-helpers/botFixtures';
 import { viewOf } from '../../test-helpers/dreamFixtures';
@@ -117,17 +118,20 @@ describe('OfferBand', () => {
     };
   };
   let kept: AppSettings;
-  const show = (over: { bots?: BotsView } = {}) => {
+  const show = (over: { bots?: BotsView; page?: boolean } = {}) => {
     installFakeApi({
       'settings:get': () => kept,
       'settings:save': (next) => {
         kept = next as AppSettings;
         return kept;
       },
+      'home:get': () => snapshot,
       'dream:get': () => dreams,
       'bot:get': () => over.bots ?? bots,
     });
-    return render(<OfferBand snapshot={snapshot} />);
+    return render(
+      over.page ? <HomeScreen /> : <OfferBand snapshot={snapshot} />,
+    );
   };
   beforeEach(() => {
     kept = settings();
@@ -171,14 +175,15 @@ describe('OfferBand', () => {
   });
 
   it('waits until the first steps are done or put away', async () => {
-    useStore.setState({
-      settings: {
-        ...kept,
-        onboarding: { ...kept.onboarding, dismissedAt: null },
-      },
-    });
-    show();
-    await new Promise((r) => setTimeout(r, 50));
+    kept = { ...kept, onboarding: { ...kept.onboarding, dismissedAt: null } };
+    useStore.setState({ settings: kept });
+    show({ page: true });
+    await screen.findByRole('region', { name: 'Get started' });
     expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull();
+    // Put away: the offer takes its place.
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(
+      await screen.findByRole('button', { name: 'Not now' }),
+    ).toBeInTheDocument();
   });
 });

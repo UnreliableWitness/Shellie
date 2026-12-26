@@ -87,10 +87,13 @@ export function SetupTerminal({
                   className="btn btn-sm"
                   onClick={() =>
                     onRun(
-                      run.steps.slice(index).map(({ checkId: c, wayId }) => ({
-                        checkId: c,
-                        wayId,
-                      })),
+                      run.steps
+                        .slice(index)
+                        .map(({ checkId: c, wayId, again }) => ({
+                          checkId: c,
+                          wayId,
+                          ...(again ? { again } : {}),
+                        })),
                     )
                   }
                 >

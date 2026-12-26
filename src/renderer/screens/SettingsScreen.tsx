@@ -327,7 +327,10 @@ export function SettingsScreen() {
                 onSwitch={switchScope}
               />
               <div className="settings-scope" hidden={scope !== 'user'}>
-                <ShownCategory.Provider value={shownIn('user')}>
+                {/* '': on another tab none of these is seen. */}
+                <ShownCategory.Provider
+                  value={scope === 'user' ? shownIn('user') : ''}
+                >
                   <UserScope />
                 </ShownCategory.Provider>
               </div>

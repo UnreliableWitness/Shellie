@@ -5,25 +5,27 @@ import { useBrains } from '../../hooks/useBrains';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
 import { useStore } from '../../store';
 
-/** The brains and bots that run on each agent first, by name. */
-export function useWorkers(): Record<BotAgent, string[]> {
+/** The brains and bots that run on each agent first, by name. Each project's bots are read while `active`. */
+export function useWorkers(active: boolean): Record<BotAgent, string[]> {
   const brains = useBrains().filter((b) => !b.archived);
   const ids = useStore((s) => s.connections.map((c) => c.id).join(' '));
   const views = useLiveQuery(
-    () =>
-      Promise.all(
-        ids
-          .split(' ')
-          .filter(Boolean)
-          .map((id) =>
-            api()
-              .invoke('bot:get', id)
-              // One project that cannot be read hides only its own bots.
-              .catch(() => null),
-          ),
-      ),
+    active
+      ? () =>
+          Promise.all(
+            ids
+              .split(' ')
+              .filter(Boolean)
+              .map((id) =>
+                api()
+                  .invoke('bot:get', id)
+                  // One project that cannot be read hides only its own bots.
+                  .catch(() => null),
+              ),
+          )
+      : null,
     (refetch) => api().on('bot:changed', refetch),
-    [ids],
+    [ids, active],
     { throttleMs: 2000 },
   ).value;
   const all: { agent: BotAgent; name: string }[] = [

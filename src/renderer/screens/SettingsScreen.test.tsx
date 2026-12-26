@@ -889,6 +889,19 @@ describe('SettingsScreen', () => {
     expect(document.getElementById('computer')).toBeVisible();
   });
 
+  it('reads the bots of the projects only once Coding agents is seen', async () => {
+    const { calls } = installFakeApi();
+    useStore.setState({
+      connections: [conn('c1', 'Shop')],
+    });
+    render(<SettingsScreen />);
+    const asked = () => calls.filter((c) => c.channel === 'bot:get').length;
+    await openSection('About');
+    expect(asked()).toBe(0);
+    await openSection('Coding agents');
+    await waitFor(() => expect(asked()).toBe(1));
+  });
+
   it('search says where a setting that moved to another page is, and goes there', async () => {
     installFakeApi();
     render(<SettingsScreen />);

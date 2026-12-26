@@ -1,4 +1,9 @@
-import { firstAgent, taskLine, withRole } from '../../../shared/agentRoles';
+import {
+  choicePatch,
+  firstAgent,
+  taskLine,
+  withRole,
+} from '../../../shared/agentRoles';
 import { isAgentKind } from '../../../shared/agents';
 import {
   agentsHere,
@@ -33,13 +38,7 @@ export async function firstAgentAdded(state: SetupFixState): Promise<void> {
     await saveSettings((fresh) => {
       const first = firstAgent(fresh.defaultTerminals);
       if (first && here.includes(first)) return {};
-      const { defaultTerminals, taskOrder, agentModels } = withRole(
-        taskLine(null, fresh),
-        fresh,
-        id,
-        'first',
-      );
-      return { defaultTerminals, taskOrder, agentModels };
+      return choicePatch(withRole(taskLine(null, fresh), fresh, id, 'first'));
     });
   } catch (e) {
     console.error('[agents] the first agent was not put first', e);

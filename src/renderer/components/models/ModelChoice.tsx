@@ -18,9 +18,7 @@ import { useStore } from '../../store';
 const DEFAULT = 'default';
 
 /** OpenCode's own list (undefined while reading, null when it could not be read) and the agents on this computer. */
-export function useAgents(
-  /** Another value reads both again. */ fresh?: string,
-): {
+export function useAgents(): {
   listed: string[] | null | undefined;
   detected: AgentsDetected | null;
 } {
@@ -43,7 +41,7 @@ export function useAgents(
     return () => {
       live = false;
     };
-  }, [fresh]);
+  }, []);
   return { listed, detected };
 }
 

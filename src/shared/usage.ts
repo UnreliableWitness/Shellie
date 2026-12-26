@@ -88,7 +88,7 @@ export type UnpricedModel = {
 export const OFFICIAL_USD_TO_EUR = 0.92;
 
 /** What Home offers once, when it is of use. */
-const OFFER_IDS = ['dreaming', 'triage'] as const;
+export const OFFER_IDS = ['dreaming', 'triage'] as const;
 export type OfferId = (typeof OFFER_IDS)[number];
 
 const OnboardingSchema = z.object({
@@ -294,3 +294,10 @@ export type ReceiverStatus = {
   error: string | null;
   copilot: { records: number; unreadable: number };
 };
+
+/** The row of the port usage comes in on, in Settings. */
+export const USAGE_PORT_SECTION = 'user-cost-port';
+
+/** What to say while AI usage is not captured. */
+export const captureOffText = (error: string | null | undefined): string =>
+  `AI usage capture is off: ${error ?? 'the usage receiver is not running'}. Pick another port in Settings › This computer.`;

@@ -11,25 +11,41 @@ export const OWN_CHOICE = '';
 /** The models a task's agent can be given; undefined while read, null when the list cannot be read. */
 export type TaskModels = Partial<Record<AgentId, string[] | null>>;
 
-/** `listed`: OpenCode's, which the page reads for more than tasks. `fresh`: another value reads Codex's again. */
-export function useTaskModels(
-  listed: string[] | null | undefined,
+/** `listed`: OpenCode's, which the page reads for more than tasks. */
+export function useTaskModels(listed: string[] | null | undefined): TaskModels {
+  return {
+    claude: CLAUDE_TASK_MODELS,
+    codex: useModelsOf('codex'),
+    opencode: listed,
+  };
+}
+
+/** One agent's, read while its card is open. `fresh`: another value reads them again. */
+export function useModelsOf(
+  id: AgentId,
   fresh?: string,
-): TaskModels {
-  const [codex, setCodex] = useState<string[] | null | undefined>(undefined);
+): string[] | null | undefined {
+  const [read, setRead] = useState<string[] | null | undefined>(undefined);
   useEffect(() => {
+    const channel =
+      id === 'codex'
+        ? 'agents:codexModels'
+        : id === 'opencode'
+          ? 'agents:opencodeModels'
+          : null;
+    if (!channel) return;
     let live = true;
     api()
-      .invoke('agents:codexModels')
+      .invoke(channel)
       .then(
-        (m) => live && setCodex(m),
-        () => live && setCodex(null),
+        (m) => live && setRead(m),
+        () => live && setRead(null),
       );
     return () => {
       live = false;
     };
-  }, [fresh]);
-  return { claude: CLAUDE_TASK_MODELS, codex, opencode: listed };
+  }, [id, fresh]);
+  return id === 'claude' ? CLAUDE_TASK_MODELS : read;
 }
 
 /** The models to choose from, its own choice first. One in use that is not listed any more stays shown. */

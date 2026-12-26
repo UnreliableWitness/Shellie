@@ -234,6 +234,37 @@ it('signs in again although it is signed in', async () => {
   });
 });
 
+it('a second sign-in that failed is tried again as one', async () => {
+  const { calls, emit } = show();
+  await press(await open('Claude Code'), 'Sign in again');
+  act(() =>
+    emit('setup:fixState', {
+      running: false,
+      step: 1,
+      total: 1,
+      checkId: 'claude',
+      outcome: 'failed',
+      commandLine: 'claude auth login',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Try again' }),
+  );
+  const runs = calls.filter((c) => c.channel === 'setup:run');
+  expect(runs).toHaveLength(2);
+  expect(runs[1]).toEqual(runs[0]);
+});
+
+it('reads the models of an agent only once its card is open', async () => {
+  const { calls } = show();
+  const asked = () =>
+    calls.map((c) => c.channel).filter((c) => c.endsWith('Models'));
+  await row('Codex CLI');
+  expect(asked()).toEqual([]);
+  await open('Codex CLI');
+  expect(asked()).toEqual(['agents:codexModels']);
+});
+
 it('beside the list of this computer, only the list it was started in shows a run', async () => {
   const { emit } = show({
     also: <SetupList report={HERE} checking={false} onAgain={() => {}} />,

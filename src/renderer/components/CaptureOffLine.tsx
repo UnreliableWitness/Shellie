@@ -1,3 +1,4 @@
+import { USAGE_PORT_SECTION } from '../../shared/usage';
 import { useCaptureOff } from '../hooks/useReceiverStatus';
 import { useStore } from '../store';
 
@@ -15,7 +16,7 @@ export function CaptureOffLine() {
       <button
         type="button"
         className="btn btn-sm"
-        onClick={() => go({ kind: 'settings', section: 'user-cost-port' })}
+        onClick={() => go({ kind: 'settings', section: USAGE_PORT_SECTION })}
       >
         Open settings
       </button>

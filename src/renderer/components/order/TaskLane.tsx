@@ -1,3 +1,4 @@
+import { ModelTestNote } from '../models/ModelTestNote';
 import { useRef, useState } from 'react';
 import { type AgentId, AGENT_IDS, AGENTS } from '../../../shared/agents';
 import type { RoomToday } from '../../../shared/roomToday';
@@ -220,22 +221,7 @@ export function TaskLane({
           }
           onClose={() => setOpen(null)}
         >
-          {(testing || said) && (
-            <p
-              role="status"
-              className={
-                testing
-                  ? 'muted small'
-                  : said?.ok
-                    ? 'text-green small'
-                    : 'text-warn small'
-              }
-            >
-              {testing
-                ? `Trying ${testing} with one short question…`
-                : said?.text}
-            </p>
-          )}
+          {(testing || said) && <ModelTestNote testing={testing} said={said} />}
           {list === null && (
             <p className="muted small">
               {AGENTS[cur.agent].tab}&rsquo;s models could not be read, so it

@@ -5,7 +5,10 @@ import { SwitchedOffNotice } from '../components/dreams/SwitchedOffNotice';
 import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
-import { GetStartedBand } from '../components/home/GetStartedBand';
+import {
+  GetStartedBand,
+  useGetStarted,
+} from '../components/home/GetStartedBand';
 import { OfferBand } from '../components/home/OfferBand';
 import { PrBand } from '../components/home/PrBand';
 import { TodayBudgets } from '../components/budget/TodayBudgets';
@@ -37,6 +40,7 @@ export function HomeScreen() {
   const { snapshot: raw, refreshing, refresh, failed } = useHome();
   // Asked once for the page: My tasks and the side both show today.
   const today = useHomeStats('today');
+  const settingUp = useGetStarted();
   useClock(60_000);
   const connections = useStore((s) => s.connections);
   // A removed connection's rows stay in the cached snapshot until the next rebuild; show none of them.
@@ -111,10 +115,10 @@ export function HomeScreen() {
         }
       />
       <div className="home-bands">
-        <GetStartedBand />
+        {settingUp && <GetStartedBand />}
         <HomeDreamOff />
         <NeedsYouCard />
-        <OfferBand snapshot={snapshot} />
+        {!settingUp && <OfferBand snapshot={snapshot} />}
         <TodayBudgets />
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         {failed && snapshot && (

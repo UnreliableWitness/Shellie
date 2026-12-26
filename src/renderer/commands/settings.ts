@@ -1,3 +1,4 @@
+import { USAGE_PORT_SECTION } from '../../shared/usage';
 import { BUDGETS, VENDORS } from '../../shared/budget';
 import type { Screen, Store } from '../store';
 import { budgetFieldId } from '../components/budget/budgetField';
@@ -73,7 +74,7 @@ export const SETTINGS_PLACES: Place[] = [
     words: ['close', 'exit'],
   },
   {
-    section: 'user-cost-port',
+    section: USAGE_PORT_SECTION,
     title: 'Usage receiver port',
     words: ['OpenTelemetry', 'capture'],
   },

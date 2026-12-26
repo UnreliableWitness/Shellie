@@ -1,4 +1,5 @@
 import { codexModels } from '../services/codexModels';
+import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
 import { agentRoom } from '../budget/agentRoom';
@@ -5937,8 +5938,8 @@ export function createHandlers(s: Services): Handlers {
         if (!st.listening)
           s.broadcast('notice', {
             level: 'warn',
-            message: `AI usage capture is off: ${st.error}. Pick another port in Settings.`,
-            go: { kind: 'settings', section: 'user-cost-port' },
+            message: captureOffText(st.error),
+            go: { kind: 'settings', section: USAGE_PORT_SECTION },
           });
         else if (saved.receiverPort !== before.receiverPort)
           s.broadcast('notice', {

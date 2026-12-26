@@ -645,7 +645,7 @@ describe('Agents step state', () => {
 
 describe('Agents step page', () => {
   it('has the step strip and Continue goes to the next unfinished step', async () => {
-    useStore.setState({ screen: { kind: 'agents', from: 'get-started' } });
+    useStore.setState({ screen: { kind: 'agents' } });
     const { tracked } = installFakeApi();
     render(<Shell />);
     expect(screen.getByRole('list', { name: 'Setup steps' })).toBeTruthy();
@@ -664,7 +664,7 @@ describe('Agents step page', () => {
 
   it('Back returns to Get started', async () => {
     useStore.setState({
-      screen: { kind: 'agents', from: 'get-started' },
+      screen: { kind: 'agents' },
       previous: { kind: 'get-started' },
     });
     const { tracked } = installFakeApi();

@@ -181,7 +181,7 @@ function Line({
 }
 
 /** Where the coding agents are added and changed. */
-export const AGENTS_IN_SETTINGS = {
+const AGENTS_IN_SETTINGS = {
   kind: 'settings',
   section: AGENTS_SECTION,
 } as const;

@@ -14,7 +14,7 @@ import { chipState, sprintTotals, taskForItem } from '../../homeView';
 import { itemKey } from '../../../shared/itemKey';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
-import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
+import { categoryIn, useWorkItemTypes } from '../../workItemTypes';
 
 const MY_ITEMS = 5;
 
@@ -114,9 +114,7 @@ export function SprintBand({
 
   const iteration = sprint?.iteration ?? null;
   const categoryOf = (type: string, state: string) =>
-    types?.status === 'ok'
-      ? stateMeta(types.types.get(type.toLowerCase()), state)?.category
-      : undefined;
+    categoryIn(types, type, state);
   /** A finished or removed item: no task to start for it. */
   const completed = (type: string, state: string) => {
     const c = stateCategory(categoryOf(type, state), state);
