@@ -13,7 +13,7 @@ needs the same ones as their own sessions.
   have none.
 - **What it is told:** no push, no pull request and no change to the work item, also not with a tool; and no mail or message to
   people unless a way of working says so. The list of what the person allows names the servers. That OK is asked again
-  since `2026-12-26-implementer-works-by-the-ways.md`, which was not released yet, so nobody is asked twice.
+  (`2026-12-26-implementer-asks-for-servers.md`).
 
 ## Known gaps
 

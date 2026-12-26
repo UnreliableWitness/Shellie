@@ -16,7 +16,7 @@ import {
   botSeen,
   defaultBots,
   GRANT_BEFORE_BUILDS,
-  GRANT_BEFORE_SYSTEMS,
+  GRANT_BEFORE_SERVERS,
   readyBot,
 } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
@@ -2033,11 +2033,13 @@ describe('the Implementer', () => {
     });
 
     it('says that it now uses other systems, to who let it build before', async () => {
-      at({}, undefined, GRANT_BEFORE_SYSTEMS);
+      at({}, undefined, GRANT_BEFORE_SERVERS);
       render(<BotScreen botId="implementer" />);
       await asks();
       expect(
-        screen.getByText(/It now also uses other systems, as you do/),
+        screen.getByText(
+          /It now also uses other systems and your MCP servers, as you do/,
+        ),
       ).toBeVisible();
       expect(screen.queryByText(/It can now build as well/)).toBeNull();
     });

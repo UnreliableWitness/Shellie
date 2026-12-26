@@ -287,7 +287,7 @@ export function botGrant(
   const bot = typeof of === 'string' ? { kind: of } : of;
   if (bot.kind === 'implementer' && isOpencodeBot(model))
     return `${botGrant('implementer')}|opencode`;
-  if (bot.kind === 'implementer') return `${GRANT_BEFORE_SYSTEMS}|systems`;
+  if (bot.kind === 'implementer') return `${GRANT_BEFORE_SERVERS}|servers`;
   if (bot.kind !== 'custom')
     return `${bot.kind}:${BOT_KINDS[bot.kind].writes.join(',')}`;
   const b = blocksOf(bot);
@@ -300,11 +300,16 @@ export const GRANT_BEFORE_BUILDS = 'implementer:comment,tags';
 /** What a colleague accepted when it could build and was told to stay in its repositories: it builds on a new OK only. */
 export const GRANT_BEFORE_SYSTEMS = `implementer:${BOT_KINDS.implementer.writes.join(',')}`;
 
+/** What a colleague accepted when it used other systems, and not yet the MCP servers of their own sessions. */
+export const GRANT_BEFORE_SERVERS = `${GRANT_BEFORE_SYSTEMS}|systems`;
+
 /** The older OKs on which the Implementer still checks and asks. */
 const EARLIER_GRANTS: readonly string[] = [
   GRANT_BEFORE_BUILDS,
   GRANT_BEFORE_SYSTEMS,
   `${GRANT_BEFORE_SYSTEMS}|opencode`,
+  GRANT_BEFORE_SERVERS,
+  `${GRANT_BEFORE_SERVERS}|opencode`,
 ];
 
 /**
@@ -974,7 +979,7 @@ const accepts = (s: BotsSettings, b: BotPage): boolean =>
 
 /**
  * Whether the colleague's OK also covers building. One given before the bot could build, or before it used other
- * systems, does not: with it the bot goes
+ * systems or the person's MCP servers, does not: with it the bot goes
  * on checking and asking, and its page asks again. Nor does one for Claude Code cover OpenCode. `model`: of the build,
  * when it is not the bot's of now.
  */
