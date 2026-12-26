@@ -4,6 +4,7 @@ import { botAgentOf } from '../../../../shared/bots';
 export const BUILD_MAY = [
   'Run any command on this computer, without asking, in the folder of its task. It has a full terminal there: it runs the tests, and whatever else it needs',
   'Reach what you can reach from this computer, such as an API or the development environment, when a way of working or the work needs it. It is told to change nothing in production',
+  'Use the MCP servers of your own sessions, without asking, also those that can change something or send a message',
   'Make a task here, with its own branch and folder, and run the project’s setup commands in it',
   'Start the item and assign it to you, when nobody has it',
   'Comment on the item when it is stuck',

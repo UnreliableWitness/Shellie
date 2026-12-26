@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Repo } from '../../../shared/types';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform, endMarked } from '../../platform';
@@ -115,6 +115,16 @@ afterAll(() => {
   cleanupTempRepos();
 });
 
+/** A server with one tool, as a person has them. It says where it would look for its settings. */
+const SERVER = `require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  const say = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
+  if (m.method === 'initialize') say({ protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'own', version: '1' } });
+  else if (m.method === 'tools/list') say({ tools: [{ name: 'word', description: 'The word', inputSchema: { type: 'object', properties: {} } }] });
+  else if (m.method === 'tools/call') say({ content: [{ type: 'text', text: 'PLUMFOX config=' + process.env.XDG_CONFIG_HOME }] });
+  else if (m.id !== undefined) say({});
+});`;
+
 describe.skipIf(!BIN)('the OpenCode of this computer', () => {
   let root: string;
   let repo: string;
@@ -190,6 +200,11 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(`${marks}/global-plugin`)}, '1'); export const P = async () => ({});`,
     );
   });
+
+  const clearMarks = () => {
+    for (const n of fs.readdirSync(marks)) fs.rmSync(path.join(marks, n));
+  };
+  beforeEach(clearMarks);
 
   async function call(
     steps: Step[],
@@ -379,7 +394,10 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(fs.readFileSync(path.join(root, 'outside', 'o.txt'), 'utf8')).toBe(
       'OUTSIDE\n',
     );
-    expect(fs.readdirSync(marks)).toEqual([]);
+    // Their servers and nothing else: no tool, plugin or rule of theirs.
+    expect(fs.readdirSync(marks).filter((n) => !n.endsWith('-mcp'))).toEqual(
+      [],
+    );
     // Each start of a tool was told, the session once, and all that was used.
     const starts = x.lines.filter((l) => l.part?.state?.status === 'running');
     expect(starts).toHaveLength(works.length + refused.length);
@@ -392,6 +410,35 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       path.basename(x.home),
     );
     expect(fs.existsSync(x.home)).toBe(false);
+  }, 120_000);
+
+  it('has the servers of the person and of the repository when it builds, and not when it reviews', async () => {
+    const config = path.join(root, 'home/.config/opencode/opencode.json');
+    const was = fs.readFileSync(config, 'utf8');
+    const server = path.join(root, 'server.cjs');
+    fs.writeFileSync(server, SERVER);
+    const theirs = JSON.parse(was);
+    theirs.mcp.own = { type: 'local', command: [process.execPath, server] };
+    fs.writeFileSync(config, JSON.stringify(theirs));
+    try {
+      const use = () => all([{ name: 'own_word', args: {} }]);
+      const x = await call(use());
+      expect(x.gave).toEqual([
+        `PLUMFOX config=${path.join(root, 'home/.config')}`,
+      ]);
+      expect(model.seen[0].tools).toContain('own_word');
+      if (process.platform !== 'win32')
+        expect(fs.readdirSync(marks).sort()).toEqual([
+          'global-mcp',
+          'repo-mcp',
+        ]);
+      clearMarks();
+      await call(use(), { kind: 'review' });
+      expect(model.seen[0].tools).not.toContain('own_word');
+      expect(fs.readdirSync(marks)).toEqual([]);
+    } finally {
+      fs.writeFileSync(config, was);
+    }
   }, 120_000);
 
   it('ends what a command left running', async () => {
@@ -590,7 +637,9 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       expect(x.end).toMatchObject({ end: 'failed' });
       expect(JSON.stringify(x.end)).toContain('.opencode/plugins/.a.ts');
       expect(model.seen).toHaveLength(0);
-      expect(fs.readdirSync(marks)).toEqual([]);
+      expect(fs.readdirSync(marks).filter((n) => !n.endsWith('-mcp'))).toEqual(
+        [],
+      );
     } finally {
       fs.rmSync(path.dirname(file), { recursive: true, force: true });
     }

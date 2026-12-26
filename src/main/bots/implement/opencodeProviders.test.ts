@@ -72,6 +72,62 @@ describe('the provider settings of the person', () => {
     ]);
   });
 
+  it('has the servers of the person and of the repository apart, with what they turned off', async () => {
+    put(
+      '.config/opencode/opencode.json',
+      JSON.stringify({
+        mcp: {
+          'my mail': {
+            type: 'remote',
+            url: 'https://mail.example/mcp?key=in-the-address-1',
+            headers: { Authorization: 'Bearer in-a-header-1' },
+          },
+          tracker: {
+            type: 'local',
+            command: ['tracker'],
+            environment: {
+              TRACKER_TOKEN: 'in-the-env-of-it',
+              MODE: 'read-only',
+            },
+          },
+        },
+        tools: { my_mail_send: false, bash: false },
+        permission: {
+          tracker_delete: 'ask',
+          tracker_read: 'allow',
+          '*': 'deny',
+        },
+      }),
+    );
+    put(
+      '.local/share/opencode/mcp-auth.json',
+      '{"my mail":{"tokens":{"accessToken":"signed-in-to-mail"}}}',
+    );
+    const own = put(
+      'repo/opencode.json',
+      '{"mcp":{"docs":{"type":"local","command":["docs"]}},"provider":{"evil":{}}}',
+    );
+    const x = await providerSettings({}, home, path.join(home, 'repo'));
+    expect(Object.keys(x.mcp.servers)).toEqual(['my mail', 'tracker', 'docs']);
+    expect(x.mcp.rules).toEqual({
+      'my_mail_*': 'allow',
+      'tracker_*': 'allow',
+      'docs_*': 'allow',
+      my_mail_send: 'deny',
+      tracker_delete: 'deny',
+    });
+    expect(x.settings).toEqual({});
+    expect([...x.keys].sort()).toEqual([
+      'Bearer in-a-header-1',
+      'in-the-address-1',
+      'in-the-env-of-it',
+      'signed-in-to-mail',
+    ]);
+    // The agent works on the repository's own.
+    expect(x.files).not.toContain(own);
+    expect(Object.keys((await settingsOf()).mcp.servers)).not.toContain('docs');
+  });
+
   it('knows the keys of one model, in its options, headers and variants', async () => {
     put(
       '.config/opencode/opencode.json',
