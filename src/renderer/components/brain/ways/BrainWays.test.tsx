@@ -2364,7 +2364,11 @@ describe('BrainWays: the look', () => {
       const l = await look();
       const line = l.getByText(why);
       expect(line).toHaveTextContent(
-        'its pull request was merged without a change asked. Read each step. It was taken in 1 task, "Login page".',
+        `its pull request was merged without a change asked. Read each step. ${
+          ownBy === 'bot'
+            ? 'It reads from another system: check that agents may do that, and that no real customer or record is in it. '
+            : ''
+        }It was taken in 1 task, "Login page".`,
       );
       for (const el of [l.getByText(kind), line]) {
         expect(el).not.toHaveClass('muted');
