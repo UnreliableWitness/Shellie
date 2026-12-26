@@ -17,10 +17,19 @@ import {
 import { PopupMenu } from '../../../components/ui/PopupMenu';
 import { useStore } from '../../../store';
 import { StatusPanel } from '../../SecretsScreen';
-import { SECRETS_KEYWORDS } from '../SecretsCategory';
 import { Loading } from './GeneralCategory';
 import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
+
+const SECRETS_KEYWORDS = [
+  'secret',
+  'env',
+  '.env',
+  'environment',
+  'password',
+  'key',
+  'token',
+];
 
 /** A repo can default to Development or Test only. */
 const DEFAULT_CHOICES = ENVIRONMENTS.filter((e) => !isGuarded(e));

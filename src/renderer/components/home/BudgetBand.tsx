@@ -8,6 +8,7 @@ import { modelColor } from '../../modelColor';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
 import { CaptureOffLine } from '../CaptureOffLine';
+import { budgetFieldId } from '../budget/budgetField';
 import { Band } from './Band';
 
 export { modelColor };
@@ -328,7 +329,11 @@ export function BudgetBand({ vendor }: { vendor: Vendor }) {
                       className="link"
                       onClick={() => {
                         track('home.clicked', { band: 'budget-settings' });
-                        go({ kind: 'settings', section: 'budgets' });
+                        go({
+                          kind: 'cost',
+                          tab: 'budgets',
+                          at: budgetFieldId(vendor),
+                        });
                       }}
                     >
                       Set a monthly budget

@@ -90,7 +90,7 @@ export function TimeSection() {
 
   const defaults = defaultSettings();
   return (
-    <SettingsCategory id="time" title="Time tracking">
+    <SettingsCategory id="time" title="Time">
       {!saved &&
         (read.error ? (
           <Failed
@@ -104,13 +104,14 @@ export function TimeSection() {
         <>
           <SettingRow
             id="user-time-hours"
-            category="Time tracking"
+            category="Time"
             title="Working hours"
             description="Wall clock time counts within these hours only."
             keywords={[
               'Working hours start',
               'Working hours end',
               'wall clock',
+              'time tracking',
             ]}
             modified={
               saved.workHours.start !== defaults.workHours.start ||
@@ -133,7 +134,7 @@ export function TimeSection() {
           </SettingRow>
           <SettingRow
             id="user-time-days"
-            category="Time tracking"
+            category="Time"
             title="Working days"
             description="The days of the week that count as working days."
             keywords={DAYS}
@@ -166,7 +167,7 @@ export function TimeSection() {
           </SettingRow>
           <SettingRow
             id="user-time-idle"
-            category="Time tracking"
+            category="Time"
             title="Idle minutes"
             description="Shellie time stops counting after this many minutes without input (1 to 60)."
             keywords={['timeout', 'away']}

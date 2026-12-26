@@ -187,7 +187,7 @@ describe('NeedsYouCard', () => {
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
-      section: 'cost',
+      section: 'user-cost-port',
     });
   });
 

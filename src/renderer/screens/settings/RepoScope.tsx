@@ -14,8 +14,8 @@ import type { SettingsCategoryInfo } from './UserScope';
 
 /** The Repository scope's categories, in tree order. */
 export const REPO_CATEGORIES: SettingsCategoryInfo[] = [
-  { id: 'repo-secrets', title: 'Secrets & env' },
   { id: 'repo-general', title: 'General' },
+  { id: 'repo-secrets', title: 'Secrets & env' },
   { id: 'repo-setup', title: 'Setup' },
   { id: 'repo-agents', title: 'Agents' },
   { id: 'repo-run', title: 'Run' },
@@ -35,16 +35,16 @@ export function RepoScope({ repo, active }: { repo: Repo; active: boolean }) {
   return (
     <>
       <RepoHeader repo={repo} settings={settings} />
+      <GeneralCategory
+        repo={repo}
+        settings={settings}
+        title={title('repo-general')}
+      />
       <SecretsEnvCategory
         repo={repo}
         settings={settings}
         active={active}
         title={title('repo-secrets')}
-      />
-      <GeneralCategory
-        repo={repo}
-        settings={settings}
-        title={title('repo-general')}
       />
       <SetupCategory settings={settings} title={title('repo-setup')} />
       <AgentsCategory repo={repo} title={title('repo-agents')} />

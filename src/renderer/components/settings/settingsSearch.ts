@@ -26,6 +26,8 @@ type SettingsSearch = {
   countIn(scope: string): number;
   /** How many registered rows of a category match the query, and how many exist. */
   categoryCount(category: string): { matching: number; total: number };
+  /** The category a registered row is in; null until the row is there. */
+  categoryOf(row: string): string | null;
 };
 
 export function matchesQuery(query: string, texts: string[]): boolean {
@@ -41,6 +43,7 @@ const fallback: SettingsSearch = {
   register: () => () => {},
   countIn: () => 0,
   categoryCount: () => ({ matching: 0, total: 0 }),
+  categoryOf: () => null,
 };
 
 const Ctx = createContext<SettingsSearch>(fallback);
@@ -77,6 +80,7 @@ export function SettingsSearchProvider({
         [...entries.current.values()].filter(
           (e) => e.scope === scope && matchesQuery(query, e.texts),
         ).length,
+      categoryOf: (row) => entries.current.get(row)?.category ?? null,
       categoryCount: (category) => {
         const mine = [...entries.current.values()].filter(
           (e) => e.category === category,

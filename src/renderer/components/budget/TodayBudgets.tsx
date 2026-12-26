@@ -97,7 +97,12 @@ function NewTasksGo() {
 }
 
 /** Home's band on the monthly budgets: what is left of each today, and how the month goes. */
-export function TodayBudgets() {
+export function TodayBudgets({
+  here = false,
+}: {
+  /** On the page where budgets are set, right above it: no links that lead there. */
+  here?: boolean;
+}) {
   const go = useStore((s) => s.go);
   const budgets = useBudgetsToday();
   if (!budgets) return null;
@@ -105,17 +110,19 @@ export function TodayBudgets() {
     track('home.clicked', { band: 'budget-today' });
     go(to);
   };
-  const settings = { kind: 'settings', section: 'budgets' } as const;
+  const settings = { kind: 'cost', tab: 'budgets' } as const;
   if (budgets.length === 0)
     return (
       <>
         <NewTasksGo />
-        <p className="muted small today-budgets-none">
-          No budgets set, so Shellie does not say what is left today.{' '}
-          <button type="button" className="link" onClick={open(settings)}>
-            Set one
-          </button>
-        </p>
+        {!here && (
+          <p className="muted small today-budgets-none">
+            No budgets set, so Shellie does not say what is left today.{' '}
+            <button type="button" className="link" onClick={open(settings)}>
+              Set one
+            </button>
+          </p>
+        )}
       </>
     );
   return (
@@ -133,7 +140,7 @@ export function TodayBudgets() {
               All use on this computer counts, your own tasks and use outside
               Shellie too, at the prices the Cost page uses. Once it is used,
               unattended work waits until tomorrow, unless you switched that off
-              in Settings. Nothing you start yourself is stopped by it.
+              for the budget. Nothing you start yourself is stopped by it.
             </p>
           </HelpTip>
           <button
@@ -143,9 +150,11 @@ export function TodayBudgets() {
           >
             Who does the work
           </button>
-          <button type="button" className="link" onClick={open(settings)}>
-            Change
-          </button>
+          {!here && (
+            <button type="button" className="link" onClick={open(settings)}>
+              Change
+            </button>
+          )}
         </span>
       }
     >

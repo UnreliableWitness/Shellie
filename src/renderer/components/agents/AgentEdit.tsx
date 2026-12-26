@@ -210,7 +210,7 @@ export function AgentEdit({
             <button
               type="button"
               className="link"
-              onClick={() => go({ kind: 'settings', section: 'budgets' })}
+              onClick={() => go({ kind: 'cost', tab: 'budgets' })}
             >
               Budgets
             </button>

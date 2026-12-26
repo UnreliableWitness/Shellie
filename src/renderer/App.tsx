@@ -107,7 +107,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
     case 'week':
       return <pages.WeekScreen />;
     case 'cost':
-      return <pages.CostScreen tab={screen.tab} />;
+      return <pages.CostScreen tab={screen.tab} at={screen.at} />;
     case 'project':
       return <pages.ProjectScreen />;
     case 'brain':

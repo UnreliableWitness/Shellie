@@ -69,7 +69,7 @@ describe('Secrets page', () => {
     await userEvent.click(screen.getByRole('button', { name: /Settings/ }));
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
-      section: 'secrets',
+      section: 'user-secrets',
     });
   });
 

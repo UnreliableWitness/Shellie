@@ -1,16 +1,16 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { installFakeApi } from '../../test-helpers/fakeApi';
-import { BrainHomeSection } from './BrainHomeSection';
+import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { BrainHomeRow } from './BrainHomeRow';
 
-describe('BrainHomeSection', () => {
+describe('BrainHomeRow', () => {
   it('saves the company brain home', async () => {
     const a = installFakeApi({
       'brainHome:get': () => null,
       'brainHome:save': (input) => ({ ...input, user: 'D' }),
     });
-    render(<BrainHomeSection />);
+    render(<BrainHomeRow />);
     await userEvent.type(
       await screen.findByLabelText('Organization URL'),
       'https://dev.azure.com/acme',
@@ -41,7 +41,7 @@ describe('BrainHomeSection', () => {
       }),
       'brainHome:remove': () => undefined,
     });
-    render(<BrainHomeSection />);
+    render(<BrainHomeRow />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Remove' }),
     );

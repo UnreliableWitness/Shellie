@@ -7,9 +7,9 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AppSettings, Rate } from '../../shared/usage';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { PricesPart } from './PricesSection';
+import type { AppSettings, Rate } from '../../../shared/usage';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { OwnPrices } from './OwnPrices';
 
 afterEach(cleanup);
 
@@ -51,10 +51,10 @@ const setup = () => {
   return { a, saved: () => saved, reset: () => (saved = []) };
 };
 
-describe('PricesPart', () => {
+describe('OwnPrices', () => {
   it('lists the models without a price, and Same as sets the family’s price', async () => {
     const s = setup();
-    render(<PricesPart />);
+    render(<OwnPrices />);
     const row = (await screen.findByText('claude-fable-5-9')).closest('li')!;
     expect(row).toHaveTextContent('4,285 requests');
     await userEvent.click(
@@ -75,7 +75,7 @@ describe('PricesPart', () => {
 
   it('a free model gets €0 in one click', async () => {
     const s = setup();
-    render(<PricesPart />);
+    render(<OwnPrices />);
     const row = (await screen.findByText('opencode/big-pickle')).closest('li')!;
     expect(within(row).queryByRole('button', { name: /^Same as/ })).toBeNull();
     await userEvent.click(
@@ -91,7 +91,7 @@ describe('PricesPart', () => {
 
   it('a price typed in is saved; a field left empty keeps Save off', async () => {
     const s = setup();
-    render(<PricesPart />);
+    render(<OwnPrices />);
     const row = (await screen.findByText('claude-fable-5-9')).closest('li')!;
     const save = within(row).getByRole('button', { name: 'Save price' });
     expect(save).toBeDisabled();
@@ -129,7 +129,7 @@ describe('PricesPart', () => {
       'prices:unpriced': () => list,
       'settings:get': () => ({ prices: { own: [], usdToEur: 0.92 } }) as never,
     });
-    render(<PricesPart />);
+    render(<OwnPrices />);
     expect(await screen.findByText('opencode/big-pickle')).toBeInTheDocument();
     list = [];
     a.emit('ledger:changed', {});
@@ -140,7 +140,7 @@ describe('PricesPart', () => {
 
   it('the euro rate can be changed', async () => {
     const s = setup();
-    render(<PricesPart />);
+    render(<OwnPrices />);
     const field = await screen.findByLabelText('Euros per dollar');
     expect(field).toHaveValue('0.92');
     await userEvent.clear(field);
@@ -174,7 +174,7 @@ describe('PricesPart', () => {
         return next as AppSettings;
       },
     });
-    render(<PricesPart />);
+    render(<OwnPrices />);
     const row = (await screen.findByText('claude-fable-5-9 (yours)')).closest(
       'li',
     )!;

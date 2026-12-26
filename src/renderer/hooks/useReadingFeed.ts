@@ -98,7 +98,7 @@ export function useReadingFeed(): void {
   }, []);
 }
 
-/** Whether the reading nudges are on (Settings › User › Appearance); on until the settings say otherwise. */
+/** Whether the reading nudges are on (Settings › User › Notifications); on until the settings say otherwise. */
 export const useReadingNudges = () =>
   useStore((s) => s.settings?.readingNudges !== false);
 

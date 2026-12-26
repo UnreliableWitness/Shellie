@@ -1,5 +1,6 @@
 import { BUDGETS, VENDORS } from '../../shared/budget';
-import type { Store } from '../store';
+import type { Screen, Store } from '../store';
+import { budgetFieldId } from '../components/budget/budgetField';
 import type { Command } from './types';
 
 type Place = {
@@ -8,9 +9,19 @@ type Place = {
   title: string;
   /** Other words a person may type. */
   words?: string[];
+  /** It is set on another page than Settings: where, and in what words. */
+  elsewhere?: { screen: Screen; name: string };
 };
 
-/** Every row of Settings › User, for the palette. A test keeps it the same as the page. */
+const prices = (at: string) => ({
+  screen: { kind: 'cost', tab: 'prices', at } as const,
+  name: 'AI and cost › Prices',
+});
+
+/**
+ * Every row of Settings › User, for "Go to or run", and what AI and cost holds; Settings' own search finds those
+ * too. A test keeps the first the same as the page.
+ */
 export const SETTINGS_PLACES: Place[] = [
   { section: 'user-conn-tracker', title: 'Work item tracker' },
   {
@@ -22,6 +33,11 @@ export const SETTINGS_PLACES: Place[] = [
     section: 'user-editor-default',
     title: 'Default editor',
     words: ['VS Code', 'Visual Studio', 'Rider'],
+  },
+  {
+    section: 'user-secrets',
+    title: 'Secrets on this computer',
+    words: ['.env', 'password', 'environment'],
   },
   {
     section: 'user-computer',
@@ -62,11 +78,17 @@ export const SETTINGS_PLACES: Place[] = [
     words: ['OpenTelemetry', 'capture'],
   },
   {
-    section: 'user-cost-prices',
-    title: 'Prices',
+    section: 'cost-own-prices',
+    title: 'Your own prices',
     words: ['rate', 'dollar', 'euro', 'currency', 'invoice'],
+    elsewhere: prices('cost-own-prices'),
   },
-  { section: 'user-cost-rates', title: 'Rates', words: ['price', 'token'] },
+  {
+    section: 'cost-list-prices',
+    title: 'List prices',
+    words: ['rates', 'token', 'model'],
+    elsewhere: prices('cost-list-prices'),
+  },
   {
     section: 'user-time-hours',
     title: 'Working hours',
@@ -79,35 +101,48 @@ export const SETTINGS_PLACES: Place[] = [
     words: ['away', 'timeout'],
   },
   ...VENDORS.map((v) => ({
-    section: `user-budget-${v}-amount`,
+    section: budgetFieldId(v),
     title: `${BUDGETS[v].name} monthly budget`,
     words: ['spend', 'limit', 'warning', 'month start', 'spread'],
+    elsewhere: {
+      screen: { kind: 'cost', tab: 'budgets', at: budgetFieldId(v) } as const,
+      name: 'AI and cost › Budgets',
+    },
   })),
-  { section: 'user-cost-server', title: 'Cost server' },
   {
-    section: 'user-brain-home',
+    section: 'cost-server',
+    title: 'Cost server',
+    words: ['company', 'invoice'],
+    elsewhere: prices('cost-server'),
+  },
+  {
+    section: 'project-brain-home',
     title: 'Company brain home',
     words: ['share'],
   },
-  { section: 'user-phone', title: 'Read on your phone', words: ['mobile'] },
+  { section: 'project-phone', title: 'Read on your phone', words: ['mobile'] },
   {
     section: 'user-appearance-theme',
     title: 'Theme',
     words: ['dark', 'light', 'colour', 'color', 'appearance'],
   },
-  { section: 'user-appearance-splash', title: 'Show splash on start' },
+  { section: 'user-appearance-splash', title: 'Splash at start' },
   {
-    section: 'user-appearance-notify',
-    title: 'Notify when an agent finishes',
+    section: 'user-notify-done',
+    title: 'When an agent finishes',
     words: ['sound', 'alert', 'notification'],
   },
-  { section: 'user-appearance-reading', title: 'Reading nudges' },
   {
-    section: 'user-appearance-teams',
-    title: 'Try sharing a brain through Teams',
+    section: 'user-notify-reading',
+    title: 'Reading tips',
+    words: ['nudges', 'notification'],
   },
   {
-    section: 'user-appearance-telemetry',
+    section: 'project-teams',
+    title: 'Share a brain through Teams',
+  },
+  {
+    section: 'user-about-telemetry',
     title: 'Send anonymous usage data',
     words: ['telemetry', 'privacy'],
   },
@@ -118,12 +153,18 @@ export const SETTINGS_PLACES: Place[] = [
   },
 ];
 
-export const settingsCommands = (go: Store['go']): Command[] =>
-  SETTINGS_PLACES.map(({ section, title, words }) => ({
+/** The places as commands; what is set beside a project's brains needs a project. */
+export const settingsCommands = (
+  go: Store['go'],
+  hasProject: boolean,
+): Command[] =>
+  SETTINGS_PLACES.filter(
+    (p) => hasProject || !p.section.startsWith('project-'),
+  ).map(({ section, title, words, elsewhere }) => ({
     id: `settings.${section}`,
     title,
     group: 'settings',
     onlyAsked: true,
     ...(words ? { keywords: words } : {}),
-    run: () => go({ kind: 'settings', section }),
+    run: () => go(elsewhere?.screen ?? { kind: 'settings', section }),
   }));

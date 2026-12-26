@@ -642,8 +642,8 @@ describe('CostScreen', () => {
       await within(report).findByRole('button', { name: 'Set prices' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'cost',
+      kind: 'cost',
+      tab: 'prices',
     });
   });
 

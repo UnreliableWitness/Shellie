@@ -1,9 +1,9 @@
 import { Search16Regular } from '@fluentui/react-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Repo } from '../../shared/types';
 import { api, tryInvoke } from '../api';
+import { ShownCategory } from '../components/settings/SettingRow';
 import { SettingsSearchProvider } from '../components/settings/settingsSearch';
-import { useScrollSpy } from '../components/settings/useScrollSpy';
 import { PageHeader, Pivots } from '../components/ui';
 import { activeConnection, type Screen, useStore } from '../store';
 import { track } from '../telemetry';
@@ -12,6 +12,7 @@ import { RepoScope } from './settings/RepoScope';
 import {
   CATEGORIES,
   isScope,
+  LinkedCategory,
   SCOPE_LABEL,
   SCOPES,
   type Scope,
@@ -201,12 +202,18 @@ export function SettingsScreen() {
     return stop;
   }, [section, link]);
 
-  const spyIds = CATEGORIES[scope].map((c) => c.id);
-  const activeId = useScrollSpy(
-    mainRef,
-    spyIds,
-    `${scope}|${query}|${connection?.id ?? ''}|${repo?.id ?? ''}`,
-  );
+  // One section at a time; a search shows the matches of all of them.
+  const [open, setOpen] = useState<Partial<Record<Scope, string>>>({});
+  const shownIn = (s: Scope) => open[s] ?? CATEGORIES[s][0].id;
+  const showCategory = useCallback((s: Scope, id: string) => {
+    setOpen((o) => ({ ...o, [s]: id }));
+  }, []);
+  const pickCategory = (id: string) => {
+    showCategory(scope, id);
+    if (query.trim() !== '')
+      document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
+    else if (mainRef.current) mainRef.current.scrollTop = 0;
+  };
   const repoOption = (r: Repo) => (
     <option key={r.id} value={r.id}>
       {r.name}
@@ -233,6 +240,7 @@ export function SettingsScreen() {
       <PageHeader title="Settings" />
       <SettingsSearchProvider query={query}>
         <SearchTelemetry scope={scope} />
+        <LinkedCategory link={link} onFound={showCategory} />
         <div className="settings-page">
           <div className="settings-toolbar">
             <label className="settings-search">
@@ -302,7 +310,8 @@ export function SettingsScreen() {
           <div className="settings-tree">
             <SettingsTree
               scope={scope}
-              activeId={activeId}
+              activeId={query.trim() === '' ? shownIn(scope) : null}
+              onPick={pickCategory}
               empty={scope === 'repo' && !repo}
               issues={
                 (scope === 'repo'
@@ -318,24 +327,30 @@ export function SettingsScreen() {
                 onSwitch={switchScope}
               />
               <div className="settings-scope" hidden={scope !== 'user'}>
-                <UserScope />
+                <ShownCategory.Provider value={shownIn('user')}>
+                  <UserScope />
+                </ShownCategory.Provider>
               </div>
               {connection && (
                 <div className="settings-scope" hidden={scope !== 'project'}>
-                  <ProjectScope
-                    key={connection.id}
-                    connection={connection}
-                    active={scope === 'project'}
-                  />
+                  <ShownCategory.Provider value={shownIn('project')}>
+                    <ProjectScope
+                      key={connection.id}
+                      connection={connection}
+                      active={scope === 'project'}
+                    />
+                  </ShownCategory.Provider>
                 </div>
               )}
               <div className="settings-scope" hidden={scope !== 'repo'}>
                 {repo ? (
-                  <RepoScope
-                    key={repo.id}
-                    repo={repo}
-                    active={scope === 'repo'}
-                  />
+                  <ShownCategory.Provider value={shownIn('repo')}>
+                    <RepoScope
+                      key={repo.id}
+                      repo={repo}
+                      active={scope === 'repo'}
+                    />
+                  </ShownCategory.Provider>
                 ) : (
                   <div className="list">
                     <div className="empty">

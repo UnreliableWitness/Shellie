@@ -1,6 +1,9 @@
 /** The Settings screen's scopes, its category tree and its search status. */
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useSettingsSearch } from '../../components/settings/settingsSearch';
+import { matchesQuery } from '../../components/settings/settingsSearch';
+import { SETTINGS_PLACES } from '../../commands/settings';
+import { type Screen, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { PROJECT_CATEGORIES } from './ProjectScope';
 import { REPO_CATEGORIES } from './RepoScope';
@@ -39,14 +42,49 @@ export function SearchTelemetry({ scope }: { scope: Scope }) {
   return null;
 }
 
+/**
+ * Opens the section a link asks for. The link may name a row, whose section is known once the row is on the page;
+ * each link is followed once, so a section picked after it stays.
+ */
+export function LinkedCategory({
+  link,
+  onFound,
+}: {
+  link: Extract<Screen, { kind: 'settings' }> | null;
+  onFound: (scope: Scope, category: string) => void;
+}) {
+  const { categoryOf } = useSettingsSearch();
+  const done = useRef<typeof link>(null);
+  const section = link?.section;
+  const row = section ? categoryOf(section) : null;
+  useLayoutEffect(() => {
+    if (!section || done.current === link) return;
+    for (const scope of SCOPES) {
+      const found = CATEGORIES[scope].find(
+        (c) =>
+          c.id === section ||
+          c.id === row ||
+          // One connection's form, inside Projects.
+          (c.id === 'ado' && section.startsWith('conn-')),
+      );
+      if (!found) continue;
+      done.current = link;
+      onFound(scope, found.id);
+    }
+  }, [link, section, row, onFound]);
+  return null;
+}
+
 export function SettingsTree({
   scope,
   activeId,
+  onPick,
   empty,
   issues = false,
 }: {
   scope: Scope;
   activeId: string | null;
+  onPick: (id: string) => void;
   /** The scope shows no settings (no repo to show). */
   empty: boolean;
   /** The scope's project is a GitHub one: its Start section says issues, as the page does. */
@@ -67,9 +105,7 @@ export function SettingsTree({
             aria-current={activeId === c.id ? 'true' : undefined}
             onClick={(e) => {
               e.preventDefault();
-              document
-                .getElementById(c.id)
-                ?.scrollIntoView?.({ block: 'start' });
+              onPick(c.id);
             }}
           >
             {issues && c.id.endsWith('-workitems')
@@ -93,8 +129,12 @@ export function SearchStatus({
   onSwitch: (s: Scope) => void;
 }) {
   const search = useSettingsSearch();
+  const go = useStore((s) => s.go);
   const query = search.query.trim();
   if (!query) return null;
+  const elsewhere = SETTINGS_PLACES.filter(
+    (p) => p.elsewhere && matchesQuery(query, [p.title, ...(p.words ?? [])]),
+  );
   const here = search.countIn(scope);
   return (
     <>
@@ -114,7 +154,23 @@ export function SearchStatus({
             </button>
           );
         })}
-      {here === 0 && (
+      {elsewhere.length > 0 && (
+        <ul className="settings-elsewhere" aria-label="Set on another page">
+          {elsewhere.map(({ section, title, elsewhere: at }) => (
+            <li key={section}>
+              <button
+                type="button"
+                className="link"
+                onClick={() => at && go(at.screen)}
+              >
+                {title}
+              </button>{' '}
+              <span className="muted">in {at?.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {here === 0 && elsewhere.length === 0 && (
         <div className="settings-empty">
           No settings match &ldquo;{query}&rdquo;
         </div>

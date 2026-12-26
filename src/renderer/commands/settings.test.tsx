@@ -15,10 +15,13 @@ it('knows every row of Settings › User, and no other', async () => {
   const { container } = render(<UserScope />);
   const rows = () =>
     [...container.querySelectorAll('.setting-row')].map((r) => r.id);
-  // Reached from a budget's own entry, from Go to › Secrets and Who does the work, or a place of its own.
-  const elsewhere =
-    /^user-budget-(order|.*-(start|spread|alerts))$|^secrets-|^user-about-get-started$/;
-  const places = SETTINGS_PLACES.map((p) => p.section).sort();
+  // A place of its own in the list.
+  const elsewhere = /^user-about-get-started$/;
+  const places = SETTINGS_PLACES.filter(
+    (p) => !p.elsewhere && !p.section.startsWith('project-'),
+  )
+    .map((p) => p.section)
+    .sort();
   await waitFor(() =>
     expect(
       rows()
@@ -30,6 +33,8 @@ it('knows every row of Settings › User, and no other', async () => {
 
 it.each([
   ['theme', 'Theme'],
+  ['phone', 'Read on your phone'],
+  ['rates', 'List prices'],
   ['dark', 'Theme'],
   ['editor', 'Default editor'],
   ['codex', 'Coding agents'],
@@ -37,7 +42,7 @@ it.each([
 ])('%s finds %s', (query, title) => {
   const found = rank(
     query,
-    settingsCommands(() => undefined),
+    settingsCommands(() => undefined, true),
   );
   expect(found.map((c) => c.title)).toContain(title);
 });

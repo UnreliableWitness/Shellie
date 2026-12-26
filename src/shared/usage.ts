@@ -75,7 +75,7 @@ const OwnPriceSchema = z.object({
 });
 export type OwnPrice = z.infer<typeof OwnPriceSchema>;
 
-/** A model the ledger holds requests of without a price (Settings › AI cost › Prices). */
+/** A model the ledger holds requests of without a price (AI and cost › Prices). */
 export type UnpricedModel = {
   model: string;
   tool: string;
@@ -154,7 +154,7 @@ export const AppSettingsSchema = z.object({
       other: z.string().optional(),
     })
     .optional(),
-  /** Prices for models without an official rate, and the dollar-to-euro rate (Settings › AI cost › Prices). */
+  /** Prices for models without an official rate, and the dollar-to-euro rate (AI and cost › Prices). */
   prices: z
     .object({
       own: z.array(OwnPriceSchema).default([]),

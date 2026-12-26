@@ -213,6 +213,6 @@ export function globalCommands(s: Store): Command[] {
       group: 'app',
       run: () => s.go({ kind: 'get-started' }),
     },
-    ...settingsCommands(s.go),
+    ...settingsCommands(s.go, s.connections.length > 0),
   ];
 }

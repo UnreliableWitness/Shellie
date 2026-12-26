@@ -2,6 +2,7 @@ import { BUDGETS, type Vendor, VENDORS } from '../../../shared/budget';
 import { eur } from '../../format';
 import { useBudgetQuery } from '../../hooks/useBudget';
 import { useStore } from '../../store';
+import { budgetFieldId } from '../budget/budgetField';
 import { Band } from '../home/Band';
 import { HelpTip } from '../ui/HelpTip';
 
@@ -31,7 +32,13 @@ function Line({ vendor }: { vendor: Vendor }) {
         type="button"
         className="link"
         aria-label={`${v?.budgetEur == null ? 'Set' : 'Change'} the ${BUDGETS[vendor].name} budget`}
-        onClick={() => go({ kind: 'settings', section: 'budgets' })}
+        onClick={() =>
+          go({
+            kind: 'cost',
+            tab: 'budgets',
+            at: budgetFieldId(vendor),
+          })
+        }
       >
         {v?.budgetEur == null ? 'Set one' : 'Change'}
       </button>

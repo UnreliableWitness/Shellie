@@ -1,13 +1,12 @@
-// src/renderer/components/EditorSection.test.tsx
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { AppSettings } from '../../shared/usage';
-import { defaultSettings } from '../../shared/usage';
-import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { EditorSection } from './EditorSection';
+import type { AppSettings } from '../../../shared/usage';
+import { defaultSettings } from '../../../shared/usage';
+import { useStore } from '../../store';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { EditorRow } from './EditorRow';
 
-describe('EditorSection', () => {
+describe('EditorRow', () => {
   it('saves the default editor, keeping the other settings; repo rows live under Repository', async () => {
     useStore.setState({
       repos: [
@@ -32,7 +31,7 @@ describe('EditorSection', () => {
       'settings:get': () => current,
       'settings:save': (s) => (current = s),
     });
-    render(<EditorSection />);
+    render(<EditorRow />);
     fireEvent.change(await screen.findByLabelText('Default editor'), {
       target: { value: 'visualstudio' },
     });

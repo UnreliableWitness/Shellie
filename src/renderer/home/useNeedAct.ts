@@ -18,7 +18,7 @@ export function useNeedAct(): (r: NeedRow) => void {
                 scope: 'project',
                 connectionId: to.connectionId,
               }
-            : { kind: 'settings', section: 'cost' },
+            : { kind: 'settings', section: 'user-cost-port' },
         );
       case 'task':
         return openTask(to.taskId);

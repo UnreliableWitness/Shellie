@@ -1832,6 +1832,18 @@
 .setting-row[data-modified] .setting-source {
   color: var(--accent);
 }
+.settings-elsewhere {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-elsewhere li {
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-note {
+  margin: 0;
+}
 .settings-empty {
   color: var(--muted);
   padding: 32px 0;

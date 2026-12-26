@@ -1,50 +1,35 @@
 import { Fragment, type ReactNode } from 'react';
 import { AgentsSection } from '../../components/AgentsSection';
-import { BudgetSection } from '../../components/BudgetSection';
 import { ConnectionsSection } from '../../components/ConnectionsSection';
-import { CostSection } from '../../components/CostSection';
-import { CostServerSection } from '../../components/CostServerSection';
-import { EditorSection } from '../../components/EditorSection';
-import { PhoneSection } from '../../components/PhoneSection';
 import { TimeSection } from '../../components/TimeSection';
 import { AboutCategory } from './AboutCategory';
 import { AppearanceCategory } from './AppearanceCategory';
-import { BrainHomeSection } from './BrainHomeSection';
 import { ComputerCategory } from './ComputerCategory';
-import { SecretsCategory } from './SecretsCategory';
+import { NotificationsCategory } from './NotificationsCategory';
 
 export type SettingsCategoryInfo = { id: string; title: string };
 
-/** The User scope's categories, in tree order. Each renders its own `<section id>` and rows. */
+/**
+ * The User scope's categories, in tree order. Each renders its own `<section id>` and rows. What belongs to
+ * one screen is set there: budgets and prices in AI and cost, sharing beside a project's brains.
+ */
 export const USER_CATEGORIES: SettingsCategoryInfo[] = [
   { id: 'ado', title: 'Projects' },
-  { id: 'secrets', title: 'Secrets' },
-  { id: 'editor', title: 'Editor' },
+  { id: 'terminals', title: 'Coding agents' },
   { id: 'computer', title: 'This computer' },
-  { id: 'terminals', title: 'Agents and terminals' },
-  { id: 'cost', title: 'AI cost and invoicing' },
-  { id: 'time', title: 'Time tracking' },
-  { id: 'budgets', title: 'Budgets' },
-  { id: 'cost-server', title: 'Cost server' },
-  { id: 'brain-home', title: 'Brain home' },
-  { id: 'phone', title: 'Phone' },
+  { id: 'time', title: 'Time' },
   { id: 'appearance', title: 'Appearance' },
+  { id: 'notifications', title: 'Notifications' },
   { id: 'about', title: 'About' },
 ];
 
 const SECTIONS: Record<string, () => ReactNode> = {
   ado: () => <ConnectionsSection />,
-  secrets: () => <SecretsCategory />,
-  editor: () => <EditorSection />,
-  computer: () => <ComputerCategory />,
   terminals: () => <AgentsSection />,
-  cost: () => <CostSection />,
+  computer: () => <ComputerCategory />,
   time: () => <TimeSection />,
-  budgets: () => <BudgetSection />,
-  'cost-server': () => <CostServerSection />,
-  'brain-home': () => <BrainHomeSection />,
-  phone: () => <PhoneSection />,
   appearance: () => <AppearanceCategory />,
+  notifications: () => <NotificationsCategory />,
   about: () => <AboutCategory />,
 };
 

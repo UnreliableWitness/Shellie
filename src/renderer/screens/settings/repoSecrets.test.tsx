@@ -8,7 +8,6 @@ import { SettingsSearchProvider } from '../../components/settings/settingsSearch
 import { useStore } from '../../store';
 import { installFakeApi, noOverrides } from '../../test-helpers/fakeApi';
 import { RepoScope } from './RepoScope';
-import { SecretsCategory } from './SecretsCategory';
 
 const webshop: Repo = {
   id: 'r1',
@@ -29,12 +28,6 @@ const webshop: Repo = {
 const payments: Repo = { ...webshop, id: 'r2', name: 'payments-api' };
 const found: Repo = { ...webshop, id: 'r3', name: 'scratch', discovered: true };
 
-const protectedStatus: SecretsStatus = {
-  state: 'protected',
-  reasons: [],
-  given: ['run'],
-  secrets: 3,
-};
 const copyStatus: SecretsStatus = {
   state: 'attention',
   reasons: [{ kind: 'copy', files: ['.env'], count: 2 }],
@@ -63,79 +56,6 @@ beforeEach(() => {
     connections: [],
     notices: [],
     screen: { kind: 'settings' },
-  });
-});
-
-describe('User › Secrets', () => {
-  it('User Secrets lists each repo with its status and Manage opens the manager on it', async () => {
-    installFakeApi({
-      'secrets:status': (repoId) =>
-        repoId === 'r1'
-          ? protectedStatus
-          : repoId === 'r2'
-            ? copyStatus
-            : { state: 'empty', reasons: [], given: [], secrets: 0 },
-    });
-    render(<SecretsCategory />);
-    const shop = document.getElementById('secrets-repo-r1')!;
-    expect(await within(shop).findByText('Protected')).toBeInTheDocument();
-    expect(within(shop).getByText('3 secrets')).toBeInTheDocument();
-    expect(within(shop).queryByRole('button', { name: /Import/ })).toBeNull();
-
-    const pay = document.getElementById('secrets-repo-r2')!;
-    expect(await within(pay).findByText('Needs attention')).toBeInTheDocument();
-    expect(within(pay).getByText('1 secret')).toBeInTheDocument();
-    expect(
-      within(pay).getByText('Copies .env into every worktree'),
-    ).toBeInTheDocument();
-    await userEvent.click(within(pay).getByRole('button', { name: /Import/ }));
-    expect(useStore.getState().screen).toEqual({
-      kind: 'secrets-import',
-      repoId: 'r2',
-    });
-
-    // A repo found in a task is not listed.
-    expect(document.getElementById('secrets-repo-r3')).toBeNull();
-
-    await userEvent.click(within(shop).getByRole('button', { name: 'Manage' }));
-    expect(useStore.getState().screen).toEqual({
-      kind: 'secrets',
-      repoId: 'r1',
-    });
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Open secrets manager' }),
-    );
-    expect(useStore.getState().screen).toEqual({ kind: 'secrets' });
-  });
-
-  it('offers Import for a repo with nothing stored', async () => {
-    installFakeApi();
-    useStore.setState({ repos: [webshop] });
-    render(<SecretsCategory />);
-    const shop = document.getElementById('secrets-repo-r1')!;
-    expect(await within(shop).findByText('Nothing stored')).toBeInTheDocument();
-    expect(
-      within(shop).getByRole('button', { name: /Import/ }),
-    ).toBeInTheDocument();
-  });
-});
-
-describe('User › Secrets when a status fails', () => {
-  it("one failing status leaves the others shown and says Couldn't check, without a notice", async () => {
-    const { emit } = installFakeApi({
-      'secrets:status': (repoId) => {
-        if (repoId === 'r2') throw new Error('git broke');
-        return protectedStatus;
-      },
-    });
-    render(<SecretsCategory />);
-    const shop = document.getElementById('secrets-repo-r1')!;
-    const pay = document.getElementById('secrets-repo-r2')!;
-    expect(await within(shop).findByText('Protected')).toBeInTheDocument();
-    expect(await within(pay).findByText("Couldn't check")).toBeInTheDocument();
-    emit('repos:changed', []);
-    expect(await within(pay).findByText("Couldn't check")).toBeInTheDocument();
-    expect(useStore.getState().notices).toEqual([]);
   });
 });
 

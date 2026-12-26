@@ -1,12 +1,9 @@
-import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
-import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useState } from 'react';
-import type { Rate, ReceiverStatus } from '../../shared/usage';
-import { defaultSettings } from '../../shared/usage';
-import { api, saveSettings, tryInvoke } from '../api';
-import { useStore } from '../store';
-import { PricesPart } from './PricesSection';
-import { SettingRow, SettingsCategory } from './settings/SettingRow';
+import type { ReceiverStatus } from '../../../shared/usage';
+import { defaultSettings } from '../../../shared/usage';
+import { api, saveSettings, tryInvoke } from '../../api';
+import { useStore } from '../../store';
+import { SettingRow } from './SettingRow';
 
 type SettingsDraft = {
   receiverPort: string;
@@ -19,18 +16,8 @@ const parseNumber = (v: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-/** A price with up to 3 decimals and no trailing zeros. */
-const price = (n: number): string => String(Math.round(n * 1000) / 1000);
-
-const tier = (r: Rate): string =>
-  [
-    r.minInputTokens > 0 ? `from ${r.minInputTokens} input tokens` : '',
-    r.fast ? 'fast' : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
-
-function InvoicingPart() {
+/** This computer › Advanced: the local port usage comes in on, for when another program holds it. */
+export function UsagePortRow() {
   const notify = useStore((s) => s.notify);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [savedPort, setSavedPort] = useState<number | null>(null);
@@ -97,10 +84,10 @@ function InvoicingPart() {
   return (
     <SettingRow
       id="user-cost-port"
-      category="AI cost"
-      title="Usage receiver port"
-      description="The local port Claude Code sends its usage to (OpenTelemetry). Amounts are in EUR."
-      keywords={['OpenTelemetry', 'OTLP', 'receiver', 'currency', 'invoice']}
+      category="This computer"
+      title="Advanced: usage receiver port"
+      description="The local port agents send their usage to (OpenTelemetry). Change it only when Shellie says it is in use."
+      keywords={['OpenTelemetry', 'OTLP', 'receiver', 'capture']}
       modified={
         savedPort !== null && savedPort !== defaultSettings().receiverPort
       }
@@ -108,8 +95,6 @@ function InvoicingPart() {
     >
       {draft && (
         <div className="conn-form">
-          <span>Invoice currency</span>
-          <span>EUR, at the rate under Prices</span>
           <label htmlFor="cost-port">Usage receiver port</label>
           <input
             id="cost-port"
@@ -153,93 +138,5 @@ function InvoicingPart() {
         </div>
       )}
     </SettingRow>
-  );
-}
-
-function RatesPart() {
-  const [rows, setRows] = useState<Rate[]>([]);
-  const [officialAsOf, setOfficialAsOf] = useState('');
-
-  const read = useLiveQuery(() => api().invoke('rates:list'), NO_SUBSCRIBE, []);
-  useEffect(() => {
-    const r = read.value;
-    if (!r) return;
-    setRows(r.rates);
-    setOfficialAsOf(r.officialAsOf);
-  }, [read.value]);
-
-  return (
-    <SettingRow
-      id="user-cost-rates"
-      category="AI cost"
-      title="Rates"
-      description="The official list prices that come with Shellie, and the prices you set (marked yours)."
-      keywords={['prices', 'models', 'tokens', 'USD', 'rate table']}
-    >
-      {officialAsOf ? (
-        <RatesTable rows={rows} officialAsOf={officialAsOf} />
-      ) : read.error ? (
-        <Failed
-          what="The rate table could not be read."
-          onRetry={read.reload}
-        />
-      ) : (
-        <Loading text="Reading the rate table…" />
-      )}
-    </SettingRow>
-  );
-}
-
-function RatesTable({
-  rows,
-  officialAsOf,
-}: {
-  rows: Rate[];
-  officialAsOf: string;
-}) {
-  return (
-    <>
-      <div className="small muted" style={{ marginBottom: 6 }}>
-        {`Official list prices as of ${officialAsOf} (USD per 1M tokens)`}
-      </div>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="rates">
-          <thead>
-            <tr>
-              <th>Model</th>
-              <th>Matches</th>
-              <th>Tier</th>
-              <th>Input</th>
-              <th>Cached input</th>
-              <th>Cache write</th>
-              <th>Output</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>{r.label}</td>
-                <td className="mono">{r.match.join(', ')}</td>
-                <td>{tier(r)}</td>
-                <td className="mono">{price(r.inputPerM)}</td>
-                <td className="mono">{price(r.cachedInputPerM)}</td>
-                <td className="mono">{price(r.cacheWritePerM)}</td>
-                <td className="mono">{price(r.outputPerM)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-export function CostSection() {
-  return (
-    <SettingsCategory id="cost" title="AI cost and invoicing">
-      <InvoicingPart />
-      <PricesPart />
-      <RatesPart />
-    </SettingsCategory>
   );
 }
