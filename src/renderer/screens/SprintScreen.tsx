@@ -546,6 +546,7 @@ function SprintGrid({
           !columns.remaining && 'no-remaining',
           !columns.time && 'no-time',
           saysMore && 'has-bots',
+          !saysMore && choice?.moved && linked.length === 1 && 'says-agent',
         ]
           .filter(Boolean)
           .join(' ')}
