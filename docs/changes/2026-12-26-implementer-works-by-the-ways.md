@@ -18,6 +18,14 @@ afterwards, and decided: the bot works exactly as they would, by the ways in the
 - **The OK is asked again.** On an older OK the bot goes on checking and asking and waits with building until the person
   allows it on its page (`GRANT_BEFORE_SYSTEMS`). Builds under way wait too.
 
+## Verified
+
+- The tests of the bots, the tasks, the ways and their screens.
+- One real run of Claude Code (Haiku) with the builder's own prompt, on a made-up frontend and a made-up "dev" backend that
+  counted its calls. With a way that says "call dev, then put a stub in its place" it called dev, ran its integration test
+  against it, added a stub of the same shape with made-up values, and kept the buyer's name that dev gave out of the code.
+- Not run for real: OpenCode, Windows, and a build from a work item in the app.
+
 ## Known gaps
 
 - These are instructions, not a lock: the builder has a terminal with the person's sign-ins.
