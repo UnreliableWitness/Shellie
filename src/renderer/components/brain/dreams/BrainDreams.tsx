@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeeperProposalView } from '../../../../shared/botView';
 import type { Lesson } from '../../../../shared/lessons';
+import { api } from '../../../api';
 import { useBotsState } from '../../bots/useBots';
 import { DreamsOverview } from '../../dreams/DreamsOverview';
 import { useDreamsState } from '../../dreams/useDreams';
@@ -10,6 +11,7 @@ import { useProposals } from '../ways/useProposals';
 import type { Ways } from '../ways/useWays';
 import { dreamItems, isDecided, useKept } from './dreamLook';
 import { ProposalQueue } from './ProposalQueue';
+import { WaysByItself } from './WaysByItself';
 
 type Kind = 'know' | 'ways' | 'rules';
 const KINDS: { kind: Kind; label: string; title: string; says: string }[] = [
@@ -61,7 +63,25 @@ export function BrainDreams({
       : [];
   const view = project === null ? null : dreams.view;
   const kept = useKept();
-  const proposals = useProposals(brainId, ways.value, shown);
+  // Those nobody is asked about, when the person wants to see them all the same.
+  const [withWaits, setWithWaits] = useState(false);
+  const waysView = useMemo(
+    () =>
+      withWaits && ways.value?.waits.length
+        ? { ...ways.value, staged: [...ways.value.staged, ...ways.value.waits] }
+        : ways.value,
+    [withWaits, ways.value],
+  );
+  const proposals = useProposals(brainId, waysView, shown);
+  const byItself = ways.value?.byItself ?? null;
+  const settles = shown && byItself !== null;
+  useEffect(() => {
+    // What an earlier Shellie left waiting goes in now, not at the next check.
+    if (settles)
+      api()
+        .invoke('brain:ways:settle', brainId)
+        .catch((e: unknown) => console.error('[brain] ways', e));
+  }, [settles, brainId]);
   const know = dreamItems(view, 'brain');
   const rules = dreamItems(view, 'repo');
   /** All of a kind, and how many of those a person has still to decide about. */
@@ -124,8 +144,9 @@ export function BrainDreams({
         </>
       ) : (
         <p className="muted">
-          Nothing waits for your look. Nothing goes into the brain without your
-          yes.
+          {byItself
+            ? 'Nothing waits for your look.'
+            : 'Nothing waits for your look. Nothing goes into the brain without your yes.'}
         </p>
       )}
       {waysOpen && (
@@ -158,9 +179,21 @@ export function BrainDreams({
         <p className="brain-ways-prose">
           Shellie looks back at finished work and proposes what is worth
           keeping: something to know, a way of working, or a rule for a
-          repository. You decide about each.
+          repository.{' '}
+          {byItself
+            ? 'Most ways of working go in by themselves; you decide about the rest.'
+            : 'You decide about each.'}
         </p>
       </div>
+      {ways.value && byItself && (
+        <WaysByItself
+          brainId={brainId}
+          done={byItself}
+          waits={withWaits ? 0 : ways.value.waits.length}
+          onLook={() => setWithWaits(true)}
+          reread={ways.reread}
+        />
+      )}
       {look}
       {project !== null &&
         (dreams.view ? (

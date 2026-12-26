@@ -350,6 +350,8 @@ type BrainChannels =
   | 'brain:ways:stop'
   | 'brain:ways:accept'
   | 'brain:ways:forget'
+  | 'brain:ways:settle'
+  | 'brain:ways:undo'
   | 'brain:lessons:list'
   | 'brain:lessons:answer'
   | 'brain:azure:overviews'
@@ -1316,6 +1318,7 @@ export function createBrainHandlers(
       installId: () => myInstall(),
       now,
       event: d.event,
+      automatic: async (b) => isAutomatic(b, await myInstall()),
     });
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
@@ -2262,6 +2265,8 @@ export function createBrainHandlers(
             ways: [],
             training: { state: 'idle', done: 0, of: 0, reason: null },
             staged: [],
+            waits: [],
+            byItself: null,
             week: { proven: [], doubtful: [], cameBack: [] },
             notWanted: 0,
           };
@@ -2295,6 +2300,14 @@ export function createBrainHandlers(
     'brain:ways:accept': (id, keep, drop) =>
       onWays(id, (w, b) => w.accept(b, keep, drop)),
     'brain:ways:forget': (id) => onWays(id, (w, b) => w.forget(b)),
+    'brain:ways:settle': async (id) => {
+      const b = brainOf(id);
+      if (!ways || b.archived || !waysReady(b)) return 0;
+      const done = await ways.settle(b);
+      if (done) changed(id);
+      return done;
+    },
+    'brain:ways:undo': (id, done) => onWays(id, (w, b) => w.undo(b, done)),
     'brain:lessons:list': async (id) => {
       const b = brainOf(id);
       await d.lessons?.load();

@@ -216,7 +216,13 @@ const keyOf = (
  * What came of an answer: `used` ways it was given, `again` ways the brain has, `look` that wait for a person, and `own`
  * routes of the agent that are held.
  */
-const sentence = (used: number, again: number, look: number, own = 0): string =>
+const sentence = (
+  used: number,
+  again: number,
+  look: number,
+  own = 0,
+  byItself = false,
+): string =>
   [
     ...(used
       ? [
@@ -226,7 +232,9 @@ const sentence = (used: number, again: number, look: number, own = 0): string =>
     ...(again ? [`${plural(again, 'way')} seen again.`] : []),
     ...(look
       ? [
-          `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Dreams tab.`,
+          byItself
+            ? foundLine(look)
+            : `${look} ${look === 1 ? 'waits' : 'wait'} for your look on the Dreams tab.`,
         ]
       : []),
     ...(own
@@ -235,6 +243,10 @@ const sentence = (used: number, again: number, look: number, own = 0): string =>
         ]
       : []),
   ].join(' ') || 'Nothing to learn from this task.';
+
+/** What waits when Shellie puts most of it in by itself. */
+const foundLine = (n: number): string =>
+  `${n} found to keep. Shellie puts ${n === 1 ? 'it' : 'them'} in the brain, or asks on the Dreams tab.`;
 
 /** What every prepared run has. */
 type Run = { jobId: string; rights: JobRights };
@@ -321,6 +333,8 @@ export function createWaysHooks(d: {
     /** The project's repositories: their secrets are taken out. */
     repoIds: string[];
   };
+  /** Whether what is found goes in without a yes where it can (`BrainOptions.waysByItself`); absent: not so. */
+  byItself?: (brainId: string) => boolean;
   /** Whether the brain's skills say at which moment a way helps (`momentsReady`); absent: not so. */
   momentsReady?: (brainId: string) => boolean;
   /**
@@ -598,7 +612,13 @@ export function createWaysHooks(d: {
           : done.catch((e: unknown) => console.error('[brain] ways queue', e)));
       }
       return {
-        said: sentence(followed, again, look.length, own.length),
+        said: sentence(
+          followed,
+          again,
+          look.length,
+          own.length,
+          d.byItself?.(brainId),
+        ),
         staged: look.length,
         seenAgain: again,
       };
@@ -614,7 +634,7 @@ export function createWaysHooks(d: {
       const { again, look } = await keepSeen(brainId, of, ways, install);
       await d.queue.reviewDone(brainId, work, { title: b.title, ways: look });
       return {
-        said: sentence(0, again, look.length),
+        said: sentence(0, again, look.length, 0, d.byItself?.(brainId)),
         staged: look.length,
         seenAgain: again,
       };
@@ -685,7 +705,9 @@ export function createWaysHooks(d: {
         found.dropped,
         { staged: added, seenAgain: 0 },
       );
-      return added ? sentence(0, 0, added) : NOTHING_NEW;
+      return added
+        ? sentence(0, 0, added, 0, d.byItself?.(brainId))
+        : NOTHING_NEW;
     });
 
   const isSame = (

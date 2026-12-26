@@ -1882,6 +1882,12 @@ async function boot(): Promise<void> {
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       event: (name, props) => telemetry.event(name, props),
     });
+    /** Puts in what was learned about ways and needs no yes; what cannot go in now has its turn after the next pass. */
+    const settleWays = (id: string): void => {
+      handlers['brain:ways:settle'](id).catch((e: unknown) =>
+        console.error('[brain] ways did not go in', errorMessage(e)),
+      );
+    };
     const waysHooks = createWaysHooks({
       git,
       brainDir: (id) => brainOf(id).path,
@@ -1983,7 +1989,11 @@ async function boot(): Promise<void> {
         brains.patch(id, { lastReflectAt: at.toISOString() }),
       event: (...e) => telemetry.event(...e),
       installId: async () => installIdHere,
-      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      changed: (brainId) => {
+        broadcast('brain:changed', { brainId });
+        settleWays(brainId);
+      },
+      byItself: (id) => brains.get(id)?.options.waysByItself ?? false,
       canRun: (id) => {
         const b = brains.get(id);
         return !!b && !b.archived && waysReady(b);
@@ -3552,7 +3562,11 @@ async function boot(): Promise<void> {
             const { pulls, repo } = pullsAt(task, pull);
             return pulls.ended(repo, pull, opts);
           },
-          startReviews: () => waysHooks.startReviews(),
+          startReviews: () => {
+            waysHooks.startReviews();
+            // How work ended may have let some in, on a colleague's computer too.
+            for (const b of brains.list()) settleWays(b.id);
+          },
           staged: (brainId) => broadcast('brain:changed', { brainId }),
           signals: {
             ready: wayEnds.isSignals,

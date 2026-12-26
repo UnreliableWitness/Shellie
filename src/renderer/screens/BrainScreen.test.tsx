@@ -136,6 +136,8 @@ describe('BrainScreen', () => {
         staged: [staged('a'), staged('b')],
         week: { proven: [], doubtful: [], cameBack: [] },
         notWanted: 0,
+        waits: [],
+        byItself: null,
       }),
     });
     render(<BrainScreen brainId="b1" />);

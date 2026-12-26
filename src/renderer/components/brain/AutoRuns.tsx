@@ -6,6 +6,7 @@ import {
   bookReady,
   ontologyReady,
   tidyReady,
+  waysReady,
   writeReady,
   type BrainOptions,
   type BrainView,
@@ -24,6 +25,7 @@ type Switchable = Extract<
   | 'writeLongReads'
   | 'tidyByItself'
   | 'proposeOntology'
+  | 'waysByItself'
 >;
 
 /** One line of the card: what runs, its tag, and when (or a switch). */
@@ -81,8 +83,14 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
   };
   const elsewhere = keeperElsewhere(brain);
   /** A switch, or on a colleague's shared brain where it runs; `help` says when it runs, as the fixed rows do. */
-  const toggleRow = (key: Switchable, label: string, help?: string) =>
-    elsewhere ? (
+  const toggleRow = (
+    key: Switchable,
+    label: string,
+    help?: string,
+    /** Every computer does this for its own work, not the keeper's alone. */
+    each = false,
+  ) =>
+    elsewhere && !each ? (
       <Row label={label} tag={o[key] ? 'on' : 'off'}>
         Runs on {elsewhere}&apos;s Shellie
       </Row>
@@ -142,6 +150,13 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
         )}
         {writeReady(brain) && toggleRow('writeLongReads', 'Write long reads')}
         {tidyReady(brain) && toggleRow('tidyByItself', 'Tidy by itself')}
+        {waysReady(brain) &&
+          toggleRow(
+            'waysByItself',
+            'Accept ways by itself',
+            'what changes your own words or reaches another system is still asked',
+            true,
+          )}
         {ontologyReady(brain) &&
           toggleRow(
             'proposeOntology',

@@ -94,6 +94,8 @@ const defaults: FakeHandlers = {
     staged: [],
     week: { proven: [], doubtful: [], cameBack: [] },
     notWanted: 0,
+    waits: [],
+    byItself: null,
   }),
   'brain:ways:count': () => 0,
   'brain:lessons:list': () => [],

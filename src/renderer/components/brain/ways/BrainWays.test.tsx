@@ -80,6 +80,8 @@ const view = (over: Partial<WaysView> = {}): WaysView => ({
   ways: WAYS,
   training: { state: 'idle', done: 0, of: 0, reason: null },
   staged: [],
+  waits: [],
+  byItself: null,
   week: { proven: [], doubtful: [], cameBack: [] },
   notWanted: 0,
   ...over,
