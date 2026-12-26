@@ -1,6 +1,6 @@
 # Codex CLI in Shellie: design
 
-2026-12-26. Status: draft, for the owner to approve. Nothing of it is built.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Nothing of it is built yet.
 
 ## Why
 
@@ -96,7 +96,7 @@ A is useful alone, because it already completes the invoice.
 
 Codex gets a monthly budget, like every agent: "I want a monthly budget on all the harnesses". It is part of `2026-12-26-budgets-share-the-work-design.md`, whose first release comes before Codex.
 
-## Questions for the owner
+## Questions, answered "Yes to all" by the owner on 2026-12-26
 
 1. **What does Codex on a ChatGPT plan cost the customer?** Proposal: OpenAI's list price per token, as Shellie already does for a Claude subscription, so all agents are counted the same way.
 2. **A small file per task in the person's Codex folder, removed at Finish: is that all right?** Proposal: yes. Someone who sets a Codex profile of their own in the repository's start command keeps it, and then that tab gets no briefing.
