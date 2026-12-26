@@ -88,10 +88,66 @@ describe('CodexSessionReader', () => {
     ]);
   });
 
+  it('says when a window of the plan is full, and when it has room again', async () => {
+    const plan = (used: number, o: object = {}) =>
+      line('event_msg', {
+        type: 'token_count',
+        info: null,
+        rate_limits: {
+          limit_id: 'codex',
+          primary: { used_percent: used, window_minutes: 300, resets_at: 1000 },
+          secondary: {
+            used_percent: 40,
+            window_minutes: 10080,
+            resets_at: 9000,
+          },
+          credits: { has_credits: false, unlimited: false, balance: null },
+          ...o,
+        },
+      });
+    const said = { agent: 'codex', model: null, at: AT };
+    await put(meta() + plan(20) + plan(100));
+    const a = await reader().read({});
+    expect(a.limits).toEqual([
+      { ...said, until: new Date(1_000_000).toISOString() },
+    ]);
+    // Stopped below 100%: the fullest window says until when.
+    await put(
+      meta() + plan(99, { rate_limit_reached_type: 'rate_limit_reached' }),
+      'rollout-stopped.jsonl',
+    );
+    // A fork's copy of a plan with room lifts nothing.
+    await put(
+      meta({ id: 'fork', forked_from_id: 'root' }) + plan(5),
+      'rollout-fork.jsonl',
+    );
+    const more = await reader().read(a.cursors);
+    expect(more.limits).toEqual(a.limits);
+    await fs.rm(path.join(day(), 'rollout-stopped.jsonl'));
+    await fs.rm(path.join(day(), 'rollout-fork.jsonl'));
+    // Nothing new, nothing said.
+    expect((await reader().read(a.cursors)).limits).toEqual([]);
+    await add(plan(3));
+    const b = await reader().read(a.cursors);
+    expect(b.limits).toEqual([{ ...said, until: null }]);
+    // With credits it goes on; another limit than the plan's says nothing.
+    await add(plan(100, { credits: { has_credits: true } }));
+    const c = await reader().read(b.cursors);
+    expect(c.limits).toEqual([{ ...said, until: null }]);
+    await add(plan(100, { limit_id: 'codex_other' }) + count);
+    expect((await reader().read(c.cursors)).limits).toEqual([]);
+  });
+
   it('is not found without a Codex folder', async () => {
     expect(
       await new CodexSessionReader(path.join(home, 'no')).read({}),
-    ).toEqual({ records: [], cursors: {}, found: false, uncounted: [] });
+    ).toEqual({
+      records: [],
+      cursors: {},
+      found: false,
+      limits: [],
+      uncounted: [],
+    });
   });
 
   it('reads only what was added, and keeps what the file said before', async () => {

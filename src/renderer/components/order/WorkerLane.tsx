@@ -10,6 +10,7 @@ import {
 } from '../../../shared/agentModel';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
+import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
 import { failure } from '../models/ModelChoice';
@@ -20,7 +21,9 @@ import type { CardState } from './taskRow';
 /** What the budgets say of work that starts by itself. */
 export type Budgets = {
   of: (vendor: Vendor | null) => BudgetToday | null;
-  stops: (vendor: Vendor | null) => BudgetStop | null;
+  stops: (model: string | null) => BudgetStop | null;
+  /** The limit of the plan this model runs on, once that is reached. */
+  limit: (model: string | null) => PlanLimit | null;
 };
 
 /** The agents of this computer and OpenCode's models, as `useAgents` reads them. */
@@ -32,7 +35,7 @@ export type AgentsHere = {
 /** The choice of agent that follows this computer's default. */
 const DEFAULT = 'default';
 
-const STOPPED: Record<BudgetStop, string> = {
+const STOPPED: Record<Exclude<BudgetStop, 'plan'>, string> = {
   month: 'This month’s budget is used',
   today: 'Today’s share is used',
 };
@@ -95,7 +98,7 @@ export function WorkerLane({
   const [problem, setProblem] = useState<string | null>(null);
 
   const runs = first !== null || unnamed !== undefined;
-  const stop = [first, second].map((m) => budgets.stops(vendorOfModel(m)));
+  const stop = [first, second].map((m) => budgets.stops(m));
   const active = held
     ? -1
     : !stop[0]
@@ -108,12 +111,17 @@ export function WorkerLane({
   const sameBudget =
     second !== null &&
     vendorOfModel(first) !== null &&
-    vendorOfModel(first) === vendorOfModel(second);
+    vendorOfModel(first) === vendorOfModel(second) &&
+    // The plan's limit can be for the first model alone.
+    stop[0] !== 'plan';
   const stateOf = (i: number): CardState => {
     if (i === 0 && held) return { tone: 'warn', text: held };
     if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };
     const s = stop[i];
-    if (s) return { tone: 'warn', text: STOPPED[s] };
+    const limit = budgets.limit(i === 0 ? first : second);
+    if (s === 'plan' && limit)
+      return { tone: 'warn', text: atLimitWords(limit) };
+    if (s && s !== 'plan') return { tone: 'warn', text: STOPPED[s] };
     if (i === active) return { tone: 'now', text: 'Does the next one' };
     if (i === 1 && sameBudget)
       return { tone: 'warn', text: 'Same budget, so it waits too' };
@@ -221,14 +229,16 @@ export function WorkerLane({
                   tone: 'warn',
                   text: secondHeld
                     ? 'It waits: the second cannot take over.'
-                    : 'Waits until a budget has room again.',
+                    : stop.includes('plan')
+                      ? 'It waits until its plan resets.'
+                      : 'Waits until a budget has room again.',
                 }
               : single !== undefined
                 ? { tone: 'muted', text: single }
                 : second === null
                   ? {
                       tone: 'muted',
-                      text: 'It waits when this budget is used.',
+                      text: 'It waits when this budget or plan is used.',
                     }
                   : null
       }

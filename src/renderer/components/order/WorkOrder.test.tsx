@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
 import type { BotsSettings } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
@@ -11,6 +11,8 @@ import { useStore } from '../../store';
 import { botCard, botsView } from '../../test-helpers/botFixtures';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { bothHaveRoom } from '../../test-helpers/roomFixture';
+import { onlyAgent } from '../../../shared/terminals';
+import { taskRow } from './taskRow';
 import { WorkOrder } from './WorkOrder';
 
 const OPUS = { agent: 'claude', model: 'opus' } as const;
@@ -179,7 +181,7 @@ it('gives a brain a second model, kept only when it answers', async () => {
     },
   });
   const l = await lane('Brain Shop');
-  expect(l).toHaveTextContent('It waits when this budget is used.');
+  expect(l).toHaveTextContent('It waits when this budget or plan is used.');
   await userEvent.click(inLane(l, /^Add a second/));
   await userEvent.click(inLane(l, 'OpenCode'));
   await userEvent.click(inLane(l, 'openai/gpt-6'));
@@ -312,4 +314,64 @@ it('lights no bot that will not run: switched off here, or a second that cannot 
   const off = await lane('Wiki keeper');
   expect(lit(off)).toBeNull();
   expect(off).toHaveTextContent('Switched off here');
+});
+
+it('says that a plan is at its limit, and moves tasks and a bot on while the budget has room', async () => {
+  const limits = [
+    {
+      agent: 'claude' as const,
+      model: null,
+      at: '',
+      until: new Date(Date.now() + 3_600_000).toISOString(),
+    },
+  ];
+  show({
+    settings: { taskOrder: [OPUS, ASTRA] },
+    bots: [{ hold: { why: 'plan-limit', reason: null } }],
+    botSettings: { seconds: { triage: 'openai/gpt-6' } },
+    api: {
+      'agents:room': () => ({
+        ...bothHaveRoom,
+        order: [OPUS, ASTRA],
+        limits,
+      }),
+    },
+  });
+  const l = await lane('Tasks');
+  expect(l).toHaveTextContent('At its plan’s limit until');
+  expect(lit(l)).toContain('GPT-6.3-Astra');
+  const bot = await lane('Triage');
+  expect(bot).toHaveTextContent('At its plan’s limit until');
+  expect(lit(bot)).toContain('gpt-6');
+});
+
+describe('the row of tasks with a plan at its limit', () => {
+  const ticked = onlyAgent('claude', true);
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  const limit = (model: string | null) => ({
+    agent: 'claude' as const,
+    model,
+    at: '',
+    until,
+  });
+  it('shows who takes over without an amount, also while tasks are shared', () => {
+    const agents = bothHaveRoom.agents.map((a) =>
+      a.id === 'codex' ? { ...a, budget: null, used: true } : a,
+    );
+    const row = taskRow({ agents, share: true, limits: [limit(null)] }, ticked);
+    expect(row.cards.map((c) => c.step.agent)).toContain('codex');
+    expect(row.cards[row.active]?.step.agent).toBe('codex');
+  });
+  it('says that another model of the same budget takes over', () => {
+    const FABLE = { agent: 'claude', model: 'fable' } as const;
+    const row = taskRow(
+      {
+        ...bothHaveRoom,
+        order: [ASTRA, FABLE, OPUS],
+        limits: [limit('fable')],
+      },
+      onlyAgent('codex', true),
+    );
+    expect(row.cards[2]!.state.text).toBe('Takes over next');
+  });
 });

@@ -2,6 +2,7 @@ import { AGENT_IDS, AGENTS, type AgentsDetected } from '../../shared/agents';
 import type { AgentTool } from '../../shared/agentTools';
 import type { Vendor } from '../../shared/budget';
 import type { BudgetToday } from '../../shared/budgetToday';
+import type { PlanLimit } from '../../shared/planLimit';
 import type { TaskStep } from '../../shared/taskOrder';
 import type { RoomToday } from '../../shared/roomToday';
 
@@ -20,11 +21,13 @@ export function agentRoom(o: {
   paid: Map<AgentTool, Set<Vendor>>;
   share: boolean;
   order?: TaskStep[];
+  limits?: PlanLimit[];
 }): RoomToday {
   return {
     share: o.share,
     ...(o.order?.length ? { order: o.order } : {}),
     budgets: o.budgets,
+    ...(o.limits?.length ? { limits: o.limits } : {}),
     agents: AGENT_IDS.filter((id) => o.detected.agents[id].found).map((id) => {
       const { tool } = AGENTS[id];
       const paid = [...(o.paid.get(tool) ?? [])];

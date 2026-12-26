@@ -15,6 +15,7 @@ import {
   saysMore,
   storedVendorOf,
 } from '../../shared/budget';
+import { type PlanLimit, PlanLimitSchema } from '../../shared/planLimit';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
 import { JsonFileStore } from '../usage/JsonFileStore';
@@ -38,6 +39,8 @@ type BudgetFile = {
   /** '<vendor>:<budget month start day key>' → alerts fired for that budget in that month. */
   alerts: Record<string, AlertKind[]>;
   sources: { claudeCode: boolean; openCode: boolean; codex: boolean };
+  /** The limits of the person's plans that were reached and did not reset yet. */
+  planLimits: PlanLimit[];
   /** Local day key of the last maintenance run (compaction, pruning, repricing); '' never. */
   maintainedOn: string;
   /** True once the first pass has been applied; the band shows a loading line until then. */
@@ -157,6 +160,7 @@ const FileSchema: z.ZodType<BudgetFile> = z.preprocess(
       openCode: z.boolean(),
       codex: z.boolean().default(false),
     }),
+    planLimits: z.array(PlanLimitSchema).default([]).catch([]),
     maintainedOn: z.string().default(''),
     scanned: z.boolean().default(false),
   }),
@@ -170,6 +174,7 @@ const empty = (): BudgetFile => ({
   codexCursors: {},
   alerts: {},
   sources: { claudeCode: false, openCode: false, codex: false },
+  planLimits: [],
   maintainedOn: '',
   scanned: false,
 });
@@ -513,6 +518,16 @@ export class BudgetStore {
       for (const k of Object.keys(f.alerts))
         if (k.startsWith(mine)) delete f.alerts[k];
       f.alerts[mine + day] = ['at100'];
+    });
+    return true;
+  }
+
+  /** Keeps the plan limits that hold now; false when they are the ones it had. */
+  async setPlanLimits(planLimits: PlanLimit[]): Promise<boolean> {
+    if (JSON.stringify(planLimits) === JSON.stringify(this.value.planLimits))
+      return false;
+    await this.store.update((f) => {
+      f.planLimits = planLimits;
     });
     return true;
   }

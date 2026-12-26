@@ -257,6 +257,7 @@ import {
 import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
+import { planLimitOfModel } from './shared/unattended';
 import { createBrake } from './main/budget/brake';
 import { createUnattended, dailyLimits } from './main/budget/unattended';
 import { vendorOfModel } from './shared/unattended';
@@ -1498,6 +1499,8 @@ async function boot(): Promise<void> {
     );
     const companyBudget = (v: Vendor) => Boolean(costServer.budgets?.[v]);
     const codexDir = codexHome(process.env, os.homedir());
+    /** What waits for a plan's limit looks again; set once the brains run. */
+    let planChanged = () => undefined as void;
     const budget = new BudgetService({
       store: budgetStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir(), {
@@ -1517,6 +1520,13 @@ async function boot(): Promise<void> {
           ),
       ),
       changed: () => broadcast('budget:changed', {}),
+      planChanged: (limits) => {
+        planChanged();
+        telemetry.event('plan.limit', {
+          claude: limits.some((l) => l.agent === 'claude'),
+          codex: limits.some((l) => l.agent === 'codex'),
+        });
+      },
       notify: ({ title, body }) => {
         try {
           const n = new Notification({ title, body });
@@ -1664,8 +1674,13 @@ async function boot(): Promise<void> {
         save: (budgetGoOn) => settings.update((c) => ({ ...c, budgetGoOn })),
       },
     });
-    const budgetStops = (model: string | null) =>
-      brake.stops(vendorOfModel(model));
+    const budgetStops = (model: string | null) => {
+      const stop = brake.stops(vendorOfModel(model));
+      // A plan's own limit holds whatever the budget has left, and whatever a person let go on.
+      return stop !== 'month' && planLimitOfModel(budget.limits(), model)
+        ? 'plan'
+        : stop;
+    };
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
       reader: openCodeSessions,
@@ -2044,6 +2059,7 @@ async function boot(): Promise<void> {
         const b = brains.get(id);
         return b ? budgetStops(workModel(b.options, work)) : null;
       },
+      outOfUsage: () => budget.passNow(),
       second: (id, work) => {
         const b = brains.get(id);
         return b ? secondOf(b, work, budgetStops, botModelPriced) : null;
@@ -2142,6 +2158,7 @@ async function boot(): Promise<void> {
         runnerEvents.changed(brainId);
       },
     });
+    planChanged = () => brainRunner.roomChanged();
     // The reader's requests are not recorded as dependencies (a first push is hundreds of them, and a missing item
     // is an ordinary answer); `reader.push` and `reader.connect` say how it went.
     await readerLoaded;

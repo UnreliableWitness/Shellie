@@ -10,6 +10,7 @@ import {
   agentsFor,
   nextStep,
   noRoomWords,
+  pickedModel,
   roomWords,
   wasMoved,
   whyMoved,
@@ -332,6 +333,67 @@ describe('the person’s own order', () => {
     expect(agentsFor(null, claude, [OPUS, ASTRA])).toEqual({
       ...same(),
       models: { claude: 'opus', codex: 'gpt-6.3-astra' },
+    });
+  });
+
+  describe('at the limit of a plan', () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const limit = (model: string | null = null) => ({
+      agent: 'claude' as const,
+      model,
+      at: '',
+      until,
+    });
+    const full = { claude: 5, openai: 5 };
+    it('goes to the next one while the budget still has room', () => {
+      const c = start({ ...room(full, [OPUS, ASTRA]), limits: [limit()] });
+      expect(c.now).toEqual(ASTRA);
+      expect(c.moved).toMatchObject({ why: 'plan', vendor: 'claude', until });
+      expect(whyMoved(c.moved!)).toMatch(
+        /^Claude Code has reached its plan’s limit, until /,
+      );
+      expect(wasMoved(c.moved!)).toBe(
+        'On Codex · GPT-6.3-Astra, because Claude Code had reached its plan’s limit',
+      );
+    });
+    it('goes to another model of the same agent when only one is at its limit', () => {
+      const FABLE = { agent: 'claude', model: 'fable' } as const;
+      const r = { ...room(full, [FABLE, OPUS]), limits: [limit('fable')] };
+      const c = start(r);
+      expect(c.now).toEqual(OPUS);
+      expect(c.models).toEqual({ claude: 'opus' });
+      expect(whyMoved(c.moved!)).toMatch(/^Claude Code · Fable has reached/);
+      // One for another model stops nothing.
+      expect(start({ ...r, limits: [limit('opus')] }).now).toEqual(FABLE);
+    });
+    it('gives an agent a person picks its first model with room', () => {
+      const FABLE = { agent: 'claude', model: 'fable' } as const;
+      const r = { ...room(full, [FABLE, OPUS]), limits: [limit('fable')] };
+      expect(pickedModel(r, r.order, 'claude')).toBe('opus');
+      expect(pickedModel(null, r.order, 'claude')).toBe('fable');
+      expect(pickedModel({ ...r, limits: [limit()] }, r.order, 'claude')).toBe(
+        'fable',
+      );
+      expect(pickedModel(r, undefined, 'claude')).toBeNull();
+    });
+    it('needs no budget to be seen, with or without an order', () => {
+      const none = room({}, [OPUS, ASTRA]);
+      expect(start({ ...none, limits: [limit()] }).now).toEqual(ASTRA);
+      const agents = [
+        agent('claude', 'claude', null),
+        agent('codex', 'openai', null),
+      ];
+      const r = { agents, share: false };
+      expect(agentsFor(r, claude).moved).toBeNull();
+      const c = agentsFor({ ...r, limits: [limit()] }, claude);
+      expect(c.moved).toMatchObject({ to: 'codex', why: 'plan' });
+    });
+    it('starts anyway when none is free, and says until when', () => {
+      const c = start({ ...room(full, [OPUS]), limits: [limit()] });
+      expect(c.now).toEqual(OPUS);
+      expect(noRoomWords(c.noRoom!)).toMatch(
+        /^Claude Code has reached its plan’s limit, until .*, and no other agent you chose/,
+      );
     });
   });
 });

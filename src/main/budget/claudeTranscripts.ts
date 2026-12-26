@@ -1,6 +1,7 @@
 import { promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 import type { BudgetRecord } from '../../shared/budget';
+import { claudeLimitModel, type PlanSaid } from '../../shared/planLimit';
 import { tick } from '../async';
 
 type Usage = {
@@ -61,6 +62,51 @@ export function parseTranscriptLine(line: string): BudgetRecord | null {
     cacheReadTokens: n(u.cache_read_input_tokens),
     cacheWrite5mTokens: w5m,
     cacheWrite1hTokens: w1h,
+  };
+}
+
+/** The limit of the person's plan in a line where Claude Code says that a request was refused for it; else null. */
+export function parseLimitLine(line: string): PlanSaid | null {
+  if (!line.includes('"quotaLimits"') || !line.includes('"rate_limit"'))
+    return null;
+  let d: {
+    timestamp?: unknown;
+    error?: unknown;
+    isApiErrorMessage?: unknown;
+    quotaLimits?: {
+      status?: unknown;
+      resetsAt?: unknown;
+      rateLimitType?: unknown;
+    } | null;
+    message?: { content?: unknown };
+  } | null;
+  try {
+    d = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const q = d?.quotaLimits;
+  // What the agent wrote as it worked can hold these words too: only the program's own line counts.
+  if (d?.isApiErrorMessage !== true || d.error !== 'rate_limit' || !q)
+    return null;
+  const reset = n(q.resetsAt) * 1000;
+  if (
+    q.status !== 'rejected' ||
+    typeof d.timestamp !== 'string' ||
+    reset <= 0 ||
+    reset > 8.64e15
+  )
+    return null;
+  const [first] = Array.isArray(d.message?.content) ? d.message.content : [];
+  const says = (first as { text?: unknown } | undefined)?.text;
+  return {
+    agent: 'claude',
+    model: claudeLimitModel(
+      typeof q.rateLimitType === 'string' ? q.rateLimitType : '',
+      typeof says === 'string' ? says : '',
+    ),
+    at: d.timestamp,
+    until: new Date(reset).toISOString(),
   };
 }
 
@@ -155,18 +201,26 @@ export class ClaudeTranscriptReader {
     this.chunkBytes = opts.chunkBytes ?? 1024 * 1024;
   }
 
-  async read(cursors: Record<string, FileCursor>) {
+  async read(cursors: Record<string, FileCursor>): Promise<{
+    records: BudgetRecord[];
+    cursors: Record<string, FileCursor>;
+    /** The limits of the person's plan that were reached since the last read. */
+    limits?: PlanSaid[];
+    found: boolean;
+  }> {
     try {
       await fs.access(this.root);
     } catch {
       return {
         records: [] as BudgetRecord[],
         cursors: {} as Record<string, FileCursor>,
+        limits: [] as PlanSaid[],
         found: false,
       };
     }
     const next: Record<string, FileCursor> = {};
     const records: BudgetRecord[] = [];
+    const limits: PlanSaid[] = [];
     for (const { file, st } of await listTranscripts(this.root)) {
       const prev = cursors[file];
       if (
@@ -222,6 +276,10 @@ export class ClaudeTranscriptReader {
               .split('\n')) {
               const r = l && parseTranscriptLine(l);
               if (r) mine.push(r);
+              else {
+                const limit = l && parseLimitLine(l);
+                if (limit) limits.push(limit);
+              }
             }
           }
           carry = Buffer.from(data.subarray(end + 1));
@@ -243,6 +301,6 @@ export class ClaudeTranscriptReader {
       }
       await tick();
     }
-    return { records, cursors: next, found: true };
+    return { records, cursors: next, limits, found: true };
   }
 }

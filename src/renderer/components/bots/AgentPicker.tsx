@@ -18,6 +18,7 @@ const HOLD_SAYS: Record<NonNullable<BotCard['hold']>['why'], string | null> = {
   'bot-limit': null,
   budget: null,
   'budget-today': null,
+  'plan-limit': null,
   'repository-unread': null,
 };
 

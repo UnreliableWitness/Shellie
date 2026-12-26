@@ -36,6 +36,11 @@ function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
           kind: 'queued',
           text: 'waits until tomorrow: today’s share of the monthly budget is used',
         };
+      if (job.waitsFor === 'plan')
+        return {
+          kind: 'queued',
+          text: 'waits: its agent has reached the limit of your plan',
+        };
       if (job.waitsFor === 'limit')
         return {
           kind: 'queued',
@@ -61,7 +66,7 @@ function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
 
 /**
  * Activity's rows: one per source over its source jobs (its newest stands for it), one per job without a source.
- * Background jobs show only while running, once failed, or while a monthly budget holds them. A source the Add badge counts (waiting, no capture in
+ * Background jobs show only while running, once failed, or while a monthly budget or a plan's limit holds them. A source the Add badge counts (waiting, no capture in
  * flight) needs you and is never listed again under Earlier. Running first, then needs you, then earlier.
  */
 export function activityRows(
@@ -83,7 +88,8 @@ export function activityRows(
         j.status === 'failed' ||
         // Nobody should wonder why it did not run.
         (j.status === 'queued' &&
-          (j.waitsFor === 'budget' || j.waitsFor === 'today')),
+          j.waitsFor !== undefined &&
+          j.waitsFor !== 'limit'),
     )
     .sort(newestFirst);
   const bySource = new Map(sources.map((s) => [s.path, s]));

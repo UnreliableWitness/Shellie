@@ -371,6 +371,34 @@ describe('BrainJobRunner', () => {
       expect(pictures.waitsFor).toBe('today');
     });
 
+    it('waits while its agent is at the limit of the plan', async () => {
+      let stop: BudgetStop | null = 'plan';
+      const r = runner({ budgetStops: () => stop });
+      const job = r.enqueue('b1', 'digest');
+      expect(job.waitsFor).toBe('plan');
+      stop = null;
+      r.roomChanged();
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+    });
+
+    it('reads the usage when an agent is out of it, before the next job starts', async () => {
+      let stop: BudgetStop | null = null;
+      const r = runner({
+        budgetStops: () => stop,
+        outOfUsage: async () => {
+          stop = 'plan';
+        },
+      });
+      run = async () => {
+        throw new Error("You've hit your 5-hour limit");
+      };
+      const first = r.enqueue('b1', 'digest');
+      const next = r.enqueue('b1', 'sync', null, { cause: 'refresh' });
+      await vi.waitFor(() => expect(first.status).toBe('failed'));
+      await vi.waitFor(() => expect(next.waitsFor).toBe('plan'));
+      expect(next.status).toBe('queued');
+    });
+
     it('starts what waited once a second model is chosen', async () => {
       let second: { of: string; by: string } | null = null;
       const r = runner({ budgetStops: () => 'month', second: () => second });

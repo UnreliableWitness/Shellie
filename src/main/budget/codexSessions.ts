@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
 import { z } from 'zod';
 import type { BudgetRecord } from '../../shared/budget';
+import type { PlanSaid } from '../../shared/planLimit';
 import { tick } from '../async';
 import { samePath } from '../paths';
 
@@ -44,6 +45,8 @@ export type CodexRead = {
   records: BudgetRecord[];
   cursors: Record<string, CodexCursor>;
   found: boolean;
+  /** What it wrote last of the plan it runs on; none when it said nothing since the last read. */
+  limits?: PlanSaid[];
   /** When each session with use that cannot be counted, or that cannot be read, last had some. */
   uncounted: string[];
 };
@@ -73,6 +76,58 @@ const text = (x: unknown, or: string) => (typeof x === 'string' && x ? x : or);
 /** The lines that matter; the others (messages, tool output) are most of a file and are not parsed. */
 const MATTERS =
   /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
+
+/**
+ * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped,
+ * until that one resets. Codex can go
+ * on with credits then. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
+ */
+export function planSaid(line: string): PlanSaid | null {
+  if (!line.includes('"rate_limits"')) return null;
+  type Window = { used_percent?: unknown; resets_at?: unknown } | null;
+  let d: {
+    timestamp?: unknown;
+    type?: unknown;
+    payload?: {
+      type?: unknown;
+      rate_limits?: {
+        limit_id?: unknown;
+        rate_limit_reached_type?: unknown;
+        primary?: Window;
+        secondary?: Window;
+        credits?: { has_credits?: unknown; unlimited?: unknown } | null;
+      } | null;
+    } | null;
+  } | null;
+  try {
+    d = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  const at = text(d?.timestamp, '');
+  const r = d?.payload?.rate_limits;
+  if (d?.type !== 'event_msg' || d.payload?.type !== 'token_count') return null;
+  if (!r || !at || text(r.limit_id, 'codex') !== 'codex') return null;
+  const windows = [r.primary, r.secondary].flatMap((w) => (w ? [w] : []));
+  if (windows.length === 0) return null;
+  const most = Math.max(...windows.map((w) => n(w.used_percent)));
+  const from = text(r.rate_limit_reached_type, '') ? Math.min(most, 100) : 100;
+  const full = windows
+    .filter((w) => n(w.used_percent) >= from)
+    .map((w) => n(w.resets_at) * 1000)
+    .filter((ms) => ms > 0 && ms < 8.64e15);
+  const goesOn =
+    r.credits?.has_credits === true || r.credits?.unlimited === true;
+  return {
+    agent: 'codex',
+    model: null,
+    at,
+    until:
+      full.length > 0 && !goesOn
+        ? new Date(Math.max(...full)).toISOString()
+        : null,
+  };
+}
 
 /** Takes one line in: remembers what it says, and returns the request it is, if it is one. */
 function take(line: string, said: Said): BudgetRecord | null {
@@ -271,10 +326,11 @@ export class CodexSessionReader {
   ) {}
 
   async read(cursors: Record<string, CodexCursor>): Promise<CodexRead> {
-    const out: CodexRead = {
+    const out: CodexRead & { limits: PlanSaid[] } = {
       records: [],
       cursors: {},
       found: false,
+      limits: [],
       uncounted: [],
     };
     const files = new Map<string, Listed>();
@@ -283,7 +339,7 @@ export class CodexSessionReader {
     out.found = files.size > 0;
     for (const [name, f] of files) {
       const prev = cursors[name];
-      const next = await this.one(f, prev, out.records).catch((err) => {
+      const next = await this.one(f, prev, out).catch((err) => {
         console.warn('[codex] skipping unreadable session', f.file, err);
         out.uncounted.push(f.st.mtime.toISOString());
         return prev;
@@ -298,7 +354,7 @@ export class CodexSessionReader {
   private async one(
     f: Listed,
     prev: CodexCursor | undefined,
-    records: BudgetRecord[],
+    out: { records: BudgetRecord[]; limits: PlanSaid[] },
   ): Promise<CodexCursor> {
     const { size, mtimeMs, ino } = f.st;
     const now = { size, mtimeMs, ino, zst: f.zst };
@@ -319,11 +375,16 @@ export class CodexSessionReader {
     const said = anew || !prev.said ? nothingSaid() : { ...prev.said };
     const known = anew ? 0 : prev.offset;
     const mine: BudgetRecord[] = [];
+    let plan: PlanSaid | null = null;
     const offset = await lines(f, anew || !prev.said ? 0 : known, (l, at) => {
       const r = take(l, said);
       if (r && at >= known) mine.push(r);
+      const now = at >= known ? planSaid(l) : null;
+      // A fork copies what its parent said of a plan that had room then.
+      if (now && (now.until !== null || !said.fork)) plan = now;
     });
-    for (const r of mine) records.push(r);
+    for (const r of mine) out.records.push(r);
+    if (plan) out.limits.push(plan);
     return { ...now, offset, said };
   }
 }
