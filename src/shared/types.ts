@@ -299,7 +299,8 @@ export const TaskSchema = z.object({
   /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
    * was, and on older tasks. `full`: its steps were written too, not only its `when` and page; a task from before that was
-   * kept says it of none, so what it was given in full is not known.
+   * kept says it of none, so what it was given in full is not known. `moment`: it stands in that moment's file beside
+   * the brief (`WAY_MOMENTS`), so an agent has it only once it opened that.
    */
   ways: z
     .array(
@@ -307,6 +308,7 @@ export const TaskSchema = z.object({
         page: z.string(),
         steps: z.number().int().min(0),
         full: z.literal(true).optional(),
+        moment: z.string().optional(),
       }),
     )
     .optional(),

@@ -12,7 +12,7 @@ import { fromLine, keepLine, kindOf } from './lookWords';
 import { hasWords, type ReviewRow, type RowState } from './reviewRows';
 import { useOpener, WayForm } from './WayForm';
 import { SeenTip, UsedIn, Worded, WayText } from './WayText';
-import { stepMarks, whenLine } from './wayWords';
+import { momentWords, stepMarks, whenLine } from './wayWords';
 
 /** A way that would be folded into another. */
 function Other({ way }: { way: WayRow }) {
@@ -148,9 +148,33 @@ export function Proposal({
       </div>
       <div className="brain-ways-proposal">
         <h4 id={id} ref={heading} tabIndex={-1} aria-describedby={`${id}-why`}>
-          <Worded text={whenLine(change ?? words)} />
+          {kind === 'moments' ? (
+            'At which moment of a task each way helps'
+          ) : (
+            <Worded text={whenLine(change ?? words)} />
+          )}
         </h4>
         {kind === 'new' && own}
+        {kind === 'new' && !editing && (
+          <p>{`Agents get it: ${momentWords(words.moment).toLowerCase()}.`}</p>
+        )}
+        {kind === 'moments' && (
+          <ul className="brain-ways-others" aria-labelledby={id}>
+            {row.moments.map(({ page, moment }) => {
+              const way = ways.find((w) => w.page === page);
+              return (
+                way && (
+                  <li key={page}>
+                    <strong>{momentWords(moment)}</strong>
+                    <p>
+                      <Worded text={whenLine(way)} />
+                    </p>
+                  </li>
+                )
+              );
+            })}
+          </ul>
+        )}
         {change &&
           (lost ? (
             <WayText steps={words.steps} ends={words.ends} />

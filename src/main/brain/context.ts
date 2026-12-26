@@ -8,8 +8,10 @@ import type { BrainStore } from './BrainStore';
 import { withBrainGit } from './gitMutex';
 import { NOTHING_RELATED, relatedFor } from './ontology/related';
 import { plural } from '../../shared/text';
+import { joinGiven } from '../../shared/ways';
 import { AZURE_INDEX_HEADING } from './indexPage';
-import { toldWays } from './ways/offer';
+import { placeMoments } from './ways/momentFiles';
+import { toldWays, type GivenWay } from './ways/offer';
 import { acquireLock, releaseLock } from './state';
 
 /** How much of the brain's index.md a task's task.md gets when no pages were found for the work. */
@@ -75,7 +77,7 @@ const RELATED_TIMEOUT_MS = 5_000;
 /**
  * Appends the brain's Context section to task.md, with the ways and pages that fit the work when there are any; returns the
  * setup step's detail ("context from X", with the count of related pages) and the ways written into it, each with its
- * number of steps and whether it was given in full. A missing task.md means no words; a list that is not made within
+ * number of steps and whether it was given in full, and those of the files by moment (`placeMoments`) with their moment. A missing task.md means no words; a list that is not made within
  * `timeoutMs` is left out.
  */
 export async function appendBrainContext(
@@ -87,16 +89,18 @@ export async function appendBrainContext(
 ): Promise<{ detail: string; ways: NonNullable<Task['ways']> }> {
   const { related = relatedFor, timeoutMs = RELATED_TIMEOUT_MS, builds } = o;
   const taskMd = await fs.readFile(taskMdPath, 'utf8').catch(() => '');
-  const { text, pages, ways, given } = await withTimeout(
+  const { text, pages, ways, given, moments } = await withTimeout(
     related(b.path, taskMd ? [taskWordsText(taskMd)] : [], `${b.path}/`, {
       builds,
     }),
     timeoutMs,
     () => NOTHING_RELATED,
   );
+  const files = await placeMoments(taskMdPath, moments, `${b.path}/`);
+  const all = [ways, files.text].filter(Boolean).join('\n');
   await appendContext(
     taskMdPath,
-    contextSection(b.name, b.path, indexMd, text, ways),
+    contextSection(b.name, b.path, indexMd, text, all),
   );
   const made =
     pages > 0
@@ -104,13 +108,21 @@ export async function appendBrainContext(
       : `context from ${b.name}`;
   return {
     detail: detail ?? made,
-    ways: toldWays(given).map((w) => ({
-      page: w.page,
-      steps: w.steps.length,
-      ...(w.full ? { full: true as const } : {}),
-    })),
+    ways: joinGiven(
+      toldWays(given).map(asGiven),
+      files.written.flatMap(({ moment, ways: of }) =>
+        of.map((w) => ({ ...asGiven(w), moment })),
+      ),
+    ),
   };
 }
+
+/** A way as its task remembers it. */
+const asGiven = (w: GivenWay) => ({
+  page: w.page,
+  steps: w.steps.length,
+  ...(w.full ? { full: true as const } : {}),
+});
 
 /** Appends the section to task.md, after a blank line. */
 export async function appendContext(

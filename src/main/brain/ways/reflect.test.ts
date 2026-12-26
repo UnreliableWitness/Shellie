@@ -392,6 +392,7 @@ describe('reflectAnswer', () => {
     ).toEqual({
       merges: [{ keep: A, drop: [B] }],
       sharper: [{ page: C, when: 'a parcel is late', steps: null }],
+      moments: [],
       dropped: noneDropped(),
     });
   });
@@ -402,8 +403,29 @@ describe('reflectAnswer', () => {
     expect(reflectAnswer('{"merge":[]}', ways)).toEqual({
       merges: [],
       sharper: [],
+      moments: [],
       dropped: noneDropped(),
     });
+  });
+
+  it('takes a moment for a way that has none, once, beside any number of proposals', () => {
+    const rows = [row(A), row(B), { ...row(C), moment: 'code' as const }];
+    const found = reflectAnswer(
+      JSON.stringify({
+        merge: [],
+        sharper: [],
+        moments: [
+          { page: A, moment: 'tests' },
+          { page: A, moment: 'code' },
+          { page: B, moment: 'lunch' },
+          { page: C, moment: 'tests' },
+          { page: 'wiki/way-gone.md', moment: 'tests' },
+        ],
+      }),
+      rows,
+    );
+    expect(found?.moments).toEqual([{ page: A, moment: 'tests' }]);
+    expect(found?.dropped.noBacking).toBe(3);
   });
 
   it('refuses a merge of a page that is not there, removed, merged, or itself', () => {

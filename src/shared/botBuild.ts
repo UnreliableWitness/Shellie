@@ -166,6 +166,8 @@ const BuildIdeaSchema = z.object({
   /** How often work that followed it ended, and ended well, when the build began. */
   ended: count.default(0),
   good: count.default(0),
+  /** It stands in the file of a moment, not in the brief: a report names it by its page. */
+  inFile: z.literal(true).optional(),
 });
 export type BuildIdea = z.infer<typeof BuildIdeaSchema>;
 

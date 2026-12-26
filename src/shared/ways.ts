@@ -99,6 +99,23 @@ export const wayTitle = (when: string): string =>
     c.toUpperCase(),
   );
 
+/**
+ * The moments of a piece of work, in their order: a way that says one is given for it, whatever the work is about. As a
+ * page has them (`at:`) and an agent names them.
+ */
+export const WAY_MOMENTS = [
+  'cause',
+  'call',
+  'code',
+  'tests',
+  'review',
+] as const;
+export const WayMomentSchema = z.enum(WAY_MOMENTS);
+export type WayMoment = z.infer<typeof WayMomentSchema>;
+/** The moment a text names; undefined for anything else. */
+export const momentOf = (v: unknown): WayMoment | undefined =>
+  WayMomentSchema.safeParse(v).data;
+
 /** One step of a way: what to do, what it needs ('' for nothing), and whether it reaches a system outside the repositories. */
 export type WayStep = { do: string; needs: string; outside: boolean };
 export const WayStepSchema: z.ZodType<WayStep> = z.object({
@@ -390,14 +407,26 @@ export const otherWayWords = (
 /** A way a task was given, with the number of steps it had then (`Task.ways`). */
 export type GivenSteps = NonNullable<Task['ways']>[number];
 
-/** The ways of both, each page once: what `later` says of one wins, but one given in full once stays so. */
+/**
+ * The ways of both, each page once: what `later` says of one wins, but one given in full once stays so. One that stood
+ * in the brief itself once needs no file opened.
+ */
 export function joinGiven(
   earlier: readonly GivenSteps[],
   later: readonly GivenSteps[],
 ): GivenSteps[] {
   const ways = new Map<string, GivenSteps>();
   for (const w of [...earlier, ...later]) {
-    ways.set(w.page, ways.get(w.page)?.full ? { ...w, full: true } : w);
+    const had = ways.get(w.page);
+    const { moment: _file, ...inBrief } = w;
+    ways.set(
+      w.page,
+      had?.full && !had.moment
+        ? { ...inBrief, full: true }
+        : had?.full && w.moment
+          ? { ...w, full: true }
+          : w,
+    );
   }
   return [...ways.values()];
 }
@@ -456,10 +485,10 @@ export type WayRow = {
   /** The page's text was not read as steps (`readsAsSteps`): it is for a person's agent alone. */
   loose: boolean;
   /**
-   * The page says `at: review`: it is about a change that is ready for review, not about a kind of work. A bot that
-   * builds does it then, while it is a rule, and is not given it before.
+   * The moment of the work it is for (`at:` on the page). `review`: it is about a change that is ready for review. A bot
+   * that builds does that one then, while it is a rule, and is not given it before.
    */
-  at?: 'review';
+  moment?: WayMoment;
 };
 
 /** What a way's page alone says of it, without a look at its record: `state` is only what a person set. */
@@ -528,10 +557,25 @@ const StagedWaySchema = z.object({
   own: z.literal(true).optional(),
   /** With `own`: whose agent took it, a bot's or a person's. */
   ownBy: z.enum(['person', 'bot']).optional(),
+  /**
+   * The moment of a new way. Of the weekly look, on a `known` page without steps or `merge`: the moment proposed for
+   * that page.
+   */
+  moment: WayMomentSchema.optional().catch(undefined),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
-/** A way's words as a person sends them. */
-export type WayWords = { when: string; steps: WayStep[]; ends: string };
+/** The moment the weekly look proposes for a page; null for any other staged way. */
+export const momentProposed = (
+  w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'moment'>,
+): WayMoment | null =>
+  w.known !== null && !w.steps.length && !w.merge ? (w.moment ?? null) : null;
+/** A way's words as a person sends them. `moment`: null for none; absent: as it is. */
+export type WayWords = {
+  when: string;
+  steps: WayStep[];
+  ends: string;
+  moment?: WayMoment | null;
+};
 export const StagedSchema = z.object({
   id: z.string(),
   work: z.string(),

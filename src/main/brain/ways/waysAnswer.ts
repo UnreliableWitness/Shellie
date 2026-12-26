@@ -12,11 +12,13 @@
  */
 import { clip, oneLine } from '../../../shared/text';
 import {
+  momentOf,
   sameSteps,
   saysWhen,
   WAY_LIMITS,
   whenKey,
   withoutHidden,
+  type WayMoment,
   type WayRow,
   type WayStep,
 } from '../../../shared/ways';
@@ -35,6 +37,8 @@ export type LearnedWay = {
   steps: WayStep[];
   /** The agent took it unasked: it is held until its work was accepted. */
   own?: true;
+  /** The moment of a new way; of one the brain has, its page says it. */
+  moment?: WayMoment;
 };
 
 /**
@@ -433,8 +437,10 @@ function judgeOf(o: {
     };
     const no = refused();
     if (no) return seenAgain ?? no;
+    const moment = known === null ? momentOf(e.moment) : undefined;
     return {
       known,
+      ...(moment ? { moment } : {}),
       when: clip(when, WAY_LIMITS.when),
       ends: copies(`${before} ${ends}`) ? '' : clip(ends, WAY_LIMITS.ends),
       steps,

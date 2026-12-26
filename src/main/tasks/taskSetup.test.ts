@@ -1093,7 +1093,7 @@ describe('the task of a build', () => {
       return event.mock.calls.filter(([name]) => name === 'brain.ways.given');
     };
     expect(await given(four, 26)).toEqual([
-      ['brain.ways.given', undefined, { full: 3, named: 1 }],
+      ['brain.ways.given', undefined, { full: 3, named: 1, moments: 0 }],
     ]);
     expect(await given({}, 26)).toEqual([]);
     expect(await given(four, 25)).toEqual([]);

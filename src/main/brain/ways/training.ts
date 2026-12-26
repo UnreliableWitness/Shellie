@@ -21,6 +21,8 @@ import {
   type Staged,
   type StagedWay,
   type TrainingSurvey,
+  momentProposed,
+  WayMomentSchema,
   type WayRow,
   type WaysView,
   type WayWords,
@@ -48,6 +50,7 @@ import {
   readWayPages,
   readWaysAndRecords,
   saveWay,
+  setMoments,
   setWay,
   TOO_LITTLE,
   wayPageState,
@@ -73,6 +76,7 @@ const WordsSchema = z.object({
   when: z.string(),
   steps: z.array(WayStepSchema),
   ends: z.string(),
+  moment: WayMomentSchema.nullable().optional(),
 });
 const KeepSchema = z.array(
   z.object({ id: z.string(), way: z.unknown().optional() }),
@@ -364,12 +368,15 @@ export function createWaysActions(
       const waits = onPagesNow(d.queue.staged(b.id), ways);
       const byKey = byStagedKey(waits);
       const pages = new Set(ways.map((w) => w.page));
+      /** Those that say their moment: what was proposed before that is nothing to look at. */
+      const says = new Set(ways.flatMap((w) => (w.moment ? [w.page] : [])));
       const staged = waits
         .map((s) => ({
           ...s,
           // What is about a page that is gone, or cannot be read now, is nothing to look at.
           ways: s.ways.filter((w) => {
             const root = rootOf(w, byKey);
+            if (momentProposed(w) && says.has(w.known ?? '')) return false;
             return (
               root !== null && (root.known === null || pages.has(root.known))
             );
@@ -538,7 +545,7 @@ export function createWaysActions(
         };
         for (const [id, sent] of kept) {
           const w = byId.get(id);
-          if (!w || w.merge) continue;
+          if (!w || w.merge || momentProposed(w)) continue;
           if (w.known === null) {
             // The brain has these words, but a person says otherwise how it ends well.
             const ends = wayLine(sent?.ends ?? '', WAY_LIMITS.ends);
@@ -584,12 +591,13 @@ export function createWaysActions(
               return [{ known, key, when: '', steps: [], ends: '' }];
             }
             const { when, steps, ends } = sent ?? w;
+            const moment = sent?.moment === undefined ? w.moment : sent.moment;
             const words = wordsOf({ when, steps });
             const known = same.get(words) ?? null;
             if (known === null) same.set(words, key);
             const setBy =
               sent && !isAgents(sent, w) ? { setBy: 'person' as const } : {};
-            return [{ known, key, when, steps, ends, ...setBy }];
+            return [{ known, key, when, steps, ends, moment, ...setBy }];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
@@ -630,6 +638,18 @@ export function createWaysActions(
           if (isDone) merged.add(merge.keep);
           else left.add(id);
         }
+        // One that got a moment meanwhile keeps that.
+        const placed = await setMoments(
+          d.git,
+          b.path,
+          new Map(
+            [...kept.keys()].flatMap((id) => {
+              const w = byId.get(id);
+              const moment = w && !left.has(id) ? momentProposed(w) : null;
+              return w?.known && moment ? [[w.known, moment] as const] : [];
+            }),
+          ),
+        );
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length)
           return { counts: null, looks: [], left: left.size };
@@ -655,7 +675,7 @@ export function createWaysActions(
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
-          changes: new Set([...changes.keys(), ...merged]).size,
+          changes: new Set([...changes.keys(), ...merged, ...placed]).size,
           dropped: dropped.length,
           fromReviews: staged
             .filter((s) => s.from === 'review')

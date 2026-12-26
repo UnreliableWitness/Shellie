@@ -33,6 +33,7 @@ import {
   readWays,
   readWaysAndRecords,
   saveWay,
+  setMoments,
   setWay,
   wayEditOf,
   wayPageState,
@@ -962,6 +963,48 @@ describe('one way out of two', () => {
     expect(await head()).toBe(at);
     expect(await way(B)).toMatchObject({ state: 'trying', into: null });
     expect(await merge(B, [A])).toBe(true);
+  });
+
+  it('a moment alone is no change of the words: whose they are and its record stay', async () => {
+    const { when, steps: had, ends } = (await way(A))!;
+    const save = (moment: 'tests' | null, over = {}) =>
+      saveWay(
+        git,
+        dir,
+        A,
+        { when, steps: had, ends, moment, ...over },
+        { today: TODAY, at: NOW.at },
+      );
+    await save('tests');
+    expect(await way(A)).toMatchObject({
+      moment: 'tests',
+      changed: null,
+      setByPerson: false,
+    });
+    await save(null);
+    expect(await way(A)).not.toHaveProperty('moment');
+    await save('tests', { when: 'other work' });
+    expect(await way(A)).toMatchObject({
+      moment: 'tests',
+      changed: NOW.at,
+      setByPerson: true,
+    });
+  });
+
+  it('gives a moment to the ways that have none, in one commit', async () => {
+    await setMoments(git, dir, new Map([[A, 'code']]));
+    await setWay(git, dir, C, 'removed');
+    const at = await head();
+    const asked = [A, B, C, 'wiki/way-gone.md'].map(
+      (page) => [page, 'tests'] as const,
+    );
+    expect(await setMoments(git, dir, new Map(asked))).toEqual([B]);
+    expect(await way(A)).toMatchObject({ moment: 'code' });
+    expect(await way(B)).toMatchObject({ moment: 'tests' });
+    const now = await head();
+    expect(now).not.toBe(at);
+    expect(await setMoments(git, dir, new Map(asked))).toEqual([]);
+    expect(await head()).toBe(now);
   });
 
   it('put back, it is a way of its own again', async () => {

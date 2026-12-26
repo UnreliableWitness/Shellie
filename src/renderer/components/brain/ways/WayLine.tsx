@@ -7,7 +7,13 @@ import { useWayDraft } from './lookStore';
 import { useWaysAct } from './useWays';
 import { useOpener, WayForm } from './WayForm';
 import { Figures, SeenIn, UsedIn, Worded, WayText } from './WayText';
-import { aboutLine, shortRecord, STATE_WORDS, whenLine } from './wayWords';
+import {
+  aboutLine,
+  MOMENT_WORDS,
+  shortRecord,
+  STATE_WORDS,
+  whenLine,
+} from './wayWords';
 
 const TONE: Record<WayState, string> = {
   pinned: '',
@@ -153,13 +159,16 @@ export const WayLine = memo(function WayLine({
                   </HelpTip>
                 )}
               </p>
+              {way.moment && way.state !== 'removed' && (
+                <p>{`Agents get it at this moment: ${MOMENT_WORDS[way.moment].toLowerCase()}.`}</p>
+              )}
               {into && (
                 <p>
                   Folded into: <Worded text={whenLine(into)} />
                 </p>
               )}
               {way.intoGone && <p>Folded into a way that was removed</p>}
-              {way.at === 'review' && (
+              {way.moment === 'review' && (
                 <p>
                   {way.state === 'pinned'
                     ? 'The Implementer does this with its own change, after Shellie’s check and before the review.'

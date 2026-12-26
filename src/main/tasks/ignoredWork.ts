@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { MOMENT_FILES } from '../brain/ways/momentFiles';
 import { TASK_FILE } from '../docs/worktreeFiles';
 import type { GitClient } from '../services/GitClient';
 
@@ -32,6 +33,11 @@ const BUILT_FOLDERS: ReadonlySet<string> = new Set([
   '.vite',
   '__pycache__',
 ]);
+
+/** What Shellie writes itself, also after the setup. */
+const OURS: ReadonlySet<string> = new Set(
+  [TASK_FILE, ...MOMENT_FILES].map((f) => path.normalize(f)),
+);
 
 /** The most files and folders looked at; with more, it is not known. */
 const LOOKED_AT_MAX = 2000;
@@ -75,8 +81,7 @@ export async function hasIgnoredWork(
         todo.push({ rel: path.join(at.rel, child), built });
     } else if (
       !at.built &&
-      // Shellie writes it, also after the setup.
-      at.rel !== path.normalize(TASK_FILE) &&
+      !OURS.has(path.normalize(at.rel)) &&
       // A copy can keep the time of its original; `ctime` is when it came to be here. One of the
       // millisecond in which the setup ended counts as later.
       (setupEnd === null || Math.max(st.mtimeMs, st.ctimeMs) > setupEnd)

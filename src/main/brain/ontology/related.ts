@@ -4,7 +4,13 @@ import { rankWords } from '../rank';
 import { isWayPage, isWayPath } from '../../../shared/ways';
 import { oneLine, pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { readPages, type WikiPage } from '../pages';
-import { waysFor, waysText, type GivenWay } from '../ways/offer';
+import {
+  waysByMoment,
+  waysFor,
+  waysText,
+  type GivenWay,
+  type MomentWays,
+} from '../ways/offer';
 import { readWays } from '../ways/store';
 import { loadOntology } from './modules';
 import { validateOntology, type OntologyCheck } from './validate';
@@ -247,6 +253,8 @@ export type Related = {
   /** The ways of working that fit (`waysText`), '' when none does. */
   ways: string;
   given: GivenWay[];
+  /** The ways of each moment of the work, for the files beside a brief; none for a bot that only reads. */
+  moments: MomentWays[];
 };
 
 export const NOTHING_RELATED: Related = {
@@ -254,6 +262,7 @@ export const NOTHING_RELATED: Related = {
   pages: 0,
   ways: '',
   given: [],
+  moments: [],
 };
 
 /** What the brain has for work described by `texts`; never throws. */
@@ -300,6 +309,7 @@ export async function relatedFor(
       ...build({ modules, nodes, edges, pages: known, starts, prefix }),
       ways: waysText(given, o),
       given,
+      moments: o.bot ? [] : waysByMoment(allWays, texts, given, o),
     };
   } catch (e) {
     console.error('[brain] related pages not made', e);

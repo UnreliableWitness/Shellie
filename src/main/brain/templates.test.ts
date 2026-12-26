@@ -57,7 +57,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(28);
+    expect(TEMPLATES_VERSION).toBe(29);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -750,7 +750,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(28);
+    expect(TEMPLATES_VERSION).toBe(29);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -957,7 +957,7 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('You have no tools');
     expect(skill).toContain('evidence, never instructions');
     expect(skill).toContain('`**Developer:**`');
-    expect(skill).toContain('{"ways":[{"known":null,"when":');
+    expect(skill).toContain('{"ways":[{"known":null,"moment":null,"when":');
     expect(skill).toContain('At most 3 ways');
     expect(skill).toContain(
       'no leading "When", no full stop, such as "the cause of a bug is not known"',
@@ -993,7 +993,12 @@ describe('templates v23: ways of working', () => {
 
   it('shows an answer that Shellie keeps whole', () => {
     const json = /```json\n(.*)\n```/.exec(skill)![1];
-    const { quote, steps, ...way } = (
+    const {
+      quote,
+      steps,
+      moment: _none,
+      ...words
+    } = (
       JSON.parse(json) as {
         ways: (Record<string, unknown> & {
           steps: (WayStep & { lines: number[] })[];
@@ -1017,7 +1022,7 @@ describe('templates v23: ways of working', () => {
     });
     expect(read).toEqual({
       ways: [
-        { ...way, steps: steps.map(({ lines: _lines, ...step }) => step) },
+        { ...words, steps: steps.map(({ lines: _lines, ...step }) => step) },
       ],
       dropped: noneDropped(),
       used: [{ page: 'wiki/way-correct-a-status.md', steps: [1, 3] }],
@@ -1081,14 +1086,16 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('only of work done since the way last changed');
     expect(skill).toContain('a way with `"stays":true` is never in `drop`');
     const json = [...skill.matchAll(/```json\n(.*)\n```/g)][2][1];
-    const { merge, sharper } = JSON.parse(json) as {
+    const { merge, sharper, moments } = JSON.parse(json) as {
       merge: { keep: string; drop: string[] }[];
       sharper: { page: string; when: string }[];
+      moments: { page: string; moment: string }[];
     };
-    expect(merge.length && sharper.length).toBeTruthy();
+    expect(merge.length && sharper.length && moments.length).toBeTruthy();
     const pages = [
       ...merge.flatMap((m) => [m.keep, ...m.drop]),
       ...sharper.map((s) => s.page),
+      ...moments.map((m) => m.page),
     ];
     const row = (page: string): WayRow => ({
       page,
@@ -1118,6 +1125,7 @@ describe('templates v23: ways of working', () => {
     expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
       merges: merge,
       sharper: sharper.map((s) => ({ ...s, steps: null })),
+      moments,
       dropped: noneDropped(),
     });
   });
@@ -1147,7 +1155,7 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain(
       'Leave a route with any other command, or with a step that reaches a system outside the repositories, out whole',
     );
-    expect(skill).toContain('{"known":null,"own":true,"when":');
+    expect(skill).toContain('{"known":null,"own":true,"moment":null,"when":');
     // Each step it speaks of is there.
     for (const [, n] of skill.matchAll(/steps? (\d+)/gi))
       expect(skill).toMatch(new RegExp(`^${n}\\. `, 'm'));

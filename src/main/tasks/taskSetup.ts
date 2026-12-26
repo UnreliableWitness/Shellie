@@ -206,11 +206,13 @@ export function createTaskSetup(deps: TaskSetupDeps) {
         ways: joinGiven(taskById(taskId).ways ?? [], made.ways),
       });
       if (signalsReady(b)) {
-        const full = made.ways.filter((w) => w.full).length;
+        const moments = made.ways.filter((w) => w.moment).length;
+        const full = made.ways.filter((w) => w.full && !w.moment).length;
         safeEvent(() =>
           tel.event('brain.ways.given', undefined, {
             full,
-            named: made.ways.length - full,
+            named: made.ways.length - full - moments,
+            moments,
           }),
         );
       }

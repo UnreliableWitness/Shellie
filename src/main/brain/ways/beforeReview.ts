@@ -21,6 +21,7 @@ export const TIDY_WORDS: WayWords = {
     'Turn a quick patch into a fix of the cause one place deeper, when that stays within what this change is about.',
   ].map((what) => ({ do: what, needs: '', outside: false })),
   ends: 'the code does the same as before, and the tests prove as much',
+  moment: 'review',
 };
 
 const NOT_STEPS =
@@ -33,8 +34,9 @@ export const beforeReview = async (dir: string): Promise<GivenWay[]> =>
 /** The way as it is without a brain's page: for a tidying up that goes on after its rule was taken away. */
 export const TIDY_WAY_GIVEN: GivenWay = {
   page: TIDY_WAY,
-  ...TIDY_WORDS,
+  when: TIDY_WORDS.when,
   steps: cleanSteps(TIDY_WORDS.steps),
+  ends: TIDY_WORDS.ends,
   as: 'rule',
   full: true,
   loose: false,
@@ -48,17 +50,14 @@ export const setTidy = (
   today: string,
 ): Promise<void> =>
   withBrainGit(dir, async () => {
-    const ways = (await readWayPages(dir)).filter((w) => w.at === 'review');
+    const ways = (await readWayPages(dir)).filter((w) => w.moment === 'review');
     if (!on) {
       for (const w of ways)
         if (w.state === 'pinned') await setWay(git, dir, w.page, null);
       return;
     }
     if (reviewRules(ways).length > 0) return;
-    if (
-      await addRule(git, dir, TIDY_WAY, { ...TIDY_WORDS, today, at: 'review' })
-    )
-      return;
+    if (await addRule(git, dir, TIDY_WAY, { ...TIDY_WORDS, today })) return;
     const own = ways.find((w) => w.page === TIDY_WAY);
     if (!own || own.loose) throw new Error(NOT_STEPS);
     await setWay(git, dir, TIDY_WAY, 'pinned');
@@ -79,7 +78,7 @@ export async function moveTidySetting(
 ): Promise<void> {
   if (o.settings().tidies.length === 0) return;
   await withBrainGit(dir, () =>
-    addRule(git, dir, TIDY_WAY, { ...TIDY_WORDS, today, at: 'review' }),
+    addRule(git, dir, TIDY_WAY, { ...TIDY_WORDS, today }),
   );
   await o.update((s) => ({ ...s, tidies: [] }));
 }
