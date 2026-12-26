@@ -107,6 +107,60 @@ describe('TaskStore', () => {
     expect(store.state.tasks[0].pullRequest).toBeNull();
   });
 
+  it('leaves out tabs of an agent it does not know and keeps the rest', async () => {
+    const file = tmp();
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tab = (id: string, kind: string) => ({ id, kind, label: kind });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        repos: [],
+        tasks: [
+          {
+            id: 't1',
+            repoId: 'r1',
+            name: 'From a newer Shellie',
+            workItem: null,
+            slug: 'newer',
+            branch: 'task/newer',
+            worktreePath: '/wt/newer',
+            baseRef: 'origin/main',
+            status: 'ready',
+            setup: {
+              copy: false,
+              commands: [],
+              startClaude: false,
+              openShell: false,
+            },
+            terminals: [tab('a', 'claude'), tab('b', 'from-the-future')],
+            closedTerminals: [tab('c', 'from-the-future'), tab('d', 'shell')],
+            reopenAgent: 'from-the-future',
+            createdAt: '2026-10-01T00:00:00.000Z',
+            finishedAt: null,
+          },
+        ],
+      }),
+    );
+    const store = new TaskStore(file);
+    expect(await store.load()).toEqual({ recovered: false });
+    const t = store.state.tasks[0]!;
+    expect(t.terminals.map((x) => x.id)).toEqual(['a']);
+    expect(t.closedTerminals.map((x) => x.id)).toEqual(['d']);
+    expect(t.reopenAgent).toBeUndefined();
+  });
+
+  it('still takes a tab without a kind for a damaged file', async () => {
+    const file = tmp();
+    const store = new TaskStore(file);
+    await store.load();
+    await expect(
+      store.update((s) => {
+        s.tasks.push({ terminals: [{ id: 'x' }] } as never);
+      }),
+    ).rejects.toThrow();
+  });
+
   it('loads the pre-workspace shape with defaults for the multi-repo fields', async () => {
     const file = tmp();
     mkdirSync(path.dirname(file), { recursive: true });

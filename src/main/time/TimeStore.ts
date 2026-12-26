@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
-import { AgentToolSchema } from '../../shared/agentTools';
 import {
   AGENT_TOOLS,
   clip,
@@ -20,15 +19,19 @@ import { JsonFileStore } from '../usage/JsonFileStore';
 import { secondsPerDay, stretchesPerDay } from './weekTime';
 
 const IntervalSchema = z.tuple([z.number(), z.number()]);
-const ToolSchema = AgentToolSchema;
+/**
+ * Hours per agent. An agent of a newer Shellie is kept as it is, and counted again by the version that knows it: one
+ * unknown name must not make the whole file count as damaged, and a company invoices from these hours.
+ */
+const AgentHoursSchema = z.record(
+  z.string(),
+  z.array(IntervalSchema),
+) as unknown as z.ZodType<Partial<Record<AgentTool, [number, number][]>>>;
 
 const TimeFileSchema = z.object({
   version: z.literal(1),
   active: z.record(z.string(), z.array(IntervalSchema)),
-  agent: z.record(
-    z.string(),
-    z.partialRecord(ToolSchema, z.array(IntervalSchema)),
-  ),
+  agent: z.record(z.string(), AgentHoursSchema),
   claudeLast: z.record(z.string(), z.number()),
   baselines: z.record(
     z.string(),

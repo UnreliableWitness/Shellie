@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentToolSchema } from '../../shared/agentTools';
+import type { AgentTool } from '../../shared/agentTools';
 import type {
   AlertKind,
   BudgetRecord,
@@ -45,7 +45,8 @@ const tokens = {
 };
 const Row = z.object({
   ...tokens,
-  tool: AgentToolSchema,
+  // An agent of a newer Shellie is kept: one unknown name must not make the whole file count as damaged.
+  tool: z.string() as unknown as z.ZodType<AgentTool>,
   model: z.string(),
   provider: z.string(),
   vendor: z.enum(['claude', 'copilot']).nullable(),

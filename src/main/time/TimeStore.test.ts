@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -144,6 +144,25 @@ describe('TimeStore', () => {
       cumulative: true,
     });
     expect(seen).toEqual([]);
+  });
+
+  it('keeps the hours of an agent it does not know, also after a write', async () => {
+    const f = file();
+    const hours = { 'claude-code': [[0, 100]], 'from-the-future': [[0, 50]] };
+    writeFileSync(
+      f,
+      JSON.stringify({
+        version: 1,
+        active: {},
+        agent: { t: hours },
+        claudeLast: {},
+        baselines: {},
+      }),
+    );
+    const a = new TimeStore(f);
+    expect(await a.load()).toEqual({ recovered: false });
+    await a.addActive('t', [0, 10]);
+    expect(JSON.parse(readFileSync(f, 'utf8')).agent.t).toEqual(hours);
   });
 
   it('keeps data across reload and backs up a corrupt file', async () => {

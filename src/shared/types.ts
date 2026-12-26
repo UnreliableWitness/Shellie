@@ -37,9 +37,10 @@ export type WorkItemDetails = {
   }[];
 };
 
+const TAB_KINDS = ['shell', 'run', ...AGENT_IDS] as const;
 export const TerminalDefSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['shell', 'run', ...AGENT_IDS]),
+  kind: z.enum(TAB_KINDS),
   label: z.string(),
   command: z.string().optional(),
   /** Claude Code's session id (a UUID), so Restart resumes the same conversation. Absent on older tasks. */
@@ -52,6 +53,21 @@ export const TerminalDefSchema = z.object({
   setupCommands: z.array(z.string()).optional(),
 });
 export type TerminalDef = z.infer<typeof TerminalDefSchema>;
+/**
+ * A task's tabs, without those of an agent this Shellie does not know: a newer version wrote them, and one such tab
+ * must not make the whole file count as damaged (every task and repository would be gone).
+ */
+const TerminalsSchema = z.preprocess(
+  (tabs) =>
+    Array.isArray(tabs)
+      ? tabs.filter(
+          (t: { kind?: unknown } | null) =>
+            typeof t?.kind !== 'string' ||
+            (TAB_KINDS as readonly string[]).includes(t.kind),
+        )
+      : tabs,
+  z.array(TerminalDefSchema),
+);
 export type NewTerminal = Omit<TerminalDef, 'id'>;
 
 const TaskStatusSchema = z.enum([
@@ -201,7 +217,7 @@ export const TaskSchema = z.object({
   baseSha: z.string().nullable().default(null),
   status: TaskStatusSchema,
   setup: TaskSetupSchema,
-  terminals: z.array(TerminalDefSchema),
+  terminals: TerminalsSchema,
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   usageSyncedAt: z.string().nullable().default(null),
@@ -211,9 +227,9 @@ export const TaskSchema = z.object({
   summary: TaskSummarySchema.nullable().default(null),
   pullRequest: PullRequestRefSchema.nullable().default(null),
   /** The terminal tabs when the task was finished, so Reopen can bring them (and Claude's sessions) back. */
-  closedTerminals: z.array(TerminalDefSchema).default([]),
+  closedTerminals: TerminalsSchema.default([]),
   /** The agent a running Reopen was asked for instead of the task's own agent tabs; absent otherwise. */
-  reopenAgent: z.enum(AGENT_IDS).optional(),
+  reopenAgent: z.enum(AGENT_IDS).optional().catch(undefined),
   /**
    * Set while a finished task's worktree is being made again. `from` is where the branch comes back from:
    * null when the local branch still exists, else a ref or commit to make it from.
