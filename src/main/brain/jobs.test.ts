@@ -365,7 +365,9 @@ describe('BrainJobRunner', () => {
       await vi.waitFor(() => expect(mine.status).toBe('done'));
       expect(mine).toMatchObject({ agent: 'claude', ranOn: 'sonnet' });
       expect(mine.instead).toBeUndefined();
-      const pictures = r.enqueue('b1', 'pictures', null, { background: true });
+      const pictures = r.enqueue('b1', 'pictures', 'sources/a.md', {
+        background: true,
+      });
       expect(pictures.waitsFor).toBe('today');
     });
 

@@ -707,6 +707,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       allowed: allowedHere(s, bot, botsPlace(c)),
       agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
       hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
+      secondHold: d.bots()?.secondHold(project, bot.id) ?? null,
       limit: {
         own: ownLimitOf(s, bot.id),
         used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
@@ -1674,6 +1675,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return { ok: true };
     },
 
+    'bot:swap': async (project, botId) => {
+      connectionOf(project);
+      const n = (choiceN += 1);
+      await botHere(project, botId, false);
+      await update(project, (s) => {
+        const [first, second] = [botModelOf(s, botId), s.seconds?.[botId]];
+        if (!first || !second) return s;
+        // A test that is still going must not come over it.
+        chosen.set(choiceKey(project, botId), n);
+        chosen.set(`${choiceKey(project, botId)} second`, n);
+        return {
+          ...s,
+          agents: { ...s.agents, [botId]: second },
+          seconds: { ...s.seconds, [botId]: first },
+        };
+      });
+      recheck();
+    },
+
     'bot:useDefault': async (project, botId) => {
       connectionOf(project);
       const n = (choiceN += 1);
@@ -2603,6 +2623,7 @@ const BOT_CHANNELS = [
   'bot:saveJob',
   'bot:test',
   'bot:second',
+  'bot:swap',
   'bot:useDefault',
   'bot:limitOf',
   'bot:save',

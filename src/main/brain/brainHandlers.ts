@@ -1,3 +1,4 @@
+import { brainModelString } from '../../shared/agentModel';
 import { botAgentOf, isBotModel } from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
@@ -307,6 +308,7 @@ type BrainChannels =
   | 'brain:update'
   | 'brain:model'
   | 'brain:second'
+  | 'brain:swap'
   | 'brain:delete'
   | 'brain:pickFolder'
   | 'brain:wikis'
@@ -1717,6 +1719,24 @@ export function createBrainHandlers(
       if (patch.options) d.runner.roomChanged();
       changed(id);
       return view(updated);
+    },
+    'brain:swap': async (id) => {
+      const o = brainOf(id).options;
+      const first = brainModelString(o);
+      if (!first || !o.secondModel) return;
+      const n = (modelAsks += 1);
+      modelKept.set(`${id} `, n);
+      modelKept.set(`${id} second`, n);
+      const updated = await d.brains.patch(id, {
+        options: BrainOptionsSchema.parse({
+          ...o,
+          ...brainModelPatch(o, null, o.secondModel),
+          secondModel: first,
+        }),
+      });
+      if (updated.options.agent !== o.agent) d.runner.release(id);
+      d.runner.roomChanged();
+      changed(id);
     },
     'brain:second': async (id, model) => {
       const b = brainOf(id);

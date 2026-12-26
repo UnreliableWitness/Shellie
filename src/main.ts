@@ -2046,7 +2046,7 @@ async function boot(): Promise<void> {
       },
       second: (id, work) => {
         const b = brains.get(id);
-        return b ? secondOf(b, work, budgetStops) : null;
+        return b ? secondOf(b, work, budgetStops, botModelPriced) : null;
       },
       discard: async (id) => {
         await ontologyHooks.discard(id);

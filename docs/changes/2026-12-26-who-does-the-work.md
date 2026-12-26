@@ -30,6 +30,11 @@ etc", in "a visually strong configurator".
 - Codex's models come from the list it keeps itself (`models_cache.json` in its folder); no sign-in file is opened.
 - Bots and brains: `runsWith` in the scheduler and `insteadOf` in the brain's jobs settle the model right before a run.
   They take the second only when a budget, and nothing else, holds the first.
+- Move earlier on a bot or brain swaps the two in one step (`bot:swap`, `brain:swap`) without testing them again, so a
+  model that is signed out just then is not lost.
+- A row lights no card for a bot or brain that will not run: switched off here, waiting for an OK, paused, its daily limit
+  used, or a second model that cannot take over (`secondHold`).
+- A daily limit of a bot or brain counts all its models together, so it never makes it change model.
 
 ## Left out on purpose
 
@@ -47,6 +52,7 @@ etc", in "a visually strong configurator".
 
 ## Known gaps
 
+- Only Shellie's own budgets count. A provider's own usage limit is not seen; that is the next step.
 - Not run for real: a bot or a brain on its second model, a task's model on Claude Code and OpenCode, Windows.
 - A task's model is not tested when it is picked: a wrong one shows in the agent's tab.
 - When a session of Claude Code or Codex is gone, its tab starts a new one, with the model of the card.

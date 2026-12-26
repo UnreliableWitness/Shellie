@@ -653,6 +653,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       ? { hold: 'repository-unread', reason: rest.reason }
       : { hold: null, reason: null };
   };
+  /** Why the bot's second model cannot take over, its budget aside. */
+  const secondHold = (project: string, botId: string): string | null => {
+    const second = botsOf(d.settings(), project).seconds?.[botId];
+    if (!second) return null;
+    const facts = holdFacts(project, botId, second);
+    const hold = holdOf({ ...facts, budget: null });
+    return hold ? holdReason(hold, facts.setup) : null;
+  };
   /** Which of these bots are held now, with why. */
   const heldOf = (project: string, bots: BotPage[]): BotStatus['held'] =>
     bots.flatMap((b) => {
@@ -1622,6 +1630,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     /** Why this bot starts nothing on this computer, in a word and in a sentence; of the bot being made: `NEW_BOT`. */
     holdOfBot,
+    secondHold,
     /**
      * Whether a build of the bot may go on now, by the conditions of every bot but the limits of the short runs, a
      * dream and another bot at work: those have nothing to do with a build. Null when it may.

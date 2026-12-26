@@ -50,8 +50,10 @@ export function WorkerLane({
   standard,
   second,
   held,
+  secondHeld = null,
   onFirst,
   onSecond,
+  onSwap,
   single,
   budgets,
   agents: { listed, detected },
@@ -73,9 +75,13 @@ export function WorkerLane({
   second: string | null;
   /** Another reason than a budget that it does not run. */
   held: string | null;
+  /** The same for its second model alone. */
+  secondHeld?: string | null;
   /** Each tests and keeps the model; resolves to why not, or null. */
   onFirst: (model: string) => Promise<string | null>;
   onSecond: (model: string | null) => Promise<string | null>;
+  /** Puts the second first and the first second; neither is tested again. */
+  onSwap: () => Promise<string | null>;
   /** Why it can have no second model. */
   single?: string;
   budgets: Budgets;
@@ -96,7 +102,7 @@ export function WorkerLane({
       ? !runs
         ? -1
         : 0
-      : second && !stop[1]
+      : second && !stop[1] && !secondHeld
         ? 1
         : -1;
   const sameBudget =
@@ -105,6 +111,7 @@ export function WorkerLane({
     vendorOfModel(first) === vendorOfModel(second);
   const stateOf = (i: number): CardState => {
     if (i === 0 && held) return { tone: 'warn', text: held };
+    if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };
     const s = stop[i];
     if (s) return { tone: 'warn', text: STOPPED[s] };
     if (i === active) return { tone: 'now', text: 'Does the next one' };
@@ -210,7 +217,12 @@ export function WorkerLane({
           : active === 1
             ? { tone: 'muted', text: `Moved to ${botModelLabel(second!)}` }
             : active === -1
-              ? { tone: 'warn', text: 'Waits until a budget has room again.' }
+              ? {
+                  tone: 'warn',
+                  text: secondHeld
+                    ? 'It waits: the second cannot take over.'
+                    : 'Waits until a budget has room again.',
+                }
               : single !== undefined
                 ? { tone: 'muted', text: single }
                 : second === null
@@ -241,10 +253,7 @@ export function WorkerLane({
           onEarlier={
             open === 1 && second !== null && first !== null
               ? () =>
-                  void run('move', second, async () => {
-                    const why = await onFirst(second);
-                    return why ?? (await onSecond(first));
-                  }).then((ok) => ok && setOpen(0))
+                  void run('move', null, onSwap).then((ok) => ok && setOpen(0))
               : undefined
           }
           onRemove={

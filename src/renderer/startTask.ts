@@ -106,7 +106,7 @@ export async function startTaskFor(
         // An agent picked here still opens with the model the person gave it.
         models: modelsOf(settings.taskOrder ?? []),
       }
-    : agentsFor(room, settings.defaultTerminals);
+    : agentsFor(room, settings.defaultTerminals, settings.taskOrder);
   const task = await tryInvoke(
     () =>
       api().invoke(

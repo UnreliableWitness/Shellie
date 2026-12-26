@@ -1063,6 +1063,8 @@ export type Channels = {
     args: [brainId: string, work: BrainWork | null, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
+  /** The brain's second model becomes its first, and the other way round. Both were tested when chosen. */
+  'brain:swap': { args: [brainId: string]; result: void };
   /** Tests and keeps the brain's second model, for when a budget holds the first; null: it has none, and waits. */
   'brain:second': {
     args: [brainId: string, model: string | null];
@@ -1931,6 +1933,8 @@ export type Channels = {
     args: [connectionId: string, botId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
+  /** The bot's second model becomes its first, and the other way round. Both were tested when chosen. */
+  'bot:swap': { args: [connectionId: string, botId: string]; result: void };
   /** The bot follows this computer's default model again. */
   'bot:useDefault': {
     args: [connectionId: string, botId: string];

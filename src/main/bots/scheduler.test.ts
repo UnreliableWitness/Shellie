@@ -3833,7 +3833,12 @@ describe('what a person starts on an item', () => {
       await tick();
       expect(store.modelSetup('c1', SECOND).failures).toBe(1);
       expect(store.modelSetup('c1', FIRST).failures).toBe(0);
+      expect(s.secondHold('c1', 'triage')).toBeNull();
+      // The second failure in a row holds it, as it does any model.
+      await store.modelFailed('c1', SECOND, 'Signed out');
       expect(s.holdOfBot('c1', { id: 'triage' }).hold).toBe('budget-today');
+      // The hold names the first; that the second cannot take over is said on its own.
+      expect(s.secondHold('c1', 'triage')).not.toBeNull();
     });
     it('does not do what a person starts', async () => {
       const s = start({ budgetStops: (m) => (m === FIRST ? 'month' : null) });

@@ -249,3 +249,67 @@ it('gives a bot its second, and the Implementer none; a bot held for another rea
   expect(wiki).toHaveTextContent('Switched off after failing');
   expect(lit(wiki)).toBeNull();
 });
+
+it('leaves the other agents Settings opens ticked', async () => {
+  const defaultTerminals = {
+    ...defaultSettings().defaultTerminals,
+    codex: true,
+  };
+  const api = show({ settings: { defaultTerminals } });
+  const l = await lane('Tasks');
+  await userEvent.click(inLane(l, /^Tasks, 1/));
+  await userEvent.click(inLane(l, 'Opus'));
+  await waitFor(() => expect(api.saved().taskOrder?.[0]).toEqual(OPUS));
+  expect(api.saved().defaultTerminals).toEqual(defaultTerminals);
+});
+
+it('keeps who Shellie would take in a row that is changed during a try', async () => {
+  const api = show();
+  const l = await lane('Tasks');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try OpenAI used up' }),
+  );
+  await userEvent.click(inLane(l, /^Tasks, 1/));
+  await userEvent.click(inLane(l, 'Opus'));
+  await waitFor(() =>
+    expect(api.saved().taskOrder).toEqual([
+      OPUS,
+      { agent: 'codex', model: null },
+    ]),
+  );
+});
+
+it('swaps the two of a brain in one step', async () => {
+  const swapped: unknown[] = [];
+  show({
+    brain: { secondModel: 'openai/gpt-6' },
+    api: { 'brain:swap': (id) => void swapped.push(id) },
+  });
+  const l = await lane('Brain Shop');
+  await userEvent.click(inLane(l, /^Brain Shop, 2/));
+  await userEvent.click(inLane(l, 'Move earlier'));
+  await waitFor(() => expect(swapped).toEqual(['b1']));
+});
+
+it('lights no bot that will not run: switched off here, or a second that cannot take over', async () => {
+  show({
+    bots: [
+      { secondHold: 'Switched off after failing' },
+      {
+        bot: { ...botCard().bot, id: 'wiki', name: 'Wiki keeper' },
+        state: 'off-here',
+      },
+    ],
+    botSettings: { seconds: { triage: 'openai/gpt-6' } },
+  });
+  const l = await lane('Triage');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try Claude used up' }),
+  );
+  expect(lit(l)).toBeNull();
+  expect(l).toHaveTextContent('Switched off after failing');
+  expect(l).toHaveTextContent('the second cannot take over');
+  const off = await lane('Wiki keeper');
+  expect(lit(off)).toBeNull();
+  expect(off).toHaveTextContent('Switched off here');
+});

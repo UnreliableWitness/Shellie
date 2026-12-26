@@ -9,6 +9,7 @@ import {
   startsOn,
 } from '../../../shared/roomToday';
 import {
+  MAX_TASK_STEPS,
   orderFor,
   stepLabel,
   type TaskStep,
@@ -55,12 +56,25 @@ function picked(room: RoomToday, ticked: DefaultTerminals): TaskStep[] {
 }
 
 /** The row of tasks, by the same rule a start goes by (`agentsFor`). */
-export function taskRow(room: RoomToday, ticked: DefaultTerminals): TaskRow {
+export function taskRow(
+  room: RoomToday,
+  ticked: DefaultTerminals,
+  /** The room as it is, when `room` is a try: who Shellie would take then stays in the row. */
+  real: RoomToday = room,
+): TaskRow {
   const order = orderFor(room.order, ticked);
   const first = tickedAgents(ticked)[0];
   const steps =
     order ??
-    (first ? [{ agent: first, model: null }, ...picked(room, ticked)] : []);
+    (first
+      ? [
+          { agent: first, model: null },
+          ...picked(real, ticked),
+          ...picked(room, ticked),
+        ]
+          .filter((s, i, all) => all.findIndex((x) => same(x, s)) === i)
+          .slice(0, MAX_TASK_STEPS)
+      : []);
   const choice = agentsFor(room, ticked);
   const now = startsOn(choice, room.order);
   const active = now ? steps.findIndex((s) => same(s, now)) : -1;
@@ -84,7 +98,13 @@ export function taskRow(room: RoomToday, ticked: DefaultTerminals): TaskRow {
     if (i === active)
       return choice.noRoom
         ? { tone: 'warn', text: 'Starts anyway, with a warning' }
-        : { tone: 'now', text: 'Gets the next task' };
+        : {
+            tone: 'now',
+            text:
+              room.share && !budget && steps.length > 1
+                ? 'No budget amount, so always first'
+                : 'Gets the next task',
+          };
     if (budget?.state === 'reading')
       return { tone: 'muted', text: 'Reading the usage…' };
     if (!free(i))

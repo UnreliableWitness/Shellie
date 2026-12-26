@@ -529,6 +529,7 @@ describe('Codex', () => {
     };
     expect(await args()).toEqual(['-m', 'gpt-6.3-astra', ...FLAGS]);
     expect(await args('codex --model gpt-6-sol')).toEqual(FLAGS);
+    expect(await args('codex -c model=gpt-6-sol')).toEqual(FLAGS);
     expect(await args(undefined, 's1')).toEqual(['resume', 's1', ...FLAGS]);
   });
 

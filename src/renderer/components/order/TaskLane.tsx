@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type AgentId, AGENT_IDS, AGENTS } from '../../../shared/agents';
 import type { RoomToday } from '../../../shared/roomToday';
 import {
@@ -43,11 +43,14 @@ function useTaskModels(
 /** Which agent and model a new task starts on, and which take over. */
 export function TaskLane({
   room,
+  real,
   ticked,
   listed,
 }: {
   /** As it is, or as it would be with a budget used up. */
   room: RoomToday;
+  /** As it is. */
+  real: RoomToday;
   ticked: DefaultTerminals;
   /** OpenCode's models. */
   listed: string[] | null | undefined;
@@ -55,42 +58,41 @@ export function TaskLane({
   const notify = useStore((s) => s.notify);
   const [open, setOpen] = useState<number | null>(null);
   const lists = useTaskModels(listed);
-  const row = taskRow(room, ticked);
+  const row = taskRow(room, ticked, real);
   const steps = row.cards.map((c) => c.step);
 
-  const save = async (next: TaskStep[] | undefined, how: string) => {
+  /** One change at a time: the next one starts from what this one saved. */
+  const saving = useRef(false);
+  const change = async (how: string, run: () => Promise<unknown>) => {
+    if (saving.current) return false;
+    saving.current = true;
     track('order.changed', { work: 'tasks', how });
-    await tryInvoke(
-      () =>
-        saveSettings((fresh) => {
-          const first = next?.[0]?.agent;
-          return {
-            taskOrder: next,
-            // The first one is the agent a task opens, in Settings too.
-            ...(first
-              ? {
-                  defaultTerminals: {
-                    ...fresh.defaultTerminals,
-                    ...Object.fromEntries(
-                      tickedAgents(fresh.defaultTerminals).map((id) => [
-                        id,
-                        false,
-                      ]),
-                    ),
-                    [first]: true,
-                  },
-                }
-              : {}),
-          };
-        }),
-      notify,
-      'The order was not saved.',
+    const saved = await tryInvoke(run, notify, 'The order was not saved.');
+    saving.current = false;
+    return saved !== undefined;
+  };
+  const save = (next: TaskStep[] | undefined, how: string) =>
+    change(how, () =>
+      saveSettings((fresh) => {
+        const first = next?.[0]?.agent;
+        const ticks = fresh.defaultTerminals;
+        // The first one is an agent a task opens, in Settings too: it takes the place of the one that was first.
+        return {
+          taskOrder: next,
+          ...(first && !ticks[first]
+            ? {
+                defaultTerminals: {
+                  ...ticks,
+                  ...(steps[0] ? { [steps[0].agent]: false } : {}),
+                  [first]: true,
+                },
+              }
+            : {}),
+        };
+      }),
     );
-  };
-  const share = async (on: boolean) => {
-    track('order.changed', { work: 'tasks', how: on ? 'share' : 'in-order' });
-    await tryInvoke(() => saveSettings({ shareTasks: on }), notify);
-  };
+  const share = (on: boolean) =>
+    change(on ? 'share' : 'in-order', () => saveSettings({ shareTasks: on }));
   const put = (i: number, step: TaskStep, how: string) =>
     void save(
       steps.map((s, n) => (n === i ? step : s)),
@@ -101,8 +103,9 @@ export function TaskLane({
       (a) => AGENTS[a.id].briefed && !steps.some((s) => s.agent === a.id),
     );
     const agent = free?.id ?? steps[0]?.agent ?? 'claude';
-    void save([...steps, { agent, model: null }], 'add');
-    setOpen(steps.length);
+    void save([...steps, { agent, model: null }], 'add').then(
+      (ok) => ok && setOpen(steps.length),
+    );
   };
 
   const cur = open === null ? undefined : steps[open];
@@ -228,8 +231,7 @@ export function TaskLane({
               ? () => {
                   const next = [...steps];
                   next.splice(open - 1, 0, next.splice(open, 1)[0]!);
-                  void save(next, 'move');
-                  setOpen(open - 1);
+                  void save(next, 'move').then((ok) => ok && setOpen(open - 1));
                 }
               : undefined
           }
@@ -239,8 +241,7 @@ export function TaskLane({
                   void save(
                     steps.filter((_, i) => i !== open),
                     'remove',
-                  );
-                  setOpen(null);
+                  ).then((ok) => ok && setOpen(null));
                 }
               : undefined
           }

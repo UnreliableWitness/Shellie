@@ -399,6 +399,21 @@ describe('brain handlers', () => {
       expect(released).toEqual([id]);
     });
 
+    it('swaps the first and the second without testing them again', async () => {
+      const testModel = vi.fn(async (): Promise<null> => null);
+      h = createBrainHandlers({ ...deps, testModel });
+      const { id } = await made();
+      await h['brain:second'](id, 'zai/glm-5');
+      testModel.mockClear();
+      await h['brain:swap'](id);
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'opencode',
+        opencodeModel: 'zai/glm-5',
+        secondModel: 'claude-code:sonnet',
+      });
+      expect(testModel).not.toHaveBeenCalled();
+    });
+
     it('keeps a second model of any agent that answers, and drops it again', async () => {
       const testModel = vi.fn(async (m: string) =>
         m === 'zai/glm-5' ? null : { message: 'No such model' },

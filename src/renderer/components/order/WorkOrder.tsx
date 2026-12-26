@@ -1,10 +1,14 @@
 import { useRef, useState } from 'react';
-import { brainModelString } from '../../../shared/agentModel';
-import { agentReady, type BrainView } from '../../../shared/brain';
+import { botAgentOf, brainModelString } from '../../../shared/agentModel';
+import {
+  agentReady,
+  brainLimitOf,
+  type BrainView,
+} from '../../../shared/brain';
 import { BUDGETS, type Vendor, VENDORS } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import { botModelOf, defaultModelOf } from '../../../shared/bots';
-import type { BotCard, BotsView } from '../../../shared/botView';
+import type { BotCard, BotsView, BotWait } from '../../../shared/botView';
 import { errorMessage } from '../../../shared/errors';
 import { withUsedUp } from '../../../shared/roomToday';
 import type { Connection } from '../../../shared/types';
@@ -17,6 +21,7 @@ import { useRoomToday } from '../../hooks/useRoomToday';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { useBots } from '../bots/useBots';
+import { healthUsed, shareOf } from '../cost/limitWords';
 import { Loading } from '../ui/LoadState';
 import { HelpTip } from '../ui/HelpTip';
 import { BrainWorkModels, keepBrainModel } from '../models/BrainModels';
@@ -86,6 +91,8 @@ function BudgetTile({
   );
 }
 
+const OLD_SKILLS = 'Update this brain’s skills first';
+
 function BrainLane({
   brain,
   ...rest
@@ -95,11 +102,16 @@ function BrainLane({
   agents: AgentsHere;
 }) {
   const o = brain.options;
+  const limit = brainLimitOf(o);
   return (
     <WorkerLane
       work="brain"
       name={`Brain ${brain.name}`}
-      note="What it does by itself. Its dreams run on the first."
+      note={
+        brainModelString(o)
+          ? 'What it does by itself. Its dreams run on the first.'
+          : 'What it does by itself. Choose a model, or its dreams cannot run.'
+      }
       first={brainModelString(o)}
       unnamed={
         o.agent === 'opencode'
@@ -107,7 +119,27 @@ function BrainLane({
           : undefined
       }
       second={o.secondModel ?? null}
-      held={agentReady(brain) ? null : 'Update this brain’s skills first'}
+      held={
+        !agentReady(brain)
+          ? OLD_SKILLS
+          : brain.health && shareOf(limit, healthUsed(brain.health)) >= 1
+            ? 'Its daily limit is used'
+            : null
+      }
+      secondHeld={
+        o.secondModel &&
+        !agentReady({
+          ...brain,
+          options: { ...o, agent: botAgentOf(o.secondModel) },
+        })
+          ? OLD_SKILLS
+          : null
+      }
+      onSwap={() =>
+        api()
+          .invoke('brain:swap', brain.id)
+          .then(() => null, errorMessage)
+      }
       onFirst={(model) => keepBrainModel(brain, null, model)}
       onSecond={(model) =>
         api()
@@ -120,6 +152,19 @@ function BrainLane({
     </WorkerLane>
   );
 }
+
+/** Why the project's bots start nothing now, whatever model they have. */
+const PAUSED: Partial<Record<BotWait, string>> = {
+  'switched-off': 'Bots switched themselves off here',
+  'team-paused': 'Paused for the team',
+  paused: 'Paused on this computer',
+  'computer-limit': 'The limit of all bots is used',
+  limit: 'The project’s limit is used',
+};
+const NOT_ON: Partial<Record<BotCard['state'], string>> = {
+  'off-here': 'Switched off here',
+  'needs-tick': 'Waits for your OK',
+};
 
 /** A hold that comes from a budget: the lane works that out itself, also as a try. */
 const BY_BUDGET = new Set(['budget', 'budget-today']);
@@ -159,9 +204,17 @@ function BotLane({
       }}
       second={s.seconds?.[id] ?? null}
       held={
-        !hold || BY_BUDGET.has(hold.why) || hold.why === 'no-model'
+        NOT_ON[card.state] ??
+        PAUSED[view.wait] ??
+        (!hold || BY_BUDGET.has(hold.why) || hold.why === 'no-model'
           ? null
-          : (hold.reason ?? 'It waits, see its page')
+          : (hold.reason ?? 'It waits, see its page'))
+      }
+      secondHeld={card.secondHold ?? null}
+      onSwap={() =>
+        api()
+          .invoke('bot:swap', project, id)
+          .then(() => null, errorMessage)
       }
       onFirst={(model) => test('bot:test', model)}
       onSecond={(model) =>
@@ -225,13 +278,18 @@ function Project({
  */
 export function WorkOrder() {
   const [tried, setTried] = useState<ReadonlySet<Vendor>>(() => new Set());
+  const settings = useStore((s) => s.settings);
   const read = useRoomToday();
   // A saved change asks again: the page stays as it was until the answer, so the open card does.
   const last = useRef(read);
   if (read) last.current = read;
-  const now = last.current;
+  const now = last.current && {
+    ...last.current,
+    // From the settings: a saved change shows at once.
+    share: settings?.shareTasks === true,
+    order: settings?.taskOrder,
+  };
   const today = useBudgetsToday();
-  const ticked = useStore((s) => s.settings?.defaultTerminals);
   const connections = useStore((s) => s.connections);
   const activeId = useStore((s) => activeConnection(s)?.id ?? null);
   const brains = useBrains().filter((b) => !b.archived);
@@ -242,7 +300,8 @@ export function WorkOrder() {
     [],
   ).value?.usedUp;
 
-  if (!now || !today || !ticked) return <Loading text="Reading the budgets…" />;
+  if (!now || !today || !settings)
+    return <Loading text="Reading the budgets…" />;
   const room = withUsedUp(now, tried);
   const of = (v: Vendor | null) => {
     const b = today.find((x) => x.vendor === v) ?? null;
@@ -306,7 +365,12 @@ export function WorkOrder() {
           />
         ))}
       </ul>
-      <TaskLane room={room} ticked={ticked} listed={agents.listed} />
+      <TaskLane
+        room={room}
+        real={now}
+        ticked={settings.defaultTerminals}
+        listed={agents.listed}
+      />
       {loose.map((b) => (
         <BrainLane key={b.id} brain={b} budgets={budgets} agents={agents} />
       ))}

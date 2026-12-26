@@ -328,4 +328,10 @@ describe('the person’s own order', () => {
     expect(nextStep(r, claude)).toEqual(ASTRA);
     expect(nextStep(room({ claude: 5 }, [OPUS]), claude)).toBeNull();
   });
+  it('opens the first with its model when the room cannot be read', () => {
+    expect(agentsFor(null, claude, [OPUS, ASTRA])).toEqual({
+      ...same(),
+      models: { claude: 'opus', codex: 'gpt-6.3-astra' },
+    });
+  });
 });

@@ -20,4 +20,8 @@ it('gives the second model while it has room and the skills fit its agent', () =
   expect(secondOf({ ...b, templatesVersion: 1 }, 'checking', room)).toBeNull();
   expect(secondOf(of({}), 'checking', room)).toBeNull();
   expect(secondOf(of({ secondModel: 'x y' }), 'checking', room)).toBeNull();
+  // A limit in euros cannot count one without a price.
+  const eur = of({ secondModel: 'openai/gpt', dailyEurCap: 2 });
+  expect(secondOf(eur, 'checking', room, () => false)).toBeNull();
+  expect(secondOf(eur, 'checking', room, () => true)).not.toBeNull();
 });

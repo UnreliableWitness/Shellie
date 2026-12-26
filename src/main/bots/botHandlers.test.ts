@@ -116,6 +116,7 @@ const fakeScheduler = () => {
   const bots = {
     status: () => ({ wait: 'nothing-new' as const, broken: [] }),
     running: () => s.now,
+    secondHold: () => null,
     holdOfBot: (_project: string, bot: { id: string }) =>
       s.held[bot.id] ?? { hold: null, reason: null },
     stopRun: async (by?: unknown) => {
@@ -1186,6 +1187,18 @@ describe('an agent per bot', () => {
     await going;
     expect(agents()).toEqual({});
     expect(botsOf(all, P).model).toBe(OTHER);
+  });
+  it('swaps the two without testing them again', async () => {
+    const testModel = vi.fn(async () => ({ message: 'Signed out' }));
+    set({ model: OTHER, testedModel: OTHER, seconds: { triage: MODEL } });
+    await h({ testModel })['bot:swap'](P, 'triage');
+    expect(agents()).toEqual({ triage: MODEL });
+    expect(botsOf(all, P).seconds).toEqual({ triage: OTHER });
+    expect(testModel).not.toHaveBeenCalled();
+    // Without a second there is nothing to swap.
+    set({ seconds: {} });
+    await h({ testModel })['bot:swap'](P, 'triage');
+    expect(agents()).toEqual({ triage: MODEL });
   });
   it('keeps a second model that answers, beside the first, and drops it again', async () => {
     set({ model: OTHER, testedModel: OTHER });

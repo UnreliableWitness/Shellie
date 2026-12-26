@@ -4,7 +4,13 @@ import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
 import type { BotTarget } from '../../shared/botTracker';
 import type { DefaultTerminals } from '../../shared/terminals';
-import { agentsFor, type RoomToday, roomWords } from '../../shared/roomToday';
+import {
+  agentsFor,
+  paidFrom,
+  type RoomToday,
+  roomWords,
+} from '../../shared/roomToday';
+import { modelsOf } from '../../shared/taskOrder';
 import { api } from '../api';
 import { eur } from '../format';
 import { PopupMenu } from './ui';
@@ -118,11 +124,18 @@ export function StartAgentMenu({
   // Nothing detected is no reason to hide the choice: every agent then shows.
   const agents = !onPick ? [] : found?.length ? found : AGENT_IDS;
   /** Start itself takes this one, not the default. */
-  const takesOver =
-    room && defaults ? agentsFor(room, defaults).moved?.to : undefined;
+  const moved = room && defaults ? agentsFor(room, defaults).moved : null;
+  const takesOver = moved?.to;
   const leftOf = (id: AgentId): string | null => {
     const a = room?.agents.find((x) => x.id === id);
-    const words = a ? roomWords(a, eur) : null;
+    // What it is paid from can follow from the model it opens with.
+    const model =
+      (moved?.to === id ? moved.model : modelsOf(room?.order ?? [])[id]) ??
+      null;
+    const words =
+      a && room
+        ? roomWords({ ...a, ...paidFrom(room, { agent: id, model }) }, eur)
+        : null;
     return words && id === takesOver ? `${words}, will be used` : words;
   };
   const what = hasBots ? (onPick ? 'agent or bot' : 'bot') : 'agent';

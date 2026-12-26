@@ -393,7 +393,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
 
   /** The tab's model for a new conversation, unless the repo's own start command names one. */
   const modelFlag = (flag: string, def: LaunchDef, own?: string): string[] =>
-    def.model && !/(^|\s)(-m|--model)([\s=]|$)/.test(own ?? '')
+    def.model && !/(^|\s)-m([\s=]|$)|model/i.test(own ?? '')
       ? [flag, def.model]
       : [];
 

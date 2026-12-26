@@ -112,7 +112,8 @@ const withAgent = (
 
 /**
  * By the person's own order: the first with room, or when tasks are shared the one of them with the most left. An
- * agent whose budget has no amount always has room; with the most left it only comes after those that have one.
+ * agent whose budget has no amount always has room, so as the first it is never left; as another one it is taken
+ * after those with an amount when tasks are shared.
  */
 function byOrder(
   room: RoomToday,
@@ -180,10 +181,17 @@ function byOrder(
 export function agentsFor(
   room: RoomToday | null,
   ticked: DefaultTerminals,
+  /** The person's order as the settings have it, for when the room could not be read. */
+  fallback?: TaskStep[],
 ): AgentChoice {
-  const order = room && orderFor(room.order, ticked);
-  if (order) return byOrder(room, ticked, order);
-  const asChosen = { tabs: ticked, moved: null, noRoom: null, models: {} };
+  const order = orderFor(room ? room.order : fallback, ticked);
+  if (order && room) return byOrder(room, ticked, order);
+  const asChosen = {
+    tabs: ticked,
+    moved: null,
+    noRoom: null,
+    models: order ? modelsOf(order) : {},
+  };
   const of = (id: AgentId) => room?.agents.find((a) => a.id === id);
   const mine = AGENT_PICK_ORDER.filter(
     (id) => ticked[id] && AGENTS[id].briefed && of(id),
