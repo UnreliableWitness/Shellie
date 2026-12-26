@@ -1,3 +1,4 @@
+import type { Instead } from './secondModel';
 import { z } from 'zod';
 import { dayLimit, type DayLimit } from './dayLimit';
 import { AzureReadResultSchema } from './brainAzure';
@@ -51,6 +52,8 @@ export const BrainOptionsSchema = z.object({
   opencodeModel: z.string().nullable().default(null),
   /** A model of its own for a kind of work (`BrainWork`), as agent and model in one string (`shared/brainWork.ts`). */
   workModels: z.record(z.string(), z.string()).optional(),
+  /** Agent and model in one string, for the work it starts by itself while a budget holds the first; absent: that waits. */
+  secondModel: z.string().optional(),
 });
 export type BrainOptions = z.infer<typeof BrainOptionsSchema>;
 /** What Shellie starts by itself stops at this share of the brain's day: the rest is for what a person asks. */
@@ -657,6 +660,8 @@ export type BrainJob = {
    * share of that budget is used (`today`) or the rest of today's limit is kept for the person (`limit`).
    */
   waitsFor?: 'budget' | 'today' | 'limit';
+  /** It runs on the brain's second model `by` (agent and model in one string): why. */
+  instead?: Instead & { by: string };
   /** The model it ran on, as its agent names it; none while OpenCode chose. */
   ranOn?: string;
 };

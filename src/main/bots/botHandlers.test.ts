@@ -116,6 +116,7 @@ const fakeScheduler = () => {
   const bots = {
     status: () => ({ wait: 'nothing-new' as const, broken: [] }),
     running: () => s.now,
+    secondHold: () => null,
     holdOfBot: (_project: string, bot: { id: string }) =>
       s.held[bot.id] ?? { hold: null, reason: null },
     stopRun: async (by?: unknown) => {
@@ -1186,6 +1187,40 @@ describe('an agent per bot', () => {
     await going;
     expect(agents()).toEqual({});
     expect(botsOf(all, P).model).toBe(OTHER);
+  });
+  it('swaps the two without testing them again', async () => {
+    const testModel = vi.fn(async () => ({ message: 'Signed out' }));
+    set({ model: OTHER, testedModel: OTHER, seconds: { triage: MODEL } });
+    await h({ testModel })['bot:swap'](P, 'triage');
+    expect(agents()).toEqual({ triage: MODEL });
+    expect(botsOf(all, P).seconds).toEqual({ triage: OTHER });
+    expect(testModel).not.toHaveBeenCalled();
+    // Without a second there is nothing to swap.
+    set({ seconds: {} });
+    await h({ testModel })['bot:swap'](P, 'triage');
+    expect(agents()).toEqual({ triage: MODEL });
+  });
+  it('keeps a second model that answers, beside the first, and drops it again', async () => {
+    set({ model: OTHER, testedModel: OTHER });
+    const second = () => botsOf(all, P).seconds;
+    expect(await h()['bot:second'](P, 'triage', MODEL)).toEqual({ ok: true });
+    expect(second()).toEqual({ triage: MODEL });
+    expect(agents()).toEqual({});
+    expect(
+      await h({ testModel: async () => ({ message: 'No answer' }) })[
+        'bot:second'
+      ](P, 'triage', OTHER),
+    ).toEqual({ ok: false, message: 'No answer' });
+    expect(second()).toEqual({ triage: MODEL });
+    await h()['bot:second'](P, 'triage', null);
+    expect(second()).toEqual({});
+    await expect(h()['bot:second'](P, 'nope', MODEL)).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+    set({ limit: { kind: 'eur', perDay: 5 } });
+    expect(await h()['bot:second'](P, 'triage', UNPRICED)).toMatchObject({
+      ok: false,
+    });
   });
   it('under a limit in euros a model without a price is refused before it is tested', async () => {
     set({ limit: { kind: 'eur', perDay: 5 } });

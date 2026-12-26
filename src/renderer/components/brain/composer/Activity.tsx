@@ -1,3 +1,5 @@
+import { botModelLabel } from '../../../../shared/agentModel';
+import { insteadWords } from '../../../../shared/secondModel';
 import { brainModel } from '../../../../shared/brain';
 import { useState } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
@@ -349,6 +351,12 @@ function ActivityLine({
             <span className="muted small"> · {sourceRow.type}</span>
           )}
           {ranOn && <span className="muted small"> · {modelLabel(ranOn)}</span>}
+          {job?.instead && (
+            <span className="muted small">
+              {' '}
+              · {insteadWords(job.instead, botModelLabel)}
+            </span>
+          )}
         </span>
         {mail.attachmentOf && (
           <span className="muted small brain-contents">

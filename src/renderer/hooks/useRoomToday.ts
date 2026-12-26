@@ -11,10 +11,11 @@ import { useLiveQuery } from './useLiveQuery';
 /** What each agent has left today, kept up to date; null until read, and when it could not be. */
 export function useRoomToday(): RoomToday | null {
   const share = useStore((s) => s.settings?.shareTasks === true);
+  const order = useStore((s) => s.settings?.taskOrder);
   return useLiveQuery(
     () => api().invoke('agents:room'),
     (refetch) => api().on('budget:changed', refetch),
-    [share],
+    [share, JSON.stringify(order ?? null)],
   ).value;
 }
 

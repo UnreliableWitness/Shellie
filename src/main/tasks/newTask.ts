@@ -1,4 +1,5 @@
-import { AGENTS } from '../../shared/agents';
+import { type AgentModels, AgentModelsSchema } from '../../shared/taskOrder';
+import { AGENTS, isAgentKind } from '../../shared/agents';
 import { AgentMovedSchema } from '../../shared/roomToday';
 import { onlyAgent, setupTabsFrom } from '../../shared/terminals';
 import { randomUUID } from 'node:crypto';
@@ -280,6 +281,12 @@ export function createNewTasks(
     const said = AgentMovedSchema.safeParse(input.agentMoved);
     const moved =
       said.success && input[AGENTS[said.data.to].setupFlag] ? said.data : null;
+    const named = AgentModelsSchema.safeParse(input.agentModels);
+    const models: AgentModels = Object.fromEntries(
+      Object.entries(named.success ? named.data : {}).filter(
+        ([id]) => isAgentKind(id) && input[AGENTS[id].setupFlag],
+      ),
+    );
     return {
       id: randomUUID(),
       name: input.name.trim(),
@@ -297,6 +304,7 @@ export function createNewTasks(
         openOpencode: input.openOpencode ?? false,
         openCodex: input.openCodex ?? false,
         ...(moved ? { agentMoved: moved } : {}),
+        ...(Object.keys(models).length > 0 ? { agentModels: models } : {}),
         summary,
         ...(o.startItem === 'after' ? { itemLater: true as const } : {}),
       },
@@ -351,6 +359,7 @@ export function createNewTasks(
       openOpencode: task.setup.openOpencode ?? false,
       openCodex: task.setup.openCodex ?? false,
       moved: task.setup.agentMoved?.why ?? 'no',
+      model: task.setup.agentModels !== undefined,
       commands: task.setup.commands.length,
     });
     await tasksChanged();

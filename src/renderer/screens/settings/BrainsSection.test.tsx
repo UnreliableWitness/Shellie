@@ -257,7 +257,7 @@ describe('BrainsForConnection', () => {
     await user.click(
       screen.getByRole('button', { name: `Change what ${brain.name} runs on` }),
     );
-    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'limits' });
+    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'order' });
   });
 
   it('the card no longer shows the Azure section and links to the Sources page', async () => {

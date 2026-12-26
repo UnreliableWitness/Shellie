@@ -2,12 +2,9 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it } from 'vitest';
 import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
-import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
-import { botCard, botsView } from '../../test-helpers/botFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
-import { BrainModels } from './BrainModels';
-import { Models } from './Models';
+import { BrainWorkModels } from './BrainModels';
 
 const brain = (options: object = {}) =>
   ({
@@ -23,10 +20,9 @@ const brain = (options: object = {}) =>
   }) as unknown as BrainView;
 const show = (b: BrainView, ok: object = { ok: true }) => {
   const fake = installFakeApi({
-    'agents:opencodeModels': () => ['zai/glm-5', 'zai/glm-5-air'],
     'brain:model': () => ok as { ok: true },
   });
-  render(<BrainModels brain={b} />);
+  render(<BrainWorkModels brain={b} listed={['zai/glm-5', 'zai/glm-5-air']} />);
   return {
     ...fake,
     sent: () =>
@@ -37,11 +33,8 @@ const work = (name: string) => screen.getByLabelText(name);
 
 beforeEach(() => useStore.setState({ connections: [], notices: [] }));
 
-it('a brain has one model, and eight kinds of work folded under it that follow it', async () => {
+it('eight kinds of work, folded, that follow the brain’s model', async () => {
   const api = show(brain());
-  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveDisplayValue(
-    'Sonnet',
-  );
   expect(document.querySelector('details')).not.toHaveAttribute('open');
   await userEvent.click(screen.getByText('A model for each kind of work'));
   expect(work('Answering questions')).toHaveDisplayValue(
@@ -80,9 +73,6 @@ it('says why a model was not kept', async () => {
 
 it('on OpenCode offers its models, and says which leave the choice to OpenCode', async () => {
   show(brain({ agent: 'opencode' }));
-  expect(
-    await screen.findByText(/OpenCode uses its own default model/),
-  ).toBeVisible();
   await userEvent.click(screen.getByText('A model for each kind of work'));
   expect(work('Connections')).toHaveDisplayValue(
     'As the brain (OpenCode’s default)',
@@ -92,40 +82,5 @@ it('on OpenCode offers its models, and says which leave the choice to OpenCode',
   ).toBeInTheDocument();
   expect(
     screen.getByText('Pictures are read only by models that can see images.'),
-  ).toBeVisible();
-});
-
-it('lists brains and bots with what they run on, and changes each where it stands', async () => {
-  installFakeApi({
-    'brain:list': () => [brain({ workModels: { wiki: 'claude-code:haiku' } })],
-    'bot:get': () => {
-      const v = botsView({ bots: [botCard()] });
-      return {
-        ...v,
-        settings: {
-          ...v.settings,
-          enabled: true,
-          model: 'claude-code:haiku',
-          testedModel: 'claude-code:haiku',
-          agents: {},
-        },
-      };
-    },
-  });
-  useStore.setState({
-    connections: [{ id: 'c1', name: 'Shellie' } as Connection],
-  });
-  render(<Models />);
-  expect(
-    await screen.findByText('Claude Code · Sonnet, another for 1 kind of work'),
-  ).toBeVisible();
-  expect(
-    await screen.findByText(/^Claude Code · Haiku, in Shellie$/),
-  ).toBeVisible();
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Change the model of Brain Shellie' }),
-  );
-  expect(
-    screen.getByRole('group', { name: 'Agent and model of Shellie' }),
   ).toBeVisible();
 });

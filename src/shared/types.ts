@@ -1,3 +1,8 @@
+import {
+  type AgentModels,
+  AgentModelsSchema,
+  TaskModelSchema,
+} from './taskOrder';
 import { type AgentMoved, AgentMovedSchema } from './roomToday';
 import { AGENT_IDS } from './agents';
 import { TrackerProviderSchema, type TrackerProvider } from './trackers';
@@ -52,6 +57,8 @@ export const TerminalDefSchema = z.object({
   workspaceId: z.string().optional(),
   /** The Setup tab: a `run` tab that runs these setup commands in order. Never restarted by itself. */
   setupCommands: z.array(z.string()).optional(),
+  /** The model a new conversation of an agent's tab starts with; one that goes on keeps its own. */
+  model: TaskModelSchema.optional().catch(undefined),
 });
 export type TerminalDef = z.infer<typeof TerminalDefSchema>;
 /**
@@ -120,6 +127,8 @@ const TaskSetupSchema = z.object({
   openCodex: z.boolean().optional(),
   /** Why it started on another agent than the person's own; one that cannot be read is left out. */
   agentMoved: AgentMovedSchema.optional().catch(undefined),
+  /** The model each agent's tab was opened with, by the person's order of agents. */
+  agentModels: AgentModelsSchema.optional().catch(undefined),
   /** What the task was given at creation; null on tasks from before it was recorded. */
   summary: SetupSummarySchema.nullable().default(null),
   /**
@@ -474,6 +483,8 @@ export type CreateTaskInput = {
   openCodex?: boolean;
   /** The agent was chosen by what the budgets have left (`agentsFor`). */
   agentMoved?: AgentMoved;
+  /** The model each agent's tab opens with; of an agent that opens none it is dropped. */
+  agentModels?: AgentModels;
   /** Absent: the repo's default environment (Development or Test, never UAT or Production). */
   environment?: Environment;
   /** UAT and Production need the developer's confirm; main refuses them without it. */

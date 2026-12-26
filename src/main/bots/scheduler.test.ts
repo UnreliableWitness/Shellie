@@ -3782,6 +3782,76 @@ describe('what a person starts on an item', () => {
     expect(tryImplementJobs).toMatchObject([{ itemId: 7 }]);
   });
 
+  describe('a second model', () => {
+    const [FIRST, SECOND] = ['claude-code:haiku', 'openai/gpt'];
+    const has = (over: Partial<BotsSettings> = {}) => {
+      settings.c1 = on({
+        accepted: { triage: botGrant('triage') },
+        model: FIRST,
+        testedModel: FIRST,
+        seconds: { triage: SECOND },
+        ...over,
+      });
+      candidates = [7];
+    };
+
+    it('does what starts by itself while a budget holds the first, and says why', async () => {
+      const s = start({ budgetStops: (m) => (m === FIRST ? 'today' : null) });
+      has();
+      await tick();
+      expect(jobs).toMatchObject([
+        { itemId: 7, model: SECOND, instead: { of: FIRST, why: 'today' } },
+      ]);
+      expect(s.status('c1').held).toEqual([]);
+    });
+    it('is left alone while the first has room', async () => {
+      start({ budgetStops: () => null });
+      has();
+      await tick();
+      expect(jobs).toMatchObject([{ model: FIRST }]);
+      expect(jobs[0]).not.toHaveProperty('instead');
+    });
+    it('waits with the first when its own budget is used, or it is gone', async () => {
+      const s = start({ budgetStops: () => 'today' });
+      has();
+      await tick();
+      expect(jobs).toEqual([]);
+      expect(s.status('c1').held.map((h) => h.hold)).toEqual(['budget-today']);
+    });
+    it('is not taken for another reason than a budget', async () => {
+      start({ modelKnown: (m) => m !== FIRST });
+      has();
+      await tick();
+      expect(jobs).toEqual([]);
+    });
+    it('that fails is held itself: the first is not switched off for it', async () => {
+      const s = start({ budgetStops: (m) => (m === FIRST ? 'today' : null) });
+      has();
+      results = [
+        { outcome: 'failed', kind: 'agent', reason: 'Signed out', runId: 'r' },
+      ];
+      await tick();
+      expect(store.modelSetup('c1', SECOND).failures).toBe(1);
+      expect(store.modelSetup('c1', FIRST).failures).toBe(0);
+      expect(s.secondHold('c1', 'triage')).toBeNull();
+      // The second failure in a row holds it, as it does any model.
+      await store.modelFailed('c1', SECOND, 'Signed out');
+      expect(s.holdOfBot('c1', { id: 'triage' }).hold).toBe('budget-today');
+      // The hold names the first; that the second cannot take over is said on its own.
+      expect(s.secondHold('c1', 'triage')).not.toBeNull();
+    });
+    it('does not do what a person starts', async () => {
+      const s = start({ budgetStops: (m) => (m === FIRST ? 'month' : null) });
+      has();
+      await s.tryItem('c1', 'implementer', 7);
+      expect(tryImplementJobs).toMatchObject([{ model: FIRST }]);
+    });
+    it('goes away with its bot', () => {
+      has();
+      expect(withoutBot(settings.c1, 'triage').seconds).toEqual({});
+    });
+  });
+
   it('today’s used-up share holds every bot, not a build that is there: its lane would stand still', async () => {
     const model = 'claude-code:haiku';
     const s = start({ budgetStops: () => 'today' });

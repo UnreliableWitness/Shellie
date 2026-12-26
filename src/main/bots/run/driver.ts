@@ -1,3 +1,4 @@
+import type { Instead } from '../../../shared/secondModel';
 import type { BotPage } from '../../../shared/bots';
 import { jobKey } from '../../../shared/botTracker';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
@@ -82,6 +83,8 @@ export type BotJob = {
   /** The repository the number counts in (`BotTarget`); null on Azure DevOps, where numbers are the place's. */
   repo: string | null;
   model: string;
+  /** It runs on the bot's second model: why. */
+  instead?: Instead;
   signal: AbortSignal;
   /** The target carries a claim nobody finished: take it over instead of leaving it. */
   takeOver?: boolean;
@@ -299,6 +302,7 @@ export function newRun(
     BotJob,
     | 'bot'
     | 'model'
+    | 'instead'
     | 'draft'
     | 'itemId'
     | 'repo'
@@ -327,6 +331,7 @@ export function newRun(
     reason: null,
     sessionId: null,
     model: o.model,
+    ...(o.instead ? { instead: o.instead } : {}),
     tokens: null,
     eur: null,
     report: null,

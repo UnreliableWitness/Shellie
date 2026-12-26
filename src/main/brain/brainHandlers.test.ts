@@ -399,6 +399,44 @@ describe('brain handlers', () => {
       expect(released).toEqual([id]);
     });
 
+    it('swaps the first and the second without testing them again', async () => {
+      const testModel = vi.fn(async (): Promise<null> => null);
+      h = createBrainHandlers({ ...deps, testModel });
+      const { id } = await made();
+      await h['brain:second'](id, 'zai/glm-5');
+      testModel.mockClear();
+      await h['brain:swap'](id);
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'opencode',
+        opencodeModel: 'zai/glm-5',
+        secondModel: 'claude-code:sonnet',
+      });
+      expect(testModel).not.toHaveBeenCalled();
+    });
+
+    it('keeps a second model of any agent that answers, and drops it again', async () => {
+      const testModel = vi.fn(async (m: string) =>
+        m === 'zai/glm-5' ? null : { message: 'No such model' },
+      );
+      h = createBrainHandlers({ ...deps, testModel });
+      const { id } = await made();
+      expect(await h['brain:second'](id, 'zai/glm-5')).toEqual({ ok: true });
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'claude',
+        secondModel: 'zai/glm-5',
+      });
+      expect(roomChanged).toHaveBeenCalled();
+      expect(await h['brain:second'](id, 'claude-code:haiku')).toMatchObject({
+        ok: false,
+      });
+      expect(brains.get(id)!.options.secondModel).toBe('zai/glm-5');
+      // The first one changes, the second stays.
+      await h['brain:update'](id, { options: { dailyEurCap: 2 } });
+      expect(brains.get(id)!.options.secondModel).toBe('zai/glm-5');
+      await h['brain:second'](id, null);
+      expect(brains.get(id)!.options.secondModel).toBeUndefined();
+    });
+
     it('changes nothing for one that fails, is of the other agent, or has no price under a limit in euros', async () => {
       const testModel = vi.fn(async () => ({ message: 'No such model' }));
       h = createBrainHandlers({

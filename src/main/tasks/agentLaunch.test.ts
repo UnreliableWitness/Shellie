@@ -364,6 +364,38 @@ describe('createAgentLaunch', () => {
     expect(await args(() => null)).toEqual(goesOn);
   });
 
+  it('gives a new conversation the tab’s model, and one that goes on keeps its own', async () => {
+    const def = { ...CLAUDE, model: 'opus' };
+    const args = async (exists: boolean) => {
+      const x = make({ sessionExists: () => exists });
+      return x.launch.build(x.task, def, await x.launch.prepare(x.task, def), {
+        resume: true,
+      }).args;
+    };
+    expect((await args(false)).slice(0, 4)).toEqual([
+      '--session-id',
+      'ses-1',
+      '--model',
+      'opus',
+    ]);
+    expect(await args(true)).not.toContain('--model');
+    const x = make({
+      opencodeSessionExists: () => true,
+      platform: {
+        opencodeCommand: (_: string | undefined, a: string[] = []) => ({
+          command: 'opencode',
+          args: a,
+        }),
+      } as unknown as Deps['platform'],
+    });
+    const open = async (o: Partial<LaunchDef>) => {
+      const d = { ...OPENCODE, model: 'zai/glm-5', ...o };
+      return x.launch.build(x.task, d, await x.launch.prepare(x.task, d)).args;
+    };
+    expect(await open({})).toEqual(['-m', 'zai/glm-5']);
+    expect(await open({ sessionId: 'ses-1' })).toEqual(['--session', 'ses-1']);
+  });
+
   it('gives OpenCode its files, brain and context through main, and says when the project config is left out', async () => {
     const brainDir = mkdtempSync(path.join(os.tmpdir(), 'shellie-brain-'));
     dirs.push(brainDir);
@@ -478,8 +510,8 @@ describe('Codex', () => {
           }
         : {}),
     });
-    const start = async (o = {}, task = x.task) =>
-      x.launch.build(task, CODEX, await x.launch.prepare(task, CODEX), o);
+    const start = async (o = {}, task = x.task, def = CODEX) =>
+      x.launch.build(task, def, await x.launch.prepare(task, def), o);
     return { ...x, codexProfile, start };
   };
   const FLAGS = [
@@ -488,6 +520,18 @@ describe('Codex', () => {
     '-c',
     'default_permissions=shellie-t1',
   ];
+
+  it('starts on the tab’s model, unless the repo’s own command names one or a session goes on', async () => {
+    const def = { ...CODEX, model: 'gpt-6.3-astra' };
+    const args = async (own?: string, session: string | null = null) => {
+      const x = withCodex(own, session);
+      return (await x.start({ resume: true }, x.task, def)).args;
+    };
+    expect(await args()).toEqual(['-m', 'gpt-6.3-astra', ...FLAGS]);
+    expect(await args('codex --model gpt-6-sol')).toEqual(FLAGS);
+    expect(await args('codex -c model=gpt-6-sol')).toEqual(FLAGS);
+    expect(await args(undefined, 's1')).toEqual(['resume', 's1', ...FLAGS]);
+  });
 
   it('starts with the task, kept from the secret files of every worktree', async () => {
     const x = withCodex();

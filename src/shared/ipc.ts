@@ -346,6 +346,8 @@ export type Channels = {
   };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
+  /** The models Codex offers, from the list it keeps itself; null when it has none yet. */
+  'agents:codexModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
   'repos:config': {
     args: [repoId: string];
@@ -1059,6 +1061,13 @@ export type Channels = {
    */
   'brain:model': {
     args: [brainId: string, work: BrainWork | null, model: string | null];
+    result: { ok: true } | { ok: false; message: string };
+  };
+  /** The brain's second model becomes its first, and the other way round. Both were tested when chosen. */
+  'brain:swap': { args: [brainId: string]; result: void };
+  /** Tests and keeps the brain's second model, for when a budget holds the first; null: it has none, and waits. */
+  'brain:second': {
+    args: [brainId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
   'brain:update': {
@@ -1919,6 +1928,13 @@ export type Channels = {
     args: [connectionId: string, model: string, botId?: string];
     result: { ok: true } | { ok: false; message: string };
   };
+  /** Tests and keeps the bot's second model, for when a budget holds the first; null: it has none, and waits. */
+  'bot:second': {
+    args: [connectionId: string, botId: string, model: string | null];
+    result: { ok: true } | { ok: false; message: string };
+  };
+  /** The bot's second model becomes its first, and the other way round. Both were tested when chosen. */
+  'bot:swap': { args: [connectionId: string, botId: string]; result: void };
   /** The bot follows this computer's default model again. */
   'bot:useDefault': {
     args: [connectionId: string, botId: string];

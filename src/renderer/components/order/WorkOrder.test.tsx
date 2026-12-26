@@ -1,0 +1,315 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it } from 'vitest';
+import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
+import type { BotsSettings } from '../../../shared/bots';
+import type { BotCard } from '../../../shared/botView';
+import type { RoomToday } from '../../../shared/roomToday';
+import type { Connection } from '../../../shared/types';
+import { type AppSettings, defaultSettings } from '../../../shared/usage';
+import { useStore } from '../../store';
+import { botCard, botsView } from '../../test-helpers/botFixtures';
+import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
+import { bothHaveRoom } from '../../test-helpers/roomFixture';
+import { WorkOrder } from './WorkOrder';
+
+const OPUS = { agent: 'claude', model: 'opus' } as const;
+const ASTRA = { agent: 'codex', model: 'gpt-6.3-astra' } as const;
+
+function show(
+  o: {
+    settings?: Partial<AppSettings>;
+    brain?: object;
+    bots?: Partial<BotCard>[];
+    botSettings?: Partial<BotsSettings>;
+    api?: FakeHandlers;
+  } = {},
+) {
+  let settings = { ...defaultSettings(), ...o.settings };
+  const budgets = bothHaveRoom.agents.map((a) => a.budget!);
+  const room = (): RoomToday => ({
+    ...bothHaveRoom,
+    share: settings.shareTasks,
+    budgets,
+    ...(settings.taskOrder ? { order: settings.taskOrder } : {}),
+  });
+  const fake = installFakeApi({
+    'settings:get': () => settings,
+    'settings:save': (next) => {
+      settings = next;
+      useStore.setState({ settings });
+      return settings;
+    },
+    'agents:room': room,
+    'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-6-sol'],
+    'agents:opencodeModels': () => ['openai/gpt-6', 'anthropic/opus'],
+    'budget:today': () => budgets,
+    'budget:unattended': () => ({ usedUp: [] }) as never,
+    'brain:list': () =>
+      o.brain
+        ? [
+            {
+              id: 'b1',
+              name: 'Shop',
+              connectionId: 'c1',
+              archived: false,
+              templatesVersion: 99,
+              options: BrainOptionsSchema.parse(o.brain),
+            } as unknown as BrainView,
+          ]
+        : [],
+    'bot:get': () => {
+      const v = botsView({ bots: (o.bots ?? []).map((b) => botCard(b)) });
+      return {
+        ...v,
+        settings: {
+          ...v.settings,
+          enabled: true,
+          model: 'claude-code:haiku',
+          testedModel: 'claude-code:haiku',
+          agents: {},
+          ...o.botSettings,
+        },
+      };
+    },
+    ...o.api,
+  });
+  useStore.setState({
+    settings,
+    connections: [{ id: 'c1', name: 'Shellie' } as Connection],
+    connectionId: 'c1',
+  });
+  render(<WorkOrder />);
+  return { ...fake, saved: () => settings };
+}
+const lane = (name: string) => screen.findByRole('region', { name });
+const cards = (l: HTMLElement) =>
+  [...l.querySelectorAll('.order-card')].map((c) => c.textContent);
+const lit = (l: HTMLElement) =>
+  l.querySelector('.order-card.is-active')?.textContent ?? null;
+const inLane = (l: HTMLElement, name: string | RegExp) =>
+  within(l).getByRole('button', { name });
+
+beforeEach(() =>
+  useStore.setState({ connections: [], notices: [], settings: null }),
+);
+
+it('shows who starts and who takes over, and what a used budget would do, without changing anything', async () => {
+  const api = show({ settings: { taskOrder: [OPUS, ASTRA] } });
+  const l = await lane('Tasks');
+  expect(cards(l)).toEqual([
+    'Claude CodeOpusGets the next task',
+    'CodexGPT-6.3-AstraTakes over next',
+  ]);
+  const claude = screen.getByRole('button', { name: 'Try Claude used up' });
+  await userEvent.click(claude);
+  expect(lit(l)).toContain('GPT-6.3-Astra');
+  expect(l).toHaveTextContent('Moved to Codex · GPT-6.3-Astra');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try OpenAI used up' }),
+  );
+  expect(lit(l)).toContain('Starts anyway, with a warning');
+  await userEvent.click(claude);
+  expect(lit(l)).toContain('OpusGets the next task');
+  expect(api.calls.some((c) => c.channel === 'settings:save')).toBe(false);
+});
+
+it('makes the row Shellie chose the person’s own once a card changes, down to the model', async () => {
+  const api = show();
+  const l = await lane('Tasks');
+  expect(cards(l)).toHaveLength(2);
+  expect(l).toHaveTextContent('Shellie takes the agent with the most left');
+  await userEvent.click(inLane(l, /^Tasks, 2: Codex/));
+  await userEvent.click(inLane(l, 'GPT-6.3-Astra'));
+  await waitFor(() =>
+    expect(api.saved().taskOrder).toEqual([
+      { agent: 'claude', model: null },
+      ASTRA,
+    ]),
+  );
+  await waitFor(() => expect(l).toHaveTextContent('This is your own order.'));
+  // The card that was changed stays open.
+  expect(inLane(l, 'GPT-6.3-Astra')).toHaveAttribute('aria-pressed', 'true');
+  await userEvent.click(
+    within(l).getByRole('button', { name: 'Move earlier' }),
+  );
+  // The first is what a task opens, in Settings too.
+  await waitFor(() =>
+    expect(api.saved().defaultTerminals).toMatchObject({
+      codex: true,
+      claude: false,
+      shell: true,
+    }),
+  );
+  await waitFor(() => expect(lit(l)).toContain('GPT-6.3-Astra'));
+  await userEvent.click(inLane(l, 'Let Shellie choose who takes over'));
+  await waitFor(() => expect(api.saved().taskOrder).toBeUndefined());
+});
+
+it('offers no agent that would not get the task or is not here', async () => {
+  show();
+  const l = await lane('Tasks');
+  await userEvent.click(inLane(l, /^Tasks, 1/));
+  expect(inLane(l, /Copilot CLI/)).toBeDisabled();
+  expect(inLane(l, /^OpenCode/)).toBeDisabled();
+});
+
+it('shares tasks between the agents of the order', async () => {
+  const api = show({ settings: { taskOrder: [OPUS, ASTRA] } });
+  const l = await lane('Tasks');
+  await userEvent.click(inLane(l, 'Most left goes first'));
+  await waitFor(() => expect(api.saved().shareTasks).toBe(true));
+  await waitFor(() => expect(lit(l)).toContain('GPT-6.3-Astra'));
+  expect(l.querySelector('.order-arrow')).toBeNull();
+});
+
+it('gives a brain a second model, kept only when it answers', async () => {
+  const asked: unknown[] = [];
+  show({
+    brain: {},
+    api: {
+      'agents:detect': () =>
+        ({
+          agents: { claude: { found: true }, opencode: { found: true } },
+        }) as never,
+      'brain:second': (id, model) => {
+        asked.push([id, model]);
+        return { ok: false, message: 'No such model' };
+      },
+    },
+  });
+  const l = await lane('Brain Shop');
+  expect(l).toHaveTextContent('It waits when this budget is used.');
+  await userEvent.click(inLane(l, /^Add a second/));
+  await userEvent.click(inLane(l, 'OpenCode'));
+  await userEvent.click(inLane(l, 'openai/gpt-6'));
+  expect(await within(l).findByRole('alert')).toHaveTextContent(
+    'Not changed: openai/gpt-6 failed the test (No such model).',
+  );
+  expect(asked).toEqual([['b1', 'openai/gpt-6']]);
+});
+
+it('moves a brain to its second when the first’s budget is used, not to one of the same budget', async () => {
+  show({ brain: { secondModel: 'openai/gpt-6' } });
+  const l = await lane('Brain Shop');
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Try Claude used up' }),
+  );
+  expect(lit(l)).toContain('openai/gpt-6');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try OpenAI used up' }),
+  );
+  expect(lit(l)).toBeNull();
+  expect(l).toHaveTextContent('Waits until a budget has room again.');
+});
+
+it('warns for a second that is paid from the same budget', async () => {
+  show({ brain: { secondModel: 'anthropic/opus' } });
+  expect(await lane('Brain Shop')).toHaveTextContent(
+    'Same budget, so it waits too',
+  );
+});
+
+it('gives a bot its second, and the Implementer none; a bot held for another reason says that', async () => {
+  const asked: unknown[] = [];
+  const of = (id: string, name: string, kind: string) => ({
+    ...botCard().bot,
+    id,
+    name,
+    kind: kind as never,
+  });
+  show({
+    bots: [
+      {},
+      { bot: of('implementer', 'Implementer', 'implementer') },
+      {
+        bot: of('wiki', 'Wiki keeper', 'keeper'),
+        hold: { why: 'agent-off', reason: 'Switched off after failing' },
+      },
+    ],
+    botSettings: { seconds: { triage: 'openai/gpt-6' } },
+    api: {
+      'bot:second': (...a) => {
+        asked.push(a);
+        return { ok: true };
+      },
+    },
+  });
+  const l = await lane('Triage');
+  expect(cards(l)).toHaveLength(2);
+  await userEvent.click(inLane(l, /^Triage, 2/));
+  await userEvent.click(inLane(l, 'Remove'));
+  await waitFor(() => expect(asked).toEqual([['c1', 'triage', null]]));
+  const builder = await lane('Implementer');
+  expect(builder).toHaveTextContent('your OK for it is for this model');
+  expect(
+    within(builder).queryByRole('button', { name: /Add a second/ }),
+  ).toBeNull();
+  const wiki = await lane('Wiki keeper');
+  expect(wiki).toHaveTextContent('Switched off after failing');
+  expect(lit(wiki)).toBeNull();
+});
+
+it('leaves the other agents Settings opens ticked', async () => {
+  const defaultTerminals = {
+    ...defaultSettings().defaultTerminals,
+    codex: true,
+  };
+  const api = show({ settings: { defaultTerminals } });
+  const l = await lane('Tasks');
+  await userEvent.click(inLane(l, /^Tasks, 1/));
+  await userEvent.click(inLane(l, 'Opus'));
+  await waitFor(() => expect(api.saved().taskOrder?.[0]).toEqual(OPUS));
+  expect(api.saved().defaultTerminals).toEqual(defaultTerminals);
+});
+
+it('keeps who Shellie would take in a row that is changed during a try', async () => {
+  const api = show();
+  const l = await lane('Tasks');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try OpenAI used up' }),
+  );
+  await userEvent.click(inLane(l, /^Tasks, 1/));
+  await userEvent.click(inLane(l, 'Opus'));
+  await waitFor(() =>
+    expect(api.saved().taskOrder).toEqual([
+      OPUS,
+      { agent: 'codex', model: null },
+    ]),
+  );
+});
+
+it('swaps the two of a brain in one step', async () => {
+  const swapped: unknown[] = [];
+  show({
+    brain: { secondModel: 'openai/gpt-6' },
+    api: { 'brain:swap': (id) => void swapped.push(id) },
+  });
+  const l = await lane('Brain Shop');
+  await userEvent.click(inLane(l, /^Brain Shop, 2/));
+  await userEvent.click(inLane(l, 'Move earlier'));
+  await waitFor(() => expect(swapped).toEqual(['b1']));
+});
+
+it('lights no bot that will not run: switched off here, or a second that cannot take over', async () => {
+  show({
+    bots: [
+      { secondHold: 'Switched off after failing' },
+      {
+        bot: { ...botCard().bot, id: 'wiki', name: 'Wiki keeper' },
+        state: 'off-here',
+      },
+    ],
+    botSettings: { seconds: { triage: 'openai/gpt-6' } },
+  });
+  const l = await lane('Triage');
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Try Claude used up' }),
+  );
+  expect(lit(l)).toBeNull();
+  expect(l).toHaveTextContent('Switched off after failing');
+  expect(l).toHaveTextContent('the second cannot take over');
+  const off = await lane('Wiki keeper');
+  expect(lit(off)).toBeNull();
+  expect(off).toHaveTextContent('Switched off here');
+});

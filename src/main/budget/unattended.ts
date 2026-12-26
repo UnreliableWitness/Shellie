@@ -86,7 +86,12 @@ export async function dailyLimits(
     const pages = (await d.pagesOf(p.id).catch(() => [])).filter(
       (b) => !s.off.includes(b.id),
     );
-    const models = pages.map((b) => botModelOf(s, b.id));
+    /** What its work runs on: its model, and the second one while a budget holds that. */
+    const modelsOf = (b: BotPage) => [
+      botModelOf(s, b.id),
+      ...(s.seconds?.[b.id] ? [s.seconds[b.id]!] : []),
+    ];
+    const models = pages.flatMap(modelsOf);
     allModels.push(...models);
     limits.push({
       what: { of: 'bots', project: p.id },
@@ -107,8 +112,8 @@ export async function dailyLimits(
           name: `${b.name} in ${p.name}`,
           short: b.name,
           limit: ownLimitOf(s, b.id) ?? { kind: 'none' },
-          models: [model],
-          vendor: vendorOfModel(model),
+          models: modelsOf(b),
+          vendor: oneVendor(modelsOf(b)),
           counts: ({ attribution: a }) =>
             a.level === 'bot' && isOf(p, a) && a.bot === b.id,
         });

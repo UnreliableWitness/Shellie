@@ -33,7 +33,7 @@ export function AgentPicker({
   view: BotsView;
   /** Null: the default, for bots without a choice of their own. */
   botId: string | null;
-  from: 'cockpit' | 'new-bot' | 'allow' | 'default' | 'models';
+  from: 'cockpit' | 'new-bot' | 'allow' | 'default';
   /** A test began; it settles when the test is done, kept or not. */
   onTest?: (going: Promise<void>) => void;
 }) {

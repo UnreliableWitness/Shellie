@@ -50,6 +50,7 @@ const TOGGLES: {
     | 'dailyTokenCap'
     | 'dailyEurCap'
     | 'model'
+    | 'secondModel'
     | 'agent'
     | 'opencodeModel'
     | 'workModels'
@@ -372,7 +373,7 @@ function BrainCard({ brain }: { brain: BrainView }) {
             type="button"
             className="link"
             aria-label={`Change what ${brain.name} runs on`}
-            onClick={() => go({ kind: 'cost', tab: 'limits' })}
+            onClick={() => go({ kind: 'cost', tab: 'order' })}
           >
             Change
           </button>

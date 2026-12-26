@@ -66,8 +66,13 @@ const PLACES: { id: string; title: string; screen: Screen; code?: string }[] = [
     screen: { kind: 'cost', tab: 'budgets' },
   },
   {
+    id: 'goto.order',
+    title: 'Who does the work',
+    screen: { kind: 'cost', tab: 'order' },
+  },
+  {
     id: 'goto.limits',
-    title: 'Limits and models',
+    title: 'Limits',
     screen: { kind: 'cost', tab: 'limits' },
   },
   {

@@ -1,6 +1,6 @@
 # Budgets that share the work: design
 
-2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Releases 1 to 4 of its order are built. Goes with `2026-12-26-codex-design.md` and builds on the brake of `2026-12-25-ai-and-cost-design.md`.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). All five releases of its order are built. On the same day the owner asked for the fallback and the sharing to be the person's to configure, with the model, in "a visually strong configurator", and said yes to its design: the page Who does the work (`docs/changes/2026-12-26-who-does-the-work.md`). Goes with `2026-12-26-codex-design.md` and builds on the brake of `2026-12-25-ai-and-cost-design.md`.
 
 ## Why
 

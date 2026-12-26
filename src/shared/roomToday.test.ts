@@ -1,11 +1,14 @@
+import type { TaskStep } from './taskOrder';
 import { describe, expect, it } from 'vitest';
 import type { AgentId } from './agents';
 import type { Vendor } from './budget';
 import type { BudgetToday } from './budgetToday';
 import {
   type AgentRoom,
+  type RoomToday,
+  startsOn,
   agentsFor,
-  nextAgent,
+  nextStep,
   noRoomWords,
   roomWords,
   wasMoved,
@@ -41,7 +44,11 @@ const same = (ticked = claude) => ({
   tabs: ticked,
   moved: null,
   noRoom: null,
+  models: {},
 });
+
+const nextId = (...a: Parameters<typeof nextStep>) =>
+  nextStep(...a)?.agent ?? null;
 
 describe('agentsFor', () => {
   it('keeps the person’s own agent while it has room, however much another has', () => {
@@ -177,16 +184,14 @@ describe('agentsFor', () => {
 describe('nextAgent', () => {
   it('names who takes over, and nobody when none can', () => {
     const agents = [agent('claude', 'claude', 3), agent('codex', 'openai', 2)];
-    expect(nextAgent({ agents, share: false }, claude)).toBe('codex');
-    expect(
-      nextAgent({ agents: [agents[0]!], share: false }, claude),
-    ).toBeNull();
-    expect(nextAgent({ agents, share: true }, onlyAgent('codex', true))).toBe(
+    expect(nextId({ agents, share: false }, claude)).toBe('codex');
+    expect(nextId({ agents: [agents[0]!], share: false }, claude)).toBeNull();
+    expect(nextId({ agents, share: true }, onlyAgent('codex', true))).toBe(
       'codex',
     );
     // Codex has it now, and nobody comes after it.
     expect(
-      nextAgent(
+      nextId(
         { agents: [agent('claude', 'claude', 0), agents[1]!], share: false },
         claude,
       ),
@@ -225,5 +230,108 @@ describe('the words', () => {
       '€0.40 left today, does not get the task',
     );
     expect(roomWords(agent('claude', 'claude', null), eur)).toBeNull();
+  });
+});
+
+describe('the person’s own order', () => {
+  const OPUS = { agent: 'claude', model: 'opus' } as const;
+  const ASTRA = { agent: 'codex', model: 'gpt-6.3-astra' } as const;
+  const GLM = { agent: 'opencode', model: 'zai/glm-5' } as const;
+  const GPT = { agent: 'opencode', model: 'openai/gpt-6' } as const;
+  const budget = (vendor: Vendor, left: number) =>
+    agent('claude', vendor, left).budget!;
+  const room = (
+    left: Partial<Record<Vendor, number>>,
+    order: TaskStep[],
+    share = false,
+  ): RoomToday => {
+    const of = (v: Vendor) => left[v] ?? null;
+    return {
+      share,
+      order,
+      budgets: Object.entries(left).map(([v, n]) => budget(v as Vendor, n)),
+      agents: [
+        agent('claude', 'claude', of('claude')),
+        // Not used here lately: in an order the person says so, and that is enough.
+        agent('codex', 'openai', of('openai'), { used: false }),
+        agent('opencode', null, null),
+      ],
+    };
+  };
+  const start = (r: RoomToday, ticked = claude) => {
+    const c = agentsFor(r, ticked);
+    return { ...c, now: startsOn(c, r.order) };
+  };
+
+  it('starts on the first with its model, and goes to the next with room and its model', () => {
+    const order = [OPUS, ASTRA, GLM];
+    const first = start(room({ claude: 1, openai: 5 }, order));
+    expect(first).toMatchObject({ now: OPUS, moved: null, tabs: claude });
+    const next = start(room({ claude: 0, openai: 5, other: 9 }, order));
+    expect(next.now).toEqual(ASTRA);
+    expect(next.tabs).toEqual(onlyAgent('codex', true));
+    expect(next.moved).toEqual({
+      from: 'claude',
+      to: 'codex',
+      vendor: 'claude',
+      why: 'used',
+      model: 'gpt-6.3-astra',
+    });
+    expect(wasMoved(next.moved!)).toBe(
+      'On Codex · GPT-6.3-Astra, because Claude had used its share for the day',
+    );
+    expect(start(room({ claude: 0, openai: 0, other: 9 }, order)).now).toEqual(
+      GLM,
+    );
+  });
+  it('takes one without an amount, which cannot be used up', () => {
+    expect(start(room({ claude: 0 }, [OPUS, ASTRA])).now).toEqual(ASTRA);
+  });
+  it('shares only between those in the order, by what each has left', () => {
+    const left = { claude: 1, openai: 5, other: 9 };
+    const c = start(room(left, [OPUS, ASTRA], true));
+    expect(c.now).toEqual(ASTRA);
+    expect(c.moved?.why).toBe('most');
+    expect(start(room(left, [OPUS, ASTRA, GLM], true)).now).toEqual(GLM);
+  });
+  it('goes to another model of the same agent when that is paid from another budget', () => {
+    const c = start(
+      room({ openai: 0, other: 2 }, [GPT, GLM]),
+      onlyAgent('opencode', true),
+    );
+    expect(c.now).toEqual(GLM);
+    expect(c.models).toEqual({ opencode: 'zai/glm-5' });
+    expect(c.tabs).toEqual(onlyAgent('opencode', true));
+  });
+  it('says so when none has room, and still starts on the first', () => {
+    const c = start(room({ claude: 0, openai: 0 }, [OPUS, ASTRA]));
+    expect(c).toMatchObject({ now: OPUS, moved: null });
+    expect(noRoomWords(c.noRoom!)).toBe(
+      'Claude has nothing left today, and no other agent you chose for tasks has room. You can still start.',
+    );
+  });
+  it('puts the agent ticked in Settings first, and leaves out one that is not on this computer', () => {
+    const order = [OPUS, ASTRA];
+    const c = start(
+      room({ claude: 5, openai: 5 }, order),
+      onlyAgent('codex', true),
+    );
+    expect(c.now).toEqual(ASTRA);
+    const r = room({ claude: 0 }, order);
+    r.agents = r.agents.filter((a) => a.id !== 'codex');
+    expect(start(r).noRoom).not.toBeNull();
+    // A task that opens no agent goes on opening none.
+    expect(start(r, onlyAgent(undefined, true)).now).toBeNull();
+  });
+  it('says who takes over next, with the model', () => {
+    const r = room({ claude: 5, openai: 5 }, [OPUS, ASTRA]);
+    expect(nextStep(r, claude)).toEqual(ASTRA);
+    expect(nextStep(room({ claude: 5 }, [OPUS]), claude)).toBeNull();
+  });
+  it('opens the first with its model when the room cannot be read', () => {
+    expect(agentsFor(null, claude, [OPUS, ASTRA])).toEqual({
+      ...same(),
+      models: { claude: 'opus', codex: 'gpt-6.3-astra' },
+    });
   });
 });

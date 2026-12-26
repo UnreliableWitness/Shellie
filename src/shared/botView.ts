@@ -1,3 +1,4 @@
+import type { Instead } from './secondModel';
 import type { LookEnvironment } from './botLook';
 import type { KindRecord } from './botRecord';
 import type { PastView } from './botPast';
@@ -72,6 +73,8 @@ export type BotCard = {
   agent: { own: string | null; model: string | null };
   /** Why it starts nothing here while the others may, with the reason in a sentence; null when nothing holds it. */
   hold: { why: BotHold; reason: string | null } | null;
+  /** Why its second model cannot take over, a budget aside; null when it can, or there is none. */
+  secondHold?: string | null;
   /** Its own daily limit on this computer, null without one, and what its runs and tries used today. */
   limit: { own: DayLimit | null; used: Used };
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
@@ -151,6 +154,8 @@ export type BotRunRow = {
   reason: string | null;
   /** The model it ran with. */
   model: string;
+  /** It ran on the bot's second model: why. */
+  instead?: Instead;
   tokens: number | null;
   /** What it cost; null when that is not known. */
   eur: number | null;

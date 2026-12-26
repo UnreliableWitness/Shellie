@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { type AgentId, AGENTS } from '../shared/agents';
+import type { AgentId } from '../shared/agents';
 import {
   type AgentChoice,
   agentsFor,
+  movedTarget,
   noRoomWords,
   type RoomToday,
   whyMoved,
 } from '../shared/roomToday';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
+import { modelsOf } from '../shared/taskOrder';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
@@ -63,7 +65,7 @@ export function tellStart(
   notify: (level: 'info' | 'warn', message: string) => void,
 ): void {
   if (moved)
-    notify('info', `Started on ${AGENTS[moved.to].tab}: ${whyMoved(moved)}.`);
+    notify('info', `Started on ${movedTarget(moved)}: ${whyMoved(moved)}.`);
   if (noRoom) notify('warn', noRoomWords(noRoom, true));
 }
 
@@ -96,13 +98,15 @@ export async function startTaskFor(
     notify('error', fileError);
     return undefined;
   }
-  const { tabs, moved, noRoom } = agent
+  const { tabs, moved, noRoom, models } = agent
     ? {
         tabs: onlyAgent(agent, settings.defaultTerminals.shell),
         moved: null,
         noRoom: null,
+        // An agent picked here still opens with the model the person gave it.
+        models: modelsOf(settings.taskOrder ?? []),
       }
-    : agentsFor(room, settings.defaultTerminals);
+    : agentsFor(room, settings.defaultTerminals, settings.taskOrder);
   const task = await tryInvoke(
     () =>
       api().invoke(
@@ -113,6 +117,7 @@ export async function startTaskFor(
           workItem,
           tabs: setupTabsFrom(tabs),
           moved,
+          models,
           // Start never puts a task on UAT or Production: those take New task and a confirm.
           environment: isGuarded(repoDefault) ? 'development' : repoDefault,
         }),

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AgentTool } from './agentTools';
 import { BudgetSettingsSchema, defaultBudgetSettings } from './budget';
 import { defaultEditorPrefs, EditorPrefsSchema } from './editors';
+import { MAX_TASK_STEPS, TaskStepSchema } from './taskOrder';
 import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
 import { PR_SUMMARY_MODELS } from './prDraft';
 import { THEMES } from './theme';
@@ -133,6 +134,12 @@ export const AppSettingsSchema = z.object({
   otherBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
   /** Each new task goes to the agent whose budget has the most left today, not only when the own one has nothing. */
   shareTasks: z.boolean().default(false),
+  /** The agents and models a new task may start on, in the person's order; absent: Shellie picks who takes over. */
+  taskOrder: z
+    .array(TaskStepSchema)
+    .max(MAX_TASK_STEPS)
+    .optional()
+    .catch(undefined),
   /** Budgets a person let unattended work pass: the first day of the period it holds for. */
   budgetGoOn: z
     .object({

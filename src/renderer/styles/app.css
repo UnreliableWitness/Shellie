@@ -3,6 +3,7 @@
 @import './screens.css';
 @import './home.css';
 @import './budget.css';
+@import './order.css';
 @import './project.css';
 @import './usage.css';
 @import './secrets.css';
@@ -1033,27 +1034,6 @@ fieldset.group legend {
 }
 .limit-table .num .tag {
   margin-left: 6px;
-}
-.model-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.model-row {
-  border-top: 1px solid var(--line);
-  padding: 9px 8px;
-}
-.model-row:first-child {
-  border-top: 0;
-}
-.model-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 60px;
-  gap: 12px;
-  align-items: baseline;
-}
-.model-edit {
-  margin-top: 10px;
 }
 .work-models {
   margin-top: 8px;

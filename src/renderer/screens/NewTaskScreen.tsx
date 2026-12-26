@@ -1,3 +1,4 @@
+import type { AgentModels, TaskStep } from '../../shared/taskOrder';
 import { StartsOn } from '../components/budget/StartsOn';
 import { useRoomToday } from '../hooks/useRoomToday';
 import { type AgentMoved, agentsFor } from '../../shared/roomToday';
@@ -189,14 +190,20 @@ export function NewTaskScreen({
   const [tabs, setTabs] = useState(() => setupTabsFrom(defaultTerminals()));
   const [ownShell, setOwnShell] = useState(false);
   /** The tabs of Settings; null until read. */
-  const [ticked, setTicked] = useState<DefaultTerminals | null>(null);
+  const [ticked, setTicked] = useState<{
+    tabs: DefaultTerminals;
+    order?: TaskStep[];
+  } | null>(null);
   const room = useRoomToday();
   const live = useMemo(
-    () => (ticked ? agentsFor(room, ticked) : null),
+    () => (ticked ? agentsFor(room, ticked.tabs, ticked.order) : null),
     [ticked, room],
   );
   /** Set once an agent is ticked by hand: the reason as it was then. The budgets change no tick any more. */
-  const [own, setOwn] = useState<{ moved: AgentMoved | null } | null>(null);
+  const [own, setOwn] = useState<{
+    moved: AgentMoved | null;
+    models: AgentModels;
+  } | null>(null);
   useEffect(() => {
     if (!live || own) return;
     const next = setupTabsFrom(live.tabs);
@@ -207,11 +214,15 @@ export function NewTaskScreen({
   const moved =
     reason &&
     tabs[AGENTS[reason.to].setupFlag] &&
-    !tabs[AGENTS[reason.from].setupFlag]
+    (reason.from === reason.to || !tabs[AGENTS[reason.from].setupFlag])
       ? reason
       : null;
   const noRoom = own ? null : (live?.noRoom ?? null);
-  const agentMoved = moved ? { agentMoved: moved } : {};
+  const models = (own ?? live)?.models ?? {};
+  const agentMoved = {
+    ...(moved ? { agentMoved: moved } : {}),
+    ...(Object.keys(models).length > 0 ? { agentModels: models } : {}),
+  };
   // The repo's default once it loads; UAT and Production ask before the task is created.
   const [environment, setEnvironment] = useState<Environment>('development');
   const [asking, setAsking] = useState(false);
@@ -230,7 +241,7 @@ export function NewTaskScreen({
       if (!live || !s) return;
       setProductionMinutes(s.secrets.productionMinutes);
       setEditorPrefs(s.editor);
-      setTicked(s.defaultTerminals);
+      setTicked({ tabs: s.defaultTerminals, order: s.taskOrder });
     });
     return () => {
       live = false;
@@ -518,12 +529,13 @@ export function NewTaskScreen({
     // Just after a launch the budgets may not be read yet: asked once more, as Start does.
     const late =
       ticked && !own && room === null
-        ? agentsFor(await askRoom(), ticked)
+        ? agentsFor(await askRoom(), ticked.tabs, ticked.order)
         : null;
     const task = await tryInvoke(
       () =>
         api().invoke('tasks:create', {
           ...input,
+          ...(late ? { agentModels: late.models } : {}),
           ...(late?.moved
             ? {
                 ...setupTabsFrom(late.tabs),
@@ -879,7 +891,14 @@ export function NewTaskScreen({
                       const on = e.target.checked;
                       setTabs((t) => ({ ...t, [flag]: on }));
                       if (flag === 'openShell') setOwnShell(true);
-                      else setOwn((o) => o ?? { moved: live?.moved ?? null });
+                      else
+                        setOwn(
+                          (o) =>
+                            o ?? {
+                              moved: live?.moved ?? null,
+                              models: live?.models ?? {},
+                            },
+                        );
                     }}
                   />
                   {text}

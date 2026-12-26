@@ -81,11 +81,12 @@ export type StartRead = {
 };
 
 /** A new tab of an agent; Claude's gets a session id of its own, so Restart resumes it. */
-export const agentTerminal = (agent: AgentId): TerminalDef => ({
+export const agentTerminal = (agent: AgentId, model?: string): TerminalDef => ({
   id: randomUUID(),
   kind: agent,
   label: AGENTS[agent].tab,
   ...(agent === 'claude' ? { sessionId: randomUUID() } : {}),
+  ...(model ? { model } : {}),
 });
 
 /** The name of the tab that runs a task's setup commands. */
@@ -207,7 +208,9 @@ export function createSetupPlans(deps: SetupPlanDeps) {
     );
 
   const initialTerminals = (task: Task): TerminalDef[] => {
-    const defs: TerminalDef[] = setupAgents(task.setup).map(agentTerminal);
+    const defs: TerminalDef[] = setupAgents(task.setup).map((id) =>
+      agentTerminal(id, task.setup.agentModels?.[id]),
+    );
     if (task.setup.openShell)
       defs.push({
         id: randomUUID(),

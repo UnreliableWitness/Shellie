@@ -1,3 +1,4 @@
+import { botAgentOf, claudeModelOf } from '../../shared/agentModel';
 import type { BudgetStop } from '../../shared/unattended';
 import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
@@ -257,6 +258,11 @@ export type BrainJobDeps = {
   ready: (brainId: string) => boolean;
   /** Whether the monthly budget the brain's agent is paid from stops work: what no person asked for waits in the queue. */
   budgetStops?: (brainId: string, work: BrainWork) => BudgetStop | null;
+  /** The brain's second model, while it may run: its skills fit that agent and no budget holds it. */
+  second?: (
+    brainId: string,
+    work: BrainWork,
+  ) => { of: string | null; by: string } | null;
   /** An archived brain, or one that is gone: a queue paused at the cap stays paused on a new day. */
   asleep?: (brainId: string) => boolean;
   onChange: (brainId: string, jobs: BrainJob[]) => void;
@@ -651,9 +657,10 @@ export class BrainJobRunner {
     };
     for (const j of l.queue) {
       if (j.status !== 'queued') continue;
-      const stop = byItself(j)
-        ? d.budgetStops?.(brainId, WORK_OF[j.kind])
-        : null;
+      const stop =
+        byItself(j) && !this.insteadOf(brainId, j)
+          ? d.budgetStops?.(brainId, WORK_OF[j.kind])
+          : null;
       const waits = !byItself(j)
         ? undefined
         : stop
@@ -670,6 +677,18 @@ export class BrainJobRunner {
       if (waits === 'limit') this.tellWaited(j);
     }
     return changed;
+  }
+
+  /**
+   * What a job Shellie started by itself runs on while a budget holds its model: null when that is the brain's own.
+   * Not for pictures: the second model may not see them.
+   */
+  private insteadOf(brainId: string, j: BrainJob): BrainJob['instead'] | null {
+    const work = WORK_OF[j.kind];
+    if (!byItself(j) || work === 'pictures') return null;
+    const why = this.deps.budgetStops?.(brainId, work);
+    const second = why ? this.deps.second?.(brainId, work) : null;
+    return why && second ? { ...second, why } : null;
   }
 
   private tellWaited(job: BrainJob): void {
@@ -723,7 +742,10 @@ export class BrainJobRunner {
       this.changed(brainId);
     }
     // The job runs on the agent the brain has now (it may have switched while the job waited).
-    job.agent = this.agentOf(brainId);
+    const instead = this.insteadOf(brainId, job);
+    if (instead) job.instead = instead;
+    else delete job.instead;
+    job.agent = instead ? botAgentOf(instead.by) : this.agentOf(brainId);
     l.busy = true;
     l.current = job;
     // From now on Stop reaches the job, also while it waits for the brain's lock.
@@ -922,7 +944,8 @@ export class BrainJobRunner {
     try {
       if (job.agent === 'opencode') {
         const model =
-          opencodeModelArg(job.model) ?? d.opencodeModel(brainId, work);
+          opencodeModelArg(job.instead?.by ?? job.model) ??
+          d.opencodeModel(brainId, work);
         if (model) job.ranOn = model;
         const stdout = await d
           .run(
@@ -953,8 +976,13 @@ export class BrainJobRunner {
           });
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
-        const own = d.model(brainId, work);
-        const model = job.model && isBrainModel(job.model) ? job.model : own;
+        const own =
+          (job.instead && claudeModelOf(job.instead.by)) ??
+          d.model(brainId, work);
+        const model =
+          !job.instead && job.model && isBrainModel(job.model)
+            ? job.model
+            : own;
         job.ranOn = model;
         const stdout = await withSettingsFile(
           ownRights?.claudeSettings,
