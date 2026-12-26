@@ -1605,9 +1605,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       model,
       practising,
       person,
-      taskId,
-    }: Pick<Build, 'project' | 'bot' | 'model' | 'practising' | 'person'> &
-      Partial<Pick<Build, 'taskId'>>): Promise<BuildBlock | null> {
+    }: Pick<
+      Build,
+      'project' | 'bot' | 'model' | 'practising' | 'person'
+    >): Promise<BuildBlock | null> {
       const { info, bots, unread } = await pages(project);
       const s = botsOf(d.settings(), project);
       const isFor = info && (s.onFor === null || s.onFor === info.onFor);
