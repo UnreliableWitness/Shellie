@@ -911,7 +911,10 @@ export function TaskNav() {
                 oneLine
                 onClick={() => {
                   track('home.clicked', { band: `nav-needs-${r.kind}` });
-                  follow(r);
+                  // The line says only what is wrong. Going on is a choice, made where the button says it.
+                  if (r.to.kind === 'budget-go-on')
+                    go({ kind: 'cost', tab: 'limits' });
+                  else follow(r);
                 }}
               />
             ))}

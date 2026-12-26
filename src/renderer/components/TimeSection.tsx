@@ -5,33 +5,70 @@ import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
 import { minutesOf } from '../../shared/time';
 import { type AppSettings, defaultSettings } from '../../shared/usage';
+import { SavedInput, SavedNote } from './settings/SavedInput';
+import { useSavedField } from './settings/useSavedField';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-type Draft = {
-  start: string;
-  end: string;
-  days: number[];
-  idleMinutes: string;
-};
-
-const toDraft = (s: AppSettings): Draft => ({
-  start: s.workHours.start,
-  end: s.workHours.end,
-  days: s.workHours.days,
-  idleMinutes: String(s.idleMinutes),
-});
+type Hours = Pick<AppSettings['workHours'], 'start' | 'end'>;
+const hoursWrong = (h: Hours) =>
+  h.start && h.end && minutesOf(h.end) > minutesOf(h.start)
+    ? null
+    : 'Working hours must end after they start';
+const idleWrong = (raw: string) =>
+  /^\d+$/.test(raw.trim()) && Number(raw) >= 1 && Number(raw) <= 60
+    ? null
+    : 'Idle minutes must be a whole number from 1 to 60';
 
 const sameDays = (a: number[], b: number[]) =>
   [...a].sort().join(',') === [...b].sort().join(',');
 
-/** Settings: working hours, idle timeout and whether booked time goes to Azure DevOps. */
+/** Start and end are kept together: a new start may only be right with its new end. */
+function HoursField({
+  value,
+  onSave,
+}: {
+  value: Hours;
+  onSave: (hours: Hours) => Promise<boolean>;
+}) {
+  const { draft, set, commit, error, kept } = useSavedField({
+    saved: value,
+    check: hoursWrong,
+    save: onSave,
+  });
+  const field = (key: keyof Hours, label: string) => (
+    <>
+      <label htmlFor={`time-${key}`}>{label}</label>
+      <input
+        id={`time-${key}`}
+        className="field mono"
+        type="time"
+        value={draft[key]}
+        onChange={(e) => set({ ...draft, [key]: e.target.value })}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+      />
+    </>
+  );
+  return (
+    <div
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) commit();
+      }}
+    >
+      <div className="conn-form">
+        {field('start', 'Working hours start')}
+        {field('end', 'Working hours end')}
+      </div>
+      <SavedNote error={error} kept={kept} />
+    </div>
+  );
+}
+
+/** Settings: working hours, idle timeout and which days count. Each change saves by itself. */
 export function TimeSection() {
   const notify = useStore((s) => s.notify);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [saved, setSaved] = useState<AppSettings | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Read once; a failure shows in place (with Try again), not as a notice.
   const read = useLiveQuery(
@@ -40,65 +77,21 @@ export function TimeSection() {
     [],
   );
   useEffect(() => {
-    const s = read.value;
-    if (!s) return;
-    setDraft(toDraft(s));
-    setSaved(s);
+    if (read.value) setSaved(read.value);
   }, [read.value]);
 
-  const save = async () => {
-    if (!draft) return;
-    const idle = Number(draft.idleMinutes);
-    if (!/^\d+$/.test(draft.idleMinutes.trim()) || idle < 1 || idle > 60) {
-      setError('Idle minutes must be a whole number from 1 to 60');
-      return;
-    }
-    if (
-      !draft.start ||
-      !draft.end ||
-      minutesOf(draft.end) <= minutesOf(draft.start)
-    ) {
-      setError('Working hours must end after they start');
-      return;
-    }
-    setError(null);
-    const next = await tryInvoke(
-      () =>
-        saveSettings({
-          idleMinutes: idle,
-          workHours: {
-            start: draft.start,
-            end: draft.end,
-            days: [...draft.days].sort(),
-          },
-        }),
-      notify,
-    );
-    if (next) {
-      setSaved(next);
-      notify('info', 'Settings saved');
-    }
-  };
-
-  /** Puts one setting back to its default in the form and saves only that setting. */
-  const reset = async (
-    patch: (fresh: AppSettings) => Partial<AppSettings>,
-    form: Partial<Draft>,
-  ) => {
-    setDraft((d) => d && { ...d, ...form });
-    setError(null);
+  const save = async (patch: Parameters<typeof saveSettings>[0]) => {
     const next = await tryInvoke(() => saveSettings(patch), notify);
     if (next) setSaved(next);
+    return next !== undefined;
   };
-  const resetHours = (
-    change: (h: AppSettings['workHours']) => AppSettings['workHours'],
-    form: Partial<Draft>,
-  ) => reset((fresh) => ({ workHours: change(fresh.workHours) }), form);
+  const saveHours = (hours: Partial<AppSettings['workHours']>) =>
+    save((fresh) => ({ workHours: { ...fresh.workHours, ...hours } }));
 
   const defaults = defaultSettings();
   return (
     <SettingsCategory id="time" title="Time tracking">
-      {!draft &&
+      {!saved &&
         (read.error ? (
           <Failed
             what="Your time settings could not be read."
@@ -107,7 +100,7 @@ export function TimeSection() {
         ) : (
           <Loading text="Reading your time settings…" />
         ))}
-      {draft && saved && (
+      {saved && (
         <>
           <SettingRow
             id="user-time-hours"
@@ -124,37 +117,19 @@ export function TimeSection() {
               saved.workHours.end !== defaults.workHours.end
             }
             onReset={() =>
-              void resetHours(
-                (h) => ({
-                  ...h,
-                  start: defaults.workHours.start,
-                  end: defaults.workHours.end,
-                }),
-                {
-                  start: defaults.workHours.start,
-                  end: defaults.workHours.end,
-                },
-              )
+              void saveHours({
+                start: defaults.workHours.start,
+                end: defaults.workHours.end,
+              })
             }
           >
-            <div className="conn-form">
-              <label htmlFor="time-start">Working hours start</label>
-              <input
-                id="time-start"
-                className="field mono"
-                type="time"
-                value={draft.start}
-                onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-              />
-              <label htmlFor="time-end">Working hours end</label>
-              <input
-                id="time-end"
-                className="field mono"
-                type="time"
-                value={draft.end}
-                onChange={(e) => setDraft({ ...draft, end: e.target.value })}
-              />
-            </div>
+            <HoursField
+              value={{
+                start: saved.workHours.start,
+                end: saved.workHours.end,
+              }}
+              onSave={saveHours}
+            />
           </SettingRow>
           <SettingRow
             id="user-time-days"
@@ -163,27 +138,26 @@ export function TimeSection() {
             description="The days of the week that count as working days."
             keywords={DAYS}
             modified={!sameDays(saved.workHours.days, defaults.workHours.days)}
-            onReset={() =>
-              void resetHours(
-                (h) => ({ ...h, days: defaults.workHours.days }),
-                { days: defaults.workHours.days },
-              )
-            }
+            onReset={() => void saveHours({ days: defaults.workHours.days })}
           >
             <div>
               {DAYS.map((d, i) => (
                 <label key={d} className="checkbox">
                   <input
                     type="checkbox"
-                    checked={draft.days.includes(i)}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        days: e.target.checked
-                          ? [...draft.days, i]
-                          : draft.days.filter((x) => x !== i),
-                      })
-                    }
+                    checked={saved.workHours.days.includes(i)}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      void save(({ workHours }) => ({
+                        workHours: {
+                          ...workHours,
+                          days: [
+                            ...workHours.days.filter((x) => x !== i),
+                            ...(on ? [i] : []),
+                          ].sort(),
+                        },
+                      }));
+                    }}
                   />
                   {d}
                 </label>
@@ -197,35 +171,19 @@ export function TimeSection() {
             description="Shellie time stops counting after this many minutes without input (1 to 60)."
             keywords={['timeout', 'away']}
             modified={saved.idleMinutes !== defaults.idleMinutes}
-            onReset={() =>
-              void reset(() => ({ idleMinutes: defaults.idleMinutes }), {
-                idleMinutes: String(defaults.idleMinutes),
-              })
-            }
+            onReset={() => void save({ idleMinutes: defaults.idleMinutes })}
           >
-            <input
+            <SavedInput
               id="time-idle"
               aria-label="Idle minutes"
-              className="field mono"
               type="number"
               min={1}
               max={60}
-              value={draft.idleMinutes}
-              onChange={(e) =>
-                setDraft({ ...draft, idleMinutes: e.target.value })
-              }
+              value={String(saved.idleMinutes)}
+              check={idleWrong}
+              onSave={(raw) => save({ idleMinutes: Number(raw) })}
             />
           </SettingRow>
-          <div className="settings-actions">
-            <button type="button" className="btn btn-primary" onClick={save}>
-              Save
-            </button>
-            {error && (
-              <div role="alert" className="conn-status-bad">
-                {error}
-              </div>
-            )}
-          </div>
         </>
       )}
     </SettingsCategory>

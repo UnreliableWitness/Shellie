@@ -1,0 +1,43 @@
+import { render, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it } from 'vitest';
+import { UserScope } from '../screens/settings/UserScope';
+import { useStore } from '../store';
+import { installFakeApi } from '../test-helpers/fakeApi';
+import { rank } from './match';
+import { SETTINGS_PLACES, settingsCommands } from './settings';
+
+beforeEach(() =>
+  useStore.setState({ connections: [], repos: [], notices: [] }),
+);
+
+it('knows every row of Settings › User, and no other', async () => {
+  installFakeApi();
+  const { container } = render(<UserScope />);
+  const rows = () =>
+    [...container.querySelectorAll('.setting-row')].map((r) => r.id);
+  // Reached from a budget's own entry, from Go to › Secrets and Who does the work, or a place of its own.
+  const elsewhere =
+    /^user-budget-(order|.*-(start|spread|alerts))$|^secrets-|^user-about-get-started$/;
+  const places = SETTINGS_PLACES.map((p) => p.section).sort();
+  await waitFor(() =>
+    expect(
+      rows()
+        .filter((id) => !elsewhere.test(id))
+        .sort(),
+    ).toEqual(places),
+  );
+});
+
+it.each([
+  ['theme', 'Theme'],
+  ['dark', 'Theme'],
+  ['editor', 'Default editor'],
+  ['codex', 'Coding agents'],
+  ['claude monthly', 'Claude monthly budget'],
+])('%s finds %s', (query, title) => {
+  const found = rank(
+    query,
+    settingsCommands(() => undefined),
+  );
+  expect(found.map((c) => c.title)).toContain(title);
+});

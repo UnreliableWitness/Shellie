@@ -10,16 +10,9 @@ import {
 import { api, saveSettings, tryInvoke } from '../api';
 import { type AppSettings, defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
+import { SavedInput } from './settings/SavedInput';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
 import { useCostServerStatus } from './CostServerSection';
-
-type Draft = {
-  monthlyEur: string;
-  monthStartDay: string;
-  alerts: BudgetSettings['alerts'];
-  spread: boolean;
-};
-type Drafts = Record<Vendor, Draft>;
 
 const help = (v: Vendor) =>
   `${v === 'other' ? 'Your monthly budget for every other provider' : `Your monthly ${BUDGETS[v].name} budget`}. Home and AI and cost show the spend of ${BUDGETS[v].counts} on this computer against it. Once it is used up, bots, dreams and the brain’s own jobs on it wait; what you start yourself still runs.`;
@@ -27,14 +20,16 @@ const help = (v: Vendor) =>
 const perBudget = <T,>(of: (v: Vendor) => T) =>
   Object.fromEntries(VENDORS.map((v) => [v, of(v)])) as Record<Vendor, T>;
 
-const toDraft = (b: BudgetSettings): Draft => ({
-  monthlyEur: b.monthlyEur === null ? '' : String(b.monthlyEur),
-  monthStartDay: String(b.monthStartDay),
-  alerts: b.alerts,
-  spread: b.spread !== false,
-});
+const amountWrong = (name: string) => (raw: string) =>
+  raw.trim() === '' || (Number.isFinite(Number(raw)) && Number(raw) > 0)
+    ? null
+    : `The ${name} budget must be a positive amount, or empty for none.`;
+const dayWrong = (raw: string) =>
+  /^\d+$/.test(raw.trim()) && Number(raw) >= 1 && Number(raw) <= 28
+    ? null
+    : 'Month start day must be 1 to 28.';
 
-/** Settings: the monthly budgets, their reset days and which warnings to show. */
+/** Settings: the monthly budgets, their reset days and which warnings to show. Each change saves by itself. */
 export function BudgetSection({
   managed: managedProp,
 }: {
@@ -46,9 +41,7 @@ export function BudgetSection({
   const [server] = useCostServerStatus();
   const tiers = server?.budgets ?? null;
   const managed = managedProp ?? perBudget((v) => Boolean(tiers?.[v]));
-  const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [saved, setSaved] = useState<AppSettings | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Read once; a failure shows in place (with Try again), not as a notice.
   const read = useLiveQuery(
@@ -57,108 +50,24 @@ export function BudgetSection({
     [],
   );
   useEffect(() => {
-    const s = read.value;
-    if (!s) return;
-    setSaved(s);
-    setDrafts(perBudget((v) => toDraft(s[BUDGETS[v].settingsKey])));
+    if (read.value) setSaved(read.value);
   }, [read.value]);
 
-  const save = async () => {
-    if (!drafts) return;
-    const patch: Partial<
-      Record<(typeof BUDGETS)[Vendor]['settingsKey'], BudgetSettings>
-    > = {};
-    for (const vendor of VENDORS) {
-      const draft = drafts[vendor];
-      const raw = draft.monthlyEur.trim();
-      const monthlyEur = raw === '' ? null : Number(raw);
-      if (managed[vendor]) {
-        // The server sets the amount and start day: keep the local ones as they were, save the alerts.
-        patch[BUDGETS[vendor].settingsKey] = {
-          monthlyEur,
-          monthStartDay: Number(draft.monthStartDay),
-          alerts: draft.alerts,
-          spread: draft.spread,
-        };
-        continue;
-      }
-      if (
-        monthlyEur !== null &&
-        !(Number.isFinite(monthlyEur) && monthlyEur > 0)
-      ) {
-        setError(
-          `The ${BUDGETS[vendor].name} budget must be a positive amount, or empty for none.`,
-        );
-        return;
-      }
-      const day = Number(draft.monthStartDay);
-      if (!/^\d+$/.test(draft.monthStartDay.trim()) || day < 1 || day > 28) {
-        setError('Month start day must be 1 to 28.');
-        return;
-      }
-      patch[BUDGETS[vendor].settingsKey] = {
-        monthlyEur,
-        monthStartDay: day,
-        alerts: draft.alerts,
-        spread: draft.spread,
-      };
-    }
-    setError(null);
-    const next = await tryInvoke(() => saveSettings(patch), notify);
-    if (next) {
-      setSaved(next);
-      notify('info', 'Settings saved');
-    }
-  };
-
-  const update = (vendor: Vendor, next: Partial<Draft>) =>
-    setDrafts((d) => d && { ...d, [vendor]: { ...d[vendor], ...next } });
-
-  /** Puts one part of a budget back to its default in the form and saves only that part. */
-  const reset = async (
-    vendor: Vendor,
-    part: Partial<BudgetSettings>,
-    form: Partial<Draft>,
-  ) => {
-    update(vendor, form);
-    setError(null);
+  /** Saves one part of a budget on top of the settings as they are. */
+  const save = async (vendor: Vendor, part: Partial<BudgetSettings>) => {
+    const key = BUDGETS[vendor].settingsKey;
     const next = await tryInvoke(
-      () =>
-        saveSettings((fresh) => ({
-          [BUDGETS[vendor].settingsKey]: {
-            ...fresh[BUDGETS[vendor].settingsKey],
-            ...part,
-          },
-        })),
+      () => saveSettings((fresh) => ({ [key]: { ...fresh[key], ...part } })),
       notify,
     );
     if (next) setSaved(next);
+    return next !== undefined;
   };
-
-  const alertBox = (
-    vendor: Vendor,
-    key: keyof Draft['alerts'],
-    label: string,
-  ) =>
-    drafts && (
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={drafts[vendor].alerts[key]}
-          onChange={(e) =>
-            update(vendor, {
-              alerts: { ...drafts[vendor].alerts, [key]: e.target.checked },
-            })
-          }
-        />
-        {label}
-      </label>
-    );
 
   const defaults = defaultSettings();
   return (
     <SettingsCategory id="budgets" title="Budgets">
-      {!drafts &&
+      {!saved &&
         (read.error ? (
           <Failed
             what="Your budgets could not be read."
@@ -193,8 +102,7 @@ export function BudgetSection({
           </button>
         </SettingRow>
       )}
-      {drafts &&
-        saved &&
+      {saved &&
         VENDORS.map((vendor) => {
           const locked = managed[vendor];
           const tier = tiers?.[vendor];
@@ -202,16 +110,26 @@ export function BudgetSection({
           const stored = saved[BUDGETS[vendor].settingsKey];
           const initial = defaults[BUDGETS[vendor].settingsKey];
           // A managed budget shows the server's amount and start day, not the local ones.
-          const d =
-            locked && tier
-              ? {
-                  ...drafts[vendor],
-                  monthlyEur: String(tier.monthlyEur),
-                  monthStartDay: String(tier.monthStartDay),
+          const shown = locked && tier ? tier : stored;
+          const alertBox = (
+            key: keyof BudgetSettings['alerts'],
+            label: string,
+          ) => (
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={stored.alerts[key]}
+                onChange={(e) =>
+                  void save(vendor, {
+                    alerts: { ...stored.alerts, [key]: e.target.checked },
+                  })
                 }
-              : drafts[vendor];
+              />
+              {label}
+            </label>
+          );
           const alertsChanged = (
-            Object.keys(initial.alerts) as (keyof Draft['alerts'])[]
+            Object.keys(initial.alerts) as (keyof BudgetSettings['alerts'])[]
           ).some((k) => stored.alerts[k] !== initial.alerts[k]);
           return (
             <div key={vendor} role="group" aria-label={`${name} budget`}>
@@ -226,25 +144,25 @@ export function BudgetSection({
                   locked
                     ? undefined
                     : () =>
-                        void reset(
-                          vendor,
-                          { monthlyEur: initial.monthlyEur },
-                          { monthlyEur: toDraft(initial).monthlyEur },
-                        )
+                        void save(vendor, { monthlyEur: initial.monthlyEur })
                 }
               >
-                <input
+                <SavedInput
                   id={`budget-eur-${vendor}`}
                   aria-label="Monthly budget (€)"
-                  className="field mono"
                   type="number"
                   min={1}
                   step="any"
                   placeholder="No budget"
                   disabled={locked}
-                  value={d.monthlyEur}
-                  onChange={(e) =>
-                    update(vendor, { monthlyEur: e.target.value })
+                  value={
+                    shown.monthlyEur === null ? '' : String(shown.monthlyEur)
+                  }
+                  check={amountWrong(name)}
+                  onSave={(raw) =>
+                    save(vendor, {
+                      monthlyEur: raw.trim() === '' ? null : Number(raw),
+                    })
                   }
                 />
                 {locked && (
@@ -267,25 +185,21 @@ export function BudgetSection({
                   locked
                     ? undefined
                     : () =>
-                        void reset(
-                          vendor,
-                          { monthStartDay: initial.monthStartDay },
-                          { monthStartDay: toDraft(initial).monthStartDay },
-                        )
+                        void save(vendor, {
+                          monthStartDay: initial.monthStartDay,
+                        })
                 }
               >
-                <input
+                <SavedInput
                   id={`budget-day-${vendor}`}
                   aria-label="Month starts on day"
-                  className="field mono"
                   type="number"
                   min={1}
                   max={28}
                   disabled={locked}
-                  value={d.monthStartDay}
-                  onChange={(e) =>
-                    update(vendor, { monthStartDay: e.target.value })
-                  }
+                  value={String(shown.monthStartDay)}
+                  check={dayWrong}
+                  onSave={(raw) => save(vendor, { monthStartDay: Number(raw) })}
                 />
               </SettingRow>
               <SettingRow
@@ -295,16 +209,14 @@ export function BudgetSection({
                 description="Today’s share is what is left of the budget, divided by the days left. Once it is used, bots, dreams and the brain’s own jobs wait until tomorrow. Off: they go on until the month’s budget is used up."
                 keywords={['today’s share', 'per day', 'unattended work']}
                 modified={stored.spread === false}
-                onReset={() =>
-                  void reset(vendor, { spread: true }, { spread: true })
-                }
+                onReset={() => void save(vendor, { spread: true })}
               >
                 <label className="checkbox">
                   <input
                     type="checkbox"
-                    checked={d.spread}
+                    checked={stored.spread !== false}
                     onChange={(e) =>
-                      update(vendor, { spread: e.target.checked })
+                      void save(vendor, { spread: e.target.checked })
                     }
                   />
                   Spread over the month
@@ -317,23 +229,12 @@ export function BudgetSection({
                 description="Which warnings the Cost page shows for this budget."
                 keywords={['alerts', '80%', 'forecast', 'used up']}
                 modified={alertsChanged}
-                onReset={() =>
-                  void reset(
-                    vendor,
-                    { alerts: initial.alerts },
-                    { alerts: initial.alerts },
-                  )
-                }
+                onReset={() => void save(vendor, { alerts: initial.alerts })}
               >
                 <div>
-                  {alertBox(vendor, 'at80', 'Warn at 80% of the budget')}
+                  {alertBox('at80', 'Warn at 80% of the budget')}
+                  {alertBox('forecastOver', 'Warn when the forecast goes over')}
                   {alertBox(
-                    vendor,
-                    'forecastOver',
-                    'Warn when the forecast goes over',
-                  )}
-                  {alertBox(
-                    vendor,
                     'at100',
                     'Warn when the budget, or today’s share of it, is used',
                   )}
@@ -342,18 +243,6 @@ export function BudgetSection({
             </div>
           );
         })}
-      {drafts && saved && (
-        <div className="settings-actions">
-          <button type="button" className="btn btn-primary" onClick={save}>
-            Save
-          </button>
-          {error && (
-            <div role="alert" className="conn-status-bad">
-              {error}
-            </div>
-          )}
-        </div>
-      )}
     </SettingsCategory>
   );
 }

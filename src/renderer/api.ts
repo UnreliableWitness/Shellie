@@ -18,9 +18,18 @@ export function onSettingsSaved(listener: (settings: AppSettings) => void) {
  * Saves a change to the settings on top of a fresh read, so a save from
  * another section is not overwritten.
  */
-export async function saveSettings(
-  patch: Partial<AppSettings> | ((fresh: AppSettings) => Partial<AppSettings>),
-): Promise<AppSettings> {
+export function saveSettings(patch: SettingsPatch): Promise<AppSettings> {
+  // One at a time: leaving a field and pressing a box save together, and each must start from what the other saved.
+  const saved = lastSave.then(() => save(patch));
+  lastSave = saved.catch(() => undefined);
+  return saved;
+}
+let lastSave: Promise<unknown> = Promise.resolve();
+type SettingsPatch =
+  | Partial<AppSettings>
+  | ((fresh: AppSettings) => Partial<AppSettings>);
+
+async function save(patch: SettingsPatch): Promise<AppSettings> {
   const fresh = await api().invoke('settings:get');
   const saved = await api().invoke('settings:save', {
     ...fresh,
