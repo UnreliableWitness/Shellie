@@ -1,6 +1,7 @@
 import { ModelTestNote } from '../models/ModelTestNote';
 import { useRef, useState } from 'react';
 import { type AgentId, AGENT_IDS, AGENTS } from '../../../shared/agents';
+import type { TaskChoice } from '../../../shared/agentRoles';
 import type { RoomToday } from '../../../shared/roomToday';
 import {
   MAX_TASK_STEPS,
@@ -8,7 +9,7 @@ import {
   taskModelName,
   type TaskStep,
 } from '../../../shared/taskOrder';
-import { type DefaultTerminals, onlyAgent } from '../../../shared/terminals';
+import { onlyAgent } from '../../../shared/terminals';
 import { saveSettings, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
@@ -26,14 +27,14 @@ import { taskRow } from './taskRow';
 export function TaskLane({
   room,
   real,
-  ticked,
+  choice,
   listed,
 }: {
   /** As it is, or as it would be with a budget used up. */
   room: RoomToday;
   /** As it is. */
   real: RoomToday;
-  ticked: DefaultTerminals;
+  choice: TaskChoice;
   /** OpenCode's models. */
   listed: string[] | null | undefined;
 }) {
@@ -45,7 +46,7 @@ export function TaskLane({
     forget();
   };
   const lists = useTaskModels(listed);
-  const row = taskRow(room, ticked, real);
+  const row = taskRow(room, choice, real);
   const steps = row.cards.map((c) => c.step);
 
   /** One change at a time: the next one starts from what this one saved. */

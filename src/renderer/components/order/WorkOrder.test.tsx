@@ -1,3 +1,5 @@
+import type { AgentId } from '../../../shared/agents';
+import { taskLine } from '../../../shared/agentRoles';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -346,7 +348,7 @@ it('says that a plan is at its limit, and moves tasks and a bot on while the bud
 });
 
 describe('the row of tasks with a plan at its limit', () => {
-  const ticked = onlyAgent('claude', true);
+  const ticked = { defaultTerminals: onlyAgent('claude', true) };
   const until = new Date(Date.now() + 3_600_000).toISOString();
   const limit = (model: string | null) => ({
     agent: 'claude' as const,
@@ -370,8 +372,46 @@ describe('the row of tasks with a plan at its limit', () => {
         order: [ASTRA, FABLE, OPUS],
         limits: [limit('fable')],
       },
-      onlyAgent('codex', true),
+      { defaultTerminals: onlyAgent('codex', true) },
     );
     expect(row.cards[2]!.state.text).toBe('Takes over next');
+  });
+});
+
+describe('the row of tasks without an order', () => {
+  it('is the list of Settings › Coding agents: all that may take over, with their models', () => {
+    const budget = (leftEur: number) => ({
+      ...bothHaveRoom.agents[0]!.budget!,
+      leftEur,
+    });
+    const agent = (id: AgentId, left: number, used = true) => ({
+      id,
+      vendor: null,
+      budget: budget(left),
+      used,
+    });
+    const room = {
+      agents: [
+        { ...agent('claude', 3), vendor: 'claude' as const },
+        { ...agent('opencode', 2), vendor: 'other' as const },
+        { ...agent('codex', 9), vendor: 'openai' as const },
+        agent('copilot', 9),
+      ],
+      share: false,
+    };
+    const choice = {
+      defaultTerminals: onlyAgent('claude', true),
+      agentModels: { claude: 'opus', codex: 'gpt-6-sol' },
+    };
+    const row = taskRow(room, choice);
+    expect(row.cards.map((c) => c.step)).toEqual([
+      { agent: 'claude', model: 'opus' },
+      { agent: 'codex', model: 'gpt-6-sol' },
+      { agent: 'opencode', model: null },
+    ]);
+    expect(row.cards.map((c) => c.step)).toEqual(taskLine(room, choice));
+    // The lit card is the one a task opens with, its own model included.
+    expect(row.active).toBe(0);
+    expect(row.own).toBe(false);
   });
 });
