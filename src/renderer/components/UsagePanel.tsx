@@ -337,9 +337,9 @@ export function UsagePanel({
           </div>
           {usage && usage.sessions.length === 0 ? (
             <div className="empty">
-              No AI usage captured for this task yet. Claude Code, Copilot CLI
-              and OpenCode started in this task&apos;s terminals report here
-              automatically.
+              No AI usage captured for this task yet. Claude Code, Copilot CLI,
+              OpenCode and Codex started in this task&apos;s terminals report
+              here automatically.
             </div>
           ) : usage && view === 'lineage' ? (
             <UsageLineage
