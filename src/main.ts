@@ -263,7 +263,12 @@ import { readBotPages } from './main/bots/pages';
 import { BudgetStore } from './main/budget/BudgetStore';
 import { budgetRecordsFromUsage } from './main/budget/usageRecords';
 import { ClaudeTranscriptReader } from './main/budget/claudeTranscripts';
-import { codexHome, CodexSessionReader } from './main/budget/codexSessions';
+import {
+  codexHome,
+  CodexSessionReader,
+  latestCodexSession,
+} from './main/budget/codexSessions';
+import { CodexProfiles, endedTasks } from './main/services/codexProfile';
 import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
@@ -2683,6 +2688,21 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
+    const codexProfiles = new CodexProfiles(
+      codexDir,
+      path.join(userData, 'codex-trust.json'),
+    );
+    /** The tasks that may have a settings file for Codex; at launch also those that ended while Shellie closed. */
+    const codexTasks = new Set(store.state.tasks.map((t) => t.id));
+    const dropCodexProfiles = () => {
+      for (const id of endedTasks(codexTasks, store.state.tasks))
+        codexProfiles
+          .remove(id)
+          .catch((e: unknown) =>
+            console.error('[codex] could not remove a task’s settings', e),
+          );
+    };
+    dropCodexProfiles();
     const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
     // The training's: every agent session on this computer, and which of them Shellie ran itself.
     const claudeSessionsSeen: SessionCache = new Map();
@@ -3001,6 +3021,16 @@ async function boot(): Promise<void> {
         }
       },
       opencodeSessionExists: (id) => openCodeSessions.sessionExists(id),
+      codexSession: (folders, since) =>
+        latestCodexSession(codexDir, folders, since),
+      codexProfile: (taskId, t) => {
+        try {
+          return codexProfiles.write(taskId, t);
+        } catch (e) {
+          console.error('[codex] could not write the task’s settings', e);
+          return null;
+        }
+      },
       opencodeSessionTexts: (dirs, since) =>
         openCodeSessions.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>
@@ -3211,6 +3241,7 @@ async function boot(): Promise<void> {
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
             dreams?.materialChanged(id);
+          dropCodexProfiles();
         }
         broadcast(event, payload);
       },

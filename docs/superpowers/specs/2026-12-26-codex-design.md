@@ -1,6 +1,6 @@
 # Codex CLI in Shellie: design
 
-2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Release 0 (#691) and release A are built; release B is not.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Release 0 (#691) and release A (#692) and release B are built.
 
 ## Why
 
@@ -61,6 +61,26 @@ Codex's source added this while release A was built: each request has a line of 
 6. **Hours.** From the `working` and `done` signals.
 7. **Setup check.** Install and sign-in for both systems.
 8. **Copilot CLI.** New task and Get started say that it is counted but does not get the task.
+
+## Tried for release B
+
+Codex 0.180.0 on macOS, 2026-12-26, real sessions with a stand-in for the model that asks Codex to read a secret file. Not tried on Windows.
+
+| Question | Answer | So |
+| --- | --- | --- |
+| Do denied files hold when the person has the older `sandbox_mode`? OpenAI's page says the older setting wins | They hold, with `read-only`, `danger-full-access` and none, and an approval cannot open them | A test with the real program guards this; a later Codex may follow its page |
+| Does our file leave the person's own level alone? | No. Someone on read-only could write | The task's file extends the level the person has: read-only stays read-only, a named profile of their own is extended |
+| And full access? | It cannot be extended | It becomes the normal level: the task's folder is writable, the rest asks. Secret files stay closed, and the app says so |
+| Does `developer_instructions` add to the person's own? | No, it replaces them | Theirs are put in front of ours |
+| Does a project's own `.codex/config.toml` go over our file? | Yes, and it opened the secret files | The permissions are named on the command line too, which goes over both |
+| Does a path with brackets work? | No, it is read as a pattern | Brackets are written as `?` |
+| Where does "trust this folder" go? | In our file | Shellie carries it to the next task |
+| May it read outside the task's folder? | Yes, the whole disk | The secret files in the repositories' main folders are closed too |
+| Do patterns such as `**/.env` work? | Yes | As for Claude Code |
+| Does a resumed session get a newer briefing? | No, it keeps the one it started with | As for Claude Code |
+| Can a session be resumed once the file is gone? | No: "Could not load saved permission profile" | The file stays while the task exists and is written again when a finished task is reopened. Someone who resumes such a session by hand must choose a permission profile |
+
+A resumed session follows a newer list of denied files.
 
 ## What the type checker does not catch
 

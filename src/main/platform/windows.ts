@@ -442,7 +442,7 @@ export function windowsPlatform(
       `Write-Output ${psQuote(text)}; ${fail ? 'exit 1' : 'Start-Sleep 2'}`,
     toolCommand,
     copilotCommand: () => tool('copilot', []),
-    codexCommand: () => tool('codex', []),
+    codexCommand: (base, args = []) => tool('codex', args, null, base),
     // The prompt is the value of the last flag, passed like Claude's first message (an env var through a shim).
     opencodeCommand: (base, args = [], prompt) =>
       tool(

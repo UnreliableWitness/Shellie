@@ -318,6 +318,7 @@ export type Task = z.infer<typeof TaskSchema>;
 export const AgentCommandsSchema = z.object({
   claude: z.string().optional(),
   opencode: z.string().optional(),
+  codex: z.string().optional(),
 });
 export type AgentCommands = z.infer<typeof AgentCommandsSchema>;
 

@@ -100,9 +100,10 @@ export const AGENTS = {
       'Install Codex (npm install -g @openai/codex) so `codex` runs in a terminal',
     setupFlag: 'openCodex',
     countedBy: 'Per task, from its session files',
-    briefed: false,
+    briefed: true,
     signals: 'terminal',
-    resume: (id) => `codex resume ${id}`,
+    // A session keeps the name of its task's permissions, which are gone with the task: name one that is always there.
+    resume: (id) => `codex resume ${id} -c default_permissions=:workspace`,
   },
 } as const satisfies Record<string, AgentCard>;
 

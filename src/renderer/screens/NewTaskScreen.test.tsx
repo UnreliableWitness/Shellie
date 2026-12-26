@@ -292,7 +292,7 @@ describe('NewTaskScreen', () => {
     );
   });
 
-  it('starts Copilot CLI with the task when ticked', async () => {
+  it('opens Copilot CLI when ticked, and says that it does not get the task', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => config,
       'tasks:create': () => ({ id: 't1' }) as never,
@@ -300,7 +300,9 @@ describe('NewTaskScreen', () => {
     render(<NewTaskScreen />);
     await userEvent.type(screen.getByLabelText('Work item id'), '48231');
     await userEvent.type(screen.getByLabelText('Title'), 'Delivery date');
-    const box = screen.getByLabelText('Start Copilot CLI with the task');
+    const box = screen.getByLabelText(
+      'Open Copilot CLI (counted, but it does not get the task)',
+    );
     expect(box).not.toBeChecked();
     await userEvent.click(box);
     await userEvent.click(screen.getByRole('button', { name: 'Create task' }));

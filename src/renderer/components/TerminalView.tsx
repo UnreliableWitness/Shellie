@@ -42,7 +42,7 @@ export function TerminalView({
   /** The workspace the terminal runs in, for links; absent means the task's active home. */
   workspaceId?: string;
   active: boolean;
-  /** Claude Code: Restart resumes the conversation, so the button says so. */
+  /** Claude Code and Codex: Restart resumes the conversation, so the button says so. */
   resumes?: boolean;
   /** Started again by itself when first shown after an app relaunch (its process is gone, not exited). */
   autoStart?: boolean;
