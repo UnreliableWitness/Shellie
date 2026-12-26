@@ -7,6 +7,7 @@ import {
   tickRow,
   type ReviewRow,
 } from './reviewRows';
+import { fromLine, kindOf } from './lookWords';
 
 type Way = Parameters<typeof reviewRows>[1][number];
 const way = (page: string, over: Partial<Way> = {}): Way => ({
@@ -47,6 +48,20 @@ describe('reviewRows', () => {
     expect(ids(staged(PAGE, 'staged:0', PAGE))).toEqual([
       ['again', '0', '1', '2'],
     ]);
+  });
+
+  it("knows what Shellie's own reviewer asked in two work items as one row", () => {
+    const all = staged(null, 'staged:0').map((s) => ({
+      ...s,
+      from: 'review' as const,
+      ways: s.ways.map((w) => ({ ...w, byReviewer: true as const })),
+    }));
+    const { rows } = reviewRows(all, []);
+    expect(rows).toHaveLength(1);
+    expect(kindOf(rows[0])).toBe("From Shellie's own reviews");
+    expect(fromLine(rows[0])).toBe(
+      'Shellie\'s reviewer sent the Implementer back for the same thing in 2 work items, "Task 0" and "Task 1".',
+    );
   });
 
   it('gives a way that repeats nothing that is there a row of its own', () => {

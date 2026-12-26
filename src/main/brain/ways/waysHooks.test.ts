@@ -1629,6 +1629,108 @@ describe('the weekly look at all ways', () => {
     return { ...t, reflectedAt, events, turns, comments };
   };
 
+  describe("with what Shellie's own reviewer sent back", () => {
+    const finding = (n: number, work: string, text: string) => ({
+      key: `b${n}/f${n}`,
+      work,
+      title: `Title of ${work}`,
+      text,
+    });
+    const PAGES = [
+      finding(1, 'item-1', 'Only the first page of the orders is read.'),
+      finding(2, 'item-1', 'The name is wrong.'),
+      finding(3, 'item-2', 'The import stops after one page. key-of-the-shop'),
+    ];
+    const given = (findings: typeof PAGES) => ({
+      findings: () => ({ findings, repoIds: ['r1'] }),
+      matcher: () =>
+        LeakMatcher.from([
+          {
+            repoId: 'r1',
+            env: 'prod',
+            key: 'TOKEN',
+            value: 'key-of-the-shop',
+          } as never,
+        ]),
+    });
+    const says = (...lines: number[][]) =>
+      JSON.stringify({
+        merge: [],
+        sharper: [],
+        ways: [
+          {
+            known: null,
+            moment: 'code',
+            when: 'a list comes from another system',
+            ends: '',
+            steps: lines.map((of, i) => ({
+              do: `Ask for every part of it, ${i + 1}.`,
+              needs: '',
+              outside: false,
+              lines: of,
+            })),
+          },
+        ],
+      });
+
+    it('proposes a way for what came back in two work items, once, also in a brain without ways', async () => {
+      const t = await looking(() => says([1, 3]), given(PAGES));
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      const asked = JSON.parse(t.calls[0].input.slice('/ways '.length));
+      expect(asked.ways).toEqual([]);
+      expect(asked.findings.split('\n')).toEqual([
+        '[1] **Reviewer** of work item 1: Only the first page of the orders is read.',
+        '[2] **Reviewer** of work item 1: The name is wrong.',
+        expect.stringMatching(
+          /^\[3\] \*\*Reviewer\*\* of work item 2: The import stops after one page\./,
+        ),
+      ]);
+      expect(t.calls[0].input).not.toContain('key-of-the-shop');
+      const [one, two] = t.queue.staged('b1');
+      expect([one, two]).toMatchObject([
+        {
+          work: 'item-1',
+          title: 'Title of item-1',
+          from: 'review',
+          ways: [
+            {
+              known: null,
+              when: 'a list comes from another system',
+              moment: 'code',
+              byReviewer: true,
+            },
+          ],
+        },
+        {
+          work: 'item-2',
+          from: 'review',
+          ways: [{ known: `staged:${one.ways[0].id}`, steps: [] }],
+        },
+      ]);
+      // From the same findings never again: what is left is of one work item.
+      await t.hooks.reflectPass('b1');
+      expect(t.hooks.reflectRunning('b1')).toBe(false);
+    });
+
+    it('takes none that rests on one work item, whatever the answer says', async () => {
+      const t = await looking(() => says([1, 2], [3]), given(PAGES));
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      expect(t.queue.staged('b1')).toEqual([]);
+      expect(t.ended[0].status).toBe('done');
+    });
+
+    it('shows none of one work item only', async () => {
+      await have(NO_API);
+      await have('Two');
+      const t = await looking(() => BOTH, given(PAGES.slice(0, 2)));
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      expect(t.calls[0].input).not.toContain('"findings"');
+    });
+  });
+
   it('stages what it proposes for a look, and commits nothing', async () => {
     await have(NO_API);
     await have('Two');

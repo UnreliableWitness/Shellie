@@ -65,6 +65,7 @@ import { AskThreadStore } from './main/brain/askThreads';
 import {
   agentReady,
   brainTaskId,
+  findingsReady,
   projectReady,
   type Brain,
   lessonsReady,
@@ -131,6 +132,7 @@ import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { LessonStore } from './main/brain/lessons/LessonStore';
 import { lessonsAsk } from './main/brain/lessons/lessonPages';
 import { readWayPages } from './main/brain/ways/store';
+import { findingsOf } from './main/brain/ways/findings';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -1909,6 +1911,42 @@ async function boot(): Promise<void> {
       momentsReady: (id) => {
         const b = brains.get(id);
         return !!b && momentsReady(b);
+      },
+      findings: (id) => {
+        const b = brains.get(id);
+        if (!b || !findingsReady(b)) return { findings: [], repoIds: [] };
+        const isIts = (connectionId: string) =>
+          projectBrain(connectionId)?.id === id;
+        return {
+          findings: findingsOf(
+            buildStore?.ofAllProjects() ?? [],
+            (build) => {
+              if (!isIts(build.project)) return null;
+              const task =
+                build.taskId === null ? undefined : taskOf(build.taskId);
+              if (task) return workKey(task);
+              const { repo, itemId, type, title, url } = build.item;
+              return workKey({
+                workItem: {
+                  id: String(itemId),
+                  type,
+                  title,
+                  url,
+                  project:
+                    repo ?? connectionProject(connections, build.project),
+                },
+                branch: '',
+                slug: '',
+              });
+            },
+            new Date(),
+          ),
+          repoIds: repos
+            .list()
+            .flatMap((r) =>
+              r.connectionId && isIts(r.connectionId) ? r.id : [],
+            ),
+        };
       },
       lessons: {
         store: lessonStore,

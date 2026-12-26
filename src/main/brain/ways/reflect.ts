@@ -154,8 +154,8 @@ function shownWay(
   };
 }
 
-const lookOf = (ways: object[]): string =>
-  waysPrompt({ only: 'reflect', ways });
+const lookOf = (ways: object[], more: object = {}): string =>
+  waysPrompt({ only: 'reflect', ways, ...more });
 
 /**
  * The ways that fit in one look, when not all do: as many as fit from the week's place in the list on, going round. Each
@@ -181,7 +181,8 @@ function weeksPart(sizes: readonly number[], room: number, week: number) {
  * The job's prompt on the live ways of a brain, and the ways it shows; null when there are fewer than two. It is no
  * longer than a session's digest may be: when it would be, all titles go first, then ways are left out, others each
  * `week` (the ISO week's number; `weeksPart`). `figures`: whether the brain's skills know them (`signalsReady`); `otherWay`: whether they also know that one
- * (`ownReady`), and `moments` the moments of the work (`momentsReady`).
+ * (`ownReady`), and `moments` the moments of the work (`momentsReady`). `more`: what Shellie's own reviewer asked, with
+ * what goes with it (`findings.ts`); there is something to look at then without two ways too.
  */
 export function reflectPrompt(
   ways: WayRow[],
@@ -190,27 +191,32 @@ export function reflectPrompt(
   figures = false,
   otherWay = false,
   moments = false,
+  more?: { findings: string; notWanted?: string[] },
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
-  if (live.length < 2) return null;
+  if (live.length < 2 && !more) return null;
   const followed = followedOn(onePerWork(uses));
   const full = lookOf(
     live.map((w) =>
       shownWay(w, followed, { titles: true, figures, otherWay, moments }),
     ),
+    more,
   );
   if (full.length <= WORK_DIGEST.max) return { prompt: full, shown: live };
   const bare = live.map((w) =>
     shownWay(w, followed, { titles: false, figures, otherWay, moments }),
   );
-  const all = lookOf(bare);
+  const all = lookOf(bare, more);
   if (all.length <= WORK_DIGEST.max) return { prompt: all, shown: live };
-  const empty = lookOf([]).length;
+  const empty = lookOf([], more).length;
   // Each with the comma after it.
-  const sizes = bare.map((w) => lookOf([w]).length - empty + 1);
+  const sizes = bare.map((w) => lookOf([w], more).length - empty + 1);
   const part = weeksPart(sizes, WORK_DIGEST.max - empty, week);
   return {
-    prompt: lookOf(part.map((i) => bare[i])),
+    prompt: lookOf(
+      part.map((i) => bare[i]),
+      more,
+    ),
     shown: part.map((i) => live[i]),
   };
 }
@@ -235,8 +241,13 @@ type Checked = Omit<WayPageRow, 'state'> & { state: WayState | null };
  * keeps may get one. Null when it is not the form's object.
  */
 export function reflectAnswer(raw: string, ways: Checked[]): Reflected | null {
-  const { merge, sharper: whens, moments: at } = fieldsOf(answerJson(raw));
-  if (!Array.isArray(merge) && !Array.isArray(whens)) return null;
+  const {
+    merge,
+    sharper: whens,
+    moments: at,
+    ways: asked,
+  } = fieldsOf(answerJson(raw));
+  if (![merge, whens, asked].some(Array.isArray)) return null;
   const live = new Map(ways.filter(isLive).map((w) => [w.page, w]));
   const wayOf = (page: unknown): Checked | undefined =>
     typeof page === 'string' ? live.get(page) : undefined;

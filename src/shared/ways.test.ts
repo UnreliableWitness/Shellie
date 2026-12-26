@@ -1105,6 +1105,7 @@ describe('a sighting', () => {
       learned: 3,
       reviewed: 2,
       reflected: 5,
+      asked: 2,
       full: 3,
       named: 5,
       steps: 8,

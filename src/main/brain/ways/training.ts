@@ -105,6 +105,12 @@ const SOURCES = {
 } as const satisfies Record<Staged['from'], string>;
 /** The agent's own routes are a source of their own, whatever sessions showed them. */
 const OWN = 'own';
+/** And so is what Shellie's own reviewer asked. */
+const REVIEWER = 'reviewer';
+const sourceOf = (
+  w: Pick<StagedWay, 'own' | 'byReviewer'>,
+  from: Staged['from'],
+) => (w.own ? OWN : w.byReviewer ? REVIEWER : SOURCES[from]);
 
 /** What main gives: the queue and the job, and where the sessions of this computer are found. */
 export type WaysDeps = {
@@ -682,19 +688,21 @@ export function createWaysActions(
             .flatMap((s) => s.ways)
             .filter(isTicked).length,
         };
-        const looks = [...Object.values(SOURCES), OWN].flatMap((source) => {
-          const ways = staged.flatMap((s) =>
-            s.ways.filter((w) => (w.own ? OWN : SOURCES[s.from]) === source),
-          );
-          const ticked = ways.filter(isTicked);
-          const n = {
-            ticked: ticked.length,
-            leftOut: ways.filter((w) => leftOut.includes(w.id)).length,
-            reworded: ticked.filter((w) => isReworded(kept.get(w.id), w))
-              .length,
-          };
-          return n.ticked || n.leftOut ? [{ source, n }] : [];
-        });
+        const looks = [...Object.values(SOURCES), OWN, REVIEWER].flatMap(
+          (source) => {
+            const ways = staged.flatMap((s) =>
+              s.ways.filter((w) => sourceOf(w, s.from) === source),
+            );
+            const ticked = ways.filter(isTicked);
+            const n = {
+              ticked: ticked.length,
+              leftOut: ways.filter((w) => leftOut.includes(w.id)).length,
+              reworded: ticked.filter((w) => isReworded(kept.get(w.id), w))
+                .length,
+            };
+            return n.ticked || n.leftOut ? [{ source, n }] : [];
+          },
+        );
         return { counts, looks, left: left.size };
       });
       const { counts, looks, left } = done;
