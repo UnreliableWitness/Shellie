@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 export type Option = {
   value: string;
@@ -20,29 +20,31 @@ type ChoiceProps = {
 
 /** A long list. A pick asks the model a question, so walking the list with the arrow keys must not pick each one. */
 function LongChoice({ label, options, value, busy, onPick }: ChoiceProps) {
+  const id = useId();
   const [draft, setDraft] = useState(value);
   return (
     <div className="order-choice">
-      <label>
-        <span className="muted">{label}</span>
-        <select
-          className="field"
-          value={draft ?? ''}
-          disabled={busy}
-          onChange={(e) => setDraft(e.target.value)}
-        >
-          {value === null && (
-            <option value="" disabled>
-              Choose a model
-            </option>
-          )}
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+      <label className="muted" htmlFor={id}>
+        {label}
       </label>
+      <select
+        id={id}
+        className="field"
+        value={draft ?? ''}
+        disabled={busy}
+        onChange={(e) => setDraft(e.target.value)}
+      >
+        {value === null && (
+          <option value="" disabled>
+            Choose a model
+          </option>
+        )}
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
       {draft !== null && draft !== value && (
         <button
           type="button"
