@@ -1,3 +1,5 @@
+import { codexModels } from '../services/codexModels';
+import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
 import { agentRoom } from '../budget/agentRoom';
 import { z } from 'zod';
@@ -4483,6 +4485,8 @@ export function createHandlers(s: Services): Handlers {
       });
       return run;
     },
+    'agents:codexModels': () =>
+      codexModels(codexHome(process.env, os.homedir())),
     'repos:config': async (repoId) => {
       // A repo kept in Shellie only (no file) starts from the base branch it was added with when that still exists,
       // else the detected default; refresh corrects a stale stored value (#120) before the merge uses it.
@@ -5677,6 +5681,7 @@ export function createHandlers(s: Services): Handlers {
         budgets: s.budget.today(),
         paid: s.budget.paidLately(),
         share: s.settings.get().shareTasks,
+        order: s.settings.get().taskOrder,
       });
     },
     'budget:unattended': async () => {

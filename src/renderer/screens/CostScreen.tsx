@@ -5,16 +5,16 @@ import { CostReport } from '../components/cost/CostReport';
 import { Limits } from '../components/cost/Limits';
 import { UnattendedBand } from '../components/cost/UnattendedBand';
 import { BudgetBand } from '../components/home/BudgetBand';
-import { Models } from '../components/models/Models';
+import { WorkOrder } from '../components/order/WorkOrder';
 import { StatsBand } from '../components/home/StatsBand';
 import { PageHeader, Pivots } from '../components/ui';
 import { useStore } from '../store';
 
-/** What AI cost (the invoicing report, the stats), the monthly budgets, the limits that hold what runs by itself, and the models it runs on. */
+/** What AI cost (the invoicing report, the stats), the monthly budgets, which agent does what, and the limits that hold what runs by itself. */
 export function CostScreen({
   tab = 'cost',
 }: {
-  tab?: 'cost' | 'budgets' | 'limits';
+  tab?: 'cost' | 'budgets' | 'order' | 'limits';
 }) {
   const go = useStore((s) => s.go);
   return (
@@ -27,7 +27,8 @@ export function CostScreen({
             items={[
               { key: 'cost', label: 'What it cost' },
               { key: 'budgets', label: 'Budgets' },
-              { key: 'limits', label: 'Limits and models' },
+              { key: 'order', label: 'Who does the work' },
+              { key: 'limits', label: 'Limits' },
             ]}
             selected={tab}
             onSelect={(next) =>
@@ -53,12 +54,13 @@ export function CostScreen({
               <BudgetBand key={v} vendor={v} />
             ))}
           </>
+        ) : tab === 'order' ? (
+          <WorkOrder />
         ) : (
           <>
             <BudgetLines />
             <UnattendedBand />
             <Limits />
-            <Models />
           </>
         )}
       </div>

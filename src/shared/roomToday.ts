@@ -8,8 +8,16 @@ import {
   type AgentId,
   isAgentKind,
 } from './agents';
-import { BUDGETS, type Vendor, VENDORS } from './budget';
+import { BUDGETS, type Vendor, vendorOf, VENDORS } from './budget';
 import type { BudgetToday } from './budgetToday';
+import {
+  type AgentModels,
+  modelsOf,
+  orderFor,
+  stepLabel,
+  type TaskStep,
+  tickedAgents,
+} from './taskOrder';
 import type { DefaultTerminals } from './terminals';
 
 /** An agent on this computer. */
@@ -27,6 +35,10 @@ export type RoomToday = {
   agents: AgentRoom[];
   /** "Share tasks between agents": each new task goes to the agent with the most left. */
   share: boolean;
+  /** The person's own order of agents and models; absent: Shellie takes the agent with the most left. */
+  order?: TaskStep[];
+  /** Every budget with an amount: OpenCode's models are paid from different ones. */
+  budgets?: BudgetToday[];
 };
 
 /**
@@ -39,6 +51,8 @@ export const AgentMovedSchema = z.object({
   /** The budget of `from`. */
   vendor: z.enum(VENDORS as [Vendor, ...Vendor[]]),
   why: z.enum(['used', 'over', 'most']),
+  /** The model it went to, when the person's order names one. */
+  model: z.string().optional(),
 });
 export type AgentMoved = z.infer<typeof AgentMovedSchema>;
 
@@ -47,6 +61,8 @@ export type NoRoom = {
   vendor: Vendor;
   /** An agent with room that was not used here lately: it is only taken when the person picks it. */
   unused: AgentId | null;
+  /** None in the person's own order has room. */
+  ordered?: true;
 };
 
 export type AgentChoice = {
@@ -55,10 +71,107 @@ export type AgentChoice = {
   moved: AgentMoved | null;
   /** The person's own agent has nothing left today, and none can take over. */
   noRoom: NoRoom | null;
+  /** The model each agent's tab opens with, by the person's order. */
+  models: AgentModels;
 };
 
-const isUsed = (a: AgentRoom | undefined): boolean =>
+const isUsed = (a: Pick<AgentRoom, 'budget'> | undefined): boolean =>
   a?.budget?.state === 'used' || a?.budget?.state === 'over';
+const hasRoom = (b: BudgetToday | null): b is BudgetToday =>
+  b?.state === 'room' || b?.state === 'low';
+
+/** What an agent with this model is paid from. Only OpenCode's model says it; the others go by what they used. */
+export function paidFrom(
+  room: RoomToday,
+  { agent, model }: TaskStep,
+): { found: boolean; vendor: Vendor | null; budget: BudgetToday | null } {
+  const a = room.agents.find((x) => x.id === agent);
+  if (agent !== 'opencode' || !model)
+    return {
+      found: !!a,
+      vendor: a?.vendor ?? null,
+      budget: a?.budget ?? null,
+    };
+  const vendor = vendorOf({ tool: 'opencode', provider: model.split('/')[0]! });
+  return {
+    found: !!a,
+    vendor,
+    budget: room.budgets?.find((b) => b.vendor === vendor) ?? null,
+  };
+}
+
+/** The tabs with this agent as the one that gets the task. */
+const withAgent = (
+  ticked: DefaultTerminals,
+  agent: AgentId,
+): DefaultTerminals => ({
+  ...ticked,
+  ...Object.fromEntries(tickedAgents(ticked).map((id) => [id, false])),
+  [agent]: true,
+});
+
+/**
+ * By the person's own order: the first with room, or when tasks are shared the one of them with the most left. An
+ * agent whose budget has no amount always has room; with the most left it only comes after those that have one.
+ */
+function byOrder(
+  room: RoomToday,
+  ticked: DefaultTerminals,
+  order: TaskStep[],
+): AgentChoice {
+  const steps = order
+    .map((step) => ({ step, ...paidFrom(room, step) }))
+    .filter((s) => s.found && AGENTS[s.step.agent].briefed);
+  const own = steps[0];
+  const models = modelsOf(order);
+  if (!own) return { tabs: ticked, moved: null, noRoom: null, models };
+  const mine: AgentChoice = {
+    tabs: ticked[own.step.agent] ? ticked : withAgent(ticked, own.step.agent),
+    moved: null,
+    noRoom: null,
+    models: modelsOf(steps.map((s) => s.step)),
+  };
+  const { vendor, budget } = own;
+  if (vendor === null || !budget || budget.state === 'reading') return mine;
+  const open = tickedAgents(ticked).filter((id) =>
+    room.agents.some((a) => a.id === id),
+  );
+  // Who ticked several agents wants them all while one of them has room.
+  if (
+    open.length > 1 &&
+    open.some(
+      (id) =>
+        !isUsed(
+          steps.find((s) => s.step.agent === id) ??
+            room.agents.find((a) => a.id === id),
+        ),
+    )
+  )
+    return mine;
+  const free = steps.filter((s) => s.budget === null || hasRoom(s.budget));
+  const best = room.share
+    ? (free
+        .filter((s) => s.budget)
+        .sort((a, b) => b.budget!.leftEur - a.budget!.leftEur)[0] ?? free[0])
+    : free[0];
+  if (!best)
+    return { ...mine, noRoom: { vendor, unused: null, ordered: true } };
+  if (best === own) return mine;
+  const { agent, model } = best.step;
+  const { [agent]: _first, ...others } = mine.models;
+  return {
+    tabs: withAgent(ticked, agent),
+    moved: {
+      from: own.step.agent,
+      to: agent,
+      vendor,
+      why: !isUsed(own) ? 'most' : budget.state === 'over' ? 'over' : 'used',
+      ...(model ? { model } : {}),
+    },
+    noRoom: null,
+    models: model ? { ...others, [agent]: model } : others,
+  };
+}
 
 /**
  * The tabs a new task opens. `ticked`: those of Settings. Without an answer on the room, nothing changes. Who ticked
@@ -68,7 +181,9 @@ export function agentsFor(
   room: RoomToday | null,
   ticked: DefaultTerminals,
 ): AgentChoice {
-  const asChosen = { tabs: ticked, moved: null, noRoom: null };
+  const order = room && orderFor(room.order, ticked);
+  if (order) return byOrder(room, ticked, order);
+  const asChosen = { tabs: ticked, moved: null, noRoom: null, models: {} };
   const of = (id: AgentId) => room?.agents.find((a) => a.id === id);
   const mine = AGENT_PICK_ORDER.filter(
     (id) => ticked[id] && AGENTS[id].briefed && of(id),
@@ -114,47 +229,67 @@ export function agentsFor(
       why: !ownUsed ? 'most' : from.budget.state === 'over' ? 'over' : 'used',
     },
     noRoom: null,
+    models: {},
   };
 }
 
-/** The agent a new task starts with, for "Start on …" and "New tasks go to …"; null without one that gets the task. */
-export const startsOn = (tabs: DefaultTerminals): AgentId | null =>
-  AGENT_PICK_ORDER.find((id) => tabs[id] && AGENTS[id].briefed) ?? null;
+/** The agent and model a new task starts with; null without an agent that gets the task. */
+export function startsOn(
+  c: Pick<AgentChoice, 'tabs' | 'moved' | 'models'>,
+  order?: TaskStep[],
+): TaskStep | null {
+  const open = tickedAgents(c.tabs);
+  const first = orderFor(order, c.tabs)?.[0]?.agent;
+  const agent =
+    c.moved?.to ?? (first && open.includes(first) ? first : open[0]);
+  return agent ? { agent, model: c.models[agent] ?? null } : null;
+}
 
-/** The agent that takes over once the share of the one tasks go to is used; null when none can. */
-export function nextAgent(
+/** The room as it would be with these monthly budgets used up. */
+export function withUsedUp(room: RoomToday, used: ReadonlySet<Vendor>) {
+  const spent = <T extends BudgetToday | null>(b: T): T =>
+    b && used.has(b.vendor) ? { ...b, leftEur: 0, state: 'over' } : b;
+  return {
+    ...room,
+    budgets: room.budgets?.map(spent),
+    agents: room.agents.map((a) => ({ ...a, budget: spent(a.budget) })),
+  } satisfies RoomToday;
+}
+
+/** The agent and model that take over once the share of the one tasks go to is used; null when none can. */
+export function nextStep(
   room: RoomToday,
   ticked: DefaultTerminals,
-): AgentId | null {
-  const now = startsOn(agentsFor(room, ticked).tabs);
-  const vendor = room.agents.find((a) => a.id === now)?.vendor;
-  if (!now || !vendor) return null;
+): TaskStep | null {
+  const now = startsOn(agentsFor(room, ticked), room.order);
+  const vendor = now && paidFrom(room, now).vendor;
+  if (!vendor) return null;
   const later = agentsFor(
-    {
-      share: false,
-      agents: room.agents.map((a) =>
-        a.vendor === vendor && a.budget
-          ? { ...a, budget: { ...a.budget, leftEur: 0, state: 'used' } }
-          : a,
-      ),
-    },
+    { ...withUsedUp(room, new Set([vendor])), share: false },
     ticked,
   );
-  const next = startsOn(later.tabs);
-  return later.noRoom === null && next !== now ? next : null;
+  const next = startsOn(later, room.order);
+  return later.noRoom === null &&
+    (next?.agent !== now.agent || next.model !== now.model)
+    ? next
+    : null;
 }
+
+/** Where it went, with the model the person's order names. */
+export const movedTarget = (m: AgentMoved): string =>
+  stepLabel({ agent: m.to, model: m.model });
 
 /** Why, before and at the start: "Claude has used today's share". */
 export const whyMoved = (m: AgentMoved): string =>
   m.why === 'most'
-    ? `${AGENTS[m.to].tab} has the most left today`
+    ? `${movedTarget(m)} has the most left today`
     : m.why === 'over'
       ? `${BUDGETS[m.vendor].name} has used this month’s budget`
       : `${BUDGETS[m.vendor].name} has used today’s share`;
 
 /** The same on the task, for as long as it exists. */
 export const wasMoved = (m: AgentMoved): string => {
-  const on = `On ${AGENTS[m.to].tab}, because `;
+  const on = `On ${movedTarget(m)}, because `;
   if (m.why === 'most') return `${on}it had the most left that day`;
   return m.why === 'over'
     ? `${on}${BUDGETS[m.vendor].name} had used its budget for the month`
@@ -165,6 +300,8 @@ export const wasMoved = (m: AgentMoved): string => {
 export function noRoomWords(n: NoRoom, started = false): string {
   const none = `${BUDGETS[n.vendor].name} has nothing left today`;
   const end = started ? 'The task started anyway.' : 'You can still start.';
+  if (n.ordered)
+    return `${none}, and no other agent you chose for tasks has room. ${end}`;
   if (n.unused === null)
     return `${none}, and no other agent with a budget has room. ${end}`;
   const { tab } = AGENTS[n.unused];

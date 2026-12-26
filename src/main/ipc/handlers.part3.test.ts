@@ -1359,6 +1359,20 @@ describe('handlers: usage', () => {
     ).not.toHaveProperty('agentMoved');
   });
 
+  it('opens each agent’s tab with its model, and keeps none for an agent that opens no tab', async () => {
+    const hx = await harness();
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create']({
+      ...hx.input({ openShell: false, startClaude: true }),
+      agentModels: { claude: 'opus', codex: 'gpt-6.3-astra' },
+    });
+    await done;
+    const now = (await hx.h['tasks:list']()).find((x) => x.id === t.id)!;
+    expect(now.setup.agentModels).toEqual({ claude: 'opus' });
+    expect(now.terminals.find((x) => x.kind === 'claude')?.model).toBe('opus');
+    hx.terminals.killAllForTask(t.id);
+  });
+
   it('summarises, toggles billable, exports CSV and broadcasts changes', async () => {
     const hx = await harness();
     await hx.usage.add({

@@ -346,6 +346,8 @@ export type Channels = {
   };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
   'agents:opencodeModels': { args: []; result: string[] | null };
+  /** The models Codex offers, from the list it keeps itself; null when it has none yet. */
+  'agents:codexModels': { args: []; result: string[] | null };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
   'repos:config': {
     args: [repoId: string];
@@ -1057,12 +1059,13 @@ export type Channels = {
    * Tests the model with one real call and, when it answers, keeps it: for one kind of the brain's work, or (`work`
    * null) as the brain's own agent and model. `model` null: the work runs on its standard again, nothing is tested.
    */
-  'brain:second': {
-    args: [brainId: string, model: string | null];
-    result: { ok: true } | { ok: false; message: string };
-  };
   'brain:model': {
     args: [brainId: string, work: BrainWork | null, model: string | null];
+    result: { ok: true } | { ok: false; message: string };
+  };
+  /** Tests and keeps the brain's second model, for when a budget holds the first; null: it has none, and waits. */
+  'brain:second': {
+    args: [brainId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
   'brain:update': {

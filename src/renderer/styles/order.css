@@ -1,0 +1,278 @@
+/* Who does the work: the budgets, and a row of agents per kind of work. */
+.order {
+  display: grid;
+  gap: 16px;
+}
+.order .is-claude {
+  --vendor: var(--chart-claude);
+}
+.order .is-copilot {
+  --vendor: var(--chart-copilot);
+}
+.order .is-openai {
+  --vendor: var(--chart-codex);
+}
+.order .is-other {
+  --vendor: var(--chart-opencode);
+}
+.order .is-none {
+  --vendor: var(--muted);
+}
+.order-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vendor);
+}
+.order-bar {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.order-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--vendor);
+  transition: width 0.25s;
+}
+.order-budgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.order-budget {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.order p:not(.order-end) {
+  margin: 0;
+}
+.order-budget > .link {
+  min-height: 32px;
+}
+.order-budget > .order-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+}
+.order-budget-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-weight: 600;
+}
+.order-budget-left {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.order-lane {
+  display: grid;
+  gap: 14px;
+  padding: 16px 20px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.order-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.order-lane-head > h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+}
+.order-switch {
+  display: flex;
+  gap: 3px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+}
+.order-switch > button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+}
+.order-switch > button[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.order-cards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 12px 6px;
+}
+.order-cards.is-shared {
+  gap: 12px;
+}
+.order-arrow {
+  flex: none;
+  align-self: center;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.order-arrow.is-on {
+  stroke: var(--text);
+}
+.order-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  width: 224px;
+  padding: 14px;
+  border: 2px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-page);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+.order-card:hover {
+  border-color: var(--muted);
+}
+.order-card.is-active {
+  border-color: var(--vendor);
+  background: color-mix(in srgb, var(--vendor) 18%, var(--bg-card));
+}
+.order-card[aria-expanded='true'] {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.order-card-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.order-card.is-active .order-card-agent {
+  color: var(--text);
+}
+.order-card-model {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.order-card-state.is-now {
+  font-weight: 600;
+}
+.order-card-state.is-warn {
+  color: var(--warn);
+}
+.order-card-state.is-muted {
+  color: var(--muted);
+}
+.order-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 132px;
+  min-height: 64px;
+  margin-left: 6px;
+  padding: 0 14px;
+  border: 2px dashed var(--line-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+}
+.order-add:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.order-lane .order-end {
+  flex: 1 1 180px;
+  align-self: center;
+  padding-left: 12px;
+  text-align: right;
+}
+.order-edit {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+}
+.order-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.order-choice > :first-child {
+  width: 52px;
+}
+.order-option {
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.order-option:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.order-option:disabled {
+  color: var(--disabled);
+}
+.order-option[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--bg-selected);
+}
+.order-edit-foot {
+  display: flex;
+  gap: 8px;
+}
+.order-edit-foot > :last-child {
+  margin-left: auto;
+}
+.order-project {
+  display: grid;
+  gap: 12px;
+}
+.order-project > summary {
+  cursor: pointer;
+}
+.order-project > summary > h2 {
+  display: inline;
+  font-size: 16px;
+}
+.order-project > .order-lane {
+  margin-top: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .order-card,
+  .order-bar > i {
+    transition: none;
+  }
+}

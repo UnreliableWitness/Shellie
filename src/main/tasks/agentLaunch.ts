@@ -391,6 +391,12 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
   const ownCommands = (task: Task, def: LaunchDef) =>
     repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
 
+  /** The tab's model for a new conversation, unless the repo's own start command names one. */
+  const modelFlag = (flag: string, def: LaunchDef, own?: string): string[] =>
+    def.model && !/(^|\s)(-m|--model)([\s=]|$)/.test(own ?? '')
+      ? [flag, def.model]
+      : [];
+
   /**
    * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
    * session, starts it again when the user never sent a message (nothing was saved), or continues the latest
@@ -468,7 +474,11 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
           },
           o.claude?.start,
         ),
-        [...(def.sessionId ? ['--session-id', def.sessionId] : []), ...flags],
+        [
+          ...(def.sessionId ? ['--session-id', def.sessionId] : []),
+          ...modelFlag('--model', def, own?.claude),
+          ...flags,
+        ],
         own?.claude,
       );
     },
@@ -481,7 +491,9 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
         // One that is gone is not asked for: the tab starts a new one.
         ...(def.sessionId && opencodeSessionExists(def.sessionId) !== false
           ? ['--session', def.sessionId]
-          : []),
+          : o.opencodeModel
+            ? []
+            : modelFlag('-m', def, ownCommands(task, def)?.opencode)),
         ...(o.opencodeModel ? ['-m', o.opencodeModel] : []),
       ]),
     context: (task, prepared) => {
@@ -557,6 +569,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
           }) ?? null);
       return platform.codexCommand(own, [
         ...session,
+        ...(session.length > 0 ? [] : modelFlag('-m', def, own)),
         ...(name
           ? [
               '--profile',

@@ -1,6 +1,7 @@
 import { AGENTS } from '../../../shared/agents';
 import {
   type AgentChoice,
+  movedTarget,
   noRoomWords,
   whyMoved,
 } from '../../../shared/roomToday';
@@ -14,8 +15,8 @@ export function StartsOn({
   if (choice?.moved)
     return (
       <p className="muted small starts-on">
-        New tasks start on {AGENTS[choice.moved.to].tab}:{' '}
-        {whyMoved(choice.moved)}.
+        New tasks start on {movedTarget(choice.moved)}: {whyMoved(choice.moved)}
+        .
       </p>
     );
   if (choice?.noRoom)

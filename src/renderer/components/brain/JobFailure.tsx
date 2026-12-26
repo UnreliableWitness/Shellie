@@ -19,7 +19,7 @@ export function JobFixButton({ fix }: { fix: JobReasonFix }) {
       className="link small"
       onClick={() => {
         trackBrain('job-reason-fix', { fix });
-        if (fix === 'models') go({ kind: 'cost', tab: 'limits' });
+        if (fix === 'models') go({ kind: 'cost', tab: 'order' });
         else go({ kind: 'computer', from: 'job' });
       }}
     >

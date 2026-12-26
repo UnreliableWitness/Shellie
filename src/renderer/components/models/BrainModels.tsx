@@ -6,7 +6,7 @@ import {
   brainModelString,
   CLAUDE_BOT_MODELS,
 } from '../../../shared/agentModel';
-import { agentReady, type BrainView } from '../../../shared/brain';
+import type { BrainView } from '../../../shared/brain';
 import {
   BRAIN_WORK,
   BRAIN_WORK_LABELS,
@@ -18,7 +18,7 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { track } from '../../telemetry';
-import { failure, ModelChoice, useAgents } from './ModelChoice';
+import { failure } from './ModelChoice';
 
 const nameOf = (model: string | null): string =>
   model ? botModelName(model) : 'OpenCode’s default';
@@ -30,7 +30,7 @@ export const brainRunsOn = (brain: Pick<BrainView, 'options'>): string => {
 };
 
 /** Tests and keeps a brain's model for a kind of work (null: its own); resolves to why not, or null. */
-async function keep(
+export async function keepBrainModel(
   brain: BrainView,
   work: BrainWork | null,
   model: string | null,
@@ -73,7 +73,7 @@ function WorkRow({
   const pick = async (model: string | null) => {
     setProblem(null);
     setTesting(model);
-    const why = await keep(brain, work, model);
+    const why = await keepBrainModel(brain, work, model);
     setTesting(null);
     if (why !== null) setProblem(model ? failure(model, why) : why);
   };
@@ -111,49 +111,32 @@ function WorkRow({
   );
 }
 
-/** A brain's agent and model, and under it a model for each kind of work, folded until one differs. */
-export function BrainModels({ brain }: { brain: BrainView }) {
-  const { listed } = useAgents();
+/** A model for each kind of a brain's work, folded until one differs. */
+export function BrainWorkModels({
+  brain,
+  listed,
+}: {
+  brain: BrainView;
+  listed: string[] | null | undefined;
+}) {
   const o = brain.options;
   const own = BRAIN_WORK.filter((w) => chosenWorkModel(o, w) !== null);
   return (
-    <>
-      <ModelChoice
-        label={`Agent and model of ${brain.name}`}
-        saved={brainModelString(o)}
-        at={o.agent}
-        none="OpenCode uses its own default model. Choose one here, so dreams can run too."
-        status={(_model, answered) =>
-          !agentReady(brain)
-            ? {
-                tone: 'warn',
-                text: 'Update this brain’s skills first: they are too old for this agent.',
-              }
-            : answered
-              ? null
-              : {
-                  tone: 'muted',
-                  text: 'For its dreams, and all work that has no model of its own below.',
-                }
-        }
-        onPick={(model) => keep(brain, null, model)}
-      />
-      <details className="work-models" open={own.length > 0 || undefined}>
-        <summary>A model for each kind of work</summary>
-        {BRAIN_WORK.map((w) => (
-          <WorkRow
-            key={`${w} ${o.agent}`}
-            brain={brain}
-            work={w}
-            listed={listed}
-          />
-        ))}
-        {botAgentOf(workModel(o, 'pictures')) === 'opencode' && (
-          <p className="muted small">
-            Pictures are read only by models that can see images.
-          </p>
-        )}
-      </details>
-    </>
+    <details className="work-models" open={own.length > 0 || undefined}>
+      <summary>A model for each kind of work</summary>
+      {BRAIN_WORK.map((w) => (
+        <WorkRow
+          key={`${w} ${o.agent}`}
+          brain={brain}
+          work={w}
+          listed={listed}
+        />
+      ))}
+      {botAgentOf(workModel(o, 'pictures')) === 'opencode' && (
+        <p className="muted small">
+          Pictures are read only by models that can see images.
+        </p>
+      )}
+    </details>
   );
 }
