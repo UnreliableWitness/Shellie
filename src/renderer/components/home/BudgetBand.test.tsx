@@ -30,7 +30,6 @@ const view = (o: Partial<BudgetView> = {}): BudgetView => ({
   todayAllowanceEur: 20,
   weekEur: 71,
   outsideShare: 0.38,
-  notCounted: [],
   unpriced: [],
   sources: { claudeCode: true, openCode: true },
   scanned: true,
@@ -133,28 +132,15 @@ describe('BudgetBand', () => {
     ).toBeTruthy();
   });
 
-  it('lists usage in no budget and unpriced usage', async () => {
+  it('lists unpriced usage', async () => {
     installFakeApi({
       'budget:get': () =>
         view({
-          notCounted: [
-            {
-              model: 'gpt-claude-ish',
-              provider: 'openai',
-              requests: 1,
-              tokens: 10,
-            },
-          ],
           unpriced: [{ model: 'claude-mystery-9', tokens: 2_000, requests: 2 }],
         }),
     });
     render(<BudgetBand vendor="claude" />);
-    expect(
-      await screen.findByText(
-        'Not in a budget: gpt-claude-ish via OpenAI, 1 requests',
-      ),
-    ).toBeTruthy();
-    const line = screen.getByText(
+    const line = await screen.findByText(
       'Not in the total: no price for claude-mystery-9 (2k tokens)',
     );
     expect(line).toHaveClass('budget-warn');

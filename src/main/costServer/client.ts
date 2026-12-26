@@ -30,7 +30,12 @@ const HelloSchema = z.object({
   server: z.literal('shellie-cost'),
   developer: z.object({
     email: z.string(),
-    budgets: z.object({ claude: Budget, copilot: Budget }),
+    budgets: z.object({
+      claude: Budget,
+      copilot: Budget,
+      openai: Budget.optional(),
+      other: Budget.optional(),
+    }),
   }),
 });
 const RecordsSchema = z.object({

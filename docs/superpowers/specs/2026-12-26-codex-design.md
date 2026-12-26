@@ -1,6 +1,6 @@
 # Codex CLI in Shellie: design
 
-2026-12-26. Status: draft, for the owner to approve. Nothing of it is built.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Nothing of it is built yet.
 
 ## Why
 
@@ -16,7 +16,6 @@ Shellie's two selling points, in the owner's words: "our superpower is invoicing
 ## Not now
 
 - Bots, dreams, brain work and pull request texts on Codex. Those run without a person, and their limits must be proven first.
-- A monthly budget for Codex (see question 2).
 
 **It has failed if** an hour or a euro of Codex work is missing from an invoice without anyone being told, or if Shellie changes a person's own Codex settings.
 
@@ -46,7 +45,7 @@ The session file's format is not documented as stable by OpenAI.
 2. *Telemetry to Shellie's receiver.* Documented, but only for tabs Shellie starts, and lost while Shellie is closed.
 
 **Briefing.**
-1. *A settings file per task in the Codex folder, `shellie-<task>.config.toml`, with `--profile`* (chosen). The way Codex points to. It adds files to a folder that is the person's, so Shellie removes them at Finish and touches no other file there. A person who uses a profile of their own needs a choice: see question 3.
+1. *A settings file per task in the Codex folder, `shellie-<task>.config.toml`, with `--profile`* (chosen). The way Codex points to. It adds files to a folder that is the person's, so Shellie removes them at Finish and touches no other file there. A person who uses a profile of their own needs a choice: see question 2.
 2. *`-c` flags.* No files, but deprecated, and long texts on a Windows command line are fragile.
 3. *A `CODEX_HOME` of Shellie's own.* Clean, but the person would have to sign in again and would lose their own settings.
 
@@ -93,8 +92,11 @@ A is useful alone, because it already completes the invoice.
 - Windows: the signal, the denied files and the session folder. None of this was tried there.
 - Codex's shared background server: in the trial it did not get in the way, but it was not tried with several tabs.
 
-## Questions for the owner
+## Decided (owner, 2026-12-26)
+
+Codex gets a monthly budget, like every agent: "I want a monthly budget on all the harnesses". It is part of `2026-12-26-budgets-share-the-work-design.md`, whose first release comes before Codex.
+
+## Questions, answered "Yes to all" by the owner on 2026-12-26
 
 1. **What does Codex on a ChatGPT plan cost the customer?** Proposal: OpenAI's list price per token, as Shellie already does for a Claude subscription, so all agents are counted the same way.
-2. **A monthly budget for Codex now?** Proposal: no. Its cost shows everywhere, and a third budget follows when somebody asks.
-3. **A small file per task in the person's Codex folder, removed at Finish: is that all right?** Proposal: yes. Someone who sets a Codex profile of their own in the repository's start command keeps it, and then that tab gets no briefing.
+2. **A small file per task in the person's Codex folder, removed at Finish: is that all right?** Proposal: yes. Someone who sets a Codex profile of their own in the repository's start command keeps it, and then that tab gets no briefing.

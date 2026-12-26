@@ -246,7 +246,13 @@ import {
   readMiacWindowsKey,
   type TokenMigration,
 } from './main/migrate/tokens';
-import { budgetMonth, dayKey, VENDORS, type Vendor } from './shared/budget';
+import {
+  budgetMonth,
+  BUDGETS,
+  dayKey,
+  VENDORS,
+  type Vendor,
+} from './shared/budget';
 import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
@@ -1455,12 +1461,10 @@ async function boot(): Promise<void> {
     // With a cost server, its tier for the developer sets each budget's amount and start day.
     const budgetSettings = (v: Vendor) =>
       effectiveBudget(
-        v === 'claude'
-          ? settings.get().claudeBudget
-          : settings.get().copilotBudget,
+        settings.get()[BUDGETS[v].settingsKey],
         costServer.budgets?.[v] ?? null,
       );
-    // First reads go back to the start of the earlier of the two budgets' previous months.
+    // First reads go back to the start of the earliest of the budgets' previous months.
     const budgetSince = Math.min(
       ...VENDORS.map((v) =>
         budgetMonth(

@@ -35,6 +35,7 @@ import { activeHome, activeWorkspaces } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
 import { statusText } from '../connectionStatus';
 import { eur, plural } from '../format';
+import { NavBudgets } from './budget/NavBudgets';
 import { JoinCard } from './brain/JoinCard';
 import { useProjectBrains } from '../hooks/useProjectBrains';
 import { useSignals } from '../hooks/useTaskSignals';
@@ -934,6 +935,7 @@ export function TaskNav() {
         </div>
       </div>
       <div className="leftnav-foot">
+        <NavBudgets rail={rail} />
         <NavItem
           icon={<Settings20Regular aria-hidden="true" />}
           label="Settings"

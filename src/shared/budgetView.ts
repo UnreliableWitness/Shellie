@@ -6,6 +6,7 @@ import {
   budgetMonth,
   dayKey,
   tokensOf,
+  vendorOf,
 } from './budget';
 
 type ModelTotal = {
@@ -50,13 +51,6 @@ export type BudgetView = {
   weekEur: number;
   /** Share of spentEur spent outside Shellie, 0-1. */
   outsideShare: number;
-  /** Usage in no budget (no vendor), by provider and model. */
-  notCounted: {
-    model: string;
-    provider: string;
-    requests: number;
-    tokens: number;
-  }[];
   unpriced: { model: string; tokens: number; requests: number }[];
   sources: { claudeCode: boolean; openCode: boolean };
   /** False until the first read of the usage sources has finished. */
@@ -68,7 +62,7 @@ const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export function budgetView(input: {
   days: Record<string, BudgetRow[]>;
-  /** The budget to show: its rows are counted; rows of no vendor are listed as not counted, the other vendor's rows are left out. */
+  /** The budget to show: only its rows are counted. */
   vendor: Vendor;
   settings: BudgetSettings;
   now: Date;
@@ -90,10 +84,6 @@ export function budgetView(input: {
   const weekFrom = dayKey(weekStart);
 
   const models = new Map<string, ModelTotal>();
-  const notCounted = new Map<
-    string,
-    { model: string; provider: string; requests: number; tokens: number }
-  >();
   const unpriced = new Map<
     string,
     { model: string; tokens: number; requests: number }
@@ -111,21 +101,8 @@ export function budgetView(input: {
     for (const row of input.days[day] ?? []) {
       const tokens = tokensOf(row);
       const model = label(row.model);
-      if (row.vendor !== input.vendor) {
-        // Another vendor's usage has its own band; only usage in no budget is listed.
-        if (row.vendor !== null) continue;
-        const k = `${row.provider}|${model}`;
-        const e = notCounted.get(k) ?? {
-          model,
-          provider: row.provider,
-          requests: 0,
-          tokens: 0,
-        };
-        e.requests += row.requests;
-        e.tokens += tokens;
-        notCounted.set(k, e);
-        continue;
-      }
+      // Another budget's usage has its own band.
+      if (vendorOf(row) !== input.vendor) continue;
       if (row.costEur === null) {
         const e = unpriced.get(model) ?? {
           model,
@@ -235,7 +212,6 @@ export function budgetView(input: {
     todayAllowanceEur,
     weekEur: current ? sumDays(weekFrom) : 0,
     outsideShare: spent > 0 ? outside / spent : 0,
-    notCounted: [...notCounted.values()],
     unpriced: [...unpriced.values()],
     sources: input.sources,
     scanned: input.scanned ?? true,

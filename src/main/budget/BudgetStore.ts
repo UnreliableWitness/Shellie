@@ -8,7 +8,12 @@ import type {
 } from '../../shared/budget';
 import { priceBook } from '../pricing/priceBook';
 import { normalizeModel, round6 } from '../pricing/RateTable';
-import { budgetMonth, dayKey, saysMore, vendorOf } from '../../shared/budget';
+import {
+  budgetMonth,
+  dayKey,
+  saysMore,
+  storedVendorOf,
+} from '../../shared/budget';
 import type { Rate } from '../../shared/usage';
 import { priceRecord } from '../ledger/price';
 import { JsonFileStore } from '../usage/JsonFileStore';
@@ -221,7 +226,7 @@ export function priceTokens(
 /** A pass changes budget.json (megabytes) every 30 s while any agent works; it is written at most this often. */
 const WRITE_WITHIN_MS = 2 * 60_000;
 
-/** The month rollup behind the budget bands: one row per day × tool × model × provider × vendor × in Shellie × fast. Every request is kept; rows with a vendor count against that budget. */
+/** The month rollup behind the budget bands: one row per day × tool × model × provider × vendor × in Shellie × fast. Every request is kept, and counts in one budget (`vendorOf`). */
 export class BudgetStore {
   private readonly store: JsonFileStore<BudgetFile>;
   /** The person's prices or euro rate changed: the next pass prices again (unpriced rows; this month's euros). */
@@ -360,7 +365,7 @@ export class BudgetStore {
             tool: rec.tool,
             model: rec.model,
             provider: rec.provider,
-            vendor: vendorOf(rec),
+            vendor: storedVendorOf(rec),
             inShellie: input.inShellie(rec),
             fast: rec.fast,
           };

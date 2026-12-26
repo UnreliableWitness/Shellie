@@ -1,6 +1,5 @@
 import { formatDuration } from '../../../shared/time';
 import { HelpTip } from '../ui/HelpTip';
-import { useBudget } from '../../hooks/useBudget';
 import { eur } from '../../format';
 import type { HomeStats } from '../../../shared/home';
 import { forecastWords } from '../cost/unattendedWords';
@@ -16,27 +15,10 @@ import { navLine, waitingCount } from '../dreams/dreamWords';
 import { plural } from '../../../shared/text';
 import { hasSprints } from '../../../shared/trackers';
 
-const VENDORS = [
-  { vendor: 'claude', name: 'Claude budget' },
-  { vendor: 'copilot', name: 'Copilot budget' },
-] as const;
-
-/** This month's budget per vendor, kept up to date (`budget:changed`); a vendor with no budget set is left out. */
-function useBudgets(): { name: string; pct: number }[] {
-  const views = [useBudget('claude', 0), useBudget('copilot', 0)];
-  return VENDORS.flatMap(({ name }, i) => {
-    const v = views[i];
-    return v && v.budgetEur
-      ? [{ name, pct: Math.round((v.spentEur / v.budgetEur) * 100) }]
-      : [];
-  });
-}
-
-/** Home's side column: the month's AI cost and budgets, today's time, and the places, each one click from its page. */
+/** Home's side column: the month's AI cost, today's time, and the places, each one click from its page. */
 export function HomeSide({ today }: { today: HomeStats | null }) {
   const go = useStore((s) => s.go);
   const month = useHomeStats('month');
-  const budgets = useBudgets();
   const unattended = useUnattended();
   const connection = useStore(activeConnection);
   const sprint = useStore((s) =>
@@ -172,42 +154,6 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
               </HelpTip>
             </p>
           )}
-        {budgets.map((b) => (
-          <div key={b.name} className="home-side-budget">
-            <div className="home-side-budget-line small">
-              <span>{b.name}</span>
-              <span
-                className={
-                  b.pct > 100
-                    ? 'text-red mono'
-                    : b.pct > 90
-                      ? 'text-warn mono'
-                      : 'mono'
-                }
-              >
-                {`${b.pct}%`}
-              </span>
-            </div>
-            <div
-              role="meter"
-              aria-label={b.name}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(100, b.pct)}
-              aria-valuetext={`${b.pct}% of the budget`}
-              className={
-                b.pct > 100 ? 'home-side-bar is-over' : 'home-side-bar'
-              }
-            >
-              <div style={{ width: `${Math.min(100, b.pct)}%` }} />
-            </div>
-          </div>
-        ))}
-        {budgets.length > 0 && (
-          <p className="muted small home-side-note">
-            Budgets count all use in their own month, outside Shellie too
-          </p>
-        )}
       </section>
       <section aria-label="Time today" className="home-side-card">
         <div className="home-side-head">

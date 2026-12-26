@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { budgetMonth, dayKey, tokensOf, vendorOf } from './budget';
+import {
+  budgetMonth,
+  BUDGETS,
+  dayKey,
+  storedVendorOf,
+  tokensOf,
+  vendorOf,
+  VENDORS,
+} from './budget';
 
 describe('dayKey', () => {
   it('uses local dates', () =>
@@ -41,7 +49,7 @@ describe('tokensOf', () => {
 });
 
 describe('vendorOf', () => {
-  it('puts Claude Code and Anthropic OpenCode on Claude, Copilot CLI and Copilot OpenCode on Copilot, the rest nowhere', () => {
+  it('puts Claude Code and Anthropic OpenCode on Claude, Copilot CLI and Copilot OpenCode on Copilot, OpenAI on OpenAI, the rest on Other', () => {
     expect(vendorOf({ tool: 'claude-code', provider: 'anthropic' })).toBe(
       'claude',
     );
@@ -54,6 +62,26 @@ describe('vendorOf', () => {
     expect(vendorOf({ tool: 'opencode', provider: 'github-copilot' })).toBe(
       'copilot',
     );
-    expect(vendorOf({ tool: 'opencode', provider: 'openai' })).toBeNull();
+    expect(vendorOf({ tool: 'opencode', provider: 'openai' })).toBe('openai');
+    expect(vendorOf({ tool: 'opencode', provider: 'zai' })).toBe('other');
+    expect(vendorOf({ tool: 'opencode', provider: '' })).toBe('other');
+  });
+});
+
+describe('storedVendorOf', () => {
+  it('writes only what an older Shellie and the cost server know', () => {
+    const of = (provider: string) =>
+      storedVendorOf({ tool: 'opencode', provider });
+    expect(of('anthropic')).toBe('claude');
+    expect(of('github-copilot')).toBe('copilot');
+    expect(of('openai')).toBeNull();
+    expect(of('zai')).toBeNull();
+  });
+});
+
+describe('BUDGETS', () => {
+  it('has a card per budget, each with its own amount in the settings', () => {
+    expect(VENDORS).toEqual(['claude', 'copilot', 'openai', 'other']);
+    expect(new Set(VENDORS.map((v) => BUDGETS[v].settingsKey)).size).toBe(4);
   });
 });

@@ -1,4 +1,4 @@
-import type { BudgetTokens, BudgetTool, Vendor } from './budget';
+import type { BudgetTokens, BudgetTool, StoredVendor } from './budget';
 
 /** Where a request's cost belongs. `organization` is the connection's organizationUrl. */
 export type Attribution =
@@ -66,7 +66,8 @@ export type CostRecord = BudgetTokens & {
   id: string;
   tool: BudgetTool;
   provider: string;
-  vendor: Vendor | null;
+  /** As stored and sent; the budget it counts against is `vendorOf`. */
+  vendor: StoredVendor;
   model: string;
   modelLabel: string;
   at: string;

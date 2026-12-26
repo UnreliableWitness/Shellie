@@ -519,6 +519,16 @@ describe('SettingsScreen', () => {
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },
       },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
       sendTelemetry: true,
       terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
@@ -584,6 +594,16 @@ describe('SettingsScreen', () => {
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },
       },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
       sendTelemetry: true,
       terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
@@ -625,6 +645,16 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       copilotBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
         monthlyEur: null,
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },
@@ -691,6 +721,16 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       copilotBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      openaiBudget: {
+        monthlyEur: null,
+        monthStartDay: 1,
+        alerts: { at80: true, forecastOver: true, at100: true },
+      },
+      otherBudget: {
         monthlyEur: null,
         monthStartDay: 1,
         alerts: { at80: true, forecastOver: true, at100: true },

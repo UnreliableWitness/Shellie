@@ -3,7 +3,7 @@ import type { AgentTool } from './agentTools';
 import { dayKey } from './time';
 
 export const BudgetSettingsSchema = z.object({
-  /** The monthly budget in EUR (Claude or Copilot); null means no budget (spend shown, no alerts). */
+  /** The monthly budget in EUR; null means no budget (spend shown, no alerts). */
   monthlyEur: z.number().positive().nullable(),
   /** Day of the month the budget resets on (1-28). */
   monthStartDay: z.number().int().min(1).max(28),
@@ -22,20 +22,78 @@ export const defaultBudgetSettings = (): BudgetSettings => ({
 
 export type BudgetTool = AgentTool;
 
-/** Which budget a request counts against. */
-export type Vendor = 'claude' | 'copilot';
-export const VENDORS: readonly Vendor[] = ['claude', 'copilot'];
+/** What the app says about one monthly budget. */
+type BudgetCard = {
+  name: string;
+  settingsKey:
+    | 'claudeBudget'
+    | 'copilotBudget'
+    | 'openaiBudget'
+    | 'otherBudget';
+  /** What counts in it, after "the spend of". */
+  counts: string;
+  /** What its figures are based on. */
+  info: string;
+};
 
-/** Claude: Claude Code, or OpenCode through Anthropic. Copilot: Copilot CLI, or OpenCode through GitHub Copilot. Anything else is in no budget. */
-export function vendorOf(r: {
-  tool: BudgetTool;
-  provider: string;
-}): Vendor | null {
+/**
+ * One card per monthly budget: a budget belongs to who sends the bill, not to the agent, because OpenCode can spend
+ * from any of them.
+ */
+export const BUDGETS = {
+  claude: {
+    name: 'Claude',
+    settingsKey: 'claudeBudget',
+    counts: 'Claude Code and OpenCode (Anthropic)',
+    info: "Estimated at Anthropic API list prices in EUR. Your company's invoice may differ. Claude models through GitHub Copilot count in the Copilot budget.",
+  },
+  copilot: {
+    name: 'Copilot',
+    settingsKey: 'copilotBudget',
+    counts:
+      'Copilot CLI and OpenCode (GitHub Copilot), Claude models used through Copilot included,',
+    info: "Estimated at GitHub Copilot list prices in EUR. Credits included with your seat aren't subtracted.",
+  },
+  openai: {
+    name: 'OpenAI',
+    settingsKey: 'openaiBudget',
+    counts: 'OpenCode (OpenAI)',
+    info: "Estimated at OpenAI API list prices in EUR. Your company's invoice may differ. OpenAI models through GitHub Copilot count in the Copilot budget.",
+  },
+  other: {
+    name: 'Other',
+    settingsKey: 'otherBudget',
+    counts: 'OpenCode through every other provider',
+    info: 'Estimated at list prices in EUR, or at the prices you set yourself. A model without a price is not in the total.',
+  },
+} as const satisfies Record<string, BudgetCard>;
+
+/** Which budget a request counts against. */
+export type Vendor = keyof typeof BUDGETS;
+export const VENDORS = Object.keys(BUDGETS) as readonly Vendor[];
+
+type Paid = { tool: BudgetTool; provider: string };
+
+/** The budget a request is in: each is in exactly one. */
+export function vendorOf(r: Paid): Vendor {
   if (r.tool === 'claude-code') return 'claude';
   if (r.tool === 'copilot-cli') return 'copilot';
   if (r.provider === 'anthropic') return 'claude';
   if (r.provider === 'github-copilot') return 'copilot';
-  return null;
+  if (r.provider === 'openai') return 'openai';
+  return 'other';
+}
+
+/** The vendor as it is written to files and sent to the cost server. */
+export type StoredVendor = 'claude' | 'copilot' | null;
+
+/**
+ * Null for the budgets that came later (2026-12-26): an older Shellie cannot read a file that names them, and a
+ * changed record would be sent to the cost server again. Read a budget with `vendorOf`, never from this.
+ */
+export function storedVendorOf(r: Paid): StoredVendor {
+  const v = vendorOf(r);
+  return v === 'claude' || v === 'copilot' ? v : null;
 }
 
 export type BudgetTokens = {
@@ -71,8 +129,8 @@ export type BudgetRow = BudgetTokens & {
   tool: BudgetTool;
   model: string;
   provider: string;
-  /** The budget the row counts against; null is in no budget. */
-  vendor: Vendor | null;
+  /** As stored; the budget it counts against is `vendorOf`. */
+  vendor: StoredVendor;
   inShellie: boolean;
   requests: number;
   fast: boolean;

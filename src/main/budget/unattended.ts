@@ -165,7 +165,12 @@ export function createUnattended(d: {
       now: d.now?.() ?? new Date(),
       records: d.records(),
       ...(buildOf && { isBuild: (r) => buildOf(r) !== null }),
-      budgets: { claude: of('claude'), copilot: of('copilot') },
+      budgets: {
+        claude: of('claude'),
+        copilot: of('copilot'),
+        openai: of('openai'),
+        other: of('other'),
+      },
       limits,
       botsTogether: computerLimitOf(d.bots()),
     });
