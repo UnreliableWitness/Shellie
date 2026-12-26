@@ -51,6 +51,29 @@ describe('activityRows', () => {
     ]);
   });
 
+  it('shows background work only while a monthly budget holds it, and says until when', () => {
+    const tidy = (id: string, waitsFor?: 'budget' | 'today' | 'limit') =>
+      brainJob({
+        id,
+        kind: 'tidy',
+        source: null,
+        status: 'queued',
+        background: true,
+        ...(waitsFor ? { waitsFor } : {}),
+      });
+    const rows = activityRows(
+      [tidy('a'), tidy('b', 'today'), tidy('c', 'budget'), tidy('d', 'limit')],
+      [],
+      null,
+    );
+    expect(
+      Object.fromEntries(rows.map((r) => [r.key, r.reason?.text])),
+    ).toEqual({
+      b: 'waits until tomorrow: today’s share of the monthly budget is used',
+      c: 'waits: monthly budget used up',
+    });
+  });
+
   it('a file put in by hand needs you, with no job', () => {
     const rows = activityRows(
       [],

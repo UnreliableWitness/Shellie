@@ -1,5 +1,9 @@
 import { BUDGETS } from '../../../shared/budget';
-import type { UnattendedView, UsedUpBudget } from '../../../shared/unattended';
+import {
+  type UnattendedView,
+  type UsedUpBudget,
+  vendorOfModel,
+} from '../../../shared/unattended';
 import { eur } from '../../format';
 
 /** "31 Dec". */
@@ -48,3 +52,9 @@ export const usedUpWords = (b: UsedUpBudget): string =>
   b.goesOn
     ? `The ${BUDGETS[b.vendor].name} budget is used up. Unattended work goes on until ${shortDay(b.nextDay)}, because you let it.`
     : `The ${BUDGETS[b.vendor].name} budget is used up, so unattended work on it waits until ${shortDay(b.nextDay)}.`;
+
+/** The monthly budget a model is paid from, by name when that is known. */
+export const budgetName = (model: string | null): string => {
+  const v = vendorOfModel(model);
+  return v ? `${BUDGETS[v].name} budget` : 'monthly budget';
+};

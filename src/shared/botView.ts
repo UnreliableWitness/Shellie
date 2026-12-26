@@ -53,6 +53,8 @@ export type BotHold =
   | 'no-price'
   | 'bot-limit'
   | 'budget'
+  /** Today's share of the monthly budget is used: it goes on tomorrow. */
+  | 'budget-today'
   | 'repository-unread';
 
 /** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */

@@ -38,7 +38,7 @@ type BudgetServiceDeps = {
   now?: () => Date;
   changed: () => void;
   notify: (n: { title: string; body: string }) => void;
-  telemetry?: (vendor: Vendor, kind: AlertKind) => void;
+  telemetry?: (vendor: Vendor, kind: AlertKind | 'today') => void;
 };
 
 const label = modelLabeler(OFFICIAL_RATES);
@@ -122,6 +122,18 @@ export class BudgetService {
         });
         this.d.telemetry?.(vendor, kind);
       }
+    }
+    const today = dayKey(now);
+    for (const vendor of VENDORS) {
+      if (!this.d.settings(vendor).alerts.at100) continue;
+      const b = budgetToday(vendor, this.view(vendor, 0), true);
+      if (!b?.holds || !(await this.d.store.markShareUsed(vendor, today)))
+        continue;
+      this.d.notify({
+        title: `${BUDGETS[vendor].name} budget: today’s share is used`,
+        body: `${eur(b.todayEur)} of ${eur(b.shareEur)} spent today. Bots, dreams and the brain’s own jobs on it wait until tomorrow. What you start yourself still runs.`,
+      });
+      this.d.telemetry?.(vendor, 'today');
     }
     // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
     const newDay = this.day !== dayKey(now);

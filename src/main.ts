@@ -1654,7 +1654,7 @@ async function boot(): Promise<void> {
         }
       );
     };
-    // A used-up monthly budget stops what nobody asked for.
+    // A used-up monthly budget, or today's share of it, stops what nobody asked for.
     const brake = createBrake({
       view: (v) => budget.view(v, 0),
       company: companyBudget,
@@ -1663,7 +1663,7 @@ async function boot(): Promise<void> {
         save: (budgetGoOn) => settings.update((c) => ({ ...c, budgetGoOn })),
       },
     });
-    const budgetUsedUp = (model: string | null) =>
+    const budgetStops = (model: string | null) =>
       brake.stops(vendorOfModel(model));
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
@@ -2039,9 +2039,9 @@ async function boot(): Promise<void> {
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
       asleep: (id) => brains.get(id)?.archived ?? true,
-      budgetUsedUp: (id, work) => {
+      budgetStops: (id, work) => {
         const b = brains.get(id);
-        return b ? budgetUsedUp(workModel(b.options, work)) : false;
+        return b ? budgetStops(workModel(b.options, work)) : null;
       },
       discard: async (id) => {
         await ontologyHooks.discard(id);
@@ -3521,7 +3521,7 @@ async function boot(): Promise<void> {
         run: agents.run,
         reader: openCodeSessions,
         limit: dreamLimit,
-        budgetUsedUp,
+        budgetStops,
         dreamsWith,
         onUsed: dreamUsed,
         dreamsDir,
@@ -3581,7 +3581,7 @@ async function boot(): Promise<void> {
         },
         configBase,
         models: dreamModels,
-        budgetUsedUp,
+        budgetStops,
         onBattery: () => powerMonitor.isOnBatteryPower(),
         agentWorking: () =>
           taskAgentWorking(

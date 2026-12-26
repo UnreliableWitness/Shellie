@@ -47,6 +47,8 @@ export type BudgetView = {
   todayEur: number;
   /** What is left of the budget at the start of today, spread over the days left including today. Null without a budget or for a past month. */
   todayAllowanceEur: number | null;
+  /** Unattended work waits once today's share is used. */
+  spread: boolean;
   /** Sums only days inside the budget month. */
   weekEur: number;
   /** Share of spentEur spent outside Shellie, 0-1. */
@@ -210,6 +212,7 @@ export function budgetView(input: {
       .sort((a, b) => b.costEur - a.costEur),
     todayEur,
     todayAllowanceEur,
+    spread: settings.spread !== false,
     weekEur: current ? sumDays(weekFrom) : 0,
     outsideShare: spent > 0 ? outside / spent : 0,
     unpriced: [...unpriced.values()],

@@ -21,10 +21,19 @@ export type BudgetToday = {
    * used. `used`: all of it, and tomorrow has a new one. `over`: the month's budget is used up.
    */
   state: 'reading' | 'room' | 'low' | 'used' | 'over';
+  /** Unattended work paid from it waits until tomorrow. */
+  holds: boolean;
 };
 
 /** Less than this shows as €0.00. */
 const HALF_A_CENT = 0.005;
+
+/** Nothing is left of today's share. False without a budget. */
+export const shareIsUsed = (
+  v: Pick<BudgetView, 'todayAllowanceEur' | 'todayEur'>,
+): boolean =>
+  v.todayAllowanceEur !== null &&
+  v.todayAllowanceEur - v.todayEur < HALF_A_CENT;
 
 /** Null for a budget without an amount. */
 export function budgetToday(
@@ -36,6 +45,15 @@ export function budgetToday(
   if (view.budgetEur === null || view.todayAllowanceEur === null) return null;
   const shareEur = view.todayAllowanceEur;
   const leftEur = Math.max(0, shareEur - view.todayEur);
+  const state = !read
+    ? 'reading'
+    : view.spentEur >= view.budgetEur
+      ? 'over'
+      : shareIsUsed(view)
+        ? 'used'
+        : view.todayEur >= shareEur * 0.8
+          ? 'low'
+          : 'room';
   return {
     vendor,
     budgetEur: view.budgetEur,
@@ -45,14 +63,7 @@ export function budgetToday(
     todayEur: view.todayEur,
     leftEur,
     unpriced: view.unpriced.length > 0,
-    state: !read
-      ? 'reading'
-      : view.spentEur >= view.budgetEur
-        ? 'over'
-        : leftEur < HALF_A_CENT
-          ? 'used'
-          : view.todayEur >= shareEur * 0.8
-            ? 'low'
-            : 'room',
+    state,
+    holds: state === 'used' && view.spread === true,
   };
 }

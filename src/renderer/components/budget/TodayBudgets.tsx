@@ -58,6 +58,12 @@ function Row({ budget: b }: { budget: BudgetToday }) {
             {`month ${eur(b.spentEur)} of ${eur(b.budgetEur)}`}
             {b.forecastEur !== null && `, on pace for ${eur(b.forecastEur)}`}
           </span>
+          {b.holds && (
+            <span className="today-budget-note muted small">
+              Bots, dreams and the brain&rsquo;s own jobs on it wait until
+              tomorrow.
+            </span>
+          )}
           {b.unpriced && (
             <span className="today-budget-note muted small">
               Some use has no price, so more is used.
@@ -101,8 +107,9 @@ export function TodayBudgets() {
             </p>
             <p>
               All use on this computer counts, your own tasks and use outside
-              Shellie too, at the prices the Cost page uses. Nothing you start
-              yourself is stopped by it.
+              Shellie too, at the prices the Cost page uses. Once it is used,
+              unattended work waits until tomorrow. Nothing you start yourself
+              is stopped by it.
             </p>
           </HelpTip>
           <button type="button" className="link" onClick={open(settings)}>

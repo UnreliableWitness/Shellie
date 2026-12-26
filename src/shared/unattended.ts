@@ -15,6 +15,9 @@ export function vendorOfModel(model: string | null): Vendor | null {
   return vendorOf({ tool: 'opencode', provider: model.split('/')[0]! });
 }
 
+/** Why unattended work may not start: its monthly budget is used up, or today's share of it. */
+export type BudgetStop = 'month' | 'today';
+
 /** A monthly budget that is used up. */
 export type UsedUpBudget = {
   vendor: Vendor;

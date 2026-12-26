@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AgentTool } from '../../shared/agentTools';
 import type {
   AlertKind,
+  Vendor,
   BudgetRecord,
   BudgetRow,
   BudgetTokens,
@@ -499,5 +500,20 @@ export class BudgetStore {
       const list = (f.alerts[monthKey] ??= []);
       if (!list.includes(kind)) list.push(kind);
     });
+  }
+
+  /**
+   * Keeps that the notice of the day's used-up share was given; false when it was before. Kept among the months'
+   * alerts, because an older Shellie reads no other kind.
+   */
+  async markShareUsed(vendor: Vendor, day: string): Promise<boolean> {
+    const mine = `${vendor}:today:`;
+    if (this.value.alerts[mine + day]) return false;
+    await this.store.update((f) => {
+      for (const k of Object.keys(f.alerts))
+        if (k.startsWith(mine)) delete f.alerts[k];
+      f.alerts[mine + day] = ['at100'];
+    });
+    return true;
   }
 }

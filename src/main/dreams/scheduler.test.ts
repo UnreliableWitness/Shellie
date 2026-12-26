@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BudgetStop } from '../../shared/unattended';
 import type {
   DreamResult,
   DreamingAll,
@@ -623,11 +624,14 @@ describe('the dream scheduler', () => {
   });
 
   it('a used-up monthly budget stops what starts by itself, not Dream now', async () => {
-    const budgetUsedUp = vi.fn(() => true);
-    start({ budgetUsedUp });
+    const budgetStops = vi.fn((): BudgetStop | null => 'month');
+    start({ budgetStops });
     await tick();
     expect(scheduler!.status(P).wait).toBe('budget');
-    expect(budgetUsedUp).toHaveBeenCalledWith(MODEL);
+    expect(budgetStops).toHaveBeenCalledWith(MODEL);
+    budgetStops.mockReturnValue('today');
+    await tick();
+    expect(scheduler!.status(P).wait).toBe('budget-today');
     expect(fake.calls).toEqual([]);
     expect(await scheduler!.dreamNow(REPO.id)).toEqual({ started: true });
   });

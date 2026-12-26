@@ -121,6 +121,7 @@ const defaults: FakeHandlers = {
     models: [],
     todayEur: 0,
     todayAllowanceEur: null,
+    spread: true,
     weekEur: 0,
     outsideShare: 0,
     unpriced: [],

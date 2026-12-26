@@ -17,6 +17,7 @@ const HOLD_SAYS: Record<NonNullable<BotCard['hold']>['why'], string | null> = {
   'no-price': 'Your limit is in euros and Shellie has no price for this model.',
   'bot-limit': null,
   budget: null,
+  'budget-today': null,
   'repository-unread': null,
 };
 
