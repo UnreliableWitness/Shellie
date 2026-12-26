@@ -56,6 +56,7 @@ import {
   wayPageState,
   type LearnedWork,
 } from './store';
+import { exampleIn } from './examples';
 import { waysProps, type createWaysHooks } from './waysHooks';
 import {
   stagedKey,
@@ -77,6 +78,7 @@ const WordsSchema = z.object({
   steps: z.array(WayStepSchema),
   ends: z.string(),
   moment: WayMomentSchema.nullable().optional(),
+  example: z.string().nullable().optional(),
 });
 const KeepSchema = z.array(
   z.object({ id: z.string(), way: z.unknown().optional() }),
@@ -400,7 +402,16 @@ export function createWaysActions(
       } as const;
       // Only skills that know them are told.
       const notWanted = signalsReady(b) ? d.queue.notWanted(b.id).length : 0;
-      return { ready: true, ways, training, staged, week, notWanted };
+      const ours = new Set(d.reposOf(b));
+      const dirs = d.repos().flatMap((r) => (ours.has(r.id) ? [r.path] : []));
+      const rows = await Promise.all(
+        ways.map(async (w) =>
+          w.example && (await exampleIn(dirs, w.example)) === null
+            ? { ...w, exampleGone: true as const }
+            : w,
+        ),
+      );
+      return { ready: true, ways: rows, training, staged, week, notWanted };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
@@ -603,7 +614,10 @@ export function createWaysActions(
             if (known === null) same.set(words, key);
             const setBy =
               sent && !isAgents(sent, w) ? { setBy: 'person' as const } : {};
-            return [{ known, key, when, steps, ends, moment, ...setBy }];
+            const example = sent?.example;
+            return [
+              { known, key, when, steps, ends, moment, example, ...setBy },
+            ];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });

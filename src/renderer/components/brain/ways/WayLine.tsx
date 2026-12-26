@@ -162,6 +162,13 @@ export const WayLine = memo(function WayLine({
               {way.moment && way.state !== 'removed' && (
                 <p>{`Agents get it at this moment: ${MOMENT_WORDS[way.moment].toLowerCase()}.`}</p>
               )}
+              {way.example && way.state !== 'removed' && (
+                <p>
+                  A good example: <code>{way.example}</code>
+                  {way.exampleGone &&
+                    '. This file is not in the repositories on this computer, so agents do not get it. Choose another with Change.'}
+                </p>
+              )}
               {into && (
                 <p>
                   Folded into: <Worded text={whenLine(into)} />

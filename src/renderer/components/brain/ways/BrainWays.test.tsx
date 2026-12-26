@@ -460,6 +460,30 @@ describe('BrainWays: the ways', () => {
     ).toHaveTextContent('The brain is busy.');
   });
 
+  it('takes a good example by its path, and says when the file is gone', async () => {
+    const { args } = setup(
+      view({
+        ways: [way('mockup', { example: 'src/old.ts', exampleGone: true })],
+      }),
+      { 'brain:ways:save': () => undefined },
+    );
+    expect(await card('When it is mockup')).toHaveTextContent(
+      'A good example: src/old.ts. This file is not in the repositories on this computer, so agents do not get it.',
+    );
+    await press('When it is mockup', 'Change');
+    const field = screen.getByRole('textbox', {
+      name: 'A good example (optional)',
+    });
+    expect(field).toHaveValue('src/old.ts');
+    fireEvent.change(field, { target: { value: '../x.ts' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'src/new.ts' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(args('brain:ways:save')?.[2]).toMatchObject({
+      example: 'src/new.ts',
+    });
+  });
+
   it('changes the words of a way in place', async () => {
     const { args } = setup(view(), { 'brain:ways:save': () => undefined });
     await press('When it is mockup', 'Change');
@@ -480,6 +504,7 @@ describe('BrainWays: the ways', () => {
         when: 'a screen changes',
         ...steps('Make a mockup first.'),
         moment: null,
+        example: null,
       },
     ]);
     expect(
@@ -948,6 +973,7 @@ describe('BrainWays: the training', () => {
       steps: two,
       ends: 'It works',
       moment: null,
+      example: null,
     });
   });
 });
@@ -1071,6 +1097,7 @@ describe('BrainWays: a way as steps', () => {
         ],
         ends: 'the totals agree',
         moment: null,
+        example: null,
       },
     ]);
   });
@@ -1719,7 +1746,12 @@ describe('BrainWays: the look', () => {
           { id: 'n' },
           {
             id: 'y',
-            way: { when: 'it is y', ...steps('Mine.'), moment: null },
+            way: {
+              when: 'it is y',
+              ...steps('Mine.'),
+              moment: null,
+              example: null,
+            },
           },
         ],
         ['x'],
@@ -2055,7 +2087,17 @@ describe('BrainWays: the look', () => {
     expect(accepts(s)).toEqual([
       [
         'b1',
-        [{ id: 'q', way: { when: Q.when, ...steps('Second.'), moment: null } }],
+        [
+          {
+            id: 'q',
+            way: {
+              when: Q.when,
+              ...steps('Second.'),
+              moment: null,
+              example: null,
+            },
+          },
+        ],
         ['p'],
       ],
     ]);

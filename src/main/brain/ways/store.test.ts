@@ -991,6 +991,26 @@ describe('one way out of two', () => {
     });
   });
 
+  it('an example alone is no change of the words either, and is a file of a repository', async () => {
+    const { when, steps: had, ends } = (await way(A))!;
+    const save = (example: string | null | undefined) =>
+      saveWay(
+        git,
+        dir,
+        A,
+        { when, steps: had, ends, example },
+        { today: TODAY, at: NOW.at },
+      );
+    await save('`src\\orders\\a.test.ts`');
+    const now = { example: 'src/orders/a.test.ts', changed: null };
+    expect(await way(A)).toMatchObject({ ...now, setByPerson: false });
+    for (const bad of ['../x.ts', '/etc/passwd', '.env', 'a/.git/config'])
+      await expect(save(bad), bad).rejects.toThrow('by its path in it');
+    expect(await way(A)).toMatchObject(now);
+    await save(null);
+    expect(await way(A)).not.toHaveProperty('example');
+  });
+
   it('gives a moment to the ways that have none, in one commit', async () => {
     await setMoments(git, dir, new Map([[A, 'code']]));
     await setWay(git, dir, C, 'removed');

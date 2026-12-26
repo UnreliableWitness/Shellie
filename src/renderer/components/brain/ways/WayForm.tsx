@@ -281,6 +281,27 @@ export function WayForm({
           Add step
         </button>
       </div>
+      <div>
+        <label>
+          <span className="small muted">A good example (optional)</span>
+          <input
+            type="text"
+            data-at="example"
+            className="field"
+            placeholder="src/orders/orders.test.ts"
+            spellCheck={false}
+            value={draft.example}
+            onChange={(e) => onDraft({ example: e.currentTarget.value })}
+          />
+        </label>
+        <HelpTip label="A good example">
+          <p>
+            A file that shows how it should look, by its path in its repository.
+            Agents read it first and follow its shape. A task whose branch does
+            not have the file gets the way without it.
+          </p>
+        </HelpTip>
+      </div>
       {field('ends', 'Ends well when', draft.ends, WAY_LIMITS.ends, (ends) => ({
         ends,
       }))}
