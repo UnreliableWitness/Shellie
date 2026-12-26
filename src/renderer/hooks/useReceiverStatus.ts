@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { ReceiverStatus } from '../../shared/usage';
+import { captureOffText, type ReceiverStatus } from '../../shared/usage';
 import { api } from '../api';
 
 /**
  * The usage receiver's state: read once, then as main reports it (after a port change in Settings),
  * so what hangs on it goes without a restart. Null until the first reading arrives.
  */
-function useReceiverStatus(): ReceiverStatus | null {
+export function useReceiverStatus(): ReceiverStatus | null {
   const [status, setStatus] = useState<ReceiverStatus | null>(null);
   useEffect(() => {
     let live = true;
@@ -33,7 +33,7 @@ function useReceiverStatus(): ReceiverStatus | null {
 /** What to say while AI usage is not captured; null while the receiver listens or its state is not known. */
 function captureOffSentence(status: ReceiverStatus | null): string | null {
   if (!status || status.listening) return null;
-  return `AI usage capture is off: ${status.error ?? 'the usage receiver is not running'}. Pick another port in Settings › This computer.`;
+  return captureOffText(status.error);
 }
 
 /** The capture-off sentence for the receiver's current state. */

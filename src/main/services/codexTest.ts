@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import type { Platform } from '../platform/Platform';
-import { ExitError, type runWithInput } from './prSummary';
+import {
+  ExitError,
+  programMissing,
+  type runWithInput,
+  timedOut,
+} from './prSummary';
 
 export const CODEX_TEST_PROMPT = 'Reply with the single word: ok';
 const TIMEOUT_MS = 2 * 60_000;
@@ -70,15 +75,12 @@ export async function testCodexModel(
       ),
     );
   } catch (e) {
-    if (e instanceof ExitError)
-      return e.exitCode === 127
-        ? { message: 'Codex was not found' }
-        : (said(codexAnswer(e.stdout)) ?? silent);
+    if (programMissing(e)) return { message: 'Codex was not found' };
+    if (e instanceof ExitError) return said(codexAnswer(e.stdout)) ?? silent;
     return {
-      message:
-        e instanceof Error && e.message.startsWith('timed out')
-          ? 'The test timed out'
-          : 'Codex could not be started',
+      message: timedOut(e)
+        ? 'The test timed out'
+        : 'Codex could not be started',
     };
   }
 }

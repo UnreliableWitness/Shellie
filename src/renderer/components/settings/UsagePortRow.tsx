@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { ReceiverStatus } from '../../../shared/usage';
-import { defaultSettings } from '../../../shared/usage';
+import { useReceiverStatus } from '../../hooks/useReceiverStatus';
+import { defaultSettings, USAGE_PORT_SECTION } from '../../../shared/usage';
 import { api, saveSettings, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 import { SettingRow } from './SettingRow';
@@ -21,7 +21,7 @@ export function UsagePortRow() {
   const notify = useStore((s) => s.notify);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [savedPort, setSavedPort] = useState<number | null>(null);
-  const [status, setStatus] = useState<ReceiverStatus | null>(null);
+  const status = useReceiverStatus();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,18 +34,8 @@ export function UsagePortRow() {
         setSavedPort(s.receiverPort);
       }
     });
-    const load = () =>
-      api()
-        .invoke('usage:receiverStatus')
-        .then((r) => {
-          if (live) setStatus(r);
-        })
-        .catch(() => undefined);
-    void load();
-    const off = api().on('usage:receiverStatus', (r) => setStatus(r));
     return () => {
       live = false;
-      off();
     };
   }, [notify]);
 
@@ -83,7 +73,7 @@ export function UsagePortRow() {
 
   return (
     <SettingRow
-      id="user-cost-port"
+      id={USAGE_PORT_SECTION}
       category="This computer"
       title="Advanced: usage receiver port"
       description="The local port agents send their usage to (OpenTelemetry). Change it only when Shellie says it is in use."

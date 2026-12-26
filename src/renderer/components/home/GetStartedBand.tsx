@@ -20,10 +20,9 @@ export function useGetStarted(): boolean {
   );
 }
 
-/** Home's reminder of the unfinished first-run steps, until all are done or it is dismissed. */
+/** Home's reminder of the unfinished first-run steps, shown while there are some (`useGetStarted`). */
 export function GetStartedBand() {
   const notify = useStore((s) => s.notify);
-  if (!useGetStarted()) return null;
   return (
     <section aria-label="Get started" className="home-band get-started-band">
       <div className="section-head">

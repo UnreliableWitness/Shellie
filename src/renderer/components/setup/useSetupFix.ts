@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isAgentKind } from '../../../shared/agents';
 import {
+  agentStand,
   isProblem,
   type SetupCheckId,
   type SetupFix,
@@ -37,8 +38,7 @@ export const addsFromList = () => Date.now() < addingUntil;
 const hasFix = (r: SetupReport) =>
   r.checks.some(
     (c) =>
-      isProblem(c.state) ||
-      (c.state === 'unknown' && c.detail !== null && isAgentKind(c.id)),
+      isProblem(c.state) || (isAgentKind(c.id) && agentStand(c) === 'unsure'),
   );
 
 /**

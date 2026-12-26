@@ -1,3 +1,4 @@
+import { USAGE_PORT_SECTION } from '../../shared/usage';
 import { api, tryInvoke } from '../api';
 import { useStore } from '../store';
 import type { NeedRow } from './needsYou';
@@ -18,7 +19,7 @@ export function useNeedAct(): (r: NeedRow) => void {
                 scope: 'project',
                 connectionId: to.connectionId,
               }
-            : { kind: 'settings', section: 'user-cost-port' },
+            : { kind: 'settings', section: USAGE_PORT_SECTION },
         );
       case 'task':
         return openTask(to.taskId);

@@ -22,6 +22,16 @@ const SOURCE_LABEL: Record<ConfigSource, string> = {
   override: 'This computer only',
 };
 
+function useHidden(id: string): boolean {
+  const search = useSettingsSearch();
+  const shown = useContext(ShownCategory);
+  return search.query.trim() !== ''
+    ? search.categoryCount(id).matching === 0
+    : shown !== null && shown !== id;
+}
+/** Whether the section this stands in is out of sight; never outside Settings. */
+export const useSectionHidden = () => useHidden(useContext(CategoryContext));
+
 /** A section of the settings tree; hidden while a search matches none of its rows. */
 export function SettingsCategory({
   id,
@@ -35,13 +45,7 @@ export function SettingsCategory({
   commands?: ReactNode;
   children: ReactNode;
 }) {
-  const search = useSettingsSearch();
-  const { matching } = search.categoryCount(id);
-  const shown = useContext(ShownCategory);
-  const hidden =
-    search.query.trim() !== ''
-      ? matching === 0
-      : shown !== null && shown !== id;
+  const hidden = useHidden(id);
   return (
     <CategoryContext.Provider value={id}>
       <section

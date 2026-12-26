@@ -15,7 +15,7 @@ import { hasSprints } from '../../../shared/trackers';
 import { useStore } from '../../store';
 import { taskMark } from '../../taskMark';
 import { track } from '../../telemetry';
-import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
+import { categoryIn, useWorkItemTypes } from '../../workItemTypes';
 
 type Fact = {
   key: string;
@@ -77,9 +77,7 @@ export function ProjectFacts({ connection }: { connection: Connection }) {
   const { view } = useDreamsState(id);
 
   const categoryOf = (type: string, state: string) =>
-    types?.status === 'ok'
-      ? stateMeta(types.types.get(type.toLowerCase()), state)?.category
-      : undefined;
+    categoryIn(types, type, state);
   const totals = sprint
     ? sprintTotals(
         { items: sprint.rows.map((r) => r.item) },

@@ -34,12 +34,26 @@ export type SetupCheck = {
 
 export type SetupReport = { checkedAt: string; checks: SetupCheck[] };
 
+/** `unsure`: it is here, and nobody can say whether it is signed in. `unknown`: not even whether it is here. */
+export type AgentStand =
+  | 'ready'
+  | 'unsure'
+  | 'signed-out'
+  | 'missing'
+  | 'unknown';
+
+/** How an agent stands, from its check: an installed one always has a detail, its version or "installed". */
+export function agentStand(c: SetupCheck | undefined): AgentStand {
+  if (!c || c.state === 'missing') return 'missing';
+  if (c.state === 'ok') return 'ready';
+  if (c.state === 'signed-out') return 'signed-out';
+  return c.detail === null ? 'unknown' : 'unsure';
+}
+
 /** The agents on this computer, signed in or not. */
 export const agentsHere = (r: SetupReport): AgentId[] =>
   r.checks.flatMap((c) =>
-    isAgentKind(c.id) &&
-    c.state !== 'missing' &&
-    !(c.state === 'unknown' && c.detail === null)
+    isAgentKind(c.id) && !['missing', 'unknown'].includes(agentStand(c))
       ? [c.id]
       : [],
   );
@@ -129,19 +143,13 @@ export const SETUP_TITLES: Record<
   az: 'Azure CLI',
 };
 
-export const SETUP_WHY: Record<
-  'git' | 'git-identity' | AgentId | 'node' | 'az',
-  string
-> = {
-  git: 'Every task is a git worktree and branch, so Shellie needs git.',
-  'git-identity': 'Commits need a name and email to be saved under.',
-  claude: 'Claude Code runs in a task’s tabs.',
-  copilot: 'GitHub Copilot CLI runs in a task’s tabs.',
-  opencode: 'OpenCode runs in a task’s tabs.',
-  codex: 'Codex runs in a task’s tabs.',
-  node: 'A repository’s setup commands use it, and so does the install of some agents.',
-  az: 'A brain reads its Azure environments with it, signed in as you.',
-};
+export const SETUP_WHY: Record<'git' | 'git-identity' | 'node' | 'az', string> =
+  {
+    git: 'Every task is a git worktree and branch, so Shellie needs git.',
+    'git-identity': 'Commits need a name and email to be saved under.',
+    node: 'A repository’s setup commands use it, and so does the install of some agents.',
+    az: 'A brain reads its Azure environments with it, signed in as you.',
+  };
 
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
 export const GIT_MISSING_START = "Git isn't installed on this computer";

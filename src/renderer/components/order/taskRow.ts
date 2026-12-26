@@ -1,8 +1,8 @@
-import { AGENTS } from '../../../shared/agents';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import {
   agentsFor,
+  canTakeOver,
   nextStep,
   paidFrom,
   type RoomToday,
@@ -48,13 +48,7 @@ function picked(room: RoomToday, ticked: DefaultTerminals): TaskStep[] {
   const { moved } = agentsFor(room, ticked);
   if (room.share)
     return room.agents
-      .filter(
-        (a) =>
-          a.id !== own &&
-          AGENTS[a.id].briefed &&
-          // Without an amount one takes over only for a plan at its limit.
-          ((a.used && a.budget) || a.id === moved?.to),
-      )
+      .filter((a) => canTakeOver(a, own, moved?.to))
       .map((a) => ({ agent: a.id, model: null }));
   const next = moved
     ? { agent: moved.to, model: null }

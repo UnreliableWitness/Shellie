@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { agentsCheckedPatch } from '../agentsPretick';
 import { api, saveSettings, tryInvoke } from '../api';
-import { AGENTS_IN_SETTINGS, SetupList } from '../components/setup/SetupList';
+import { SetupList } from '../components/setup/SetupList';
 import { ProjectsHere } from '../components/setup/ProjectsHere';
 import { useSetup } from '../components/setup/useSetup';
 import { PageHeader, StepStrip } from '../components/ui';
@@ -63,13 +63,7 @@ export function ComputerScreen() {
           checking={checking}
           onAgain={again}
           onSetUpEverything={setEverything}
-          onAgents={() =>
-            go(
-              onboarding
-                ? { kind: 'agents', from: 'get-started' }
-                : AGENTS_IN_SETTINGS,
-            )
-          }
+          onAgents={onboarding ? () => go({ kind: 'agents' }) : undefined}
         />
         {/* The first start has no project yet. */}
         {!onboarding && <ProjectsHere />}

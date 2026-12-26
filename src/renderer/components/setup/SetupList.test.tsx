@@ -111,23 +111,7 @@ describe('setupLine', () => {
       'Your name and email in git',
       'Not set',
     ],
-    [line('claude', 'signed-out', true), 'Claude Code', 'Signed out'],
-    [
-      line('copilot', 'unknown', false, 'installed'),
-      'GitHub Copilot CLI',
-      'Installed, sign-in not checked',
-    ],
-    [
-      line('copilot', 'unknown', false),
-      'GitHub Copilot CLI',
-      'Could not check',
-    ],
     [line('node', 'unknown', false), 'Node.js', 'Could not check'],
-    [
-      line('opencode', 'unknown', false, '1.19.3'),
-      'OpenCode',
-      'Installed, sign-in not checked',
-    ],
     [
       line('ado:c1', 'refused', false, 'uw/Shellie'),
       'Azure DevOps: uw/Shellie',
@@ -583,7 +567,6 @@ describe('This computer page', () => {
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'agents',
-      from: 'get-started',
     });
   });
 });

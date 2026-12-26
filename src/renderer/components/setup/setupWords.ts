@@ -1,5 +1,5 @@
-import { isAgentKind } from '../../../shared/agents';
 import {
+  agentStand,
   SETUP_TITLES,
   SETUP_WHY,
   type SetupCheck,
@@ -8,6 +8,7 @@ import {
   type SetupFixOutcome,
   type SetupReport,
 } from '../../../shared/setup';
+import { andList } from '../../../shared/text';
 
 const isAdo = (id: SetupCheckId): id is `ado:${string}` =>
   id.startsWith('ado:');
@@ -43,10 +44,7 @@ function state(c: SetupCheck): string {
     case 'unreachable':
       return 'Could not reach it';
     case 'unknown':
-      // An installed agent's line always has a detail (its version, or "installed"); without one its detection failed.
-      return isAgentKind(c.id) && c.detail
-        ? 'Installed, sign-in not checked'
-        : 'Could not check';
+      return 'Could not check';
   }
 }
 
@@ -63,11 +61,6 @@ export function setupLine(c: SetupCheck): {
   };
 }
 
-const list = (items: string[]) =>
-  items.length <= 1
-    ? (items[0] ?? '')
-    : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
-
 /** The agents in one line: those that are ready, else what is in the way. */
 export function agentsLine(checks: SetupCheck[]): {
   state: string;
@@ -75,12 +68,12 @@ export function agentsLine(checks: SetupCheck[]): {
   ready: boolean;
 } {
   const of = (...states: SetupCheck['state'][]) =>
-    list(checks.filter((c) => states.includes(c.state)).map(title));
+    andList(checks.filter((c) => states.includes(c.state)).map(title));
   const problem = checks.some((c) => c.needed);
   const ready = of('ok');
   if (ready) return { state: `Ready · ${ready}`, problem, ready: true };
-  const installed = list(
-    checks.filter((c) => c.state === 'unknown' && c.detail).map(title),
+  const installed = andList(
+    checks.filter((c) => agentStand(c) === 'unsure').map(title),
   );
   if (installed)
     return {
@@ -107,7 +100,7 @@ export function unsureText(report: SetupReport, ids: SetupCheckId[]): string {
     .map((c) =>
       c.id === 'git-identity' ? 'your name and email in git' : title(c),
     );
-  return `Shellie could not check ${list(titles)}.`;
+  return `Shellie could not check ${andList(titles)}.`;
 }
 
 /**
@@ -129,11 +122,11 @@ export function fixText(
   const signedOut = titles((c) => c.state === 'signed-out');
   const parts = [
     missing.length &&
-      `${list(missing)} ${are(missing.length)} missing${here ? ' on this computer' : ''}.`,
+      `${andList(missing)} ${are(missing.length)} missing${here ? ' on this computer' : ''}.`,
     checks.some((c) => c.id === 'git-identity' && c.state === 'missing') &&
       'Your name and email in git are not set.',
     signedOut.length &&
-      `${list(signedOut)} ${are(signedOut.length)} signed out.`,
+      `${andList(signedOut)} ${are(signedOut.length)} signed out.`,
   ].filter((p): p is string => typeof p === 'string');
   return parts.join(' ');
 }

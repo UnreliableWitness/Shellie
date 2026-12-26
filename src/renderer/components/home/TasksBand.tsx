@@ -12,7 +12,8 @@ import type { TaskView } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { eur, formatDuration } from '../../format';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
-import { daysLeft, upNext } from '../../homeView';
+import { useUpNext } from '../../home/useUpNext';
+import { daysLeft } from '../../homeView';
 import {
   reposForConnection,
   startRepoFor,
@@ -21,7 +22,6 @@ import {
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
-import { stateMeta, useWorkItemTypes } from '../../workItemTypes';
 import { ItemStart, useStartableBotsOf } from '../bots/ItemBots';
 import { WorkItemTypeIcon } from '../ui';
 import { Band } from './Band';
@@ -205,25 +205,8 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
 /** The sprint items with no task yet, to start one from: its own card on Home, under My tasks. */
 export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const choice = useStartChoice()?.choice ?? null;
-  const tasks = useStore((s) => s.tasks);
-  const repos = useStore((s) => s.repos);
-  const connections = useStore((s) => s.connections);
   const go = useStore((s) => s.go);
-  const types = useWorkItemTypes((s) => s.byConnection);
-  const next = upNext(
-    snapshot,
-    tasks,
-    repos,
-    (connectionId, type, state) => {
-      const e = types[connectionId];
-      return e?.status === 'ok'
-        ? stateMeta(e.types.get(type.toLowerCase()), state)?.category
-        : undefined;
-    },
-    5,
-    (connectionId) =>
-      connections.find((c) => c.id === connectionId)?.provider ?? null,
-  );
+  const next = useUpNext(snapshot, 5);
   const botsOf = useStartableBotsOf(next.map((n) => n.connectionId));
   if (next.length === 0) return null;
   // The soonest sprint's name and how long it has left.

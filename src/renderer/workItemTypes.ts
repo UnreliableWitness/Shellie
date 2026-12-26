@@ -93,3 +93,13 @@ export const stateMeta = (
   state: string,
 ): WorkItemStateMeta | undefined =>
   meta?.states.find((s) => s.name.toLowerCase() === state.toLowerCase());
+
+/** The category of a state, by one connection's types; undefined until those are read. */
+export const categoryIn = (
+  entry: Entry | undefined,
+  type: string,
+  state: string,
+) =>
+  entry?.status === 'ok'
+    ? stateMeta(entry.types.get(type.toLowerCase()), state)?.category
+    : undefined;

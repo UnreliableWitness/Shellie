@@ -47,7 +47,11 @@ import {
   isFolderHome,
   isJoinLink,
 } from './shared/brainShare';
-import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
+import {
+  captureOffText,
+  type TerminalsOnQuit,
+  type UsageEvent,
+} from './shared/usage';
 import type { PullRequestRef, Repo, Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import {
@@ -3682,8 +3686,7 @@ async function boot(): Promise<void> {
         connectionsLoaded.recovered &&
           `connections.json was unreadable and was moved to ${path.basename(connectionsLoaded.backup ?? '')}; add your connections again.`,
         secretsLoadNotice(secretsLoaded),
-        !receiverStarted.listening &&
-          `AI usage capture is off: ${receiverStarted.error}. Pick another port in Settings › This computer.`,
+        !receiverStarted.listening && captureOffText(receiverStarted.error),
         usageLoaded.damagedLines > 0 &&
           `${usageLoaded.damagedLines} damaged line(s) in the usage files were skipped.`,
         usageLoaded.billableBackup &&

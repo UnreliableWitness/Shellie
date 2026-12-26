@@ -375,6 +375,10 @@ describe('the person’s own order', () => {
         'fable',
       );
       expect(pickedModel(r, undefined, 'claude')).toBeNull();
+      // The model of an agent outside the order; in it, the order says it.
+      const own = { claude: 'haiku', opencode: 'zai/glm-5' };
+      expect(pickedModel(r, r.order, 'opencode', own)).toBe('zai/glm-5');
+      expect(pickedModel(r, r.order, 'claude', own)).toBe('opus');
     });
     it('needs no budget to be seen, with or without an order', () => {
       const none = room({}, [OPUS, ASTRA]);
