@@ -1,4 +1,11 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import { useStore } from '../../store';
@@ -20,43 +27,40 @@ const today = (o: Partial<BudgetToday>): BudgetToday => ({
 afterEach(cleanup);
 
 describe('NavBudgets', () => {
-  it('says what is left today of each budget, and opens AI and cost', async () => {
+  it('is a name and a bar per budget, the amounts in its title, and opens the budgets', async () => {
     installFakeApi({
       'budget:today': () => [
         today({}),
+        today({ vendor: 'copilot', leftEur: 0, state: 'over' }),
         today({ vendor: 'openai', leftEur: 0, todayEur: 5, state: 'used' }),
         today({ vendor: 'other', state: 'reading' }),
       ],
     });
     render(<NavBudgets rail={false} />);
     const button = await screen.findByRole('button', {
-      name: 'Left today: Claude €3.00, OpenAI used, Other reading…',
+      name: 'Budgets today: Claude €3.00 left, Copilot month used, OpenAI used, Other reading…',
     });
-    expect(button).toHaveTextContent('€3.00');
-    expect(button).toHaveTextContent('used');
+    expect(button.textContent).toBe('ClaudeCopilotOpenAIOther');
+    expect(button.title).toContain('Claude €3.00 left\n');
     fireEvent.click(button);
-    expect(useStore.getState().screen).toEqual({ kind: 'cost' });
+    expect(useStore.getState().screen).toEqual({
+      kind: 'cost',
+      tab: 'budgets',
+    });
   });
 
-  it('is only bars in the narrow bar, with the words in its title', async () => {
+  it('is only bars in the narrow bar', async () => {
     installFakeApi({ 'budget:today': () => [today({})] });
     render(<NavBudgets rail />);
-    const button = await screen.findByRole('button', { name: /^Left today/ });
-    expect(button).toHaveTextContent('');
-    expect(button).toHaveAttribute('title', 'Left today: Claude €3.00');
+    expect((await screen.findByRole('button')).textContent).toBe('');
   });
 
-  it('offers to set a budget when there is none, but not in the narrow bar', async () => {
-    installFakeApi({ 'budget:today': () => [] });
-    const { rerender } = render(<NavBudgets rail={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Set one' }));
-    expect(screen.getByText('No budgets set')).toBeInTheDocument();
-    expect(useStore.getState().screen).toEqual({
-      kind: 'settings',
-      section: 'budgets',
-    });
-    rerender(<NavBudgets rail />);
-    expect(screen.queryByRole('button')).toBeNull();
+  it('is not there without a budget', async () => {
+    const { calls } = installFakeApi({ 'budget:today': () => [] });
+    const { container } = render(<NavBudgets rail={false} />);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => undefined);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('follows a change', async () => {
@@ -65,21 +69,11 @@ describe('NavBudgets', () => {
       'budget:today': () => [today({ leftEur: left })],
     });
     render(<NavBudgets rail={false} />);
-    await screen.findByText('€3.00');
+    await screen.findByRole('button', { name: /€3\.00/ });
     left = 1;
     a.emit('budget:changed', {} as never);
-    expect(await screen.findByText('€1.00')).toBeInTheDocument();
-  });
-
-  it('says that the month is used up, not only the day', async () => {
-    installFakeApi({
-      'budget:today': () => [today({ leftEur: 0, state: 'over' })],
-    });
-    render(<NavBudgets rail={false} />);
     expect(
-      await screen.findByRole('button', {
-        name: 'Left today: Claude month used',
-      }),
-    ).toHaveTextContent('month used');
+      await screen.findByRole('button', { name: /€1\.00/ }),
+    ).toBeInTheDocument();
   });
 });

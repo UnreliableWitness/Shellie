@@ -94,6 +94,19 @@ describe('unattended work', () => {
   });
 });
 
+describe('budgets', () => {
+  it('has the monthly budgets on a tab of their own, apart from what it cost', async () => {
+    installFakeApi({ 'cost:report': (q: CostReportQuery) => report(q) });
+    render(<CostScreen tab="budgets" />);
+    expect(
+      await screen.findByRole('region', { name: 'Claude budget' }),
+    ).toBeInTheDocument();
+    cleanup();
+    render(<CostScreen />);
+    expect(screen.queryByRole('region', { name: 'Claude budget' })).toBeNull();
+  });
+});
+
 const report = (q: CostReportQuery): CostReport => ({
   query: q,
   totals: {
@@ -613,10 +626,9 @@ describe('CostScreen', () => {
     });
   });
 
-  it('keeps the stats and the budgets below', async () => {
+  it('keeps the stats below', async () => {
     setup();
     render(<CostScreen />);
     expect(await screen.findByRole('region', { name: 'Stats' })).toBeTruthy();
-    expect(await screen.findByRole('region', { name: /Claude/ })).toBeTruthy();
   });
 });

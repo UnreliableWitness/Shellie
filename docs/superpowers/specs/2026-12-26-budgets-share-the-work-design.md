@@ -70,13 +70,12 @@ Which budget an OpenCode tab spends from depends on its model. Shellie goes by w
 
 Nobody should have to look for it, or wonder why something did not run.
 
-**Always in view, at the bottom of the left bar.** One line per budget that has an amount: a bar and what is left today. Amber from 80% of today's share, "used" when it is gone. A click opens AI and cost.
+**Always in view, at the bottom of the left bar.** A name and a thin bar per budget that has an amount, nothing else (owner, 2026-12-26: "absolute minimalistic ; users can always click on the bars to a detailed usage screen"). The bar fills as today's share is used: amber from 80%, red when it is gone. The amounts are in its title. A click opens the tab "Budgets" of AI and cost.
 
 ```
-Today
-Claude   ████████░░  €0.80 left
-OpenAI   ██░░░░░░░░  €3.10 left
-Copilot  ██████████  used
+Claude   ━━━━━━━━──
+OpenAI   ━━────────
+Copilot  ━━━━━━━━━━
 ```
 
 **Home**, above the tasks: the same with the month beside it, and one sentence on what it means now.
@@ -107,7 +106,7 @@ New tasks go to Claude Code. When its share is used: Codex.
 
 **"Needs you"** keeps to what asks something of a person: a used-up month, as today. A used-up day is not in it, because it solves itself.
 
-Every figure has its `HelpTip`. Without any amount set, the left bar and Home show one line: "No budgets set", with "Set one".
+Every figure has its `HelpTip`. Without any amount set, the left bar shows nothing and Home one line: "No budgets set", with "Set one".
 
 ## Approaches
 

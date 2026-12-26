@@ -18,39 +18,27 @@
 .budget-bar.is-over > i {
   background: var(--red);
 }
-.nav-budget-left,
 .today-budget-left {
   font-variant-numeric: tabular-nums;
 }
-.nav-budgets-title {
-  color: var(--muted);
-}
-.nav-budget-left {
-  min-width: 58px;
-  text-align: right;
-  white-space: nowrap;
-}
-.nav-budget-left.is-low,
 .today-budget-left.is-low {
   color: var(--warn);
 }
-.nav-budget-left.is-used,
-.nav-budget-left.is-over,
 .today-budget-left.is-used,
 .today-budget-left.is-over {
   color: var(--red);
 }
 .nav-budgets {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
-  padding: 8px 16px;
+  padding: 8px 16px 4px;
   border: 0;
-  border-bottom: 1px solid var(--line);
   background: none;
-  color: var(--text);
+  color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 16px;
   text-align: left;
 }
 .nav-budgets:hover {
@@ -58,22 +46,19 @@
 }
 .nav-budget {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: 48px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
+.nav-budgets .budget-bar {
+  height: 3px;
+}
 .nav-budgets.is-rail {
+  gap: 5px;
   padding: 8px 10px;
 }
 .nav-budgets.is-rail .nav-budget {
   display: block;
-}
-.nav-budgets-none {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
 }
 .today-budgets {
   margin: 0;

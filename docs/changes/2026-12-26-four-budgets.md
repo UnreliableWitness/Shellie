@@ -8,8 +8,11 @@ Plan: `docs/superpowers/plans/2026-12-26-four-budgets.md`.
 - **OpenAI and Other join Claude and Copilot.** Every AI request is now in exactly one monthly budget, by who sends the
   bill. OpenCode through OpenAI counts in OpenAI, through any other provider in Other. Both start without an amount, so
   nothing stops that did not stop before.
-- **The left bar always says what is left today** of each budget with an amount. A click opens AI and cost. Without a
-  budget it offers to set one. Folded, it shows only the bars.
+- **The left bar always shows how today goes**: a name and a thin bar for each budget with an amount, nothing more
+  (owner: "absolute minimalistic"). The amounts are in its title. A click opens the budgets. Without a budget it shows
+  nothing.
+- **AI and cost has a tab "Budgets"** with today, the month and the charts, which stood under the invoicing report.
+  A budget's notification opens it too.
 - **Home has "Today's budget"**: today's share, the month, and the pace. The budget bars in the side column are gone,
   because they said the same.
 - A used-up OpenAI or Other budget stops the unattended work paid from it, as the other two do.

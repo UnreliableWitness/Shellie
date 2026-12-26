@@ -13,51 +13,32 @@ const words = (b: BudgetToday): string =>
       ? 'used'
       : b.state === 'over'
         ? 'month used'
-        : eur(b.leftEur);
+        : `${eur(b.leftEur)} left`;
 
-/** What is left today of each monthly budget, always in view at the foot of the left bar. */
+/**
+ * The monthly budgets at the foot of the left bar: a name and a bar each, nothing else (owner, 2026-12-26: "absolute
+ * minimalistic"). The bar fills as today's share is used; the amounts are in the title and on the page it opens.
+ */
 export function NavBudgets({ rail }: { rail: boolean }) {
   const go = useStore((s) => s.go);
   const budgets = useBudgetsToday();
-  if (!budgets) return null;
-  if (budgets.length === 0)
-    return rail ? null : (
-      <div className="nav-budgets-none small muted">
-        <span>No budgets set</span>
-        <button
-          type="button"
-          className="link"
-          onClick={() => {
-            track('home.clicked', { band: 'nav-budget' });
-            go({ kind: 'settings', section: 'budgets' });
-          }}
-        >
-          Set one
-        </button>
-      </div>
-    );
-  const label = `Left today: ${budgets
-    .map((b) => `${BUDGETS[b.vendor].name} ${words(b)}`)
-    .join(', ')}`;
+  if (!budgets?.length) return null;
+  const lines = budgets.map((b) => `${BUDGETS[b.vendor].name} ${words(b)}`);
   return (
     <button
       type="button"
       className={rail ? 'nav-budgets is-rail' : 'nav-budgets'}
-      aria-label={label}
-      title={label}
+      aria-label={`Budgets today: ${lines.join(', ')}`}
+      title={['Budgets today', ...lines].join('\n')}
       onClick={() => {
         track('home.clicked', { band: 'nav-budget' });
-        go({ kind: 'cost' });
+        go({ kind: 'cost', tab: 'budgets' });
       }}
     >
-      {!rail && <span className="nav-budgets-title">Left today</span>}
       {budgets.map((b) => (
         <span key={b.vendor} className="nav-budget">
           {!rail && <span>{BUDGETS[b.vendor].name}</span>}
           <BudgetBar budget={b} />
-          {!rail && (
-            <span className={`nav-budget-left is-${b.state}`}>{words(b)}</span>
-          )}
         </span>
       ))}
     </button>
