@@ -42,6 +42,7 @@ async function setup(
   budget: number | null = 5,
   o: {
     copilot?: number | null;
+    codex?: BudgetRecord[];
     extra?: () => BudgetRecord[];
     forecastAlert?: boolean;
     now?: () => Date;
@@ -61,6 +62,14 @@ async function setup(
   const claudeRead = vi.fn(async () => ({ records, cursors: {}, found: true }));
   const svc = new BudgetService({
     store,
+    codex: {
+      read: async (cursors) => ({
+        records: o.codex ?? [],
+        cursors,
+        found: o.codex !== undefined,
+        uncounted: [],
+      }),
+    },
     claude: { read: claudeRead },
     openCode: { read: () => ({ records: [], cursor: 0, found: false }) },
     settings: (v) => ({
@@ -87,6 +96,16 @@ describe('BudgetService', () => {
     const { svc, claudeRead } = await setup([]);
     await Promise.all([svc.pass(), svc.pass()]);
     expect(claudeRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts Codex in the OpenAI budget', async () => {
+    const { svc } = await setup([rec('cc:a')], 5, {
+      codex: [{ ...rec('cx:a'), tool: 'codex', provider: 'openai' }],
+    });
+    await svc.pass();
+    expect(svc.view('openai', 0).spentEur).toBeGreaterThan(0);
+    expect(svc.view('claude', 0).spentEur).toBe(svc.view('openai', 0).spentEur);
+    expect(svc.view('openai', 0).sources.codex).toBe(true);
   });
 
   it('broadcasts only when something changed', async () => {
@@ -147,6 +166,14 @@ describe('BudgetService', () => {
           ],
           cursors: {},
           found: true,
+        }),
+      },
+      codex: {
+        read: async () => ({
+          records: [],
+          cursors: {},
+          found: false,
+          uncounted: [],
         }),
       },
       openCode: { read: () => ({ records: [], cursor: 0, found: false }) },
@@ -230,7 +257,11 @@ describe('BudgetService', () => {
     const { svc } = await setup([rec('cc:a')]);
     await svc.pass();
     const v = svc.view('claude', 0);
-    expect(v.sources).toEqual({ claudeCode: true, openCode: false });
+    expect(v.sources).toEqual({
+      claudeCode: true,
+      openCode: false,
+      codex: false,
+    });
     expect(v.spentEur).toBeGreaterThan(0);
   });
 });

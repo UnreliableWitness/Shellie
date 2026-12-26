@@ -618,6 +618,22 @@ describe('CostScreen', () => {
     });
   });
 
+  it('says that Codex sessions are missing from the cost, only when some are', async () => {
+    const { rerender } = render(<div />);
+    installFakeApi({
+      'cost:report': (q) => ({ ...report(q), codexUncounted: 2 }),
+    });
+    rerender(<CostScreen />);
+    expect(
+      await screen.findByText(/2 Codex sessions not counted/),
+    ).toBeInTheDocument();
+    cleanup();
+    installFakeApi({ 'cost:report': (q) => report(q) });
+    render(<CostScreen />);
+    await screen.findByRole('region', { name: 'Report' });
+    expect(screen.queryByText(/Codex sessions? not counted/)).toBeNull();
+  });
+
   it('what has no price leads to Prices', async () => {
     setup();
     render(<CostScreen />);

@@ -148,7 +148,7 @@ describe('costReport', () => {
           now: new Date(2026, 10, 20),
           monthOffset: 0,
           fired: [],
-          sources: { claudeCode: true, openCode: true },
+          sources: { claudeCode: true, openCode: true, codex: false },
         }).spentEur,
     );
     expect(inBudgets).toEqual([5, 10, 16, 32]);

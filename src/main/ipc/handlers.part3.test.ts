@@ -1499,6 +1499,27 @@ describe('handlers: usage', () => {
     expect(rep.rows[0].time?.agentSeconds['claude-code']).toBe(60);
   });
 
+  it('the cost report says how many Codex sessions of its period could not be counted', async () => {
+    const hx = await harness(fakeCrypto(), {
+      ledgerRecords: () => [],
+      codexUncounted: () => [
+        '2026-11-30T23:59:59.000Z',
+        '2026-12-01T00:00:00.000Z',
+        '2026-12-20T10:00:00.000Z',
+        '2027-01-01T00:00:00.000Z',
+      ],
+    });
+    const of = (from: string, to: string) =>
+      hx.h['cost:report']({ from, to, groupBy: 'task', billableOnly: true });
+    expect(
+      (await of('2026-12-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'))
+        .codexUncounted,
+    ).toBe(2);
+    expect(
+      await of('2026-10-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'),
+    ).not.toHaveProperty('codexUncounted');
+  });
+
   it('the line shows a task with its hours, also while the tracker cannot be read', async () => {
     const hx = await harness(fakeCrypto(), {
       lineBots: async () => ({ builds: [], runs: [], triage: true }),

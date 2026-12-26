@@ -162,6 +162,11 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
                   {id === defaultAgent && (
                     <span className="muted">Default agent</span>
                   )}
+                  {!AGENTS[id].briefed && (
+                    <div className="muted">
+                      Counted, but starts without the work item and the brain
+                    </div>
+                  )}
                   {id === 'opencode' && (
                     <div className="muted">
                       Pick this if you have no Claude licence
@@ -246,6 +251,7 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
           'Claude Code',
           'Copilot CLI',
           'OpenCode',
+          'Codex',
           'shell',
           'agents',
           'Check again',

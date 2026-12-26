@@ -19,7 +19,7 @@ and opens the pull request.
 
 Free and open source · signed installers · updates itself
 
-**Works with** Claude Code · GitHub Copilot CLI · OpenCode · Azure DevOps · GitHub
+**Works with** Claude Code · GitHub Copilot CLI · OpenCode · Codex · Azure DevOps · GitHub
 
 [See it](#see-it-work) · [Why](#why-shellie) · [The brain](#a-brain-that-knows-the-project) · [Bots](#bots-with-one-small-job-each) · [Dreams](#dreams-that-make-your-agents-better) · [Cost](#a-bill-you-can-explain) · [Get started](#get-started-in-five-minutes)
 
@@ -54,7 +54,7 @@ finding out which of five terminals is waiting for you, and working out who pays
 ```mermaid
 flowchart LR
     A["Work item<br/>or issue"] -->|Start| B["Worktree + branch<br/>set up for you"]
-    B --> C["Claude Code · Copilot<br/>OpenCode · shell"]
+    B --> C["Claude Code · Copilot<br/>OpenCode · Codex · shell"]
     K[("Project brain")] -. briefs .-> C
     C --> D["Review the diff<br/>comment to the agent"]
     D -->|Finish| E["Pull request<br/>time booked, cost known"]
@@ -152,7 +152,7 @@ one before it is kept, and the next task and the bots start from them as ideas, 
 </tr>
 </table>
 
-- Every Claude Code, Copilot CLI and OpenCode request becomes a priced record in euros, on the task that made it.
+- Every Claude Code, Copilot CLI, OpenCode and Codex request becomes a priced record in euros, on the task that made it.
 - People's tasks, bots, dreams and the brain are counted apart, with person hours and agent hours beside the cost:
   what you need to invoice work that agents did.
 - Set a monthly budget for Claude, Copilot, OpenAI and every other provider, and see what is left today and the forecast.
@@ -166,7 +166,7 @@ one before it is kept, and the next task and the bots start from them as ideas, 
 | **Windows** | Run [`Shellie-Setup.exe`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) |
 | **macOS** (Apple Silicon) | Open [`Shellie.dmg`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg) and drag Shellie to Applications |
 
-You need git and at least one agent: Claude Code, GitHub Copilot CLI or OpenCode, with your own subscription or key.
+You need git and at least one agent: Claude Code, GitHub Copilot CLI, OpenCode or Codex, with your own subscription or key.
 **Get started** in the app checks what your computer has, then walks you through the rest:
 
 1. **Connect your project**: Azure DevOps with a personal access token, or GitHub with a sign-in.
@@ -234,7 +234,7 @@ packages) and `.shellie-pr.md` (a style guide for the pull request summary).
 - **No Shellie account.** The app runs on your computer and talks to your tracker with your own sign-in. Agents run
   on your own subscriptions.
 - **Secrets stay out of the agents' environment.** Shellie keeps each repository's secrets encrypted, per environment.
-  Your dev server gets them, and Claude Code, Copilot and OpenCode do not.
+  Your dev server gets them, and Claude Code, Copilot, OpenCode and Codex do not.
 - **Cost records hold no code.** Sending them to a cost server is off until you connect one, and then the
   work item's title and type go along, but never prompts, responses, code or paths.
 - **Open source, MIT.** Read it, build it, change it.
@@ -247,11 +247,11 @@ machine (Electron `safeStorage`), one value per environment: Development, Test, 
 what the repo already has (`.env*` files, `appsettings.<Environment>.json`, launch profiles, .NET user secrets,
 `.vscode/launch.json`, docker-compose, `local.settings.json`, `secrets/` folders) and imports what you tick; worktrees
 then get their env files without those values. The values go only into the tabs you give them to (Setup, the dev
-server, tests, and your own shell if you choose), never into Claude Code, Copilot or OpenCode tabs. Agents run the dev
+server, tests, and your own shell if you choose), never into Claude Code, Copilot, OpenCode or Codex tabs. Agents run the dev
 server and other named commands through `shellie run <name>` (tests run directly in the agent's shell, without secrets), which runs the repo's named command with the secrets in a Shellie tab
 and hands back masked output. A task picks its environment when it starts and can switch from the task bar; UAT and
 Production ask first and show a coloured band, and Production goes back to Development after 60 minutes and at
-Finish. Claude Code and OpenCode are denied reading the untracked secret files (Copilot has no such setting), and a
+Finish. Claude Code and OpenCode are denied reading the untracked secret files (Copilot and, for now, Codex are not), and a
 stored value showing up in agent output, in Changes or in the branch Finish pushes is masked and flagged, and pauses
 the tab for Production. This guards against accidents, not against an agent set on leaking: an agent can change what
 a named command runs, which is why UAT and Production runs show the resolved script before you approve them. Nothing

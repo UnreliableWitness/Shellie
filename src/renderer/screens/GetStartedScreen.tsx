@@ -409,7 +409,8 @@ export function GetStartedScreen() {
                 Start on a sprint item → worktree, branch, setup, agent tabs
               </li>
               <li>
-                Claude Code, OpenCode and Copilot cost per task, priced in EUR
+                Claude Code, OpenCode, Copilot and Codex cost per task, priced
+                in EUR
               </li>
               <li>
                 A brain per project: your documents and wiki, kept as pages your

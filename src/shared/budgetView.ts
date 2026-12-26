@@ -52,7 +52,7 @@ export type BudgetView = {
   /** Share of spentEur spent outside Shellie, 0-1. */
   outsideShare: number;
   unpriced: { model: string; tokens: number; requests: number }[];
-  sources: { claudeCode: boolean; openCode: boolean };
+  sources: { claudeCode: boolean; openCode: boolean; codex: boolean };
   /** False until the first read of the usage sources has finished. */
   scanned: boolean;
   alertsDue: AlertKind[];
@@ -68,7 +68,7 @@ export function budgetView(input: {
   now: Date;
   monthOffset: number;
   fired: AlertKind[];
-  sources: { claudeCode: boolean; openCode: boolean };
+  sources: { claudeCode: boolean; openCode: boolean; codex: boolean };
   /** Defaults to true. */
   scanned?: boolean;
   /** Display name for a raw model id; models with the same name are merged. Defaults to the id. */

@@ -57,7 +57,7 @@ export const BUDGETS = {
   openai: {
     name: 'OpenAI',
     settingsKey: 'openaiBudget',
-    counts: 'OpenCode (OpenAI)',
+    counts: 'Codex and OpenCode (OpenAI)',
     info: "Estimated at OpenAI API list prices in EUR. Your company's invoice may differ. OpenAI models through GitHub Copilot count in the Copilot budget.",
   },
   other: {

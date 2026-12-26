@@ -124,7 +124,7 @@ const defaults: FakeHandlers = {
     weekEur: 0,
     outsideShare: 0,
     unpriced: [],
-    sources: { claudeCode: false, openCode: false },
+    sources: { claudeCode: false, openCode: false, codex: false },
     scanned: true,
     alertsDue: [],
   }),

@@ -310,7 +310,8 @@ function forTask(
 
 /**
  * The task a record belongs to, and the repo it names: by task id, a Claude session of its tabs or usage, an OpenCode
- * session of a bot (a helper's by the session that started it), or an OpenCode folder within an open period.
+ * session of a bot (a helper's by the session that started it), or the folder OpenCode or Codex ran in within an open
+ * period.
  */
 export function taskOf(
   r: BudgetRecord,
@@ -323,7 +324,7 @@ export function taskOf(
     if (t) return { t, repo: t.homeRepo };
   }
   const cwd = r.cwd;
-  if (!cwd || r.tool !== 'opencode') return null;
+  if (!cwd || (r.tool !== 'opencode' && r.tool !== 'codex')) return null;
   const { worktrees } = factsOf(cwd, ctx);
   const ofBot =
     ctx.byBotSession.get(r.sessionId) ??

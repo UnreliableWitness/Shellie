@@ -24,7 +24,7 @@ const settings = (o: Partial<BudgetSettings> = {}): BudgetSettings => ({
   alerts: { at80: true, forecastOver: true, at100: true },
   ...o,
 });
-const sources = { claudeCode: true, openCode: true };
+const sources = { claudeCode: true, openCode: true, codex: false };
 const view = (
   days: Record<string, BudgetRow[]>,
   o: {

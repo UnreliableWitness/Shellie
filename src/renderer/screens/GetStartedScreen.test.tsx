@@ -244,7 +244,7 @@ describe('Get started texts', () => {
         .map((li) => li.textContent),
     ).toEqual([
       'Start on a sprint item → worktree, branch, setup, agent tabs',
-      'Claude Code, OpenCode and Copilot cost per task, priced in EUR',
+      'Claude Code, OpenCode, Copilot and Codex cost per task, priced in EUR',
       'A brain per project: your documents and wiki, kept as pages your agent reads',
       'Time, changes review, Docs, draft PR at Finish',
     ]);

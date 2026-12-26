@@ -7,6 +7,11 @@ import type { CostRecord } from '../../shared/ledger';
 import type { UsageEvent, UsageRecord } from '../../shared/usage';
 import type { FileCursor } from '../budget/claudeTranscripts';
 import type { ClaudeTranscriptReader } from '../budget/claudeTranscripts';
+import type {
+  CodexCursor,
+  CodexRead,
+  CodexSessionReader,
+} from '../budget/codexSessions';
 import type { OpenCodeRead } from '../budget/openCodeRemote';
 import { budgetRecordsFromUsage } from '../budget/usageRecords';
 import { tick } from '../async';
@@ -32,6 +37,7 @@ type LedgerServiceDeps = {
   store: LedgerStore;
   claude: { read: ClaudeTranscriptReader['read'] };
   openCode: { read: OpenCodeRead };
+  codex: { read: CodexSessionReader['read'] };
   /** The usage store's records: Copilot CLI requests and PR-summary runs enter the ledger from here. */
   usageRecords: () => UsageRecord[];
   context: () => AttributionContext;
@@ -42,7 +48,7 @@ type LedgerServiceDeps = {
   billableVersion?: () => number;
   developer: () => string | null;
   version: string;
-  /** OpenCode requests attributed to a task, for the Usage tab (the usage store dedupes by id). */
+  /** OpenCode and Codex requests attributed to a task, for the Usage tab (the usage store dedupes by id). */
   toUsage: (events: UsageEvent[]) => void;
   changed: () => void;
   /** Counts only, never amounts. */
@@ -50,10 +56,14 @@ type LedgerServiceDeps = {
   now?: () => Date;
 };
 
-type Cursors = { claude: Record<string, FileCursor>; openCode: number };
+type Cursors = {
+  claude: Record<string, FileCursor>;
+  openCode: number;
+  codex: Record<string, CodexCursor>;
+};
 /**
  * What attribution and billable need that the record leaves out (never sent): session, folder, task id; and
- * for the Usage tab's lineage, an OpenCode child session's parent and agent.
+ * for the Usage tab's lineage, a child session's parent and agent.
  */
 type Input = {
   id: string;
@@ -122,7 +132,8 @@ export class LedgerService {
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private loaded: Promise<void> | null = null;
-  private cursors: Cursors = { claude: {}, openCode: 0 };
+  private cursors: Cursors = { claude: {}, openCode: 0, codex: {} };
+  private uncounted: string[] = [];
   private readonly inputs = new Map<string, Input>();
   /** The attribution context of the last pass; stored records are re-attributed when it changes. */
   private lastKey: string | null = null;
@@ -164,9 +175,10 @@ export class LedgerService {
       this.cursors = {
         claude: raw.claude && typeof raw.claude === 'object' ? raw.claude : {},
         openCode: typeof raw.openCode === 'number' ? raw.openCode : 0,
+        codex: raw.codex && typeof raw.codex === 'object' ? raw.codex : {},
       };
     } catch {
-      this.cursors = { claude: {}, openCode: 0 };
+      this.cursors = { claude: {}, openCode: 0, codex: {} };
     }
     let text = '';
     try {
@@ -214,6 +226,11 @@ export class LedgerService {
   async freshPass(): Promise<void> {
     if (this.running) await this.running;
     await this.pass();
+  }
+
+  /** When Codex sessions that cannot be counted (a Codex from before 0.153) were last used. */
+  codexUncounted(): string[] {
+    return this.uncounted;
   }
 
   /**
@@ -334,6 +351,15 @@ export class LedgerService {
       console.warn('[ledger] OpenCode database not readable this pass', err);
       oc = { records: [], cursor: this.cursors.openCode };
     }
+    let codex: Pick<CodexRead, 'records' | 'cursors'>;
+    try {
+      const read = await this.d.codex.read(this.cursors.codex);
+      this.uncounted = read.uncounted;
+      codex = read;
+    } catch (err) {
+      console.warn('[ledger] Codex sessions not readable this pass', err);
+      codex = { records: [], cursors: this.cursors.codex };
+    }
     let extra: BudgetRecord[] = [];
     try {
       extra = budgetRecordsFromUsage(this.d.usageRecords());
@@ -345,7 +371,12 @@ export class LedgerService {
     const out = new Map<string, CostRecord>();
     const fresh: Input[] = [];
     let n = 0;
-    for (const r of [...claude.records, ...oc.records, ...extra]) {
+    for (const r of [
+      ...claude.records,
+      ...oc.records,
+      ...codex.records,
+      ...extra,
+    ]) {
       if (++n % WORK_CHUNK === 0) await tick();
       let input = this.inputs.get(r.id);
       if (!input) {
@@ -469,7 +500,11 @@ export class LedgerService {
       for (const id of await store.upsert(all.slice(i, i + UPSERT_CHUNK)))
         changed.push(id);
     }
-    const next: Cursors = { claude: claude.cursors, openCode: oc.cursor };
+    const next: Cursors = {
+      claude: claude.cursors,
+      openCode: oc.cursor,
+      codex: codex.cursors,
+    };
     if (JSON.stringify(next) !== JSON.stringify(this.cursors)) {
       await fs.mkdir(store.dir, { recursive: true });
       await writeAtomic(this.cursorsFile, JSON.stringify(next));
@@ -479,7 +514,8 @@ export class LedgerService {
     const toUsage: UsageEvent[] = [];
     for (const r of this.firstPass ? store.all() : out.values()) {
       const a = r.attribution;
-      if (r.tool !== 'opencode' || a.level !== 'task') continue;
+      if (r.tool !== 'opencode' && r.tool !== 'codex') continue;
+      if (a.level !== 'task') continue;
       if (this.sentToUsage.has(r.id)) continue;
       const input = this.inputs.get(r.id);
       if (!input) continue;
@@ -487,7 +523,7 @@ export class LedgerService {
       toUsage.push({
         id: r.id,
         taskId: a.taskId,
-        tool: 'opencode',
+        tool: r.tool,
         sessionId: input.s,
         model: r.model,
         at: r.at,

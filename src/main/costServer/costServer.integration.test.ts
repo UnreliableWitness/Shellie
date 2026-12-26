@@ -287,6 +287,14 @@ describe.runIf(process.env.SHELLIE_COST_SERVER_IT === '1')(
           }),
         },
         openCode: { read: () => ({ records: [], cursor: 0, found: false }) },
+        codex: {
+          read: async () => ({
+            records: [],
+            cursors: {},
+            found: false,
+            uncounted: [],
+          }),
+        },
         usageRecords: () => [],
         context: () => attributionContext([], [], []),
         isBillable: () => true,

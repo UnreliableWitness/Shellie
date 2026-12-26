@@ -31,7 +31,7 @@ const view = (o: Partial<BudgetView> = {}): BudgetView => ({
   weekEur: 71,
   outsideShare: 0.38,
   unpriced: [],
-  sources: { claudeCode: true, openCode: true },
+  sources: { claudeCode: true, openCode: true, codex: false },
   scanned: true,
   alertsDue: [],
   ...o,
@@ -324,7 +324,7 @@ describe('BudgetBand', () => {
     installFakeApi({
       'budget:get': () =>
         view({
-          sources: { claudeCode: false, openCode: false },
+          sources: { claudeCode: false, openCode: false, codex: false },
           spentEur: 0,
           models: [],
         }),
@@ -342,7 +342,7 @@ describe('BudgetBand', () => {
       'budget:get': () =>
         view({
           scanned: false,
-          sources: { claudeCode: false, openCode: false },
+          sources: { claudeCode: false, openCode: false, codex: false },
         }),
     });
     render(<BudgetBand vendor="claude" />);

@@ -633,6 +633,8 @@ export type Services = {
   };
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
+  /** When Codex sessions that cannot be counted were last used (`LedgerService.codexUncounted`). */
+  codexUncounted?: () => string[];
   /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
   ledgerLookup?: () => RecordLookup;
   /** Which records were a build's, for the cost report; a new one per report. */
@@ -811,6 +813,7 @@ export function createHandlers(s: Services): Handlers {
       claude: result.agents.claude.found,
       copilot: result.agents.copilot.found,
       opencode: result.agents.opencode.found,
+      codex: result.agents.codex.found,
     });
     return result;
   };
@@ -5764,13 +5767,19 @@ export function createHandlers(s: Services): Handlers {
     'line:get': async (connectionId, fresh) =>
       lineOf(connectionId, fresh === true),
     'cost:report': async (q) => {
-      return costReport(
+      const report = costReport(
         (await ledger()) ?? [],
         q,
         reportNames(),
         costTasks(q),
         await costRuns(q),
       );
+      const [from, to] = [Date.parse(q.from), Date.parse(q.to)];
+      const uncounted = (s.codexUncounted?.() ?? []).filter((at) => {
+        const t = Date.parse(at);
+        return t >= from && t < to;
+      }).length;
+      return uncounted > 0 ? { ...report, codexUncounted: uncounted } : report;
     },
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];

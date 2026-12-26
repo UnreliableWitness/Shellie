@@ -18,6 +18,7 @@ import { UsagePanel } from '../components/UsagePanel';
 import { dateTime, duration, eur } from '../format';
 import { useLiveWorkItem } from '../hooks/useLiveWorkItem';
 import { useTaskTime } from '../hooks/useTaskTime';
+import { AGENT_TOOLS, TOOL_SHORT } from '../../shared/agentTools';
 import { formatDuration } from '../../shared/time';
 import { useTaskUsage } from '../hooks/useTaskUsage';
 import { useStore, useTaskConnectionId, useTaskProvider } from '../store';
@@ -392,18 +393,15 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
               <>
                 {eur(invoiced || usage.billable.costEur)}{' '}
                 <span className="muted">
-                  (Claude{' '}
-                  {eur(
-                    byTool?.['claude-code'] ??
-                      usage.byTool['claude-code'].costEur,
-                  )}
-                  , Copilot{' '}
-                  {eur(
-                    byTool?.['copilot-cli'] ??
-                      usage.byTool['copilot-cli'].costEur,
-                  )}
-                  {(byTool?.opencode ?? usage.byTool.opencode.costEur) !== 0 &&
-                    `, OpenCode ${eur(byTool?.opencode ?? usage.byTool.opencode.costEur)}`}
+                  (
+                  {AGENT_TOOLS.map((t) => ({
+                    t,
+                    cost: byTool?.[t] ?? usage.byTool[t].costEur,
+                  }))
+                    // The first two are always said; the others when they cost something.
+                    .filter(({ cost }, i) => i < 2 || cost !== 0)
+                    .map(({ t, cost }) => `${TOOL_SHORT[t]} ${eur(cost)}`)
+                    .join(', ')}
                   )
                 </span>
               </>

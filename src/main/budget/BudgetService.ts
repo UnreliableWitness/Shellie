@@ -16,6 +16,7 @@ import { modelLabeler } from '../pricing/RateTable';
 import { tabSessionIds } from '../sessions/taskTabs';
 import type { BudgetStore } from './BudgetStore';
 import type { ClaudeTranscriptReader } from './claudeTranscripts';
+import type { CodexRead, CodexSessionReader } from './codexSessions';
 import type { OpenCodeRead } from './openCodeRemote';
 
 const ALERT_TEXT: Record<AlertKind, string> = {
@@ -28,6 +29,7 @@ type BudgetServiceDeps = {
   store: BudgetStore;
   claude: { read: ClaudeTranscriptReader['read'] };
   openCode: { read: OpenCodeRead };
+  codex: { read: CodexSessionReader['read'] };
   settings: (v: Vendor) => BudgetSettings;
   /** Records from Shellie's own usage store: Copilot CLI requests and PR-summary runs. */
   extra: () => BudgetRecord[];
@@ -41,7 +43,7 @@ type BudgetServiceDeps = {
 
 const label = modelLabeler(OFFICIAL_RATES);
 
-/** Reads Claude Code, OpenCode and Shellie's own usage into the budget rollup, on a timer and on demand, and raises each budget's alerts. */
+/** Reads Claude Code, OpenCode, Codex and Shellie's own usage into the budget rollup, on a timer and on demand, and raises each budget's alerts. */
 export class BudgetService {
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -79,6 +81,17 @@ export class BudgetService {
       console.warn('[budget] OpenCode database not readable this pass', err);
       oc = { records: [], cursor: f.openCodeCursor, found: f.sources.openCode };
     }
+    let codex: Omit<CodexRead, 'uncounted'>;
+    try {
+      codex = await this.d.codex.read(f.codexCursors);
+    } catch (err) {
+      console.warn('[budget] Codex sessions not readable this pass', err);
+      codex = {
+        records: [],
+        cursors: f.codexCursors,
+        found: f.sources.codex,
+      };
+    }
     let extra: BudgetRecord[] = [];
     try {
       extra = this.d.extra();
@@ -86,13 +99,18 @@ export class BudgetService {
       console.warn('[budget] usage store not readable this pass', err);
     }
     const changed = await this.d.store.apply({
-      records: [...claude.records, ...oc.records, ...extra],
+      records: [...claude.records, ...oc.records, ...codex.records, ...extra],
       inShellie: this.d.inShellie(),
       now,
       monthStartDay,
       claudeCursors: claude.cursors,
       openCodeCursor: oc.cursor,
-      sources: { claudeCode: claude.found, openCode: oc.found },
+      codexCursors: codex.cursors,
+      sources: {
+        claudeCode: claude.found,
+        openCode: oc.found,
+        codex: codex.found,
+      },
     });
     for (const vendor of VENDORS) {
       const v = this.view(vendor, 0);

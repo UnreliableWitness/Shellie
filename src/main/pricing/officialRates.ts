@@ -309,6 +309,62 @@ const COPILOT: Rate[] = [
   r('copilot-kimi-k3', 'Kimi K3', ['kimi-k3'], [3, 0.3, 0, 15]),
 ];
 
+type Four = [number, number, number, number];
+const twice = (p: Four) => p.map((x) => Math.round(x * 2e6) / 1e6) as Four;
+/** The fast rows of a model, at double its prices, as OpenAI lists them. */
+const fastOf = (id: string, label: string, short: Four, long: Four): Rate[] => [
+  r(`openai-${id}-fast`, `${label} (fast)`, [id], twice(short), { fast: true }),
+  r(
+    `openai-${id}-fast-long`,
+    `${label} (fast, >272K input)`,
+    [id],
+    twice(long),
+    { fast: true, minInputTokens: 272_000 },
+  ),
+];
+const openai = (id: string, label: string, short: Four, long: Four): Rate[] => [
+  r(`openai-${id}`, label, [id], short),
+  r(`openai-${id}-long`, `${label} (>272K input)`, [id], long, {
+    minInputTokens: 272_000,
+  }),
+  ...fastOf(id, label, short, long),
+];
+
+/**
+ * Source: https://developers.openai.com/api/docs/pricing (2026-12-26). [input, cached input, 30-minute cache write,
+ * output]. A model that Copilot also lists has its standard prices above, which are the same, and only its fast ones here.
+ */
+const OPENAI: Rate[] = [
+  ...openai(
+    'gpt-6-3-astra',
+    'GPT-6.3 Astra',
+    [8, 0.4, 10, 40],
+    [16, 0.8, 20, 60],
+  ),
+  ...openai(
+    'gpt-6-2-astra',
+    'GPT-6.2 Astra',
+    [8, 0.4, 10, 40],
+    [16, 0.8, 20, 60],
+  ),
+  ...openai('gpt-6-2-sol', 'GPT-6.2 Sol', [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]),
+  ...openai(
+    'gpt-6-1-terra',
+    'GPT-6.1 Terra',
+    [1, 0.05, 1.25, 5],
+    [2, 0.1, 2.5, 7.5],
+  ),
+  ...fastOf('gpt-6-astra', 'GPT-6 Astra', [10, 1, 12.5, 50], [20, 2, 25, 75]),
+  ...fastOf('gpt-6-1-sol', 'GPT-6.1 Sol', [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]),
+  ...fastOf('gpt-6-sol', 'GPT-6 Sol', [2, 0.2, 2.5, 10], [4, 0.4, 5, 15]),
+  ...fastOf(
+    'gpt-6-luna',
+    'GPT-6 Luna',
+    [0.1, 0.01, 0.125, 0.5],
+    [0.2, 0.02, 0.25, 0.75],
+  ),
+];
+
 /** Anthropic's 1-hour cache writes cost 2x base input (pricing page, 2026-10-14). */
 const withHourWrites = (rates: Rate[]): Rate[] =>
   rates.map((x) => ({
@@ -319,4 +375,5 @@ const withHourWrites = (rates: Rate[]): Rate[] =>
 export const OFFICIAL_RATES: Rate[] = [
   ...withHourWrites(ANTHROPIC),
   ...COPILOT,
+  ...OPENAI,
 ];
