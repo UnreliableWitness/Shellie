@@ -53,7 +53,7 @@ export function WaysByItself({
             In the last 7 days. How tasks end decides which ways stay in use.
             What you take back is not proposed again.
           </p>
-          <ul className="brain-ways-others">
+          <ul className="brain-ways-done">
             {done.map((d) => (
               <li key={d.id}>
                 {SAYS[d.kind]}: {whenLine(d)}
