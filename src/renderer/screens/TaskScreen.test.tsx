@@ -286,7 +286,7 @@ describe('TaskScreen', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('offers Claude Code, a shell, Copilot CLI and OpenCode, and works from the keyboard', async () => {
+  it('offers Claude Code, a shell and every other agent, and works from the keyboard', async () => {
     // No run entries here: they would follow the terminal kinds in the menu.
     invalidateRepoConfig();
     const { calls } = installFakeApi({
@@ -306,15 +306,16 @@ describe('TaskScreen', () => {
       'Shell',
       'Copilot CLI',
       'OpenCode',
+      'Codex',
     ]);
     expect(items[0]).toHaveFocus();
     await userEvent.keyboard('{ArrowUp}');
-    expect(items[3]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
     await userEvent.keyboard('{Enter}');
     await waitFor(() =>
       expect(calls.find((c) => c.channel === 'terminals:open')?.args).toEqual([
         'a',
-        { kind: 'opencode', label: 'OpenCode' },
+        { kind: 'codex', label: 'Codex' },
       ]),
     );
     await userEvent.click(screen.getByRole('button', { name: 'New terminal' }));
@@ -538,6 +539,7 @@ describe('TaskScreen', () => {
           'claude-code': { costUsd: 25, costEur: 23, sessions: 1, tokens: 1 },
           'copilot-cli': { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
           opencode: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+          codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
         },
       }),
     });

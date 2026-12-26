@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { setupTabsFrom, tabsWithAgent } from './terminals';
+import {
+  DefaultTerminalsSchema,
+  setupTabsFrom,
+  tabsWithAgent,
+} from './terminals';
 import { AppSettingsSchema, defaultSettings } from './usage';
 
 describe('default terminals', () => {
+  it('reads a choice from before Codex with Codex off', () => {
+    const old = { claude: true, copilot: false, opencode: true, shell: true };
+    expect(DefaultTerminalsSchema.parse(old)).toEqual({ ...old, codex: false });
+  });
+
   it('opens Claude Code and a shell unless changed', () => {
     expect(defaultSettings().defaultTerminals).toEqual({
       claude: true,
       copilot: false,
       opencode: false,
+      codex: false,
       shell: true,
     });
   });
@@ -29,6 +39,7 @@ describe('default terminals', () => {
       claude: false,
       copilot: false,
       opencode: false,
+      codex: false,
       shell: true,
     });
   });
@@ -39,6 +50,7 @@ describe('default terminals', () => {
         claude: false,
         copilot: false,
         opencode: true,
+        codex: false,
         shell: true,
       }),
     ).toEqual({
@@ -46,6 +58,7 @@ describe('default terminals', () => {
       openShell: true,
       openCopilot: false,
       openOpencode: true,
+      openCodex: false,
     });
   });
 });

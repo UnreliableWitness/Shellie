@@ -12,6 +12,7 @@ export const DefaultTerminalsSchema = z.object({
   claude: z.boolean().default(true),
   copilot: z.boolean().default(false),
   opencode: z.boolean().default(false),
+  codex: z.boolean().default(false),
   shell: z.boolean().default(true),
 });
 export type DefaultTerminals = z.infer<typeof DefaultTerminalsSchema>;

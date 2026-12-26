@@ -277,6 +277,20 @@ describe('probeAgentSignIn', () => {
       expect((await probeAgentSignIn(d, 'opencode')).state).toBe('unknown');
     }
   });
+  it('reads codex’s words, on either stream', async () => {
+    const codex = 'tool codex login status';
+    const said = async (r: Reply) =>
+      (await probeAgentSignIn(deps({ [codex]: r }).d, 'codex')).state;
+    expect(await said(ok('Logged in using ChatGPT\n'))).toBe('ok');
+    expect(
+      await said({ code: 0, stdout: '', stderr: 'Logged in using an API key' }),
+    ).toBe('ok');
+    expect(await said({ code: 1, stdout: '', stderr: 'Not logged in\n' })).toBe(
+      'signed-out',
+    );
+    expect(await said({ code: 1, stdout: 'boom' })).toBe('unknown');
+    expect(await said('throw')).toBe('unknown');
+  });
   const file = path.join('/home/me', '.copilot', 'config.json');
   it('reads the copilot login from its config file and never runs copilot', async () => {
     const { d, calls } = deps(

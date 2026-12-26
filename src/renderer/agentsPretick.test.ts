@@ -8,6 +8,7 @@ const detected = (found: string[]): AgentsDetected => ({
     claude: { found: found.includes('claude'), version: null, path: null },
     copilot: { found: found.includes('copilot'), version: null, path: null },
     opencode: { found: found.includes('opencode'), version: null, path: null },
+    codex: { found: false, version: null, path: null },
   },
   shell: { label: 'zsh' },
 });
@@ -18,6 +19,7 @@ describe('pretick', () => {
       claude: true,
       copilot: false,
       opencode: false,
+      codex: false,
       shell: true,
     });
   });
@@ -26,6 +28,7 @@ describe('pretick', () => {
       claude: false,
       copilot: false,
       opencode: true,
+      codex: false,
       shell: true,
     });
   });
@@ -37,6 +40,7 @@ describe('pretick', () => {
       claude: false,
       copilot: false,
       opencode: false,
+      codex: false,
       shell: true,
     });
   });

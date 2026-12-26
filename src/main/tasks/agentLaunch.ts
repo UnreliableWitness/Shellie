@@ -173,6 +173,7 @@ export function createAgentLaunch(deps: {
     | 'claudeCommand'
     | 'opencodeCommand'
     | 'copilotCommand'
+    | 'codexCommand'
     | 'setupCommands'
     | 'runCommand'
     | 'interactiveShell'
@@ -519,6 +520,7 @@ export function createAgentLaunch(deps: {
     claude: claudeLaunch,
     copilot: { command: () => platform.copilotCommand() },
     opencode: opencodeLaunch,
+    codex: { command: () => platform.codexCommand() },
   };
 
   const terminalCommand = (

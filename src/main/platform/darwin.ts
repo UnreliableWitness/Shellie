@@ -178,12 +178,15 @@ export function darwinPlatform(
           return [...brew('opencode'), ...npmWay('opencode', has)];
         case 'copilot':
           return [...brew('copilot-cli', true), ...npmWay('copilot', has)];
+        case 'codex':
+          return [...brew('codex', true), ...npmWay('codex', has)];
       }
     },
     setupStandIn: (text, fail) =>
       `echo ${shellQuote(text)} && ${fail ? 'exit 1' : 'sleep 2'}`,
     toolCommand,
     copilotCommand: () => login(['-c', 'exec copilot']),
+    codexCommand: () => login(['-c', 'exec codex']),
     opencodeCommand: (base, args = [], prompt) =>
       login([
         '-c',

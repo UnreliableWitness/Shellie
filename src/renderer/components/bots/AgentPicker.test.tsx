@@ -15,7 +15,12 @@ const found = (opencode = true) => {
   const gone = { found: false, version: null, path: null };
   return {
     checkedAt: '2026-12-21T10:00:00.000Z',
-    agents: { claude: here, copilot: gone, opencode: opencode ? here : gone },
+    agents: {
+      claude: here,
+      copilot: gone,
+      opencode: opencode ? here : gone,
+      codex: gone,
+    },
     shell: { label: 'zsh' },
   };
 };

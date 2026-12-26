@@ -1408,6 +1408,7 @@ describe('handlers: usage', () => {
       'claude-code': 5,
       'copilot-cli': 0,
       opencode: 1.25,
+      codex: 0,
     });
     expect(await hx.h['usage:costs'](['tx'])).toEqual({ tx: 6.25 });
     expect(await hx.h['usage:costByTool']('nope')).toBeNull();

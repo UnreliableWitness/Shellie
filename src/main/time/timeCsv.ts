@@ -10,6 +10,7 @@ type TimeCsvRow = {
   claude: number;
   copilot: number;
   opencode: number;
+  codex: number;
 };
 
 const HEAD = [
@@ -22,6 +23,7 @@ const HEAD = [
   'claude_s',
   'copilot_s',
   'opencode_est_s',
+  'codex_s',
 ];
 
 /** The time of a task as CSV, seconds as whole numbers; booked is empty before a booking. */
@@ -37,6 +39,7 @@ export function timeCsv(rows: TimeCsvRow[]): string {
     sec(r.claude),
     sec(r.copilot),
     sec(r.opencode),
+    sec(r.codex),
   ]);
   return `${[HEAD, ...lines].map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`;
 }

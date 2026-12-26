@@ -45,6 +45,7 @@ const base: AppSettings = {
     claude: true,
     copilot: false,
     opencode: false,
+    codex: false,
     shell: true,
   },
 };

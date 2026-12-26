@@ -203,6 +203,7 @@ describe('SettingsStore', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     });
@@ -256,6 +257,7 @@ describe('SettingsStore', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     });

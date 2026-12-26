@@ -116,6 +116,7 @@ const TaskSetupSchema = z.object({
   openCopilot: z.boolean().default(false),
   /** Open an OpenCode tab when the task is ready. Absent on tasks from before the choice existed. */
   openOpencode: z.boolean().optional(),
+  openCodex: z.boolean().optional(),
   /** What the task was given at creation; null on tasks from before it was recorded. */
   summary: SetupSummarySchema.nullable().default(null),
   /**
@@ -466,6 +467,7 @@ export type CreateTaskInput = {
   openShell: boolean;
   openCopilot?: boolean;
   openOpencode?: boolean;
+  openCodex?: boolean;
   /** Absent: the repo's default environment (Development or Test, never UAT or Production). */
   environment?: Environment;
   /** UAT and Production need the developer's confirm; main refuses them without it. */

@@ -594,6 +594,7 @@ describe('FinishScreen AI usage', () => {
           'claude-code': { costUsd: 10, costEur: 9.2, sessions: 2, tokens: 5 },
           'copilot-cli': { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
           opencode: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+          codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
         },
       }),
     });
@@ -626,6 +627,7 @@ describe('FinishScreen AI usage per tool', () => {
           'claude-code': { costUsd: 10, costEur: 9.2, sessions: 2, tokens: 5 },
           'copilot-cli': { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
           opencode: { costUsd: 2, costEur: 1.84, sessions: 1, tokens: 2 },
+          codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
         },
       }),
     });
@@ -644,6 +646,7 @@ describe('FinishScreen AI usage per tool', () => {
         'claude-code': 10.5,
         'copilot-cli': 0,
         opencode: 2,
+        codex: 0,
       }),
       'usage:task': (id) => ({
         ...emptyUsage(id),
@@ -653,6 +656,7 @@ describe('FinishScreen AI usage per tool', () => {
           'claude-code': { costUsd: 10, costEur: 9.2, sessions: 2, tokens: 5 },
           'copilot-cli': { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
           opencode: { costUsd: 2, costEur: 1.84, sessions: 1, tokens: 2 },
+          codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
         },
       }),
     });
@@ -1365,7 +1369,12 @@ describe('FinishScreen pull request failure with unpushed commits', () => {
             measuredSeconds: 7200,
             realisticSeconds: 7200,
             wallClockSeconds: 7200,
-            agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+            agentSeconds: {
+              'claude-code': 0,
+              'copilot-cli': 0,
+              opencode: 0,
+              codex: 0,
+            },
             bookedAt: 'then',
           },
         }),

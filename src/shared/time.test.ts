@@ -21,6 +21,23 @@ const hours: WorkHours = {
 };
 const H = 3600_000;
 
+describe('TimeBookingSchema', () => {
+  it('reads a booking from before Codex, with no Codex time', () => {
+    const old = {
+      bookedSeconds: 60,
+      measuredSeconds: 60,
+      realisticSeconds: 60,
+      wallClockSeconds: 60,
+      agentSeconds: { 'claude-code': 1, 'copilot-cli': 2, opencode: 3 },
+      bookedAt: '2026-10-01T00:00:00.000Z',
+    };
+    expect(TimeBookingSchema.parse(old).agentSeconds).toEqual({
+      ...old.agentSeconds,
+      codex: 0,
+    });
+  });
+});
+
 describe('intervals', () => {
   it('merges, sorts and drops empty ones', () => {
     expect(

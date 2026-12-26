@@ -158,6 +158,7 @@ describe('NewTaskScreen', () => {
       openShell: false,
       openCopilot: false,
       openOpencode: false,
+      openCodex: false,
       environment: 'development',
     });
   });
@@ -319,6 +320,7 @@ describe('NewTaskScreen', () => {
           claude: false,
           copilot: false,
           opencode: true,
+          codex: false,
           shell: true,
         },
       }),

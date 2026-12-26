@@ -385,6 +385,15 @@ describe('windowsPlatform', () => {
     expect(none.env).toBeUndefined();
   });
 
+  it('starts codex the same way', () => {
+    expect(make({ codex: 'C:\\c\\codex.exe' }).codexCommand().command).toBe(
+      'C:\\c\\codex.exe',
+    );
+    expect(
+      make({ codex: 'C:\\npm\\codex.cmd' }).codexCommand().args.at(-1),
+    ).toBe('& codex');
+  });
+
   it('starts copilot the same way', () => {
     expect(make({ copilot: 'C:\\c\\copilot.exe' }).copilotCommand()).toEqual({
       command: 'C:\\c\\copilot.exe',
@@ -483,7 +492,14 @@ describe('windowsPlatform setup recipes', () => {
   });
   it('never offers brew or xcode', () => {
     const all = { winget: true, brew: true, npm: true, node22: true };
-    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+    for (const id of [
+      'git',
+      'node',
+      'claude',
+      'opencode',
+      'copilot',
+      'codex',
+    ] as const)
       expect(p.installWays(id, all).map((w) => w.id)).not.toEqual(
         expect.arrayContaining(['brew']),
       );

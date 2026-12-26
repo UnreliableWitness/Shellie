@@ -15,7 +15,12 @@ const time = {
   activeSeconds: 11400,
   realisticSeconds: 14700,
   wallClockSeconds: 34200,
-  agentSeconds: { 'claude-code': 6000, 'copilot-cli': 720, opencode: 300 },
+  agentSeconds: {
+    'claude-code': 6000,
+    'copilot-cli': 720,
+    opencode: 300,
+    codex: 0,
+  },
 };
 
 function Harness({

@@ -20,6 +20,7 @@ const settings = (
     claude: false,
     copilot: false,
     opencode: true,
+    codex: false,
     shell: true,
   },
   onboarding: {
@@ -39,6 +40,7 @@ const detected = {
     claude: { found: true, version: '2.1.307', path: '/bin/claude' },
     copilot: { found: false, version: null, path: null },
     opencode: { found: true, version: '1.19.3', path: '/bin/opencode' },
+    codex: { found: false, version: null, path: null },
   },
   shell: { label: 'zsh' },
 };

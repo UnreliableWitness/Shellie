@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Interval } from '../../shared/time';
+import type { AgentTool, Interval } from '../../shared/time';
 import { periodTime } from './periodTime';
 
 const MIN = 60_000;
@@ -15,10 +15,12 @@ const task = {
     },
   ],
 };
-const none = { 'claude-code': [], 'copilot-cli': [], opencode: [] } as Record<
-  'claude-code' | 'copilot-cli' | 'opencode',
-  Interval[]
->;
+const none = {
+  'claude-code': [],
+  'copilot-cli': [],
+  opencode: [],
+  codex: [],
+} as Record<AgentTool, Interval[]>;
 
 describe('periodTime', () => {
   it('counts the person’s active time inside the task’s open periods and the period asked', () => {
@@ -54,7 +56,12 @@ describe('periodTime', () => {
     );
     expect(t).toEqual({
       activeSeconds: 600,
-      agentSeconds: { 'claude-code': 900, 'copilot-cli': 0, opencode: 1200 },
+      agentSeconds: {
+        'claude-code': 900,
+        'copilot-cli': 0,
+        opencode: 1200,
+        codex: 0,
+      },
       // Five minutes of Claude Code after the person went, and all of OpenCode.
       aloneSeconds: 1500,
     });

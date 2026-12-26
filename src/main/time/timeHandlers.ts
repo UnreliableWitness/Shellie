@@ -85,6 +85,7 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
           claude: s.agentSeconds['claude-code'],
           copilot: s.agentSeconds['copilot-cli'],
           opencode: s.agentSeconds.opencode,
+          codex: s.agentSeconds.codex,
         },
       ]);
     },

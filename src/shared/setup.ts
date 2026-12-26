@@ -115,6 +115,7 @@ export const SETUP_WHY: Record<
   claude: 'Claude Code runs in a task’s tabs.',
   copilot: 'GitHub Copilot CLI runs in a task’s tabs.',
   opencode: 'OpenCode runs in a task’s tabs.',
+  codex: 'Codex runs in a task’s tabs.',
   node: 'A repository’s setup commands use it, and so does the install of some agents.',
   az: 'A brain reads its Azure environments with it, signed in as you.',
 };

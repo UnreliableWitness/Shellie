@@ -70,6 +70,7 @@ const detected = (claude: boolean, opencode: boolean): AgentsDetected => {
       claude: probe(claude),
       copilot: probe(false),
       opencode: probe(opencode),
+      codex: probe(false),
     },
     shell: { label: 'zsh' },
   };

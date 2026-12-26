@@ -16,8 +16,8 @@ import {
   line,
   placeOf,
   round2,
-  RUN_COLUMNS,
-  runCells,
+  END_COLUMNS,
+  endCells,
   taskPlace,
   type Place,
   type ReportNames,
@@ -67,7 +67,7 @@ const HEAD = [
   'requests',
   'bot runs',
   'tasks',
-  ...RUN_COLUMNS,
+  ...END_COLUMNS,
 ];
 
 /** A project's lines that are no work item, in the order they follow its work items. */
@@ -114,7 +114,7 @@ const figures = (l: Figures) => [
   l.requests,
   l.runs.size,
   l.tasks.size,
-  ...runCells(l.time, l.runTime),
+  ...endCells(l.time, l.runTime),
 ];
 
 /**

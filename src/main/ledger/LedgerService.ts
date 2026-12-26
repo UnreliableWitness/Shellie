@@ -84,6 +84,7 @@ const COUNT_NAME = {
   'claude-code': 'claudeCode',
   opencode: 'opencode',
   'copilot-cli': 'copilotCli',
+  codex: 'codex',
 } as const satisfies Record<AgentTool, string>;
 /** OpenCode rows per synchronous database read, and records handled between yields to the event loop. */
 const OPENCODE_CHUNK = 1000;
@@ -519,6 +520,7 @@ export class LedgerService {
       claudeCode: 0,
       opencode: 0,
       copilotCli: 0,
+      codex: 0,
       task: 0,
       repo: 0,
       brain: 0,

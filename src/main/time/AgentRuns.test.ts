@@ -162,6 +162,7 @@ it('takes the hours of a build out of the time of its task, and of no other', ()
     ] as [number, number][],
     'copilot-cli': [],
     opencode: [],
+    codex: [],
   };
   const runs: AgentRun[] = [
     {

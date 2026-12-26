@@ -63,6 +63,7 @@
   --chart-you: #3cc5b0;
   --chart-agents: #6cb8f6;
   --chart-opencode: #f08c4f;
+  --chart-codex: #ef7fc8;
   /* Repos of a multi-repo task (repoColor): clear of the A/M/D status colors and the primary blue. */
   --repo-1: #5fb3f5;
   --repo-2: #b38ef2;
@@ -172,6 +173,7 @@
     --chart-you: #00827a;
     --chart-agents: #2b88d8;
     --chart-opencode: #ca5010;
+    --chart-codex: #c239b3;
     --repo-1: #2b7bb9;
     --repo-2: #8764b8;
     --repo-3: #00827a;

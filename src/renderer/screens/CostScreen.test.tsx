@@ -211,7 +211,12 @@ describe('CostScreen', () => {
   describe('hours', () => {
     const time = (activeSeconds: number, claude: number, opencode: number) => ({
       activeSeconds,
-      agentSeconds: { 'claude-code': claude, 'copilot-cli': 0, opencode },
+      agentSeconds: {
+        'claude-code': claude,
+        'copilot-cli': 0,
+        opencode,
+        codex: 0,
+      },
       aloneSeconds: 0,
     });
     const timed = (q: CostReportQuery): CostReport => {

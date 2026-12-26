@@ -65,7 +65,7 @@ const booking = (bookedSeconds: number): TimeBooking => ({
   measuredSeconds: bookedSeconds,
   realisticSeconds: bookedSeconds,
   wallClockSeconds: bookedSeconds,
-  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0, codex: 0 },
   bookedAt: new Date(NOW).toISOString(),
 });
 
@@ -134,6 +134,7 @@ describe('time handlers', () => {
       'claude-code': 0,
       'copilot-cli': 300,
       opencode: 0,
+      codex: 0,
     });
     expect(r.realisticSeconds).toBe(500);
     expect(r.booking).toBeNull();
@@ -193,7 +194,7 @@ describe('time handlers', () => {
     const { h, time } = await setup([t]);
     await time.addActive('t1', [NOW - 600_000, NOW - 300_000]);
     const csv = await h['time:exportCsv']('t1');
-    expect(csv.split('\r\n')[1]).toMatch(/^b-t1,12,,300,300,\d+,0,0,0$/);
+    expect(csv.split('\r\n')[1]).toMatch(/^b-t1,12,,300,300,\d+,0,0,0,0$/);
   });
 
   it('time:sprint sums the tasks of a work item on the connection', async () => {
@@ -323,7 +324,12 @@ describe('time handlers', () => {
       measuredSeconds: 3600,
       realisticSeconds: 3600,
       wallClockSeconds: 7200,
-      agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+      agentSeconds: {
+        'claude-code': 0,
+        'copilot-cli': 0,
+        opencode: 0,
+        codex: 0,
+      },
       bookedAt: new Date(at).toISOString(),
     });
     const now = task({
@@ -366,7 +372,12 @@ describe('time handlers', () => {
         measuredSeconds: 7200,
         realisticSeconds: 7200,
         wallClockSeconds: 7200,
-        agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+        agentSeconds: {
+          'claude-code': 0,
+          'copilot-cli': 0,
+          opencode: 0,
+          codex: 0,
+        },
         bookedAt: new Date(day(15, 17)).toISOString(),
       },
     });

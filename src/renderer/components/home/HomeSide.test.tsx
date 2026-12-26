@@ -12,7 +12,7 @@ const stats = (over: Partial<HomeStats>): HomeStats => ({
   from: '',
   to: '',
   costEur: 0,
-  costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+  costByTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0, codex: 0 },
   costByConnection: [],
   activeSeconds: 0,
   activeByTask: {},

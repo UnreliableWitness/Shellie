@@ -1003,6 +1003,7 @@ describe('LedgerService', () => {
         'bot',
         'brain',
         'claudeCode',
+        'codex',
         'copilotCli',
         'dream',
         'none',

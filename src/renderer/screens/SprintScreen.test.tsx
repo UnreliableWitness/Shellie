@@ -528,6 +528,7 @@ describe('Sprint page', () => {
       openShell: true,
       openCopilot: false,
       openOpencode: false,
+      openCodex: false,
       environment: 'development',
     });
   });
@@ -540,6 +541,7 @@ describe('Sprint page', () => {
           claude: { found: true, version: '2.1.307', path: '/bin/claude' },
           copilot: { found: false, version: null, path: null },
           opencode: { found: true, version: '1.0.0', path: '/bin/opencode' },
+          codex: { found: false, version: null, path: null },
         },
         shell: { label: 'zsh' },
       }),

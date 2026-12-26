@@ -77,6 +77,7 @@ const usage = {
     'claude-code': { costUsd: 1.5, costEur: 1.38, sessions: 1, tokens: 800 },
     'copilot-cli': { costUsd: 0.5, costEur: 0.46, sessions: 1, tokens: 200 },
     opencode: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
+    codex: { costUsd: 0, costEur: 0, sessions: 0, tokens: 0 },
   },
 };
 
@@ -258,7 +259,12 @@ describe('DoneTaskPage', () => {
       'tasks:reopen': () => ({ setup: false }),
       'agents:detect': () => ({
         checkedAt: '',
-        agents: { claude: found, copilot: found, opencode: found },
+        agents: {
+          claude: found,
+          copilot: found,
+          opencode: found,
+          codex: found,
+        },
         shell: { label: 'zsh' },
       }),
     });
@@ -518,7 +524,12 @@ describe('DoneTaskPage', () => {
       measuredSeconds: 11400,
       realisticSeconds: 12000,
       wallClockSeconds: 20000,
-      agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+      agentSeconds: {
+        'claude-code': 0,
+        'copilot-cli': 0,
+        opencode: 0,
+        codex: 0,
+      },
       bookedAt: '2026-10-15T12:00:00Z',
     };
     installFakeApi({

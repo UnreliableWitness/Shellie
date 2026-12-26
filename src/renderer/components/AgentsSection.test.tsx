@@ -38,14 +38,15 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
     );
     render(<AgentsSection />);
     expect(await screen.findByText('Found · 2.1.307')).toBeInTheDocument();
-    expect(screen.getAllByText('Not found')).toHaveLength(2);
+    expect(screen.getAllByText('Not found')).toHaveLength(3);
     expect(screen.getByText('npm i -g @github/copilot')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(3);
     expect(screen.getByText('zsh')).toBeInTheDocument();
   });
 
@@ -55,6 +56,7 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
     );
@@ -76,6 +78,7 @@ describe('AgentsSection', () => {
         claude: false,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: false,
       }),
     );
@@ -87,6 +90,7 @@ describe('AgentsSection', () => {
           claude: true,
           copilot: false,
           opencode: false,
+          codex: false,
           shell: true,
         },
         onboarding: {
@@ -108,6 +112,7 @@ describe('AgentsSection', () => {
         claude: false,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       },
     };
@@ -123,6 +128,7 @@ describe('AgentsSection', () => {
             claude: { found: true, version: '2.1.307', path: '/bin/claude' },
             copilot: { found: false, version: null, path: null },
             opencode: { found: false, version: null, path: null },
+            codex: { found: false, version: null, path: null },
           },
           shell: { label: 'zsh' },
         };
@@ -147,6 +153,7 @@ describe('AgentsSection', () => {
         claude: false,
         copilot: false,
         opencode: true,
+        codex: false,
         shell: true,
       }),
     );
@@ -163,6 +170,7 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
     );
@@ -177,6 +185,7 @@ describe('AgentsSection', () => {
             claude: true,
             copilot: false,
             opencode: true,
+            codex: false,
             shell: true,
           },
         }),
@@ -191,11 +200,17 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
       'agents:detect': () => ({
         checkedAt: 'x',
-        agents: { claude: f, copilot: { ...f, found: false }, opencode: f },
+        agents: {
+          claude: f,
+          copilot: { ...f, found: false },
+          opencode: f,
+          codex: f,
+        },
         shell: { label: 'zsh' },
       }),
     });
@@ -213,11 +228,12 @@ describe('AgentsSection', () => {
         claude: false,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
       'agents:detect': () => ({
         checkedAt: 'x',
-        agents: { claude: none, copilot: none, opencode: none },
+        agents: { claude: none, copilot: none, opencode: none, codex: none },
         shell: { label: 'zsh' },
       }),
     });
@@ -235,6 +251,7 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
     );
@@ -254,6 +271,7 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
       'agents:detect': () => {
@@ -282,11 +300,12 @@ describe('AgentsSection', () => {
         claude: false,
         copilot: false,
         opencode: true,
+        codex: false,
         shell: true,
       }),
       'agents:detect': () => ({
         checkedAt: 'x',
-        agents: { claude: none, copilot: none, opencode: found },
+        agents: { claude: none, copilot: none, opencode: found, codex: found },
         shell: { label: 'zsh' },
       }),
     });
@@ -301,6 +320,7 @@ describe('AgentsSection', () => {
         claude: true,
         copilot: false,
         opencode: false,
+        codex: false,
         shell: true,
       }),
     );
