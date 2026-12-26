@@ -1,0 +1,102 @@
+import { BUDGETS } from '../../../shared/budget';
+import type { BudgetToday } from '../../../shared/budgetToday';
+import { eur } from '../../format';
+import { useBudgetsToday } from '../../hooks/useBudgetsToday';
+import { useStore } from '../../store';
+import { track } from '../../telemetry';
+import { Band } from '../home/Band';
+import { HelpTip } from '../ui/HelpTip';
+import { BudgetBar, usedPct } from './BudgetBar';
+
+function Row({ budget: b }: { budget: BudgetToday }) {
+  const name = `${BUDGETS[b.vendor].name} budget`;
+  const reading = b.state === 'reading';
+  return (
+    <li aria-label={name} className="today-budget">
+      <span className="today-budget-name">{BUDGETS[b.vendor].name}</span>
+      <span
+        role="meter"
+        aria-label={`${name}, today’s share`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={usedPct(b)}
+        aria-valuetext={
+          reading
+            ? 'Reading the usage'
+            : `${eur(b.todayEur)} of ${eur(b.shareEur)}`
+        }
+      >
+        <BudgetBar budget={b} />
+      </span>
+      {reading ? (
+        <span className="muted">Reading the usage…</span>
+      ) : (
+        <>
+          <span className={`today-budget-left is-${b.state}`}>
+            {b.state === 'used'
+              ? 'Today’s share is used'
+              : `${eur(b.leftEur)} left today`}
+          </span>
+          <span className="muted">
+            {`${eur(b.todayEur)} of ${eur(b.shareEur)}`}
+          </span>
+          <span className="muted">
+            {`month ${eur(b.spentEur)} of ${eur(b.budgetEur)}`}
+            {b.forecastEur !== null && `, on pace for ${eur(b.forecastEur)}`}
+          </span>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** Home's band on the monthly budgets: what is left of each today, and how the month goes. */
+export function TodayBudgets() {
+  const go = useStore((s) => s.go);
+  const budgets = useBudgetsToday();
+  if (!budgets) return null;
+  const open = (to: Parameters<typeof go>[0]) => () => {
+    track('home.clicked', { band: 'budget-today' });
+    go(to);
+  };
+  const settings = { kind: 'settings', section: 'budgets' } as const;
+  if (budgets.length === 0)
+    return (
+      <p className="muted small today-budgets-none">
+        No budgets set, so Shellie does not say what is left today.{' '}
+        <button type="button" className="link" onClick={open(settings)}>
+          Set one
+        </button>
+      </p>
+    );
+  return (
+    <Band
+      title="Today’s budget"
+      aside={
+        <span className="today-budgets-aside small">
+          <HelpTip label="today’s budget">
+            <p>
+              Today&rsquo;s share is what was left of a monthly budget this
+              morning, spread over the days left, today included. A day that
+              uses less leaves more for the next.
+            </p>
+            <p>
+              All use on this computer counts, your own tasks and use outside
+              Shellie too, at the prices the Cost page uses. Nothing you start
+              yourself is stopped by it.
+            </p>
+          </HelpTip>
+          <button type="button" className="link" onClick={open(settings)}>
+            Change
+          </button>
+        </span>
+      }
+    >
+      <ul className="today-budgets">
+        {budgets.map((b) => (
+          <Row key={b.vendor} budget={b} />
+        ))}
+      </ul>
+    </Band>
+  );
+}

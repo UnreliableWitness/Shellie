@@ -1,0 +1,82 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BudgetToday } from '../../../shared/budgetToday';
+import { useStore } from '../../store';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { TodayBudgets } from './TodayBudgets';
+
+const claude: BudgetToday = {
+  vendor: 'claude',
+  budgetEur: 150,
+  spentEur: 62,
+  forecastEur: 118,
+  shareEur: 4,
+  todayEur: 1,
+  leftEur: 3,
+  state: 'room',
+};
+afterEach(cleanup);
+
+describe('TodayBudgets', () => {
+  it('says today and the month of each budget', async () => {
+    installFakeApi({
+      'budget:today': () => [
+        claude,
+        {
+          ...claude,
+          vendor: 'copilot',
+          todayEur: 6,
+          leftEur: 0,
+          forecastEur: null,
+          state: 'used',
+        },
+      ],
+    });
+    render(<TodayBudgets />);
+    const row = await screen.findByRole('listitem', { name: 'Claude budget' });
+    expect(row).toHaveTextContent('€3.00 left today');
+    expect(row).toHaveTextContent('€1.00 of €4.00');
+    expect(row).toHaveTextContent('month €62.00 of €150.00');
+    expect(row).toHaveTextContent('on pace for €118.00');
+    expect(within(row).getByRole('meter')).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    );
+    const used = screen.getByRole('listitem', { name: 'Copilot budget' });
+    expect(used).toHaveTextContent('Today’s share is used');
+    expect(used).not.toHaveTextContent('on pace');
+    expect(within(used).getByRole('meter')).toHaveAttribute(
+      'aria-valuenow',
+      '100',
+    );
+    expect(
+      screen.getByRole('button', { name: /today’s budget/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('gives no amounts before the usage was read', async () => {
+    installFakeApi({
+      'budget:today': () => [{ ...claude, state: 'reading' }],
+    });
+    render(<TodayBudgets />);
+    const row = await screen.findByRole('listitem', { name: 'Claude budget' });
+    expect(row).toHaveTextContent('Reading the usage…');
+    expect(row).not.toHaveTextContent('left today');
+  });
+
+  it('is one line with Set one when no budget is set', async () => {
+    installFakeApi({ 'budget:today': () => [] });
+    render(<TodayBudgets />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set one' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      section: 'budgets',
+    });
+  });
+});

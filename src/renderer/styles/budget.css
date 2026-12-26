@@ -1,0 +1,106 @@
+/* What is left today of each monthly budget: the left bar's foot and Home's band. */
+.budget-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.budget-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.budget-bar.is-low > i {
+  background: var(--warn);
+}
+.budget-bar.is-used > i {
+  background: var(--red);
+}
+.nav-budget-left,
+.today-budget-left {
+  font-variant-numeric: tabular-nums;
+}
+.nav-budgets-title {
+  color: var(--muted);
+}
+.nav-budget-left {
+  text-align: right;
+}
+.nav-budget-left.is-low,
+.today-budget-left.is-low {
+  color: var(--warn);
+}
+.nav-budget-left.is-used,
+.today-budget-left.is-used {
+  color: var(--red);
+}
+.nav-budgets {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.nav-budgets:hover {
+  background: var(--bg-hover);
+}
+.nav-budget {
+  display: grid;
+  grid-template-columns: 52px minmax(20px, 1fr) 58px;
+  align-items: center;
+  gap: 8px;
+}
+.nav-budgets.is-rail {
+  padding: 8px 10px;
+}
+.nav-budgets.is-rail .nav-budget {
+  display: block;
+}
+.nav-budgets-none {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.today-budgets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.today-budget {
+  display: grid;
+  grid-template-columns: 64px minmax(80px, 1fr) 150px 130px minmax(0, 1.4fr);
+  align-items: center;
+  gap: 12px;
+}
+/* A narrow window: the month on a line of its own under today. */
+@media (max-width: 1200px) {
+  .today-budget {
+    grid-template-columns: 64px minmax(80px, 1fr) 150px 130px;
+    row-gap: 0;
+  }
+  .today-budget > :nth-child(5) {
+    grid-column: 2 / -1;
+  }
+}
+.today-budget-name {
+  font-weight: 600;
+}
+.today-budgets-aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.today-budgets-none {
+  margin: 0;
+}
