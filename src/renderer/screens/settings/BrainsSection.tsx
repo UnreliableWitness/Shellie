@@ -50,6 +50,7 @@ const TOGGLES: {
     | 'dailyTokenCap'
     | 'dailyEurCap'
     | 'model'
+    | 'secondModel'
     | 'agent'
     | 'opencodeModel'
     | 'workModels'

@@ -43,6 +43,11 @@ const RunSchema = z.object({
   /** The agent's session: how a ledger record is known as this run's, and how an OpenCode run's cost is found. */
   sessionId: z.string().nullable(),
   model: z.string(),
+  /** It ran on the bot's second model: the first one, and what of that one's budget was used. */
+  instead: z
+    .object({ of: z.string().nullable(), why: z.enum(['month', 'today']) })
+    .optional()
+    .catch(undefined),
   tokens: z.number().nullable(),
   eur: z.number().nullable(),
   report: BotReportSchema.extend({ dropped: z.number().int() }).nullable(),

@@ -1,3 +1,4 @@
+import type { Instead } from '../../shared/secondModel';
 import { usedOf, type DayLimit, type Used } from '../../shared/dayLimit';
 import { randomBytes } from 'node:crypto';
 import type { Build } from '../../shared/botBuild';
@@ -595,9 +596,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const holdFacts = (
     project: string,
     botId: string,
+    /** Left out: the bot's own. */
+    other?: string,
   ): Parameters<typeof holdOf>[0] => {
     const s = botsOf(d.settings(), project);
-    const model = botModelOf(s, botId);
+    const model = other ?? botModelOf(s, botId);
     const now = d.now();
     return {
       model,
@@ -613,15 +616,37 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   /** Today's share does not hold a build that has its item: it would keep the lane from every other until tomorrow. */
   const monthStops = (model: string): BudgetStop | null =>
     d.budgetStops?.(model) === 'month' ? 'month' : null;
+  /**
+   * What the bot runs with when it starts by itself: its model, or its second one while a budget holds the first and
+   * nothing holds the second. What a person starts goes by `holdFacts` and keeps the first.
+   */
+  const runsWith = (
+    project: string,
+    botId: string,
+  ): {
+    facts: ReturnType<typeof holdFacts>;
+    hold: ReturnType<typeof holdOf>;
+    instead?: Instead;
+  } => {
+    const look = (other?: string) => {
+      const facts = holdFacts(project, botId, other);
+      const budget = d.budgetStops?.(facts.model) ?? null;
+      return { facts, budget, hold: holdOf({ ...facts, budget }) };
+    };
+    const first = look();
+    const second = botsOf(d.settings(), project).seconds?.[botId];
+    const byBudget = first.hold === 'budget' || first.hold === 'budget-today';
+    if (!byBudget || !first.budget || !second) return first;
+    const { facts, hold } = look(second);
+    return hold
+      ? first
+      : { facts, hold, instead: { of: first.facts.model, why: first.budget } };
+  };
   const holdOfBot = (
     project: string,
     bot: Pick<BotPage, 'id'>,
   ): { hold: BotHold | null; reason: string | null } => {
-    const facts = holdFacts(project, bot.id);
-    const hold = holdOf({
-      ...facts,
-      budget: d.budgetStops?.(facts.model) ?? null,
-    });
+    const { facts, hold } = runsWith(project, bot.id);
     if (hold) return { hold, reason: holdReason(hold, facts.setup) };
     const rest = resting.get(restKey(project, bot.id));
     return rest && facts.now - rest.at < UNREAD_REST_MS
@@ -1304,7 +1329,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       teamPaused: pausedNow,
       bots: [bot],
     });
-    const model = botModelOf(fresh, bot.id);
+    // The Implementer has no second one: its OK is for one model.
+    const { facts, instead } = runsWith(project, bot.id);
+    const { model } = facts;
     if ('wait' in still || model === null) {
       queue.splice(at, 0, next);
       // What stops this one bot is not what stops the project.
@@ -1343,6 +1370,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         itemId: next.itemId,
         repo: next.repo ?? null,
         model,
+        ...(instead ? { instead } : {}),
         signal: abort.signal,
         ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
         ...(next.cleared ? { cleared: next.cleared } : {}),
@@ -1391,10 +1419,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       resting.set(restKey(project, bot.id), { reason: why, at: d.now() });
     } else if (result.outcome === 'failed' && result.kind === 'agent') {
       // The agent's, with the model this run went with: every bot that runs with it now would fail the same way.
-      const now = botsOf(d.settings(), project);
       queues.set(
         project,
-        queue.filter((q) => botModelOf(now, q.botId) !== model),
+        queue.filter((q) => runsWith(project, q.botId).facts.model !== model),
       );
       leaveAlone(project, bot.id, jobKey(next));
       // Another model than the chosen one may cost money the colleague never agreed to: off at once.

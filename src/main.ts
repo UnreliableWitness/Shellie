@@ -181,6 +181,7 @@ import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit, botModelPriced } from './main/bots/limit';
 import { brainModelString } from './shared/agentModel';
+import { secondOf } from './main/brain/second';
 import {
   botsOf,
   claudeModelOf,
@@ -2043,6 +2044,10 @@ async function boot(): Promise<void> {
         const b = brains.get(id);
         return b ? budgetStops(workModel(b.options, work)) : null;
       },
+      second: (id, work) => {
+        const b = brains.get(id);
+        return b ? secondOf(b, work, budgetStops) : null;
+      },
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
@@ -2247,7 +2252,10 @@ async function boot(): Promise<void> {
           .map((b) => ({
             id: b.id,
             name: b.name,
-            models: brainModels(b.options),
+            models: [
+              ...brainModels(b.options),
+              ...(b.options.secondModel ? [b.options.secondModel] : []),
+            ],
             limit: brainLimitOf(b.options),
             projects: projects.filter((p) => projectBrain(p.id)?.id === b.id),
           })),

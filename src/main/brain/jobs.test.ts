@@ -324,6 +324,62 @@ describe('BrainJobRunner', () => {
       expect(waiting.some((j) => j.waitsFor)).toBe(false);
     });
 
+    it('goes to the second model, on its agent, and says why; not pictures, nor what a person asked for', async () => {
+      const r = runner({
+        budgetStops: () => 'today',
+        second: () => ({ of: 'claude-code:sonnet', by: 'openai/gpt' }),
+      });
+      run = async (cmd) =>
+        cmd.command === 'opencode'
+          ? [
+              {
+                type: 'step_start',
+                sessionID: 's',
+                part: { type: 'step-start' },
+              },
+              {
+                type: 'text',
+                sessionID: 's',
+                part: { type: 'text', text: 'done' },
+              },
+              {
+                type: 'step_finish',
+                sessionID: 's',
+                part: { type: 'step-finish' },
+              },
+            ]
+              .map((e) => JSON.stringify(e))
+              .join('\n')
+          : ok('done');
+      const job = r.enqueue('b1', 'digest');
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+      expect(job).toMatchObject({
+        agent: 'opencode',
+        ranOn: 'openai/gpt',
+        instead: { of: 'claude-code:sonnet', by: 'openai/gpt', why: 'today' },
+      });
+      expect(calls[0].cmd.args).toEqual(
+        expect.arrayContaining(['-m', 'openai/gpt']),
+      );
+      const mine = r.enqueue('b1', 'lint');
+      await vi.waitFor(() => expect(mine.status).toBe('done'));
+      expect(mine).toMatchObject({ agent: 'claude', ranOn: 'sonnet' });
+      expect(mine.instead).toBeUndefined();
+      const pictures = r.enqueue('b1', 'pictures', null, { background: true });
+      expect(pictures.waitsFor).toBe('today');
+    });
+
+    it('starts what waited once a second model is chosen', async () => {
+      let second: { of: string; by: string } | null = null;
+      const r = runner({ budgetStops: () => 'month', second: () => second });
+      const job = r.enqueue('b1', 'digest');
+      expect(job.waitsFor).toBe('budget');
+      second = { of: 'claude-code:sonnet', by: 'claude-code:haiku' };
+      r.roomChanged();
+      await vi.waitFor(() => expect(job.status).toBe('done'));
+      expect(job).toMatchObject({ agent: 'claude', ranOn: 'haiku' });
+    });
+
     it('goes at once when a person asks for work that waits', async () => {
       const r = runner({ budgetStops: () => 'today' });
       const job = r.enqueue('b1', 'tidy', null, { background: true });

@@ -1,3 +1,4 @@
+import type { Instead } from './secondModel';
 import type { LookEnvironment } from './botLook';
 import type { KindRecord } from './botRecord';
 import type { PastView } from './botPast';
@@ -151,6 +152,8 @@ export type BotRunRow = {
   reason: string | null;
   /** The model it ran with. */
   model: string;
+  /** It ran on the bot's second model: why. */
+  instead?: Instead;
   tokens: number | null;
   /** What it cost; null when that is not known. */
   eur: number | null;

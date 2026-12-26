@@ -1,3 +1,4 @@
+import { insteadWords } from '../../shared/secondModel';
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody, FixCard } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
@@ -478,6 +479,11 @@ function OwnRun({
           </p>
         )}
         <p className="muted small bot-where">{facts.join(' · ')}</p>
+        {run.instead && (
+          <p className="muted small bot-where">
+            {insteadWords(run.instead, botModelLabel)}.
+          </p>
+        )}
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
             {shadowFix ? (

@@ -1057,6 +1057,10 @@ export type Channels = {
    * Tests the model with one real call and, when it answers, keeps it: for one kind of the brain's work, or (`work`
    * null) as the brain's own agent and model. `model` null: the work runs on its standard again, nothing is tested.
    */
+  'brain:second': {
+    args: [brainId: string, model: string | null];
+    result: { ok: true } | { ok: false; message: string };
+  };
   'brain:model': {
     args: [brainId: string, work: BrainWork | null, model: string | null];
     result: { ok: true } | { ok: false; message: string };
@@ -1917,6 +1921,11 @@ export type Channels = {
    */
   'bot:test': {
     args: [connectionId: string, model: string, botId?: string];
+    result: { ok: true } | { ok: false; message: string };
+  };
+  /** Tests and keeps the bot's second model, for when a budget holds the first; null: it has none, and waits. */
+  'bot:second': {
+    args: [connectionId: string, botId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
   /** The bot follows this computer's default model again. */

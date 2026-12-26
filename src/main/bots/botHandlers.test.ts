@@ -1187,6 +1187,28 @@ describe('an agent per bot', () => {
     expect(agents()).toEqual({});
     expect(botsOf(all, P).model).toBe(OTHER);
   });
+  it('keeps a second model that answers, beside the first, and drops it again', async () => {
+    set({ model: OTHER, testedModel: OTHER });
+    const second = () => botsOf(all, P).seconds;
+    expect(await h()['bot:second'](P, 'triage', MODEL)).toEqual({ ok: true });
+    expect(second()).toEqual({ triage: MODEL });
+    expect(agents()).toEqual({});
+    expect(
+      await h({ testModel: async () => ({ message: 'No answer' }) })[
+        'bot:second'
+      ](P, 'triage', OTHER),
+    ).toEqual({ ok: false, message: 'No answer' });
+    expect(second()).toEqual({ triage: MODEL });
+    await h()['bot:second'](P, 'triage', null);
+    expect(second()).toEqual({});
+    await expect(h()['bot:second'](P, 'nope', MODEL)).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+    set({ limit: { kind: 'eur', perDay: 5 } });
+    expect(await h()['bot:second'](P, 'triage', UNPRICED)).toMatchObject({
+      ok: false,
+    });
+  });
   it('under a limit in euros a model without a price is refused before it is tested', async () => {
     set({ limit: { kind: 'eur', perDay: 5 } });
     const testModel = vi.fn(async () => null);

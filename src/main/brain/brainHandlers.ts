@@ -306,6 +306,7 @@ type BrainChannels =
   | 'brain:create'
   | 'brain:update'
   | 'brain:model'
+  | 'brain:second'
   | 'brain:delete'
   | 'brain:pickFolder'
   | 'brain:wikis'
@@ -1716,6 +1717,38 @@ export function createBrainHandlers(
       if (patch.options) d.runner.roomChanged();
       changed(id);
       return view(updated);
+    },
+    'brain:second': async (id, model) => {
+      const b = brainOf(id);
+      const key = `${id} second`;
+      const n = (modelAsks += 1);
+      if (model !== null) {
+        if (typeof model !== 'string' || !isBotModel(model))
+          return {
+            ok: false,
+            message: `${String(model)} is not a model a brain can run with`,
+          };
+        if (
+          brainLimitOf(b.options).kind === 'eur' &&
+          d.modelPriced?.(model) === false
+        )
+          return { ok: false, message: NO_PRICE };
+        const failure = await d.testModel?.(model, b.connectionId);
+        if (failure) return { ok: false, message: failure.message };
+      }
+      if ((modelKept.get(key) ?? 0) > n) return { ok: true };
+      modelKept.set(key, n);
+      const { secondModel: _was, ...now } = brainOf(id).options;
+      await d.brains.patch(id, {
+        options: BrainOptionsSchema.parse({
+          ...now,
+          ...(model ? { secondModel: model } : {}),
+        }),
+      });
+      // What waited for the budget may go on now.
+      d.runner.roomChanged();
+      changed(id);
+      return { ok: true };
     },
     'brain:model': async (id, work, model) => {
       const b = brainOf(id);

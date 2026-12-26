@@ -281,6 +281,7 @@ const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
   outcome: r.outcome,
   reason: r.reason,
   model: r.model,
+  ...(r.instead ? { instead: r.instead } : {}),
   tokens: r.tokens,
   eur: r.eur,
   size: r.report?.size ?? null,
@@ -1642,6 +1643,37 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return { ok: true };
     },
 
+    'bot:second': async (project, botId, model) => {
+      connectionOf(project);
+      const n = (choiceN += 1);
+      const { bots } = await pagesOf(project);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      if (model !== null) {
+        if (bot.kind === 'implementer')
+          return { ok: false, message: 'This bot builds with one model' };
+        if (typeof model !== 'string' || !isBotModel(model))
+          return {
+            ok: false,
+            message: `${String(model)} is not a model a bot can run with`,
+          };
+        if (settingsOf(project).limit.kind === 'eur' && !botModelPriced(model))
+          return { ok: false, message: NO_PRICE };
+        const failure = await d.testModel(model, project);
+        if (failure) return { ok: false, message: failure.message };
+        await d.store.clearModel(project, model);
+      }
+      const key = `${choiceKey(project, botId)} second`;
+      await update(project, (s) => {
+        if ((chosen.get(key) ?? 0) > n) return s;
+        chosen.set(key, n);
+        const { [botId]: _was, ...rest } = s.seconds ?? {};
+        return { ...s, seconds: model ? { ...rest, [botId]: model } : rest };
+      });
+      recheck();
+      return { ok: true };
+    },
+
     'bot:useDefault': async (project, botId) => {
       connectionOf(project);
       const n = (choiceN += 1);
@@ -2570,6 +2602,7 @@ const BOT_CHANNELS = [
   'bot:question',
   'bot:saveJob',
   'bot:test',
+  'bot:second',
   'bot:useDefault',
   'bot:limitOf',
   'bot:save',

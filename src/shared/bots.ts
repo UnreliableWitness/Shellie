@@ -773,6 +773,8 @@ export const BotsSettingsSchema = z.object({
   onFor: z.string().nullable().default(null),
   /** Bot id (or `NEW_BOT`) to the model that bot uses on this computer; only a model that passed `bot:test`. */
   agents: z.record(z.string(), z.string()).default({}),
+  /** Bot id to its second model: for what starts by itself while a budget holds the first. Tested as the first is. */
+  seconds: z.record(z.string(), z.string()).optional(),
   /** Bot id to the tokens a day that bot may use on this computer. */
   limits: z.record(z.string(), z.number().int().positive()).default({}),
   /** The same in euros, for a limit that was typed in euros: it goes before the tokens. */
@@ -888,6 +890,7 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
       null,
     ),
     agents: without(s.agents, botId),
+    ...(s.seconds ? { seconds: without(s.seconds, botId) } : {}),
     tidies: s.tidies.filter((id) => id !== botId),
     opens: without(s.opens, botId),
     answers: without(s.answers, botId),
@@ -902,6 +905,7 @@ export const keptBots = (s: BotsSettings): string[] => [
   ...new Set([
     ...[
       s.agents,
+      s.seconds ?? {},
       s.limits,
       s.limitsEur ?? {},
       s.buildLimits,
