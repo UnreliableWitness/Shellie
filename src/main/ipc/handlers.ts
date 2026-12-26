@@ -2183,8 +2183,18 @@ export function createHandlers(s: Services): Handlers {
       fromMs: Date.parse(q.from),
       toMs: Date.parse(q.to),
     });
-  /** What the tracker said of each project's line, kept `LINE_KEEP_MS`. */
-  const lineReads = new Map<string, { read: LineRead; triage: boolean }>();
+  /** What the tracker said of each project's line and the line's figures, kept `LINE_KEEP_MS`. */
+  const lineReads = new Map<
+    string,
+    {
+      read: LineRead;
+      triage: boolean;
+      /** The project's tasks and its builds' pull counts the figures were worked out for. */
+      key: string;
+      took: LineHere['took'];
+      changes: Map<string, number>;
+    }
+  >();
   const lineOf = async (connectionId: string, fresh: boolean) => {
     const c = s.connections.find(connectionId);
     if (!c) throw new Error('This project is no longer connected.');
@@ -2194,27 +2204,66 @@ export function createHandlers(s: Services): Handlers {
       runs: [],
       triage: false,
     };
-    const kept = lineReads.get(c.id);
-    let read = kept?.read;
-    if (
-      !read ||
-      fresh ||
-      kept?.triage !== bots.triage ||
-      now() - Date.parse(read.readAt) >= LINE_KEEP_MS
-    ) {
-      const tracker = s.trackers.tracker(c.id);
-      read = await readLine(tracker, {
-        place: c.project,
-        github,
-        triage: bots.triage,
-        now: now(),
-      });
-      lineReads.set(c.id, { read, triage: bots.triage });
-    }
     const repos = s.repos.list();
     const tasks = s.store.state.tasks.filter(
       (t) => taskConnectionId(t, repos) === c.id,
     );
+    const key = JSON.stringify([
+      tasks.map((t) => t.id),
+      bots.builds.map((b) => [b.taskId, b.pulls.length]),
+    ]);
+    let kept = lineReads.get(c.id);
+    const old =
+      !kept ||
+      fresh ||
+      kept.triage !== bots.triage ||
+      now() - Date.parse(kept.read.readAt) >= LINE_KEEP_MS;
+    if (!kept || old || kept.key !== key) {
+      const read =
+        kept && !old
+          ? kept.read
+          : await readLine(s.trackers.tracker(c.id), {
+              place: c.project,
+              github,
+              triage: bots.triage,
+              now: now(),
+            });
+      kept = {
+        read,
+        triage: bots.triage,
+        key,
+        ...(await lineFigures(c, tasks, bots.builds)),
+      };
+      lineReads.set(c.id, kept);
+    }
+    const { read, took, changes } = kept;
+    return buildLine(read, {
+      github,
+      place: c.project,
+      tasks,
+      ...bots,
+      took,
+      changes,
+      urlOf: (id, repo) => {
+        try {
+          return s.trackers
+            .tracker(c.id)
+            .items.link(botItemKey(c.project, repo, id));
+        } catch {
+          return null;
+        }
+      },
+    });
+  };
+  /**
+   * The cost of each of a project's items, whenever spent, and the changes each build was asked for: the line's
+   * figures, kept with its tracker read since the report walks the whole ledger.
+   */
+  const lineFigures = async (
+    c: Connection,
+    tasks: Task[],
+    builds: LineHere['builds'],
+  ) => {
     // All that was ever spent on an item, whenever: its own figure, not a period's.
     const q: CostReportQuery = {
       from: new Date(0).toISOString(),
@@ -2241,7 +2290,7 @@ export function createHandlers(s: Services): Handlers {
     const install = s.brain?.installId;
     if (home && install)
       await Promise.all(
-        bots.builds.map(async (b) => {
+        builds.map(async (b) => {
           const task = tasks.find((t) => t.id === b.taskId);
           if (!task || b.pulls.length === 0) return;
           const use = await readUse(
@@ -2252,23 +2301,7 @@ export function createHandlers(s: Services): Handlers {
           if (typeof use?.rounds === 'number') changes.set(task.id, use.rounds);
         }),
       );
-    return buildLine(read, {
-      github,
-      place: c.project,
-      tasks,
-      ...bots,
-      took,
-      changes,
-      urlOf: (id, repo) => {
-        try {
-          return s.trackers
-            .tracker(c.id)
-            .items.link(botItemKey(c.project, repo, id));
-        } catch {
-          return null;
-        }
-      },
-    });
+    return { took, changes };
   };
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
