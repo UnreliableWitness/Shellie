@@ -12,6 +12,11 @@ Follow-up 3 of `docs/superpowers/specs/2026-12-26-ways-by-moment-design.md`.
 - **When the file is gone** from the repositories on this computer, the way says so on the Ways of working tab.
 - An example alone does not change whose words they are, nor the way's record. No AI call.
 
+## What was measured
+
+Real agents (Haiku) in a very small made-up repository: with an example 2 of 2 read it and wrote their test in its shape.
+Without one 2 of 2 found the same file by themselves, so this shows that it works, not how much it helps.
+
 ## Known gaps
 
 - Shellie does not propose an example by itself; a person fills it in.

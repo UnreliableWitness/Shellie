@@ -166,24 +166,9 @@ export function WayForm({
         when,
       }))}
       <div>
-        <label>
-          <span className="small muted">When agents get it</span>
-          <select
-            data-at="moment"
-            className="field"
-            value={draft.moment ?? ''}
-            onChange={(e) =>
-              onDraft({ moment: momentOf(e.currentTarget.value) ?? null })
-            }
-          >
-            <option value="">{NO_MOMENT}</option>
-            {WAY_MOMENTS.map((m) => (
-              <option key={m} value={m}>
-                {MOMENT_WORDS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <label className="small muted" htmlFor={`${id}-moment`}>
+          When agents get it
+        </label>{' '}
         <HelpTip label="When agents get it">
           <p>
             With a moment, every task gets the way when it comes to that point,
@@ -195,6 +180,22 @@ export function WayForm({
             thing.
           </p>
         </HelpTip>
+        <select
+          id={`${id}-moment`}
+          data-at="moment"
+          className="field"
+          value={draft.moment ?? ''}
+          onChange={(e) =>
+            onDraft({ moment: momentOf(e.currentTarget.value) ?? null })
+          }
+        >
+          <option value="">{NO_MOMENT}</option>
+          {WAY_MOMENTS.map((m) => (
+            <option key={m} value={m}>
+              {MOMENT_WORDS[m]}
+            </option>
+          ))}
+        </select>
       </div>
       <p className="muted small">
         Put a command, a path or an address between backticks (`). Tick
@@ -282,18 +283,9 @@ export function WayForm({
         </button>
       </div>
       <div>
-        <label>
-          <span className="small muted">A good example (optional)</span>
-          <input
-            type="text"
-            data-at="example"
-            className="field"
-            placeholder="src/orders/orders.test.ts"
-            spellCheck={false}
-            value={draft.example}
-            onChange={(e) => onDraft({ example: e.currentTarget.value })}
-          />
-        </label>
+        <label className="small muted" htmlFor={`${id}-example`}>
+          A good example (optional)
+        </label>{' '}
         <HelpTip label="A good example">
           <p>
             A file that shows how it should look, by its path in its repository.
@@ -301,6 +293,16 @@ export function WayForm({
             not have the file gets the way without it.
           </p>
         </HelpTip>
+        <input
+          type="text"
+          id={`${id}-example`}
+          data-at="example"
+          className="field"
+          placeholder="src/orders/orders.test.ts"
+          spellCheck={false}
+          value={draft.example}
+          onChange={(e) => onDraft({ example: e.currentTarget.value })}
+        />
       </div>
       {field('ends', 'Ends well when', draft.ends, WAY_LIMITS.ends, (ends) => ({
         ends,
