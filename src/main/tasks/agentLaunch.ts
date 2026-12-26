@@ -672,6 +672,24 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
     };
   };
 
+  /** The secret files in the main folders of the task's repositories, for an agent that may read the whole disk. */
+  const mainDenyPaths = async (task: Task) => {
+    const folders = [
+      ...new Set(
+        activeWorkspaces(task).flatMap((w) => repos.find(w.repoId)?.path ?? []),
+      ),
+    ].filter(existsSync);
+    const lists = await Promise.all(
+      folders.map(async (f) =>
+        (await searchDenyTargets(f))?.map((t) => inWorktree(f, t)),
+      ),
+    );
+    return {
+      paths: lists.flatMap((l) => l ?? []),
+      failed: lists.includes(undefined),
+    };
+  };
+
   /** The `shellie run` names for an agent tab, when its repo has a stored secret; undefined otherwise. */
   const agentRunNames = async (
     task: Task,
@@ -697,8 +715,9 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
       (d) =>
         d.kind === 'codex' && terminalWorkspace(task, d).worktreePath === cwd,
     );
-    const [secret, copyEntries, codexSession] = await Promise.all([
+    const [secret, inMain, copyEntries, codexSession] = await Promise.all([
       agentDenyPaths(task, def),
+      def.kind === 'codex' ? mainDenyPaths(task) : { paths: [], failed: false },
       taskFolderCopyEntries(task),
       def.kind === 'codex' && deps.codexSession
         ? deps
@@ -706,17 +725,20 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
             .catch(() => null)
         : null,
     ]);
+    const denyPaths = [...secret.paths, ...inMain.paths];
     return {
       env: {},
       def,
       ...(runNames ? { runNames } : {}),
-      ...(secret.paths.length > 0 ? { denyPaths: secret.paths } : {}),
+      ...(denyPaths.length > 0 ? { denyPaths } : {}),
       ...(copyEntries.length > 0 ? { copyEntries } : {}),
       looked: secret.looked,
       ...(codexSession
         ? { codexSession: codexTabs.length > 1 ? 'pick' : codexSession }
         : {}),
-      ...(secret.failed ? { secretsUnread: true as const } : {}),
+      ...(secret.failed || inMain.failed
+        ? { secretsUnread: true as const }
+        : {}),
     };
   };
 

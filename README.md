@@ -44,7 +44,7 @@ finding out which of five terminals is waiting for you, and working out who pays
 | Without Shellie | With Shellie |
 | --- | --- |
 | Stash, switch branch, reinstall, forget where you were | **One click** makes a worktree, a branch and a set of terminals per task |
-| Every agent starts from zero | Claude Code and OpenCode start with the **whole work item** and the **project's brain** |
+| Every agent starts from zero | Claude Code, OpenCode and Codex start with the **whole work item** and the **project's brain** |
 | "Which terminal was asking me something?" | One list of tasks that shows **who is working, who is done and who needs you** |
 | One AI invoice, no idea what it was for | **Every request priced** and tied to a task, work item, project and customer |
 | What you taught an agent is gone tomorrow | Lessons go into the brain, and **dreams** turn corrections into rules |
@@ -81,7 +81,7 @@ flowchart LR
 ## A brain that knows the project
 
 Drop in the statement of work, the meeting transcript, the slide deck, the mail in which the customer decided. An agent
-turns them into a linked wiki with sources, and every task's Claude Code and OpenCode can read it.
+turns them into a linked wiki with sources, and every task's Claude Code, OpenCode and Codex can read it.
 
 <p align="center">
   <img src="docs/screenshots/brain.jpg" alt="A brain's home: the project's repositories in the middle, every page a star around them, grouped in named chapters, with a box to ask a question" width="100%" />
@@ -251,7 +251,7 @@ server, tests, and your own shell if you choose), never into Claude Code, Copilo
 server and other named commands through `shellie run <name>` (tests run directly in the agent's shell, without secrets), which runs the repo's named command with the secrets in a Shellie tab
 and hands back masked output. A task picks its environment when it starts and can switch from the task bar; UAT and
 Production ask first and show a coloured band, and Production goes back to Development after 60 minutes and at
-Finish. Claude Code and OpenCode are denied reading the untracked secret files (Copilot and, for now, Codex are not), and a
+Finish. Claude Code, OpenCode and Codex are denied reading the untracked secret files (Copilot has no such setting), and a
 stored value showing up in agent output, in Changes or in the branch Finish pushes is masked and flagged, and pauses
 the tab for Production. This guards against accidents, not against an agent set on leaking: an agent can change what
 a named command runs, which is why UAT and Production runs show the resolved script before you approve them. Nothing

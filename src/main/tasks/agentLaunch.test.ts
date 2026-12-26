@@ -505,6 +505,34 @@ describe('Codex', () => {
     expect(t.deny.every((p) => path.isAbsolute(p))).toBe(true);
   });
 
+  it('is kept from the secret files of the repositories’ main folders too: it may read the whole disk', async () => {
+    const x = withCodex();
+    const main = mkdtempSync(path.join(os.tmpdir(), 'shellie-codex-main-'));
+    dirs.push(main);
+    writeFileSync(path.join(main, '.env'), 'X=1');
+    const y = make({
+      codexProfile: x.codexProfile,
+      repos: {
+        find: (id: string) => ({
+          id,
+          name: id,
+          path: main,
+          connectionId: 'c1',
+        }),
+        list: () => [],
+      } as never,
+    });
+    const prepared = await y.launch.prepare(y.task, CODEX);
+    y.launch.build(y.task, CODEX, prepared);
+    expect(x.codexProfile.mock.calls.at(-1)![1].deny).toContain(
+      path.join(main, '.env'),
+    );
+    // Another agent asks before it reads there, and its rules stay as they were.
+    expect((await y.launch.prepare(y.task, CLAUDE)).denyPaths).not.toContain(
+      path.join(main, '.env'),
+    );
+  });
+
   it('goes on with the folder’s last session, starts anew without one, and asks when tabs share the folder', async () => {
     const x = withCodex(undefined, 's1');
     expect((await x.start()).args).toEqual(FLAGS);
