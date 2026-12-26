@@ -5,6 +5,7 @@ import type {
   AttentionState,
   AttentionView,
 } from '../../shared/attention';
+import { agentCard, isAgentKind } from '../../shared/agents';
 import type { TerminalDef } from '../../shared/types';
 import { AttentionTracker } from './AttentionTracker';
 import { OscScanner, PROBE_REPLY, programStatusSignal } from './OscScanner';
@@ -163,7 +164,9 @@ export class AttentionHub {
   private bell(terminalId: string): void {
     if (this.reporting.has(terminalId)) return;
     const t = this.d.terminal(terminalId);
-    if (!t || t.kind === 'opencode') return;
+    // An agent with Shellie's plugin says what it waits for: its bell is no signal.
+    if (!t || (isAgentKind(t.kind) && agentCard(t.kind).signals === 'plugin'))
+      return;
     const now = this.d.now();
     const last = this.lastBell.get(terminalId);
     if (last !== undefined && now - last < BELL_GAP_MS) return;

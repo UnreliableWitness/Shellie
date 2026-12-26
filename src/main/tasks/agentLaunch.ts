@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { type AgentId, isAgentKind } from '../../shared/agents';
 import type { Brain } from '../../shared/brain';
 import { opencodeWorkModel } from '../../shared/brainWork';
 import {
@@ -108,6 +109,13 @@ export type LaunchContext = {
   context?: string;
   /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
   brainAgent?: OpencodeBrainAgent;
+};
+
+/** How one agent is started in a task's tab. */
+type AgentLauncher = {
+  command: (task: Task, prepared: PreparedTab, o: LaunchOptions) => Command;
+  /** What main needs for an agent that takes its briefing and rules through its environment. */
+  context?: (task: Task, prepared: PreparedTab) => Partial<LaunchContext>;
 };
 
 /** What an OpenCode that a bot starts is given (`unwatched`), all with whole paths. */
@@ -362,22 +370,19 @@ export function createAgentLaunch(deps: {
     ...denyRead.flatMap(folderDenyRules),
   ];
 
+  /** The repo's own start commands (#191); a repo removed since falls back to the default. */
+  const ownCommands = (task: Task, def: LaunchDef) =>
+    repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
+
   /**
    * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
    * session, starts it again when the user never sent a message (nothing was saved), or continues the latest
    * session in the worktree for tabs from before session ids.
    */
-  const terminalCommand = (
-    task: Task,
-    prepared: PreparedTab,
-    o: LaunchOptions,
-  ): Command => {
-    const { def, runNames, denyPaths = [] } = prepared;
-    // The repo's own start command (#191); a repo removed since falls back to the default.
-    const own = o.claude
-      ? undefined
-      : repos.find(terminalWorkspace(task, def).repoId)?.agentCommands;
-    if (def.kind === 'claude') {
+  const claudeLaunch: AgentLauncher = {
+    command: (task, prepared, o) => {
+      const { def, runNames, denyPaths = [] } = prepared;
+      const own = o.claude ? undefined : ownCommands(task, def);
       const cwd = terminalWorkspace(task, def).worktreePath;
       // A task folder's folders go in the settings file instead of a flag per workspace.
       const folders = taskFolderAccess(task, prepared);
@@ -449,20 +454,85 @@ export function createAgentLaunch(deps: {
         [...(def.sessionId ? ['--session-id', def.sessionId] : []), ...flags],
         own?.claude,
       );
-    }
-    if (def.kind === 'run' && def.setupCommands)
-      return platform.setupCommands(def.setupCommands);
-    if (def.kind === 'run' && def.command)
-      return platform.runCommand(def.command, o.runArgs);
-    if (def.kind === 'copilot') return platform.copilotCommand();
-    if (def.kind === 'opencode')
-      return platform.opencodeCommand(own?.opencode, [
+    },
+  };
+
+  /** OpenCode has no flags for what it is told and kept from: that goes in through its config, which main writes. */
+  const opencodeLaunch: AgentLauncher = {
+    command: (task, { def }, o) =>
+      platform.opencodeCommand(ownCommands(task, def)?.opencode, [
         // One that is gone is not asked for: the tab starts a new one.
         ...(def.sessionId && opencodeSessionExists(def.sessionId) !== false
           ? ['--session', def.sessionId]
           : []),
         ...(o.opencodeModel ? ['-m', o.opencodeModel] : []),
-      ]);
+      ]),
+    context: (task, prepared) => {
+      // The counterpart of Claude's --add-dir for the brain.
+      const brain = brainToRead(task);
+      const folders = taskFolderAccess(task, prepared);
+      const denyPaths = [
+        ...(prepared.denyPaths ?? []),
+        ...(folders && prepared.copyEntries
+          ? copyRoots(task).flatMap((f) =>
+              taskFolderCopyTargets(f, prepared.copyEntries!),
+            )
+          : []),
+      ];
+      return {
+        ...(denyPaths.length > 0 ? { denyPaths } : {}),
+        // OpenCode also looks in the tab's folder for the developer's own agents, to deny the files to each.
+        ...(brain || folders || denyPaths.length > 0
+          ? {
+              worktrees: folderPaths(
+                terminalWorkspace(task, prepared.def).worktreePath,
+              ),
+            }
+          : {}),
+        ...(folders ? { folders } : {}),
+        ...(brain
+          ? {
+              brainDir: brain.path,
+              brainAgent: {
+                description: brainAgentDescription(brain.name),
+                prompt: brainAgentPrompt(brain.path),
+                // The OpenCode model that answers the brain's questions when it has one; else the tab's.
+                model:
+                  brain.options.agent === 'opencode'
+                    ? opencodeWorkModel(brain.options, 'questions')
+                    : null,
+              },
+            }
+          : {}),
+        // Claude's start context, as instructions.
+        context: claudeContext(
+          task,
+          prepared.runNames,
+          brain && { name: brain.name, path: brain.path, agent: BRAIN_AGENT },
+        ),
+      };
+    },
+  };
+
+  /** How each agent is started. A new agent gets a launcher of its own here. */
+  const launchers: Record<AgentId, AgentLauncher> = {
+    claude: claudeLaunch,
+    copilot: { command: () => platform.copilotCommand() },
+    opencode: opencodeLaunch,
+  };
+
+  const terminalCommand = (
+    task: Task,
+    prepared: PreparedTab,
+    o: LaunchOptions,
+  ): Command => {
+    const { def } = prepared;
+    if (isAgentKind(def.kind))
+      return launchers[def.kind].command(task, prepared, o);
+    if (def.kind === 'run' && def.setupCommands)
+      return platform.setupCommands(def.setupCommands);
+    if (def.kind === 'run' && def.command)
+      return platform.runCommand(def.command, o.runArgs);
     return platform.interactiveShell();
   };
 
@@ -589,33 +659,7 @@ export function createAgentLaunch(deps: {
       requireRules(task, prepared);
     }
     const cmd = terminalCommand(task, prepared, o);
-    // OpenCode's counterpart of Claude's --add-dir for the brain, given through its config.
-    const brain = def.kind === 'opencode' ? brainToRead(task) : undefined;
-    const brainDir = brain?.path;
-    // OpenCode has no system prompt flag: Claude's start context goes in through its config's instructions.
-    const context =
-      def.kind === 'opencode'
-        ? claudeContext(
-            task,
-            prepared.runNames,
-            brain && {
-              name: brain.name,
-              path: brain.path,
-              agent: BRAIN_AGENT,
-            },
-          )
-        : undefined;
     const cwd = terminalWorkspace(task, def).worktreePath;
-    const folders =
-      def.kind === 'opencode' ? taskFolderAccess(task, prepared) : null;
-    const denyPaths = [
-      ...(prepared.denyPaths ?? []),
-      ...(folders && prepared.copyEntries
-        ? copyRoots(task).flatMap((f) =>
-            taskFolderCopyTargets(f, prepared.copyEntries!),
-          )
-        : []),
-    ];
     const scheme = colorScheme();
     return {
       command: cmd.command,
@@ -629,32 +673,15 @@ export function createAgentLaunch(deps: {
         ...terminalEnv(def, {
           taskId: task.id,
           ...(prepared.runNames ? { runNames: prepared.runNames } : {}),
-          ...(denyPaths.length > 0 ? { denyPaths } : {}),
-          // OpenCode also looks in the tab's folder for the developer's own agents, to deny the files to each.
-          ...(brainDir ||
-          folders ||
-          (def.kind === 'opencode' && denyPaths.length > 0)
-            ? { worktrees: folderPaths(cwd) }
+          ...(prepared.denyPaths?.length
+            ? { denyPaths: prepared.denyPaths }
             : {}),
           ...(o.extraEnv?.OPENCODE_DISABLE_PROJECT_CONFIG
             ? { withoutProjectConfig: true }
             : {}),
-          ...(brainDir ? { brainDir } : {}),
-          ...(folders ? { folders } : {}),
-          ...(brain
-            ? {
-                brainAgent: {
-                  description: brainAgentDescription(brain.name),
-                  prompt: brainAgentPrompt(brain.path),
-                  // The OpenCode model that answers the brain's questions when it has one; else the tab's.
-                  model:
-                    brain.options.agent === 'opencode'
-                      ? opencodeWorkModel(brain.options, 'questions')
-                      : null,
-                },
-              }
+          ...(isAgentKind(def.kind)
+            ? launchers[def.kind].context?.(task, prepared)
             : {}),
-          ...(context ? { context } : {}),
         }),
         ...cmd.env,
         ...o.extraEnv,

@@ -1,11 +1,12 @@
 import type { CostReportQuery } from '../../shared/costReport';
 import type { CostRecord } from '../../shared/ledger';
+import { perTool } from '../../shared/agentTools';
 import { AGENT_TOOLS, type PeriodTime } from '../../shared/time';
 import type { WorkItemTask } from './workItemsCsv';
 
 export const noTime = (): PeriodTime => ({
   activeSeconds: 0,
-  agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+  agentSeconds: perTool(() => 0),
   aloneSeconds: 0,
 });
 

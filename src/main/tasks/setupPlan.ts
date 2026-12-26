@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { type AgentId, apmTargetsOfList } from '../../shared/agents';
+import { AGENTS, type AgentId, apmTargetsOfList } from '../../shared/agents';
+import { setupAgents } from '../../shared/setupSummary';
 import type { Brain } from '../../shared/brain';
 import {
   NO_REPO_TASK_MD_NOTE,
@@ -80,17 +81,12 @@ export type StartRead = {
 };
 
 /** A new tab of an agent; Claude's gets a session id of its own, so Restart resumes it. */
-export const agentTerminal = (agent: AgentId): TerminalDef =>
-  agent === 'claude'
-    ? {
-        id: randomUUID(),
-        kind: 'claude',
-        label: 'Claude Code',
-        sessionId: randomUUID(),
-      }
-    : agent === 'copilot'
-      ? { id: randomUUID(), kind: 'copilot', label: 'Copilot CLI' }
-      : { id: randomUUID(), kind: 'opencode', label: 'OpenCode' };
+export const agentTerminal = (agent: AgentId): TerminalDef => ({
+  id: randomUUID(),
+  kind: agent,
+  label: AGENTS[agent].tab,
+  ...(agent === 'claude' ? { sessionId: randomUUID() } : {}),
+});
 
 /** The name of the tab that runs a task's setup commands. */
 export const SETUP_TAB = 'Setup';
@@ -211,10 +207,7 @@ export function createSetupPlans(deps: SetupPlanDeps) {
     );
 
   const initialTerminals = (task: Task): TerminalDef[] => {
-    const defs: TerminalDef[] = [];
-    if (task.setup.startClaude) defs.push(agentTerminal('claude'));
-    if (task.setup.openCopilot) defs.push(agentTerminal('copilot'));
-    if (task.setup.openOpencode) defs.push(agentTerminal('opencode'));
+    const defs: TerminalDef[] = setupAgents(task.setup).map(agentTerminal);
     if (task.setup.openShell)
       defs.push({
         id: randomUUID(),

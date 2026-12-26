@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
 import { saysMore, vendorOf } from '../../shared/budget';
+import type { AgentTool } from '../../shared/agentTools';
 import type { CostRecord } from '../../shared/ledger';
 import type { UsageEvent, UsageRecord } from '../../shared/usage';
 import type { FileCursor } from '../budget/claudeTranscripts';
@@ -78,6 +79,12 @@ const label = (model: string) => {
   if (labeled?.rates !== rates) labeled = { rates, fn: modelLabeler(rates) };
   return labeled.fn(model);
 };
+/** What `ledger.records` calls each tool. */
+const COUNT_NAME = {
+  'claude-code': 'claudeCode',
+  opencode: 'opencode',
+  'copilot-cli': 'copilotCli',
+} as const satisfies Record<AgentTool, string>;
 /** OpenCode rows per synchronous database read, and records handled between yields to the event loop. */
 const OPENCODE_CHUNK = 1000;
 const WORK_CHUNK = 500;
@@ -520,9 +527,7 @@ export class LedgerService {
       none: 0,
     };
     for (const r of this.d.store.all()) {
-      if (r.tool === 'claude-code') n.claudeCode++;
-      else if (r.tool === 'opencode') n.opencode++;
-      else if (r.tool === 'copilot-cli') n.copilotCli++;
+      n[COUNT_NAME[r.tool]]++;
       n[r.attribution.level]++;
     }
     this.d.telemetry('ledger.records', n);

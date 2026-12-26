@@ -1,3 +1,4 @@
+import { onlyAgent, setupTabsFrom } from '../../shared/terminals';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -517,12 +518,7 @@ export function createNewTasks(
       repoId,
       config,
       workItem,
-      tabs: {
-        startClaude: false,
-        openShell: false,
-        openCopilot: false,
-        openOpencode: false,
-      },
+      tabs: setupTabsFrom(onlyAgent(undefined, false)),
       environment: 'development',
     });
   };

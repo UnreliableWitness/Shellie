@@ -1,4 +1,4 @@
-import { TOOL_SHORT } from './agentTools';
+import { perTool, TOOL_SHORT } from './agentTools';
 import type {
   ModelTotals,
   RecentPoint,
@@ -42,7 +42,7 @@ export function timeline(
     start: from + i * binMs,
     end: from + (i + 1) * binMs,
     costEur: 0,
-    byTool: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
+    byTool: perTool(() => 0),
     dominant: null,
   }));
   for (const p of recent) {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { whyNoOpencode } from './agents';
+import {
+  AGENT_IDS,
+  AGENT_PICK_ORDER,
+  AGENTS,
+  isBriefedKind,
+  whyNoOpencode,
+} from './agents';
+import { AGENT_TOOLS, perTool, TOOL_NAME } from './agentTools';
+import { onlyAgent, setupTabsFrom } from './terminals';
+import { setupTabLabels } from './setupSummary';
 
 const at = (version: string | null) =>
   whyNoOpencode({ found: true, version, path: '/bin/opencode' });
@@ -23,5 +32,48 @@ describe('whether the OpenCode of this computer can build', () => {
     expect(whyNoOpencode({ ...none, timedOut: true })).toContain(
       'could not find out',
     );
+  });
+});
+
+describe('the agents’ cards', () => {
+  it('has one card for every tool that is counted, and one place in the pick order', () => {
+    expect(AGENT_IDS.map((id) => AGENTS[id].tool)).toEqual([...AGENT_TOOLS]);
+    expect([...AGENT_PICK_ORDER].sort()).toEqual([...AGENT_IDS].sort());
+    expect(new Set(AGENT_IDS.map((id) => AGENTS[id].setupFlag)).size).toBe(
+      AGENT_IDS.length,
+    );
+  });
+
+  // These names are in tasks and records on people's computers.
+  it('keeps the names that are stored', () => {
+    expect(AGENT_IDS).toEqual(['claude', 'copilot', 'opencode']);
+    expect(perTool((t) => t)).toEqual({
+      'claude-code': 'claude-code',
+      'copilot-cli': 'copilot-cli',
+      opencode: 'opencode',
+    });
+    expect(setupTabsFrom(onlyAgent('copilot', true))).toEqual({
+      startClaude: false,
+      openCopilot: true,
+      openOpencode: false,
+      openShell: true,
+    });
+  });
+
+  it('gives each choice its own tab, in order, with the shell last', () => {
+    const all = { claude: true, copilot: true, opencode: true, shell: true };
+    expect(setupTabLabels(setupTabsFrom(all), 'zsh')).toEqual([
+      'Claude Code',
+      'Copilot CLI',
+      'OpenCode',
+      'zsh',
+    ]);
+    expect(TOOL_NAME['copilot-cli']).toBe('Copilot CLI');
+  });
+
+  it('knows which tabs start with the work item and the brain', () => {
+    expect(
+      ['claude', 'copilot', 'opencode', 'shell', 'run'].filter(isBriefedKind),
+    ).toEqual(['claude', 'opencode']);
   });
 });
