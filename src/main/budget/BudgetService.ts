@@ -44,6 +44,8 @@ const label = modelLabeler(OFFICIAL_RATES);
 export class BudgetService {
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** The day of the last pass. */
+  private day: string | null = null;
   constructor(private readonly d: BudgetServiceDeps) {}
 
   private now() {
@@ -102,7 +104,10 @@ export class BudgetService {
         this.d.telemetry?.(vendor, kind);
       }
     }
-    if (changed) this.d.changed();
+    // Each day has its own share of the budget, also when nothing was used since.
+    const newDay = this.day !== null && this.day !== dayKey(now);
+    this.day = dayKey(now);
+    if (changed || newDay) this.d.changed();
   }
 
   view(vendor: Vendor, monthOffset: number): BudgetView {

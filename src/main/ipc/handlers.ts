@@ -148,6 +148,7 @@ import { pathExists } from '../fsRetry';
 import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import { VENDORS, type Vendor } from '../../shared/budget';
+import { budgetToday } from '../../shared/budgetToday';
 import type { UnattendedView } from '../../shared/unattended';
 import {
   CostServerError,
@@ -5647,6 +5648,11 @@ export function createHandlers(s: Services): Handlers {
     'budget:get': async (vendor, monthOffset) => {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.view(vendor, monthOffset);
+    },
+    'budget:today': async () => {
+      const b = s.budget;
+      if (!b) throw new Error('Budget is not available');
+      return VENDORS.flatMap((v) => budgetToday(v, b.view(v, 0)) ?? []);
     },
     'budget:unattended': async () => {
       if (!s.unattended) throw new Error('Budget is not available');

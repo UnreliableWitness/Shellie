@@ -44,6 +44,7 @@ async function setup(
     copilot?: number | null;
     extra?: () => BudgetRecord[];
     forecastAlert?: boolean;
+    now?: () => Date;
   } = {},
 ) {
   const store = new BudgetStore(
@@ -70,7 +71,7 @@ async function setup(
     }),
     extra: o.extra ?? (() => []),
     inShellie: () => () => false,
-    now: () => new Date(2026, 9, 19, 12),
+    now: o.now ?? (() => new Date(2026, 9, 19, 12)),
     changed,
     notify,
     telemetry,
@@ -166,6 +167,18 @@ describe('BudgetService', () => {
     };
     await svc.pass();
     expect(store.value.openCodeCursor).toBe(42);
+  });
+
+  it('reports a new day, without new usage: each day has its own share', async () => {
+    let now = new Date(2026, 9, 19, 23, 59);
+    const { svc, changed } = await setup([rec('m1')], 100, { now: () => now });
+    await svc.pass();
+    changed.mockClear();
+    await svc.pass();
+    expect(changed).not.toHaveBeenCalled();
+    now = new Date(2026, 9, 20, 0, 0, 30);
+    await svc.pass();
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it('alerts per vendor', async () => {

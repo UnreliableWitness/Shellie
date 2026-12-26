@@ -181,6 +181,7 @@ import type { DropLogRecord } from './dropLog';
 import type { LocalItemTime, TaskTime, WeekTime } from './time';
 import type { AttentionSnapshot, AttentionView } from './attention';
 import type { Vendor } from './budget';
+import type { BudgetToday } from './budgetToday';
 import type { BudgetView } from './budgetView';
 import type { UnattendedView } from './unattended';
 import type { CostServerStatus } from './costServer';
@@ -878,6 +879,8 @@ export type Channels = {
     args: [vendor: Vendor, monthOffset: number];
     result: BudgetView;
   };
+  /** Every budget with an amount, with what is left of today's share. */
+  'budget:today': { args: []; result: BudgetToday[] };
   /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
   'budget:unattended': { args: []; result: UnattendedView };
   /** Every daily limit of this computer, with what each counted today. */
