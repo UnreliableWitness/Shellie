@@ -469,6 +469,34 @@ describe('TaskScreen', () => {
     ).toBeInTheDocument();
   });
 
+  it('says at the agent’s tab why the task is on it', () => {
+    setup();
+    useStore.setState({
+      tasks: [
+        {
+          ...task,
+          setup: {
+            ...task.setup,
+            agentMoved: {
+              from: 'codex',
+              to: 'claude',
+              vendor: 'openai',
+              why: 'used',
+            },
+          },
+        },
+      ],
+    });
+    render(<Shell />);
+    expect(screen.getByRole('tab', { name: /Claude Code/ })).toHaveAttribute(
+      'title',
+      'On Claude Code, because OpenAI had used its share for the day.',
+    );
+    expect(screen.getByRole('tab', { name: /zsh/ })).not.toHaveAttribute(
+      'title',
+    );
+  });
+
   it('shows the other task when the selection changes', async () => {
     installFakeApi({
       'repos:config': () => config,

@@ -6,7 +6,11 @@ import {
 } from '../../../shared/roomToday';
 
 /** Why a new task starts on another agent, or that none has room; nothing while it starts as the person chose. */
-export function StartsOn({ choice }: { choice: AgentChoice | null }) {
+export function StartsOn({
+  choice,
+}: {
+  choice: Pick<AgentChoice, 'moved' | 'noRoom'> | null;
+}) {
   if (choice?.moved)
     return (
       <p className="muted small starts-on">

@@ -42,52 +42,71 @@ export const AgentMovedSchema = z.object({
 });
 export type AgentMoved = z.infer<typeof AgentMovedSchema>;
 
+export type NoRoom = {
+  /** The budget that has nothing left. */
+  vendor: Vendor;
+  /** An agent with room that was not used here lately: it is only taken when the person picks it. */
+  unused: AgentId | null;
+};
+
 export type AgentChoice = {
   tabs: DefaultTerminals;
   /** Null when the task starts as the person chose in Settings. */
   moved: AgentMoved | null;
-  /** The person's own agent has nothing left today, and neither has another: its budget. */
-  noRoom: Vendor | null;
+  /** The person's own agent has nothing left today, and none can take over. */
+  noRoom: NoRoom | null;
 };
 
 const isUsed = (a: AgentRoom | undefined): boolean =>
   a?.budget?.state === 'used' || a?.budget?.state === 'over';
 
-/** The tabs a new task opens. `ticked`: those of Settings. Without an answer on the room, nothing changes. */
+/**
+ * The tabs a new task opens. `ticked`: those of Settings. Without an answer on the room, nothing changes. Who ticked
+ * several agents wants them all: nothing changes while one of them has room, also when tasks are shared.
+ */
 export function agentsFor(
   room: RoomToday | null,
   ticked: DefaultTerminals,
 ): AgentChoice {
   const asChosen = { tabs: ticked, moved: null, noRoom: null };
+  const of = (id: AgentId) => room?.agents.find((a) => a.id === id);
   const mine = AGENT_PICK_ORDER.filter(
-    (id) => ticked[id] && AGENTS[id].briefed,
+    (id) => ticked[id] && AGENTS[id].briefed && of(id),
   );
   const own = mine[0];
-  if (!room || !own) return asChosen;
-  const of = (id: AgentId) => room.agents.find((a) => a.id === id);
-  const from = of(own);
-  if (!from?.budget || from.vendor === null) return asChosen;
+  const from = own && of(own);
+  if (!room || !own || !from?.budget || from.vendor === null) return asChosen;
   const ownUsed = isUsed(from);
-  // The person opens several agents, and one of them can still work.
-  if (ownUsed && mine.some((id) => of(id) && !isUsed(of(id)))) return asChosen;
+  if (mine.length > 1 && mine.some((id) => !isUsed(of(id)))) return asChosen;
   if (!ownUsed && !room.share) return asChosen;
 
-  const best = AGENT_PICK_ORDER.flatMap((id) => {
+  const withRoom = AGENT_PICK_ORDER.flatMap((id) => {
     const a = of(id);
     const has = a?.budget?.state === 'room' || a?.budget?.state === 'low';
-    return a?.budget && has && AGENTS[id].briefed && (a.used || id === own)
-      ? [{ id, left: a.budget.leftEur }]
+    return a?.budget && has && AGENTS[id].briefed
+      ? [{ id, left: a.budget.leftEur, used: a.used || id === own }]
       : [];
   })
     // The person's own agent first when two have the same left.
     .sort(
       (a, b) => b.left - a.left || Number(b.id === own) - Number(a.id === own),
-    )[0];
-  if (!best) return ownUsed ? { ...asChosen, noRoom: from.vendor } : asChosen;
+    );
+  const best = withRoom.find((a) => a.used);
+  if (!best)
+    return ownUsed
+      ? {
+          ...asChosen,
+          noRoom: { vendor: from.vendor, unused: withRoom[0]?.id ?? null },
+        }
+      : asChosen;
   // Also while its usage is still being read: nothing moves on a guess.
-  if (ticked[best.id] || from.budget.state === 'reading') return asChosen;
+  if (best.id === own || from.budget.state === 'reading') return asChosen;
   return {
-    tabs: { ...ticked, [own]: false, [best.id]: true },
+    tabs: {
+      ...ticked,
+      ...Object.fromEntries(mine.map((id) => [id, false])),
+      [best.id]: true,
+    },
     moved: {
       from: own,
       to: best.id,
@@ -142,9 +161,15 @@ export const wasMoved = (m: AgentMoved): string => {
     : `${on}${BUDGETS[m.vendor].name} had used its share for the day`;
 };
 
-/** With no agent that has room: the start goes on, and says this. */
-export const noRoomWords = (v: Vendor): string =>
-  `${BUDGETS[v].name} has nothing left today, and no other agent has room. You can still start.`;
+/** Before a start with no agent to move to; at the start too, with `started`. The start always goes on. */
+export function noRoomWords(n: NoRoom, started = false): string {
+  const none = `${BUDGETS[n.vendor].name} has nothing left today`;
+  const end = started ? 'The task started anyway.' : 'You can still start.';
+  if (n.unused === null)
+    return `${none}, and no other agent with a budget has room. ${end}`;
+  const { tab } = AGENTS[n.unused];
+  return `${none}. ${tab} has room, but was not used here lately: choose it yourself once, and tasks can go to it. ${end}`;
+}
 
 /** What an agent has left, for the start menu; null when there is nothing to say. */
 export function roomWords(

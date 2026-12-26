@@ -79,7 +79,7 @@ describe('agentsFor', () => {
   ])('does not take an agent %s, and says that none has room', (_n, other) => {
     expect(ask([agent('claude', 'claude', 0), other])).toEqual({
       ...same(),
-      noRoom: 'claude',
+      noRoom: { vendor: 'claude', unused: other.used ? null : 'codex' },
     });
   });
   it('leaves several ticked agents alone while one of them has room', () => {
@@ -102,7 +102,26 @@ describe('agentsFor', () => {
       [agent('claude', 'claude', 0), agent('codex', 'openai', 0), more],
       both,
     );
+    // Not Codex beside it: its share is used too.
+    expect(c.tabs).toEqual(onlyAgent('opencode', true));
     expect(c.moved?.to).toBe('opencode');
+  });
+  it('shares nothing away from who ticked several agents, while one has room', () => {
+    const both = { ...claude, codex: true };
+    const agents = [
+      agent('claude', 'claude', 2),
+      agent('codex', 'openai', 3),
+      agent('opencode', 'other', 4),
+    ];
+    expect(ask(agents, both, true)).toEqual(same(both));
+  });
+  it('goes by the ticked agents that are on this computer', () => {
+    const both = { ...claude, codex: true };
+    const c = ask(
+      [agent('codex', 'openai', 0), agent('opencode', 'other', 4)],
+      both,
+    );
+    expect(c.moved).toMatchObject({ from: 'codex', to: 'opencode' });
   });
   it('keeps Copilot CLI beside the agent that takes over', () => {
     const c = ask([agent('claude', 'claude', 0), agent('codex', 'openai', 2)], {
@@ -187,7 +206,12 @@ describe('the words', () => {
     expect(wasMoved({ ...m, why: 'used' })).toBe(
       'On Codex, because Claude had used its share for the day',
     );
-    expect(noRoomWords('claude')).toContain('You can still start.');
+    expect(noRoomWords({ vendor: 'claude', unused: null })).toBe(
+      'Claude has nothing left today, and no other agent with a budget has room. You can still start.',
+    );
+    expect(noRoomWords({ vendor: 'claude', unused: 'codex' }, true)).toBe(
+      'Claude has nothing left today. Codex has room, but was not used here lately: choose it yourself once, and tasks can go to it. The task started anyway.',
+    );
   });
   it('say what each agent has left', () => {
     const eur = (n: number) => `€${n.toFixed(2)}`;

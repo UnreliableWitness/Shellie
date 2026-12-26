@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { type AgentId, AGENTS } from '../shared/agents';
-import { BUDGETS } from '../shared/budget';
-import { agentsFor, whyMoved } from '../shared/roomToday';
+import {
+  type AgentChoice,
+  agentsFor,
+  noRoomWords,
+  type RoomToday,
+  whyMoved,
+} from '../shared/roomToday';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
@@ -46,6 +51,22 @@ export function startRepoFor(
   );
 }
 
+/** What each agent has left now; null when it could not be read, and the start goes on as chosen. */
+export const askRoom = (): Promise<RoomToday | null> =>
+  api()
+    .invoke('agents:room')
+    .catch(() => null);
+
+/** Tells that a task started on another agent, or on one with nothing left. */
+export function tellStart(
+  { moved, noRoom }: Pick<AgentChoice, 'moved' | 'noRoom'>,
+  notify: (level: 'info' | 'warn', message: string) => void,
+): void {
+  if (moved)
+    notify('info', `Started on ${AGENTS[moved.to].tab}: ${whyMoved(moved)}.`);
+  if (noRoom) notify('warn', noRoomWords(noRoom, true));
+}
+
 /**
  * Creates a task for a work item with the repo's .shellie.yml defaults, the tabs chosen in Settings and the repo's
  * default environment, the same as New task with nothing changed. An `agent` opens that agent instead of the ones
@@ -64,11 +85,7 @@ export async function startTaskFor(
         api().invoke('settings:get'),
         api().invoke('secrets:repoDefault', repoId),
         // Asked now, not as the button said it: another task may have used the rest. No answer: as before.
-        agent
-          ? null
-          : api()
-              .invoke('agents:room')
-              .catch(() => null),
+        agent ? null : askRoom(),
       ]),
     notify,
   );
@@ -102,13 +119,7 @@ export async function startTaskFor(
       ),
     notify,
   );
-  if (task && moved)
-    notify('info', `Started on ${AGENTS[moved.to].tab}: ${whyMoved(moved)}.`);
-  if (task && noRoom)
-    notify(
-      'warn',
-      `${BUDGETS[noRoom].name} has nothing left today, and no other agent has room. The task started anyway.`,
-    );
+  if (task) tellStart({ moved, noRoom }, notify);
   return task;
 }
 

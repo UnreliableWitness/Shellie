@@ -1,3 +1,5 @@
+import { claudeUsed } from '../test-helpers/roomFixture';
+import { defaultSettings } from '../../shared/usage';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -681,6 +683,22 @@ describe('Sprint page', () => {
     );
     const created = calls.find((c) => c.channel === 'tasks:create');
     expect(created?.args[0]).toMatchObject({ repoId: 'r1' });
+  });
+
+  it('says before the click which agent a task starts on, and why', async () => {
+    fake({ 'agents:room': () => claudeUsed });
+    useStore.setState({ settings: defaultSettings() });
+    render(<Shell />);
+    const table = await grid();
+    const start = within(table).getByRole('button', {
+      name: 'Start a task for Task 5 Store the address',
+    });
+    await waitFor(() => expect(start).toHaveTextContent('Start on Codex'));
+    expect(
+      screen.getByText(
+        'New tasks start on Codex: Claude has used today’s share.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('Start opens New task to choose the repo when several repos share the project', async () => {

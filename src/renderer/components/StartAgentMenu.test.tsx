@@ -33,7 +33,7 @@ it('says what each agent has left, and starts the one that is picked', async () 
   fireEvent.click(screen.getByRole('button', { name: /Task 5/ }));
   expect(await screen.findByText('Today’s share is used')).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'Codex CLI' })).toHaveTextContent(
-    '€3.10 left today',
+    '€3.10 left today, will be used',
   );
   fireEvent.click(screen.getByRole('menuitem', { name: 'Claude Code' }));
   expect(onPick).toHaveBeenCalledWith('claude');

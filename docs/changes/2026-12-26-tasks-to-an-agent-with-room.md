@@ -15,7 +15,8 @@ Release 4 of `docs/superpowers/specs/2026-12-26-budgets-share-the-work-design.md
 - Settings › Budgets has **Share tasks between agents**, off at first. On: every new task goes to the agent with the most
   left, not only when your own has nothing.
 
-Nothing changes for who has no monthly budget with an amount, or only one agent.
+Nothing changes for who has no monthly budget with an amount. Who has one agent with a budget is told when its share
+is used, and starts as before.
 
 ## How it works
 
@@ -24,9 +25,11 @@ Nothing changes for who has no monthly budget with an amount, or only one agent.
 - A task moves only to an agent that gets the task and the brain (so not Copilot CLI), has a budget with an amount, and
   **was used on this computer in the last 30 days**. That last one stands in for "signed in": Shellie does not open the
   files where agents keep their sign-in.
-- An agent's budget is what its last seven days here were paid from. More than one: it is never moved to. Not used this
-  week: the usual one (Claude, Copilot, OpenAI); OpenCode has none.
-- With several agents ticked, nothing moves while one of them has room. Copilot CLI stays ticked beside the agent that
+- An agent's budget is what its tasks on this computer were paid from in the last seven days; what bots and other programs
+  used does not count. More than one: it is never moved to, and never left either. No task this week: the usual one
+  (Claude, Copilot, OpenAI); OpenCode has none.
+- With several agents ticked, nothing moves while one of them has room, also when tasks are shared; once all
+  are used, the one with room takes the place of them all. Copilot CLI stays ticked beside the agent that
   takes over.
 - Start asks again at the click, so the answer can differ from what the button said a moment before; the notice then says
   what happened. If the question fails, the task starts as it always did.
@@ -34,6 +37,9 @@ Nothing changes for who has no monthly budget with an amount, or only one agent.
 
 ## Known gaps
 
-- An agent that was never used on this computer is not taken, however much room it has. Pick it once in the menu.
+- An agent that was not used on this computer in the last 30 days is not taken, however much room it has. The warning
+  names it and says to choose it once.
+- On Home the reason stands in "Today's budget" and at the button on hover, not at every row of Up next.
 - An agent that was used lately but is signed out since is still taken; it then asks to sign in in its tab.
-- Reopening a finished task does not look at the budgets: it goes on with the agent it had.
+- Reopening a finished task does not look at the budgets: it goes on with the agent it had. Reopened with another one,
+  the reason goes.

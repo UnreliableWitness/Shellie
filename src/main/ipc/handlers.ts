@@ -4692,6 +4692,12 @@ export function createHandlers(s: Services): Handlers {
         // The task takes its folders back (#115): the background cleanup must never remove them now.
         if (task.pendingCleanup.length > 0)
           await patchTask(taskId, { pendingCleanup: [] });
+        // With another agent, why it was on the first one is no longer true of it.
+        const moved = task.setup.agentMoved;
+        if (agent && moved && moved.to !== agent)
+          await mutateTask(taskId, (t) => {
+            delete t.setup.agentMoved;
+          });
         if (restores.size === 0) {
           // Every worktree was kept: back to ready with the tabs it had.
           const had =

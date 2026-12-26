@@ -176,7 +176,10 @@ export class BudgetService {
     );
   }
 
-  /** What each agent was used with here in the last 30 days, and which budgets its last seven days were paid from. */
+  /**
+   * The agents used on this computer in the last 30 days, each with the budgets its tasks here were paid from in the
+   * last seven. Use outside tasks says that it is signed in, not what a task on it is paid from.
+   */
   paidLately(): Map<AgentTool, Set<Vendor>> {
     const back = (n: number) => {
       const d = this.now();
@@ -189,7 +192,7 @@ export class BudgetService {
       if (day < month) continue;
       for (const r of rows) {
         const paid = by.get(r.tool) ?? new Set<Vendor>();
-        if (day >= week) paid.add(vendorOf(r));
+        if (day >= week && r.inShellie) paid.add(vendorOf(r));
         by.set(r.tool, paid);
       }
     }

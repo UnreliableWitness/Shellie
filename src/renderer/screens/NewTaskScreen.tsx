@@ -1,6 +1,7 @@
 import { StartsOn } from '../components/budget/StartsOn';
 import { useRoomToday } from '../hooks/useRoomToday';
-import { agentsFor } from '../../shared/roomToday';
+import { type AgentMoved, agentsFor } from '../../shared/roomToday';
+import { askRoom, tellStart } from '../startTask';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { projectBrainOf } from '../../shared/brain';
 import { defaultEditorPrefs, type EditorPrefs } from '../../shared/editors';
@@ -186,22 +187,31 @@ export function NewTaskScreen({
   const [commands, setCommands] = useState<Record<string, boolean>>({});
   // The tabs to open, pre-ticked from Settings > Terminals and agents once they load.
   const [tabs, setTabs] = useState(() => setupTabsFrom(defaultTerminals()));
-  /** Ticked by hand: the budgets change nothing in it any more. */
-  const [ownTabs, setOwnTabs] = useState(false);
   const [ownShell, setOwnShell] = useState(false);
   /** The tabs of Settings; null until read. */
   const [ticked, setTicked] = useState<DefaultTerminals | null>(null);
   const room = useRoomToday();
-  const choice = useMemo(
-    () => (ticked && !ownTabs ? agentsFor(room, ticked) : null),
-    [ticked, ownTabs, room],
+  const live = useMemo(
+    () => (ticked ? agentsFor(room, ticked) : null),
+    [ticked, room],
   );
+  /** Set once an agent is ticked by hand: the reason as it was then. The budgets change no tick any more. */
+  const [own, setOwn] = useState<{ moved: AgentMoved | null } | null>(null);
   useEffect(() => {
-    if (!choice) return;
-    const next = setupTabsFrom(choice.tabs);
+    if (!live || own) return;
+    const next = setupTabsFrom(live.tabs);
     setTabs((t) => (ownShell ? { ...next, openShell: t.openShell } : next));
-  }, [choice, ownShell]);
-  const agentMoved = choice?.moved ? { agentMoved: choice.moved } : {};
+  }, [live, own, ownShell]);
+  const reason = (own ?? live)?.moved ?? null;
+  // A tick beside it (Copilot CLI) leaves it true; the own agent back, or the other one off, does not.
+  const moved =
+    reason &&
+    tabs[AGENTS[reason.to].setupFlag] &&
+    !tabs[AGENTS[reason.from].setupFlag]
+      ? reason
+      : null;
+  const noRoom = own ? null : (live?.noRoom ?? null);
+  const agentMoved = moved ? { agentMoved: moved } : {};
   // The repo's default once it loads; UAT and Production ask before the task is created.
   const [environment, setEnvironment] = useState<Environment>('development');
   const [asking, setAsking] = useState(false);
@@ -505,12 +515,28 @@ export function NewTaskScreen({
   /** Creates the task and opens its Setup page. */
   const submit = async (input: CreateTaskInput) => {
     setBusy(true);
+    // Just after a launch the budgets may not be read yet: asked once more, as Start does.
+    const late =
+      ticked && !own && room === null
+        ? agentsFor(await askRoom(), ticked)
+        : null;
     const task = await tryInvoke(
-      () => api().invoke('tasks:create', input),
+      () =>
+        api().invoke('tasks:create', {
+          ...input,
+          ...(late?.moved
+            ? {
+                ...setupTabsFrom(late.tabs),
+                openShell: input.openShell,
+                agentMoved: late.moved,
+              }
+            : {}),
+        }),
       notify,
     );
     setBusy(false);
     if (task) {
+      if (late) tellStart(late, notify);
       select(task.id);
       go({ kind: 'setup', taskId: task.id });
     }
@@ -843,7 +869,7 @@ export function NewTaskScreen({
             )}
             <fieldset className="group">
               <legend>When ready</legend>
-              <StartsOn choice={choice} />
+              <StartsOn choice={{ moved, noRoom }} />
               {TAB_CHOICES.map(({ flag, text }) => (
                 <label key={flag} className="checkbox">
                   <input
@@ -853,7 +879,7 @@ export function NewTaskScreen({
                       const on = e.target.checked;
                       setTabs((t) => ({ ...t, [flag]: on }));
                       if (flag === 'openShell') setOwnShell(true);
-                      else setOwnTabs(true);
+                      else setOwn((o) => o ?? { moved: live?.moved ?? null });
                     }}
                   />
                   {text}

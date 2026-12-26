@@ -1,3 +1,5 @@
+import { claudeUsed } from '../../test-helpers/roomFixture';
+import { defaultSettings } from '../../../shared/usage';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -187,6 +189,17 @@ describe('TasksBand', () => {
       kind: 'setup',
       taskId: 'new',
     });
+  });
+
+  it('Up next says before the click which agent it starts on, and why', async () => {
+    installFakeApi({ 'agents:room': () => claudeUsed });
+    useStore.setState({ settings: defaultSettings() });
+    render(<UpNextBand snapshot={snapshot} />);
+    const start = await screen.findByRole('button', {
+      name: 'Start a task for Issue 7 Reset mail',
+    });
+    await waitFor(() => expect(start).toHaveTextContent('Start on Codex'));
+    expect(start).toHaveAttribute('title', 'Claude has used today’s share');
   });
 
   it('Up next starts with the agent chosen in its menu', async () => {

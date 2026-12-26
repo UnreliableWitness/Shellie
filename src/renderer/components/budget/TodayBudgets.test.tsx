@@ -128,6 +128,20 @@ describe('where new tasks go', () => {
       ),
     ).toBeInTheDocument();
   });
+  it('says that they are shared', async () => {
+    show({
+      share: true,
+      agents: [
+        bothHaveRoom.agents[1]!,
+        { ...bothHaveRoom.agents[0]!, budget: { ...claude, leftEur: 9 } },
+      ],
+    });
+    expect(
+      await screen.findByText(
+        'New tasks go to the agent with the most left today, now Claude Code.',
+      ),
+    ).toBeInTheDocument();
+  });
   it('says why once they go elsewhere', async () => {
     show(claudeUsed);
     expect(

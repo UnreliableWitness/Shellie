@@ -4,7 +4,7 @@ import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
 import type { BotTarget } from '../../shared/botTracker';
 import type { DefaultTerminals } from '../../shared/terminals';
-import { type RoomToday, roomWords } from '../../shared/roomToday';
+import { agentsFor, type RoomToday, roomWords } from '../../shared/roomToday';
 import { api } from '../api';
 import { eur } from '../format';
 import { PopupMenu } from './ui';
@@ -117,9 +117,13 @@ export function StartAgentMenu({
 
   // Nothing detected is no reason to hide the choice: every agent then shows.
   const agents = !onPick ? [] : found?.length ? found : AGENT_IDS;
+  /** Start itself takes this one, not the default. */
+  const takesOver =
+    room && defaults ? agentsFor(room, defaults).moved?.to : undefined;
   const leftOf = (id: AgentId): string | null => {
     const a = room?.agents.find((x) => x.id === id);
-    return a ? roomWords(a, eur) : null;
+    const words = a ? roomWords(a, eur) : null;
+    return words && id === takesOver ? `${words}, will be used` : words;
   };
   const what = hasBots ? (onPick ? 'agent or bot' : 'bot') : 'agent';
   return (

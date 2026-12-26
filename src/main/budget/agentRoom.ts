@@ -4,7 +4,7 @@ import type { Vendor } from '../../shared/budget';
 import type { BudgetToday } from '../../shared/budgetToday';
 import type { RoomToday } from '../../shared/roomToday';
 
-/** The budget of an agent that was not used this week; OpenCode has no usual one. */
+/** The budget of an agent with no task here this week; OpenCode has no usual one. */
 const USUAL: Partial<Record<AgentTool, Vendor>> = {
   'claude-code': 'claude',
   'copilot-cli': 'copilot',

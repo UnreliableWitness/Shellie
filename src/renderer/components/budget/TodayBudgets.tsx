@@ -89,8 +89,9 @@ function NewTasksGo() {
   if (!now || !next) return null;
   return (
     <p className="muted small starts-on">
-      New tasks go to {AGENTS[now].tab}. When its share is used:{' '}
-      {AGENTS[next].tab}.
+      {s.room.share
+        ? `New tasks go to the agent with the most left today, now ${AGENTS[now].tab}.`
+        : `New tasks go to ${AGENTS[now].tab}. When its share is used: ${AGENTS[next].tab}.`}
     </p>
   );
 }
