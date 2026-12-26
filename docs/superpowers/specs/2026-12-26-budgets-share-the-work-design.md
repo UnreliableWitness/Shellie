@@ -13,10 +13,11 @@ Today only Claude and Copilot have a monthly budget. Unattended work may use a w
 - Every AI request is in a monthly budget, whichever agent made it.
 - Unattended work (bots, builds, dreams, the brain's own jobs; "chores" below) is spread over the month.
 - New work goes to an agent that has room, and Shellie says why.
+- All of it is very visible (owner, 2026-12-26: "This should all be very visible to the user"): what is left today, what waits and until when, and which agent was taken and why.
 
 **Not goals:** stopping a person's own work; moving a task that runs to another agent; limits for a whole team.
 
-**It has failed if** a person cannot start a task because of a budget, if work silently moves to another agent, or if one euro counts in two budgets.
+**It has failed if** a person cannot start a task because of a budget, if work waits or moves to another agent without the user seeing why, or if one euro counts in two budgets.
 
 ## Decided by the owner
 
@@ -47,7 +48,7 @@ A Codex or OpenCode request without a price costs nothing in a budget. The band 
 - A chore that runs is not stopped, so a day can end somewhat over its share. The next days get less.
 - Held chores go on after midnight, by themselves.
 - What a person starts by hand always runs: Run now, Dream now, a question, a bot started on an item.
-- "Needs you" gets no row for a used-up day, because nothing is asked of anyone. AI and cost says: "Claude: today's share of €4.10 is used. Chores go on tomorrow."
+- It is said wherever the chore would have been seen: see "What the user sees".
 - A setting per budget, "Spread over the month", is on as soon as there is an amount. Off gives today's behaviour.
 - The daily limits stay. Whichever is reached first holds.
 
@@ -64,6 +65,49 @@ Shellie says it where the task starts: "Started on Codex: Claude has used today'
 Which budget an OpenCode tab spends from depends on its model. Shellie goes by what OpenCode's tasks here were paid from in the last seven days. When that is more than one budget, or none, it never moves a task to OpenCode.
 
 **Chores.** A bot and a brain may get a second agent and model, chosen in the same picker and tested in the same way. When the first one's share is used, the second does the work if its budget has room. Without a second choice the chore waits. Shellie never picks a model nobody approved, because a cheaper one may do worse work. The run's page says which one did it, and why.
+
+## 4. What the user sees
+
+Nobody should have to look for it, or wonder why something did not run.
+
+**Always in view, at the bottom of the left bar.** One line per budget that has an amount: a bar and what is left today. Amber from 80% of today's share, "used" when it is gone. A click opens AI and cost.
+
+```
+Today
+Claude   ████████░░  €0.80 left
+OpenAI   ██░░░░░░░░  €3.10 left
+Copilot  ██████████  used
+```
+
+**Home**, above the tasks: the same with the month beside it, and one sentence on what it means now.
+
+```
+Today's budget                                                    (i)
+Claude   €3.30 of €4.10     month €62 of €150    on pace for €118
+OpenAI   €0.90 of €4.00     month €18 of €100    on pace for €41
+Copilot  used               month €30 of €40     3 chores wait until tomorrow
+New tasks go to Claude Code. When its share is used: Codex.
+```
+
+**Where a task starts.** The Start button names the agent it will take. When that is not the favourite, the reason stands beside it before the click, not only afterwards. The start menu shows what each agent has left.
+
+```
+[ Start on Codex ▾ ]   Claude has used today's share
+   Claude Code   used today
+   Codex         €3.10 left        will be used
+   OpenCode      paid from Claude, used today
+   Copilot CLI   €0.40 left        does not get the task
+```
+
+**On the task**, for as long as it exists: "On Codex, because Claude had used its share", at the agent's tab and in the task's Usage tab.
+
+**What waits.** The Bots page, the bot's own page, the Dreams tab and the brain's activity each say it at the thing itself: "Waits until tomorrow: Claude's share for today is used", with **Run now**. A run by a second model says which one and why.
+
+**A notice** at the moment something changes: a share is used up (once a day per budget), or a task was started on another agent. It names what happens next. It follows the notification settings that exist.
+
+**"Needs you"** keeps to what asks something of a person: a used-up month, as today. A used-up day is not in it, because it solves itself.
+
+Every figure has its `HelpTip`. Without any amount set, the left bar and Home show one line: "No budgets set", with "Set one".
 
 ## Approaches
 
@@ -95,7 +139,7 @@ Which budget an OpenCode tab spends from depends on its model. Shellie goes by w
 
 | Release | What |
 | --- | --- |
-| 1 | The four budgets |
+| 1 | The four budgets, with today's share in the left bar and on Home |
 | 2 | Codex, by its own design: counted first, then briefed |
 | 3 | Chores spread over the month |
 | 4 | Tasks go to an agent with room, and the switch |
@@ -106,4 +150,5 @@ Which budget an OpenCode tab spends from depends on its model. Shellie goes by w
 - One made-up ledger: the four budgets add up to the cost report's total.
 - Per kind of chore: it does not start when today's share is used, starts after midnight, and the same work started by a person runs.
 - Choosing an agent: the favourite with room, the favourite without, none with room, an agent that is not there, one without an amount, OpenCode paid from two budgets.
-- AI and cost, the start menu and Settings seen in dark and light at 960 x 600.
+- For every chore that is held and every task that is moved, a test that the reason is on its page.
+- The left bar, Home, the start menu, the Bots page, AI and cost and Settings seen in dark and light at 960 x 600.
