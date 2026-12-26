@@ -1,9 +1,12 @@
+import {
+  openModels,
+  type TaskChoice,
+  taskLine,
+} from '../../../shared/agentRoles';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import {
   agentsFor,
-  canTakeOver,
-  nextStep,
   paidFrom,
   type RoomToday,
   startsOn,
@@ -13,10 +16,8 @@ import {
   orderFor,
   stepLabel,
   type TaskStep,
-  tickedAgents,
 } from '../../../shared/taskOrder';
 import { atLimitWords } from '../../../shared/planLimit';
-import type { DefaultTerminals } from '../../../shared/terminals';
 import { eur } from '../../format';
 
 /** What a card says of itself, under its bar. */
@@ -42,42 +43,31 @@ export type TaskRow = {
 const same = (a: TaskStep, b: TaskStep) =>
   a.agent === b.agent && a.model === b.model;
 
-/** The agents Shellie would take after the person's own, while there is no order. */
-function picked(room: RoomToday, ticked: DefaultTerminals): TaskStep[] {
-  const own = tickedAgents(ticked)[0];
-  const { moved } = agentsFor(room, ticked);
-  if (room.share)
-    return room.agents
-      .filter((a) => canTakeOver(a, own, moved?.to))
-      .map((a) => ({ agent: a.id, model: null }));
-  const next = moved
-    ? { agent: moved.to, model: null }
-    : nextStep(room, ticked);
-  return next ? [next] : [];
-}
-
 /** The row of tasks, by the same rule a start goes by (`agentsFor`). */
 export function taskRow(
   room: RoomToday,
-  ticked: DefaultTerminals,
+  choice: TaskChoice,
   /** The room as it is, when `room` is a try: who Shellie would take then stays in the row. */
   real: RoomToday = room,
 ): TaskRow {
+  const ticked = choice.defaultTerminals;
   const order = orderFor(room.order, ticked);
-  const first = tickedAgents(ticked)[0];
+  // Without an order: the same list as Settings › Coding agents.
+  const lineOf = (r: RoomToday) =>
+    taskLine(r, { ...choice, taskOrder: room.order });
   const steps =
     order ??
-    (first
-      ? [
-          { agent: first, model: null },
-          ...picked(real, ticked),
-          ...picked(room, ticked),
-        ]
-          .filter((s, i, all) => all.findIndex((x) => same(x, s)) === i)
-          .slice(0, MAX_TASK_STEPS)
-      : []);
-  const choice = agentsFor(room, ticked);
-  const now = startsOn(choice, room.order);
+    [...lineOf(real), ...lineOf(room)]
+      .filter((s, i, all) => all.findIndex((x) => same(x, s)) === i)
+      .slice(0, MAX_TASK_STEPS);
+  const start = agentsFor(room, ticked);
+  const now = startsOn(
+    {
+      ...start,
+      models: openModels(start.models, room.order, choice.agentModels),
+    },
+    room.order,
+  );
   const active = now ? steps.findIndex((s) => same(s, now)) : -1;
   const paid = steps.map((s) => paidFrom(room, s));
   const free = (i: number) => {
@@ -102,7 +92,7 @@ export function taskRow(
     if (limit && i !== active)
       return { tone: 'warn', text: atLimitWords(limit) };
     if (i === active)
-      return choice.noRoom
+      return start.noRoom
         ? {
             tone: 'warn',
             text: limit
@@ -153,6 +143,6 @@ export function taskRow(
     })),
     active,
     own: order !== null,
-    noRoom: choice.noRoom !== null,
+    noRoom: start.noRoom !== null,
   };
 }

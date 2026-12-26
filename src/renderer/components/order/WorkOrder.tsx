@@ -379,7 +379,7 @@ export function WorkOrder() {
       <TaskLane
         room={room}
         real={now}
-        ticked={settings.defaultTerminals}
+        choice={settings}
         listed={agents.listed}
       />
       {loose.map((b) => (

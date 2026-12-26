@@ -310,19 +310,6 @@ export function agentsFor(
   };
 }
 
-/**
- * Whether Shellie may take this agent after the person's first, while there is no order. One without an amount takes
- * over only when the plan of the first is at its limit: then it is `movedTo`.
- */
-export const canTakeOver = (
-  a: AgentRoom,
-  first: AgentId | undefined,
-  movedTo: AgentId | undefined,
-): boolean =>
-  a.id !== first &&
-  AGENTS[a.id].briefed &&
-  ((a.used && a.budget !== null) || a.id === movedTo);
-
 /** The model of an agent that a person picks: its first in their order that has room, else its first, else its own. */
 export function pickedModel(
   room: RoomToday | null,
