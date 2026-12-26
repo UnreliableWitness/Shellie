@@ -36,6 +36,7 @@ import {
 import type { discoverSecrets } from '../secrets/discover';
 import type { RunHub } from '../secrets/RunHub';
 import { colorFgBg } from '../services/claudeTheme';
+import type { CodexTask } from '../services/codexProfile';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { telemetryEnv } from '../usage/telemetryEnv';
@@ -57,6 +58,8 @@ export type PreparedTab = {
   copyEntries?: CopyEntry[];
   /** The worktrees secret files were looked for in: no other one is made readable. */
   looked?: string[];
+  /** The Codex session to go on with; `pick` when several tabs share the folder and only the person knows which. */
+  codexSession?: string;
   /** That search failed in one of them, so its files are not in `denyPaths`. A tab of a person starts all the same. */
   secretsUnread?: true;
 };
@@ -163,11 +166,7 @@ function requireRules(
     );
 }
 
-/**
- * What a task's agents and other tabs are started with: the command, the settings file, the folders and files an agent
- * is kept from, the brain and the environment. It starts nothing and keeps nothing about what runs.
- */
-export function createAgentLaunch(deps: {
+export type AgentLaunchDeps = {
   platform: Pick<
     Platform,
     | 'claudeCommand'
@@ -192,6 +191,13 @@ export function createAgentLaunch(deps: {
   sessionExists: (sessionId: string) => boolean;
   /** Whether OpenCode has the session; null when that is not known. */
   opencodeSessionExists?: (sessionId: string) => boolean | null;
+  /** The last Codex session in one of the folders since then. */
+  codexSession?: (
+    folders: readonly string[],
+    since: number,
+  ) => Promise<string | null>;
+  /** Writes the task's Codex settings file and returns its name; null when it could not. */
+  codexProfile?: (taskId: string, t: CodexTask) => string | null;
   /** Writes Claude Code's settings file; null when there is none. */
   claudeSettings: (o: {
     deny?: string[];
@@ -209,7 +215,13 @@ export function createAgentLaunch(deps: {
   receiverPort: () => number;
   usageDir: string;
   now: () => number;
-}) {
+};
+
+/**
+ * What a task's agents and other tabs are started with: the command, the settings file, the folders and files an agent
+ * is kept from, the brain and the environment. It starts nothing and keeps nothing about what runs.
+ */
+export function createAgentLaunch(deps: AgentLaunchDeps) {
   const { platform, repos, git, runs, brainOf, copyOf, discover } = deps;
   const { opencodeSessionExists = () => null } = deps;
   const { hasSecrets, sessionExists, claudeSettings, brainAgentPlugin } = deps;
@@ -515,12 +527,76 @@ export function createAgentLaunch(deps: {
     },
   };
 
+  /**
+   * Codex takes what it is told and kept from in a settings file of the task's. The permissions are named once more on
+   * the command line: a project's own Codex settings go over the file, and would open the secret files.
+   */
+  const codexLaunch: AgentLauncher = {
+    command: (task, prepared, o) => {
+      const { def } = prepared;
+      const own = ownCommands(task, def)?.codex;
+      const session = !o.resume
+        ? []
+        : prepared.codexSession === 'pick'
+          ? ['resume']
+          : prepared.codexSession
+            ? ['resume', prepared.codexSession]
+            : [];
+      // One profile at a time: a person who names their own keeps it, and gets no briefing.
+      const name = /(^|\s)(-p|--profile)([\s=]|$)/.test(own ?? '')
+        ? null
+        : (deps.codexProfile?.(task.id, codexTask(task, prepared)) ?? null);
+      return platform.codexCommand(own, [
+        ...session,
+        ...(name
+          ? ['--profile', name, '-c', `default_permissions=${name}`]
+          : []),
+      ]);
+    },
+  };
+
+  const codexTask = (task: Task, prepared: PreparedTab): CodexTask => {
+    const cwd = terminalWorkspace(task, prepared.def).worktreePath;
+    const brain = brainToRead(task);
+    const folders = taskFolderAccess(task, prepared);
+    // As given and as they are: the sandbox goes by the real path.
+    const real = (list: string[]) => [...new Set(list.flatMap(folderPaths))];
+    return {
+      brief: claudeContext(
+        task,
+        prepared.runNames,
+        brain && { name: brain.name, path: brain.path },
+      ),
+      write: real([
+        ...(task.taskFolder ? [task.taskFolder] : []),
+        ...activeWorkspaces(task)
+          .map((w) => w.worktreePath)
+          .filter((p) => isLooked(prepared, p) && existsSync(p)),
+      ]),
+      read: real([
+        ...(brain ? [brain.path] : []),
+        ...(folders?.read.filter((p) => p !== task.taskFolder) ?? []),
+      ]),
+      deny: [
+        ...folderPaths(cwd).flatMap((h) =>
+          (prepared.denyPaths ?? []).map((p) => inWorktree(h, p)),
+        ),
+        ...(folders && prepared.copyEntries
+          ? copyRoots(task).flatMap((f) =>
+              taskFolderCopyTargets(f, prepared.copyEntries!),
+            )
+          : []),
+        ...(folders?.denyRead ?? []),
+      ],
+    };
+  };
+
   /** How each agent is started. A new agent gets a launcher of its own here. */
   const launchers: Record<AgentId, AgentLauncher> = {
     claude: claudeLaunch,
     copilot: { command: () => platform.copilotCommand() },
     opencode: opencodeLaunch,
-    codex: { command: () => platform.codexCommand() },
+    codex: codexLaunch,
   };
 
   const terminalCommand = (
@@ -611,14 +687,24 @@ export function createAgentLaunch(deps: {
   };
 
   /**
-   * What an agent of the task (Claude Code, OpenCode, Copilot) is told and kept from, read at each start. Rejects
+   * What an agent of the task (Claude Code, OpenCode, Codex, Copilot) is told and kept from, read at each start. Rejects
    * when Shellie cannot tell which files are copied, rather than keep the agent from fewer.
    */
   const prepare = async (task: Task, def: LaunchDef): Promise<PreparedTab> => {
     const runNames = await agentRunNames(task, def);
-    const [secret, copyEntries] = await Promise.all([
+    const cwd = terminalWorkspace(task, def).worktreePath;
+    const codexTabs = task.terminals.filter(
+      (d) =>
+        d.kind === 'codex' && terminalWorkspace(task, d).worktreePath === cwd,
+    );
+    const [secret, copyEntries, codexSession] = await Promise.all([
       agentDenyPaths(task, def),
       taskFolderCopyEntries(task),
+      def.kind === 'codex' && deps.codexSession
+        ? deps
+            .codexSession(folderPaths(cwd), Date.parse(task.createdAt) || 0)
+            .catch(() => null)
+        : null,
     ]);
     return {
       env: {},
@@ -627,6 +713,9 @@ export function createAgentLaunch(deps: {
       ...(secret.paths.length > 0 ? { denyPaths: secret.paths } : {}),
       ...(copyEntries.length > 0 ? { copyEntries } : {}),
       looked: secret.looked,
+      ...(codexSession
+        ? { codexSession: codexTabs.length > 1 ? 'pick' : codexSession }
+        : {}),
       ...(secret.failed ? { secretsUnread: true as const } : {}),
     };
   };

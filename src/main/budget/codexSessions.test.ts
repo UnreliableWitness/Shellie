@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { codexHome, CodexSessionReader } from './codexSessions';
+import {
+  codexHome,
+  CodexSessionReader,
+  latestCodexSession,
+} from './codexSessions';
 
 let home: string;
 beforeEach(() => {
@@ -261,5 +265,33 @@ describe('codexHome', () => {
   it('follows CODEX_HOME, else .codex in the home folder', () => {
     expect(codexHome({ CODEX_HOME: '/c' }, '/home/me')).toBe('/c');
     expect(codexHome({}, '/home/me')).toBe(path.join('/home/me', '.codex'));
+  });
+});
+
+describe('latestCodexSession', () => {
+  const at = async (name: string, minute: number) => {
+    const d = new Date(Date.UTC(2026, 11, 26, 10, minute));
+    await fs.utimes(path.join(day(), name), d, d);
+  };
+  const since = Date.UTC(2026, 11, 26, 10);
+
+  it('finds the last one of the folder, not a helper’s, another folder’s or one from before', async () => {
+    const of = (id: string, o: object = {}) =>
+      meta({ id, session_id: id, ...o });
+    await put(of('old'), 'rollout-1.jsonl');
+    await at('rollout-1.jsonl', -5);
+    await put(of('a'), 'rollout-2.jsonl');
+    await at('rollout-2.jsonl', 1);
+    await put(zstdCompressSync(Buffer.from(of('b'))), 'rollout-3.jsonl.zst');
+    await at('rollout-3.jsonl.zst', 2);
+    await put(of('helper', { session_id: 'b' }), 'rollout-4.jsonl');
+    await at('rollout-4.jsonl', 3);
+    await put(of('else', { cwd: '/other' }), 'rollout-5.jsonl');
+    await at('rollout-5.jsonl', 4);
+    await put('broken', 'rollout-6.jsonl');
+    await at('rollout-6.jsonl', 5);
+    expect(await latestCodexSession(home, ['/work'], since)).toBe('b');
+    expect(await latestCodexSession(home, ['/none'], since)).toBeNull();
+    expect(await latestCodexSession(`${home}/no`, ['/work'], since)).toBeNull();
   });
 });

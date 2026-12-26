@@ -5,6 +5,7 @@ import { zstdDecompress } from 'node:zlib';
 import { z } from 'zod';
 import type { BudgetRecord } from '../../shared/budget';
 import { tick } from '../async';
+import { samePath } from '../paths';
 
 const unzstd = promisify(zstdDecompress);
 
@@ -214,6 +215,47 @@ async function lines(
   } finally {
     await fh.close().catch(() => undefined);
   }
+}
+
+const HEAD = 1024 * 1024;
+
+/** The first line of a session's file: whose it is and where it ran. */
+async function headOf(f: Listed): Promise<Record<string, unknown> | null> {
+  let head: Buffer;
+  if (f.zst) head = await unzstd(await fs.readFile(f.file));
+  else {
+    const fh = await fs.open(f.file, 'r');
+    try {
+      const b = Buffer.alloc(Math.min(HEAD, f.st.size));
+      head = b.subarray(0, (await fh.read(b, 0, b.length, 0)).bytesRead);
+    } finally {
+      await fh.close().catch(() => undefined);
+    }
+  }
+  const end = head.indexOf(0x0a);
+  const d = JSON.parse(head.toString('utf8', 0, end < 0 ? undefined : end));
+  return d?.type === 'session_meta' && d.payload ? d.payload : null;
+}
+
+/** The session last used in one of `folders` since then, to go on with; a helper's own is not one. Null without. */
+export async function latestCodexSession(
+  home: string,
+  folders: readonly string[],
+  since: number,
+): Promise<string | null> {
+  const files = new Map<string, Listed>();
+  await list(path.join(home, 'sessions'), files);
+  const recent = [...files.values()]
+    .filter((f) => f.st.mtimeMs >= since)
+    .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);
+  for (const f of recent) {
+    const p = await headOf(f).catch(() => null);
+    const cwd = text(p?.cwd, '');
+    const id = text(p?.id, '');
+    if (!id || !cwd || text(p?.session_id, id) !== id) continue;
+    if (folders.some((x) => samePath(x, cwd))) return id;
+  }
+  return null;
 }
 
 /**

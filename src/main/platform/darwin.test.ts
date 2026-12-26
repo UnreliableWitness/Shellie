@@ -220,6 +220,9 @@ describe('darwinPlatform', () => {
   });
   it('starts Copilot CLI through a login shell', () => {
     expect(p.codexCommand().args).toEqual(['-l', '-c', 'exec codex']);
+    expect(
+      p.codexCommand('codex --search', ['resume', 's 1']).args.at(-1),
+    ).toBe("exec codex --search 'resume' 's 1'");
     expect(p.copilotCommand()).toEqual({
       command: '/bin/zsh',
       args: ['-l', '-c', 'exec copilot'],

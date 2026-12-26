@@ -122,7 +122,7 @@ export interface Platform {
   /** Start GitHub Copilot CLI. */
   copilotCommand(): Command;
   /** Start Codex CLI. */
-  codexCommand(): Command;
+  codexCommand(base?: string, args?: string[]): Command;
   /**
    * Start OpenCode (no AI cost tracking); `base` is the repo's own command line, like for Claude; `args` are Shellie's
    * own tokens (no user text), quoted. `prompt` is the first message, passed as `--prompt` after everything else the

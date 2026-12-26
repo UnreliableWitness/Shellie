@@ -85,7 +85,9 @@ const TAB_CHOICES: { flag: keyof SetupTabs; text: string }[] = [
   { flag: 'openShell', text: 'Open a shell tab' },
   ...AGENT_IDS.filter((id) => id !== 'claude').map((id) => ({
     flag: AGENTS[id].setupFlag,
-    text: `Start ${AGENTS[id].tab} with the task`,
+    text: AGENTS[id].briefed
+      ? `Start ${AGENTS[id].tab} with the task`
+      : `Open ${AGENTS[id].tab} (counted, but it does not get the task)`,
   })),
 ];
 

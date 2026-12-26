@@ -356,7 +356,7 @@ export class RepoRegistry {
   setAgentCommands(repoId: string, commands: AgentCommands): Promise<Repo> {
     const parsed = AgentCommandsSchema.parse(commands);
     const kept: AgentCommands = {};
-    for (const key of ['claude', 'opencode'] as const) {
+    for (const key of ['claude', 'opencode', 'codex'] as const) {
       const value = parsed[key]?.trim();
       if (value) kept[key] = value;
     }

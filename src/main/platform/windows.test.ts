@@ -392,6 +392,11 @@ describe('windowsPlatform', () => {
     expect(
       make({ codex: 'C:\\npm\\codex.cmd' }).codexCommand().args.at(-1),
     ).toBe('& codex');
+    expect(
+      make({ codex: 'C:\\npm\\codex.cmd' })
+        .codexCommand('codex --search', ['-c', 'default_permissions=shellie-1'])
+        .args.at(-1),
+    ).toBe("& codex --search '-c' 'default_permissions=shellie-1'");
   });
 
   it('starts copilot the same way', () => {

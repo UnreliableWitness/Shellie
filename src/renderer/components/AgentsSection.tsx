@@ -167,6 +167,12 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
                       Counted, but starts without the work item and the brain
                     </div>
                   )}
+                  {id === 'codex' && (
+                    <div className="muted">
+                      In a task it cannot read secret files, so full access
+                      becomes the normal level there
+                    </div>
+                  )}
                   {id === 'opencode' && (
                     <div className="muted">
                       Pick this if you have no Claude licence

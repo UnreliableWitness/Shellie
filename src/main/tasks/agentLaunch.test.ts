@@ -7,6 +7,7 @@ import { claudeContext } from '../../shared/naming';
 import type { Repo, Task } from '../../shared/types';
 import { denyRulesFor } from '../secrets/deny';
 import { testTask } from '../test-helpers/task';
+import type { CodexTask } from '../services/codexProfile';
 import { telemetryEnv } from '../usage/telemetryEnv';
 import {
   createAgentLaunch,
@@ -444,5 +445,97 @@ describe('terminalWorkspace', () => {
     expect(terminalWorkspace(task, { workspaceId: 'x1' }).worktreePath).toBe(
       web,
     );
+  });
+});
+
+describe('Codex', () => {
+  const CODEX: LaunchDef = { kind: 'codex', label: 'Codex' };
+  const withCodex = (own?: string, session: string | null = null) => {
+    const codexProfile = vi.fn(
+      (id: string, _t: CodexTask): string | null => `shellie-${id}`,
+    );
+    const x = make({
+      codexProfile,
+      codexSession: async () => session,
+      platform: {
+        codexCommand: (base?: string, args: string[] = []) => ({
+          command: base ?? 'codex',
+          args,
+        }),
+      } as never,
+      ...(own
+        ? {
+            repos: {
+              find: (id: string) => ({
+                id,
+                name: id,
+                path: `/r/${id}`,
+                connectionId: 'c1',
+                agentCommands: { codex: own },
+              }),
+              list: () => [],
+            } as never,
+          }
+        : {}),
+    });
+    const start = async (o = {}, task = x.task) =>
+      x.launch.build(task, CODEX, await x.launch.prepare(task, CODEX), o);
+    return { ...x, codexProfile, start };
+  };
+  const FLAGS = [
+    '--profile',
+    'shellie-t1',
+    '-c',
+    'default_permissions=shellie-t1',
+  ];
+
+  it('starts with the task, kept from the secret files of every worktree', async () => {
+    const x = withCodex();
+    expect((await x.start()).args).toEqual(FLAGS);
+    const [id, t] = x.codexProfile.mock.calls[0]!;
+    expect(id).toBe('t1');
+    expect(t.brief).toBe(claudeContext(x.task));
+    expect(t.write).toEqual(expect.arrayContaining([x.web, x.api]));
+    expect(t.deny).toEqual(
+      expect.arrayContaining([
+        path.join(x.web, '.env'),
+        path.join(x.api, '.env'),
+      ]),
+    );
+    expect(t.deny.every((p) => path.isAbsolute(p))).toBe(true);
+  });
+
+  it('goes on with the folder’s last session, starts anew without one, and asks when tabs share the folder', async () => {
+    const x = withCodex(undefined, 's1');
+    expect((await x.start()).args).toEqual(FLAGS);
+    expect((await x.start({ resume: true })).args).toEqual([
+      'resume',
+      's1',
+      ...FLAGS,
+    ]);
+    expect((await withCodex().start({ resume: true })).args).toEqual(FLAGS);
+    const two = {
+      ...x.task,
+      terminals: ['a', 'b'].map((id) => ({ ...CODEX, id })),
+    } as Task;
+    expect((await x.start({ resume: true }, two)).args).toEqual([
+      'resume',
+      ...FLAGS,
+    ]);
+  });
+
+  it('leaves a profile of the person’s own in place, and only then', async () => {
+    for (const own of ['codex -p mine', 'codex --profile=mine']) {
+      const x = withCodex(own);
+      expect((await x.start()).args).toEqual([]);
+      expect(x.codexProfile).not.toHaveBeenCalled();
+    }
+    expect((await withCodex('codex --search').start()).args).toEqual(FLAGS);
+  });
+
+  it('still opens for a person when the file cannot be written', async () => {
+    const x = withCodex();
+    x.codexProfile.mockReturnValue(null);
+    expect((await x.start()).args).toEqual([]);
   });
 });

@@ -76,7 +76,7 @@ Codex 0.180.0 on macOS, 2026-12-26, real sessions with a stand-in for the model 
 | Does a resumed session get a newer briefing? | No, it keeps the one it started with | As for Claude Code |
 | Can a session be resumed once the file is gone? | No: "Could not load saved permission profile" | The file stays while the task exists and is written again when a finished task is reopened. Someone who resumes such a session by hand must choose a permission profile |
 
-Not known yet: whether a resumed session follows a newer list of denied files. To try before it is built.
+A resumed session follows a newer list of denied files.
 
 ## What the type checker does not catch
 
