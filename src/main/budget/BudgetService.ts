@@ -4,7 +4,14 @@ import type {
   BudgetSettings,
   Vendor,
 } from '../../shared/budget';
-import { budgetMonth, BUDGETS, dayKey, VENDORS } from '../../shared/budget';
+import type { AgentTool } from '../../shared/agentTools';
+import {
+  budgetMonth,
+  BUDGETS,
+  dayKey,
+  VENDORS,
+  vendorOf,
+} from '../../shared/budget';
 import { type BudgetView, budgetView } from '../../shared/budgetView';
 import { type BudgetToday, budgetToday } from '../../shared/budgetToday';
 import type { Task } from '../../shared/types';
@@ -167,6 +174,29 @@ export class BudgetService {
     return VENDORS.flatMap(
       (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
     );
+  }
+
+  /**
+   * The agents used on this computer in the last 30 days, each with the budgets its tasks here were paid from in the
+   * last seven. Use outside tasks says that it is signed in, not what a task on it is paid from.
+   */
+  paidLately(): Map<AgentTool, Set<Vendor>> {
+    const back = (n: number) => {
+      const d = this.now();
+      d.setDate(d.getDate() - n);
+      return dayKey(d);
+    };
+    const [month, week] = [back(29), back(6)];
+    const by = new Map<AgentTool, Set<Vendor>>();
+    for (const [day, rows] of Object.entries(this.d.store.value.days)) {
+      if (day < month) continue;
+      for (const r of rows) {
+        const paid = by.get(r.tool) ?? new Set<Vendor>();
+        if (day >= week && r.inShellie) paid.add(vendorOf(r));
+        by.set(r.tool, paid);
+      }
+    }
+    return by;
   }
 
   start(intervalMs = 30_000) {

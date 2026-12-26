@@ -163,6 +163,7 @@ describe('SettingsStore', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {
@@ -217,6 +218,7 @@ describe('SettingsStore', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {

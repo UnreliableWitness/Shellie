@@ -508,6 +508,7 @@ describe('SettingsScreen', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       theme: 'light',
       claudeBudget: {
         monthlyEur: null,
@@ -584,6 +585,7 @@ describe('SettingsScreen', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -640,6 +642,7 @@ describe('SettingsScreen', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -717,6 +720,7 @@ describe('SettingsScreen', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,

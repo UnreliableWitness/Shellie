@@ -1,3 +1,7 @@
+import { AGENTS } from '../../../shared/agents';
+import { nextAgent, startsOn } from '../../../shared/roomToday';
+import { useStartChoice } from '../../hooks/useRoomToday';
+import { StartsOn } from './StartsOn';
 import { BUDGETS } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import { eur } from '../../format';
@@ -75,6 +79,23 @@ function Row({ budget: b }: { budget: BudgetToday }) {
   );
 }
 
+/** Which agent a new task starts on now, and which one after it. */
+function NewTasksGo() {
+  const s = useStartChoice();
+  if (!s) return null;
+  if (s.choice.moved || s.choice.noRoom) return <StartsOn choice={s.choice} />;
+  const now = startsOn(s.choice.tabs);
+  const next = nextAgent(s.room, s.ticked);
+  if (!now || !next) return null;
+  return (
+    <p className="muted small starts-on">
+      {s.room.share
+        ? `New tasks go to the agent with the most left today, now ${AGENTS[now].tab}.`
+        : `New tasks go to ${AGENTS[now].tab}. When its share is used: ${AGENTS[next].tab}.`}
+    </p>
+  );
+}
+
 /** Home's band on the monthly budgets: what is left of each today, and how the month goes. */
 export function TodayBudgets() {
   const go = useStore((s) => s.go);
@@ -118,6 +139,7 @@ export function TodayBudgets() {
         </span>
       }
     >
+      <NewTasksGo />
       <ul className="today-budgets">
         {budgets.map((b) => (
           <Row key={b.vendor} budget={b} />

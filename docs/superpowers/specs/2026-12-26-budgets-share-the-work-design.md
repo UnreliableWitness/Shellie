@@ -1,6 +1,6 @@
 # Budgets that share the work: design
 
-2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Releases 1 to 3 of its order are built. Goes with `2026-12-26-codex-design.md` and builds on the brake of `2026-12-25-ai-and-cost-design.md`.
+2026-12-26. Status: approved by the owner on 2026-12-26 ("Yes to all"). Releases 1 to 4 of its order are built. Goes with `2026-12-26-codex-design.md` and builds on the brake of `2026-12-25-ai-and-cost-design.md`.
 
 ## Why
 

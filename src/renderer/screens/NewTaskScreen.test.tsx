@@ -1,3 +1,4 @@
+import { bothHaveRoom, claudeUsed } from '../test-helpers/roomFixture';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -1590,5 +1591,119 @@ describe('NewTaskScreen: long setup commands', () => {
     const rule = /\.newtask-setup \.checkbox > span\s*\{([^}]*)\}/.exec(css);
     expect(rule?.[1]).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule?.[1]).toMatch(/min-width:\s*0/);
+  });
+});
+
+describe('the agent New task ticks', () => {
+  const open = (room = claudeUsed) => {
+    const fake = installFakeApi({
+      'repos:config': () => config,
+      'settings:get': () => defaultSettings(),
+      'agents:room': () => room,
+      'tasks:create': () => ({ id: 't1' }) as never,
+    });
+    render(<NewTaskScreen />);
+    return fake;
+  };
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name });
+  const create = async (calls: { channel: string; args: unknown[] }[]) => {
+    await userEvent.type(screen.getByLabelText('Work item id'), '5');
+    await userEvent.type(screen.getByLabelText('Title'), 'Address');
+    const button = screen.getByRole('button', { name: /^(Create|Start)/ });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'tasks:create')).toBe(true),
+    );
+    return calls.find((c) => c.channel === 'tasks:create')!.args[0];
+  };
+
+  it('is the one with room, with the reason, and the task keeps it', async () => {
+    const { calls } = open();
+    expect(
+      await screen.findByText(
+        'New tasks start on Codex: Claude has used today’s share.',
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(box(/Codex/)).toBeChecked());
+    expect(box(/Claude/)).not.toBeChecked();
+    expect(await create(calls)).toMatchObject({
+      startClaude: false,
+      openCodex: true,
+      agentMoved: { to: 'codex' },
+    });
+  });
+  it('stays as the person ticked it, whatever the budgets do', async () => {
+    let room = claudeUsed;
+    const { calls, emit } = installFakeApi({
+      'repos:config': () => config,
+      'settings:get': () => defaultSettings(),
+      'agents:room': () => room,
+      'tasks:create': () => ({ id: 't1' }) as never,
+    });
+    render(<NewTaskScreen />);
+    await screen.findByText(/New tasks start on Codex/);
+    await waitFor(() => expect(box(/Codex/)).toBeChecked());
+    await userEvent.click(box(/Claude/));
+    await userEvent.click(box(/Codex/));
+    room = { ...claudeUsed, share: true };
+    act(() => emit('budget:changed', {}));
+    await act(async () => undefined);
+    expect(screen.queryByText(/New tasks start on/)).toBeNull();
+    expect(box(/Claude/)).toBeChecked();
+    const input = await create(calls);
+    expect(input).toMatchObject({ startClaude: true, openCodex: false });
+    expect(input).not.toHaveProperty('agentMoved');
+  });
+  it('keeps the reason when only another tab is ticked beside it', async () => {
+    const { calls } = open();
+    await screen.findByText(/New tasks start on Codex/);
+    await waitFor(() => expect(box(/Codex/)).toBeChecked());
+    await userEvent.click(box(/Copilot/));
+    expect(screen.getByText(/New tasks start on Codex/)).toBeInTheDocument();
+    expect(await create(calls)).toMatchObject({
+      openCopilot: true,
+      agentMoved: { to: 'codex' },
+    });
+  });
+  it('asks again at Create when the budgets were not read yet, and tells it', async () => {
+    let ready = false;
+    const { calls } = installFakeApi({
+      'repos:config': () => config,
+      'settings:get': () => defaultSettings(),
+      'agents:room': () => {
+        if (!ready) throw new Error('Still reading');
+        return claudeUsed;
+      },
+      'tasks:create': () => ({ id: 't1' }) as never,
+    });
+    render(<NewTaskScreen />);
+    await waitFor(() => expect(box(/Claude/)).toBeChecked());
+    ready = true;
+    expect(await create(calls)).toMatchObject({
+      startClaude: false,
+      openCodex: true,
+      agentMoved: { to: 'codex' },
+    });
+    await waitFor(() =>
+      expect(useStore.getState().notices.map((n) => n.message)).toContain(
+        'Started on Codex: Claude has used today’s share.',
+      ),
+    );
+  });
+  it('keeps the shell as it was ticked when the agent moves', async () => {
+    let room = bothHaveRoom;
+    const { emit } = installFakeApi({
+      'repos:config': () => config,
+      'settings:get': () => defaultSettings(),
+      'agents:room': () => room,
+    });
+    render(<NewTaskScreen />);
+    await waitFor(() => expect(box(/Claude/)).toBeChecked());
+    await userEvent.click(box(/shell/i));
+    room = claudeUsed;
+    act(() => emit('budget:changed', {}));
+    await waitFor(() => expect(box(/Codex/)).toBeChecked());
+    expect(box(/shell/i)).not.toBeChecked();
   });
 });

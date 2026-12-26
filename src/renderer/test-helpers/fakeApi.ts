@@ -341,6 +341,7 @@ const defaults: FakeHandlers = {
   'review:state': () => ({ version: 1, comments: [] }),
   'review:watch': () => ({ live: true }),
   'docs:resolve': () => null,
+  'agents:room': () => ({ agents: [], share: false }),
   'settings:get': () => ({
     version: 1,
     receiverPort: 4319,
@@ -350,6 +351,7 @@ const defaults: FakeHandlers = {
     notifyOnDone: true,
     readingNudges: true,
     teamsSharing: false,
+    shareTasks: false,
     theme: 'system',
     claudeBudget: {
       monthlyEur: null,

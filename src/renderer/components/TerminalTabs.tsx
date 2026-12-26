@@ -1,3 +1,4 @@
+import { movedTo, wasMoved } from '../../shared/roomToday';
 import { isBriefedKind } from '../../shared/agents';
 import { brainAskKey } from '../../shared/askProgress';
 import { askFocusCommand } from './ask';
@@ -288,6 +289,12 @@ function ClosableTab({
     </span>
   );
 }
+
+/** Why this task's agent is not the person's own, at that agent's tab. */
+const movedWords = (task: TaskView, kind: string): string | undefined => {
+  const m = movedTo(task.setup.agentMoved, kind);
+  return m ? `${wasMoved(m)}.` : undefined;
+};
 
 /** The 36 px task row: pivots per terminal and Usage on the left, git state and task commands on the right. */
 // Memo: TaskTerminals re-renders all running tasks for any change to one of them.
@@ -710,6 +717,7 @@ export const TerminalTabs = memo(function TerminalTabs({
                     key={t.id}
                     selected={active === t.id}
                     label={t.label}
+                    title={movedWords(task, t.kind)}
                     onSelect={() => setTab(task.id, t.id)}
                     onClose={() => void closeTerminal(t.id)}
                   >

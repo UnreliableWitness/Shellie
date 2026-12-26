@@ -1,3 +1,6 @@
+import { type AgentChoice, whyMoved } from '../../shared/roomToday';
+import { useStartChoice } from '../hooks/useRoomToday';
+import { startLabel, StartsOn } from '../components/budget/StartsOn';
 import { useTaskCosts } from '../hooks/useTaskCosts';
 import { BOT_TAGS, hasTag, riskOf, sizeOf } from '../../shared/botTags';
 import { Failed, Loading } from '../components/ui/LoadState';
@@ -294,6 +297,7 @@ function Row({
   cost,
   repoId,
   chooseRepo,
+  choice,
   collapsed,
   onToggle,
   timeCell,
@@ -322,6 +326,8 @@ function Row({
   repoId: string | null;
   /** Several repos share the project: Start opens New task to pick one. */
   chooseRepo: boolean;
+  /** What Start would do now. */
+  choice: AgentChoice | null;
   collapsed: boolean;
   onToggle: () => void;
 }) {
@@ -335,22 +341,25 @@ function Row({
   const openInAdo = () =>
     void tryInvoke(() => api().invoke('shell:openExternal', w.url), notify);
   const why = reading ? READING_REPOS : NO_REPO;
+  // With several repositories New task asks, and says it there.
+  const here = chooseRepo ? null : choice;
+  const moved = here?.moved ? whyMoved(here.moved) : undefined;
   const startButton = (
     <button
       type="button"
       className="btn btn-primary sprint-start"
       // aria-disabled, not disabled: the button stays focusable so keyboard users hear why.
       aria-disabled={!repoId || undefined}
-      title={repoId ? undefined : why}
+      title={repoId ? moved : why}
       aria-label={`Start a task for ${label}`}
-      aria-description={repoId ? undefined : why}
+      aria-description={repoId ? moved : why}
       disabled={starting}
       onClick={(e) => {
         e.stopPropagation();
         void start();
       }}
     >
-      {starting ? 'Starting' : 'Start'}
+      {starting ? 'Starting' : startLabel(here)}
     </button>
   );
   return (
@@ -514,6 +523,7 @@ function SprintGrid({
     key: rowKey(provider, r),
     task: taskFor(r.item, connectionId, provider, tasks, repos),
   }));
+  const choice = useStartChoice()?.choice ?? null;
   const bots = useStartableBots(connectionId);
   const botWork = useStore((s) => s.botWork);
   const onItems = useStore((s) => s.onItems);
@@ -526,61 +536,68 @@ function SprintGrid({
     shown.flatMap(({ task }) => (task ? [task.id] : [])),
   );
   return (
-    <div
-      role="table"
-      aria-label={label}
-      className={[
-        'grid sprint-grid',
-        !columns.remaining && 'no-remaining',
-        !columns.time && 'no-time',
-        saysMore && 'has-bots',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      <div role="row" className="grid-head">
-        <span role="columnheader" aria-label="Expand" />
-        <span role="columnheader">Title</span>
-        <span role="columnheader">State</span>
-        <span role="columnheader" className="sprint-assigned">
-          Assigned to
-        </span>
-        {columns.remaining && (
-          <span role="columnheader" className="sprint-num">
-            Remaining work
+    <>
+      <StartsOn choice={choice} />
+      <div
+        role="table"
+        aria-label={label}
+        className={[
+          'grid sprint-grid',
+          !columns.remaining && 'no-remaining',
+          !columns.time && 'no-time',
+          saysMore && 'has-bots',
+          !saysMore && choice?.moved && linked.length === 1 && 'says-agent',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        <div role="row" className="grid-head">
+          <span role="columnheader" aria-label="Expand" />
+          <span role="columnheader">Title</span>
+          <span role="columnheader">State</span>
+          <span role="columnheader" className="sprint-assigned">
+            Assigned to
           </span>
-        )}
-        {columns.time && <span role="columnheader">Spent / est.</span>}
-        <span
-          role="columnheader"
-          title="The item's task in Shellie: its status and the task's whole AI cost (also from before this sprint), or Start to make one"
-        >
-          Task
-        </span>
+          {columns.remaining && (
+            <span role="columnheader" className="sprint-num">
+              Remaining work
+            </span>
+          )}
+          {columns.time && <span role="columnheader">Spent / est.</span>}
+          <span
+            role="columnheader"
+            title="The item's task in Shellie: its status and the task's whole AI cost (also from before this sprint), or Start to make one"
+          >
+            Task
+          </span>
+        </div>
+        <div role="rowgroup" className="grid-body">
+          {shown.map(({ row: r, key, task }) => (
+            <Row
+              key={key}
+              row={r}
+              github={github}
+              columns={columns}
+              notAdded={
+                github && !reading && issueRepo(r.item.project) === null
+              }
+              reading={reading}
+              bots={bots}
+              connectionId={connectionId}
+              task={task}
+              cost={task ? (costs[task.id] ?? 0) : 0}
+              repoId={issueRepo(r.item.project)}
+              chooseRepo={linked.length > 1}
+              choice={choice}
+              collapsed={collapsed.has(key)}
+              onToggle={() => onToggle(key)}
+              timeCell={times.get(key)}
+              localTime={local[key]}
+            />
+          ))}
+        </div>
       </div>
-      <div role="rowgroup" className="grid-body">
-        {shown.map(({ row: r, key, task }) => (
-          <Row
-            key={key}
-            row={r}
-            github={github}
-            columns={columns}
-            notAdded={github && !reading && issueRepo(r.item.project) === null}
-            reading={reading}
-            bots={bots}
-            connectionId={connectionId}
-            task={task}
-            cost={task ? (costs[task.id] ?? 0) : 0}
-            repoId={issueRepo(r.item.project)}
-            chooseRepo={linked.length > 1}
-            collapsed={collapsed.has(key)}
-            onToggle={() => onToggle(key)}
-            timeCell={times.get(key)}
-            localTime={local[key]}
-          />
-        ))}
-      </div>
-    </div>
+    </>
   );
 }
 

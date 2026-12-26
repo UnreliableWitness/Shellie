@@ -1,3 +1,5 @@
+import { AGENTS } from '../../shared/agents';
+import { AgentMovedSchema } from '../../shared/roomToday';
 import { onlyAgent, setupTabsFrom } from '../../shared/terminals';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -274,6 +276,10 @@ export function createNewTasks(
       Pick<Task['setup'], 'copy' | 'commands' | 'summary'>,
   ): Task => {
     const createdAt = new Date().toISOString();
+    // Only while the task opens that agent: the window sent it.
+    const said = AgentMovedSchema.safeParse(input.agentMoved);
+    const moved =
+      said.success && input[AGENTS[said.data.to].setupFlag] ? said.data : null;
     return {
       id: randomUUID(),
       name: input.name.trim(),
@@ -290,6 +296,7 @@ export function createNewTasks(
         openCopilot: input.openCopilot ?? false,
         openOpencode: input.openOpencode ?? false,
         openCodex: input.openCodex ?? false,
+        ...(moved ? { agentMoved: moved } : {}),
         summary,
         ...(o.startItem === 'after' ? { itemLater: true as const } : {}),
       },
@@ -343,6 +350,7 @@ export function createNewTasks(
       openCopilot: task.setup.openCopilot ?? false,
       openOpencode: task.setup.openOpencode ?? false,
       openCodex: task.setup.openCodex ?? false,
+      moved: task.setup.agentMoved?.why ?? 'no',
       commands: task.setup.commands.length,
     });
     await tasksChanged();

@@ -49,6 +49,7 @@ async function setup(
     spread?: boolean;
     now?: () => Date;
     store?: BudgetStore;
+    inShellie?: (r: BudgetRecord) => boolean;
   } = {},
 ) {
   const store =
@@ -85,7 +86,7 @@ async function setup(
       ...(o.spread === undefined ? {} : { spread: o.spread }),
     }),
     extra: o.extra ?? (() => []),
-    inShellie: () => () => false,
+    inShellie: () => o.inShellie ?? (() => false),
     now: o.now ?? (() => new Date(2026, 9, 19, 12)),
     changed,
     notify,
@@ -346,4 +347,31 @@ describe('the notice that today’s share is used', () => {
     await over.svc.pass();
     expect(titles(over.notify)).not.toContain(USED);
   });
+});
+
+it('knows which agents were used in the last 30 days, and what their tasks of the last week were paid from', async () => {
+  // Today is 19 October.
+  const on = (id: string, day: number, o: Partial<BudgetRecord>) => ({
+    ...rec(id),
+    at: new Date(2026, 9, day, 9).toISOString(),
+    ...o,
+  });
+  const { svc } = await setup(
+    [
+      on('a', 19, {}),
+      on('b', 13, { tool: 'opencode', provider: 'anthropic' }),
+      on('c', 12, { tool: 'opencode', provider: 'openai' }),
+      on('d', 1, { tool: 'codex', provider: 'openai' }),
+      // A bot's, or outside Shellie: no task here.
+      on('e', 18, { tool: 'opencode', provider: 'github-copilot', cwd: '/x' }),
+    ],
+    5,
+    { inShellie: (r) => r.cwd !== '/x' },
+  );
+  await svc.pass();
+  const paid = svc.paidLately();
+  expect([...paid.get('claude-code')!]).toEqual(['claude']);
+  expect([...paid.get('opencode')!]).toEqual(['claude']);
+  expect([...paid.get('codex')!]).toEqual([]);
+  expect(paid.has('copilot-cli' as never)).toBe(false);
 });

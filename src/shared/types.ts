@@ -1,3 +1,4 @@
+import { type AgentMoved, AgentMovedSchema } from './roomToday';
 import { AGENT_IDS } from './agents';
 import { TrackerProviderSchema, type TrackerProvider } from './trackers';
 import { z } from 'zod';
@@ -117,6 +118,8 @@ const TaskSetupSchema = z.object({
   /** Open an OpenCode tab when the task is ready. Absent on tasks from before the choice existed. */
   openOpencode: z.boolean().optional(),
   openCodex: z.boolean().optional(),
+  /** Why it started on another agent than the person's own; one that cannot be read is left out. */
+  agentMoved: AgentMovedSchema.optional().catch(undefined),
   /** What the task was given at creation; null on tasks from before it was recorded. */
   summary: SetupSummarySchema.nullable().default(null),
   /**
@@ -469,6 +472,8 @@ export type CreateTaskInput = {
   openCopilot?: boolean;
   openOpencode?: boolean;
   openCodex?: boolean;
+  /** The agent was chosen by what the budgets have left (`agentsFor`). */
+  agentMoved?: AgentMoved;
   /** Absent: the repo's default environment (Development or Test, never UAT or Production). */
   environment?: Environment;
   /** UAT and Production need the developer's confirm; main refuses them without it. */

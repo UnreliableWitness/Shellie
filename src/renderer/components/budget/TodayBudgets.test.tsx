@@ -1,3 +1,5 @@
+import { defaultSettings } from '../../../shared/usage';
+import { bothHaveRoom, claudeUsed } from '../../test-helpers/roomFixture';
 import {
   cleanup,
   fireEvent,
@@ -106,5 +108,46 @@ describe('TodayBudgets', () => {
     const row = await screen.findByRole('listitem', { name: 'Claude budget' });
     expect(within(row).getByText(/^month/)).toHaveClass('text-warn');
     expect(row).toHaveTextContent('Some use has no price, so more is used.');
+  });
+});
+
+describe('where new tasks go', () => {
+  const show = (room: typeof claudeUsed) => {
+    installFakeApi({
+      'budget:today': () => [claude],
+      'agents:room': () => room,
+    });
+    useStore.setState({ settings: defaultSettings() });
+    render(<TodayBudgets />);
+  };
+  it('says who has them now and who is next', async () => {
+    show(bothHaveRoom);
+    expect(
+      await screen.findByText(
+        'New tasks go to Claude Code. When its share is used: Codex.',
+      ),
+    ).toBeInTheDocument();
+  });
+  it('says that they are shared', async () => {
+    show({
+      share: true,
+      agents: [
+        bothHaveRoom.agents[1]!,
+        { ...bothHaveRoom.agents[0]!, budget: { ...claude, leftEur: 9 } },
+      ],
+    });
+    expect(
+      await screen.findByText(
+        'New tasks go to the agent with the most left today, now Claude Code.',
+      ),
+    ).toBeInTheDocument();
+  });
+  it('says why once they go elsewhere', async () => {
+    show(claudeUsed);
+    expect(
+      await screen.findByText(
+        'New tasks start on Codex: Claude has used today’s share.',
+      ),
+    ).toBeInTheDocument();
   });
 });

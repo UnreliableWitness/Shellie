@@ -131,6 +131,8 @@ export const AppSettingsSchema = z.object({
   openaiBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
   /** The developer's monthly budget for every other provider. */
   otherBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
+  /** Each new task goes to the agent whose budget has the most left today, not only when the own one has nothing. */
+  shareTasks: z.boolean().default(false),
   /** Budgets a person let unattended work pass: the first day of the period it holds for. */
   budgetGoOn: z
     .object({

@@ -97,3 +97,12 @@
 .today-budgets-none {
   margin: 0;
 }
+
+/* Which agent new tasks start on: one line above what it is about. */
+.starts-on {
+  margin: 0 0 8px;
+}
+/* The Sprint list runs from edge to edge; its lines start where its rows do. */
+.starts-on:has(+ .sprint-grid) {
+  margin: 8px 32px 8px 20px;
+}

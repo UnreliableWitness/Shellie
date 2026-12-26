@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import type { AgentId } from '../shared/agents';
+import { type AgentId, AGENTS } from '../shared/agents';
+import {
+  type AgentChoice,
+  agentsFor,
+  noRoomWords,
+  type RoomToday,
+  whyMoved,
+} from '../shared/roomToday';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
@@ -44,6 +51,22 @@ export function startRepoFor(
   );
 }
 
+/** What each agent has left now; null when it could not be read, and the start goes on as chosen. */
+export const askRoom = (): Promise<RoomToday | null> =>
+  api()
+    .invoke('agents:room')
+    .catch(() => null);
+
+/** Tells that a task started on another agent, or on one with nothing left. */
+export function tellStart(
+  { moved, noRoom }: Pick<AgentChoice, 'moved' | 'noRoom'>,
+  notify: (level: 'info' | 'warn', message: string) => void,
+): void {
+  if (moved)
+    notify('info', `Started on ${AGENTS[moved.to].tab}: ${whyMoved(moved)}.`);
+  if (noRoom) notify('warn', noRoomWords(noRoom, true));
+}
+
 /**
  * Creates a task for a work item with the repo's .shellie.yml defaults, the tabs chosen in Settings and the repo's
  * default environment, the same as New task with nothing changed. An `agent` opens that agent instead of the ones
@@ -52,7 +75,7 @@ export function startRepoFor(
 export async function startTaskFor(
   repoId: string,
   workItem: WorkItemRef,
-  notify: (level: 'error', message: string) => void,
+  notify: (level: 'error' | 'info' | 'warn', message: string) => void,
   agent?: AgentId,
 ): Promise<Task | undefined> {
   const loaded = await tryInvoke(
@@ -61,17 +84,26 @@ export async function startTaskFor(
         api().invoke('repos:config', repoId),
         api().invoke('settings:get'),
         api().invoke('secrets:repoDefault', repoId),
+        // Asked now, not as the button said it: another task may have used the rest. No answer: as before.
+        agent ? null : askRoom(),
       ]),
     notify,
   );
   if (!loaded) return undefined;
-  const [{ config, fileError }, settings, repoDefault] = loaded;
+  const [{ config, fileError }, settings, repoDefault, room] = loaded;
   // repos:config is lenient for Settings; a task never starts on a broken file's defaults.
   if (fileError !== null) {
     notify('error', fileError);
     return undefined;
   }
-  return tryInvoke(
+  const { tabs, moved, noRoom } = agent
+    ? {
+        tabs: onlyAgent(agent, settings.defaultTerminals.shell),
+        moved: null,
+        noRoom: null,
+      }
+    : agentsFor(room, settings.defaultTerminals);
+  const task = await tryInvoke(
     () =>
       api().invoke(
         'tasks:create',
@@ -79,17 +111,16 @@ export async function startTaskFor(
           repoId,
           config,
           workItem,
-          tabs: setupTabsFrom(
-            agent
-              ? onlyAgent(agent, settings.defaultTerminals.shell)
-              : settings.defaultTerminals,
-          ),
+          tabs: setupTabsFrom(tabs),
+          moved,
           // Start never puts a task on UAT or Production: those take New task and a confirm.
           environment: isGuarded(repoDefault) ? 'development' : repoDefault,
         }),
       ),
     notify,
   );
+  if (task) tellStart({ moved, noRoom }, notify);
+  return task;
 }
 
 /**

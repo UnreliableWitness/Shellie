@@ -1,3 +1,8 @@
+import {
+  bothHaveRoom,
+  claudeUsed,
+  noneHasRoom,
+} from './test-helpers/roomFixture';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../shared/usage';
@@ -300,5 +305,87 @@ describe('startRepoFor', () => {
 
   it('is null for a project without repos', () => {
     expect(startRepoFor(repos, [{ id: 'c3' }], 'c3')).toBeNull();
+  });
+});
+
+describe('which agent a task starts on', () => {
+  const item = {
+    id: '5',
+    type: 'Task',
+    title: 'Store the address',
+    url: null,
+    project: null,
+  };
+  const begin = async (
+    room: () => typeof claudeUsed,
+    agent?: 'claude',
+    create: () => never = () => ({ id: 't1' }) as never,
+  ) => {
+    const { calls } = installFakeApi({
+      'repos:config': () => config,
+      'settings:get': () => defaultSettings(),
+      'agents:room': room,
+      'tasks:create': create,
+    });
+    const notify = vi.fn();
+    await startTaskFor('r1', item, notify, agent);
+    return {
+      input: calls.find((c) => c.channel === 'tasks:create')?.args[0],
+      notify,
+    };
+  };
+
+  it('starts on the agent with room, tells it, and keeps why on the task', async () => {
+    const { input, notify } = await begin(() => claudeUsed);
+    expect(input).toMatchObject({
+      startClaude: false,
+      openCodex: true,
+      openShell: true,
+      agentMoved: {
+        from: 'claude',
+        to: 'codex',
+        vendor: 'claude',
+        why: 'used',
+      },
+    });
+    expect(notify.mock.calls).toEqual([
+      ['info', 'Started on Codex: Claude has used today’s share.'],
+    ]);
+  });
+  it('changes nothing and says nothing while the own agent has room', async () => {
+    const { input, notify } = await begin(() => bothHaveRoom);
+    expect(input).toMatchObject({ startClaude: true, openCodex: false });
+    expect(input).not.toHaveProperty('agentMoved');
+    expect(notify).not.toHaveBeenCalled();
+  });
+  it('never changes an agent that was picked', async () => {
+    const { input, notify } = await begin(() => claudeUsed, 'claude');
+    expect(input).toMatchObject({ startClaude: true, openCodex: false });
+    expect(notify).not.toHaveBeenCalled();
+  });
+  it('warns and still starts when none has room', async () => {
+    const { input, notify } = await begin(() => noneHasRoom);
+    expect(input).toMatchObject({ startClaude: true });
+    expect(notify.mock.calls[0]).toEqual([
+      'warn',
+      expect.stringContaining('Claude has nothing left today'),
+    ]);
+  });
+  it('starts as before when the budgets cannot be read', async () => {
+    const { input, notify } = await begin(() => {
+      throw new Error('Budget is not available');
+    });
+    expect(input).toMatchObject({ startClaude: true });
+    expect(notify).not.toHaveBeenCalled();
+  });
+  it('does not say that a task started when it did not', async () => {
+    const { notify } = await begin(
+      () => claudeUsed,
+      undefined,
+      () => {
+        throw new Error('No branch');
+      },
+    );
+    expect(notify.mock.calls.map((c) => c[0])).toEqual(['error']);
   });
 });

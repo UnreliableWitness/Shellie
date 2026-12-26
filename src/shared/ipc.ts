@@ -1,3 +1,4 @@
+import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
 import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
@@ -881,6 +882,8 @@ export type Channels = {
   };
   /** Every budget with an amount, with what is left of today's share. */
   'budget:today': { args: []; result: BudgetToday[] };
+  /** The agents of this computer, with what the budget of each has left today: which one a new task starts on. */
+  'agents:room': { args: []; result: RoomToday };
   /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
   'budget:unattended': { args: []; result: UnattendedView };
   /** Every daily limit of this computer, with what each counted today. */

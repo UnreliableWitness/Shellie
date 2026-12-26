@@ -1029,6 +1029,28 @@ describe('handlers: reopen a finished task', () => {
     await hx.terminals.killAllForTask(hx.t.id);
   });
 
+  it('forgets why a task moved to an agent once it is reopened with another', async () => {
+    const hx = await finished({ removeWorktree: false, deleteBranch: false });
+    const agentMoved = {
+      from: 'codex',
+      to: 'claude',
+      vendor: 'openai',
+      why: 'used',
+    } as const;
+    await hx.store.update((st) => {
+      st.tasks[0].setup.agentMoved = agentMoved;
+    });
+    await hx.h['tasks:reopen'](hx.t.id, 'claude');
+    expect(hx.store.state.tasks[0].setup.agentMoved).toEqual(agentMoved);
+    await hx.terminals.killAllForTask(hx.t.id);
+    await hx.store.update((st) => {
+      st.tasks[0].status = 'done';
+    });
+    await hx.h['tasks:reopen'](hx.t.id, 'copilot');
+    expect(hx.store.state.tasks[0].setup.agentMoved).toBeUndefined();
+    await hx.terminals.killAllForTask(hx.t.id);
+  });
+
   it('refuses a reopen with an agent it does not know', async () => {
     const hx = await finished({ removeWorktree: false, deleteBranch: false });
     await expect(

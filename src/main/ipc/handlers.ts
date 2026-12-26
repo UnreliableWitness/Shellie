@@ -1,4 +1,5 @@
 import type { LimitRow } from '../../shared/limitsView';
+import { agentRoom } from '../budget/agentRoom';
 import { z } from 'zod';
 import { readRemote, REMOTE_READS_AT_ONCE } from '../projects/remotes';
 import { repointRepo } from '../projects/repoint';
@@ -4691,6 +4692,12 @@ export function createHandlers(s: Services): Handlers {
         // The task takes its folders back (#115): the background cleanup must never remove them now.
         if (task.pendingCleanup.length > 0)
           await patchTask(taskId, { pendingCleanup: [] });
+        // With another agent, why it was on the first one is no longer true of it.
+        const moved = task.setup.agentMoved;
+        if (agent && moved && moved.to !== agent)
+          await mutateTask(taskId, (t) => {
+            delete t.setup.agentMoved;
+          });
         if (restores.size === 0) {
           // Every worktree was kept: back to ready with the tabs it had.
           const had =
@@ -5662,6 +5669,15 @@ export function createHandlers(s: Services): Handlers {
     'budget:today': async () => {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.today();
+    },
+    'agents:room': async () => {
+      if (!s.budget) throw new Error('Budget is not available');
+      return agentRoom({
+        detected: await detectAgentsCached(false),
+        budgets: s.budget.today(),
+        paid: s.budget.paidLately(),
+        share: s.settings.get().shareTasks,
+      });
     },
     'budget:unattended': async () => {
       if (!s.unattended) throw new Error('Budget is not available');

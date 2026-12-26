@@ -1327,6 +1327,38 @@ describe('handlers: usage', () => {
     hx.terminals.killAllForTask(t.id);
   });
 
+  it('keeps why a task is on another agent, only while it opens that agent', async () => {
+    const hx = await harness();
+    const agentMoved = {
+      from: 'claude',
+      to: 'opencode',
+      vendor: 'claude',
+      why: 'used',
+    } as const;
+    const make = async (id: string, o: object) => {
+      const done = hx.setupDone();
+      const base = hx.input({ openShell: false, agentMoved, ...o });
+      const t = await hx.h['tasks:create']({
+        ...base,
+        branch: `${base.branch}-${id}`,
+        workItem: { ...base.workItem!, id },
+      });
+      await done;
+      hx.terminals.killAllForTask(t.id);
+      return t.setup;
+    };
+    expect(await make('901', { openOpencode: true })).toMatchObject({
+      agentMoved,
+    });
+    expect(await make('902', { openOpencode: false })).not.toHaveProperty(
+      'agentMoved',
+    );
+    // From a window that sends something else: the task starts, without it.
+    expect(
+      await make('903', { openOpencode: true, agentMoved: { to: 'x' } }),
+    ).not.toHaveProperty('agentMoved');
+  });
+
   it('summarises, toggles billable, exports CSV and broadcasts changes', async () => {
     const hx = await harness();
     await hx.usage.add({
