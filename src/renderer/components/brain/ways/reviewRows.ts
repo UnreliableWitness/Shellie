@@ -173,7 +173,7 @@ export const lookOrder = (rows: ReviewRow[]): ReviewRow[] =>
  * Whether only one of two rows can be ticked: they change the same page, or one merge takes away a page the other
  * changes or merges.
  */
-const clash = (a: ReviewRow, b: ReviewRow): boolean => {
+export const clash = (a: ReviewRow, b: ReviewRow): boolean => {
   if (a.lost || b.lost || a.kind === 'again' || b.kind === 'again')
     return false;
   if (a.kind === 'change' && b.kind === 'change') return a.page === b.page;

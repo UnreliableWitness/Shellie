@@ -635,6 +635,18 @@ export type TrainingSurvey = {
   claudeKeepsDays: number | null;
 };
 
+/** Something Shellie did with a way without a person's yes, that can be taken back. */
+export const WayDoneSchema = z.object({
+  id: z.string(),
+  at: z.string(),
+  kind: z.enum(['new', 'change', 'merge']),
+  page: z.string(),
+  when: z.string(),
+  /** Of a merge: what the ways that went into the page said of when they apply. */
+  others: z.array(z.string()),
+});
+export type WayDone = z.infer<typeof WayDoneSchema>;
+
 /** What changed about the ways in the last 7 days; each list holds pages. */
 export type WaysWeek = {
   /** Proven or doubtful now, and not so without the ends of those days. */
@@ -661,6 +673,10 @@ export type WaysView = {
   };
   /** What waits for a person's look, whatever the training does. */
   staged: Staged[];
+  /** New ways nobody is asked about: they go in once the work they came from was accepted, or they are seen in more. */
+  waits: Staged[];
+  /** What Shellie put in without a yes in the last 7 days, the newest first; null when it asks about all (`waysByItself`). */
+  byItself: WayDone[] | null;
   week: WaysWeek;
   /** For how many situations no way is proposed again on this computer: a person left one out. Never which. */
   notWanted: number;

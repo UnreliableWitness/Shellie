@@ -83,7 +83,10 @@ export async function setCommitIdentity(
  * keeper's. Read from `brain/origin.json` each time (a small file), so a hand-over pulled in counts at once; a shared
  * brain without a readable origin runs nothing on its own.
  */
-export function isAutomatic(b: Brain, installId: string): boolean {
+export function isAutomatic(
+  b: Pick<Brain, 'sharing' | 'path'>,
+  installId: string,
+): boolean {
   if (!b.sharing) return true;
   try {
     const origin = parseOrigin(

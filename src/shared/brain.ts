@@ -36,6 +36,8 @@ export const BrainOptionsSchema = z.object({
   writeLongReads: z.boolean().default(false),
   /** Missing page headers, broken links and stale pages are fixed in the background (skills v11). */
   tidyByItself: z.boolean().default(true),
+  /** What was learned about ways of working goes into the brain without a yes, where nothing of a person changes (`ways/byItself.ts`). */
+  waysByItself: z.boolean().default(true),
   /** Shellie proposes the brain's own ontology module from its pages, and additions later (skills v18). Not the back-fill of an accepted one. */
   proposeOntology: z.boolean().default(true),
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */

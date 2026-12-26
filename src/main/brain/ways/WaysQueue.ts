@@ -14,6 +14,8 @@ import {
   type Staged,
   type StagedWay,
   WAY_FIGURES,
+  WayDoneSchema,
+  WayStepSchema,
   whenKey,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
@@ -115,6 +117,26 @@ const NotAskedSchema = z.object({
   taskId: z.string(),
 });
 
+/** What Shellie did without a yes, with what taking it back needs. */
+const DoneSchema = WayDoneSchema.extend({
+  /** Of a merge: the pages that went. */
+  drop: z.array(z.string()),
+  /** Of a change: the words the page had. */
+  before: z
+    .object({
+      when: z.string(),
+      steps: z.array(WayStepSchema),
+      ends: z.string(),
+      person: z.boolean(),
+    })
+    .nullable(),
+  /** What it asked (`proposalKey`), so that it is not proposed again. */
+  key: z.string().nullable(),
+});
+export type Done = z.infer<typeof DoneSchema>;
+/** So much of that is remembered per brain. */
+const MAX_DONE = 200;
+
 const FileSchema = z.object({
   format: z.literal(1),
   /** `failures`: how often its job failed since it was put here or got a new session. */
@@ -147,6 +169,10 @@ const FileSchema = z.object({
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
   /** Brain id -> the findings of Shellie's own reviewer a way was proposed from (`AskedFinding.key`): never again from those. */
   findings: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /** Brain id -> what Shellie put in without a yes, the newest last. */
+  byItself: z.record(z.string(), z.array(DoneSchema)).default({}).catch({}),
+  /** Brain id -> how many of those were new ways since they were last looked at together. */
+  unmerged: z.record(z.string(), z.number()).default({}).catch({}),
   /** What agents did by themselves in work that is watched: in no look, prompt or brain until that work ended good. */
   held: z.array(HeldSchema).default([]).catch([]),
   /** One per work and task, the newest last. */
@@ -360,10 +386,9 @@ function letGo(
 function rememberNotWanted(
   f: File,
   brainId: string,
-  ways: readonly StagedWay[],
+  whens: readonly string[],
 ): void {
-  for (const { known, merge, when } of ways) {
-    if (known !== null || merge) continue;
+  for (const when of whens) {
     const others = (f.notWanted[brainId] ?? []).filter(
       (x) => whenKey(x) !== whenKey(when),
     );
@@ -372,7 +397,7 @@ function rememberNotWanted(
 }
 
 /** What a proposal asks: to make one way of these pages, a moment for a page, or this `when` for it. Null for one only seen again. */
-function proposalKey(w: ToStage['ways'][number]): string | null {
+export function proposalKey(w: ToStage['ways'][number]): string | null {
   if (w.merge)
     return JSON.stringify([
       'merge',
@@ -406,6 +431,8 @@ export class WaysQueue {
       leftOut: {},
       notWanted: {},
       findings: {},
+      byItself: {},
+      unmerged: {},
       held: [],
       usedMerges: [],
       notAsked: [],
@@ -873,6 +900,44 @@ export class WaysQueue {
     });
   }
 
+  /** What Shellie put in without a yes, the newest last. */
+  byItself(brainId: string): readonly Done[] {
+    return this.store.value.byItself[brainId] ?? [];
+  }
+  /** Keeps what was just put in without a yes. */
+  didByItself(brainId: string, done: Done[]): Promise<void> {
+    return this.change((f) => {
+      f.byItself[brainId] = [...(f.byItself[brainId] ?? []), ...done].slice(
+        -MAX_DONE,
+      );
+      f.unmerged[brainId] =
+        (f.unmerged[brainId] ?? 0) +
+        done.filter((x) => x.kind === 'new').length;
+    });
+  }
+  /** One of them was taken back: it is not proposed again. */
+  tookBack(brainId: string, done: Done): Promise<void> {
+    return this.change((f) => {
+      f.byItself[brainId] = (f.byItself[brainId] ?? []).filter(
+        (x) => x.id !== done.id,
+      );
+      if (done.kind === 'new') rememberNotWanted(f, brainId, [done.when]);
+      else if (done.key !== null)
+        f.leftOut[brainId] = [
+          ...new Set([...(f.leftOut[brainId] ?? []), done.key]),
+        ].slice(-MAX_LEFT_OUT);
+    });
+  }
+  /** How many new ways went in without a yes since they were last looked at together. */
+  unmerged(brainId: string): number {
+    return this.store.value.unmerged[brainId] ?? 0;
+  }
+  setUnmerged(brainId: string, n: number): Promise<void> {
+    return this.change((f) => {
+      f.unmerged[brainId] = n;
+    });
+  }
+
   /** The page an accepted way became, by its `stagedKey`, since Shellie was started. */
   becamePage(key: string): string | undefined {
     return this.became.get(key);
@@ -897,7 +962,11 @@ export class WaysQueue {
         f,
         brainId,
         (f.staged[brainId] ?? []).flatMap((s) =>
-          s.ways.filter((w) => leftOut.includes(w.id)),
+          s.ways.flatMap((w) =>
+            leftOut.includes(w.id) && w.known === null && !w.merge
+              ? w.when
+              : [],
+          ),
         ),
       );
       const now = new Set(wanted.map(whenKey));

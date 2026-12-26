@@ -1,3 +1,4 @@
+import { BrainOptionsSchema } from '../../../shared/brain';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -668,6 +669,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
       installId: async () => 'aaaaaaaa-1111',
       now: () => new Date(),
       event: () => undefined,
+      automatic: async () => true,
     });
     expect(
       await actions.accept(
@@ -677,6 +679,8 @@ describe.skipIf(!AGENT)('a real ways job', () => {
           connectionId: 'c1',
           project: 'Shop',
           templatesVersion: 26,
+          options: BrainOptionsSchema.parse({}),
+          sharing: null,
         },
         [{ id: way.id }],
         [],

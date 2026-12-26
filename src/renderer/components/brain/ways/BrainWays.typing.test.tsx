@@ -66,6 +66,8 @@ const VIEW: WaysView = {
   })),
   week: { proven: [], doubtful: [], cameBack: [] },
   notWanted: 0,
+  waits: [],
+  byItself: null,
 };
 const Host = () => {
   const ways = useWays('b1', true);

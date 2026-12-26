@@ -694,6 +694,8 @@ describe('brain handlers', () => {
             stopTraining: async () => 0,
             paused: () => null,
             takeBack: async () => undefined,
+            reflectPass: async () => undefined,
+            reflectRunning: () => false,
           },
           sessions: async () => [
             {
@@ -774,6 +776,8 @@ describe('brain handlers', () => {
         ways: [],
         training: { state: 'idle', done: 0, of: 0, reason: null },
         staged: [],
+        waits: [],
+        byItself: null,
         week: { proven: [], doubtful: [], cameBack: [] },
         notWanted: 0,
       });

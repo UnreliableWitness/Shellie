@@ -1479,6 +1479,10 @@ export type Channels = {
     ];
     result: { ways: number; changes: number; left: number };
   };
+  /** Puts in what needs no yes (`WaysView.byItself`), when the brain does that; how many ways and changes went in. */
+  'brain:ways:settle': { args: [brainId: string]; result: number };
+  /** Takes back one of `WaysView.byItself`; it is not proposed again. Throws when the way was changed since. */
+  'brain:ways:undo': { args: [brainId: string, id: string]; result: void };
   /** What finished work taught and waits for a person's yes, on this computer, the oldest first. */
   'brain:lessons:list': { args: [brainId: string]; result: Lesson[] };
   /** The person's answer to one: these words become a page of the brain; null: left out, and not proposed again. */

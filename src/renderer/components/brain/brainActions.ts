@@ -152,6 +152,7 @@ export type BrainAction =
   | 'ways-look-edit'
   | 'ways-place'
   | 'ways-forget'
+  | 'ways-undo'
   /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
   | 'sources-refresh-all'
   | 'sources-action'

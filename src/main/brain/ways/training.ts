@@ -3,6 +3,7 @@
  * no new way and no change of one goes into the brain before), and the initial training. That reads the past sessions
  * on this computer of the project's work (`WaysQueue.train`, a `ways` job per piece of work).
  */
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { signalsReady, type Brain } from '../../../shared/brain';
@@ -12,6 +13,8 @@ import {
   canMerge,
   isLive,
   isWayPath,
+  stays,
+  WayDoneSchema,
   saysWhen,
   stepsText,
   WAY_LIMITS,
@@ -56,10 +59,13 @@ import {
   wayPageState,
   type LearnedWork,
 } from './store';
+import { sortStaged } from './byItself';
 import { exampleIn } from './examples';
 import { waysProps, type createWaysHooks } from './waysHooks';
 import {
+  proposalKey,
   stagedKey,
+  type Done,
   workBy,
   type WaysQueue,
   type WorkToLearn,
@@ -71,6 +77,15 @@ const NOT_OFFERED =
 const TAKEN = 'That folder was already given to another brain.';
 const NOT_BY_HAND =
   'This folder belongs to a repository Shellie knows; it cannot be given by hand.';
+const TAKEN_BACK = 'This was taken back already.';
+const CHANGED_SINCE =
+  'This way was changed since. Change or remove it on the Ways of working tab.';
+/** So many new ways that nobody looked at are looked at together, without waiting for the week. */
+const MERGE_FROM = 5;
+/** So often a day at most: each look costs tokens. */
+const MERGE_LOOKS = 6;
+/** How often what is put in is looked at again in one go: a second change of a page has its turn after the first. */
+const SETTLE_ROUNDS = 5;
 const UNREADABLE = 'What to do with the ways of working could not be read.';
 
 const WordsSchema = z.object({
@@ -95,7 +110,13 @@ type Remotes = Map<string, Promise<string | null>>;
 type TopOf = (folder: string, remotes?: Remotes) => Top;
 type AboutBrain = Pick<
   Brain,
-  'id' | 'path' | 'connectionId' | 'project' | 'templatesVersion'
+  | 'id'
+  | 'path'
+  | 'connectionId'
+  | 'project'
+  | 'templatesVersion'
+  | 'options'
+  | 'sharing'
 >;
 
 /** Where what waits for a look came from, as `brain.ways.look` names it. */
@@ -119,7 +140,12 @@ export type WaysDeps = {
   queue: WaysQueue;
   hooks: Pick<
     ReturnType<typeof createWaysHooks>,
-    'train' | 'stopTraining' | 'paused' | 'takeBack'
+    | 'train'
+    | 'stopTraining'
+    | 'paused'
+    | 'takeBack'
+    | 'reflectPass'
+    | 'reflectRunning'
   >;
   /** Every agent session on this computer. */
   sessions: () => Promise<FoundSession[]>;
@@ -288,6 +314,8 @@ export function createWaysActions(
     installId: () => Promise<string>;
     now: () => Date;
     event: Telemetry['event'];
+    /** Whether this computer does the brain's own work: a local brain, or a shared one it keeps. */
+    automatic: (b: AboutBrain) => Promise<boolean>;
   },
 ) {
   const event = (action: string, n?: Parameters<typeof waysProps>[1]) =>
@@ -296,6 +324,11 @@ export function createWaysActions(
   /** The folders the last survey of each brain listed: only those can be given to it. */
   const offered = new Map<string, TrainingSurvey['notPlaced']>();
   const keptTopOf = keptTops(d.topOf, d.now);
+  /** Staged ways that could not go in without a yes since Shellie was started: a person is asked. */
+  const refused = new Set<string>();
+  const settling = new Map<string, Promise<number>>();
+  /** Brain id -> the day its new ways were looked at together, and how often. */
+  const looks = new Map<string, { day: string; n: number }>();
   let listing: Promise<FoundSession[]> | null = null;
   /** People's sessions with enough in them; one listing at a time, which every question meanwhile shares. */
   const peoples = (): Promise<FoundSession[]> =>
@@ -367,7 +400,23 @@ export function createWaysActions(
     return page;
   };
 
-  return {
+  /**
+   * Has the brain's ways looked at together when enough went in unseen, not while the training still finds more. Again after
+   * a look that found as much as it may: there may be more to join.
+   */
+  const lookTogether = async (b: AboutBrain): Promise<void> => {
+    if (d.queue.unmerged(b.id) < MERGE_FROM || !(await d.automatic(b))) return;
+    if (d.queue.training(b.id).waiting || d.hooks.reflectRunning(b.id)) return;
+    const day = dayKey(d.now());
+    const had = looks.get(b.id);
+    const n = had?.day === day ? had.n : 0;
+    if (n >= MERGE_LOOKS) return;
+    looks.set(b.id, { day, n: n + 1 });
+    await d.queue.setUnmerged(b.id, 0);
+    await d.hooks.reflectPass(b.id);
+  };
+
+  const actions = {
     view: async (b: AboutBrain): Promise<WaysView> => {
       await d.queue.load();
       const now = d.now();
@@ -394,6 +443,17 @@ export function createWaysActions(
       const { waiting, done, of } = d.queue.training(b.id);
       const paused = waiting ? d.hooks.paused(b.id) : null;
       const state = paused ? 'paused' : waiting ? 'running' : 'idle';
+      const sorted = b.options.waysByItself
+        ? sortStaged(staged, ways, uses, { shared: !!b.sharing, refused })
+        : null;
+      const since = now.getTime() - 7 * 24 * 3600 * 1000;
+      const byItself = sorted
+        ? d.queue
+            .byItself(b.id)
+            .filter((x) => Date.parse(x.at) > since)
+            .map((x) => WayDoneSchema.parse(x))
+            .reverse()
+        : null;
       const training = {
         state,
         done,
@@ -411,7 +471,16 @@ export function createWaysActions(
             : w,
         ),
       );
-      return { ready: true, ways: rows, training, staged, week, notWanted };
+      return {
+        ready: true,
+        ways: rows,
+        training,
+        staged: sorted ? sorted.ask : staged,
+        waits: sorted ? sorted.waits : [],
+        byItself,
+        week,
+        notWanted,
+      };
     },
 
     survey: async (b: AboutBrain): Promise<TrainingSurvey> => {
@@ -514,6 +583,8 @@ export function createWaysActions(
       b: AboutBrain,
       keep: { id: string; way?: WayWords }[],
       drop: string[],
+      /** Nobody said yes: the words are no person's, a page with a person's stays, and what is done is kept to be taken back. */
+      byItself = false,
     ): Promise<{ ways: number; changes: number; left: number }> => {
       const asked = KeepSchema.safeParse(keep).data;
       if (!asked || !isIds(drop)) throw new Error(UNREADABLE);
@@ -548,7 +619,9 @@ export function createWaysActions(
             states.set(known, await wayPageState(b.path, known));
 
         const pinned = new Set(
-          all.flatMap((w) => (w.state === 'pinned' ? [w.page] : [])),
+          all.flatMap((w) =>
+            w.state === 'pinned' || (byItself && w.setByPerson) ? [w.page] : [],
+          ),
         );
         /** The ids to keep that wait on. */
         const left = new Set<string>();
@@ -556,9 +629,13 @@ export function createWaysActions(
         const changes = new Map<string, { words: WayWords; agents: boolean }>();
         const change = (page: string, sent: WayWords | null, w: StagedWay) => {
           // Nor does an agent's own route change a way that was pinned since.
-          if (changes.has(page) || (w.own && pinned.has(page))) left.add(w.id);
+          if (changes.has(page) || ((w.own || byItself) && pinned.has(page)))
+            left.add(w.id);
           else
-            changes.set(page, { words: sent ?? w, agents: isAgents(sent, w) });
+            changes.set(page, {
+              words: sent ?? w,
+              agents: byItself || isAgents(sent, w),
+            });
         };
         for (const [id, sent] of kept) {
           const w = byId.get(id);
@@ -648,6 +725,10 @@ export function createWaysActions(
         for (const id of kept.keys()) {
           const merge = byId.get(id)?.merge;
           if (!merge) continue;
+          if (byItself && pinned.has(merge.keep)) {
+            left.add(id);
+            continue;
+          }
           const isDone = await mergeWays(
             d.git,
             b.path,
@@ -673,6 +754,52 @@ export function createWaysActions(
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length)
           return { counts: null, looks: [], left: left.size };
+        if (byItself) {
+          const had = new Map(all.map((w) => [w.page, w]));
+          const done = cleared.flatMap((id): Done[] => {
+            const w = byId.get(id);
+            if (!w || !kept.has(id) || momentProposed(w)) return [];
+            const of = {
+              id: randomUUID(),
+              at: at.toISOString(),
+              others: [],
+              drop: [],
+              before: null,
+              key: proposalKey(w),
+            };
+            if (w.merge) {
+              const { keep: page, drop: went } = w.merge;
+              return [
+                {
+                  ...of,
+                  kind: 'merge',
+                  page,
+                  when: had.get(page)?.when ?? '',
+                  others: went.map((p) => had.get(p)?.when ?? ''),
+                  drop: went,
+                },
+              ];
+            }
+            if (w.known === null) {
+              const page = became.get(stagedKey(id));
+              // The brain had these words already.
+              if (page === undefined || had.has(page)) return [];
+              return [{ ...of, kind: 'new', page, when: w.when }];
+            }
+            const was = had.get(w.known);
+            if (!was || !w.steps.length || !changes.has(w.known)) return [];
+            const before = {
+              when: was.when,
+              steps: was.steps,
+              ends: was.ends,
+              person: was.setByPerson,
+            };
+            return [
+              { ...of, kind: 'change', page: w.known, when: w.when, before },
+            ];
+          });
+          await d.queue.didByItself(b.id, done);
+        }
         // What is about a page that went is dropped by the look itself: nobody said no to it.
         // Nor to a merge that could not be done any more. Of a new way, its `when` is told to the next jobs.
         const rows = new Map(all.map((w) => [w.page, w]));
@@ -722,11 +849,90 @@ export function createWaysActions(
       const { counts, looks, left } = done;
       // Nothing left the list: accepted before, in another window, or all of it waits on.
       if (!counts) return { ways: 0, changes: 0, left };
-      event('accepted', counts);
-      if (signalsReady(b))
+      event(byItself ? 'by-itself' : 'accepted', counts);
+      if (signalsReady(b) && !byItself)
         for (const { source, n } of looks)
           safeEvent(() => d.event('brain.ways.look', { source }, n));
       return { ways: counts.ways, changes: counts.changes, left };
+    },
+
+    /**
+     * Puts in what needs no yes (`byItself.ts`), when the brain does that; how many ways and changes went in. When enough
+     * new ones did, all are looked at together now: that is where those that say the same become one.
+     */
+    settle: (b: AboutBrain): Promise<number> => {
+      const running = settling.get(b.id);
+      if (running) return running;
+      const run = (async () => {
+        if (!b.options.waysByItself) return 0;
+        await d.queue.load();
+        let done = 0;
+        for (let i = 0; i < SETTLE_ROUNDS; i += 1) {
+          const staged = d.queue.staged(b.id);
+          if (!staged.length) break;
+          const { ways, uses } = await readWaysAndRecords(b.path, d.now());
+          const { keep, drop } = sortStaged(
+            onPagesNow(staged, ways),
+            ways,
+            uses,
+            { shared: !!b.sharing, refused },
+          ).go;
+          if (!keep.length && !drop.length) break;
+          const r = await actions.accept(
+            b,
+            keep.map((id) => ({ id })),
+            drop,
+            true,
+          );
+          done += r.ways + r.changes;
+          const still = new Set(
+            d.queue.staged(b.id).flatMap((s) => s.ways.map((w) => w.id)),
+          );
+          for (const id of keep) if (still.has(id)) refused.add(id);
+          const found = staged
+            .filter((x) => x.from === 'reflect')
+            .flatMap((x) => x.ways)
+            .filter((w) => w.merge && keep.includes(w.id));
+          if (found.length >= WAY_LIMITS.reflected)
+            await d.queue.setUnmerged(b.id, MERGE_FROM);
+        }
+        await lookTogether(b);
+        return done;
+      })().finally(() => settling.delete(b.id));
+      settling.set(b.id, run);
+      return run;
+    },
+
+    /** Takes back one thing Shellie put in without a yes, and does not propose it again. */
+    undo: async (b: AboutBrain, id: string): Promise<void> => {
+      await d.queue.load();
+      const at = d.now();
+      await withBrainGit(b.path, async () => {
+        const done = d.queue.byItself(b.id).find((x) => x.id === id);
+        if (!done) throw new Error(TAKEN_BACK);
+        const rows = new Map(
+          (await readWayPages(b.path)).map((w) => [w.page, w]),
+        );
+        const now = rows.get(done.page);
+        if (done.kind === 'merge') {
+          for (const page of done.drop)
+            if (rows.get(page)?.into) await setWay(d.git, b.path, page, null);
+        } else if (done.kind === 'new') {
+          if (now && isLive(now)) {
+            if (stays(now)) throw new Error(CHANGED_SINCE);
+            await setWay(d.git, b.path, done.page, 'removed');
+          }
+        } else if (done.before && now && isLive(now)) {
+          // The words are the person's from now on: they said they want these.
+          if (now.changed !== done.at) throw new Error(CHANGED_SINCE);
+          await saveWay(d.git, b.path, done.page, done.before, {
+            today: dayKey(at),
+            at: at.toISOString(),
+          });
+        }
+        await d.queue.tookBack(b.id, done);
+      });
+      event('undone', { ways: 1 });
     },
 
     /** Lets ways be proposed again for the situations whose way a person left out on this computer. */
@@ -760,4 +966,5 @@ export function createWaysActions(
       event('changed', { ways: 1 });
     },
   };
+  return actions;
 }

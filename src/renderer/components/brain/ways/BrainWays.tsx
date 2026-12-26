@@ -93,9 +93,11 @@ export const BrainWays = memo(function BrainWays({
         <h2>Ways of working</h2>
         <p className="brain-ways-prose">
           A way is how a kind of work went well on this project: when it
-          applies, and the steps. Shellie finds ways in your sessions, you
-          decide which ones to keep, and agents get them as ideas for their next
-          task.
+          applies, and the steps. Shellie finds ways in your sessions,{' '}
+          {view.byItself
+            ? 'keeps those that change nothing of yours'
+            : 'you decide which ones to keep'}
+          , and agents get them as ideas for their next task.
         </p>
       </div>
       <div className="brain-ways-stages">
@@ -112,7 +114,12 @@ export const BrainWays = memo(function BrainWays({
           />
         </Stage>
         <Stage name="2 · You look" turn={rows.length > 0}>
-          <Waiting rows={rows.length} toDo={toDo.length} onLook={onLook} />
+          <Waiting
+            rows={rows.length}
+            toDo={toDo.length}
+            byItself={view.byItself !== null}
+            onLook={onLook}
+          />
         </Stage>
         <Stage name="3 · Agents use them">
           <Given view={view} />
@@ -176,10 +183,12 @@ function Stage({
 function Waiting({
   rows,
   toDo,
+  byItself,
   onLook,
 }: {
   rows: number;
   toDo: number;
+  byItself: boolean;
   onLook: () => void;
 }) {
   const line =
@@ -205,7 +214,9 @@ function Waiting({
         )}
       </p>
       <p className="muted small">
-        Nothing goes into the brain without your yes.
+        {byItself
+          ? 'Shellie keeps most ways by itself. You can take them back on the Dreams tab.'
+          : 'Nothing goes into the brain without your yes.'}
       </p>
       {rows > 0 && (
         <div className="actions actions-start">

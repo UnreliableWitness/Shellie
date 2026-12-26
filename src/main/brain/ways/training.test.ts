@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../../shared/brain';
 import type { Repo, Task } from '../../../shared/types';
-import type { StagedWay } from '../../../shared/ways';
+import { whenOf, type StagedWay } from '../../../shared/ways';
 import { GitClient, GitError, GitTimeoutError } from '../../services/GitClient';
 import type { FoundSession } from '../../sessions/allSessions';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
@@ -14,7 +14,7 @@ import {
   WAYS_LEARNED_MESSAGE,
 } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
-import { keepLearned, readSightings, readWays, setWay } from './store';
+import { keepLearned, keepUse, readSightings, readWays, setWay } from './store';
 import { claudeKeepsDays, createWaysActions, gitTopOf } from './training';
 import type { LearnedWay } from './waysAnswer';
 import { createWaysHooks } from './waysHooks';
@@ -54,7 +54,13 @@ const session = (over: Partial<FoundSession>): FoundSession => ({
   title: null,
   ...over,
 });
-const brain = (id: string) => ({ id, path: brainDir }) as Brain;
+const brain = (id: string, over: Partial<Brain> = {}) =>
+  ({
+    id,
+    path: brainDir,
+    options: { waysByItself: false },
+    ...over,
+  }) as Brain;
 /** What `accept` is given to keep ways as they are. */
 const as = (...ids: string[]) => ids.map((id) => ({ id }));
 /** A way that waits, seen again. */
@@ -140,6 +146,7 @@ function setup(
     installId: async () => 'aaaaaaaa-1111',
     now: () => new Date(clock.now),
     event: (...e) => events.push(e),
+    automatic: async () => true,
   });
   /** As the runner ends a job. */
   const fail = (job: BrainJob, reason: BrainJob['reason']) => {
@@ -1606,6 +1613,181 @@ describe('the look', () => {
       expect(await commits()).toBe(before);
       expect(waiting(t)).toEqual([]);
     });
+  });
+});
+
+describe('without a yes', () => {
+  const own = (over: Partial<Brain> = {}) =>
+    brain('b1', {
+      options: { waysByItself: true } as Brain['options'],
+      sharing: null,
+      ...over,
+    });
+  const shared = () => own({ sharing: {} as Brain['sharing'] });
+  const stage = (
+    t: ReturnType<typeof setup>,
+    work: string,
+    ways: ReturnType<typeof way>[],
+    from: 'finish' | 'review' = 'finish',
+  ) =>
+    t.queue.stageDone('b1', { work, title: work, from, ways }, [`s-${work}`]);
+  const rows = () => readWays(brainDir);
+  const live = async () =>
+    (await rows())
+      .filter((w) => w.state !== 'removed')
+      .map((w) => whenOf(w.when));
+  const looksOf = (t: ReturnType<typeof setup>) =>
+    t.jobs.filter((j) => j.input?.includes('reflect')).length;
+  beforeEach(() => scaffoldBrain(git, brainDir, 'b'));
+
+  it('asks about nothing of a pile of 70, and has them looked at together once', async () => {
+    const t = setup([]);
+    for (let i = 0; i < 70; i += 1)
+      await stage(t, `item-${i}`, [way(`case ${i} comes up`)]);
+    expect(await t.actions.settle(own())).toBe(70);
+    const v = await t.actions.view(own());
+    expect(v.staged).toEqual([]);
+    expect(v.byItself).toHaveLength(70);
+    expect(await live()).toHaveLength(70);
+    expect((await rows()).every((w) => !w.setByPerson)).toBe(true);
+    expect(looksOf(t)).toBe(1);
+    expect(await t.actions.settle(own())).toBe(0);
+    expect(looksOf(t)).toBe(1);
+  });
+
+  it('does nothing when it is switched off', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('it is off')]);
+    expect(await t.actions.settle(brain('b1'))).toBe(0);
+    const v = await t.actions.view(brain('b1'));
+    expect([v.staged.length, v.byItself]).toEqual([1, null]);
+  });
+
+  it('asks about a change of a page with a person’s words or a rule, and about another system', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('one'), way('two'), way('three')]);
+    await t.actions.settle(own());
+    const page = (n: string) => `wiki/way-${n}.md`;
+    await setWay(git, brainDir, page('one'), 'pinned');
+    await t.actions.save(own(), page('two'), way('two in my words'));
+    const outside = way('four');
+    outside.steps[0].outside = true;
+    await stage(t, 'item-2', [
+      way('one is other', page('one')),
+      way('two is other', page('two')),
+      way('three is other', page('three')),
+      outside,
+    ]);
+    expect(await t.actions.settle(own())).toBe(1);
+    const v = await t.actions.view(own());
+    expect(v.staged.flatMap((s) => s.ways.map((w) => w.when))).toEqual([
+      'When one is other.',
+      'When two is other.',
+      'When four.',
+    ]);
+    expect((await live()).sort()).toEqual([
+      'one',
+      'three is other',
+      'two in my words',
+    ]);
+  });
+
+  it('takes back a new way, a change and a merge, and proposes none again', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('one'), way('two'), way('three')]);
+    await t.actions.settle(own());
+    t.clock.now += 1000;
+    const merge = {
+      ...seen('wiki/way-one.md'),
+      merge: { keep: 'wiki/way-one.md', drop: ['wiki/way-two.md'] },
+    };
+    await t.queue.stageReflect('b1', {
+      work: 'reflect-1',
+      title: 'w',
+      ways: [
+        merge,
+        {
+          ...way('three sharper', 'wiki/way-three.md'),
+          steps: way('three').steps,
+        },
+      ],
+    });
+    await t.actions.settle(own());
+    expect((await live()).sort()).toEqual(['one', 'three sharper']);
+    const done = (await t.actions.view(own())).byItself ?? [];
+    expect(done.map((d) => d.kind).sort()).toEqual([
+      'change',
+      'merge',
+      'new',
+      'new',
+      'new',
+    ]);
+    const undo = (kind: string, when: string) =>
+      t.actions.undo(
+        own(),
+        done.find((d) => d.kind === kind && d.when.includes(when))?.id ?? '',
+      );
+    await undo('merge', 'one');
+    await undo('change', 'three');
+    expect((await live()).sort()).toEqual(['one', 'three', 'two']);
+    await undo('new', 'one');
+    expect((await live()).sort()).toEqual(['three', 'two']);
+    expect(t.queue.notWanted('b1')).toEqual(['When one.']);
+    await expect(undo('new', 'one')).rejects.toThrow('taken back already');
+    expect(
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2',
+        title: 'w',
+        ways: [merge],
+      }),
+    ).toBe(0);
+  });
+
+  it('does not take back what a person changed since', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('one')]);
+    await t.actions.settle(own());
+    await t.actions.save(own(), 'wiki/way-one.md', way('one in my words'));
+    const [d] = (await t.actions.view(own())).byItself ?? [];
+    await expect(t.actions.undo(own(), d.id)).rejects.toThrow('changed since');
+    expect(await live()).toEqual(['one in my words']);
+  });
+
+  it('on a shared brain a new way waits until its work was accepted, or another task shows it', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('one')]);
+    await stage(t, 'item-2', [way('two')]);
+    await stage(t, 'item-3', [way('three')]);
+    expect(await t.actions.settle(shared())).toBe(0);
+    const v = await t.actions.view(shared());
+    expect([v.staged.length, v.waits.length]).toEqual([0, 3]);
+    const three = t.queue.staged('b1')[2].ways[0].id;
+    await stage(t, 'item-4', [seen(stagedKey(three))]);
+    await keepUse(git, brainDir, {
+      format: 1,
+      work: 'item-1',
+      title: 'item-1',
+      at: new Date(NOW).toISOString(),
+      install: 'aaaaaaaa-1111',
+      by: 'bot',
+      ways: [],
+      end: 'good',
+      endAt: new Date(NOW).toISOString(),
+    });
+    await t.actions.settle(shared());
+    expect((await live()).sort()).toEqual(['one', 'three']);
+    expect((await t.actions.view(shared())).waits).toHaveLength(1);
+  });
+
+  it('takes two changes of one page in turn, the newest last', async () => {
+    const t = setup([]);
+    await stage(t, 'item-1', [way('one')]);
+    await t.actions.settle(own());
+    await stage(t, 'item-2', [way('one b', 'wiki/way-one.md')]);
+    await stage(t, 'item-3', [way('one c', 'wiki/way-one.md')]);
+    await t.actions.settle(own());
+    expect(await live()).toEqual(['one c']);
+    expect((await t.actions.view(own())).staged).toEqual([]);
   });
 });
 
