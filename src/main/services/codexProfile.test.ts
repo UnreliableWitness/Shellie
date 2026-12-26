@@ -102,7 +102,7 @@ describe('CodexProfiles', () => {
     profiles().write(ID, task);
     const p = (await read()).permissions[NAME]!;
     expect(p.network).toEqual({ enabled: true });
-    expect(p.filesystem[path.resolve('/cache')]).toBe('write');
+    expect(p.filesystem[path.resolve(home, '/cache')]).toBe('write');
   });
 
   it('keeps those also when the level itself is not set, and the temp folders closed', async () => {
