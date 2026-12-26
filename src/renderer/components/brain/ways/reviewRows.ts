@@ -38,6 +38,8 @@ export type ReviewRow = {
   tasks: Work[];
   /** The tasks whose reviewers asked for it. */
   reviews: Work[];
+  /** It was Shellie's own reviewer that asked for it there, not a colleague. */
+  byReviewer: boolean;
   /** The weekly look at the ways proposed it. */
   weekly: boolean;
   /** Whose agent took this route by itself, in work that was accepted; null for one a person asked for. */
@@ -125,6 +127,7 @@ export function reviewRows(
         lost: merge ? !canMerge(merge, pages) : kind === 'change' && !!into,
         tasks: [],
         reviews: [],
+        byReviewer: !!root.byReviewer,
         weekly: false,
         own: root.own ? (root.ownBy ?? 'person') : null,
       };

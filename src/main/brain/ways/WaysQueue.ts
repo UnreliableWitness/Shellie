@@ -145,6 +145,8 @@ const FileSchema = z.object({
    * which stays on this computer.
    */
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /** Brain id -> the findings of Shellie's own reviewer a way was proposed from (`AskedFinding.key`): never again from those. */
+  findings: z.record(z.string(), z.array(z.string())).default({}).catch({}),
   /** What agents did by themselves in work that is watched: in no look, prompt or brain until that work ended good. */
   held: z.array(HeldSchema).default([]).catch([]),
   /** One per work and task, the newest last. */
@@ -258,6 +260,8 @@ const shortId = (): string => randomUUID().replaceAll('-', '').slice(0, 12);
 type ToStage = Pick<Staged, 'work' | 'title' | 'from'> & {
   ways: Omit<StagedWay, 'id'>[];
 };
+/** More than one weekly look can be shown (`findings.ts`), many times over. */
+const MAX_FINDINGS = 400;
 /** Puts ways aside for a look: the entry and each way get an id. */
 function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
   if (!ways.length) return;
@@ -401,6 +405,7 @@ export class WaysQueue {
       reviews: [],
       leftOut: {},
       notWanted: {},
+      findings: {},
       held: [],
       usedMerges: [],
       notAsked: [],
@@ -812,6 +817,44 @@ export class WaysQueue {
       else stage(f, brainId, { work, title, from: 'reflect', ways: fresh });
     });
     return added;
+  }
+
+  /**
+   * Puts a new way that Shellie's own reviewer asked for in several work items aside for a person's look: as found in the
+   * review of each of them.
+   */
+  async stageAsked(
+    brainId: string,
+    {
+      way,
+      works,
+      keys,
+    }: {
+      way: Omit<StagedWay, 'id'>;
+      works: { work: string; title: string }[];
+      keys: string[];
+    },
+  ): Promise<void> {
+    await this.change((f) => {
+      let first: string | null = null;
+      for (const w of works) {
+        const again = { known: first, when: '', steps: [], ends: '' };
+        stage(f, brainId, {
+          ...w,
+          from: 'review',
+          ways: [{ ...(first === null ? way : again), byReviewer: true }],
+        });
+        first ??= stagedKey(f.staged[brainId]?.at(-1)?.ways[0].id ?? '');
+      }
+      f.findings[brainId] = [...(f.findings[brainId] ?? []), ...keys].slice(
+        -MAX_FINDINGS,
+      );
+    });
+  }
+
+  /** The findings a way was proposed from before. */
+  usedFindings(brainId: string): ReadonlySet<string> {
+    return new Set(this.store.value.findings[brainId]);
   }
 
   staged(brainId: string): Staged[] {

@@ -32,7 +32,9 @@ export const kindOf = (r: ReviewRow): string =>
   r.own
     ? OWN[r.own][0]
     : r.kind === 'new' && r.reviews.length && !r.tasks.length
-      ? 'From a review'
+      ? r.byReviewer
+        ? "From Shellie's own reviews"
+        : 'From a review'
       : KINDS[r.kind];
 
 /** Where a proposal comes from; what its number of tasks counts stands behind a `?` after it. Empty when not known. */
@@ -58,7 +60,11 @@ export function fromLine(r: ReviewRow): string {
             : `Shellie saw you do this differently ${where}`,
     );
   }
-  if (reviews.length)
+  if (r.byReviewer)
+    said.push(
+      `Shellie's reviewer sent the Implementer back for the same thing in ${plural(reviews.length, 'work item')}, ${named(reviews)}.`,
+    );
+  else if (reviews.length)
     said.push(
       `A colleague asked for it in the review of ${named(reviews)}. The words come from what they wrote on the pull request.`,
     );

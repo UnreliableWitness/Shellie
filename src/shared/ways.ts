@@ -58,6 +58,8 @@ export const WAY_LIMITS = {
   learned: 3,
   reviewed: 2,
   reflected: 5,
+  /** New ways one weekly look proposes from what Shellie's own reviewer asked. */
+  asked: 2,
   full: 3,
   named: 5,
   steps: 8,
@@ -557,6 +559,8 @@ const StagedWaySchema = z.object({
   own: z.literal(true).optional(),
   /** With `own`: whose agent took it, a bot's or a person's. */
   ownBy: z.enum(['person', 'bot']).optional(),
+  /** Of a review: Shellie's own reviewer asked for it, in the builds of this work, not a colleague. */
+  byReviewer: z.literal(true).optional(),
   /**
    * The moment of a new way. Of the weekly look, on a `known` page without steps or `merge`: the moment proposed for
    * that page.

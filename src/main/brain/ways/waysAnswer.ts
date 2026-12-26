@@ -233,7 +233,7 @@ type GivenStep = Omit<WayStep, 'outside'> & {
 export type UsedWay = { page: string; steps: number[] };
 
 /** A whole number, also when it is written as text; null for anything else. */
-const wholeNumber = (v: unknown): number | null => {
+export const wholeNumber = (v: unknown): number | null => {
   const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
   return typeof n === 'number' && Number.isInteger(n) ? n : null;
 };

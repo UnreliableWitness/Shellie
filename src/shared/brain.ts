@@ -362,6 +362,10 @@ export const MOMENTS_TEMPLATES = 29;
 /** Whether the brain's skills know the moments of the work (templates v29 or later). */
 export const momentsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= MOMENTS_TEMPLATES;
+/** From this version on the weekly look also reads what Shellie's own reviewer sent back. */
+export const FINDINGS_TEMPLATES = 30;
+export const findingsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= FINDINGS_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

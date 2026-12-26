@@ -77,6 +77,12 @@ import {
   weekOf,
 } from './reflect';
 import {
+  findingsAnswer,
+  shownFindings,
+  type AskedFinding,
+  type ShownFindings,
+} from './findings';
+import {
   countLive,
   keepLearned,
   keepUse,
@@ -95,6 +101,7 @@ import {
   waysAnswer,
   waysPrompt,
   type Dropped,
+  type DropReason,
   type LearnedWay,
   type UsedWay,
 } from './waysAnswer';
@@ -266,6 +273,8 @@ type ReflectRun = Run & {
   mode: 'reflect';
   work: string;
   shown: Map<string, WayRow>;
+  /** What Shellie's own reviewer asked, as the agent was shown it. */
+  asked: ShownFindings | null;
 };
 type Before = SessionRun | ReviewRun | ReflectRun;
 /** What was kept of an answer: the sentence of it, how many ways wait for a look, and how many were seen again. */
@@ -303,6 +312,15 @@ export function createWaysHooks(d: {
   signalsReady?: (brainId: string) => boolean;
   /** Whether the brain's skills give a route the agent took unasked (`ownReady`); absent: not so. */
   ownReady?: (brainId: string) => boolean;
+  /**
+   * What Shellie's own reviewer sent back in the builds of the brain's project (`findingsOf`), the newest first, for the
+   * weekly look; none for a brain whose skills do not know them (`findingsReady`).
+   */
+  findings?: (brainId: string) => {
+    findings: AskedFinding[];
+    /** The project's repositories: their secrets are taken out. */
+    repoIds: string[];
+  };
   /** Whether the brain's skills say at which moment a way helps (`momentsReady`); absent: not so. */
   momentsReady?: (brainId: string) => boolean;
   /**
@@ -609,7 +627,7 @@ export function createWaysHooks(d: {
    */
   const keepReflect = (
     brainId: string,
-    { work, shown }: ReflectRun,
+    { work, shown, asked }: ReflectRun,
     answer: string,
   ): Promise<string | null> =>
     withBrainGit(d.brainDir(brainId), async () => {
@@ -621,8 +639,15 @@ export function createWaysHooks(d: {
       });
       const found = reflectAnswer(answer, rows);
       if (!found) return null;
+      const again = asked
+        ? findingsAnswer(answerJson(answer), asked, d.queue.notWanted(brainId))
+        : { ways: [], dropped: noneDropped() };
+      for (const { way, works, keys } of again.ways)
+        await d.queue.stageAsked(brainId, { way, works, keys });
+      for (const why of Object.keys(found.dropped) as DropReason[])
+        found.dropped[why] += again.dropped[why];
       const byPage = new Map(rows.map((w) => [w.page, w]));
-      const added = await d.queue.stageReflect(brainId, {
+      const proposed = await d.queue.stageReflect(brainId, {
         work,
         title: REFLECT_TITLE,
         ways: [
@@ -648,11 +673,15 @@ export function createWaysHooks(d: {
           })),
         ],
       });
+      const added = proposed + again.ways.length;
       d.event?.('brain.ways', waysProps('reflect', { changes: added }));
       tellJob(
         brainId,
         'reflect',
-        found.merges.length + found.sharper.length + found.moments.length,
+        found.merges.length +
+          found.sharper.length +
+          found.moments.length +
+          again.ways.length,
         found.dropped,
         { staged: added, seenAgain: 0 },
       );
@@ -830,6 +859,18 @@ export function createWaysHooks(d: {
     });
   };
 
+  /** What Shellie's own reviewer asked in more than one work item, without what a way was proposed from before. */
+  const askedNow = async (brainId: string): Promise<ShownFindings | null> => {
+    await d.queue.load();
+    const used = d.queue.usedFindings(brainId);
+    const found = d.findings?.(brainId);
+    if (!found) return null;
+    return shownFindings(
+      found.findings.filter((f) => !used.has(f.key)),
+      maskFor(d.matcher(found.repoIds)),
+    );
+  };
+
   /** Prepares the weekly look at the brain's ways as they are now. */
   const lookPrompt = async (
     job: BrainJob,
@@ -837,6 +878,7 @@ export function createWaysHooks(d: {
   ): Promise<JobPrompt> => {
     const dir = d.brainDir(job.brainId);
     const { ways, uses } = await readWaysAndRecords(dir, now());
+    const asked = await askedNow(job.brainId);
     const look = reflectPrompt(
       ways,
       uses,
@@ -844,6 +886,9 @@ export function createWaysHooks(d: {
       d.signalsReady?.(job.brainId),
       d.ownReady?.(job.brainId),
       d.momentsReady?.(job.brainId),
+      asked
+        ? { findings: asked.text, ...notWantedText(job.brainId) }
+        : undefined,
     );
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
@@ -851,6 +896,7 @@ export function createWaysHooks(d: {
       jobId: job.id,
       work,
       shown: new Map(look.shown.map((w) => [w.page, w])),
+      asked,
       rights: await noTools(job.brainId),
     });
     return look.prompt;
@@ -1192,7 +1238,7 @@ export function createWaysHooks(d: {
     },
 
     /**
-     * Queues the weekly look, when the brain has two ways or more. That it was this week is kept first, also when there
+     * Queues the weekly look, when the brain has two ways or more or Shellie's own reviewer asked something in two work items. That it was this week is kept first, also when there
      * is nothing to look at: when it cannot be, nothing is queued, so it never runs again on every check.
      */
     reflectPass: async (brainId: string): Promise<void> => {
@@ -1200,7 +1246,7 @@ export function createWaysHooks(d: {
       const live = await countLive(d.brainDir(brainId));
       const at = now();
       await d.reflectedAt?.(brainId, at);
-      if (live < 2) return;
+      if (live < 2 && !(await askedNow(brainId))) return;
       queueJob(brainId, { work: reflectWork(at), only: 'reflect' });
     },
     /** Whether a weekly look of the brain waits, runs or is paused. */
