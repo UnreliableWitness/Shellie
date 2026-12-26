@@ -3,6 +3,7 @@ import type { AgentId } from '../shared/agents';
 import {
   type AgentChoice,
   agentsFor,
+  pickedModel,
   movedTarget,
   noRoomWords,
   type RoomToday,
@@ -10,7 +11,6 @@ import {
 } from '../shared/roomToday';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
-import { modelsOf } from '../shared/taskOrder';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
@@ -87,7 +87,7 @@ export async function startTaskFor(
         api().invoke('settings:get'),
         api().invoke('secrets:repoDefault', repoId),
         // Asked now, not as the button said it: another task may have used the rest. No answer: as before.
-        agent ? null : askRoom(),
+        askRoom(),
       ]),
     notify,
   );
@@ -98,13 +98,14 @@ export async function startTaskFor(
     notify('error', fileError);
     return undefined;
   }
+  const model = agent && pickedModel(room, settings.taskOrder, agent);
   const { tabs, moved, noRoom, models } = agent
     ? {
         tabs: onlyAgent(agent, settings.defaultTerminals.shell),
         moved: null,
         noRoom: null,
         // An agent picked here still opens with the model the person gave it.
-        models: modelsOf(settings.taskOrder ?? []),
+        models: model ? { [agent]: model } : {},
       }
     : agentsFor(room, settings.defaultTerminals, settings.taskOrder);
   const task = await tryInvoke(

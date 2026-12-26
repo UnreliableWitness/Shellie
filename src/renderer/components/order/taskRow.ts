@@ -45,11 +45,17 @@ const same = (a: TaskStep, b: TaskStep) =>
 /** The agents Shellie would take after the person's own, while there is no order. */
 function picked(room: RoomToday, ticked: DefaultTerminals): TaskStep[] {
   const own = tickedAgents(ticked)[0];
+  const { moved } = agentsFor(room, ticked);
   if (room.share)
     return room.agents
-      .filter((a) => a.id !== own && a.used && a.budget && AGENTS[a.id].briefed)
+      .filter(
+        (a) =>
+          a.id !== own &&
+          AGENTS[a.id].briefed &&
+          // Without an amount one takes over only for a plan at its limit.
+          ((a.used && a.budget) || a.id === moved?.to),
+      )
       .map((a) => ({ agent: a.id, model: null }));
-  const { moved } = agentsFor(room, ticked);
   const next = moved
     ? { agent: moved.to, model: null }
     : nextStep(room, ticked);
@@ -91,7 +97,9 @@ export function taskRow(
   /** An earlier card paid from the same budget: this one is used up with it. */
   const twin = (i: number) =>
     paid.findIndex(
-      (p, n) => n < i && p.budget && p.budget.vendor === paid[i]!.vendor,
+      // One stopped by its plan says nothing of the budget.
+      (p, n) =>
+        n < i && !p.limit && p.budget && p.budget.vendor === paid[i]!.vendor,
     );
   const next = steps.findIndex((_, i) => i > active && free(i) && twin(i) < 0);
   const stateOf = (i: number): CardState => {

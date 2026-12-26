@@ -23,6 +23,9 @@ reached while the budget in Shellie has room. Builds on `2026-12-26-who-does-the
 - It belongs to the agent, not to the budget: OpenCode with an Anthropic key does not run on the plan.
 - `agentsFor` treats it as used up, `budgetStops` answers `plan`. A used-up month goes before it. Letting work go on past a
   budget does not lift it.
+- When a brain's job fails because its agent is out of usage, the usage is read before the next one starts, so the jobs
+  behind it wait instead of failing too. The one that met the limit is shown as failed.
+- An agent a person picks opens with its first model in the order that has room (`pickedModel`).
 - Kept in the budget's file (`planLimits`), so it still holds after a restart.
 
 ## Verified
@@ -33,6 +36,8 @@ reached while the budget in Shellie has room. Builds on `2026-12-26-who-does-the
 ## Known gaps
 
 - A card without a model does not know that it runs on the one model at its limit. Name the model on the card.
+- An answer that took more than two minutes, begun before the refusal, ends a limit too early; the next refusal sets it
+  again.
 - Codex at its limit was never seen for real; that it writes its last count then is taken from its format.
 - OpenCode's own free limit is not read. An agent already at work is not moved, and a build that is under way is not held.
 - Not seen on Windows.

@@ -84,3 +84,11 @@ it('says when it resets, with the day when that is another one', () => {
     'Thu 29 Oct',
   );
 });
+
+it('keeps the week’s limit behind a later one of five hours', () => {
+  const week = { ...whole, until: new Date(2026, 9, 21).toISOString() };
+  const five = { ...whole, at: at(11, 30) };
+  expect(planLimits([week], [five], [], now)).toEqual([
+    { ...five, until: week.until },
+  ]);
+});

@@ -309,6 +309,17 @@ export function agentsFor(
   };
 }
 
+/** The model of an agent that a person picks: its first in their order that has room, else its first. */
+export function pickedModel(
+  room: RoomToday | null,
+  order: TaskStep[] | undefined,
+  agent: AgentId,
+): string | null {
+  const mine = (order ?? []).filter((s) => s.agent === agent);
+  const free = room && mine.find((s) => !isUsed(paidFrom(room, s)));
+  return (free ?? mine[0])?.model ?? null;
+}
+
 /** The agent and model a new task starts with; null without an agent that gets the task. */
 export function startsOn(
   c: Pick<AgentChoice, 'tabs' | 'moved' | 'models'>,
@@ -385,7 +396,7 @@ export function noRoomWords(n: NoRoom, started = false): string {
   if (n.ordered)
     return `${none}, and no other agent you chose for tasks has room. ${end}`;
   if (n.unused === null)
-    return `${none}, and no other agent with a budget has room. ${end}`;
+    return `${none}, and no other agent ${n.limit ? 'you use' : 'with a budget'} has room. ${end}`;
   const { tab } = AGENTS[n.unused];
   return `${none}. ${tab} has room, but was not used here lately: choose it yourself once, and tasks can go to it. ${end}`;
 }

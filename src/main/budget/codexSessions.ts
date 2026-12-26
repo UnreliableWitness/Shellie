@@ -78,7 +78,8 @@ const MATTERS =
   /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
 
 /**
- * What a `token_count` says of the person's plan: full when one of its windows is, until that one resets. Codex can go
+ * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped,
+ * until that one resets. Codex can go
  * on with credits then. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
  */
 export function planSaid(line: string): PlanSaid | null {
@@ -91,6 +92,7 @@ export function planSaid(line: string): PlanSaid | null {
       type?: unknown;
       rate_limits?: {
         limit_id?: unknown;
+        rate_limit_reached_type?: unknown;
         primary?: Window;
         secondary?: Window;
         credits?: { has_credits?: unknown; unlimited?: unknown } | null;
@@ -108,8 +110,10 @@ export function planSaid(line: string): PlanSaid | null {
   if (!r || !at || text(r.limit_id, 'codex') !== 'codex') return null;
   const windows = [r.primary, r.secondary].flatMap((w) => (w ? [w] : []));
   if (windows.length === 0) return null;
+  const most = Math.max(...windows.map((w) => n(w.used_percent)));
+  const from = text(r.rate_limit_reached_type, '') ? Math.min(most, 100) : 100;
   const full = windows
-    .filter((w) => n(w.used_percent) >= 100)
+    .filter((w) => n(w.used_percent) >= from)
     .map((w) => n(w.resets_at) * 1000)
     .filter((ms) => ms > 0 && ms < 8.64e15);
   const goesOn =
@@ -375,7 +379,9 @@ export class CodexSessionReader {
     const offset = await lines(f, anew || !prev.said ? 0 : known, (l, at) => {
       const r = take(l, said);
       if (r && at >= known) mine.push(r);
-      if (at >= known) plan = planSaid(l) ?? plan;
+      const now = at >= known ? planSaid(l) : null;
+      // A fork copies what its parent said of a plan that had room then.
+      if (now && (now.until !== null || !said.fork)) plan = now;
     });
     for (const r of mine) out.records.push(r);
     if (plan) out.limits.push(plan);

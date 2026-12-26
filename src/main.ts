@@ -2059,6 +2059,7 @@ async function boot(): Promise<void> {
         const b = brains.get(id);
         return b ? budgetStops(workModel(b.options, work)) : null;
       },
+      outOfUsage: () => budget.passNow(),
       second: (id, work) => {
         const b = brains.get(id);
         return b ? secondOf(b, work, budgetStops, botModelPriced) : null;

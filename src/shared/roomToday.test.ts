@@ -10,6 +10,7 @@ import {
   agentsFor,
   nextStep,
   noRoomWords,
+  pickedModel,
   roomWords,
   wasMoved,
   whyMoved,
@@ -364,6 +365,16 @@ describe('the person’s own order', () => {
       expect(whyMoved(c.moved!)).toMatch(/^Claude Code · Fable has reached/);
       // One for another model stops nothing.
       expect(start({ ...r, limits: [limit('opus')] }).now).toEqual(FABLE);
+    });
+    it('gives an agent a person picks its first model with room', () => {
+      const FABLE = { agent: 'claude', model: 'fable' } as const;
+      const r = { ...room(full, [FABLE, OPUS]), limits: [limit('fable')] };
+      expect(pickedModel(r, r.order, 'claude')).toBe('opus');
+      expect(pickedModel(null, r.order, 'claude')).toBe('fable');
+      expect(pickedModel({ ...r, limits: [limit()] }, r.order, 'claude')).toBe(
+        'fable',
+      );
+      expect(pickedModel(r, undefined, 'claude')).toBeNull();
     });
     it('needs no budget to be seen, with or without an order', () => {
       const none = room({}, [OPUS, ASTRA]);

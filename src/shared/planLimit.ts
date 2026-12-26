@@ -47,7 +47,14 @@ export function planLimits(
   for (const s of said) {
     const key = `${s.agent} ${s.model ?? ''}`;
     const old = by.get(key);
-    if (!old || Date.parse(s.at) >= Date.parse(old.at)) by.set(key, s);
+    if (old && Date.parse(s.at) < Date.parse(old.at)) continue;
+    // Claude Code names the limit it met: a week's can still hold behind one of five hours.
+    const longer =
+      s.agent === 'claude' &&
+      s.until !== null &&
+      old?.until &&
+      Date.parse(old.until) > Date.parse(s.until);
+    by.set(key, longer ? { ...s, until: old.until } : s);
   }
   return [...by.values()].filter((l): l is PlanLimit => {
     if (l.until === null || Date.parse(l.until) <= now.getTime()) return false;

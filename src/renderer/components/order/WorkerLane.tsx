@@ -111,7 +111,9 @@ export function WorkerLane({
   const sameBudget =
     second !== null &&
     vendorOfModel(first) !== null &&
-    vendorOfModel(first) === vendorOfModel(second);
+    vendorOfModel(first) === vendorOfModel(second) &&
+    // The plan's limit can be for the first model alone.
+    stop[0] !== 'plan';
   const stateOf = (i: number): CardState => {
     if (i === 0 && held) return { tone: 'warn', text: held };
     if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };

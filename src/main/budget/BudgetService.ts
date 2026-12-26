@@ -148,7 +148,8 @@ export class BudgetService {
       this.d.telemetry?.(vendor, 'today');
     }
     const had = this.d.store.value.planLimits;
-    const limited = await this.d.store.setPlanLimits(
+    const before = this.held(had);
+    await this.d.store.setPlanLimits(
       planLimits(
         had,
         [...(claude.limits ?? []), ...(codex.limits ?? [])],
@@ -156,6 +157,8 @@ export class BudgetService {
         now,
       ),
     );
+    // Refused once more is no news.
+    const limited = this.held(this.d.store.value.planLimits) !== before;
     // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
     const newDay = this.day !== dayKey(now);
     this.day = dayKey(now);
@@ -188,6 +191,18 @@ export class BudgetService {
     return VENDORS.flatMap(
       (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
     );
+  }
+
+  private held(limits: PlanLimit[]): string {
+    return JSON.stringify(
+      limits.map((l) => [l.agent, l.model, l.until]).sort(),
+    );
+  }
+
+  /** Reads what was written up to now, also when a pass was already under way. */
+  async passNow(): Promise<void> {
+    await this.running;
+    await this.pass();
   }
 
   /** The limits of the person's plans that hold now. */

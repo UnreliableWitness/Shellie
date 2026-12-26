@@ -258,6 +258,8 @@ export type BrainJobDeps = {
   ready: (brainId: string) => boolean;
   /** Whether the monthly budget the brain's agent is paid from stops work: what no person asked for waits in the queue. */
   budgetStops?: (brainId: string, work: BrainWork) => BudgetStop | null;
+  /** An agent said that it is out of usage: resolves once that is known, so the jobs behind it wait for the reset. */
+  outOfUsage?: () => Promise<void>;
   /** The brain's second model, while it may run: its skills fit that agent and no budget holds it. */
   second?: (
     brainId: string,
@@ -874,6 +876,12 @@ export class BrainJobRunner {
             : errorMessage(e);
         // Only the agent's run can say why the agent failed: anything before or after it is Shellie's own.
         job.reason = job.failedIn === 'agent' ? brainJobReason(e) : 'other';
+        if (job.reason === 'out-of-usage')
+          await d
+            .outOfUsage?.()
+            .catch((err: unknown) =>
+              console.error('[brain] the usage could not be read', err),
+            );
         // An unattended job's changes can be taken back: half of one would instead be committed by the next job as a
         // hand edit, with no Take back.
         if (

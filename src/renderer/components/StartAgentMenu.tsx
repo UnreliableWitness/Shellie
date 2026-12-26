@@ -7,10 +7,10 @@ import type { DefaultTerminals } from '../../shared/terminals';
 import {
   agentsFor,
   paidFrom,
+  pickedModel,
   type RoomToday,
   roomWords,
 } from '../../shared/roomToday';
-import { modelsOf } from '../../shared/taskOrder';
 import { api } from '../api';
 import { eur } from '../format';
 import { PopupMenu } from './ui';
@@ -129,9 +129,7 @@ export function StartAgentMenu({
   const leftOf = (id: AgentId): string | null => {
     const a = room?.agents.find((x) => x.id === id);
     // What it is paid from can follow from the model it opens with.
-    const model =
-      (moved?.to === id ? moved.model : modelsOf(room?.order ?? [])[id]) ??
-      null;
+    const model = pickedModel(room, room?.order, id);
     const paid = room && paidFrom(room, { agent: id, model });
     const words =
       a && paid ? roomWords({ ...a, ...paid }, eur, paid.limit) : null;

@@ -111,6 +111,20 @@ describe('CodexSessionReader', () => {
     expect(a.limits).toEqual([
       { ...said, until: new Date(1_000_000).toISOString() },
     ]);
+    // Stopped below 100%: the fullest window says until when.
+    await put(
+      meta() + plan(99, { rate_limit_reached_type: 'rate_limit_reached' }),
+      'rollout-stopped.jsonl',
+    );
+    // A fork's copy of a plan with room lifts nothing.
+    await put(
+      meta({ id: 'fork', forked_from_id: 'root' }) + plan(5),
+      'rollout-fork.jsonl',
+    );
+    const more = await reader().read(a.cursors);
+    expect(more.limits).toEqual(a.limits);
+    await fs.rm(path.join(day(), 'rollout-stopped.jsonl'));
+    await fs.rm(path.join(day(), 'rollout-fork.jsonl'));
     // Nothing new, nothing said.
     expect((await reader().read(a.cursors)).limits).toEqual([]);
     await add(plan(3));
