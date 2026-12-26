@@ -33,7 +33,7 @@ function useReceiverStatus(): ReceiverStatus | null {
 /** What to say while AI usage is not captured; null while the receiver listens or its state is not known. */
 function captureOffSentence(status: ReceiverStatus | null): string | null {
   if (!status || status.listening) return null;
-  return `AI usage capture is off: ${status.error ?? 'the usage receiver is not running'}. Pick another port in Settings > AI cost and invoicing.`;
+  return `AI usage capture is off: ${status.error ?? 'the usage receiver is not running'}. Pick another port in Settings › This computer.`;
 }
 
 /** The capture-off sentence for the receiver's current state. */

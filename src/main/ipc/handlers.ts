@@ -5938,7 +5938,7 @@ export function createHandlers(s: Services): Handlers {
           s.broadcast('notice', {
             level: 'warn',
             message: `AI usage capture is off: ${st.error}. Pick another port in Settings.`,
-            go: { kind: 'settings', section: 'cost' },
+            go: { kind: 'settings', section: 'user-cost-port' },
           });
         else if (saved.receiverPort !== before.receiverPort)
           s.broadcast('notice', {

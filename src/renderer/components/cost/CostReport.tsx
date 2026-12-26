@@ -429,7 +429,7 @@ export function CostReport() {
                 <button
                   type="button"
                   className="link small"
-                  onClick={() => go({ kind: 'settings', section: 'cost' })}
+                  onClick={() => go({ kind: 'cost', tab: 'prices' })}
                 >
                   Set prices
                 </button>

@@ -3683,7 +3683,7 @@ async function boot(): Promise<void> {
           `connections.json was unreadable and was moved to ${path.basename(connectionsLoaded.backup ?? '')}; add your connections again.`,
         secretsLoadNotice(secretsLoaded),
         !receiverStarted.listening &&
-          `AI usage capture is off: ${receiverStarted.error}. Pick another port in Settings > AI cost and invoicing.`,
+          `AI usage capture is off: ${receiverStarted.error}. Pick another port in Settings › This computer.`,
         usageLoaded.damagedLines > 0 &&
           `${usageLoaded.damagedLines} damaged line(s) in the usage files were skipped.`,
         usageLoaded.billableBackup &&

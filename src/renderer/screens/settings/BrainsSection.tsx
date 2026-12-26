@@ -28,7 +28,7 @@ import {
   SharingControls,
 } from '../../components/brain/SharingControls';
 import { WikiKindPicker } from '../../components/brain/confluence/WikiKindPicker';
-import { useReaderStatus } from '../../components/PhoneSection';
+import { useReaderStatus } from '../../components/settings/PhoneRow';
 import { useBrains } from '../../hooks/useBrains';
 import { newBrain } from '../../newBrain';
 import { useStore } from '../../store';

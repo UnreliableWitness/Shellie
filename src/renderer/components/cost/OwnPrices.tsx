@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { OwnPrice, Rate, UnpricedModel } from '../../shared/usage';
-import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
-import { api, saveSettings, tryInvoke } from '../api';
-import { useLiveQuery } from '../hooks/useLiveQuery';
-import { useStore } from '../store';
-import { SettingRow } from './settings/SettingRow';
-import { Failed, Loading } from './ui/LoadState';
-import { plural } from '../../shared/text';
+import type { OwnPrice, Rate, UnpricedModel } from '../../../shared/usage';
+import { OFFICIAL_USD_TO_EUR } from '../../../shared/usage';
+import { api, saveSettings, tryInvoke } from '../../api';
+import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { useStore } from '../../store';
+import { Band } from '../home/Band';
+import { HelpTip } from '../ui/HelpTip';
+import { Failed, Loading } from '../ui/LoadState';
+import { plural } from '../../../shared/text';
 
 type Prices = { own: OwnPrice[]; usdToEur: number };
 const FIELDS = [
@@ -127,11 +128,11 @@ function UnpricedRow({
 }
 
 /**
- * Settings › AI cost › Prices: the models the ledger holds requests of without a price, the prices the person set
+ * AI and cost › Prices: the models the ledger holds requests of without a price, the prices the person set
  * (marked yours, with Remove), and the dollar-to-euro rate. Saving prices everything recorded for that model again;
  * a new euro rate prices this month again.
  */
-export function PricesPart() {
+export function OwnPrices() {
   const notify = useStore((s) => s.notify);
   const unpriced = useLiveQuery(
     () => api().invoke('prices:unpriced'),
@@ -172,12 +173,18 @@ export function PricesPart() {
   );
 
   return (
-    <SettingRow
-      id="user-cost-prices"
-      category="AI cost"
-      title="Prices"
-      description="A model the official rates do not know yet gets the price you set here, marked as yours; what was recorded for it is priced again. Amounts are in euros at the rate below."
-      keywords={['unpriced', 'no price', 'own price', 'euro', 'exchange rate']}
+    <Band
+      id="cost-own-prices"
+      title="Your own prices"
+      aside={
+        <HelpTip label="your own prices">
+          <p>
+            A model the list prices do not know yet gets the price you set here,
+            marked as yours. What was recorded for it is priced again.
+          </p>
+          <p>Amounts are in euros at the rate below.</p>
+        </HelpTip>
+      }
     >
       <div className="prices">
         {unpriced.value === null ? (
@@ -274,6 +281,6 @@ export function PricesPart() {
           </div>
         )}
       </div>
-    </SettingRow>
+    </Band>
   );
 }

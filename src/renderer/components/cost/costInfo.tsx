@@ -39,8 +39,8 @@ export const CODEX_UNCOUNTED_INFO = (
 export const NOT_PRICED_INFO = (
   <p>
     Requests to a model Shellie has no price for yet. They count as €0 in every
-    total until you set a price for the model in Settings; then they are priced,
-    also the earlier ones.
+    total until you set a price for the model under AI and cost › Prices; then
+    they are priced, also the earlier ones.
   </p>
 );
 
@@ -70,7 +70,7 @@ export const KIND_INFO: Record<CostKind, string> = {
 export const COST_INFO = (
   <p>
     The model&rsquo;s list price per token, in dollars, turned into euros at the
-    rate in Settings. A request keeps the euros it was priced at; a new rate
+    rate under Prices. A request keeps the euros it was priced at; a new rate
     changes only the current month. Prices you set yourself count for models
     without a list price.
   </p>

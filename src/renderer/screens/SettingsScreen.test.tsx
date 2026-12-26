@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { defaultDreamingAll } from '../../shared/dreams';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSettings } from '../../shared/usage';
+import { type AppSettings, defaultSettings } from '../../shared/usage';
 import type { Connection, Repo } from '../../shared/types';
 import { useStore } from '../store';
 import { brainView } from '../test-helpers/brainFixture';
@@ -54,6 +54,14 @@ beforeEach(() => {
   useWorkItemTypes.getState().reset();
   window.localStorage.clear();
   useStore.setState({
+    // Agents were looked for before, so opening the page saves nothing by itself.
+    settings: {
+      ...defaultSettings(),
+      onboarding: {
+        ...defaultSettings().onboarding,
+        agentsCheckedAt: '2026-10-22T09:00:00.000Z',
+      },
+    },
     repos: [],
     tasks: [],
     connections: [],
@@ -61,6 +69,10 @@ beforeEach(() => {
     screen: { kind: 'settings' },
   });
 });
+
+/** Opens a section, as a click in the tree does. */
+const openSection = (name: string) =>
+  userEvent.click(screen.getByRole('link', { name }));
 
 describe('SettingsScreen', () => {
   it('lists repos with their base branch and .shellie.yml status', async () => {
@@ -208,6 +220,7 @@ describe('SettingsScreen', () => {
       screen: repoScope,
     });
     render(<SettingsScreen />);
+    await openSection('Agents');
     const claude = screen.getByLabelText('Claude Code command for webshop');
     expect(claude).toHaveAttribute('placeholder', 'claude');
     expect(screen.getByLabelText('OpenCode command for webshop')).toHaveValue(
@@ -269,7 +282,7 @@ describe('SettingsScreen', () => {
       'workItems:types': () => types,
     });
 
-    it('shows both options checked for a repo with a connection', () => {
+    it('shows both options checked for a repo with a connection', async () => {
       installFakeApi(handlers() as never);
       useStore.setState({
         repos: [linked],
@@ -277,6 +290,7 @@ describe('SettingsScreen', () => {
         screen: repoScope,
       });
       render(<SettingsScreen />);
+      await openSection('Work items on start');
       expect(
         screen.getByRole('checkbox', {
           name: 'Move the work item to In Progress on start',
@@ -287,7 +301,7 @@ describe('SettingsScreen', () => {
       ).toBeChecked();
     });
 
-    it('disables both options without a connection', () => {
+    it('disables both options without a connection', async () => {
       installFakeApi(handlers() as never);
       useStore.setState({
         repos: [webshop],
@@ -295,6 +309,7 @@ describe('SettingsScreen', () => {
         screen: repoScope,
       });
       render(<SettingsScreen />);
+      await openSection('Work items on start');
       expect(
         screen.getByRole('checkbox', {
           name: 'Move the work item to In Progress on start',
@@ -315,6 +330,7 @@ describe('SettingsScreen', () => {
         screen: repoScope,
       });
       render(<SettingsScreen />);
+      await openSection('Work items on start');
       await userEvent.click(
         screen.getByRole('checkbox', {
           name: 'Move the work item to In Progress on start',
@@ -389,7 +405,6 @@ describe('SettingsScreen', () => {
   });
 
   it('About has a Get started link that brings the page back', async () => {
-    const { defaultSettings } = await import('../../shared/usage');
     const dismissed = defaultSettings();
     dismissed.onboarding.dismissedAt = '2026-10-01T00:00:00.000Z';
     dismissed.onboarding.agentsCheckedAt = '2026-10-01T00:00:00.000Z';
@@ -398,6 +413,7 @@ describe('SettingsScreen', () => {
       'settings:save': (next) => next,
     });
     render(<SettingsScreen />);
+    await openSection('About');
     await userEvent.click(
       await screen.findByRole('button', { name: 'Get started' }),
     );
@@ -412,6 +428,7 @@ describe('SettingsScreen', () => {
   it('turns anonymous usage and error data off', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('About');
     const box = await screen.findByRole('checkbox', {
       name: 'Send anonymous usage and error data',
     });
@@ -426,6 +443,7 @@ describe('SettingsScreen', () => {
   it('toggles the notify-on-done setting', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('Notifications');
     const box = await screen.findByRole('checkbox', {
       name: 'Notify when an agent finishes its turn',
     });
@@ -440,6 +458,7 @@ describe('SettingsScreen', () => {
   it('turns the reading nudges off', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('Notifications');
     const box = await screen.findByRole('checkbox', {
       name: 'Say what there is to read in a brain',
     });
@@ -453,14 +472,19 @@ describe('SettingsScreen', () => {
 
   it('sharing a brain through Teams is off, and can be tried', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
+    useStore.setState({
+      connections: [shop],
+      screen: { kind: 'settings', scope: 'project' },
+    });
     render(<SettingsScreen />);
+    await openSection('Sharing');
     const box = await screen.findByRole('checkbox', {
       name: 'Try sharing a brain through Teams',
     });
     await waitFor(() => expect(box).toBeEnabled());
     expect(box).not.toBeChecked();
     expect(
-      screen.getByText('New, and not yet tried on many computers.'),
+      screen.getByText(/New, and not yet tried on many computers/),
     ).toBeInTheDocument();
     await userEvent.click(box);
     expect(
@@ -472,6 +496,7 @@ describe('SettingsScreen', () => {
   it('changing "When Shellie quits with terminals running" saves terminalsOnQuit', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('Coding agents');
     const select = await screen.findByRole('combobox', {
       name: 'When Shellie quits with terminals running',
     });
@@ -489,6 +514,7 @@ describe('SettingsScreen', () => {
   it('picks the theme, starting at System', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('Appearance');
     const select = await screen.findByRole('combobox', { name: 'Theme' });
     await waitFor(() => expect(select).toHaveValue('system'));
     await userEvent.selectOptions(select, 'light');
@@ -558,6 +584,7 @@ describe('SettingsScreen', () => {
       'settings:save': (next) => next,
     });
     render(<SettingsScreen />);
+    await openSection('Appearance');
     const box = await screen.findByRole('checkbox', {
       name: 'Show splash on start',
     });
@@ -571,6 +598,7 @@ describe('SettingsScreen', () => {
   it('toggles the splash setting', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
+    await openSection('Appearance');
     const box = await screen.findByRole('checkbox', {
       name: 'Show splash on start',
     });
@@ -695,9 +723,11 @@ describe('SettingsScreen', () => {
       },
     });
     render(<SettingsScreen />);
+    await openSection('Appearance');
     await userEvent.click(
       await screen.findByRole('checkbox', { name: 'Show splash on start' }),
     );
+    await openSection('This computer');
     const port = await screen.findByLabelText('Usage receiver port');
     await userEvent.clear(port);
     await userEvent.type(port, '4400');
@@ -770,6 +800,7 @@ describe('SettingsScreen', () => {
   it('shows the About panel with the version', async () => {
     installFakeApi();
     render(<SettingsScreen />);
+    await openSection('About');
     const about = await screen.findByRole('region', { name: 'About' });
     expect(about).toHaveTextContent(
       'Development tasks as isolated workspaces, with AI cost per task',
@@ -815,16 +846,67 @@ describe('SettingsScreen', () => {
     expect(within(nav).getByText('Work items on start')).toBeInTheDocument();
   });
 
-  it('has a Budgets entry in the side nav after Time tracking', () => {
+  it('shows one section at a time, and a pick opens another', async () => {
     installFakeApi();
     render(<SettingsScreen />);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    const links = [...nav.querySelectorAll('a')].map((a) => a.textContent);
-    expect(links.indexOf('Budgets')).toBe(links.indexOf('Time tracking') + 1);
-    expect(screen.getByRole('link', { name: 'Budgets' })).toHaveAttribute(
-      'href',
-      '#budgets',
+    expect([...nav.querySelectorAll('a')].map((a) => a.textContent)).toEqual([
+      'Projects',
+      'Coding agents',
+      'This computer',
+      'Time',
+      'Appearance',
+      'Notifications',
+      'About',
+    ]);
+    expect(document.getElementById('ado')).toBeVisible();
+    expect(document.getElementById('appearance')).not.toBeVisible();
+    await openSection('Appearance');
+    expect(document.getElementById('ado')).not.toBeVisible();
+    expect(document.getElementById('appearance')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Appearance' })).toHaveAttribute(
+      'aria-current',
+      'true',
     );
+  });
+
+  it('a link to one row opens its section, and a section picked after it stays', async () => {
+    installFakeApi();
+    useStore.setState({
+      screen: { kind: 'settings', section: 'user-time-idle' },
+    });
+    render(<SettingsScreen />);
+    // Its rows come once the settings are read.
+    await waitFor(() => expect(document.getElementById('time')).toBeVisible());
+    await openSection('About');
+    expect(document.getElementById('about')).toBeVisible();
+    expect(document.getElementById('time')).not.toBeVisible();
+    act(() =>
+      useStore.setState({
+        screen: { kind: 'settings', section: 'user-cost-port' },
+      }),
+    );
+    expect(document.getElementById('computer')).toBeVisible();
+  });
+
+  it('search says where a setting that moved to another page is, and goes there', async () => {
+    installFakeApi();
+    render(<SettingsScreen />);
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Search settings' }),
+      'openai budget',
+    );
+    const list = screen.getByRole('list', { name: 'Set on another page' });
+    expect(list).toHaveTextContent(
+      'OpenAI monthly budget in AI and cost › Budgets',
+    );
+    expect(screen.queryByText(/No settings match/)).toBeNull();
+    await userEvent.click(within(list).getByRole('button'));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'cost',
+      tab: 'budgets',
+      at: 'budget-eur-openai',
+    });
   });
 
   it('scrolls to the section the settings screen was opened on', async () => {
@@ -835,11 +917,11 @@ describe('SettingsScreen', () => {
     proto.scrollIntoView = scroll;
     try {
       useStore.setState({
-        screen: { kind: 'settings', section: 'budgets' },
+        screen: { kind: 'settings', section: 'time' },
       });
       const { container } = render(<SettingsScreen />);
       await waitFor(() => expect(scroll).toHaveBeenCalled());
-      expect(scroll.mock.contexts[0]).toBe(container.querySelector('#budgets'));
+      expect(scroll.mock.contexts[0]).toBe(container.querySelector('#time'));
     } finally {
       proto.scrollIntoView = original;
     }
@@ -867,7 +949,7 @@ describe('SettingsScreen', () => {
     } as unknown as typeof ResizeObserver;
     try {
       useStore.setState({
-        screen: { kind: 'settings', section: 'budgets' },
+        screen: { kind: 'settings', section: 'time' },
       });
       const { container } = render(<SettingsScreen />);
       await waitFor(() => expect(scroll).toHaveBeenCalled());
@@ -876,7 +958,7 @@ describe('SettingsScreen', () => {
       [...callbacks].forEach((cb) => cb());
       expect(scroll.mock.calls.length).toBe(before + 1);
       expect(scroll.mock.contexts.at(-1)).toBe(
-        container.querySelector('#budgets'),
+        container.querySelector('#time'),
       );
       window.dispatchEvent(new Event('wheel'));
       [...callbacks].forEach((cb) => cb());
@@ -903,7 +985,7 @@ describe('SettingsScreen', () => {
         'aria-selected',
         'true',
       );
-      expect(screen.getByRole('combobox', { name: 'Theme' })).toBeVisible();
+      expect(document.getElementById('user-conn-tracker')).toBeVisible();
       expect(screen.queryByRole('combobox', { name: 'Repository' })).toBeNull();
       expect(screen.getByRole('link', { name: 'Projects' })).toBeVisible();
     });
@@ -1005,18 +1087,20 @@ describe('SettingsScreen', () => {
       );
     });
 
-    it('searching secrets keeps the Secrets entry and no empty state', async () => {
+    it('searching secrets finds the way to them, and no empty state', async () => {
       installFakeApi();
       render(<SettingsScreen />);
       await userEvent.type(
         screen.getByRole('searchbox', { name: 'Search settings' }),
         'secrets',
       );
-      expect(screen.getByRole('link', { name: 'Secrets' })).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'Open secrets' }),
+      ).toBeVisible();
       expect(screen.queryByText(/No settings match/)).toBeNull();
     });
 
-    it("search 'env' finds the Secrets category", async () => {
+    it("search 'env' finds Secrets under This computer", async () => {
       installFakeApi();
       useStore.setState({ repos: [webshop] });
       render(<SettingsScreen />);
@@ -1024,11 +1108,10 @@ describe('SettingsScreen', () => {
         screen.getByRole('searchbox', { name: 'Search settings' }),
         'env',
       );
-      const link = screen.getByRole('link', { name: 'Secrets' });
+      const link = screen.getByRole('link', { name: 'This computer' });
       expect(link).toBeVisible();
-      expect(link).toHaveAttribute('href', '#secrets');
-      expect(document.getElementById('secrets')).toBeVisible();
-      expect(document.getElementById('secrets-repo-r1')).toBeInTheDocument();
+      expect(link).toHaveAttribute('href', '#computer');
+      expect(document.getElementById('user-secrets')).toBeVisible();
     });
 
     it('finds the agent commands row by the words of its description', async () => {
@@ -1060,7 +1143,7 @@ describe('SettingsScreen', () => {
       await waitFor(
         () =>
           expect(searches()).toEqual([
-            expect.objectContaining({ props: { results: 2 } }),
+            expect.objectContaining({ props: { results: 1 } }),
           ]),
         { timeout: 2000 },
       );
@@ -1073,7 +1156,7 @@ describe('SettingsScreen', () => {
       );
       expect(screen.getByLabelText('Project for webshop')).toBeVisible();
       expect(
-        screen.getByRole('button', { name: '2 results in User' }),
+        screen.getByRole('button', { name: '1 result in User' }),
       ).toBeVisible();
       // Same query in the other scope: not sent again.
       await new Promise((r) => setTimeout(r, 1200));
@@ -1252,6 +1335,7 @@ describe('SettingsScreen', () => {
         screen: { kind: 'settings', scope: 'project', connectionId: 'c2' },
       });
       render(<SettingsScreen />);
+      await openSection('Brains');
       expect(
         await screen.findByText(
           /The brain says what this project is, for everyone/,
@@ -1320,7 +1404,7 @@ describe('SettingsScreen', () => {
         'connection',
       );
       expect(
-        screen.getByRole('button', { name: '2 results in User' }),
+        screen.getByRole('button', { name: '1 result in User' }),
       ).toBeVisible();
       expect(
         screen.getByRole('button', { name: '1 result in Repository' }),
@@ -1333,7 +1417,7 @@ describe('SettingsScreen', () => {
         'true',
       );
       expect(
-        screen.getByRole('button', { name: '2 results in User' }),
+        screen.getByRole('button', { name: '1 result in User' }),
       ).toBeVisible();
       expect(
         screen.getByRole('button', { name: '4 results in Project' }),

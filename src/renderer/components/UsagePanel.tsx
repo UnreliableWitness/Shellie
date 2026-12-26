@@ -315,7 +315,7 @@ export function UsagePanel({
               type="button"
               className="link small"
               onClick={() =>
-                useStore.getState().go({ kind: 'settings', section: 'cost' })
+                useStore.getState().go({ kind: 'cost', tab: 'prices' })
               }
             >
               Set prices
@@ -434,7 +434,7 @@ export function UsagePanel({
             Nothing about cost is written to{' '}
             {provider === 'github' ? 'GitHub' : 'Azure DevOps'}. It stays in
             Shellie and goes to your company's cost server only when you connect
-            one in Settings.
+            one under AI and cost › Prices.
           </p>
           <div className="actions">
             <button type="button" className="btn" onClick={exportCsv}>

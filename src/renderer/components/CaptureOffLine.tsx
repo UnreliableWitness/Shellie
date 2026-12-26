@@ -15,7 +15,7 @@ export function CaptureOffLine() {
       <button
         type="button"
         className="btn btn-sm"
-        onClick={() => go({ kind: 'settings', section: 'cost' })}
+        onClick={() => go({ kind: 'settings', section: 'user-cost-port' })}
       >
         Open settings
       </button>

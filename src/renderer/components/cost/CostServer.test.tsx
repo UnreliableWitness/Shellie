@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { CostServerStatus } from '../../shared/costServer';
-import { useStore } from '../store';
-import { installFakeApi } from '../test-helpers/fakeApi';
-import { CostServerSection } from './CostServerSection';
+import type { CostServerStatus } from '../../../shared/costServer';
+import { useStore } from '../../store';
+import { installFakeApi } from '../../test-helpers/fakeApi';
+import { CostServer } from './CostServer';
 
 const off: CostServerStatus = {
   connected: false,
@@ -48,10 +48,17 @@ beforeEach(() => {
   });
 });
 
-describe('CostServerSection', () => {
+/** Not connected is one line; its form comes once asked for. */
+const openForm = async () =>
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Connect a cost server' }),
+  );
+
+describe('CostServer', () => {
   it('pre-fills the email from the first connection', async () => {
     installFakeApi({ 'costServer:status': () => off });
-    render(<CostServerSection />);
+    render(<CostServer />);
+    await openForm();
     const email = (await screen.findByLabelText('Email')) as HTMLInputElement;
     await waitFor(() => expect(email.value).toBe('dries@example.com'));
     const key = screen.getByLabelText('Company key') as HTMLInputElement;
@@ -64,7 +71,8 @@ describe('CostServerSection', () => {
       'costServer:status': () => off,
       'costServer:connect': () => on,
     });
-    render(<CostServerSection />);
+    render(<CostServer />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText('Server address'), {
       target: { value: 'https://cost.example' },
     });
@@ -106,7 +114,8 @@ describe('CostServerSection', () => {
         error: 'The server refused the key.',
       }),
     });
-    render(<CostServerSection />);
+    render(<CostServer />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText('Server address'), {
       target: { value: 'https://cost.example' },
     });
