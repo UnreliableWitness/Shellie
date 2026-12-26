@@ -166,20 +166,22 @@ export function WayForm({
         when,
       }))}
       <div>
-        <label className="small muted" htmlFor={`${id}-moment`}>
-          When agents get it
-        </label>{' '}
-        <HelpTip label="When agents get it">
-          <p>
-            With a moment, every task gets the way when it comes to that point,
-            whatever its work item is about. Pick one for a habit, such as how
-            you write a test.
-          </p>
-          <p>
-            Without one, a task gets it when its work item is about the same
-            thing.
-          </p>
-        </HelpTip>
+        <div className="brain-way-label">
+          <label className="small muted" htmlFor={`${id}-moment`}>
+            When agents get it
+          </label>
+          <HelpTip label="When agents get it">
+            <p>
+              With a moment, every task gets the way when it comes to that
+              point, whatever its work item is about. Pick one for a habit, such
+              as how you write a test.
+            </p>
+            <p>
+              Without one, a task gets it when its work item is about the same
+              thing.
+            </p>
+          </HelpTip>
+        </div>
         <select
           id={`${id}-moment`}
           data-at="moment"
@@ -283,16 +285,18 @@ export function WayForm({
         </button>
       </div>
       <div>
-        <label className="small muted" htmlFor={`${id}-example`}>
-          A good example (optional)
-        </label>{' '}
-        <HelpTip label="A good example">
-          <p>
-            A file that shows how it should look, by its path in its repository.
-            Agents read it first and follow its shape. A task whose branch does
-            not have the file gets the way without it.
-          </p>
-        </HelpTip>
+        <div className="brain-way-label">
+          <label className="small muted" htmlFor={`${id}-example`}>
+            A good example (optional)
+          </label>
+          <HelpTip label="A good example">
+            <p>
+              A file that shows how it should look, by its path in its
+              repository. Agents read it first and follow its shape. A task
+              whose branch does not have the file gets the way without it.
+            </p>
+          </HelpTip>
+        </div>
         <input
           type="text"
           id={`${id}-example`}

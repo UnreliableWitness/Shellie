@@ -5666,6 +5666,15 @@ button.brain-reads-row:hover {
 .brain-way-words {
   gap: 10px;
 }
+.brain-way-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.brain-way-words input[data-at='example'] {
+  width: 100%;
+}
 .brain-way-words textarea.field,
 .brain-lesson textarea.field {
   height: auto;
