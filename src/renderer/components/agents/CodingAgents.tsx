@@ -12,7 +12,6 @@ import {
   roleOf,
   type TaskChoice,
   taskLine,
-  withRole,
 } from '../../../shared/agentRoles';
 import type { RoomToday } from '../../../shared/roomToday';
 import type { SetupCheck, SetupFix, SetupStep } from '../../../shared/setup';
@@ -269,23 +268,7 @@ export function CodingAgents() {
     AGENT_IDS.map((id) => [id, standOf(checks.find((c) => c.id === id))]),
   ) as Record<AgentId, Stand>;
 
-  // The first agent a person adds goes first: without it a new task would open nothing.
   const { run } = fix;
-  const ended = run?.state && !run.state.running ? run.state : null;
-  const added =
-    run &&
-    ended?.outcome === 'ok' &&
-    ended.checkId &&
-    isAgentKind(ended.checkId) &&
-    isHere(stands[ended.checkId])
-      ? ended.checkId
-      : null;
-  const first = settings && firstAgent(settings.defaultTerminals);
-  const nobody = report !== null && (!first || stands[first] === 'missing');
-  useEffect(() => {
-    if (added && nobody) void change((l, c) => withRole(l, c, added, 'first'));
-    // Once for each agent that was added.
-  }, [added]);
 
   if (!settings || (!report && !failed))
     return <Loading text="Looking for the agents…" />;

@@ -34,6 +34,16 @@ export type SetupCheck = {
 
 export type SetupReport = { checkedAt: string; checks: SetupCheck[] };
 
+/** The agents on this computer, signed in or not. */
+export const agentsHere = (r: SetupReport): AgentId[] =>
+  r.checks.flatMap((c) =>
+    isAgentKind(c.id) &&
+    c.state !== 'missing' &&
+    !(c.state === 'unknown' && c.detail === null)
+      ? [c.id]
+      : [],
+  );
+
 /**
  * The agents on this computer that were not here before, and all that were ever seen. `known` is null on the first
  * look: what is there then is not news. An agent that could not be looked for says nothing.
@@ -42,13 +52,7 @@ export function newAgents(
   r: SetupReport,
   known: AgentId[] | null,
 ): { fresh: AgentId[]; known: AgentId[] } {
-  const here = r.checks.flatMap((c) =>
-    isAgentKind(c.id) &&
-    c.state !== 'missing' &&
-    !(c.state === 'unknown' && c.detail === null)
-      ? [c.id]
-      : [],
-  );
+  const here = agentsHere(r);
   const fresh = here.filter((id) => !known?.includes(id));
   return { fresh: known ? fresh : [], known: [...(known ?? []), ...fresh] };
 }

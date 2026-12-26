@@ -10,7 +10,7 @@ import {
   withRole,
 } from './agentRoles';
 import type { BudgetToday } from './budgetToday';
-import type { RoomToday } from './roomToday';
+import { agentsFor, type RoomToday } from './roomToday';
 import type { TaskStep } from './taskOrder';
 import { onlyAgent } from './terminals';
 
@@ -171,4 +171,41 @@ describe('oneAgent', () => {
       oneAgent({ defaultTerminals: onlyAgent(undefined, true) }),
     ).toBeNull();
   });
+});
+
+describe('while Copilot CLI goes first', () => {
+  const c = set(own([OPUS, ASTRA]), 'copilot', 'first');
+  it('shows and changes the models that Start takes from the order', () => {
+    expect(modelOf(taskLine(null, c), c, 'claude')).toBe('opus');
+    const next = withModel(taskLine(null, c), c, 'claude', 'sonnet');
+    expect(modelOf(taskLine(null, next), next, 'claude')).toBe('sonnet');
+    expect(
+      agentsFor(null, next.defaultTerminals, next.taskOrder).models.claude,
+    ).toBe('sonnet');
+  });
+  it('gives the order back whole to who goes first after it', () => {
+    expect(set(c, 'claude', 'first').taskOrder).toEqual([OPUS, ASTRA]);
+    expect(set(c, 'codex', 'first').taskOrder).toEqual([ASTRA, OPUS]);
+  });
+});
+
+it('without an order, says the own model of who takes over, and names one without an amount at a plan limit', () => {
+  const c: TaskChoice = {
+    defaultTerminals: onlyAgent('claude', true),
+    agentModels: { codex: ASTRA.model! },
+  };
+  const room: RoomToday = {
+    share: false,
+    agents: [
+      { id: 'claude', vendor: 'claude', budget: null, used: true },
+      { id: 'codex', vendor: 'openai', budget: null, used: true },
+    ],
+  };
+  expect(taskLine(room, c)).toHaveLength(1);
+  const limits = [
+    { agent: 'claude', model: null, until: '2999-01-01T00:00:00.000Z' },
+  ];
+  expect(
+    taskLine({ ...room, limits: limits as RoomToday['limits'] }, c),
+  ).toEqual([{ agent: 'claude', model: null }, ASTRA]);
 });

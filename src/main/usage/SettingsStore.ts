@@ -63,8 +63,13 @@ export class SettingsStore {
       // Once set it stays: a stale whole-object save must not make Agents pre-tick the tabs again.
       const agentsCheckedAt =
         cur.onboarding.agentsCheckedAt ?? next.onboarding.agentsCheckedAt;
+      // Only ever grows: a stale save must not make an agent news again.
+      const known = [
+        ...new Set([...(cur.agentsKnown ?? []), ...(next.agentsKnown ?? [])]),
+      ];
       return {
         ...next,
+        ...(cur.agentsKnown || next.agentsKnown ? { agentsKnown: known } : {}),
         onboarding: { ...next.onboarding, agentsCheckedAt },
         dreaming,
         bots,

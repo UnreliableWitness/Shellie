@@ -22,8 +22,13 @@ export type FixRun = {
 
 /** The two lists that run fixes; Settings shows both at once, and only one of them shows a run. */
 export type FixPlace = 'computer' | 'agents';
-let startedIn: FixPlace | null = null;
+let startedIn: FixPlace = 'computer';
+/** When the last run started from the agents' list ended; Infinity while it goes. */
+let addingUntil = 0;
 const mounted: Record<FixPlace, number> = { computer: 0, agents: 0 };
+
+/** An agent is being added from the agents' own list: the person sees it appear there. */
+export const addsFromList = () => Date.now() < addingUntil;
 
 /**
  * A line with a fix: a problem, or an installed agent whose sign-in could not be checked (Copilot has no status
@@ -89,6 +94,9 @@ export function useSetupFix(
     });
     const offState = api().on('setup:fixState', (s) => {
       running.current = s.running;
+      // Main says what it found just after the end.
+      if (!s.running && addingUntil === Infinity)
+        addingUntil = Date.now() + 5000;
       if (!s.running && missed.current) {
         read(missed.current);
         missed.current = null;
@@ -169,6 +177,7 @@ export function useSetupFix(
             ?.ways.find((w) => w.id === s.wayId)?.commandLine ?? null,
       }));
       startedIn = place;
+      addingUntil = place === 'agents' ? Infinity : 0;
       setRun((cur) => ({
         steps: planned,
         state: null,
@@ -177,6 +186,7 @@ export function useSetupFix(
       void tryInvoke(() => api().invoke('setup:run', steps), notify).then(
         (def) => {
           // Refused (one already runs): drop a panel that never showed anything.
+          if (!def) addingUntil = 0;
           if (!def && live.current)
             setRun((cur) => (cur && !cur.started && !cur.state ? null : cur));
         },
@@ -202,10 +212,7 @@ export function useSetupFix(
   return {
     fixes,
     // The list it was started in shows it, while that one is on the page.
-    run:
-      startedIn === null || startedIn === place || mounted[startedIn] === 0
-        ? run
-        : null,
+    run: startedIn === place || mounted[startedIn] === 0 ? run : null,
     busy,
     tries,
     start,

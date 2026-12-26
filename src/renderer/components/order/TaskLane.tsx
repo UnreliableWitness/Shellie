@@ -144,7 +144,9 @@ export function TaskLane({
       shared={room.share}
       open={open}
       onOpen={setOpen}
-      onAdd={steps.length < MAX_TASK_STEPS ? add : undefined}
+      onAdd={
+        steps.length < MAX_TASK_STEPS && testing === null ? add : undefined
+      }
       addLabel={steps.length === 0 ? 'Add an agent' : 'Add another'}
       end={
         row.noRoom
@@ -167,6 +169,7 @@ export function TaskLane({
               <button
                 type="button"
                 className="link"
+                disabled={testing !== null}
                 onClick={() => {
                   setOpen(null);
                   void save(undefined, 'automatic');

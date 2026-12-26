@@ -25,7 +25,9 @@ Spec: `docs/superpowers/specs/2026-12-26-coding-agents-page-design.md`.
   Codex through `codex exec` in a read-only, unsaved session (`codexTest.ts`).
 - A setup step can carry `again`, so an agent's sign-in runs although it is signed in.
 - Settings shows This computer and Coding agents at once; the list a run was started in shows its terminal.
-- The first agent added while none goes first is put first by itself.
+- The first agent a person adds goes first by itself, wherever they added it (`firstAgentAdded.ts`). Not when another one is
+  ready, and not after Sign in again.
+- A long list of models has "Use this one": every pick asks a question, and arrow keys must not.
 
 ## Left out on purpose
 

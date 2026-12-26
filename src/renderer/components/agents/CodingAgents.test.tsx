@@ -209,29 +209,20 @@ it('adds an agent: install, sign in, then its part', async () => {
   ).toBeEnabled();
 });
 
-it('the first agent that is added goes first by itself, a second one does not', async () => {
-  const none = report(0, [line('claude', 'missing'), line('codex', 'ok')]);
-  const done = {
-    running: false,
-    step: 1,
-    total: 1,
-    checkId: 'codex' as const,
-    outcome: 'ok' as const,
-    commandLine: 'codex login',
-  };
-  const { emit, saved } = show({
-    report: none,
-    settings: { taskOrder: undefined },
+it('a slow answer does not undo a newer choice, also after the row was closed', async () => {
+  let answer: (a: { ok: true }) => void = () => {};
+  const { saved } = show({
+    settings: { taskOrder: [OPUS, ASTRA] },
+    api: {
+      'agents:testModel': () => new Promise((r) => (answer = r)),
+    },
   });
-  const codex = await open('Codex CLI');
-  expect(document.querySelector('.agents-line')).toHaveTextContent(
-    'Claude Code is not on this computer',
-  );
-  await press(codex, 'Sign in again');
-  act(() => emit('setup:fixState', { ...done, running: true, outcome: null }));
-  act(() => emit('setup:fixState', done));
-  await waitFor(() => expect(saved().defaultTerminals.codex).toBe(true));
-  expect(saved().defaultTerminals.claude).toBe(false);
+  await press(await open('Codex CLI'), 'GPT-6-Sol');
+  await press(await row('Codex CLI'), 'Close Codex CLI');
+  await press(await open('Codex CLI'), 'Its own choice');
+  await waitFor(() => expect(saved().taskOrder?.[1]?.model).toBeNull());
+  await act(async () => answer({ ok: true }));
+  expect(saved().taskOrder?.[1]?.model).toBeNull();
 });
 
 it('signs in again although it is signed in', async () => {

@@ -249,7 +249,8 @@ export function agentsFor(
     tabs: ticked,
     moved: null,
     noRoom: null,
-    models: order ? modelsOf(order) : {},
+    // Also when the order waits for an agent outside it: who picks another one gets its model.
+    models: modelsOf(order ?? (room ? room.order : fallback) ?? []),
   };
   const of = (id: AgentId) => (room ? withLimit(room, id) : undefined);
   const mine = AGENT_PICK_ORDER.filter(

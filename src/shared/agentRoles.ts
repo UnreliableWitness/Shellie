@@ -1,7 +1,7 @@
 /** What each coding agent does for new tasks, as Settings › Coding agents shows and changes it. */
 
 import { AGENT_IDS, AGENTS, type AgentId } from './agents';
-import type { RoomToday } from './roomToday';
+import { agentsFor, type RoomToday } from './roomToday';
 import {
   type AgentModels,
   MAX_TASK_STEPS,
@@ -35,12 +35,19 @@ export function taskLine(room: RoomToday | null, c: TaskChoice): TaskStep[] {
   if (own) return own;
   const first = tickedAgents(c.defaultTerminals)[0];
   if (!first) return [];
+  // One without an amount takes over only when the plan of the first is at its limit: then it is `moved.to`.
+  const moved = agentsFor(room, c.defaultTerminals).moved?.to;
   const others = (room?.agents ?? [])
-    .filter((a) => a.id !== first && AGENTS[a.id].briefed && a.used && a.budget)
-    .sort((a, b) => b.budget!.leftEur - a.budget!.leftEur);
+    .filter(
+      (a) =>
+        a.id !== first &&
+        AGENTS[a.id].briefed &&
+        ((a.used && a.budget) || a.id === moved),
+    )
+    .sort((a, b) => (b.budget?.leftEur ?? 0) - (a.budget?.leftEur ?? 0));
   return [first, ...others.map((a) => a.id)]
     .slice(0, MAX_TASK_STEPS)
-    .map((agent) => ({ agent, model: null }));
+    .map((agent) => ({ agent, model: c.agentModels?.[agent] ?? null }));
 }
 
 export function roleOf(
@@ -59,7 +66,8 @@ export const modelOf = (
   c: TaskChoice,
   id: AgentId,
 ): string | null => {
-  const step = line.find((s) => s.agent === id);
+  // An order stays while an agent outside it (Copilot CLI) goes first: Start takes the models from it then too.
+  const step = [...line, ...(c.taskOrder ?? [])].find((s) => s.agent === id);
   return (step ? step.model : c.agentModels?.[id]) ?? null;
 };
 
@@ -91,8 +99,9 @@ export function withRole(
             defaultTerminals: onlyAgent(c.taskOrder?.[0]?.agent, shell),
           }
         : c;
-  const mine = line.filter((s) => s.agent === id);
-  const others = line.filter((s) => s.agent !== id);
+  const base = line.length > 0 ? line : (c.taskOrder ?? []);
+  const mine = base.filter((s) => s.agent === id);
+  const others = base.filter((s) => s.agent !== id);
   const steps =
     mine.length > 0
       ? mine
@@ -126,11 +135,13 @@ export function withModel(
   id: AgentId,
   model: string | null,
 ): TaskChoice {
-  const at = line.findIndex((s) => s.agent === id);
+  const base = line.length > 0 ? line : (c.taskOrder ?? []);
+  const at = base.findIndex((s) => s.agent === id);
   if (at < 0) return { ...c, agentModels: withOwn(c.agentModels, id, model) };
   return {
     ...c,
-    taskOrder: line.map((s, i) => (i === at ? { agent: id, model } : s)),
+    agentModels: withOwn(c.agentModels, id, null),
+    taskOrder: base.map((s, i) => (i === at ? { agent: id, model } : s)),
   };
 }
 

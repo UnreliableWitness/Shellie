@@ -47,6 +47,9 @@ export function modelOptions(
   ];
 }
 
+/** The newest choice per agent: a slow answer to an older one changes nothing, also when its row was closed. */
+const newest = new Map<AgentId, number>();
+
 /** Tries a model with one short question before it is kept. Its own choice needs no question. */
 export function useModelTest(): {
   /** The model that is asked now. */
@@ -71,13 +74,15 @@ export function useModelTest(): {
   ) => {
     if (testing !== null) return false;
     setSaid(null);
+    const mine = (newest.get(agent) ?? 0) + 1;
+    newest.set(agent, mine);
     if (model === OWN_CHOICE) return keep();
     const name = taskModelName(agent, model);
     setTesting(name);
     const why = await api()
       .invoke('agents:testModel', agent, model)
       .then((r) => (r.ok ? null : r.message), errorMessage);
-    const kept = why === null && (await keep());
+    const kept = why === null && newest.get(agent) === mine && (await keep());
     setTesting(null);
     if (why !== null)
       setSaid({
