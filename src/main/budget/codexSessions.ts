@@ -17,8 +17,8 @@ const SaidSchema = z.object({
   provider: z.string(),
   cwd: z.string().nullable(),
   model: z.string(),
-  /** Fast mode, which costs double. */
-  fast: z.boolean(),
+  /** What was asked for: `priority` or `fast` (fast mode, dearer), `flex` (slower, half the price), or none. */
+  tier: z.string(),
   /** A request was counted from this file. */
   counted: z.boolean(),
   /** When a Codex from before 0.153 last used tokens in it: those have no line per request. */
@@ -43,7 +43,7 @@ export type CodexRead = {
   records: BudgetRecord[];
   cursors: Record<string, CodexCursor>;
   found: boolean;
-  /** When each session with use that cannot be counted last had some. */
+  /** When each session with use that cannot be counted, or that cannot be read, last had some. */
   uncounted: string[];
 };
 
@@ -60,7 +60,7 @@ const nothingSaid = (): Said => ({
   provider: 'openai',
   cwd: null,
   model: '',
-  fast: false,
+  tier: '',
   counted: false,
   uncountedAt: null,
 });
@@ -71,7 +71,7 @@ const text = (x: unknown, or: string) => (typeof x === 'string' && x ? x : or);
 
 /** The lines that matter; the others (messages, tool output) are most of a file and are not parsed. */
 const MATTERS =
-  /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count)"/;
+  /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
 
 /** Takes one line in: remembers what it says, and returns the request it is, if it is one. */
 function take(line: string, said: Said): BudgetRecord | null {
@@ -98,36 +98,59 @@ function take(line: string, said: Said): BudgetRecord | null {
     said.model = text(p.model, said.model);
   } else if (d.type === 'event_msg' && p.type === 'thread_settings_applied') {
     const s = p.thread_settings as { service_tier?: unknown } | undefined;
-    said.fast = s?.service_tier === 'priority' || s?.service_tier === 'fast';
+    said.tier = text(s?.service_tier, '');
   } else if (d.type === 'event_msg' && p.type === 'token_count') {
     // A Codex that counts writes the request's own line first.
     if (!said.counted && !said.fork && at && p.info) said.uncountedAt = at;
+  } else if (d.type === 'event_msg' && p.type === 'raw_response_completed') {
+    // Codex had a model check an approval: it says so in the file of the session that asked.
+    const g = p.guardian as { model?: unknown } | null | undefined;
+    if (!g) return null;
+    return request(p, p.token_usage, text(g.model, said.model), '', at, said);
   } else if (d.type === 'token_usage_record') {
-    const u = p.usage as Record<string, unknown> | undefined;
-    const id = text(p.response_id, '');
-    if (!u || !id || !at) return null;
-    said.counted = true;
-    const cached = n(u.cached_input_tokens);
-    const written = n(u.cache_write_input_tokens);
-    return {
-      id: `cx:${id}`,
-      tool: 'codex',
-      sessionId: said.session,
-      ...(said.root !== said.session ? { parentSessionId: said.root } : {}),
-      model: text(p.model, said.model),
-      provider: said.provider,
-      at,
-      cwd: said.cwd,
-      fast: said.fast,
-      // The input holds the cached and the written tokens; reasoning is in the output.
-      inputTokens: Math.max(0, n(u.input_tokens) - cached - written),
-      cacheReadTokens: cached,
-      cacheWrite5mTokens: written,
-      cacheWrite1hTokens: 0,
-      outputTokens: n(u.output_tokens),
-    };
+    const model = text(p.model, said.model);
+    const r = request(p, p.usage, model, said.tier, at, said);
+    if (r) said.counted = true;
+    return r;
   }
   return null;
+}
+
+function request(
+  p: Record<string, unknown>,
+  usage: unknown,
+  model: string,
+  tier: string,
+  at: string,
+  said: Said,
+): BudgetRecord | null {
+  const u = usage as Record<string, unknown> | null | undefined;
+  const id = text(p.response_id, '');
+  if (!u || !id || !at) return null;
+  // A fork copies its parent's requests: those stay with the session that made them.
+  const session = text(p.thread_id, said.session);
+  const root =
+    session === said.session ? said.root : text(p.session_id, session);
+  const cached = n(u.cached_input_tokens);
+  const written = n(u.cache_write_input_tokens);
+  return {
+    id: `cx:${id}`,
+    tool: 'codex',
+    sessionId: session,
+    ...(root !== session ? { parentSessionId: root } : {}),
+    // Flex has its own prices, so it is a model of its own.
+    model: tier === 'flex' ? `${model}-flex` : model,
+    provider: said.provider,
+    at,
+    cwd: said.cwd,
+    fast: tier === 'priority' || tier === 'fast',
+    // The input holds the cached and the written tokens; reasoning is in the output.
+    inputTokens: Math.max(0, n(u.input_tokens) - cached - written),
+    cacheReadTokens: cached,
+    cacheWrite5mTokens: written,
+    cacheWrite1hTokens: 0,
+    outputTokens: n(u.output_tokens),
+  };
 }
 
 type Listed = { file: string; st: Stats; zst: boolean };
@@ -218,6 +241,7 @@ export class CodexSessionReader {
       const prev = cursors[name];
       const next = await this.one(f, prev, out.records).catch((err) => {
         console.warn('[codex] skipping unreadable session', f.file, err);
+        out.uncounted.push(f.st.mtime.toISOString());
         return prev;
       });
       if (!next) continue;

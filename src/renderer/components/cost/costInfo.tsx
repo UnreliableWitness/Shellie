@@ -32,8 +32,8 @@ export const CODEX_UNCOUNTED_INFO = (
   <p>
     A Codex from before version 0.153 does not write down what each request
     used, so its cost is missing from this page and its files. Update Codex to
-    have it counted from then on. The number is of the sessions last used in
-    this period.
+    have it counted from then on. A session whose file cannot be read is in the
+    number too. The number is of the sessions last used in this period.
   </p>
 );
 export const NOT_PRICED_INFO = (

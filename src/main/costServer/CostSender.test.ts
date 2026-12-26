@@ -284,6 +284,59 @@ describe('CostSender', () => {
     warn.mockRestore();
   });
 
+  /** A server that takes no Codex, but for the ids in `takes`. */
+  const noCodex = (codex: string[], takes: string[] = []) => {
+    const t = make(['cc:1']);
+    const all = [rec('cc:1'), ...codex.map((id) => codexRec(id))];
+    t.ledger.dirty.mockImplementation((limit: number) =>
+      all.filter((r) => !t.sent.has(r.id)).slice(0, limit),
+    );
+    t.send.mockImplementation(async (_c, rs) => {
+      if (rs.some((r) => r.tool === 'codex' && !takes.includes(r.id)))
+        throw new CostServerError('rejected', 400);
+      return rs.length;
+    });
+    return t;
+  };
+  const codexRec = (id: string) => ({
+    ...rec(id, '2026-10-01T00:00:05Z'),
+    tool: 'codex' as const,
+  });
+  const ten = Array.from({ length: 10 }, (_, i) => `cx:${i}`);
+
+  it('a server that does not know Codex is asked three times, and the status keeps saying so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = noCodex(ten);
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.sent).toEqual(new Set(['cc:1']));
+    // The batch, the Claude record, three of Codex.
+    expect(t.send).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(t.send).toHaveBeenCalledTimes(5);
+    expect(t.sender.status().error).toBe(
+      'The server does not accept Codex records yet',
+    );
+    // Another server, or this one connected again, is asked again.
+    t.send.mockImplementation(async (_c, rs) => rs.length);
+    await t.sender.onConnected();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.sent.size).toBe(11);
+    expect(t.sender.status().error).toBeNull();
+    t.sender.stop();
+    warn.mockRestore();
+  });
+
+  it('a few refused Codex records do not stop the others of a server that takes Codex', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = noCodex(ten, ['cx:0', 'cx:9']);
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.sent).toEqual(new Set(['cc:1', 'cx:0', 'cx:9']));
+    t.sender.stop();
+    warn.mockRestore();
+  });
+
   it('a server that refuses a bot’s record gets no more of them, and nobody sees an error', async () => {
     const t = make(['cc:1']);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -147,6 +147,47 @@ describe('CodexSessionReader', () => {
     ]);
   });
 
+  it('gives cheap, slow requests a model name of their own, which has its own price', async () => {
+    await put(meta() + turn() + tier('flex') + request('r1'));
+    expect((await reader().read({})).records).toMatchObject([
+      { model: 'gpt-6.2-sol-flex', fast: false },
+    ]);
+  });
+
+  it('reads what Codex’s own check of an approval used', async () => {
+    const check = (o: object) =>
+      line('event_msg', {
+        type: 'raw_response_completed',
+        response_id: 'g1',
+        token_usage: usage,
+        ...o,
+      });
+    await put(
+      meta() +
+        turn() +
+        check({ guardian: { parent_turn_id: 't', model: 'gpt-6-luna' } }) +
+        // Without that mark it is a request that has its own line.
+        check({ response_id: 'r1' }),
+    );
+    expect((await reader().read({})).records).toMatchObject([
+      { id: 'cx:g1', model: 'gpt-6-luna', sessionId: 'root', inputTokens: 500 },
+    ]);
+  });
+
+  it('leaves a request that a fork copied with the session that made it', async () => {
+    await put(
+      meta({ id: 'fork', session_id: 'fork', forked_from_id: 'root' }) +
+        turn() +
+        request('r1', { thread_id: 'root', session_id: 'root' }) +
+        request('r2', { thread_id: 'fork', session_id: 'fork' }),
+    );
+    const { records } = await reader().read({});
+    expect(records.map((r) => [r.id, r.sessionId, r.parentSessionId])).toEqual([
+      ['cx:r1', 'root', undefined],
+      ['cx:r2', 'fork', undefined],
+    ]);
+  });
+
   it('gives a helper’s requests the session that started it', async () => {
     await put(meta({ id: 'child' }) + turn() + request('r1'));
     expect((await reader().read({})).records).toMatchObject([
@@ -183,6 +224,16 @@ describe('CodexSessionReader', () => {
     const [r] = (await reader().read({})).records;
     expect(r!.sessionId).toBe('fork');
     expect(r!.parentSessionId).toBeUndefined();
+  });
+
+  it('counts a session it cannot read among those that are missing', async () => {
+    await put('not zstd', 'rollout-x-broken.jsonl.zst');
+    const r = await reader().read({});
+    expect(r.uncounted).toEqual([
+      (
+        await fs.stat(path.join(day(), 'rollout-x-broken.jsonl.zst'))
+      ).mtime.toISOString(),
+    ]);
   });
 
   it('skips a file that cannot be read and lines that are no JSON', async () => {

@@ -3267,6 +3267,8 @@ async function boot(): Promise<void> {
     terminals.on('data', (_id, data) => terminalOutput.add(data.length));
     terminals.on('exit', (id) => agentTimer.close(id));
     terminals.on('exit', (id) => codexTimer.close(id));
+    // The old process ends without an exit; the new one may first wait for a sign-in.
+    terminals.on('restart', (id) => codexTimer.close(id));
     terminals.on('data', (id, data) => attention.data(id, data));
     terminals.on('exit', (id) => attention.exit(id));
     terminals.on('data', (id) => retheme.output(id));

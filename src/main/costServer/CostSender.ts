@@ -48,6 +48,11 @@ type CostSenderDeps = {
 const sig = (c: CostServerConnection) =>
   createHash('sha256').update(`${c.url}\n${c.email}\n${c.key}`).digest('hex');
 const REFUSED = 'The server refused the key';
+const NO_CODEX = 'The server does not accept Codex records yet';
+/** So many refusals and nothing taken: the server does not know Codex, rather than one odd record. */
+const CODEX_TRIES = 3;
+
+const isBot = (r: CostRecord) => r.attribution.level === 'bot';
 
 /**
  * Sends the ledger's dirty records to the cost server in the background. Never throws and never blocks
@@ -76,6 +81,8 @@ export class CostSender {
    * or connection, and no error is shown: nothing of the developer's own cost is held up by it.
    */
   private botsHeld = false;
+  /** Codex records refused one by one since the launch or connection; null once the server took one. */
+  private codexRefused: number | null = 0;
 
   constructor(private readonly d: CostSenderDeps) {
     this.blockedOn = d.server.refused;
@@ -126,6 +133,7 @@ export class CostSender {
     this.helloDue = true;
     this.block(null);
     this.botsHeld = false;
+    this.codexRefused = 0;
     this.inBackoff = false;
     this.backoffMs = 0;
     this.error = null;
@@ -161,6 +169,25 @@ export class CostSender {
       error: this.error,
       budgets: this.d.server.budgets,
     };
+  }
+
+  /** The server does not know Codex: no more of them are sent until the next launch or connection. */
+  private codexHeld() {
+    return (this.codexRefused ?? 0) >= CODEX_TRIES;
+  }
+
+  private held(r: CostRecord) {
+    return (
+      (this.botsHeld && isBot(r)) || (this.codexHeld() && r.tool === 'codex')
+    );
+  }
+
+  private took(rs: CostRecord[]) {
+    if (rs.some((r) => r.tool === 'codex')) this.codexRefused = null;
+  }
+
+  private refused(r: CostRecord) {
+    if (r.tool === 'codex' && this.codexRefused !== null) this.codexRefused++;
   }
 
   private emit() {
@@ -260,7 +287,6 @@ export class CostSender {
     const pending = this.d.ledger
       .dirty(Number.MAX_SAFE_INTEGER)
       .filter((r) => serverRecord(r) !== null);
-    const isBot = (r: CostRecord) => r.attribution.level === 'bot';
     let at = 0;
     try {
       for (;;) {
@@ -268,7 +294,7 @@ export class CostSender {
         if (gen !== this.gen) return;
         const batch = pending
           .slice(at, at + BATCH)
-          .filter((r) => !skipped.has(r.id) && !(this.botsHeld && isBot(r)));
+          .filter((r) => !skipped.has(r.id) && !this.held(r));
         at += BATCH;
         if (batch.length === 0) {
           if (at < pending.length) continue;
@@ -277,6 +303,7 @@ export class CostSender {
         try {
           await send(c, batch);
           if (gen !== this.gen) return;
+          this.took(batch);
           await this.d.ledger.markSent(batch);
           this.sentNow();
         } catch (err) {
@@ -295,6 +322,7 @@ export class CostSender {
               continue;
             }
             skipped.add(batch[0]!.id);
+            this.refused(batch[0]!);
             this.fail(e, c);
             continue;
           }
@@ -310,7 +338,8 @@ export class CostSender {
         );
     }
     if (!failure) {
-      this.error = skipped.size > 0 ? this.error : null;
+      if (this.codexHeld()) this.error = NO_CODEX;
+      else if (skipped.size === 0) this.error = null;
       this.backoffMs = 0;
       this.emit();
     } else if (failure.kind !== 'auth') {
@@ -339,10 +368,11 @@ export class CostSender {
   ): Promise<CostServerError | null> {
     for (const r of batch) {
       if (gen !== this.gen) return null;
-      if (this.botsHeld && r.attribution.level === 'bot') continue;
+      if (this.held(r)) continue;
       try {
         await send(c, [r]);
         if (gen !== this.gen) return null;
+        this.took([r]);
         await this.d.ledger.markSent([r]);
         this.sentNow();
       } catch (err) {
@@ -350,7 +380,10 @@ export class CostSender {
         if (err instanceof CostServerError && err.kind === 'rejected') {
           console.warn('[costServer] record rejected', r.id);
           if (r.attribution.level === 'bot') this.botsHeld = true;
-          else skipped.add(r.id);
+          else {
+            skipped.add(r.id);
+            this.refused(r);
+          }
           continue;
         }
         return this.fail(err, c);

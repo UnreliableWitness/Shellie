@@ -102,6 +102,8 @@ export function mergeEnv(
 export class TerminalManager extends EventEmitter<{
   data: [id: string, data: string];
   exit: [id: string, exitCode: number];
+  /** Its process makes way for a new one; no `exit` is said for the old. */
+  restart: [id: string];
 }> {
   private readonly entries = new Map<string, Entry>();
   /** The last size the view gave each terminal, kept over kill so a respawn starts at it, not 120x30 (#162). */
@@ -447,6 +449,7 @@ export class TerminalManager extends EventEmitter<{
   /** Spawns the terminal again with its options; rejects as spawn does. */
   restart(id: string): Promise<void> {
     const old = this.get(id);
+    this.emit('restart', id);
     void this.kill(id);
     // Keep the terminal known (and its scrollback readable) when the respawn fails.
     const keep = () => {

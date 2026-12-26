@@ -322,6 +322,26 @@ const fastOf = (id: string, label: string, short: Four, long: Four): Rate[] => [
     { fast: true, minInputTokens: 272_000 },
   ),
 ];
+/** The rows for flex, slower at half the price. Codex's reader calls such a request `<model>-flex`. */
+const flexOf = (
+  id: string,
+  label: string,
+  short: Four,
+  long?: Four,
+): Rate[] => [
+  r(`openai-${id}-flex`, `${label} (flex)`, [`${id}-flex`], short),
+  ...(long
+    ? [
+        r(
+          `openai-${id}-flex-long`,
+          `${label} (flex, >272K input)`,
+          [`${id}-flex`],
+          long,
+          { minInputTokens: 272_000 },
+        ),
+      ]
+    : []),
+];
 const openai = (id: string, label: string, short: Four, long: Four): Rate[] => [
   r(`openai-${id}`, label, [id], short),
   r(`openai-${id}-long`, `${label} (>272K input)`, [id], long, {
@@ -332,7 +352,8 @@ const openai = (id: string, label: string, short: Four, long: Four): Rate[] => [
 
 /**
  * Source: https://developers.openai.com/api/docs/pricing (2026-12-26). [input, cached input, 30-minute cache write,
- * output]. A model that Copilot also lists has its standard prices above, which are the same, and only its fast ones here.
+ * output]. A model that Copilot also lists has its standard prices above, which are the same, and only its
+ * fast and flex ones here. GPT-5.5 and older have no fast price for long input: their one fast price is used.
  */
 const OPENAI: Rate[] = [
   ...openai(
@@ -363,6 +384,90 @@ const OPENAI: Rate[] = [
     [0.1, 0.01, 0.125, 0.5],
     [0.2, 0.02, 0.25, 0.75],
   ),
+  ...fastOf(
+    'gpt-5-6-sol',
+    'GPT-5.6 Sol',
+    [5, 0.5, 6.25, 30],
+    [10, 1, 12.5, 45],
+  ),
+  ...fastOf(
+    'gpt-5-6-terra',
+    'GPT-5.6 Terra',
+    [2, 0.2, 2.5, 12],
+    [4, 0.4, 5, 18],
+  ),
+  ...fastOf(
+    'gpt-5-6-luna',
+    'GPT-5.6 Luna',
+    [0.2, 0.02, 0.25, 1.2],
+    [0.4, 0.04, 0.5, 1.8],
+  ),
+  r('openai-gpt-5-5-fast', 'GPT-5.5 (fast)', ['gpt-5-5'], [12.5, 1.25, 0, 75], {
+    fast: true,
+  }),
+  r('openai-gpt-5-4-fast', 'GPT-5.4 (fast)', ['gpt-5-4'], [5, 0.5, 0, 30], {
+    fast: true,
+  }),
+  r(
+    'openai-gpt-5-4-mini-fast',
+    'GPT-5.4 mini (fast)',
+    ['gpt-5-4-mini'],
+    [1.5, 0.15, 0, 9],
+    { fast: true },
+  ),
+  r(
+    'openai-gpt-5-3-codex-fast',
+    'GPT-5.3-Codex (fast)',
+    ['gpt-5-3-codex'],
+    [3.5, 0.35, 0, 28],
+    { fast: true },
+  ),
+  ...flexOf(
+    'gpt-6-astra',
+    'GPT-6 Astra',
+    [5, 0.5, 6.25, 25],
+    [10, 1, 12.5, 37.5],
+  ),
+  ...flexOf(
+    'gpt-6-1-sol',
+    'GPT-6.1 Sol',
+    [1, 0.05, 1.25, 5],
+    [2, 0.1, 2.5, 7.5],
+  ),
+  ...flexOf('gpt-6-sol', 'GPT-6 Sol', [1, 0.1, 1.25, 5], [2, 0.2, 2.5, 7.5]),
+  ...flexOf(
+    'gpt-6-1-terra',
+    'GPT-6.1 Terra',
+    [0.5, 0.025, 0.625, 2.5],
+    [1, 0.05, 1.25, 3.75],
+  ),
+  ...flexOf(
+    'gpt-6-luna',
+    'GPT-6 Luna',
+    [0.05, 0.005, 0.0625, 0.25],
+    [0.1, 0.01, 0.125, 0.375],
+  ),
+  ...flexOf(
+    'gpt-5-6-sol',
+    'GPT-5.6 Sol',
+    [2.5, 0.25, 3.125, 15],
+    [5, 0.5, 6.25, 22.5],
+  ),
+  ...flexOf(
+    'gpt-5-6-terra',
+    'GPT-5.6 Terra',
+    [1, 0.1, 1.25, 6],
+    [2, 0.2, 2.5, 9],
+  ),
+  ...flexOf(
+    'gpt-5-6-luna',
+    'GPT-5.6 Luna',
+    [0.1, 0.01, 0.125, 0.6],
+    [0.2, 0.02, 0.25, 0.9],
+  ),
+  ...flexOf('gpt-5-5', 'GPT-5.5', [2.5, 0.25, 0, 15], [5, 0.5, 0, 22.5]),
+  ...flexOf('gpt-5-4', 'GPT-5.4', [1.25, 0.13, 0, 7.5], [2.5, 0.25, 0, 11.25]),
+  ...flexOf('gpt-5-4-mini', 'GPT-5.4 mini', [0.375, 0.0375, 0, 2.25]),
 ];
 
 /** Anthropic's 1-hour cache writes cost 2x base input (pricing page, 2026-10-14). */
