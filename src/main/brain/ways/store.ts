@@ -10,6 +10,7 @@ import type { ZodType } from 'zod';
 import { split } from '../../../shared/projectPages';
 import { compareNames } from '../../../shared/text';
 import {
+  exampleOf,
   canFold,
   installPart,
   isWayPage,
@@ -64,6 +65,8 @@ export { wayEditOf } from '../projectGuard';
 type Git = Pick<GitClient, 'run'>;
 
 const NO_WAY = 'This way of working is no longer in the brain.';
+const NO_FILE =
+  'An example is a file of the repository, by its path in it, such as src/orders.test.ts.';
 /** Why words cannot be a way's. */
 export const TOO_LITTLE =
   'A way of working says when it applies and what to do.';
@@ -253,6 +256,12 @@ const momentIn = (data: Front): Pick<WayPageRow, 'moment'> => {
   return moment ? { moment } : {};
 };
 
+/** The file a page gives as a good example; one that cannot be a file of a repository is none. */
+const exampleAt = (data: Front): Pick<WayPageRow, 'example'> => {
+  const example = exampleOf(data.example);
+  return example ? { example } : {};
+};
+
 /** What the page of each of these ways says, those a person removed or merged included. */
 function pageRows(pages: readonly WayPage[]): WayPageRow[] {
   const into = mergedInto(pages);
@@ -276,6 +285,7 @@ function pageRows(pages: readonly WayPage[]): WayPageRow[] {
     merged: merged.get(page) ?? [],
     loose: !readsAsSteps(body),
     ...momentIn(data),
+    ...exampleAt(data),
   }));
 }
 
@@ -418,6 +428,7 @@ export function wayPageText(w: {
   set?: 'pinned' | 'removed';
   setBy?: 'person';
   moment?: WayMoment | null;
+  example?: string | null;
 }): string {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -433,6 +444,7 @@ export function wayPageText(w: {
     ...(w.set ? { set: w.set } : {}),
     ...(w.setBy ? { setBy: w.setBy } : {}),
     ...(w.moment ? { at: w.moment } : {}),
+    ...(exampleOf(w.example) ? { example: exampleOf(w.example) } : {}),
   };
   return `---\n${stringify(front, { lineWidth: 0 })}---\n\n${stepsText(w.steps)}\n`;
 }
@@ -475,6 +487,7 @@ export type LearnedWork = {
     key?: string;
     /** Of a new way. */
     moment?: WayMoment | null;
+    example?: string | null;
     /** A new way's words are a person's. */
     setBy?: 'person';
   }[];
@@ -729,7 +742,7 @@ export async function addRule(
 /**
  * A person changes a way's words, or takes a proposed change: Shellie never rewrites them after, and bad ends of work
  * done before `at` no longer make the way doubtful. `agents`: the words are an agent's own, which the person let in as
- * they were, so they are not a person's (`setBy`). When only the moment differs the words stay whose they are, and what
+ * they were, so they are not a person's (`setBy`). When only the moment or the example differs the words stay whose they are, and what
  * is known of the way holds. Run with the brain's git held.
  */
 export async function saveWay(
@@ -748,16 +761,24 @@ export async function saveWay(
   const steps = stepsText(w.steps);
   if (!saysWhen(when) || !steps) throw new Error(TOO_LITTLE);
   const { moment } = w;
+  const example = w.example ? exampleOf(w.example) : w.example;
+  if (w.example && !example) throw new Error(NO_FILE);
   await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front, body) => {
     const had = momentOf(front.get('at')) ?? null;
     if (moment) front.set('at', moment);
     else if (moment === null) front.delete('at');
+    const hadExample = exampleOf(front.get('example')) ?? null;
+    if (example) front.set('example', example);
+    else if (example === null) front.delete('example');
     const isSame =
       front.get('when') === when &&
       (front.get('ends') ?? '') === ends &&
       readsAsSteps(body) &&
       stepsText(stepsOf(body)) === steps;
-    if (moment !== undefined && moment !== had && isSame) return;
+    const isBeside =
+      (moment !== undefined && moment !== had) ||
+      (example !== undefined && example !== hadExample);
+    if (isBeside && isSame) return;
     front.set('title', wayTitle(when));
     front.set('when', when);
     front.set('summary', when);

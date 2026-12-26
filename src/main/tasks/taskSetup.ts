@@ -11,7 +11,7 @@ import {
   type Task,
   type TerminalDef,
 } from '../../shared/types';
-import { isReopening } from '../../shared/workspaces';
+import { isReopening, taskWorkspaces } from '../../shared/workspaces';
 import { joinGiven } from '../../shared/ways';
 import { withTimeout } from '../async';
 import { appendBrainContext } from '../brain/context';
@@ -198,6 +198,9 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
     const made = await appendBrainContext(b, taskFilePath, indexMd, detail, {
       builds: bot,
+      dirs: taskWorkspaces(taskById(taskId)).flatMap(
+        (w) => w.worktreePath || [],
+      ),
     });
     // Joined with what an earlier setup stored: its agents were given those, and the brain may only have been too slow
     // this time.

@@ -32,6 +32,8 @@ export type GivenWay = {
   full: boolean;
   /** See `WayRow.loose`: never for a bot that only reads. */
   loose: boolean;
+  /** The full path of the file that shows how it should look, when the work's checkout has it (`examples.ts`). */
+  example?: string;
 };
 
 /** How many ways a task is given. */
@@ -273,6 +275,11 @@ const PAGE_SAYS: Record<GivenWay['as'], string> = {
 
 /** A way's steps and how it ends well. */
 export const wayLines = (w: GivenWay, bot: boolean): string[] => [
+  ...(w.example && !bot
+    ? [
+        `A good example here: \`${w.example}\`. Read it before you begin, and follow its shape.`,
+      ]
+    : []),
   ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
   ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
 ];

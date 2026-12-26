@@ -11,6 +11,7 @@ import {
   type GivenWay,
   type MomentWays,
 } from '../ways/offer';
+import { withExamples } from '../ways/examples';
 import { readWays } from '../ways/store';
 import { loadOntology } from './modules';
 import { validateOntology, type OntologyCheck } from './validate';
@@ -270,8 +271,8 @@ export async function relatedFor(
   brainDir: string,
   texts: string[],
   prefix: string,
-  /** `bot`: the text is for a bot (`waysText`). */
-  o: { bot?: boolean; builds?: boolean } = {},
+  /** `bot`: the text is for a bot (`waysText`). `dirs`: the work's checkouts, for the examples of ways. */
+  o: { bot?: boolean; builds?: boolean; dirs?: readonly string[] } = {},
 ): Promise<Related> {
   try {
     const [pages, allWays, loaded] = await Promise.all([
@@ -304,12 +305,21 @@ export async function relatedFor(
     };
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
-    const given = waysFor(allWays, texts, o);
+    const examples = (of: GivenWay[]) =>
+      withExamples(of, allWays, o.bot ? [] : (o.dirs ?? []));
+    const given = await examples(waysFor(allWays, texts, o));
     return {
       ...build({ modules, nodes, edges, pages: known, starts, prefix }),
       ways: waysText(given, o),
       given,
-      moments: o.bot ? [] : waysByMoment(allWays, texts, given, o),
+      moments: o.bot
+        ? []
+        : await Promise.all(
+            waysByMoment(allWays, texts, given, o).map(async (m) => ({
+              ...m,
+              ways: await examples(m.ways),
+            })),
+          ),
     };
   } catch (e) {
     console.error('[brain] related pages not made', e);

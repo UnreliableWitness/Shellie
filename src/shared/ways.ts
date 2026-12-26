@@ -114,6 +114,25 @@ export const WAY_MOMENTS = [
 ] as const;
 export const WayMomentSchema = z.enum(WAY_MOMENTS);
 export type WayMoment = z.infer<typeof WayMomentSchema>;
+const EXAMPLE_MAX = 200;
+/**
+ * The path a text names, of a file below the top of a repository, with forward slashes; undefined for anything else. Not
+ * one with a part that begins with a dot: git's own folder and files with secrets do.
+ */
+export function exampleOf(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const file = v
+    .trim()
+    .replace(/^`|`$/g, '')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '');
+  return file.length <= EXAMPLE_MAX &&
+    /^[^/~:`\p{C}]+(?:\/[^/:`\p{C}]+)*$/u.test(file) &&
+    !file.split('/').some((part) => part.startsWith('.') || !part.trim())
+    ? file
+    : undefined;
+}
+
 /** The moment a text names; undefined for anything else. */
 export const momentOf = (v: unknown): WayMoment | undefined =>
   WayMomentSchema.safeParse(v).data;
@@ -491,6 +510,10 @@ export type WayRow = {
    * that builds does that one then, while it is a rule, and is not given it before.
    */
   moment?: WayMoment;
+  /** A good example of it: a file by its path in its repository (`example:` on the page). */
+  example?: string;
+  /** No checkout of the project's repositories on this computer has that file. Only on the Ways of working screen. */
+  exampleGone?: true;
 };
 
 /** What a way's page alone says of it, without a look at its record: `state` is only what a person set. */
@@ -573,12 +596,13 @@ export const momentProposed = (
   w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'moment'>,
 ): WayMoment | null =>
   w.known !== null && !w.steps.length && !w.merge ? (w.moment ?? null) : null;
-/** A way's words as a person sends them. `moment`: null for none; absent: as it is. */
+/** A way's words as a person sends them. `moment` and `example`: null for none; absent: as it is. */
 export type WayWords = {
   when: string;
   steps: WayStep[];
   ends: string;
   moment?: WayMoment | null;
+  example?: string | null;
 };
 export const StagedSchema = z.object({
   id: z.string(),

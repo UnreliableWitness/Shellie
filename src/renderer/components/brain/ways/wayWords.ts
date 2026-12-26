@@ -1,5 +1,6 @@
 import {
   cleanSteps,
+  exampleOf,
   otherWayWords,
   ratioWords,
   sameSteps,
@@ -220,6 +221,7 @@ export type WayDraft = {
   steps: DraftStep[];
   ends: string;
   moment: WayMoment | null;
+  example: string;
   at: { field: string; caret: number | null };
 };
 
@@ -237,6 +239,7 @@ const draftOf = (w: WayWords): WayDraft => ({
     : [emptyStep([])],
   ends: endsOf(w.ends),
   moment: w.moment ?? null,
+  example: w.example ?? '',
   at: { field: 'when', caret: null },
 });
 
@@ -246,6 +249,7 @@ export const cleanWords = (w: WayWords): WayWords => ({
   steps: cleanSteps(w.steps),
   ends: endsOf(w.ends),
   moment: w.moment ?? null,
+  example: exampleOf(w.example) ?? null,
 });
 
 export const sameWords = (a: WayWords, b: WayWords): boolean =>
@@ -280,6 +284,8 @@ export function stepMarks(now: WayStep[], proposed: WayStep[]) {
 /** What the words still lack, in plain words; null when they can be kept. */
 export function lacking(w: WayWords): string | null {
   if (!whenOf(w.when)) return 'Say when it applies.';
+  if (w.example?.trim() && !exampleOf(w.example))
+    return 'Give the example as a path in the repository, such as src/orders.test.ts.';
   // Left out, what it needs would be lost without a word.
   const half = w.steps.findIndex(
     (s) => !s.do.trim() && (s.needs.trim() || s.outside),

@@ -26,6 +26,8 @@ export type ReviewRow = {
   ends: string;
   /** The moment of a new way; of `moments`, that of each page. */
   moment: WayMoment | null;
+  /** The example the page of a change has: it stays when its words are changed first. */
+  example: string | null;
   moments: { page: string; moment: WayMoment }[];
   /** The pages a merge folds into `page`; none for any other row. */
   drop: string[];
@@ -48,7 +50,7 @@ export type ReviewRow = {
 type Work = { work: string; title: string };
 type Way = Pick<
   WayRow,
-  'page' | 'state' | 'when' | 'into' | 'setByPerson' | 'moment'
+  'page' | 'state' | 'when' | 'into' | 'setByPerson' | 'moment' | 'example'
 >;
 
 /** The one row of all moments that are proposed. No staged way has this id. */
@@ -116,6 +118,7 @@ export function reviewRows(
         kind,
         page: kind === 'moments' ? null : (page?.page ?? null),
         moment: (kind === 'change' ? own?.moment : root.moment) ?? null,
+        example: (kind === 'change' ? own?.example : null) ?? null,
         moments: [],
         when:
           page && (kind === 'again' || kind === 'merge')

@@ -182,7 +182,11 @@ describe('brain context', () => {
       );
     });
     afterEach(() => fs.rm(dir, { recursive: true, force: true }));
-    const run = async (taskMd: string | null, builds?: boolean) => {
+    const run = async (
+      taskMd: string | null,
+      builds?: boolean,
+      dirs?: string[],
+    ) => {
       const file = path.join(dir, 'task.md');
       if (taskMd !== null) await fs.writeFile(file, taskMd);
       const b = { name: 'Acme', path: path.join(dir, 'brain') };
@@ -191,7 +195,7 @@ describe('brain context', () => {
         file,
         '- index\n',
         null,
-        { builds },
+        { builds, dirs },
       );
       const md = await fs.readFile(file, 'utf8').catch(() => '');
       return { detail, ways, md };
@@ -227,6 +231,28 @@ describe('brain context', () => {
         '1. Ask the billing API.\n   Needs: `GET /invoices/{id}`\n',
       );
       expect((await run(taskMd, true)).md).toBe(person);
+    });
+
+    it('points to the good example of a way only where the checkout has it, also in a file by moment', async () => {
+      const page = (name: string, front: string) =>
+        fs.writeFile(
+          path.join(dir, 'brain', 'wiki', `way-${name}.md`),
+          `---\ntitle: Try it\nset: pinned\ntype: shellieWay\nexample: src/a.test.ts\n${front}---\n\n1. Run it once.\n`,
+        );
+      await page('export', 'when: an export changes\n');
+      await page('test', 'when: a test is written\nat: tests\n');
+      const shop = path.join(dir, 'shop');
+      const taskMd = '# Task\n\nFix the invoice export\n';
+      const said = `A good example here: \`${path.join(shop, 'src', 'a.test.ts')}\``;
+      const moment = () =>
+        fs.readFile(path.join(dir, 'ways', 'tests.md'), 'utf8');
+      expect((await run(taskMd, true, [shop])).md).not.toContain('example');
+      await fs.mkdir(path.join(shop, 'src'), { recursive: true });
+      await fs.writeFile(path.join(shop, 'src', 'a.test.ts'), 'x');
+      const { md } = await run(taskMd, true, [path.join(dir, 'other'), shop]);
+      expect(md).toContain(`${said}. Read it before you begin`);
+      expect(await moment()).toContain(said);
+      expect((await run(taskMd)).md).not.toContain('example');
     });
 
     it('names the pages of further ways, to the Implementer too', async () => {
