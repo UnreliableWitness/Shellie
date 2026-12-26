@@ -1,3 +1,6 @@
+import { type AgentChoice, whyMoved } from '../../../shared/roomToday';
+import { useStartChoice } from '../../hooks/useRoomToday';
+import { startLabel } from '../budget/StartsOn';
 import { useSignals } from '../../hooks/useTaskSignals';
 import { taskMark } from '../../taskMark';
 import type { StartableBot } from '../../../shared/botStart';
@@ -90,7 +93,10 @@ function UpNextRow({
   connectionId,
   item,
   bots,
+  choice,
 }: {
+  /** What Start would do now. */
+  choice: AgentChoice | null;
   bots: StartableBot[];
   connectionId: string;
   item: HomeItem;
@@ -113,17 +119,21 @@ function UpNextRow({
     track('home.clicked', { band: 'up-next' });
     void startTask(agent);
   };
+  // With several repositories New task asks, and says it there.
+  const here = linked.length === 1 ? choice : null;
+  const why = here?.moved ? whyMoved(here.moved) : undefined;
   const startButton = (
     <button
       type="button"
       className="btn"
       aria-label={`Start a task for ${label}`}
       aria-disabled={!repoId || undefined}
-      title={repoId ? undefined : NO_REPO}
+      title={repoId ? why : NO_REPO}
+      aria-description={repoId ? why : undefined}
       disabled={starting}
       onClick={() => start()}
     >
-      {starting ? 'Starting' : 'Start'}
+      {starting ? 'Starting' : startLabel(here)}
     </button>
   );
   return (
@@ -194,6 +204,7 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
 
 /** The sprint items with no task yet, to start one from: its own card on Home, under My tasks. */
 export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
+  const choice = useStartChoice()?.choice ?? null;
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
@@ -234,6 +245,7 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
       <div role="group" aria-label="Up next" className="home-upnext">
         {next.map((n) => (
           <UpNextRow
+            choice={choice}
             key={`${n.connectionId}:${n.item.id}`}
             bots={botsOf(n.connectionId)}
             {...n}

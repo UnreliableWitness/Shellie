@@ -4,7 +4,9 @@ import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
 import type { BotTarget } from '../../shared/botTracker';
 import type { DefaultTerminals } from '../../shared/terminals';
+import { type RoomToday, roomWords } from '../../shared/roomToday';
 import { api } from '../api';
+import { eur } from '../format';
 import { PopupMenu } from './ui';
 
 /**
@@ -54,6 +56,7 @@ export function StartAgentMenu({
   const [defaults, setDefaults] = useState<DefaultTerminals | null>(null);
   /** The bots with why one cannot now; null until that was asked. */
   const [asked, setAsked] = useState<StartableBot[] | null>(null);
+  const [room, setRoom] = useState<RoomToday | null>(null);
   const close = useCallback(() => setOpen(false), []);
   const { connectionId, item } = bots ?? {};
   const { itemId, repo } = item ?? {};
@@ -74,6 +77,22 @@ export function StartAgentMenu({
       live = false;
     };
   }, [open, hasBots, connectionId, itemId, repo]);
+
+  useEffect(() => {
+    if (!open || !onPick) return;
+    let live = true;
+    // Without an answer the menu only names the agents.
+    void api()
+      .invoke('agents:room')
+      .then(
+        (r) => live && setRoom(r),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+    // `onPick` is new at every render; only whether it is there counts.
+  }, [open, onPick === undefined]);
 
   useEffect(() => {
     if (!open) return;
@@ -98,6 +117,10 @@ export function StartAgentMenu({
 
   // Nothing detected is no reason to hide the choice: every agent then shows.
   const agents = !onPick ? [] : found?.length ? found : AGENT_IDS;
+  const leftOf = (id: AgentId): string | null => {
+    const a = room?.agents.find((x) => x.id === id);
+    return a ? roomWords(a, eur) : null;
+  };
   const what = hasBots ? (onPick ? 'agent or bot' : 'bot') : 'agent';
   return (
     <span className="split-btn" onClick={(e) => e.stopPropagation()}>
@@ -133,6 +156,7 @@ export function StartAgentMenu({
               role="menuitem"
               className="menu-item"
               aria-label={AGENT_LABELS[id]}
+              aria-description={leftOf(id) ?? undefined}
               onClick={() => {
                 setOpen(false);
                 onPick?.(id);
@@ -143,6 +167,7 @@ export function StartAgentMenu({
                   ? `${AGENT_LABELS[id]} (default)`
                   : AGENT_LABELS[id]}
               </span>
+              {leftOf(id) && <span className="menu-desc">{leftOf(id)}</span>}
             </button>
           ))}
         {onStart && (

@@ -21,6 +21,7 @@ const base: AppSettings = {
   notifyOnDone: true,
   readingNudges: true,
   teamsSharing: false,
+  shareTasks: false,
   theme: 'system',
   claudeBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   copilotBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },

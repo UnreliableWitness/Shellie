@@ -29,6 +29,7 @@ const settings = {
   notifyOnDone: true,
   readingNudges: true,
   teamsSharing: false,
+  shareTasks: false,
   theme: 'system' as const,
   claudeBudget: {
     monthlyEur: null,
@@ -134,6 +135,7 @@ describe('CostSection', () => {
       notifyOnDone: true,
       readingNudges: true,
       teamsSharing: false,
+      shareTasks: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,

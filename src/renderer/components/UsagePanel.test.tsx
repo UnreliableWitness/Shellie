@@ -703,3 +703,17 @@ describe('UsagePanel', () => {
     expect(screen.queryByText(/capture is off/)).toBeNull();
   });
 });
+
+it('says why the task is on another agent than the person’s own', async () => {
+  installFakeApi({ 'usage:task': () => usage });
+  const moved = { from: 'claude', to: 'codex', vendor: 'claude', why: 'used' };
+  useStore.setState({
+    tasks: [{ ...task, setup: { ...task.setup, agentMoved: moved as never } }],
+  });
+  render(<UsagePanel taskId="t1" />);
+  expect(
+    await screen.findByText(
+      'On Codex, because Claude had used its share for the day.',
+    ),
+  ).toBeInTheDocument();
+});

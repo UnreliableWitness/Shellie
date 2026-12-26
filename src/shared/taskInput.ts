@@ -1,5 +1,6 @@
 import { renderBranch } from './naming';
 import type { Environment } from './secrets';
+import type { AgentMoved } from './roomToday';
 import type { SetupTabs } from './terminals';
 import type { CreateTaskInput, WorkItemRef } from './types';
 
@@ -10,6 +11,7 @@ export function defaultTaskInput(o: {
   workItem: WorkItemRef;
   tabs: SetupTabs;
   environment: Environment;
+  moved?: AgentMoved | null;
 }): CreateTaskInput {
   const { repoId, config, workItem } = o;
   return {
@@ -22,5 +24,6 @@ export function defaultTaskInput(o: {
     commands: config.setup,
     ...o.tabs,
     environment: o.environment,
+    ...(o.moved ? { agentMoved: o.moved } : {}),
   };
 }

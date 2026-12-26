@@ -26,6 +26,7 @@ describe('the places the palette can go to', () => {
         {
           id: 'a',
           name: 'A',
+          setup: {},
           status: 'ready',
           createdAt: '2026-11-01T09:00:00.000Z',
           connectionId: 'c1',

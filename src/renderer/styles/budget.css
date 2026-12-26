@@ -97,3 +97,8 @@
 .today-budgets-none {
   margin: 0;
 }
+
+/* Which agent new tasks start on: one line above what it is about. */
+.starts-on {
+  margin: 0 0 8px;
+}

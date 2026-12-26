@@ -1,3 +1,6 @@
+import { StartsOn } from '../components/budget/StartsOn';
+import { useRoomToday } from '../hooks/useRoomToday';
+import { agentsFor } from '../../shared/roomToday';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { projectBrainOf } from '../../shared/brain';
 import { defaultEditorPrefs, type EditorPrefs } from '../../shared/editors';
@@ -10,6 +13,7 @@ import {
 import { proposedRepository } from '../../shared/proposedRepository';
 import {
   defaultTerminals,
+  type DefaultTerminals,
   setupTabsFrom,
   type SetupTabs,
 } from '../../shared/terminals';
@@ -182,6 +186,22 @@ export function NewTaskScreen({
   const [commands, setCommands] = useState<Record<string, boolean>>({});
   // The tabs to open, pre-ticked from Settings > Terminals and agents once they load.
   const [tabs, setTabs] = useState(() => setupTabsFrom(defaultTerminals()));
+  /** Ticked by hand: the budgets change nothing in it any more. */
+  const [ownTabs, setOwnTabs] = useState(false);
+  const [ownShell, setOwnShell] = useState(false);
+  /** The tabs of Settings; null until read. */
+  const [ticked, setTicked] = useState<DefaultTerminals | null>(null);
+  const room = useRoomToday();
+  const choice = useMemo(
+    () => (ticked && !ownTabs ? agentsFor(room, ticked) : null),
+    [ticked, ownTabs, room],
+  );
+  useEffect(() => {
+    if (!choice) return;
+    const next = setupTabsFrom(choice.tabs);
+    setTabs((t) => (ownShell ? { ...next, openShell: t.openShell } : next));
+  }, [choice, ownShell]);
+  const agentMoved = choice?.moved ? { agentMoved: choice.moved } : {};
   // The repo's default once it loads; UAT and Production ask before the task is created.
   const [environment, setEnvironment] = useState<Environment>('development');
   const [asking, setAsking] = useState(false);
@@ -200,7 +220,7 @@ export function NewTaskScreen({
       if (!live || !s) return;
       setProductionMinutes(s.secrets.productionMinutes);
       setEditorPrefs(s.editor);
-      setTabs(setupTabsFrom(s.defaultTerminals));
+      setTicked(s.defaultTerminals);
     });
     return () => {
       live = false;
@@ -509,6 +529,7 @@ export function NewTaskScreen({
         copy: false,
         commands: [],
         ...tabs,
+        ...agentMoved,
       });
     if (!repo) return notify('error', 'Add a repository in Settings first');
     if (isGuarded(environment) && !confirmed) {
@@ -550,6 +571,7 @@ export function NewTaskScreen({
       copy,
       commands: chosenCommands,
       ...tabs,
+      ...agentMoved,
       environment,
       ...(confirmed ? { environmentConfirmed: true } : {}),
       ...(dream ? { fromDream: dream.id } : {}),
@@ -821,6 +843,7 @@ export function NewTaskScreen({
             )}
             <fieldset className="group">
               <legend>When ready</legend>
+              <StartsOn choice={choice} />
               {TAB_CHOICES.map(({ flag, text }) => (
                 <label key={flag} className="checkbox">
                   <input
@@ -829,6 +852,8 @@ export function NewTaskScreen({
                     onChange={(e) => {
                       const on = e.target.checked;
                       setTabs((t) => ({ ...t, [flag]: on }));
+                      if (flag === 'openShell') setOwnShell(true);
+                      else setOwnTabs(true);
                     }}
                   />
                   {text}

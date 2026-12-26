@@ -134,6 +134,15 @@ export function BudgetSection({
     if (next) setSaved(next);
   };
 
+  /** Saved at once: it is no part of the form. */
+  const shareTasks = async (on: boolean) => {
+    const next = await tryInvoke(
+      () => saveSettings({ shareTasks: on }),
+      notify,
+    );
+    if (next) setSaved(next);
+  };
+
   const alertBox = (
     vendor: Vendor,
     key: keyof Draft['alerts'],
@@ -166,6 +175,26 @@ export function BudgetSection({
         ) : (
           <Loading text="Reading your budgets…" />
         ))}
+      {saved && (
+        <SettingRow
+          id="user-budget-share-tasks"
+          category="Budgets"
+          title="Share tasks between agents"
+          description="Each new task goes to the agent whose budget has the most left today. Off: a new task goes to another agent only when today’s share of your own is used. An agent you pick yourself is never changed."
+          keywords={['load', 'balance', 'Codex', 'Claude Code', 'OpenCode']}
+          modified={saved.shareTasks}
+          onReset={() => void shareTasks(false)}
+        >
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={saved.shareTasks}
+              onChange={(e) => void shareTasks(e.target.checked)}
+            />
+            Share tasks between agents
+          </label>
+        </SettingRow>
+      )}
       {drafts &&
         saved &&
         VENDORS.map((vendor) => {

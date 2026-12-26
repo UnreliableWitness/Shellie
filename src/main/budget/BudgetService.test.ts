@@ -347,3 +347,24 @@ describe('the notice that today’s share is used', () => {
     expect(titles(over.notify)).not.toContain(USED);
   });
 });
+
+it('knows which agents were used in the last 30 days, and what their last week was paid from', async () => {
+  // Today is 19 October.
+  const on = (id: string, day: number, o: Partial<BudgetRecord>) => ({
+    ...rec(id),
+    at: new Date(2026, 9, day, 9).toISOString(),
+    ...o,
+  });
+  const { svc } = await setup([
+    on('a', 19, {}),
+    on('b', 13, { tool: 'opencode', provider: 'anthropic' }),
+    on('c', 12, { tool: 'opencode', provider: 'openai' }),
+    on('d', 1, { tool: 'codex', provider: 'openai' }),
+  ]);
+  await svc.pass();
+  const paid = svc.paidLately();
+  expect([...paid.get('claude-code')!]).toEqual(['claude']);
+  expect([...paid.get('opencode')!]).toEqual(['claude']);
+  expect([...paid.get('codex')!]).toEqual([]);
+  expect(paid.has('copilot-cli' as never)).toBe(false);
+});

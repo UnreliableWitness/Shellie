@@ -1,3 +1,4 @@
+import { wasMoved } from '../../shared/roomToday';
 import { useTaskCost } from '../hooks/useTaskCosts';
 import { Failed } from './ui/LoadState';
 import { useState } from 'react';
@@ -229,6 +230,11 @@ export function UsagePanel({
         </div>
       )}
       <div className="up-col up-instrument">
+        {task.setup.agentMoved && (
+          <p className="muted small starts-on">
+            {wasMoved(task.setup.agentMoved)}.
+          </p>
+        )}
         <div className="card up-box up-billable">
           <h3>Billable</h3>
           <RingGauge
