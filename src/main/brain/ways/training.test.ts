@@ -1035,6 +1035,41 @@ describe('the look', () => {
     expect((await readWays(brainDir))[0]).toMatchObject(words('mine'));
   });
 
+  it('puts the moments of the weekly look on their pages, and never asks again about one left out', async () => {
+    const t = await withA();
+    const [b] = await stage(t, 'w1', [{ ...way('b'), moment: 'code' }]);
+    await t.actions.accept(one(), as(b), []);
+    const [c] = await stage(t, 'w2', [way('c')]);
+    await t.actions.accept(one(), as(c), []);
+    const B = 'wiki/way-b.md';
+    const C = 'wiki/way-c.md';
+    const propose = (...pages: string[]) =>
+      t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look at the ways',
+        ways: pages.map((known) => ({
+          known,
+          when: '',
+          steps: [],
+          ends: '',
+          moment: 'tests' as const,
+        })),
+      });
+    expect(await propose(PAGE, B, C)).toBe(3);
+    // One that says its moment is nothing to look at.
+    const { staged } = await t.actions.view(one());
+    expect(staged[0].ways.map((w) => w.known)).toEqual([PAGE, C]);
+    const [a, , left] = t.queue.staged('b1')[0].ways.map((w) => w.id);
+    expect(await t.actions.accept(one(), as(a), [left])).toMatchObject({
+      changes: 1,
+    });
+    const now = new Map((await readWays(brainDir)).map((w) => [w.page, w]));
+    expect(now.get(PAGE)).toMatchObject({ moment: 'tests', changed: null });
+    expect(now.get(B)).toMatchObject({ moment: 'code' });
+    expect(now.get(C)).not.toHaveProperty('moment');
+    expect(await propose(C)).toBe(0);
+  });
+
   it('counts what is kept from a review, its sighting beside the work’s own', async () => {
     const t = await withA();
     await t.queue.reviewDone('b1', 'w0', {

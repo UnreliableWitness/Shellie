@@ -1,7 +1,9 @@
 import {
   canMerge,
+  momentProposed,
   type Staged,
   type StagedWay,
+  type WayMoment,
   type WayRow,
   type WayStep,
 } from '../../../../shared/ways';
@@ -14,14 +16,17 @@ export type ReviewRow = {
   ids: string[];
   /**
    * `change`: a tick replaces the words of `page`; `merge`: it folds the ways in `drop` into it; `again`: it only counts
-   * more tasks for it.
+   * more tasks for it; `moments`: it says of the ways in `moments` when agents get them.
    */
-  kind: 'new' | 'change' | 'merge' | 'again';
+  kind: 'new' | 'change' | 'merge' | 'moments' | 'again';
   /** The brain's page it is about; null for a new way. */
   page: string | null;
   when: string;
   steps: WayStep[];
   ends: string;
+  /** The moment of a new way; of `moments`, that of each page. */
+  moment: WayMoment | null;
+  moments: { page: string; moment: WayMoment }[];
   /** The pages a merge folds into `page`; none for any other row. */
   drop: string[];
   /**
@@ -39,7 +44,13 @@ export type ReviewRow = {
   own: 'person' | 'bot' | null;
 };
 type Work = { work: string; title: string };
-type Way = Pick<WayRow, 'page' | 'state' | 'when' | 'into' | 'setByPerson'>;
+type Way = Pick<
+  WayRow,
+  'page' | 'state' | 'when' | 'into' | 'setByPerson' | 'moment'
+>;
+
+/** The one row of all moments that are proposed. No staged way has this id. */
+const MOMENTS = ':moments';
 
 /** `known` of a way that repeats another staged one (`stagedKey` in main). */
 const STAGED = 'staged:';
@@ -74,6 +85,7 @@ export function reviewRows(
     for (const w of found) {
       const root = rootOf(w);
       const { merge } = root;
+      const at = momentProposed(root);
       const own = pages.get(root.known ?? '');
       const into = pages.get(own?.into ?? '');
       if (!merge && own?.state === 'removed' && !into) {
@@ -82,18 +94,27 @@ export function reviewRows(
       }
       const kind = merge
         ? 'merge'
-        : !own
-          ? 'new'
-          : root.steps.length
-            ? 'change'
-            : 'again';
+        : at && from === 'reflect'
+          ? 'moments'
+          : !own
+            ? 'new'
+            : root.steps.length
+              ? 'change'
+              : 'again';
       const page = kind === 'again' ? (into ?? own) : own;
-      const key = page && kind === 'again' ? page.page : root.id;
+      const key =
+        kind === 'moments'
+          ? MOMENTS
+          : page && kind === 'again'
+            ? page.page
+            : root.id;
       const row = rows.get(key) ?? {
         key,
         ids: [],
         kind,
-        page: page?.page ?? null,
+        page: kind === 'moments' ? null : (page?.page ?? null),
+        moment: (kind === 'change' ? own?.moment : root.moment) ?? null,
+        moments: [],
         when:
           page && (kind === 'again' || kind === 'merge')
             ? page.when
@@ -109,6 +130,8 @@ export function reviewRows(
       };
       rows.set(key, row);
       row.ids.push(w.id);
+      if (kind === 'moments' && own && at)
+        row.moments.push({ page: own.page, moment: at });
       if (from === 'reflect') row.weekly = true;
       else {
         const of = from === 'review' ? row.reviews : row.tasks;
@@ -128,7 +151,13 @@ export type Ticks = ReadonlyMap<string, boolean | 'open' | 'waited'>;
 export const firstTicks = (rows: ReviewRow[]): Ticks =>
   new Map(rows.map((r) => [r.key, 'open']));
 
-const ORDER: readonly ReviewRow['kind'][] = ['new', 'change', 'merge', 'again'];
+const ORDER: readonly ReviewRow['kind'][] = [
+  'new',
+  'change',
+  'merge',
+  'moments',
+  'again',
+];
 
 /** The rows as a person walks through them: what is new first, what the brain has already last. */
 export const lookOrder = (rows: ReviewRow[]): ReviewRow[] =>

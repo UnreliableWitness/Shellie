@@ -969,6 +969,24 @@ describe('which steps of the given ways were followed', () => {
     expect(t.changed).toEqual(['b1']);
   });
 
+  it('asks about the ways of a moment only when a session opened its file', async () => {
+    await have(NO_API);
+    const at = [{ page: ASK, steps: 1, full: true as const, moment: 'call' }];
+    const opened = (file: string): WorkTurn[] => [
+      ...SESSION,
+      { who: 'Ran', text: `Read: .shellie/ways/${file}.md`, at: null },
+    ];
+    const asked = async (session: WorkTurn[]) => {
+      const t = setup(() => says([]), { session });
+      await t.hooks.learn(work({ given: at }));
+      await t.done(1);
+      return given(t.calls[0].input).given?.map((g) => g.page);
+    };
+    expect(await asked(opened('tests'))).toBeUndefined();
+    expect(await readUses(dir)).toEqual([]);
+    expect(await asked(opened('call'))).toEqual([ASK]);
+  });
+
   it('asks nothing extra of work that was given nothing, and keeps no use of it', async () => {
     await have(NO_API);
     const t = setup(() => says([followed]));

@@ -274,7 +274,14 @@ describe('brain context', () => {
         related: () =>
           new Promise((r) =>
             setTimeout(
-              () => r({ text: '### Closest\n', pages: 1, ways: '', given: [] }),
+              () =>
+                r({
+                  text: '### Closest\n',
+                  pages: 1,
+                  ways: '',
+                  given: [],
+                  moments: [],
+                }),
               1000,
             ),
           ),

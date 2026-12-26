@@ -15,6 +15,7 @@ import {
   isWayPage,
   isWayPath,
   joinUsed,
+  momentOf,
   onePerWork,
   prepareUses,
   sightingFile,
@@ -41,6 +42,7 @@ import {
   type WayRow,
   type WayStep,
   type WayUse,
+  type WayMoment,
   type WayWords,
   type WorkFigures,
 } from '../../../shared/ways';
@@ -245,6 +247,12 @@ export function liveIntoOf(
 export const countLive = async (dir: string): Promise<number> =>
   (await readPages(dir)).filter((w) => setOf(w.data) !== 'removed').length;
 
+/** The moment a page says it is for; one it cannot be is none. */
+const momentIn = (data: Front): Pick<WayPageRow, 'moment'> => {
+  const moment = momentOf(data.at);
+  return moment ? { moment } : {};
+};
+
 /** What the page of each of these ways says, those a person removed or merged included. */
 function pageRows(pages: readonly WayPage[]): WayPageRow[] {
   const into = mergedInto(pages);
@@ -267,7 +275,7 @@ function pageRows(pages: readonly WayPage[]): WayPageRow[] {
     ...(intoOf(data) !== null && !into.has(page) ? { intoGone: true } : {}),
     merged: merged.get(page) ?? [],
     loose: !readsAsSteps(body),
-    ...(data.at === 'review' ? { at: 'review' as const } : {}),
+    ...momentIn(data),
   }));
 }
 
@@ -409,7 +417,7 @@ export function wayPageText(w: {
   today: string;
   set?: 'pinned' | 'removed';
   setBy?: 'person';
-  at?: 'review';
+  moment?: WayMoment | null;
 }): string {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -424,7 +432,7 @@ export function wayPageText(w: {
     ...(ends ? { ends } : {}),
     ...(w.set ? { set: w.set } : {}),
     ...(w.setBy ? { setBy: w.setBy } : {}),
-    ...(w.at ? { at: w.at } : {}),
+    ...(w.moment ? { at: w.moment } : {}),
   };
   return `---\n${stringify(front, { lineWidth: 0 })}---\n\n${stepsText(w.steps)}\n`;
 }
@@ -465,6 +473,8 @@ export type LearnedWork = {
     steps: WayStep[];
     ends: string;
     key?: string;
+    /** Of a new way. */
+    moment?: WayMoment | null;
     /** A new way's words are a person's. */
     setBy?: 'person';
   }[];
@@ -658,7 +668,7 @@ async function changeWay(
   dir: string,
   page: string,
   message: string,
-  change: (front: Document) => string | void,
+  change: (front: Document, body: string) => string | void,
 ): Promise<void> {
   const rel = wayPath(page);
   const text = rel === null ? null : await readText(dir, rel);
@@ -669,7 +679,7 @@ async function changeWay(
   const open = openPage(text);
   if (!open)
     throw new Error(`The top of ${rel} cannot be read; correct it by hand.`);
-  const body = change(open.front) ?? open.body;
+  const body = change(open.front, open.body) ?? open.body;
   await writeAndCommit(
     git,
     dir,
@@ -704,7 +714,7 @@ export async function addRule(
   git: Git,
   dir: string,
   page: string,
-  w: WayWords & { today: string; at?: 'review' },
+  w: WayWords & { today: string },
 ): Promise<boolean> {
   if ((await readText(dir, page)) !== null) return false;
   await writeAndCommit(
@@ -719,7 +729,8 @@ export async function addRule(
 /**
  * A person changes a way's words, or takes a proposed change: Shellie never rewrites them after, and bad ends of work
  * done before `at` no longer make the way doubtful. `agents`: the words are an agent's own, which the person let in as
- * they were, so they are not a person's (`setBy`). Run with the brain's git held.
+ * they were, so they are not a person's (`setBy`). When only the moment differs the words stay whose they are, and what
+ * is known of the way holds. Run with the brain's git held.
  */
 export async function saveWay(
   git: Git,
@@ -736,7 +747,17 @@ export async function saveWay(
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
   const steps = stepsText(w.steps);
   if (!saysWhen(when) || !steps) throw new Error(TOO_LITTLE);
-  await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front) => {
+  const { moment } = w;
+  await changeWay(git, dir, page, WAY_CHANGED_MESSAGE, (front, body) => {
+    const had = momentOf(front.get('at')) ?? null;
+    if (moment) front.set('at', moment);
+    else if (moment === null) front.delete('at');
+    const isSame =
+      front.get('when') === when &&
+      (front.get('ends') ?? '') === ends &&
+      readsAsSteps(body) &&
+      stepsText(stepsOf(body)) === steps;
+    if (moment !== undefined && moment !== had && isSame) return;
     front.set('title', wayTitle(when));
     front.set('when', when);
     front.set('summary', when);
@@ -748,6 +769,32 @@ export async function saveWay(
     else front.set('setBy', 'person');
     return steps;
   });
+}
+
+/**
+ * Writes the moment of each page that has none yet, in one commit; a page that is gone, removed or cannot be read is left
+ * out. Gives the pages it wrote. Run with the brain's git held.
+ */
+export async function setMoments(
+  git: Git,
+  dir: string,
+  moments: ReadonlyMap<string, WayMoment>,
+): Promise<string[]> {
+  const files = new Map<string, string>();
+  for (const [page, moment] of moments) {
+    const rel = wayPath(page);
+    const text =
+      rel === null ? null : await readText(dir, rel).catch(() => null);
+    if (rel === null || text === null) continue;
+    const { data } = splitFrontmatter(text);
+    const open = openPage(text);
+    if (!data || !open || !isWay(rel, data)) continue;
+    if (setOf(data) === 'removed' || momentOf(data.at)) continue;
+    open.front.set('at', moment);
+    files.set(rel, pageText(open.front, open.body));
+  }
+  if (files.size) await writeAndCommit(git, dir, files, WAY_CHANGED_MESSAGE);
+  return [...files.keys()];
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   whenOf,
   type RatioWords,
   type WayFigures,
+  type WayMoment,
   type WayRecord,
   type WayRow,
   type WayState,
@@ -27,6 +28,18 @@ export const whenLine = (w: { when: string }): string => {
 /** How a way ends as it stands after "Ends well when". */
 export const endsOf = (s: string): string =>
   wayLine(s, WAY_LIMITS.ends).replace(/^(?:ends well )?when\s+/i, '');
+
+/** When in a piece of work a way is given, as a person picks it. */
+export const MOMENT_WORDS: Record<WayMoment, string> = {
+  cause: 'Finding the cause',
+  call: 'Calling another system',
+  code: 'Writing the code',
+  tests: 'Writing the tests',
+  review: 'Before the review',
+};
+export const NO_MOMENT = 'Whenever it fits the work item';
+export const momentWords = (m: WayMoment | null | undefined): string =>
+  m ? MOMENT_WORDS[m] : NO_MOMENT;
 
 /** What a row says of its way's state. */
 export const STATE_WORDS: Record<WayState, string> = {
@@ -206,6 +219,7 @@ export type WayDraft = {
   when: string;
   steps: DraftStep[];
   ends: string;
+  moment: WayMoment | null;
   at: { field: string; caret: number | null };
 };
 
@@ -222,6 +236,7 @@ const draftOf = (w: WayWords): WayDraft => ({
     ? w.steps.map((s, key) => ({ ...s, key }))
     : [emptyStep([])],
   ends: endsOf(w.ends),
+  moment: w.moment ?? null,
   at: { field: 'when', caret: null },
 });
 
@@ -230,6 +245,7 @@ export const cleanWords = (w: WayWords): WayWords => ({
   when: whenOf(w.when),
   steps: cleanSteps(w.steps),
   ends: endsOf(w.ends),
+  moment: w.moment ?? null,
 });
 
 export const sameWords = (a: WayWords, b: WayWords): boolean =>

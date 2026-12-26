@@ -10,6 +10,8 @@ import {
   wayTitle,
   whenOf,
   withoutHidden,
+  WAY_MOMENTS,
+  type WayMoment,
   type WayPageRow,
   type WayRow,
   type WayStep,
@@ -94,12 +96,12 @@ function readable(
 }
 
 /**
- * The rules a bot that builds goes by between Shellie's check and the review (`WayPageRow.at`); one whose page was not
+ * The rules a bot that builds goes by between Shellie's check and the review (`WayPageRow.moment`); one whose page was not
  * read as steps is none for a bot.
  */
 export const reviewRules = (ways: readonly WayPageRow[]): GivenWay[] =>
   ways.flatMap((w) => {
-    if (w.at !== 'review' || w.state !== 'pinned' || w.loose) return [];
+    if (w.moment !== 'review' || w.state !== 'pinned' || w.loose) return [];
     const read = readable(w);
     return read ? [{ ...read, as: 'rule', full: true, loose: false }] : [];
   });
@@ -146,7 +148,9 @@ export function waysFor(
 ): GivenWay[] {
   const words = rankWords(texts);
   const isBot = o.bot || o.builds;
-  const read = isBot ? ways.filter((w) => !w.at && !(o.bot && w.loose)) : ways;
+  const read = isBot
+    ? ways.filter((w) => w.moment !== 'review' && !(o.bot && w.loose))
+    : ways;
   const fits = ORDER.flatMap((state) => fitting(read, words, state));
   // Without trying one a new way never gets a record; with more at once nobody could tell which of them did it.
   const tried = fits.find((w) => w.as === 'try');
@@ -155,12 +159,57 @@ export function waysFor(
     .map((w, i) => ({ ...w, full: i < WAY_LIMITS.full }));
 }
 
+/** The ways of one moment of the work, as its file gives them. */
+export type MomentWays = { moment: WayMoment; ways: GivenWay[] };
+
+/**
+ * The ways of each moment, whatever the work is about, but for those `given` has in full already: every rule in full,
+ * then what worked and what is worth trying, those closest to the work first, up to `WAY_LIMITS.full` in full and
+ * `WAY_LIMITS.named` more by name. A moment without any is left out. For the Implementer (`builds`) as in `waysFor`:
+ * none for the review, and one at most in each that is worth trying.
+ */
+export function waysByMoment(
+  ways: readonly WayRow[],
+  texts: string[],
+  given: readonly GivenWay[],
+  o: { builds?: boolean } = {},
+): MomentWays[] {
+  const words = rankWords(texts);
+  const has = new Set(given.flatMap((w) => (w.full ? [w.page] : [])));
+  return WAY_MOMENTS.flatMap((moment) => {
+    if (o.builds && moment === 'review') return [];
+    const mine = ways.filter((w) => w.moment === moment && !has.has(w.page));
+    if (!mine.length) return [];
+    const found = ORDER.flatMap((state) => {
+      const close = fitting(mine, words, state);
+      const pages = new Set(close.map((w) => w.page));
+      // The words tell which come first, not which there are.
+      const others = mine.flatMap((w) => {
+        if (w.state !== state || pages.has(w.page)) return [];
+        const read = readable(w);
+        return read ? [{ ...read, as: KIND[state], loose: w.loose }] : [];
+      });
+      return [...close, ...others];
+    });
+    const tried = found.find((w) => w.as === 'try');
+    const kept = o.builds
+      ? found.filter((w) => w.as !== 'try' || w === tried)
+      : found;
+    const rules = kept.filter((w) => w.as === 'rule').length;
+    const full = Math.max(rules, WAY_LIMITS.full);
+    const told = kept
+      .slice(0, full + WAY_LIMITS.named)
+      .map((w, i) => ({ ...w, full: i < full }));
+    return told.length ? [{ moment, ways: told }] : [];
+  });
+}
+
 /** The ways a bot's task was given, as its pages and its reports name them; one that is gone by now is left out. */
 export const ideasOf = (
   ways: readonly Pick<WayRow, 'page' | 'when' | 'state' | 'record'>[],
-  given: readonly { page: string }[],
+  given: readonly { page: string; moment?: string }[],
 ): BuildIdea[] =>
-  given.flatMap(({ page }) => {
+  given.flatMap(({ page, moment }) => {
     const w = ways.find((x) => x.page === page);
     const state = ORDER.find((s) => s === w?.state);
     if (!w || !state) return [];
@@ -172,6 +221,7 @@ export const ideasOf = (
         as: KIND[state],
         ended: good + mixed + bad,
         good,
+        ...(moment ? { inFile: true as const } : {}),
       },
     ];
   });
@@ -286,4 +336,28 @@ export function waysText(
       );
   }
   return `${blocks.join('\n\n')}\n`;
+}
+
+/** What the file of a moment says of its ways; `prefix` goes before the page of each that is only named. */
+export function momentText(ways: readonly GivenWay[], prefix: string): string {
+  const heading = (w: GivenWay) =>
+    [
+      `## When ${w.when} (${PAGE_SAYS[w.as]}, \`${w.page}\`)`,
+      ...wayLines(w, false),
+    ].join('\n');
+  const full = ways.filter((w) => w.full);
+  const named = ways.filter((w) => !w.full);
+  return `${[
+    ...(full.some((w) => w.as === 'rule') ? [RULES] : []),
+    ...(ways.some((w) => w.as !== 'rule') ? [IDEAS] : []),
+    ...full.map(heading),
+    ...(named.length
+      ? [
+          [
+            'More, when you find yourself there. Open its page:',
+            ...named.map((w) => `- When ${w.when} (\`${prefix}${w.page}\`)`),
+          ].join('\n'),
+        ]
+      : []),
+  ].join('\n\n')}\n`;
 }

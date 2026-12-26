@@ -7,7 +7,14 @@ import {
   type WayRow,
   type WayUse,
 } from '../../../shared/ways';
-import { botWayPage, ideasOf, waysFor, waysText } from './offer';
+import {
+  botWayPage,
+  ideasOf,
+  momentText,
+  waysByMoment,
+  waysFor,
+  waysText,
+} from './offer';
 
 const steps = (what: string): WayRow['steps'] => [
   { do: what, needs: '', outside: false },
@@ -612,11 +619,101 @@ Ends well when the totals match.
     expect(
       waysFor(fromPage('- Ask.\n- Then ask again.'), texts, o),
     ).toHaveLength(1);
-    expect(waysFor([way('a', { at: 'review' })], texts, o)).toEqual([]);
+    expect(waysFor([way('a', { moment: 'review' })], texts, o)).toEqual([]);
     const tried = [
       way('a', { state: 'trying' }),
       way('b', { state: 'trying' }),
     ];
     expect(waysFor(tried, texts, o)).toHaveLength(1);
+  });
+});
+
+describe('waysByMoment', () => {
+  const VAT = ['The invoice shows no VAT rate for credit notes'];
+  const of = (
+    ways: WayRow[],
+    o: { builds?: boolean } = {},
+    given: Parameters<typeof waysByMoment>[2] = [],
+  ) =>
+    waysByMoment(ways, VAT, given, o).map((m) => [
+      m.moment,
+      ...m.ways.map((w) => `${w.page.slice(9, -3)}${w.full ? '' : ' by name'}`),
+    ]);
+  const stub = way('stub', {
+    when: 'an integration test calls a backend',
+    state: 'pinned',
+    moment: 'tests',
+  });
+
+  it('gives the way of a moment to work whose words say nothing of it', () => {
+    expect(waysFor([stub], VAT)).toEqual([]);
+    expect(of([stub, way('other')])).toEqual([['tests', 'stub']]);
+  });
+
+  it('gives every rule in full, then the closest ideas, and the rest by name', () => {
+    const rules = [1, 2, 3, 4].map((n) =>
+      way(`rule-${n}`, { state: 'pinned', moment: 'code' }),
+    );
+    const ideas = [1, 2, 3, 4, 5, 6].map((n) =>
+      way(`idea-${n}`, {
+        state: 'proven',
+        moment: 'tests',
+        ...(n === 6 ? { when: 'an invoice is tested' } : {}),
+      }),
+    );
+    expect(of([...ideas, ...rules])).toEqual([
+      ['code', 'rule-1', 'rule-2', 'rule-3', 'rule-4'],
+      [
+        'tests',
+        'idea-6',
+        'idea-1',
+        'idea-2',
+        'idea-3 by name',
+        'idea-4 by name',
+        'idea-5 by name',
+      ],
+    ]);
+  });
+
+  it('leaves out what is doubtful or removed, and what the brief has in full', () => {
+    const at = (name: string, over: Partial<WayRow>) =>
+      way(name, { moment: 'tests', ...over });
+    expect(
+      of([at('a', { state: 'doubtful' }), at('b', { state: 'removed' })]),
+    ).toEqual([]);
+    const both = [stub];
+    const texts = ['Write an integration test for the backend'];
+    expect(of(both, {}, waysFor(both, texts))).toEqual([]);
+  });
+
+  it('gives the Implementer none for the review, and one to try per moment', () => {
+    const ways = [
+      way('r', { moment: 'review', state: 'pinned' }),
+      way('t1', { moment: 'tests' }),
+      way('t2', { moment: 'tests' }),
+      way('c1', { moment: 'code' }),
+    ];
+    expect(of(ways, { builds: true })).toEqual([
+      ['code', 'c1'],
+      ['tests', 't1'],
+    ]);
+    expect(of(ways).at(-1)).toEqual(['review', 'r']);
+  });
+
+  it('says what binds and what does not, with the page of each', () => {
+    const [{ ways }] = waysByMoment(
+      [stub, way('unit', { moment: 'tests', state: 'proven' })],
+      VAT,
+      [],
+    );
+    const text = momentText(
+      [...ways, { ...ways[1], page: 'wiki/way-more.md', full: false }],
+      '/brain/',
+    );
+    expect(text).toContain(
+      '## When an integration test calls a backend (a rule on this project, `wiki/way-stub.md`)\n1. Run it once on real data.',
+    );
+    expect(text).toContain('worked here before: an idea, not an order');
+    expect(text).toContain('(`/brain/wiki/way-more.md`)');
   });
 });

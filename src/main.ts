@@ -68,6 +68,7 @@ import {
   projectReady,
   type Brain,
   lessonsReady,
+  momentsReady,
   ownReady,
   usesReady,
   waysReady,
@@ -1904,6 +1905,10 @@ async function boot(): Promise<void> {
       ownReady: (id) => {
         const b = brains.get(id);
         return !!b && ownReady(b);
+      },
+      momentsReady: (id) => {
+        const b = brains.get(id);
+        return !!b && momentsReady(b);
       },
       lessons: {
         store: lessonStore,

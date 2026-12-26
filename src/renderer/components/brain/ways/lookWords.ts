@@ -23,6 +23,7 @@ const KINDS: Record<ReviewRow['kind'], string> = {
   new: 'A new way',
   change: 'A change to a way you have',
   merge: 'Ways that say the same',
+  moments: 'When agents get your ways',
   again: 'A way you have, seen again',
 };
 
@@ -42,6 +43,8 @@ export function fromLine(r: ReviewRow): string {
     const ways = `${weekly ? 'these' : 'These'} ${r.drop.length + 1} ways describe one situation.`;
     return weekly ? `The weekly look at the ways found that ${ways}` : ways;
   }
+  if (kind === 'moments')
+    return `The weekly look at the ways found the moment of the work that ${plural(r.moments.length, 'way is', 'ways are')} for.`;
   if (own) said.push(OWN[own][1]);
   if (tasks.length) {
     const where = `in ${plural(tasks.length, 'task')}, ${named(tasks)}.`;
@@ -77,6 +80,8 @@ export const keepLine = (r: ReviewRow): string => {
           ? 'these times do'
           : 'this time does'
       } not count.`;
+    case 'moments':
+      return 'Keep it and every task gets them at that moment, whatever its work item is about. Leave it out and they are given as before. You can change the moment of each way later.';
     case 'merge':
       return `Keep it and ${
         r.drop.length === 1

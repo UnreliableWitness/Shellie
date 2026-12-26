@@ -5,11 +5,19 @@ import {
   useRef,
   type RefObject,
 } from 'react';
-import { WAY_LIMITS, type WayWords } from '../../../../shared/ways';
+import {
+  momentOf,
+  WAY_LIMITS,
+  WAY_MOMENTS,
+  type WayWords,
+} from '../../../../shared/ways';
+import { HelpTip } from '../../ui/HelpTip';
 import {
   cleanWords,
   emptyStep,
   lacking,
+  MOMENT_WORDS,
+  NO_MOMENT,
   type DraftStep,
   type WayDraft,
 } from './wayWords';
@@ -157,6 +165,37 @@ export function WayForm({
       {field('when', 'When', draft.when, WAY_LIMITS.when, (when) => ({
         when,
       }))}
+      <div>
+        <label>
+          <span className="small muted">When agents get it</span>
+          <select
+            data-at="moment"
+            className="field"
+            value={draft.moment ?? ''}
+            onChange={(e) =>
+              onDraft({ moment: momentOf(e.currentTarget.value) ?? null })
+            }
+          >
+            <option value="">{NO_MOMENT}</option>
+            {WAY_MOMENTS.map((m) => (
+              <option key={m} value={m}>
+                {MOMENT_WORDS[m]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <HelpTip label="When agents get it">
+          <p>
+            With a moment, every task gets the way when it comes to that point,
+            whatever its work item is about. Pick one for a habit, such as how
+            you write a test.
+          </p>
+          <p>
+            Without one, a task gets it when its work item is about the same
+            thing.
+          </p>
+        </HelpTip>
+      </div>
       <p className="muted small">
         Put a command, a path or an address between backticks (`). Tick
         &ldquo;Reaches another system&rdquo; for a step that uses something

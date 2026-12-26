@@ -258,7 +258,7 @@ function Given({ view }: { view: WaysView }) {
       ) : (
         <p className="muted small">
           {given
-            ? 'They get the ones that fit their task.'
+            ? 'They get the ones that fit their task or its moment.'
             : 'They get the ones you keep.'}
         </p>
       )}

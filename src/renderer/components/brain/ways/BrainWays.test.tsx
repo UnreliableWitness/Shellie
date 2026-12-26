@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   TrainingSurvey,
   WayFigures,
+  WayMoment,
   WayRecord,
   WayRow,
   WaysView,
@@ -475,7 +476,11 @@ describe('BrainWays: the ways', () => {
     expect(args('brain:ways:save')).toEqual([
       'b1',
       'wiki/way-mockup.md',
-      { when: 'a screen changes', ...steps('Make a mockup first.') },
+      {
+        when: 'a screen changes',
+        ...steps('Make a mockup first.'),
+        moment: null,
+      },
     ]);
     expect(
       within(await card('When it is mockup')).getByRole('button', {
@@ -942,6 +947,7 @@ describe('BrainWays: the training', () => {
       when: 'it is new',
       steps: two,
       ends: 'It works',
+      moment: null,
     });
   });
 });
@@ -1064,6 +1070,7 @@ describe('BrainWays: a way as steps', () => {
           { do: 'Compare.', needs: 'The export.', outside: true },
         ],
         ends: 'the totals agree',
+        moment: null,
       },
     ]);
   });
@@ -1606,6 +1613,45 @@ describe('BrainWays: the look', () => {
     act(() => s.emit('brain:changed', { brainId: 'b1' }));
   };
 
+  it('asks about all moments at once, and sends them together', async () => {
+    const at = (id: string, page: string, moment: WayMoment) => ({
+      id,
+      known: page,
+      when: '',
+      steps: [],
+      ends: '',
+      moment,
+    });
+    const s = setup(
+      {
+        ...MERGE,
+        staged: [
+          {
+            id: 'r',
+            work: 'reflect-2026-w52',
+            title: 'The weekly look at the ways',
+            from: 'reflect',
+            ways: [
+              at('1', 'wiki/way-dispute.md', 'code'),
+              at('2', 'wiki/way-refund.md', 'tests'),
+            ],
+          },
+        ],
+      },
+      ACCEPT,
+    );
+    const card = await look();
+    expect(card.getByText('When agents get your ways')).toBeInTheDocument();
+    expect(card.getByText('Writing the code')).toBeInTheDocument();
+    expect(card.getByText('Writing the tests')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Change the words first' }),
+    ).toBeNull();
+    await keep();
+    await put();
+    expect(accepts(s)).toEqual([['b1', [{ id: '1' }, { id: '2' }], []]]);
+  });
+
   it('steps through four kinds, and writes only what was kept, at the end', async () => {
     const s = setup(
       {
@@ -1671,7 +1717,10 @@ describe('BrainWays: the look', () => {
         [
           { id: 'm' },
           { id: 'n' },
-          { id: 'y', way: { when: 'it is y', ...steps('Mine.') } },
+          {
+            id: 'y',
+            way: { when: 'it is y', ...steps('Mine.'), moment: null },
+          },
         ],
         ['x'],
       ],
@@ -2004,7 +2053,11 @@ describe('BrainWays: the look', () => {
     await click('Keep it with these words');
     await put();
     expect(accepts(s)).toEqual([
-      ['b1', [{ id: 'q', way: { when: Q.when, ...steps('Second.') } }], ['p']],
+      [
+        'b1',
+        [{ id: 'q', way: { when: Q.when, ...steps('Second.'), moment: null } }],
+        ['p'],
+      ],
     ]);
   });
 

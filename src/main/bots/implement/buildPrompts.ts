@@ -139,20 +139,35 @@ const IDEA_AS: Record<BuildIdea['as'], string> = {
   try: 'worth trying',
 };
 
-/** The ways of `task.md` with the names a report calls them by; empty when it was given none. */
-export const ideasNamed = (ideas: BuildIdea[]): string =>
-  ideas.length > 0
+/** The names of those that stand in `task.md` itself. */
+const namedInBrief = (ideas: BuildIdea[]): string => {
+  const named = ideas.flatMap((w, i) =>
+    w.inFile
+      ? []
+      : [`${ideaName(i)}: When ${oneLine(w.when)} (${IDEA_AS[w.as]})`],
+  );
+  return named.length > 0
     ? `
 The ways of working in \`task.md\`, by the names your report calls them by:
 
-${lines(ideas.map((w, i) => `${ideaName(i)}: When ${oneLine(w.when)} (${IDEA_AS[w.as]})`))}
+${lines(named)}
+`
+    : '';
+};
+const IN_FILES = `
+\`task.md\` also names files with ways of working by moment. Open each when you come to its moment, before you begin on it. Your report calls one of those by its page, as the file has it.
+`;
 
+/** The ways of `task.md` with the names a report calls them by; empty when it was given none. */
+export const ideasNamed = (ideas: BuildIdea[]): string =>
+  ideas.length > 0
+    ? `${namedInBrief(ideas)}${ideas.some((w) => w.inFile) ? IN_FILES : ''}
 A rule on this project binds you. The others are ideas from earlier work, not orders: use what helps, and take a better route when you see one.
 `
     : '';
 
 const IDEA_FIELD =
-  'the name of the way it came from, as `W1`; null when it is your own way';
+  'the name of the way it came from, as `W1`, or its page; null when it is your own way';
 
 /** Else a careful model asks the team for what a developer decides. */
 const YOURS_TO_CHOOSE =
@@ -449,7 +464,7 @@ const LOOK_FIRST = `## First, understand
 
 Do not build yet. Find out what is going on, so that the change puts right the cause and not what shows of it:
 
-- Read the brain pages about this, the ways of working in \`task.md\` when it has them, and the code around it.
+- Read the brain pages about this, the ways of working in \`task.md\` when it has them, the file it names for finding the cause, and the code around it.
 - ${FOUND_WHAT}
 - See it for yourself: run the code or its tests, reproduce the bug, follow the data. Say what you ran and saw, not what you suppose.
 - Then make a plan: the parts of the change and how you will prove that it works.

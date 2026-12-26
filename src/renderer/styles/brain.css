@@ -5694,6 +5694,9 @@ button.brain-reads-row:hover {
 }
 /* The ways a merge would fold into the one that stays. */
 .brain-ways-others {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 12px;

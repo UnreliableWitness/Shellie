@@ -736,7 +736,7 @@ describe('the evidence and the route', () => {
     const { route } = took({
       route: [
         { did: 'A', idea: 'w2', instead: 'Shorter.' },
-        { did: 'B', idea: '`wiki/way-a.md`' },
+        { did: 'B', idea: '`way-a.md`' },
         { did: 'C', idea: 'W3' },
         'D',
         { idea: 'W1' },

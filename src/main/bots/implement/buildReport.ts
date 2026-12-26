@@ -114,13 +114,18 @@ const evidenceOf = (v: unknown): Evidence[] =>
     })
     .slice(0, BUILD_LIMITS.evidence);
 
+const fileName = (page: string): string => page.split(/[\\/]/).at(-1) ?? '';
+
 /** The idea an agent names, as `ideaName` gave it or by its page; null for none, and for one it was not given. */
 function ideaOf(v: unknown, ideas: readonly BuildIdea[]): BuildIdea | null {
   const said = text(v)?.replace(/^[`\s]+|[`\s]+$/g, '');
   if (!said) return null;
   const n = /^W(\d+)$/i.exec(said)?.[1];
   return (
-    (n ? ideas[Number(n) - 1] : ideas.find((i) => i.page === said)) ?? null
+    (n
+      ? ideas[Number(n) - 1]
+      : // Agents leave the folder out, or put the brain's before it.
+        ideas.find((i) => fileName(i.page) === fileName(said))) ?? null
   );
 }
 

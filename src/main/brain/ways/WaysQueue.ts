@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   joinGiven,
+  momentProposed,
   StagedSchema,
   type Staged,
   type StagedWay,
@@ -42,6 +43,7 @@ const WorkSchema = z.object({
         page: z.string(),
         steps: z.number(),
         full: z.literal(true).optional(),
+        moment: z.string().optional(),
       }),
     )
     .optional(),
@@ -365,7 +367,7 @@ function rememberNotWanted(
   }
 }
 
-/** What a proposal asks: to make one way of these pages, or this `when` for a page. Null for one only seen again. */
+/** What a proposal asks: to make one way of these pages, a moment for a page, or this `when` for it. Null for one only seen again. */
 function proposalKey(w: ToStage['ways'][number]): string | null {
   if (w.merge)
     return JSON.stringify([
@@ -373,6 +375,8 @@ function proposalKey(w: ToStage['ways'][number]): string | null {
       w.merge.keep,
       ...[...new Set(w.merge.drop)].sort(),
     ]);
+  // Whatever the moment: a person who left one out is not asked about that page again.
+  if (momentProposed(w)) return JSON.stringify(['moment', w.known]);
   return w.steps.length
     ? JSON.stringify(['when', w.known, whenKey(w.when)])
     : null;

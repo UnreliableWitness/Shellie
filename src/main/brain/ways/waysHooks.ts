@@ -66,6 +66,7 @@ import { findSecrets } from '../secrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import { knownWays, type KnownWay } from './knownWays';
+import { givenSeen } from './momentFiles';
 import { lessonsAnswer } from '../lessons/lessonsAnswer';
 import type { LessonStore } from '../lessons/LessonStore';
 import {
@@ -302,6 +303,8 @@ export function createWaysHooks(d: {
   signalsReady?: (brainId: string) => boolean;
   /** Whether the brain's skills give a route the agent took unasked (`ownReady`); absent: not so. */
   ownReady?: (brainId: string) => boolean;
+  /** Whether the brain's skills say at which moment a way helps (`momentsReady`); absent: not so. */
+  momentsReady?: (brainId: string) => boolean;
   /**
    * What the work taught, found in the same read (`lessons/`): the titles the brain has, the repositories' pages, and
    * where they wait for a yes. Null for a brain whose skills do not know them; absent: none is asked for.
@@ -636,13 +639,20 @@ export function createWaysHooks(d: {
             steps: byPage.get(page)?.steps ?? [],
             ends: byPage.get(page)?.ends ?? '',
           })),
+          ...found.moments.map(({ page, moment }) => ({
+            known: page,
+            when: byPage.get(page)?.when ?? '',
+            steps: [],
+            ends: '',
+            moment,
+          })),
         ],
       });
       d.event?.('brain.ways', waysProps('reflect', { changes: added }));
       tellJob(
         brainId,
         'reflect',
-        found.merges.length + found.sharper.length,
+        found.merges.length + found.sharper.length + found.moments.length,
         found.dropped,
         { staged: added, seenAgain: 0 },
       );
@@ -833,6 +843,7 @@ export function createWaysHooks(d: {
       weekOf(work),
       d.signalsReady?.(job.brainId),
       d.ownReady?.(job.brainId),
+      d.momentsReady?.(job.brainId),
     );
     if (look === null) return { skip: TOO_FEW };
     before.set(job.brainId, {
@@ -858,8 +869,9 @@ export function createWaysHooks(d: {
       if (review !== null) return reviewPrompt(job, review);
       const week = keyOf(job, 'reflect');
       if (week !== null) return lookPrompt(job, week);
-      const work = pendingWork(job.brainId, workOf(job));
-      if (!work) return { skip: GONE };
+      const queued = pendingWork(job.brainId, workOf(job));
+      if (!queued) return { skip: GONE };
+      let work = queued;
       const mask = maskFor(d.matcher(work.repoIds));
       const bot = work.by === 'bot';
       const skip = async (why: string) => {
@@ -867,6 +879,7 @@ export function createWaysHooks(d: {
         return { skip: why };
       };
       const turns = await d.turns(work);
+      if (work.given) work = { ...work, given: givenSeen(work.given, turns) };
       // Of what was just finished alone: the training goes through all past work, and nobody could answer all that.
       const asked =
         bot || work.from !== 'finish' || !d.lessons

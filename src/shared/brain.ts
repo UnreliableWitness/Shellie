@@ -357,6 +357,11 @@ export const LESSONS_TEMPLATES = 28;
 /** Whether one look at a session gives lessons too (templates v28 or later). */
 export const lessonsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= LESSONS_TEMPLATES;
+/** The skills version whose `/ways` also says at which moment of the work a way helps (v29). */
+export const MOMENTS_TEMPLATES = 29;
+/** Whether the brain's skills know the moments of the work (templates v29 or later). */
+export const momentsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= MOMENTS_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

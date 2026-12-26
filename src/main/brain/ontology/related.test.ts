@@ -680,6 +680,7 @@ relations:
       pages: 0,
       ways: '',
       given: [],
+      moments: [],
     });
     err.mockRestore();
   });
@@ -691,6 +692,7 @@ relations:
       pages: 0,
       ways: '',
       given: [],
+      moments: [],
     });
   });
 });

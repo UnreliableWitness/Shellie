@@ -83,6 +83,12 @@ function inside(file: string, cwd: string): string | null {
   return rel.split(path.sep).join('/');
 }
 
+/** A file Shellie wrote beside a task's brief, which can lie above the session's folder; null for any other. */
+const ownFile = (file: string): string | null =>
+  /[\\/](\.shellie[\\/]ways[\\/][a-z]+\.md)$/
+    .exec(file)?.[1]
+    .replace(/\\/g, '/') ?? null;
+
 /**
  * How a tool call reads: `Bash: <command>` or `PowerShell: <command>`; `WebFetch: <address without query and fragment>`; a read or search inside
  * `cwd`: `Read: <path relative to cwd>`; anything else, a connected server's tool included: its name alone. Nothing
@@ -109,7 +115,7 @@ export function ranText(
   const file = reads.keys
     .map((k) => given[k])
     .find((v) => typeof v === 'string');
-  const rel = file ? inside(file, cwd) : null;
+  const rel = file ? (inside(file, cwd) ?? ownFile(file)) : null;
   return rel ? `${reads.label}: ${rel}` : tool;
 }
 
