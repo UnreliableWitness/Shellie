@@ -2,6 +2,7 @@ import { hasSprints } from '../../shared/trackers';
 import { activeConnection, type Store, useStore } from '../store';
 import { listTasks } from '../taskList';
 import { track } from '../telemetry';
+import { settingsCommands } from './settings';
 import type { Command, Shortcut } from './types';
 
 /**
@@ -50,7 +51,13 @@ type Screen = Parameters<Store['go']>[0];
  * the shell on Windows (Ctrl+S, Ctrl+W) and to the window on macOS (Cmd+W, Cmd+H). Dreams (M, for its moon) and
  * the project's brain (B) are offered by `usePlaceCommands`, which knows whether the project has them.
  */
-const PLACES: { id: string; title: string; screen: Screen; code?: string }[] = [
+const PLACES: {
+  id: string;
+  title: string;
+  screen: Screen;
+  code?: string;
+  keywords?: string[];
+}[] = [
   { id: 'goto.home', title: 'Home', screen: { kind: 'home' }, code: 'KeyH' },
   {
     id: 'goto.sprint',
@@ -59,7 +66,12 @@ const PLACES: { id: string; title: string; screen: Screen; code?: string }[] = [
     code: 'KeyS',
   },
   { id: 'goto.week', title: 'Week', screen: { kind: 'week' }, code: 'KeyW' },
-  { id: 'goto.cost', title: 'AI and cost', screen: { kind: 'cost' } },
+  {
+    id: 'goto.cost',
+    title: 'AI and cost',
+    screen: { kind: 'cost' },
+    keywords: ['invoice', 'invoicing', 'export', 'hours', 'spend'],
+  },
   {
     id: 'goto.budgets',
     title: 'Budgets',
@@ -69,11 +81,13 @@ const PLACES: { id: string; title: string; screen: Screen; code?: string }[] = [
     id: 'goto.order',
     title: 'Who does the work',
     screen: { kind: 'cost', tab: 'order' },
+    keywords: ['share tasks', 'agent', 'model', 'fallback'],
   },
   {
     id: 'goto.limits',
     title: 'Limits',
     screen: { kind: 'cost', tab: 'limits' },
+    keywords: ['daily limit', 'unattended work'],
   },
   {
     id: 'goto.newTask',
@@ -95,6 +109,7 @@ const placeCommand = (
   title: p.title,
   group: 'goto',
   ...(p.code ? { shortcut: { code: p.code, shift: true } } : {}),
+  ...(p.keywords ? { keywords: p.keywords } : {}),
   run: () => go(p.screen),
 });
 
@@ -134,6 +149,9 @@ export function globalCommands(s: Store): Command[] {
     },
     place('goto.week'),
     place('goto.cost'),
+    place('goto.budgets'),
+    place('goto.order'),
+    place('goto.limits'),
     ...(connection
       ? [
           {
@@ -195,5 +213,6 @@ export function globalCommands(s: Store): Command[] {
       group: 'app',
       run: () => s.go({ kind: 'get-started' }),
     },
+    ...settingsCommands(s.go),
   ];
 }

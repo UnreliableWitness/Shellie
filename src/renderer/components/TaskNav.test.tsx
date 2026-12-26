@@ -470,6 +470,37 @@ describe('the quiet nav', () => {
     useStore.setState({ navCollapsed: false });
   });
 
+  it('a used-up budget opens its page, and spends nothing before a person says so', async () => {
+    const { calls } = installFakeApi({
+      'budget:unattended': () => ({
+        usedUp: [
+          {
+            vendor: 'claude',
+            budgetEur: 150,
+            spentEur: 152,
+            unattendedEur: 21,
+            nextDay: '2027-01-01',
+            company: false,
+            goesOn: false,
+          },
+        ],
+        spentEur: 21,
+        from: '2026-12-01',
+        until: '2026-12-31',
+        aboutEur: null,
+        atMostEur: null,
+        noLimit: [],
+      }),
+    });
+    useStore.setState({ reading: [], screen: { kind: 'sprint' } });
+    render(<TaskNav />, withNeeds);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /budget is used up/ }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'cost', tab: 'limits' });
+    expect(calls.some((c) => c.channel === 'budget:goOn')).toBe(false);
+  });
+
   it('says under Needs you that a dream waits for review, opens it, and leaves the list to Home on Home', async () => {
     installFakeApi({ 'dream:get': () => withResults() });
     useStore.setState({

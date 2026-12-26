@@ -1881,13 +1881,6 @@
   padding: 8px 12px;
   border-radius: 2px;
 }
-.settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px 12px 20px;
-}
 
 /* "This task will…" (New task and the setup page) */
 .task-summary {

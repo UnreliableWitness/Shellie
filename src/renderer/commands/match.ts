@@ -19,19 +19,33 @@ function score(query: string, title: string): number | null {
   return 1000 + (from - first);
 }
 
+/** A word of a keyword starts with the query. One letter names nothing. */
+const named = (q: string, words: string[] = []) =>
+  q.length > 1 && words.some((w) => ` ${w.toLowerCase()}`.includes(` ${q}`));
+
+/** A keyword comes after every title that holds the query, and before scattered letters. */
+const scoreOf = (q: string, c: Command): number | null => {
+  const s = score(q, c.title.toLowerCase());
+  const whole = s !== null && s < 1000;
+  if (c.onlyAsked && q.length < 2) return null;
+  if (whole) return s;
+  if (named(q, c.keywords)) return 900;
+  return c.onlyAsked ? null : s;
+};
+
 /**
- * The commands a query asks for, best first; an empty query gives them as they are. A title matches when it holds
- * the query's letters in order, whatever their case. Ties keep the given order.
+ * The commands a query asks for, best first; an empty query gives them as they are, but for those that are only
+ * listed when asked for. A title matches when it holds the query's letters in order, whatever their case, and a
+ * keyword when one of its words starts with the query. Ties keep the given order.
  */
 export function rank(query: string, commands: Command[]): Command[] {
   const q = query.trim().toLowerCase();
-  if (!q) return commands;
+  if (!q)
+    return commands.some((c) => c.onlyAsked)
+      ? commands.filter((c) => !c.onlyAsked)
+      : commands;
   return commands
-    .map((command, i) => ({
-      command,
-      i,
-      s: score(q, command.title.toLowerCase()),
-    }))
+    .map((command, i) => ({ command, i, s: scoreOf(q, command) }))
     .filter(
       (x): x is { command: Command; i: number; s: number } => x.s !== null,
     )

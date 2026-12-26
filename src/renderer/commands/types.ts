@@ -1,14 +1,21 @@
 /** Where a command shows in the palette. */
-type CommandGroup = 'task' | 'goto' | 'tasks' | 'app';
+type CommandGroup = 'task' | 'goto' | 'tasks' | 'app' | 'settings';
 
 export const GROUP_TITLE: Record<CommandGroup, string> = {
   task: 'This task',
   goto: 'Go to',
   tasks: 'Tasks',
   app: 'App',
+  settings: 'Settings',
 };
 
-export const GROUP_ORDER: CommandGroup[] = ['task', 'goto', 'tasks', 'app'];
+export const GROUP_ORDER: CommandGroup[] = [
+  'task',
+  'goto',
+  'tasks',
+  'app',
+  'settings',
+];
 
 /**
  * A key with the platform's mod key (Cmd on macOS, Ctrl elsewhere); Alt is never part of one.
@@ -27,6 +34,10 @@ export type Command = {
   title: string;
   group: CommandGroup;
   shortcut?: Shortcut;
+  /** Everyday words that also find it. */
+  keywords?: string[];
+  /** Only listed when the query names it, so that the list stays short. */
+  onlyAsked?: boolean;
   /** A quiet word at the right of the row, such as "3 files". */
   note?: string;
   /** `accent` for a note that says something waits for the user. */

@@ -41,4 +41,16 @@ describe('rank', () => {
   it('returns nothing when nothing matches', () => {
     expect(rank('zzz', all)).toEqual([]);
   });
+
+  it('finds a command by an everyday word, after the titles that hold it', () => {
+    const cost = { ...cmd('AI and cost'), keywords: ['invoice'] };
+    const theme = { ...cmd('Theme'), keywords: ['dark'], onlyAsked: true };
+    const some = [cost, theme, cmd('Invoice page')];
+    expect(titles(rank('invo', some))).toEqual(['Invoice page', 'AI and cost']);
+    expect(titles(rank('dark', some))).toEqual(['Theme']);
+    // Not in the list until its name is typed, and not for letters that happen to be in it.
+    expect(titles(rank('', some))).not.toContain('Theme');
+    expect(titles(rank('t', some))).not.toContain('Theme');
+    expect(titles(rank('tm', some))).not.toContain('Theme');
+  });
 });
