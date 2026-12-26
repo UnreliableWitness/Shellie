@@ -24,11 +24,14 @@ A Codex tab starts without the work item and the brain; Settings says so. That i
 
 ## Verified
 
+With a real ChatGPT plan on macOS (Codex 0.180.0, GPT-6.3 Astra), in a test copy of Shellie: a Codex tab in a task, two requests. The tokens are the ones Codex wrote, the price is the list price to the cent, the 28 seconds are the 28 Codex says it worked (the wait at its trust question is not in them), all on the right task. Fast mode came out at double.
+
 Tests, each seen to fail first. The reader was also run on the files that a real Codex 0.180.0 wrote on macOS, with a stand-in for the model.
 
 ## Known gaps
 
-- **Not checked with a real account** (a ChatGPT plan or an API key), and not on Windows by hand.
+- Not tried by hand on Windows, nor with an API key.
+- A task whose project is not connected shows no Codex cost on itself: there is no customer to put it on. OpenCode does the same.
 - A Codex from before 0.153 cannot be counted; the Cost page says so.
 - Work done while Shellie is closed has its cost, but no hours. OpenCode has the same gap.
 - A `CODEX_HOME` set only in a shell's profile is not seen by an app started from the Dock.
