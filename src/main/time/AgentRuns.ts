@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { AgentToolSchema, type AgentTool } from '../../shared/agentTools';
+import {
+  AgentToolSchema,
+  perTool,
+  type AgentTool,
+} from '../../shared/agentTools';
 import { without, type Interval } from '../../shared/time';
 import { writeAtomic } from '../fsRetry';
 import type { AgentRunOf, runWithInput } from '../services/prSummary';
@@ -187,9 +191,5 @@ export const withoutBuilds = (
   const built = runs.flatMap((r) => (r.build?.taskId === taskId ? r.at : []));
   return built.length === 0
     ? time
-    : {
-        'claude-code': without(time['claude-code'], built),
-        'copilot-cli': without(time['copilot-cli'], built),
-        opencode: without(time.opencode, built),
-      };
+    : perTool((tool) => without(time[tool], built));
 };

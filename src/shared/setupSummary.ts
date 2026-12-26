@@ -1,4 +1,10 @@
-import { type AgentId, apmTargetsOfList } from './agents';
+import {
+  AGENT_IDS,
+  AGENTS,
+  type AgentId,
+  type AgentSetupFlag,
+  apmTargetsOfList,
+} from './agents';
 import { EDITOR_LABELS, type EditorPrefs } from './editors';
 import type { TrackerProvider } from './trackers';
 import { planStartUpdate } from './workItemStart';
@@ -10,37 +16,20 @@ import type {
   WorkItemTypeMeta,
 } from './types';
 
-/** The tabs a task opens, in the order setup opens them. */
-export function setupTabLabels(
-  flags: {
-    startClaude: boolean;
-    openShell: boolean;
-    openCopilot?: boolean;
-    openOpencode?: boolean;
-  },
-  shellLabel: string,
-): string[] {
-  return [
-    ...(flags.startClaude ? ['Claude Code'] : []),
-    ...(flags.openCopilot ? ['Copilot CLI'] : []),
-    ...(flags.openOpencode ? ['OpenCode'] : []),
-    ...(flags.openShell ? [shellLabel] : []),
-  ];
-}
+type SetupFlags = Partial<Record<AgentSetupFlag | 'openShell', boolean>>;
 
-/** The harnesses of the tabs a task opens, as apm targets, in the order setup opens them. */
-export function setupAgents(flags: {
-  startClaude: boolean;
-  openShell: boolean;
-  openCopilot?: boolean;
-  openOpencode?: boolean;
-}): AgentId[] {
-  return [
-    ...(flags.startClaude ? ['claude' as const] : []),
-    ...(flags.openCopilot ? ['copilot' as const] : []),
-    ...(flags.openOpencode ? ['opencode' as const] : []),
-  ];
-}
+/** The agents a task opens a tab for, in the order setup opens them; also its harnesses, as apm targets. */
+export const setupAgents = (flags: SetupFlags): AgentId[] =>
+  AGENT_IDS.filter((id) => flags[AGENTS[id].setupFlag]);
+
+/** The tabs a task opens, in the order setup opens them. */
+export const setupTabLabels = (
+  flags: SetupFlags,
+  shellLabel: string,
+): string[] => [
+  ...setupAgents(flags).map((id) => AGENTS[id].tab),
+  ...(flags.openShell ? [shellLabel] : []),
+];
 
 /**
  * The state Start moves a work item of this type to, by Start's own rule (`planStart` in main): with the type's

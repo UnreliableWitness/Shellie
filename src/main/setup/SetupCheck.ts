@@ -1,4 +1,8 @@
-import type { AgentId, AgentsDetected } from '../../shared/agents';
+import {
+  AGENT_PICK_ORDER,
+  type AgentId,
+  type AgentsDetected,
+} from '../../shared/agents';
 import {
   isProblem,
   withNeeded,
@@ -46,7 +50,7 @@ export type SetupCheckDeps = ProbeDeps & {
 
 type Line = Omit<SetupCheck, 'needed'>;
 
-const AGENTS: AgentId[] = ['claude', 'opencode', 'copilot'];
+const AGENTS = AGENT_PICK_ORDER;
 /** The detail of an installed agent whose version and sign-in are both unknown. */
 const INSTALLED_UNKNOWN = 'installed';
 const FIXED: SetupCheckId[] = ['git', 'git-identity', ...AGENTS, 'node'];

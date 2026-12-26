@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AGENT_LABELS, type AgentsDetected } from '../../shared/agents';
+import {
+  AGENT_LABELS,
+  AGENT_PICK_ORDER,
+  type AgentsDetected,
+} from '../../shared/agents';
 import { BRAIN_AGENT_LABELS, type BrainView } from '../../shared/brain';
 import { summarize, type SetupReport } from '../../shared/setup';
 import type { DefaultTerminals } from '../../shared/terminals';
@@ -33,9 +37,7 @@ const list = (items: string[]) =>
 /** The tabs a new task opens, in a sentence. */
 function tabsLine(tabs: DefaultTerminals): string {
   const open = [
-    ...(['claude', 'opencode', 'copilot'] as const)
-      .filter((id) => tabs[id])
-      .map((id) => AGENT_LABELS[id]),
+    ...AGENT_PICK_ORDER.filter((id) => tabs[id]).map((id) => AGENT_LABELS[id]),
     ...(tabs.shell ? ['a shell'] : []),
   ];
   return `New tasks open ${open.length ? list(open) : 'no tabs'}.`;

@@ -1,8 +1,14 @@
 import { Add16Regular } from '@fluentui/react-icons';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { RepoMark } from './RepoMark';
+import { AGENT_IDS, AGENTS, type AgentId } from '../../shared/agents';
 import type { NewTerminal } from '../../shared/types';
 import type { Command } from '../commands/types';
+
+const agentEntry = (id: AgentId) => ({
+  def: { kind: id, label: AGENTS[id].tab },
+  title: AGENTS[id].tab,
+});
 
 /** What the + menu can open; the shell is named after the platform's shell by main. */
 export const NEW_TERMINALS: {
@@ -10,10 +16,9 @@ export const NEW_TERMINALS: {
   title: string;
   note?: string;
 }[] = [
-  { def: { kind: 'claude', label: 'Claude Code' }, title: 'Claude Code' },
+  agentEntry('claude'),
   { def: { kind: 'shell', label: 'shell' }, title: 'Shell' },
-  { def: { kind: 'copilot', label: 'Copilot CLI' }, title: 'Copilot CLI' },
-  { def: { kind: 'opencode', label: 'OpenCode' }, title: 'OpenCode' },
+  ...AGENT_IDS.filter((id) => id !== 'claude').map(agentEntry),
 ];
 
 /**

@@ -1,3 +1,4 @@
+import { perTool } from '../../shared/agentTools';
 import { priceBook } from '../pricing/priceBook';
 import {
   periodRange,
@@ -127,11 +128,7 @@ export function ledgerEurByTool(
   records: Iterable<CostRecord>,
   taskId: string,
 ): Record<UsageTool, number> | null {
-  const out: Record<UsageTool, number> = {
-    'claude-code': 0,
-    'copilot-cli': 0,
-    opencode: 0,
-  };
+  const out: Record<UsageTool, number> = perTool(() => 0);
   let any = false;
   for (const r of records) {
     if (!taskCost(r) || r.attribution.taskId !== taskId) continue;
@@ -188,11 +185,7 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     const t = Date.parse(iso);
     return t >= from && t <= to;
   };
-  const costByTool: Record<UsageTool, number> = {
-    'claude-code': 0,
-    'copilot-cli': 0,
-    opencode: 0,
-  };
+  const costByTool: Record<UsageTool, number> = perTool(() => 0);
   const byConnection = new Map<string | null, number>();
   const tasksByConnection = new Map<string | null, Set<string>>();
   const activeByTask: Record<string, number> = {};
@@ -303,10 +296,7 @@ export function homeStats(d: HomeStatsInput): HomeStats {
     period: d.period,
     from: new Date(from).toISOString(),
     to: new Date(to).toISOString(),
-    costEur:
-      costByTool['claude-code'] +
-      costByTool['copilot-cli'] +
-      costByTool.opencode,
+    costEur: AGENT_TOOLS.reduce((sum, t) => sum + costByTool[t], 0),
     costByTool,
     costByConnection: [...byConnection.entries()]
       .map(([connectionId, costEur]) => ({

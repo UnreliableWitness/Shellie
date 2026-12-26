@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AGENT_IDS,
   AGENT_LABELS,
+  AGENT_PICK_ORDER,
+  AGENTS,
   INSTALL_COMMANDS,
   type AgentId,
   type AgentsDetected,
@@ -14,18 +16,6 @@ import type { PrSummaryModel } from '../../shared/prDraft';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
 import { SettingRow, SettingsCategory } from './settings/SettingRow';
-
-const DOTS: Record<AgentId, string> = {
-  claude: 'var(--chart-claude)',
-  copilot: 'var(--chart-copilot)',
-  opencode: 'var(--chart-opencode)',
-};
-
-const COST: Record<AgentId, string> = {
-  claude: 'Per task, via OpenTelemetry',
-  copilot: 'Per task, via its log',
-  opencode: 'Per task, from its database',
-};
 
 /** Settings, and the body of the Agents step: what is installed and which tabs a new task opens. */
 export function AgentsSection({ embedded }: { embedded?: boolean }) {
@@ -95,9 +85,7 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
 
   const foundAndTicked = (id: AgentId) =>
     !!tabs?.[id] && !!detected?.agents[id].found;
-  const defaultAgent = (['claude', 'opencode', 'copilot'] as const).find(
-    foundAndTicked,
-  );
+  const defaultAgent = AGENT_PICK_ORDER.find(foundAndTicked);
 
   const body = tabs && (
     <>
@@ -144,7 +132,7 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
                       width: 8,
                       height: 8,
                       borderRadius: '50%',
-                      background: DOTS[id],
+                      background: AGENTS[id].color,
                       marginRight: 6,
                     }}
                   />
@@ -157,7 +145,7 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
                       ? `Found${probe.version ? ` · ${probe.version}` : ''}`
                       : 'Not found'}
                 </td>
-                <td className="small muted">{COST[id]}</td>
+                <td className="small muted">{AGENTS[id].countedBy}</td>
                 <td className="small">
                   {probe && !probe.found && (
                     <>

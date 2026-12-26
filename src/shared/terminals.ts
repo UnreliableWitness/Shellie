@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { type AgentId, isAgentKind } from './agents';
+import {
+  AGENT_IDS,
+  AGENTS,
+  type AgentId,
+  type AgentSetupFlag,
+  isAgentKind,
+} from './agents';
 
 /** The tabs a new task opens when nothing else is chosen (Start, and New task's pre-ticked boxes). */
 export const DefaultTerminalsSchema = z.object({
@@ -12,20 +18,28 @@ export type DefaultTerminals = z.infer<typeof DefaultTerminalsSchema>;
 export const defaultTerminals = (): DefaultTerminals =>
   DefaultTerminalsSchema.parse({});
 
+/** Which tabs a task opens, as its setup keeps them. */
+export type SetupTabs = Record<AgentSetupFlag | 'openShell', boolean>;
+
 /** The task setup flags for a default-terminals choice. */
-export function setupTabsFrom(d: DefaultTerminals): {
-  startClaude: boolean;
-  openShell: boolean;
-  openCopilot: boolean;
-  openOpencode: boolean;
-} {
-  return {
-    startClaude: d.claude,
-    openShell: d.shell,
-    openCopilot: d.copilot,
-    openOpencode: d.opencode,
-  };
-}
+export const setupTabsFrom = (d: DefaultTerminals): SetupTabs => ({
+  ...(Object.fromEntries(
+    AGENT_IDS.map((id) => [AGENTS[id].setupFlag, d[id]]),
+  ) as Record<AgentSetupFlag, boolean>),
+  openShell: d.shell,
+});
+
+/** The default-terminals choice with one agent as its only agent. */
+export const onlyAgent = (
+  agent: AgentId | undefined,
+  shell: boolean,
+): DefaultTerminals => ({
+  ...(Object.fromEntries(AGENT_IDS.map((id) => [id, id === agent])) as Record<
+    AgentId,
+    boolean
+  >),
+  shell,
+});
 
 /**
  * A reopened task's tabs when Reopen names an agent: the tabs it had, with that agent as its only agent. The

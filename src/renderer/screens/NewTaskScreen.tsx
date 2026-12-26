@@ -8,7 +8,12 @@ import {
   setupTabLabels,
 } from '../../shared/setupSummary';
 import { proposedRepository } from '../../shared/proposedRepository';
-import { setupTabsFrom } from '../../shared/terminals';
+import {
+  defaultTerminals,
+  setupTabsFrom,
+  type SetupTabs,
+} from '../../shared/terminals';
+import { AGENT_IDS, AGENTS } from '../../shared/agents';
 import type {
   CopyEntry,
   CreateTaskInput,
@@ -70,6 +75,19 @@ const setupSourceOf = (
   }
   return c.config.found ? '.shellie.yml' : "Shellie's defaults";
 };
+
+/** The tabs New task offers, in the order it lists them. */
+const TAB_CHOICES: { flag: keyof SetupTabs; text: string }[] = [
+  {
+    flag: 'startClaude',
+    text: 'Open Claude Code with the task loaded (it waits for you)',
+  },
+  { flag: 'openShell', text: 'Open a shell tab' },
+  ...AGENT_IDS.filter((id) => id !== 'claude').map((id) => ({
+    flag: AGENTS[id].setupFlag,
+    text: `Start ${AGENTS[id].tab} with the task`,
+  })),
+];
 
 /**
  * Opening New task from a sprint row passes the work item and its repo; from a dream (`dream`), its repo and the
@@ -161,10 +179,7 @@ export function NewTaskScreen({
   const [copy, setCopy] = useState(true);
   const [commands, setCommands] = useState<Record<string, boolean>>({});
   // The tabs to open, pre-ticked from Settings > Terminals and agents once they load.
-  const [startClaude, setStartClaude] = useState(true);
-  const [openShell, setOpenShell] = useState(true);
-  const [openCopilot, setOpenCopilot] = useState(false);
-  const [openOpencode, setOpenOpencode] = useState(false);
+  const [tabs, setTabs] = useState(() => setupTabsFrom(defaultTerminals()));
   // The repo's default once it loads; UAT and Production ask before the task is created.
   const [environment, setEnvironment] = useState<Environment>('development');
   const [asking, setAsking] = useState(false);
@@ -183,11 +198,7 @@ export function NewTaskScreen({
       if (!live || !s) return;
       setProductionMinutes(s.secrets.productionMinutes);
       setEditorPrefs(s.editor);
-      const tabs = setupTabsFrom(s.defaultTerminals);
-      setStartClaude(tabs.startClaude);
-      setOpenShell(tabs.openShell);
-      setOpenCopilot(tabs.openCopilot);
-      setOpenOpencode(tabs.openOpencode);
+      setTabs(setupTabsFrom(s.defaultTerminals));
     });
     return () => {
       live = false;
@@ -421,16 +432,8 @@ export function NewTaskScreen({
           config: config.config,
           copy,
           commands: chosenCommands,
-          tabs: setupTabLabels(
-            { startClaude, openShell, openCopilot, openOpencode },
-            'Shell',
-          ),
-          agents: setupAgents({
-            startClaude,
-            openShell,
-            openCopilot,
-            openOpencode,
-          }),
+          tabs: setupTabLabels(tabs, 'Shell'),
+          agents: setupAgents(tabs),
           workItem: summaryWorkItem,
           current: mode === 'pick' ? pickedNow : null,
           ...startOf(repo, connectionOf(repo.id)),
@@ -474,7 +477,7 @@ export function NewTaskScreen({
   /** The tabs setup opens that can hold secrets, as the confirm names them. */
   const setupTabs = [
     ...((config?.config.setup ?? []).some((c) => commands[c]) ? ['Setup'] : []),
-    ...(openShell ? ['your shell'] : []),
+    ...(tabs.openShell ? ['your shell'] : []),
   ];
 
   /** Creates the task and opens its Setup page. */
@@ -503,10 +506,7 @@ export function NewTaskScreen({
         branch: '',
         copy: false,
         commands: [],
-        startClaude,
-        openShell,
-        openCopilot,
-        openOpencode,
+        ...tabs,
       });
     if (!repo) return notify('error', 'Add a repository in Settings first');
     if (isGuarded(environment) && !confirmed) {
@@ -517,7 +517,7 @@ export function NewTaskScreen({
       // Only names that reach a tab setup opens, as the task bar's confirm lists them.
       const given = new Set<GivenTo>([
         ...(setupTabs.includes('Setup') ? (['setup'] as const) : []),
-        ...(openShell ? (['shell'] as const) : []),
+        ...(tabs.openShell ? (['shell'] as const) : []),
       ]);
       void tryInvoke(() => api().invoke('secrets:list', repo.id), notify).then(
         (list) => {
@@ -547,10 +547,7 @@ export function NewTaskScreen({
       branch,
       copy,
       commands: chosenCommands,
-      startClaude,
-      openShell,
-      openCopilot,
-      openOpencode,
+      ...tabs,
       environment,
       ...(confirmed ? { environmentConfirmed: true } : {}),
       ...(dream ? { fromDream: dream.id } : {}),
@@ -822,38 +819,19 @@ export function NewTaskScreen({
             )}
             <fieldset className="group">
               <legend>When ready</legend>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={startClaude}
-                  onChange={(e) => setStartClaude(e.target.checked)}
-                />
-                Open Claude Code with the task loaded (it waits for you)
-              </label>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={openShell}
-                  onChange={(e) => setOpenShell(e.target.checked)}
-                />
-                Open a shell tab
-              </label>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={openCopilot}
-                  onChange={(e) => setOpenCopilot(e.target.checked)}
-                />
-                Start Copilot CLI with the task
-              </label>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={openOpencode}
-                  onChange={(e) => setOpenOpencode(e.target.checked)}
-                />
-                Start OpenCode with the task
-              </label>
+              {TAB_CHOICES.map(({ flag, text }) => (
+                <label key={flag} className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={tabs[flag]}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setTabs((t) => ({ ...t, [flag]: on }));
+                    }}
+                  />
+                  {text}
+                </label>
+              ))}
             </fieldset>
             {dream && (
               <p className="muted small">

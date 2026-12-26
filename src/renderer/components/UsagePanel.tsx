@@ -27,6 +27,7 @@ import { CaptureOffLine } from './CaptureOffLine';
 import { TimePanel } from './TimePanel';
 import { Pivots, RingGauge } from './ui';
 import { UsageLineage } from './UsageLineage';
+import { AGENT_IDS, agentCard } from '../../shared/agents';
 import { plural } from '../../shared/text';
 
 const DOT = String.fromCharCode(0xb7);
@@ -41,14 +42,8 @@ const when = (iso: string) =>
 const DASH = String.fromCharCode(0x2013);
 // otlp.ts records this when Claude Code sends no session.id: nothing to resume.
 const UNKNOWN_SESSION = 'unknown-session';
-const RESUME: Record<UsageTool, ((id: string) => string) | null> = {
-  'claude-code': (id) => `claude --resume ${id}`,
-  'copilot-cli': null,
-  opencode: (id) => `opencode --session ${id}`,
-};
-
 function copyTitle(tool: UsageTool, id: string): string {
-  const resume = RESUME[tool];
+  const resume = AGENT_IDS.map(agentCard).find((a) => a.tool === tool)?.resume;
   return resume ? `Copy ${id} (resume with ${resume(id)})` : `Copy ${id}`;
 }
 

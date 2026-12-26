@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AgentId } from '../shared/agents';
 import { isGuarded } from '../shared/secrets';
 import { defaultTaskInput } from '../shared/taskInput';
-import { setupTabsFrom } from '../shared/terminals';
+import { onlyAgent, setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
 import { useStore } from './store';
@@ -81,12 +81,7 @@ export async function startTaskFor(
           workItem,
           tabs: setupTabsFrom(
             agent
-              ? {
-                  claude: agent === 'claude',
-                  copilot: agent === 'copilot',
-                  opencode: agent === 'opencode',
-                  shell: settings.defaultTerminals.shell,
-                }
+              ? onlyAgent(agent, settings.defaultTerminals.shell)
               : settings.defaultTerminals,
           ),
           // Start never puts a task on UAT or Production: those take New task and a confirm.

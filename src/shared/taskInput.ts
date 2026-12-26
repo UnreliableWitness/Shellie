@@ -1,5 +1,6 @@
 import { renderBranch } from './naming';
 import type { Environment } from './secrets';
+import type { SetupTabs } from './terminals';
 import type { CreateTaskInput, WorkItemRef } from './types';
 
 /** What New task sends for a work item with nothing changed: the repository's own base, branch, copies and commands. */
@@ -7,10 +8,7 @@ export function defaultTaskInput(o: {
   repoId: string;
   config: { base: string; branch: string; setup: string[] };
   workItem: WorkItemRef;
-  tabs: Pick<
-    CreateTaskInput,
-    'startClaude' | 'openShell' | 'openCopilot' | 'openOpencode'
-  >;
+  tabs: SetupTabs;
   environment: Environment;
 }): CreateTaskInput {
   const { repoId, config, workItem } = o;

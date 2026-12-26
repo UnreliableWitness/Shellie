@@ -1,5 +1,5 @@
 import type { TerminalDef } from './types';
-import { isAgentKind } from './agents';
+import { AGENTS, isAgentKind } from './agents';
 import { clip } from './text';
 
 export type TerminalKind = TerminalDef['kind'];
@@ -29,33 +29,10 @@ export type TerminalFailure = {
 /** A non-zero exit sooner than this after the start counts as a failed start. */
 export const EARLY_EXIT_MS = 30_000;
 
-type Agent = { name: string; command: string; install: string };
-
-/** The tabs that run an agent CLI: the only ones whose exit is diagnosed (a shell or run tab exits as its commands say). */
-const AGENTS: Partial<Record<TerminalKind, Agent>> = {
-  claude: {
-    name: 'Claude Code',
-    command: 'claude',
-    install:
-      'Install Claude Code (https://docs.claude.com/en/docs/claude-code/setup) so `claude` runs in a terminal',
-  },
-  copilot: {
-    name: 'Copilot CLI',
-    command: 'copilot',
-    install:
-      'Install GitHub Copilot CLI (npm install -g @github/copilot) so `copilot` runs in a terminal',
-  },
-  opencode: {
-    name: 'OpenCode',
-    command: 'opencode',
-    install:
-      'Install OpenCode (https://opencode.ai, or npm install -g opencode-ai) so `opencode` runs in a terminal',
-  },
-};
-
 export { isAgentKind };
 
-const agentName = (kind: TerminalKind): string => AGENTS[kind]?.name ?? kind;
+const agentName = (kind: TerminalKind): string =>
+  isAgentKind(kind) ? AGENTS[kind].tab : kind;
 
 /** The escape sequences of a terminal: colours, cursor moves, titles. */
 export const ANSI =
@@ -87,8 +64,9 @@ export function diagnoseExit(o: {
   output: string;
   runMs: number;
 }): TerminalFailure | null {
+  // Only an agent's exit is explained: a shell or run tab exits as its commands say.
+  if (!isAgentKind(o.kind) || o.exitCode === 0) return null;
   const agent = AGENTS[o.kind];
-  if (!agent || o.exitCode === 0) return null;
   const lines = plainLines(o.output);
   const text = lines.join('\n');
 
@@ -115,8 +93,8 @@ export function diagnoseExit(o: {
   if (o.exitCode === 127 || notFound(text, agent.command))
     return {
       reason: 'missing-cli',
-      title: `${agent.name} is not installed or not on PATH`,
-      hint: `${agent.install}, then Restart.`,
+      title: `${agent.tab} is not installed or not on PATH`,
+      hint: `${agent.installHint}, then Restart.`,
     };
 
   // Windows error 267 (ERROR_DIRECTORY): the pty was given a working folder that is not there (#526). The words
@@ -127,7 +105,7 @@ export function diagnoseExit(o: {
   )
     return {
       reason: 'invalid-cwd',
-      title: `${agent.name} could not start: the task folder is missing`,
+      title: `${agent.tab} could not start: the task folder is missing`,
       hint: "The task's worktree folder does not exist or is damaged (a failed cleanup can leave this). Reopen or discard the task, then Restart.",
     };
 
@@ -135,7 +113,7 @@ export function diagnoseExit(o: {
   const last = [...lines].reverse().find((l) => l.length > 0);
   return {
     reason: 'crashed',
-    title: `${agent.name} stopped right after it started (exit code ${o.exitCode})`,
+    title: `${agent.tab} stopped right after it started (exit code ${o.exitCode})`,
     ...(last ? { detail: clip(last, 300) } : {}),
     hint: 'The output above says why. Fix the cause, then Restart.',
   };
@@ -146,13 +124,12 @@ export function spawnFailure(
   kind: TerminalKind,
   message: string,
 ): TerminalFailure {
-  const agent = AGENTS[kind];
   return {
     reason: 'spawn-failed',
     title: `${agentName(kind)} could not be started`,
     detail: clip(message, 300),
-    hint: agent
-      ? `${agent.install}, then Restart.`
+    hint: isAgentKind(kind)
+      ? `${AGENTS[kind].installHint}, then Restart.`
       : 'Check that the program exists, then Restart.',
   };
 }

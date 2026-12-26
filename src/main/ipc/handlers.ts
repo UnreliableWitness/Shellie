@@ -178,7 +178,12 @@ import {
 } from '../home/homeStats';
 import { DocsWatcher } from '../docs/DocsWatcher';
 import { GitDirWatcher } from '../review/GitDirWatcher';
-import { AGENT_IDS, type AgentsDetected } from '../../shared/agents';
+import {
+  AGENT_IDS,
+  AGENTS,
+  type AgentsDetected,
+  isBriefedKind,
+} from '../../shared/agents';
 import { tabsWithAgent } from '../../shared/terminals';
 import {
   detectAgents,
@@ -1885,8 +1890,7 @@ export function createHandlers(s: Services): Handlers {
       spawnedWithSecrets.add(def.id);
     else spawnedWithSecrets.delete(def.id);
     if (def.kind === 'claude') s.claudeSpawned?.(def.id);
-    if (def.kind === 'claude' || def.kind === 'opencode')
-      s.agentSpawned?.(def.id);
+    if (isBriefedKind(def.kind)) s.agentSpawned?.(def.id);
     return started.catch((e: unknown) => {
       s.terminalFailures?.spawnFailed(def.id, def.kind, e);
       throw e;
@@ -3413,12 +3417,12 @@ export function createHandlers(s: Services): Handlers {
     launch,
     openClaude: async (taskId, session) =>
       tabOf(taskId, session) ??
-      openTab(taskId, { kind: 'claude', label: 'Claude Code' }, session),
+      openTab(taskId, { kind: 'claude', label: AGENTS.claude.tab }, session),
     openOpencode: async (taskId, session, model) =>
       tabOf(taskId, session) ??
       openTab(
         taskId,
-        { kind: 'opencode', label: 'OpenCode' },
+        { kind: 'opencode', label: AGENTS.opencode.tab },
         session,
         session === null ? undefined : model,
       ),
@@ -4983,8 +4987,8 @@ export function createHandlers(s: Services): Handlers {
         known &&
         !stale &&
         !accepted &&
-        def?.kind !== 'claude' &&
-        def?.kind !== 'opencode'
+        // A briefed agent is started again with what is true now.
+        !(def && isBriefedKind(def.kind))
       ) {
         s.terminalFailures?.clear(id);
         await s.terminals.restart(id);

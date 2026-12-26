@@ -1,3 +1,4 @@
+import { isBriefedKind } from '../../shared/agents';
 import { brainAskKey } from '../../shared/askProgress';
 import { askFocusCommand } from './ask';
 import {
@@ -900,9 +901,7 @@ export const TerminalTabs = memo(function TerminalTabs({
           <BrainTab
             brain={brain}
             taskId={task.id}
-            hasAgentTab={task.terminals.some(
-              (t) => t.kind === 'claude' || t.kind === 'opencode',
-            )}
+            hasAgentTab={task.terminals.some((t) => isBriefedKind(t.kind))}
             onTerminal={(def) => {
               setBrainTerm(def);
               setTab(task.id, def.id);
