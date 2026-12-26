@@ -1,5 +1,5 @@
 import { priceBook } from '../pricing/priceBook';
-import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -217,6 +217,19 @@ describe('BudgetStore.apply', () => {
       6,
     );
     expect(byProvider.openai).toMatchObject({ vendor: null, requests: 1 });
+  });
+
+  it('keeps the use of an agent it does not know', async () => {
+    const s = await store();
+    await s.apply({ ...base, records: [rec()] });
+    await s.flush();
+    const f = JSON.parse(readFileSync(s.file, 'utf8'));
+    const list = Object.values(f.days)[0] as { tool: string }[];
+    list.push({ ...list[0]!, tool: 'from-the-future' });
+    writeFileSync(s.file, JSON.stringify(f));
+    const again = new BudgetStore(s.file, () => [opus]);
+    await again.load();
+    expect(Object.values(again.value.days)[0]).toHaveLength(2);
   });
 
   it('migrates a v1 file without a rescan', async () => {
