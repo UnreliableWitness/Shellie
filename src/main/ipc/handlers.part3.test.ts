@@ -14,6 +14,7 @@ import { type AdoServer } from '../test-helpers/adoServer';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
 import { AdoClient } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
+import { LINE_KEEP_MS } from '../line/readLine';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { TerminalManager } from '../services/TerminalManager';
@@ -1540,6 +1541,59 @@ describe('handlers: usage', () => {
     await expect(hx.h['line:get']('gone')).rejects.toThrow(
       'no longer connected',
     );
+  });
+
+  it('the line keeps its cost figures with the tracker read, and works them out again when fresh or old', async () => {
+    const clock = { now: Date.now() };
+    const records = vi.fn(() => []);
+    const hx = await harness(fakeCrypto(), {
+      now: () => clock.now,
+      ledgerRecords: records,
+      lineBots: async () => ({ builds: [], runs: [], triage: true }),
+    });
+    const c = await hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/contoso',
+      project: 'P',
+      pat: 'p',
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        openShell: false,
+        workItem: {
+          id: '412',
+          type: 'Bug',
+          title: 'Wrong VAT',
+          url: null,
+          project: 'P',
+        },
+      }),
+    );
+    await done;
+    const now = Date.now();
+    await hx.services.time.addAgent(t.id, 'claude-code', [
+      now - 3_600_000,
+      now,
+    ]);
+    const first = await hx.h['line:get'](c.id);
+    expect(first.items[0].took).toMatchObject({ agentSeconds: 3600 });
+    await hx.services.time.addAgent(t.id, 'claude-code', [
+      now - 7_200_000,
+      now - 3_600_000,
+    ]);
+    records.mockClear();
+    expect(await hx.h['line:get'](c.id)).toEqual(first);
+    expect(records).not.toHaveBeenCalled();
+    const fresh = await hx.h['line:get'](c.id, true);
+    expect(records).toHaveBeenCalled();
+    expect(fresh.items[0].took).toMatchObject({ agentSeconds: 7200 });
+    records.mockClear();
+    await hx.h['line:get'](c.id);
+    expect(records).not.toHaveBeenCalled();
+    clock.now += LINE_KEEP_MS;
+    await hx.h['line:get'](c.id);
+    expect(records).toHaveBeenCalled();
   });
 
   it('gets the budget view for the asked vendor and month', async () => {
