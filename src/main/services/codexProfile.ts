@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 
@@ -16,6 +17,8 @@ export type CodexTask = {
   read: string[];
   /** Files, folders as `dir/**`, and patterns. */
   deny: string[];
+  /** The person's start command says what Codex may do: only the briefing is written. */
+  ownLevel?: boolean;
 };
 
 type Table = Record<string, unknown>;
@@ -51,6 +54,9 @@ function levelOf(own: Table): string {
 
 /** Codex reads brackets in a path as a pattern, so the file itself would stay open: `?` stands for any one character. */
 const asPattern = (p: string) => p.replace(/[[\]{}]/g, '?');
+
+/** Codex takes a pattern only to close files, and does not start with one that opens a folder. */
+const isPlain = (p: string) => !/[[\]{}*?]/.test(p);
 
 /** The settings file each task has in the person's Codex folder, given with `--profile`. No other file is touched. */
 export class CodexProfiles {
@@ -97,40 +103,70 @@ export class CodexProfiles {
     const before = readToml(this.fileOf(taskId));
     const name = nameOf(taskId);
     const level = levelOf(own);
-    const older = table(own.sandbox_workspace_write);
-    const keepsOlder = own.sandbox_mode === 'workspace-write';
-    const roots =
-      keepsOlder && Array.isArray(older.writable_roots)
-        ? older.writable_roots.filter((r) => typeof r === 'string')
-        : [];
+    // The older settings belong to the normal level, also when that is not named.
+    const older =
+      level === ':workspace' &&
+      (own.sandbox_mode === 'workspace-write' ||
+        (own.sandbox_mode === undefined &&
+          own.default_permissions === undefined))
+        ? table(own.sandbox_workspace_write)
+        : {};
+    const roots = Array.isArray(older.writable_roots)
+      ? older.writable_roots
+          .filter((r) => typeof r === 'string')
+          .map((r) =>
+            path.resolve(this.home, r.replace(/^~(?=[\\/]|$)/, os.homedir())),
+          )
+      : [];
     const mine = own.developer_instructions;
-    const trust = this.keepTrust(before);
+    // What the person's own settings say of a folder goes over an earlier yes.
+    const decided = table(own.projects);
+    const projects = Object.fromEntries(
+      Object.entries({
+        ...this.keepTrust(before),
+        ...table(before.projects),
+      }).filter(([folder]) => !(folder in decided)),
+    );
+    const {
+      default_permissions: _level,
+      permissions: _permissions,
+      projects: _projects,
+      ...kept
+    } = before;
     const text = stringify({
-      ...before,
+      ...kept,
       developer_instructions: [
         ...(typeof mine === 'string' && mine.trim() ? [mine.trim()] : []),
         t.brief,
       ].join('\n\n'),
-      default_permissions: name,
-      permissions: {
-        [name]: {
-          extends: level,
-          ...(keepsOlder && older.network_access === true
-            ? { network: { enabled: true } }
-            : {}),
-          filesystem: Object.fromEntries([
-            ...t.read.map((p) => [p, 'read']),
-            ...[...t.write, ...roots].map((p) => [
-              p,
-              level === ':workspace' ? 'write' : 'read',
-            ]),
-            ...t.deny.map((p) => [asPattern(p), 'deny']),
-          ]),
-        },
-      },
-      ...(Object.keys(trust).length > 0 || before.projects
-        ? { projects: { ...trust, ...table(before.projects) } }
-        : {}),
+      ...(t.ownLevel
+        ? {}
+        : {
+            default_permissions: name,
+            permissions: {
+              [name]: {
+                extends: level,
+                ...(older.network_access === true
+                  ? { network: { enabled: true } }
+                  : {}),
+                filesystem: Object.fromEntries([
+                  ...(older.exclude_slash_tmp === true
+                    ? [[':slash_tmp', 'read']]
+                    : []),
+                  ...(older.exclude_tmpdir_env_var === true
+                    ? [[':tmpdir', 'read']]
+                    : []),
+                  // At another level the person's own rules say where Codex may write.
+                  ...(level === ':workspace' ? [...t.write, ...roots] : [])
+                    .filter(isPlain)
+                    .map((p) => [p, 'write']),
+                  ...t.read.filter(isPlain).map((p) => [p, 'read']),
+                  ...t.deny.map((p) => [asPattern(p), 'deny']),
+                ]),
+              },
+            },
+          }),
+      ...(Object.keys(projects).length > 0 ? { projects } : {}),
     });
     write(this.fileOf(taskId), text);
     return name;

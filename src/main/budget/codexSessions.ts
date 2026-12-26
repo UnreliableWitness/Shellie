@@ -252,7 +252,9 @@ export async function latestCodexSession(
     const p = await headOf(f).catch(() => null);
     const cwd = text(p?.cwd, '');
     const id = text(p?.id, '');
-    if (!id || !cwd || text(p?.session_id, id) !== id) continue;
+    // Nor is one that a script ran (`codex exec`).
+    if (!id || !cwd || text(p?.session_id, id) !== id || p?.source === 'exec')
+      continue;
     if (folders.some((x) => samePath(x, cwd))) return id;
   }
   return null;

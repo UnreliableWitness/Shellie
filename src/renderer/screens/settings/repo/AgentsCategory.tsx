@@ -70,9 +70,12 @@ export function AgentsCategory({ repo, title }: { repo: Repo; title: string }) {
             resume, extra folders, theme, task context), so enter only yours,
             e.g.{' '}
             <span className="mono">claude --permission-mode acceptEdits</span>.
-            A Codex command with a <span className="mono">--profile</span> of
-            your own keeps it, and then starts without the task, and can read
-            secret files.
+            In a Codex command, an option that says what Codex may do (
+            <span className="mono">--sandbox</span>,{' '}
+            <span className="mono">--profile</span>) wins:{' '}
+            <b>Codex can then read secret files</b>. With{' '}
+            <span className="mono">--profile</span> it also starts without the
+            task.
           </>
         }
         keywords={[

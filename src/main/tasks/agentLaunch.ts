@@ -166,6 +166,10 @@ function requireRules(
     );
 }
 
+/** Codex options that say what it may do. */
+const OWN_LEVEL =
+  /(^|\s)(-s|--sandbox|--yolo|--full-auto|--dangerously-bypass-approvals-and-sandbox)([\s=]|$)|sandbox_mode|default_permissions|sandbox_workspace_write/;
+
 export type AgentLaunchDeps = {
   platform: Pick<
     Platform,
@@ -542,14 +546,23 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
           : prepared.codexSession
             ? ['resume', prepared.codexSession]
             : [];
+      // A level on the command line goes over a file. Codex would keep that one, or be given more than was chosen.
+      const ownLevel = OWN_LEVEL.test(own ?? '');
       // One profile at a time: a person who names their own keeps it, and gets no briefing.
       const name = /(^|\s)(-p|--profile)([\s=]|$)/.test(own ?? '')
         ? null
-        : (deps.codexProfile?.(task.id, codexTask(task, prepared)) ?? null);
+        : (deps.codexProfile?.(task.id, {
+            ...codexTask(task, prepared),
+            ...(ownLevel ? { ownLevel } : {}),
+          }) ?? null);
       return platform.codexCommand(own, [
         ...session,
         ...(name
-          ? ['--profile', name, '-c', `default_permissions=${name}`]
+          ? [
+              '--profile',
+              name,
+              ...(ownLevel ? [] : ['-c', `default_permissions=${name}`]),
+            ]
           : []),
       ]);
     },

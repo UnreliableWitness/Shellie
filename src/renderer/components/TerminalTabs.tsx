@@ -931,7 +931,7 @@ export const TerminalTabs = memo(function TerminalTabs({
             terminalId={t.id}
             taskId={task.id}
             workspaceId={t.workspaceId}
-            resumes={t.kind === 'claude'}
+            resumes={t.kind === 'claude' || t.kind === 'codex'}
             autoStart={t.kind === 'claude' || t.kind === 'shell'}
             active={visible && active === t.id}
           />

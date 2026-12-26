@@ -275,7 +275,7 @@ describe('latestCodexSession', () => {
   };
   const since = Date.UTC(2026, 11, 26, 10);
 
-  it('finds the last one of the folder, not a helper’s, another folder’s or one from before', async () => {
+  it('finds the last one of the folder, not a helper’s, a script’s, another folder’s or one from before', async () => {
     const of = (id: string, o: object = {}) =>
       meta({ id, session_id: id, ...o });
     await put(of('old'), 'rollout-1.jsonl');
@@ -288,6 +288,8 @@ describe('latestCodexSession', () => {
     await at('rollout-4.jsonl', 3);
     await put(of('else', { cwd: '/other' }), 'rollout-5.jsonl');
     await at('rollout-5.jsonl', 4);
+    await put(of('script', { source: 'exec' }), 'rollout-7.jsonl');
+    await at('rollout-7.jsonl', 6);
     await put('broken', 'rollout-6.jsonl');
     await at('rollout-6.jsonl', 5);
     expect(await latestCodexSession(home, ['/work'], since)).toBe('b');

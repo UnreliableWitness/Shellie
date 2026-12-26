@@ -561,6 +561,19 @@ describe('Codex', () => {
     expect((await withCodex('codex --search').start()).args).toEqual(FLAGS);
   });
 
+  it.each([
+    'codex -s workspace-write',
+    'codex --sandbox=read-only',
+    'codex --dangerously-bypass-approvals-and-sandbox',
+    'codex --yolo',
+    'codex -c sandbox_mode=read-only',
+    'codex --config default_permissions=":read-only"',
+  ])('leaves the level of `%s` alone, and still briefs', async (own) => {
+    const x = withCodex(own);
+    expect((await x.start()).args).toEqual(['--profile', 'shellie-t1']);
+    expect(x.codexProfile.mock.calls[0]![1].ownLevel).toBe(true);
+  });
+
   it('still opens for a person when the file cannot be written', async () => {
     const x = withCodex();
     x.codexProfile.mockReturnValue(null);

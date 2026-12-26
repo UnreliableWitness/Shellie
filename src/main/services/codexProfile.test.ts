@@ -90,7 +90,8 @@ describe('CodexProfiles', () => {
     profiles().write(ID, task);
     const p = (await read()).permissions[NAME]!;
     expect(p.extends).toBe(level);
-    expect(p.filesystem['/w/api']).toBe(writes ? 'write' : 'read');
+    // Not even `read`: that would take away what a profile of the person's own allows.
+    expect(p.filesystem['/w/api']).toBe(writes ? 'write' : undefined);
     expect(p.filesystem['/w/web/.env']).toBe('deny');
   });
 
@@ -101,7 +102,60 @@ describe('CodexProfiles', () => {
     profiles().write(ID, task);
     const p = (await read()).permissions[NAME]!;
     expect(p.network).toEqual({ enabled: true });
-    expect(p.filesystem['/cache']).toBe('write');
+    expect(p.filesystem[path.resolve('/cache')]).toBe('write');
+  });
+
+  it('keeps those also when the level itself is not set, and the temp folders closed', async () => {
+    await own(
+      '[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = ["../cache", "~/other"]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n',
+    );
+    profiles().write(ID, task);
+    const p = (await read()).permissions[NAME]!;
+    expect(p.network).toEqual({ enabled: true });
+    expect(p.filesystem).toMatchObject({
+      // Codex wants whole paths here, and takes the older ones from its own folder.
+      [path.join(dir, 'cache')]: 'write',
+      [path.join(os.homedir(), 'other')]: 'write',
+      ':slash_tmp': 'read',
+      ':tmpdir': 'read',
+    });
+  });
+
+  it('leaves the brain read-only, also when the person made it writable', async () => {
+    const brain = path.join(dir, 'brain');
+    await own(
+      `[sandbox_workspace_write]\nwritable_roots = [${JSON.stringify(brain)}]\n`,
+    );
+    profiles().write(ID, { ...task, read: [brain] });
+    expect((await read()).permissions[NAME]!.filesystem[brain]).toBe('read');
+  });
+
+  it('leaves out a folder with brackets: Codex would not start', async () => {
+    profiles().write(ID, { ...task, write: ['/w/br[1]'], read: ['/b{x}'] });
+    expect((await read()).permissions[NAME]!.filesystem).toEqual({
+      '/w/web/.env': 'deny',
+    });
+  });
+
+  it('only briefs when the person’s command sets the level itself', async () => {
+    profiles().write(ID, task);
+    profiles().write(ID, { ...task, ownLevel: true });
+    const p = await read();
+    expect(p.developer_instructions).toBe('The task');
+    expect(p).not.toHaveProperty('default_permissions');
+    expect(p).not.toHaveProperty('permissions');
+  });
+
+  it('goes by what the person’s own settings say of a folder, not by an earlier yes', async () => {
+    const p = profiles();
+    p.write(ID, task);
+    await fs.appendFile(
+      file(),
+      '\n[projects."/code/web"]\ntrust_level = "trusted"\n',
+    );
+    await own('[projects."/code/web"]\ntrust_level = "untrusted"\n');
+    p.write(ID, task);
+    expect((await read()).projects ?? {}).toEqual({});
   });
 
   it('closes a file in a folder with brackets in its name', async () => {
