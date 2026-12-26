@@ -24,8 +24,13 @@ import {
 } from '../../../shared/ways';
 import { quoteWho } from '../../dreams/evidence';
 import type { DigestLine } from '../../sessions/workDigest';
-import { isFileLine, isLocalCommand, isLocalRun } from './localWork';
-import { isOutside } from './offer';
+import {
+  changedFile,
+  isFileLine,
+  isLocalCommand,
+  isLocalRun,
+} from './localWork';
+import { hasRealValue, isReadCommand, isReadRun } from './outsideReads';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
 export type LearnedWay = {
@@ -448,62 +453,64 @@ function judgeOf(o: {
   };
 }
 
-/** A tool of a connected server, or one that searches the web: what it reached is not in its line. */
-const REACHES = /^(?:mcp__|web)/i;
-/**
- * Whether an entry has a step that reaches another system, as answered: by its mark, by an address in its words, or by a
- * line it names. Before the steps are checked, as one that does not hold up would leave a hole in the route.
- */
-const hasOutside = (entry: unknown, lines: readonly DigestLine[]): boolean => {
-  const ran = new Map(
-    lines.filter((l) => l.who === 'Ran').map((l) => [l.n, l.text]),
-  );
-  const { when, ends, steps } = fieldsOf(entry);
-  return (
-    `${plain(when)} ${plain(ends)}`.includes('://') ||
-    listOf(steps).some((step) => {
-      const s = fieldsOf(step);
-      return (
-        isOutside({
-          do: plain(s.do),
-          needs: plain(s.needs),
-          outside: s.outside === true,
-        }) ||
-        listOf(s.lines).some((n) => {
-          const text = ran.get(wholeNumber(n) ?? 0) ?? '';
-          return text.includes('://') || REACHES.test(text);
-        })
-      );
-    })
-  );
-};
+/** The lines of what ran that a step names. */
+const ranOf = (step: unknown, lines: readonly DigestLine[]): DigestLine[] =>
+  listOf(fieldsOf(step).lines).flatMap((n) => {
+    const line = lines.find((l) => l.n === wholeNumber(n));
+    return line?.who === 'Ran' ? [line] : [];
+  });
 
 /**
- * Whether an entry of a bot has a step that is not local work as answered: it reaches another system, names a line of
- * what ran that `localWork.ts` does not know, or has something between backticks that is no such command.
+ * Whether an entry of a bot goes further than a bot's route may, as answered; before the steps are checked, as one that
+ * does not hold up would leave a hole in the route. It may do local work (`localWork.ts`) and read from another system
+ * (`outsideReads.ts`). It does more when a step names a line of anything else, or has something else between
+ * backticks; when it says that it reaches out and no such line shows it; and when it names an address outside backticks
+ * or, once it reaches out, a real value.
  */
-const leavesLocal = (entry: unknown, lines: readonly DigestLine[]): boolean => {
-  const ran = new Map(
-    lines.filter((l) => l.who === 'Ran').map((l) => [l.n, l]),
-  );
+const goesTooFar = (entry: unknown, lines: readonly DigestLine[]): boolean => {
+  const { when, ends, steps } = fieldsOf(entry);
+  const around = `${plain(when)} ${plain(ends)}`;
+  const isOut = listOf(steps).some((s) => ranOf(s, lines).some(isReadRun));
   return (
-    hasOutside(entry, lines) ||
-    listOf(fieldsOf(entry).steps).some((step) => {
+    around.includes('://') ||
+    (isOut && hasRealValue(around)) ||
+    listOf(steps).some((step) => {
       const s = fieldsOf(step);
+      const ran = ranOf(step, lines);
+      const words = `${plain(s.do)} ${plain(s.needs)}`;
       return (
-        !isLocalText(plain(s.do)) ||
-        !isLocalText(plain(s.needs)) ||
-        listOf(s.lines).some((n) => {
-          const line = ran.get(wholeNumber(n) ?? 0);
-          return line !== undefined && !isLocalRun(line) && !isFileLine(line);
-        })
+        !isAllowedText(plain(s.do), lines) ||
+        !isAllowedText(plain(s.needs), lines) ||
+        (isOut && hasRealValue(words)) ||
+        ((s.outside === true || words.includes('://')) &&
+          !ran.some(isReadRun)) ||
+        ran.some((l) => !isLocalRun(l) && !isFileLine(l) && !isReadRun(l))
       );
     })
   );
 };
-/** Whether all that stands between backticks in a text is a command that is local work. */
-const isLocalText = (text: string): boolean =>
-  isPaired(text) && fragmentsOf(text).every(isLocalCommand);
+/** An entry whose steps that rest on a read of another system say so. */
+const markedOutside = (entry: unknown, lines: readonly DigestLine[]) => ({
+  ...fieldsOf(entry),
+  steps: listOf(fieldsOf(entry).steps).map((step) =>
+    ranOf(step, lines).some(isReadRun)
+      ? { ...fieldsOf(step), outside: true }
+      : step,
+  ),
+});
+/**
+ * Whether all that stands between backticks in a text is local work, only reads or is a file that was changed, and no
+ * address stands outside them.
+ */
+const isAllowedText = (text: string, lines: readonly DigestLine[]): boolean =>
+  isPaired(text) &&
+  !outsideBackticks(text).includes('://') &&
+  fragmentsOf(text).every(
+    (f) =>
+      isLocalCommand(f) ||
+      isReadCommand(f) ||
+      lines.some((l) => changedFile(l) === f),
+  );
 
 /** What a situation is told apart by; the agent was given it as plain words. */
 const keyOf = (when: string): string => whenKey(comparable(when));
@@ -573,7 +580,8 @@ function firstOf(
  * the work item and the uncut instructions say, and there what stands between backticks counts as words; with a null
  * `about` that cannot be told, so none is taken. It never changes
  * a way of `pinned`. `bot`: the session is a bot's, of which no other way is read; its route rests on commands that are
- * local work (`localWork.ts`), and one with any step that is not is left out whole.
+ * local work (`localWork.ts`) or only read from another system (`outsideReads.ts`), and one with any step that is not is
+ * left out whole.
  */
 export function waysAnswer(
   raw: unknown,
@@ -621,7 +629,11 @@ export function waysAnswer(
   });
   const judgeOwn = judgeOf({
     known: o.known,
-    backing: o.lines.filter((l) => (o.bot ? isLocalRun(l) : l.who === 'Ran')),
+    backing: o.lines.filter((l) =>
+      o.bot
+        ? isLocalRun(l) || isReadRun(l) || changedFile(l) !== null
+        : l.who === 'Ran',
+    ),
     written: [
       ...typed,
       ...(o.about ?? []).map((text): DigestLine => ({
@@ -634,12 +646,16 @@ export function waysAnswer(
   });
   const ownWay = (entry: unknown): LearnedWay | DropReason => {
     if (o.about === null) return 'copied';
-    if (o.bot && leavesLocal(entry, o.lines)) return 'noBacking';
-    const found = judgeOwn(entry);
+    if (o.bot && goesTooFar(entry, o.lines)) return 'noBacking';
+    // A route in which nothing ran is only that files were changed, as in any work.
+    const isRun = (step: unknown) =>
+      ranOf(step, o.lines).some((l) => isLocalRun(l) || isReadRun(l));
+    if (o.bot && !listOf(fieldsOf(entry).steps).some(isRun)) return 'noBacking';
+    const found = judgeOwn(o.bot ? markedOutside(entry, o.lines) : entry);
     if (typeof found === 'string') return found;
-    // A step it keeps of a known way's page may reach out too.
+    // A step it keeps of a known way's page may do more too.
     const isLeaving = (s: WayStep) =>
-      isOutside(s) || !isLocalText(`${s.do} ${s.needs}`);
+      !isAllowedText(`${s.do} ${s.needs}`, o.lines);
     // Without steps it says only that a known way was seen.
     if (!found.steps.length || (o.bot && found.steps.some(isLeaving)))
       return 'noBacking';

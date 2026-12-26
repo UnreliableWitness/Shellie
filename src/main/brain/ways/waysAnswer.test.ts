@@ -1228,14 +1228,10 @@ describe("the agent's own route", () => {
           lines: [8],
         }),
       ],
-      [
-        'rests on a line with an address',
-        step({ needs: '', outside: false, lines: [3] }),
-      ],
       // It would be dropped by itself, and leave a hole.
       ['no line backs', step({ outside: true, lines: [] })],
     ])(
-      'is left out whole when a step reaches another system: one that %s',
+      'is left out whole when a step reaches another system and no read shows it: one that %s',
       (_name, out) => {
         expect(bot([own({ steps: [local, out] })])).toMatchObject({
           ways: [],
@@ -1243,6 +1239,44 @@ describe("the agent's own route", () => {
         });
       },
     );
+
+    it('may read from another system, marked so, with nothing real of what it read', () => {
+      const get = (over: Record<string, unknown> = {}) =>
+        bot([
+          own({
+            steps: [
+              step({
+                do: 'Read one order on dev.',
+                needs:
+                  '`curl -s https://shop.example.test/api/orders/{id}/lines`',
+                outside: false,
+                lines: [3],
+                ...over,
+              }),
+              local,
+            ],
+          }),
+        ]);
+      expect(get()?.ways[0].steps).toEqual([
+        {
+          do: 'Read one order on dev.',
+          needs: '`curl -s https://shop.example.test/api/orders/{id}/lines`',
+          outside: true,
+        },
+        expect.objectContaining({ outside: false }),
+      ]);
+      for (const over of [
+        {
+          needs: '`curl -s https://shop.example.test/api/orders/42/lines`',
+        },
+        { do: 'Read order 20418 on dev.' },
+        { do: 'Read https://shop.example.test/api on dev.' },
+        // Not what ran.
+        { needs: '`curl -s https://other.example.test/api/{id}`' },
+      ])
+        expect(get(over)?.ways[0]?.steps.at(0)?.needs ?? '').toBe('');
+      expect(get({ do: 'Read order 20418 on dev.' })).toMatchObject(LEFT_OUT);
+    });
 
     it('is left out when it keeps such a step of the way it changes', () => {
       const kept = step({
@@ -1304,7 +1338,7 @@ describe("the agent's own route", () => {
     });
 
     it('is left out whole when a command it rests on is not shown whole, or a tool is unknown', () => {
-      for (const text of ['Bash: npm test …', 'Bash', 'mcp__jira__get'])
+      for (const text of ['Bash: npm test …', 'Bash', 'mcp__jira__create'])
         expect(with9(text), text).toMatchObject(LEFT_OUT);
       const cut = [
         ...lines,
@@ -1322,11 +1356,21 @@ describe("the agent's own route", () => {
       ).toMatchObject(LEFT_OUT);
     });
 
-    it('keeps local commands, and rests on no line that only read or changed a file', () => {
+    it('keeps local commands, and what was written, and rests on no line that only read a file', () => {
       expect(
         with9('Bash: npm test orders', { needs: '`npm test orders`' })?.ways[0]
           .steps,
       ).toHaveLength(2);
+      expect(
+        with9('Write: stubs/order.json', { needs: '`stubs/order.json`' })
+          ?.ways[0].steps,
+      ).toMatchObject([{}, { needs: '`stubs/order.json`' }]);
+      // No file of the repositories, or not one that was changed.
+      for (const needs of ['`../x.sh`', '`stubs/other.json`'])
+        expect(
+          with9('Write: stubs/order.json', { needs }),
+          needs,
+        ).toMatchObject(LEFT_OUT);
       for (const text of ['Read: task.md', 'Edit'])
         expect(with9(text)?.ways[0].steps, text).toMatchObject([
           { do: 'Commit it by itself.' },

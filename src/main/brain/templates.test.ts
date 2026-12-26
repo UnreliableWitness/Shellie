@@ -57,7 +57,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(30);
+    expect(TEMPLATES_VERSION).toBe(31);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -750,7 +750,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(30);
+    expect(TEMPLATES_VERSION).toBe(31);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1153,7 +1153,7 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('at least one `**Ran:**` line');
     expect(skill).toContain('give it as a change of it: `known` is its page');
     expect(skill).toContain(
-      'Leave a route with any other command, or with a step that reaches a system outside the repositories, out whole',
+      'Leave a route with any other command, or with a step that changes something in another system, out whole',
     );
     expect(skill).toContain('{"known":null,"own":true,"moment":null,"when":');
     // Each step it speaks of is there.
