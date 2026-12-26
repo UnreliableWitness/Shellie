@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
-import type { AgentId } from '../../../shared/agents';
+import { type AgentId, isAgentKind } from '../../../shared/agents';
 import {
+  AGENTS_SECTION,
   isProblem,
   summarize,
   type SetupCheck,
@@ -21,6 +22,7 @@ import {
 } from './SetupEverything';
 import { SetupTerminal } from './SetupTerminal';
 import {
+  agentsLine,
   ALL_HERE,
   FIX_LABEL,
   fixText,
@@ -44,7 +46,7 @@ function summaryText(report: SetupReport): string {
  * A line's fix in two parts: the button beside the state (Install, Sign in, Update token) and what goes under the
  * line's text (the identity form, Other ways, or the download page when no way can run here).
  */
-function useLineFix(
+export function useLineFix(
   check: SetupCheck,
   fix: SetupFix | undefined,
   busy: boolean,
@@ -178,6 +180,49 @@ function Line({
   );
 }
 
+/** Where the coding agents are added and changed. */
+export const AGENTS_IN_SETTINGS = {
+  kind: 'settings',
+  section: AGENTS_SECTION,
+} as const;
+
+/** The agents as one line: which are ready. Each is added, signed in and changed in its own list. */
+function AgentsLine({
+  checks,
+  onOpen,
+}: {
+  checks: SetupCheck[];
+  onOpen: () => void;
+}) {
+  const { state, problem, ready } = agentsLine(checks);
+  return (
+    <li
+      aria-label="Coding agents"
+      className={problem ? 'setup-line is-problem' : 'setup-line'}
+    >
+      <span aria-hidden="true">
+        {ready ? (
+          <span className="setup-mark is-ok">✓</span>
+        ) : (
+          <span className={problem ? 'setup-mark is-problem' : 'setup-mark'}>
+            {problem ? '!' : ''}
+          </span>
+        )}
+      </span>
+      <div className="setup-line-body">
+        <div className="setup-line-title">Coding agents</div>
+        <div className="small muted">
+          They do the work in a task. One you are signed in to is enough.
+        </div>
+      </div>
+      <span className="setup-line-state small">{state}</span>
+      <button type="button" className="btn btn-sm" onClick={onOpen}>
+        {ready ? 'Change' : 'Add one'}
+      </button>
+    </li>
+  );
+}
+
 type FixProps = {
   fixes: SetupFix[];
   busy: boolean;
@@ -190,8 +235,14 @@ function Group({
   fixes,
   busy,
   onRun,
-}: { name: string; checks: SetupCheck[] } & FixProps) {
-  if (checks.length === 0) return null;
+  after,
+}: {
+  name: string;
+  checks: SetupCheck[];
+  /** One more line, at the end. */
+  after?: ReactNode;
+} & FixProps) {
+  if (checks.length === 0 && !after) return null;
   return (
     <section aria-label={name} className="setup-group">
       <h3 className="setup-group-title small muted">{name}</h3>
@@ -205,6 +256,7 @@ function Group({
             onRun={onRun}
           />
         ))}
+        {after}
       </ul>
     </section>
   );
@@ -220,6 +272,7 @@ export function SetupList({
   onAgain,
   agents,
   onSetUpEverything,
+  onAgents,
 }: {
   report: SetupReport | null;
   checking: boolean;
@@ -228,8 +281,13 @@ export function SetupList({
   agents?: AgentId[];
   /** Whether Set up everything shows: the page's own primary button steps back while it does. */
   onSetUpEverything?: (shown: boolean) => void;
+  /** Opens the list of coding agents; absent: Settings'. */
+  onAgents?: () => void;
 }) {
+  const go = useStore((s) => s.go);
   const fix = useSetupFix(report);
+  const agentChecks = report?.checks.filter((c) => isAgentKind(c.id)) ?? [];
+  const others = report?.checks.filter((c) => !isAgentKind(c.id)) ?? [];
   const everything =
     report !== null && hasEverything(everythingPlan(report, fix.fixes, agents));
   useEffect(() => {
@@ -260,12 +318,20 @@ export function SetupList({
           />
           <Group
             name="Needed"
-            checks={report.checks.filter((c) => c.needed)}
+            checks={others.filter((c) => c.needed)}
+            after={
+              agentChecks.length > 0 && (
+                <AgentsLine
+                  checks={agentChecks}
+                  onOpen={onAgents ?? (() => go(AGENTS_IN_SETTINGS))}
+                />
+              )
+            }
             {...groupProps}
           />
           <Group
             name="Optional"
-            checks={report.checks.filter((c) => !c.needed)}
+            checks={others.filter((c) => !c.needed)}
             {...groupProps}
           />
         </>

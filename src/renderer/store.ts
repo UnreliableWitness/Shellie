@@ -178,7 +178,7 @@ export type Screen =
   /** First run: the three setup steps. */
   | { kind: 'get-started' }
   /** The Agents step as a page (from Get started; Settings shows the same section inline). */
-  | { kind: 'agents'; from: 'settings' | 'get-started' }
+  | { kind: 'agents'; from: 'get-started' }
   /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
   /** `job`: from a failed brain job's fix, or the line before a job; Continue goes back there, as Back does. */
   | { kind: 'computer'; from: 'get-started' | 'home' | 'job' }

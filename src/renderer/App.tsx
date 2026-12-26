@@ -1,4 +1,7 @@
 import type { Notice, NoticeGo } from '../shared/types';
+import { AGENTS_SECTION } from '../shared/setup';
+import { firstAgentAdded } from './components/agents/firstAgentAdded';
+import { addsFromList } from './components/setup/useSetupFix';
 import { useEffect } from 'react';
 import { api } from './api';
 import { CommandPalette } from './components/CommandPalette';
@@ -279,7 +282,16 @@ export function App() {
         }
         setConnections(connections);
       }),
-      api().on('notice', (n) => notify(n.level, n.message, noticeAction(n.go))),
+      api().on('notice', (n) => {
+        if (
+          n.go?.kind === 'settings' &&
+          n.go.section === AGENTS_SECTION &&
+          addsFromList()
+        )
+          return;
+        notify(n.level, n.message, noticeAction(n.go));
+      }),
+      api().on('setup:fixState', (st) => void firstAgentAdded(st)),
       api().on('ask:progress', ({ key, ...p }) =>
         useStore.getState().setAskProgress(key, p),
       ),

@@ -34,6 +34,29 @@ export type SetupCheck = {
 
 export type SetupReport = { checkedAt: string; checks: SetupCheck[] };
 
+/** The agents on this computer, signed in or not. */
+export const agentsHere = (r: SetupReport): AgentId[] =>
+  r.checks.flatMap((c) =>
+    isAgentKind(c.id) &&
+    c.state !== 'missing' &&
+    !(c.state === 'unknown' && c.detail === null)
+      ? [c.id]
+      : [],
+  );
+
+/**
+ * The agents on this computer that were not here before, and all that were ever seen. `known` is null on the first
+ * look: what is there then is not news. An agent that could not be looked for says nothing.
+ */
+export function newAgents(
+  r: SetupReport,
+  known: AgentId[] | null,
+): { fresh: AgentId[]; known: AgentId[] } {
+  const here = agentsHere(r);
+  const fresh = here.filter((id) => !known?.includes(id));
+  return { fresh: known ? fresh : [], known: [...(known ?? []), ...fresh] };
+}
+
 export type SetupSummary =
   | { kind: 'ok' }
   | { kind: 'fix'; ids: SetupCheckId[] }
@@ -123,6 +146,9 @@ export const SETUP_WHY: Record<
 /** How the git-missing error starts (main's `GIT_MISSING`): the renderer adds an Open setup action to it. */
 export const GIT_MISSING_START = "Git isn't installed on this computer";
 
+/** Where Settings lists the coding agents. */
+export const AGENTS_SECTION = 'user-terminals-default';
+
 /** The owner (task id) of the setup terminal: not a task. */
 export const SETUP_OWNER_ID = 'shellie-setup';
 /** The one terminal fixes run in. */
@@ -175,7 +201,12 @@ export type SetupFixState = {
 };
 
 /** One step of a fix run: a line and the way to fix it with. */
-export type SetupStep = { checkId: SetupCheckId; wayId: string };
+export type SetupStep = {
+  checkId: SetupCheckId;
+  wayId: string;
+  /** An agent's sign-in although it is signed in: another account, or one more provider for OpenCode. */
+  again?: true;
+};
 
 /** The runner's current run, or the last one's end until it is cleared: what a page opened mid-run shows. */
 export type SetupFixStatus = SetupFixState & { steps: SetupStep[] };

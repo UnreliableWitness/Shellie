@@ -3,6 +3,8 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
 import type { BotTarget } from '../../shared/botTracker';
+import { openModels } from '../../shared/agentRoles';
+import type { AgentModels } from '../../shared/taskOrder';
 import type { DefaultTerminals } from '../../shared/terminals';
 import {
   agentsFor,
@@ -60,6 +62,8 @@ export function StartAgentMenu({
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [found, setFound] = useState<AgentId[] | null>(null);
   const [defaults, setDefaults] = useState<DefaultTerminals | null>(null);
+  /** The models of the agents outside the order. */
+  const [own, setOwn] = useState<AgentModels | undefined>(undefined);
   /** The bots with why one cannot now; null until that was asked. */
   const [asked, setAsked] = useState<StartableBot[] | null>(null);
   const [room, setRoom] = useState<RoomToday | null>(null);
@@ -111,6 +115,7 @@ export function StartAgentMenu({
         if (!live) return;
         setFound(AGENT_IDS.filter((id) => detected.agents[id].found));
         setDefaults(settings.defaultTerminals);
+        setOwn(settings.agentModels);
       })
       .catch(() => {
         // Without detection every agent shows; a missing one fails in its tab.
@@ -129,7 +134,10 @@ export function StartAgentMenu({
   const leftOf = (id: AgentId): string | null => {
     const a = room?.agents.find((x) => x.id === id);
     // What it is paid from can follow from the model it opens with.
-    const model = pickedModel(room, room?.order, id);
+    const model =
+      pickedModel(room, room?.order, id) ??
+      openModels({}, room?.order, own)[id] ??
+      null;
     const paid = room && paidFrom(room, { agent: id, model });
     const words =
       a && paid ? roomWords({ ...a, ...paid }, eur, paid.limit) : null;

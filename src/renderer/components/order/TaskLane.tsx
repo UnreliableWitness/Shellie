@@ -1,44 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { type AgentId, AGENT_IDS, AGENTS } from '../../../shared/agents';
 import type { RoomToday } from '../../../shared/roomToday';
 import {
-  CLAUDE_TASK_MODELS,
   MAX_TASK_STEPS,
   stepLabel,
   taskModelName,
   type TaskStep,
-  tickedAgents,
 } from '../../../shared/taskOrder';
-import type { DefaultTerminals } from '../../../shared/terminals';
-import { api, saveSettings, tryInvoke } from '../../api';
+import { type DefaultTerminals, onlyAgent } from '../../../shared/terminals';
+import { saveSettings, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
+import {
+  modelOptions,
+  OWN_CHOICE,
+  useModelTest,
+  useTaskModels,
+} from '../models/taskModels';
 import { Lane } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
 import { taskRow } from './taskRow';
-
-/** The value of "its own choice" in the row of models. */
-const OWN = '';
-
-/** The models a task can be given, per agent; undefined while read, null when the list cannot be read. */
-function useTaskModels(
-  listed: string[] | null | undefined,
-): Partial<Record<AgentId, string[] | null>> {
-  const [codex, setCodex] = useState<string[] | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:codexModels')
-      .then(
-        (m) => live && setCodex(m),
-        () => live && setCodex(null),
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return { claude: CLAUDE_TASK_MODELS, codex, opencode: listed };
-}
 
 /** Which agent and model a new task starts on, and which take over. */
 export function TaskLane({
@@ -56,7 +37,12 @@ export function TaskLane({
   listed: string[] | null | undefined;
 }) {
   const notify = useStore((s) => s.notify);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpenCard] = useState<number | null>(null);
+  const { testing, said, forget, test } = useModelTest();
+  const setOpen = (i: number | null) => {
+    setOpenCard(i);
+    forget();
+  };
   const lists = useTaskModels(listed);
   const row = taskRow(room, ticked, real);
   const steps = row.cards.map((c) => c.step);
@@ -75,17 +61,15 @@ export function TaskLane({
     change(how, () =>
       saveSettings((fresh) => {
         const first = next?.[0]?.agent;
-        const ticks = fresh.defaultTerminals;
-        // The first one is an agent a task opens, in Settings too: it takes the place of the one that was first.
+        // The first one is the agent a task opens, on the page of the coding agents too.
         return {
           taskOrder: next,
-          ...(first && !ticks[first]
+          ...(first
             ? {
-                defaultTerminals: {
-                  ...ticks,
-                  ...(steps[0] ? { [steps[0].agent]: false } : {}),
-                  [first]: true,
-                },
+                defaultTerminals: onlyAgent(
+                  first,
+                  fresh.defaultTerminals.shell,
+                ),
               }
             : {}),
         };
@@ -94,7 +78,7 @@ export function TaskLane({
   const share = (on: boolean) =>
     change(on ? 'share' : 'in-order', () => saveSettings({ shareTasks: on }));
   const put = (i: number, step: TaskStep, how: string) =>
-    void save(
+    save(
       steps.map((s, n) => (n === i ? step : s)),
       how,
     );
@@ -110,17 +94,7 @@ export function TaskLane({
 
   const cur = open === null ? undefined : steps[open];
   const list = cur ? lists[cur.agent] : undefined;
-  const known = list ?? [];
-  const models: Option[] = cur
-    ? [
-        { value: OWN, label: 'Its own choice' },
-        // One that is not listed any more stays shown.
-        ...(cur.model && !known.includes(cur.model)
-          ? [cur.model, ...known]
-          : known
-        ).map((m) => ({ value: m, label: taskModelName(cur.agent, m) })),
-      ]
-    : [];
+  const models = cur ? modelOptions(cur.agent, list, cur.model) : [];
   const agents: Option[] = AGENT_IDS.map((id) => ({
     value: id,
     label: AGENTS[id].tab,
@@ -130,7 +104,6 @@ export function TaskLane({
         ? {}
         : { off: 'not on this computer' }),
   }));
-  const several = tickedAgents(ticked).length > 1;
   const now = row.cards[row.active];
   return (
     <Lane
@@ -171,7 +144,9 @@ export function TaskLane({
       shared={room.share}
       open={open}
       onOpen={setOpen}
-      onAdd={steps.length < MAX_TASK_STEPS ? add : undefined}
+      onAdd={
+        steps.length < MAX_TASK_STEPS && testing === null ? add : undefined
+      }
       addLabel={steps.length === 0 ? 'Add an agent' : 'Add another'}
       end={
         row.noRoom
@@ -186,12 +161,6 @@ export function TaskLane({
               : null
       }
     >
-      {several && (
-        <p className="muted small">
-          Settings opens several agents for each task, so a task moves only when
-          none of those has room.
-        </p>
-      )}
       {steps.length > 0 && (
         <p className="muted small">
           {row.own ? (
@@ -200,6 +169,7 @@ export function TaskLane({
               <button
                 type="button"
                 className="link"
+                disabled={testing !== null}
                 onClick={() => {
                   setOpen(null);
                   void save(undefined, 'automatic');
@@ -219,13 +189,16 @@ export function TaskLane({
           agents={agents}
           agent={cur.agent}
           onAgent={(a) =>
-            put(open, { agent: a as AgentId, model: null }, 'agent')
+            void put(open, { agent: a as AgentId, model: null }, 'agent')
           }
           models={models}
-          model={cur.model ?? OWN}
+          model={cur.model ?? OWN_CHOICE}
           onModel={(m) =>
-            put(open, { agent: cur.agent, model: m || null }, 'model')
+            void test(cur.agent, m, () =>
+              put(open, { agent: cur.agent, model: m || null }, 'model'),
+            )
           }
+          busy={testing !== null}
           onEarlier={
             open > 0
               ? () => {
@@ -247,6 +220,22 @@ export function TaskLane({
           }
           onClose={() => setOpen(null)}
         >
+          {(testing || said) && (
+            <p
+              role="status"
+              className={
+                testing
+                  ? 'muted small'
+                  : said?.ok
+                    ? 'text-green small'
+                    : 'text-warn small'
+              }
+            >
+              {testing
+                ? `Trying ${testing} with one short question…`
+                : said?.text}
+            </p>
+          )}
           {list === null && (
             <p className="muted small">
               {AGENTS[cur.agent].tab}&rsquo;s models could not be read, so it

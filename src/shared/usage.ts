@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { AgentTool } from './agentTools';
 import { BudgetSettingsSchema, defaultBudgetSettings } from './budget';
 import { defaultEditorPrefs, EditorPrefsSchema } from './editors';
-import { MAX_TASK_STEPS, TaskStepSchema } from './taskOrder';
+import { AGENT_IDS } from './agents';
+import { AgentModelsSchema, MAX_TASK_STEPS, TaskStepSchema } from './taskOrder';
 import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
 import { PR_SUMMARY_MODELS } from './prDraft';
 import { THEMES } from './theme';
@@ -140,6 +141,10 @@ export const AppSettingsSchema = z.object({
     .max(MAX_TASK_STEPS)
     .optional()
     .catch(undefined),
+  /** The model of an agent outside that order, for when a person picks it at Start. */
+  agentModels: AgentModelsSchema.optional().catch(undefined),
+  /** The agents that were seen on this computer: one that is not in it is new, and said once. */
+  agentsKnown: z.array(z.enum(AGENT_IDS)).optional().catch(undefined),
   /** Budgets a person let unattended work pass: the first day of the period it holds for. */
   budgetGoOn: z
     .object({
@@ -162,7 +167,7 @@ export const AppSettingsSchema = z.object({
   terminalsOnQuit: z.enum(['ask', 'keep', 'stop']).default('ask'),
   /** Which editor Open in editor uses, globally and per repo. */
   editor: EditorPrefsSchema.default(defaultEditorPrefs()),
-  /** The tabs Start opens and New task pre-ticks (Settings > Terminals and agents). */
+  /** The agent and the shell a new task opens (Settings > Coding agents). One agent: `oneAgent` sees to it on load. */
   defaultTerminals: DefaultTerminalsSchema.default(defaultTerminals()),
   /** Secrets: how long a task stays on Production before Shellie puts it back on Development. */
   secrets: z

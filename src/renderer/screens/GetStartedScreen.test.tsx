@@ -649,7 +649,7 @@ describe('Agents step page', () => {
     const { tracked } = installFakeApi();
     render(<Shell />);
     expect(screen.getByRole('list', { name: 'Setup steps' })).toBeTruthy();
-    await screen.findByRole('checkbox', { name: 'Claude Code' });
+    await screen.findByRole('listitem', { name: 'Claude Code' });
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',

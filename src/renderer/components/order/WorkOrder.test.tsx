@@ -252,17 +252,17 @@ it('gives a bot its second, and the Implementer none; a bot held for another rea
   expect(lit(wiki)).toBeNull();
 });
 
-it('leaves the other agents Settings opens ticked', async () => {
-  const defaultTerminals = {
-    ...defaultSettings().defaultTerminals,
-    codex: true,
-  };
-  const api = show({ settings: { defaultTerminals } });
+it('keeps a model only when it answers', async () => {
+  const api = show({
+    api: { 'agents:testModel': () => ({ ok: false, message: 'Not yours.' }) },
+  });
   const l = await lane('Tasks');
   await userEvent.click(inLane(l, /^Tasks, 1/));
   await userEvent.click(inLane(l, 'Opus'));
-  await waitFor(() => expect(api.saved().taskOrder?.[0]).toEqual(OPUS));
-  expect(api.saved().defaultTerminals).toEqual(defaultTerminals);
+  expect(
+    await within(l).findByText('Not changed. Opus was tried: Not yours.'),
+  ).toBeInTheDocument();
+  expect(api.saved().taskOrder).toBeUndefined();
 });
 
 it('keeps who Shellie would take in a row that is changed during a try', async () => {

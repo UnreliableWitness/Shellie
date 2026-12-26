@@ -1,0 +1,193 @@
+/* Coding agents: where new tasks go, and a row per agent with what it does. */
+.agents {
+  display: grid;
+  gap: 14px;
+}
+.agents p {
+  margin: 0;
+}
+.agents-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.agents-line {
+  flex: 1 1 320px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.agents-line > ol {
+  display: contents;
+  list-style: none;
+}
+.agents-line li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.agents-line li:first-child {
+  font-weight: 600;
+}
+.agent-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.agents-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agents-more {
+  margin: 4px 0 8px;
+  font-weight: 600;
+}
+.agent {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.agents-list.is-quiet > .agent:not(.is-open) {
+  background: none;
+}
+.agent.is-open {
+  border-color: var(--line-strong);
+}
+.agent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+.is-quiet .agent-head {
+  padding-block: 8px;
+}
+.agent-name {
+  flex: 1 1 180px;
+}
+.agent-name > h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.agent-does {
+  flex: 2 1 240px;
+}
+.agent-head > .btn {
+  min-width: 88px;
+}
+.agent-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0 16px 16px;
+  list-style: none;
+}
+.agent-step {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.agent-step.is-now {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+}
+.agent-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-edit {
+  display: grid;
+  gap: 14px;
+  padding: 4px 16px 16px;
+}
+.agent-fact {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 4px 16px;
+}
+.agent-model {
+  display: grid;
+  gap: 6px;
+}
+.agent-model .order-choice {
+  position: relative;
+  padding-left: 136px;
+}
+.agent-model .order-choice > :first-child {
+  position: absolute;
+  top: 7px;
+  left: 0;
+}
+.agent-model > p {
+  padding-left: 136px;
+}
+.agent-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.agent-role {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.agent-role:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.agent-role[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--bg-selected);
+}
+.agent-role:disabled {
+  border-style: dashed;
+}
+.agent-role:disabled > strong {
+  color: var(--muted);
+}
+.agent-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.agent-foot > :last-child {
+  margin-left: auto;
+}
+.agent > .setup-terminal {
+  margin: 0 16px 16px;
+}
+@media (max-width: 700px) {
+  .agent-fact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-model .order-choice,
+  .agent-model > p {
+    padding-left: 0;
+  }
+  .agent-model .order-choice > :first-child {
+    position: static;
+    width: 100%;
+  }
+}

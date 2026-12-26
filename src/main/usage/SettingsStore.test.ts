@@ -56,6 +56,29 @@ describe('SettingsStore', () => {
     priceBook.set({ own: [], usdToEur: 0.92 });
   });
 
+  it('of several ticked agents, the one that got the task stays', async () => {
+    const f = file();
+    writeFileSync(
+      f,
+      JSON.stringify({
+        version: 1,
+        receiverPort: 4319,
+        defaultTerminals: { claude: true, opencode: true, shell: false },
+        taskOrder: [{ agent: 'opencode', model: null }],
+      }),
+    );
+    await new SettingsStore(f).load();
+    const again = new SettingsStore(f);
+    await again.load();
+    expect(again.get().defaultTerminals).toEqual({
+      claude: false,
+      copilot: false,
+      opencode: true,
+      codex: false,
+      shell: false,
+    });
+  });
+
   it('the prices a person set reach the price book on load and on save', async () => {
     const f = file();
     writeFileSync(f, JSON.stringify({ version: 1, receiverPort: 4319 }));

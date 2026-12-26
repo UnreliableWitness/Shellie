@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 export type Option = {
   value: string;
@@ -10,41 +10,59 @@ export type Option = {
 /** More than this many do not fit in a row of buttons. */
 const MAX_BUTTONS = 10;
 
-function Choice({
-  label,
-  options,
-  value,
-  busy,
-  onPick,
-}: {
+type ChoiceProps = {
   label: string;
   options: Option[];
   value: string | null;
   busy: boolean;
   onPick: (value: string) => void;
-}) {
+};
+
+/** A long list. A pick asks the model a question, so walking the list with the arrow keys must not pick each one. */
+function LongChoice({ label, options, value, busy, onPick }: ChoiceProps) {
+  const id = useId();
+  const [draft, setDraft] = useState(value);
+  return (
+    <div className="order-choice">
+      <label className="muted" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        id={id}
+        className="field"
+        value={draft ?? ''}
+        disabled={busy}
+        onChange={(e) => setDraft(e.target.value)}
+      >
+        {value === null && (
+          <option value="" disabled>
+            Choose a model
+          </option>
+        )}
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {draft !== null && draft !== value && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => onPick(draft)}
+        >
+          Use this one
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Choice({ label, options, value, busy, onPick }: ChoiceProps) {
   if (options.length > MAX_BUTTONS)
     return (
-      <label className="order-choice">
-        <span className="muted">{label}</span>
-        <select
-          className="field"
-          value={value ?? ''}
-          disabled={busy}
-          onChange={(e) => onPick(e.target.value)}
-        >
-          {value === null && (
-            <option value="" disabled>
-              Choose a model
-            </option>
-          )}
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <LongChoice key={value} {...{ label, options, value, busy, onPick }} />
     );
   return (
     <div className="order-choice" role="group" aria-label={label}>
