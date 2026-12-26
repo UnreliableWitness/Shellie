@@ -29,6 +29,6 @@ afterwards, and decided: the bot works exactly as they would, by the ways in the
 ## Known gaps
 
 - These are instructions, not a lock: the builder has a terminal with the person's sign-ins.
-- It has no MCP servers, unlike a person's tab, so a step that needs one cannot be done.
+- It had no MCP servers here; it has since `2026-12-26-implementer-mcp-servers.md`.
 - A route the bot found by itself is still learned only when all of it was local work.
 - Secrets that Shellie stores for a project do not reach tests, in a person's tab neither.

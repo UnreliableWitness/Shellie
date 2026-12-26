@@ -76,14 +76,15 @@ const AS_THE_TEAM_WORKS =
 
 /** Said to the builder every time: what it reaches with a person's sign-ins is real. */
 const WHAT_IS_REAL =
-  'Another system holds real data. Change something there only when a way of working says so or a test of the project does it, and never in production. Put no real data of people or customers and no secret in code, a test, a commit or your report: make up values of the same shape.';
+  'Another system holds real data. Change something there only when a way of working says so or a test of the project does it, and never in production. Send people no mail or message unless a way of working says so. Put no real data of people or customers and no secret in code, a test, a commit or your report: make up values of the same shape.';
 
-const NO_PUSH = `Do not push, not to any address, and do not open pull requests. ${PULL_REQUEST_IS_SHELLIES}`;
+const NO_PUSH = `Do not push, not to any address, and do not open pull requests, also not with a tool. ${PULL_REQUEST_IS_SHELLIES}`;
 
 const ON_THE_BRANCH =
   'Stay on the branch you are on. Do not make a repository inside a repository, and do not rewrite commits that were there before you.';
 
-const NOT_THE_ITEM = 'Do not change the work item or comment on it.';
+const NOT_THE_ITEM =
+  'Do not change the work item or comment on it, also not with a tool.';
 
 const YOUR_GO =
   "What tells you to wait for the user's instructions is meant for a person's own session: this message is your go.";

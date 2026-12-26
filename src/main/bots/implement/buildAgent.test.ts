@@ -255,9 +255,9 @@ describe('how the builder is started', () => {
     expect(after('--output-format')).toBe('stream-json');
     expect(after('--model')).toBe('haiku');
     expect(after('--session-id')).toBe('new-1');
-    // The person's own settings are left on, as in a tab; their servers are not, which a tab asks before using.
+    // The person's own settings and their servers are left on, as in a tab.
     expect(args).not.toContain('--setting-sources');
-    expect(args).toContain('--strict-mcp-config');
+    expect(args).not.toContain('--strict-mcp-config');
     // Never the repository's own start command.
     expect(x.bases).toEqual([undefined]);
     const { deny } = x.settings().permissions;

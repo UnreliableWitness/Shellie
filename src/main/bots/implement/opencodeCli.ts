@@ -94,11 +94,12 @@ const bothWays = (cwd: string, files: string[]) =>
 const allIn = (folders: string[]) =>
   folders.flatMap((f) => [`${f}/*`, `${f}/**`]);
 
-function builderRules(o: Folders): Rules {
+function builderRules(o: Folders, servers: Rules): Rules {
   const secrets = each(bothWays(o.cwd, o.secrets), 'deny');
   const others = o.worktrees.filter((w) => !sameFolder(w, o.cwd));
   return {
     '*': 'deny',
+    ...servers,
     ...LOOKS,
     ...(each(['todowrite', 'webfetch', 'websearch'], 'allow') as Rules),
     read: { '*': 'allow', ...secrets },
@@ -129,6 +130,23 @@ function builderRules(o: Folders): Rules {
     task: { '*': 'deny', [HELPER]: 'allow' },
   };
 }
+
+/** The servers of the person, each that is a program with the environment a command gets: it looks there for its settings. */
+const withEnvironment = (
+  servers: Record<string, unknown>,
+  env: Record<string, string>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(servers).map(([name, s]) => {
+      const server = obj(s);
+      return [
+        name,
+        Array.isArray(server?.command)
+          ? { ...server, environment: { ...env, ...obj(server.environment) } }
+          : s,
+      ];
+    }),
+  );
 
 function reviewerRules(o: Folders, looks: boolean): Rules {
   return {
@@ -437,7 +455,12 @@ export function opencodeCli(d: {
     // A folder of its own to OpenCode: else it looks for a repository in the folders above.
     if (!builds) await d.git.run(o.work, ['init', '-q', '--template=']);
 
-    const provider = await providerSettings(d.env);
+    const provider = await providerSettings(
+      d.env,
+      undefined,
+      builds ? cwd : null,
+    );
+    const { servers, rules: serverRules } = provider.mcp;
     const secrets = [
       ...given.secrets,
       `${home}/**`,
@@ -455,8 +478,8 @@ export function opencodeCli(d: {
     const noPush = pushNowhere(await d.remotes(o.task), d.env);
     const rules: Record<string, Rules> = builds
       ? {
-          [BUILDER]: builderRules(folders),
-          [HELPER]: { ...builderRules(folders), task: 'deny' },
+          [BUILDER]: builderRules(folders, serverRules),
+          [HELPER]: { ...builderRules(folders, serverRules), task: 'deny' },
         }
       : { [REVIEWER]: reviewerRules(folders, look !== undefined) };
     const guard: GuardOptions = {
@@ -515,7 +538,9 @@ export function opencodeCli(d: {
       plugin: [plugin],
       ...(look
         ? { mcp: { [LOOK_SERVER]: { type: 'remote', ...look, oauth: false } } }
-        : {}),
+        : builds
+          ? { mcp: withEnvironment(servers, guard.commandEnv) }
+          : {}),
       instructions,
       // Nothing is allowed here: the guard puts the rules in.
       permission: deny,

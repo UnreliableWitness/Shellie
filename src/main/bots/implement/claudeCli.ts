@@ -303,9 +303,8 @@ export function claudeCli(d: {
     const start = d.launch.build(o.task, def, prepared, {
       resume: o.resume !== null,
       claude: {
-        // No MCP servers: a tab asks before it uses a tool of one. This agent would not, and the person's servers
-        // can write to the tracker and send mail.
-        flags: [...headless(model, 'bypassPermissions'), '--strict-mcp-config'],
+        // With the MCP servers of the person and the project, as a tab has them: it works as the person does.
+        flags: headless(model, 'bypassPermissions'),
         deny: BUILDER_DENY,
         start: START,
         env: { ...noPush, ...(o.practising ? NO_ACTIVE_TIME : {}) },
