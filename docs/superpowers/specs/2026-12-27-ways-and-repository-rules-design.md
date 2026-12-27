@@ -1,6 +1,6 @@
 # One home per habit: ways of working and a repository's own rules
 
-Status: draft, waits for the owner's yes.
+Status: approved by the owner on 2026-12-27 ("Ok"), with approach 1.
 
 ## Why
 
