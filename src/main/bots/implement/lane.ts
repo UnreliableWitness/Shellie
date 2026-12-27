@@ -965,10 +965,11 @@ export function createLane(d: LaneDeps) {
      */
     whyNotDisconnect: async (project: string): Promise<string | null> => {
       const b = builds.current();
-      const first =
-        'Take the task over and keep it, or let go of the item, first.';
+      // While the task is made there is no Take over.
+      const first = (x: Build) =>
+        `${x.step === 'task' ? 'Keep the task' : 'Take the task over and keep it'}, or let go of the item, first.`;
       if (b?.project === project)
-        return `The Implementer has not finished its build of #${b.item.itemId} ${b.item.title} in this project. ${first}`;
+        return `The Implementer has not finished its build of #${b.item.itemId} ${b.item.title} in this project. ${first(b)}`;
       // Built and waiting for the person: nobody could open its pull requests any more, and it holds its item.
       const ready = builds
         .all(project)
@@ -981,7 +982,7 @@ export function createLane(d: LaneDeps) {
         await right(project).catch(() => undefined);
       const held = ends.silentIn(project);
       return held
-        ? `The Implementer is stuck on #${held.item.itemId} ${held.item.title} in this project, and still holds the item. ${first}`
+        ? `The Implementer is stuck on #${held.item.itemId} ${held.item.title} in this project, and still holds the item. ${first(held)}`
         : null;
     },
     /** Whether the build works in this repository: it is not removed or moved meanwhile. */

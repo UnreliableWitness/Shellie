@@ -920,6 +920,18 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(await s.lane.whyNotDisconnect('c2')).toBeNull();
   });
 
+  it('names the button there is while the task is made: Keep the task', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    await s.builds.save({ ...s.builds.get('b1')!, step: 'task' });
+    expect(await s.lane.whyNotDisconnect(P)).toMatch(
+      /#7 Item 7.*project\. Keep the task, or let go of the item, first\.$/,
+    );
+    await s.lane.quit();
+  });
+
   it('keeps the connection of a build that waits for its pull request, until it is let go of', async () => {
     const s = await shellie();
     await s.give();
