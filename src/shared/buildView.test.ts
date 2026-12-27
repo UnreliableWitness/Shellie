@@ -974,6 +974,20 @@ it('says how the tab of a take over goes on', () => {
   expect(view({ ...b, state: 'opened' }).tabNote).toBeNull();
 });
 
+it('says that the tab has a conversation of its own when the bot’s is not there, or was not when it opened', () => {
+  const b = { state: 'ready' as const, rounds: [aRound({ session: 's1' })] };
+  const GOES_ON = expect.stringContaining('goes on in the bot’s conversation');
+  const NEW = 'The tab starts a new conversation.';
+  expect(view(b).tabNote).toEqual(GOES_ON);
+  expect(view(b, { sessionGone: true }).tabNote).toBe(NEW);
+  const tabs = (...own: boolean[]) => ({
+    ...b,
+    steers: [aSteer({ tabs: own.map((x, i) => ({ id: `t${i}`, own: x })) })],
+  });
+  expect(view(tabs(false)).tabNote).toEqual(GOES_ON);
+  expect(view(tabs(false, true)).tabNote).toBe(NEW);
+});
+
 it('shows the comment and the tags only of a build that wrote them', () => {
   const stuck = {
     state: 'stuck' as const,

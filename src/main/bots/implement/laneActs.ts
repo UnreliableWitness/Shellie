@@ -13,6 +13,7 @@ import {
   isEnded,
   personHas,
   type Build,
+  type Steer,
 } from '../../../shared/botBuild';
 import {
   BUILD_REFUSALS,
@@ -213,6 +214,27 @@ export function createLaneActs(core: LaneCore) {
         (b) =>
           holdsLane(b) && b.step === 'task' ? BUILD_REFUSALS.making : null,
       ),
+
+    /** Remembers a terminal that was opened for a person who has the build: Hand back closes it. */
+    tabOpened: (
+      id: string,
+      tab: NonNullable<Steer['tabs']>[number],
+    ): Promise<void> =>
+      alone(id, async () => {
+        const b = builds.get(id);
+        if (!b || !personHas(b)) return;
+        await builds.save({
+          ...b,
+          steers: b.steers?.map((s) =>
+            s.until === null
+              ? {
+                  ...s,
+                  tabs: [...(s.tabs ?? []).filter((t) => t.id !== tab.id), tab],
+                }
+              : s,
+          ),
+        });
+      }),
 
     /**
      * The bot goes on with a build that a person had, by what they said and changed. `asWas`: that is nothing, so it is

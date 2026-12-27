@@ -418,6 +418,14 @@ const SteerSchema = z.object({
   }),
   /** The task as it was at the take over; null when that cannot be told. */
   left: z.array(TidyLeftSchema).nullable(),
+  /**
+   * The terminals that were opened for it, the last one last. `own`: with a conversation of its own, as the bot had none
+   * to go on in. By their id: OpenCode does not say which conversation it began.
+   */
+  tabs: z
+    .array(z.object({ id: z.string(), own: z.boolean() }))
+    .optional()
+    .catch(undefined),
   /** What the person wrote when they handed it back, in their own words. */
   note: z.string().nullable(),
   /** What the person committed, as "repo: subject", and the files they changed, as "repo/path"; not all of many. */

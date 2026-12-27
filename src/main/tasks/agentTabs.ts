@@ -7,7 +7,7 @@ import type { TaskServices } from './taskServices';
 /** How long closing the tab of a build waits for its process. */
 const CLOSE_TAB_MS = 30_000;
 const TAB_STAYS =
-  'The terminal could not be closed. Close it, and hand it back again.';
+  'The terminal could not be closed. Close it, and hand it back again. If that does not help, start Shellie again.';
 
 type Deps = {
   terminals: Pick<TerminalManager, 'endFully'>;
@@ -60,15 +60,18 @@ export function createAgentTabs(d: Deps) {
   const closeAgentTab: TaskServices['closeAgentTab'] = async (
     taskId,
     session,
+    also = [],
   ) => {
     const tabs = d.tabsOf(taskId);
     if (!tabs) throw new Error(`Unknown task ${taskId}`);
-    const listed = tabs.filter((t) => t.sessionId === session);
+    const listed = tabs.filter(
+      (t) => also.includes(t.id) || t.sessionId === session,
+    );
     // Also one that the person closed a moment ago: its process may not be gone yet.
     const before = [...here].flatMap(([id, t]) =>
       t.taskId === taskId && t.session === session ? [id] : [],
     );
-    const ids = [...new Set([...listed.map((t) => t.id), ...before])];
+    const ids = [...new Set([...listed.map((t) => t.id), ...before, ...also])];
     for (const id of ids) closed.add(id);
     const gone = await Promise.all(
       ids.map((id) => d.terminals.endFully(id, CLOSE_TAB_MS)),

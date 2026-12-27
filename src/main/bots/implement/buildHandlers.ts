@@ -196,11 +196,22 @@ export function createBuildHandlers(d: Deps) {
     ...(d.folders?.() ?? []),
   ];
 
+  /** The terminals that were opened for the person who has it. */
+  const tabsOf = (b: Build): string[] =>
+    (personHas(b)?.tabs ?? []).map((t) => t.id);
+  /** Asked for what still can get a tab: it looks on the disk. */
+  const isSessionGone = (b: Build): boolean => {
+    const session = lastSession(b);
+    if (session === null || !d.sessionExists) return false;
+    return (isOpenBuild(b) || isKept(b)) && !d.sessionExists(session);
+  };
+
   const factsOf = (lane: Lane, b: Build): BuildFacts => {
     const now = lane.state();
     const isCurrent = now.current?.id === b.id;
     const task = taskOf(b);
     const session = lastSession(b);
+    const tabs = tabsOf(b);
     const owed = now.owed.find((o) => o.id === b.id);
     return {
       going: isCurrent && now.going,
@@ -227,16 +238,17 @@ export function createBuildHandlers(d: Deps) {
         (r) => r.until === null && r.build === b.id,
       ),
       working:
-        session !== null &&
-        (task?.terminals.some(
-          (t) => t.sessionId === session && d.tabWorking?.(t.id) === true,
-        ) ??
-          false),
+        task?.terminals.some(
+          (t) =>
+            ((session !== null && t.sessionId === session) ||
+              tabs.includes(t.id)) &&
+            d.tabWorking?.(t.id) === true,
+        ) ?? false,
       forgotten: now.forgotten.includes(b.id),
     };
   };
   const viewOf = (lane: Lane, b: Build): BuildView =>
-    buildView(b, factsOf(lane, b));
+    buildView(b, { ...factsOf(lane, b), sessionGone: isSessionGone(b) });
 
   const viewsOf = (project: string): BuildView[] => {
     const lane = d.lane();
@@ -506,10 +518,16 @@ export function createBuildHandlers(d: Deps) {
   ): Promise<BuildTakenOver> => {
     const goesOn = session !== null && d.sessionExists?.(session) === true;
     const taken = { ok: true as const, taskId };
-    // No conversation of the bot to go on in: the one the first press began is the one to show.
+    const now = find(b.project, b.id) ?? b;
+    const has = personHas(now);
+    // No conversation of the bot to go on in: the one the first press began is the one to show, and none that the
+    // person opened for themselves. A build that was kept before that was remembered has the last one of its agent.
+    const ids = (has ?? now.steers?.at(-1))?.tabs?.map((t) => t.id);
     const there =
       isAgain && !goesOn
-        ? taskOf(b)?.terminals.findLast((t) => t.kind === b.agent)
+        ? taskOf(b)?.terminals.findLast((t) =>
+            ids || has ? ids?.includes(t.id) : t.kind === b.agent,
+          )
         : undefined;
     if (there)
       return { ...taken, terminalId: there.id, goesOn, tabError: null };
@@ -520,6 +538,7 @@ export function createBuildHandlers(d: Deps) {
         b.agent === 'opencode'
           ? await d.openOpencode(taskId, goesOn ? session : null, b.model)
           : await d.openClaude(taskId, goesOn ? session : null);
+      if (has) await d.lane()?.tabOpened(b.id, { id: tab.id, own: !goesOn });
       return { ...taken, terminalId: tab.id, goesOn, tabError: null };
     } catch (e) {
       return {
@@ -584,19 +603,22 @@ export function createBuildHandlers(d: Deps) {
     return act(project, buildId, 'handBack', async (lane, b) => {
       const taskId = taskOf(b)?.id;
       const session = lastSession(b);
-      const since = personHas(b)?.from;
-      // With a conversation of its own in the tab, nobody knows what was said there.
+      const has = personHas(b);
+      const since = has?.from;
+      const tabs = tabsOf(b);
+      // In a conversation of its own the bot does not hear what was said, so it never counts as nothing.
+      const isOwn = has?.tabs?.some((t) => t.own) === true;
       const wrote = async () =>
-        taskId && session && since && d.wroteSince
+        taskId && !isOwn && session && since && d.wroteSince
           ? d.wroteSince(taskId, session, Date.parse(since)).catch(() => null)
           : null;
       return lane.handBack(buildId, {
         note: note || null,
         wrote,
         closeTabs: async () => {
-          if (!taskId || !session) return;
+          if (!taskId || (!session && tabs.length === 0)) return;
           if (!d.closeAgentTab) throw new Error(BOT_REFUSALS.notStarted);
-          await d.closeAgentTab(taskId, session);
+          await d.closeAgentTab(taskId, session, tabs);
         },
       });
     });

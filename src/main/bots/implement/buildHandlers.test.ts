@@ -20,6 +20,7 @@ import {
   BUILD_REFUSALS,
   FOLLOW_MS,
   type BotWork,
+  NEW_CONVERSATION,
 } from '../../../shared/buildView';
 import type { Connection, Repo, Workspace } from '../../../shared/types';
 import { aBuild, aRound, aSteer } from '../../test-helpers/build';
@@ -43,7 +44,7 @@ let lines: BuildLiveChange[];
 let botsDir: string;
 let logs: Record<string, string>;
 let lane: Record<
-  (typeof ACTS)[number] | 'stopBuild' | 'handBack' | 'keep',
+  (typeof ACTS)[number] | 'stopBuild' | 'handBack' | 'keep' | 'tabOpened',
   ReturnType<typeof vi.fn>
 >;
 
@@ -154,6 +155,7 @@ beforeEach(() => {
     tryAgain: vi.fn(ok),
     letGo: vi.fn(async () => ({ ok: true, taskStays: false })),
     goOn: vi.fn(ok),
+    tabOpened: vi.fn(async () => undefined),
   };
 });
 
@@ -546,9 +548,92 @@ describe('a build a person has', () => {
       closeTabs: expect.any(Function),
     });
     const looked = `wrote t1 kept ${Date.parse(FROM)}`;
-    expect(order).toEqual(['lane', looked, 'closed t1 kept', looked]);
+    expect(order).toEqual(['lane', looked, 'closed t1 kept ', looked]);
     await handlers['build:handBack'](P, 'b1', ' \n ');
     expect(lane.handBack.mock.lastCall?.[1].note).toBeNull();
+  });
+
+  describe('without a conversation of the bot to go on in', () => {
+    /** A tab of the person's own, and the one Take over opened. */
+    const TABS = [
+      { id: 'mine', kind: 'claude' as const, label: 'Claude Code' },
+      { id: 'its', kind: 'claude' as const, label: 'Claude Code' },
+      { id: 'mine2', kind: 'claude' as const, label: 'Claude Code' },
+    ];
+    const own = aSteer({ from: FROM, tabs: [{ id: 'its', own: true }] });
+    const withTabs = (over: Parameters<typeof make>[0] = {}) =>
+      make({ tasks: () => [{ ...TASK, terminals: TABS }], ...over });
+
+    it('the tab that Take over opens is remembered as one of its own', async () => {
+      given({ state: 'running', rounds: [] }, true);
+      lane.takeOver.mockImplementation(async () => {
+        had({ rounds: [] });
+        return { ok: true, taskId: 't1', session: null };
+      });
+      const { handlers } = make();
+      expect(await handlers['build:takeOver'](P, 'b1')).toMatchObject({
+        terminalId: 'tab1',
+        goesOn: false,
+      });
+      expect(lane.tabOpened).toHaveBeenCalledWith('b1', {
+        id: 'tab1',
+        own: true,
+      });
+    });
+
+    it('shows that tab again, never one of the person’s, and opens another when it is closed', async () => {
+      had({ rounds: [], steers: [own] });
+      lane.takeOver.mockResolvedValue({
+        ok: true,
+        taskId: 't1',
+        session: null,
+      });
+      expect(
+        await withTabs().handlers['build:takeOver'](P, 'b1'),
+      ).toMatchObject({ terminalId: 'its' });
+      const closed = [{ ...TASK, terminals: [TABS[0]!] }];
+      expect(
+        await withTabs({ tasks: () => closed }).handlers['build:takeOver'](
+          P,
+          'b1',
+        ),
+      ).toMatchObject({ terminalId: 'tab1' });
+      expect(order).toEqual(['tab null']);
+    });
+
+    it.each([
+      ['there never was one', [], null],
+      ['it is gone', [aRound({ session: 'lost' })], 'lost'],
+    ])(
+      'its tab is closed, seen to work, and never taken for untouched: %s',
+      async (_, rounds, session) => {
+        had({ rounds, steers: [own] });
+        const closeAgentTab = vi.fn(async () => undefined);
+        const working = new Set(['mine', 'mine2']);
+        const { handlers, viewsOf } = withTabs({
+          closeAgentTab,
+          wroteSince: async () => false,
+          tabWorking: (id) => working.has(id),
+        });
+        expect(viewsOf(P)[0]).toMatchObject({
+          tabNote: NEW_CONVERSATION,
+          has: { working: false },
+        });
+        working.add('its');
+        expect(viewsOf(P)[0]?.has?.working).toBe(true);
+        lane.handBack.mockImplementation(async (_id, o) => {
+          expect(await o.wrote()).toBeNull();
+          await o.closeTabs();
+          return { ok: true, asWas: false };
+        });
+        expect(await handlers['build:handBack'](P, 'b1', '')).toMatchObject({
+          ok: true,
+        });
+        expect(closeAgentTab).toHaveBeenCalledExactlyOnceWith('t1', session, [
+          'its',
+        ]);
+      },
+    );
   });
 
   it('refuses a note that is too long, before anything is asked', async () => {

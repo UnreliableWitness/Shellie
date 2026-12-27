@@ -17,7 +17,7 @@ vi.mock('node:fs', async (original) => {
 });
 
 const CLOSE =
-  'The terminal could not be closed. Close it, and hand it back again.';
+  'The terminal could not be closed. Close it, and hand it back again. If that does not help, start Shellie again.';
 
 async function setup() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-tab-'));
@@ -105,6 +105,19 @@ describe('closeAgentTab', () => {
     });
     await s.services.closeAgentTab(s.id, 'never');
     expect(s.tabs()).toEqual([other]);
+  });
+
+  it('ends the tabs it is given too, with a conversation of their own or none that is known', async () => {
+    const s = await setup();
+    const mine = await s.services.openClaude(s.id, null);
+    const its = await s.services.openClaude(s.id, null);
+    const open = await s.services.openOpencode(s.id, null, 'opencode/x');
+    expect(open.sessionId).toBeUndefined();
+    await s.services.closeAgentTab(s.id, null, [its.id, open.id, 'gone']);
+    expect(s.tabs()).toEqual([mine]);
+    expect(s.terminals.has(its.id)).toBe(false);
+    expect(s.terminals.has(open.id)).toBe(false);
+    expect(s.terminals.isRunning(mine.id)).toBe(true);
   });
 
   it('says no when its process stays, keeps the tab on the task, and can be asked again', async () => {

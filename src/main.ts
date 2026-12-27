@@ -2519,9 +2519,9 @@ async function boot(): Promise<void> {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
         return taskServices.openOpencode(taskId, session, model);
       },
-      closeAgentTab: async (taskId, session) => {
+      closeAgentTab: async (taskId, session, also) => {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
-        return taskServices.closeAgentTab(taskId, session);
+        return taskServices.closeAgentTab(taskId, session, also);
       },
       wroteSince: async (taskId, session, at) =>
         taskServices?.wroteSince(taskId, session, at) ?? null,

@@ -31,10 +31,14 @@ export type TaskServices = {
     model: string,
   ) => Promise<TerminalDef>;
   /**
-   * Closes the task's tabs that have this conversation, for good. Resolves once their processes are gone, and throws,
+   * Closes the task's tabs that have this conversation, and those in `also` by their id, for good. Resolves once their processes are gone, and throws,
    * in words for the person, when one is still there after a while: the tab then stays on the task.
    */
-  closeAgentTab: (taskId: string, session: string) => Promise<void>;
+  closeAgentTab: (
+    taskId: string,
+    session: string | null,
+    also?: readonly string[],
+  ) => Promise<void>;
   /**
    * Whether anybody wrote in this conversation after `at` (epoch ms), or in another one that its tab went on with, as
    * after `/clear`. Null when that cannot be told.

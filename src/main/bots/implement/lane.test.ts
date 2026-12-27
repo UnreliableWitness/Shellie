@@ -2695,6 +2695,25 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       });
     });
 
+    it('remembers the tabs that were opened for it, also after a restart', async () => {
+      const { s } = await taken('ready');
+      await s.lane.tabOpened('b1', { id: 'tab1', own: true });
+      await s.lane.tabOpened('b1', { id: 'tab2', own: false });
+      await s.lane.tabOpened('b1', { id: 'tab2', own: false });
+      const tabs = [
+        { id: 'tab1', own: true },
+        { id: 'tab2', own: false },
+      ];
+      expect(personHas(one(s))?.tabs).toEqual(tabs);
+      const read = new BuildStore(root);
+      await read.load();
+      expect(personHas(read.get('b1')!)?.tabs).toEqual(tabs);
+      await s.lane.handBack('b1', back({ note: 'Go on.' }));
+      const after = one(s).steers;
+      await s.lane.tabOpened('b1', { id: 'tab3', own: true });
+      expect(one(s).steers?.at(-1)?.tabs).toEqual(after?.at(-1)?.tabs);
+    });
+
     describe('handed back as it was', () => {
       it.each(['ready', 'stuck'] as const)(
         '%s stays that, with the same rounds and no agent',
