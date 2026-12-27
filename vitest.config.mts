@@ -15,6 +15,7 @@ const retry =
 export default defineConfig({
   test: {
     passWithNoTests: true,
+    globalSetup: ['./tools/ci/ownTemp.mjs'],
     // CI's parts (--shard) split by measured time, longest files first (tools/ci/shards.mjs)
     sequence: { sequencer: TimedSequencer },
     projects: [
