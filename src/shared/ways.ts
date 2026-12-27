@@ -573,8 +573,20 @@ const AgainstSchema = z.object({
   /** By its path in the repository. */
   file: z.string(),
   quote: z.string(),
+  /** sha256 of the rule's text at that time: with other words it is asked again. */
+  rule: z.string(),
 });
 export type Against = z.infer<typeof AgainstSchema>;
+
+/** What a person said of a way and a rule that say the opposite: which of them is right, or both, in different cases. */
+export const SettledPairSchema = z.object({
+  page: z.string(),
+  repoId: z.string(),
+  file: z.string(),
+  rule: z.string(),
+  answer: z.enum(['rule', 'way', 'both']),
+});
+export type SettledPair = z.infer<typeof SettledPairSchema>;
 
 const StagedWaySchema = z.object({
   id: z.string(),

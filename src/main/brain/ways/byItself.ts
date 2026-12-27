@@ -25,6 +25,8 @@ function verdictOf(
   o: { shared: boolean; good: ReadonlySet<string> },
 ): Verdict {
   if (r.lost || r.kind === 'again' || r.kind === 'moments') return 'go';
+  // Which of them is right is a person's to say.
+  if (r.against.length) return 'ask';
   const page = pages.get(r.page ?? '');
   if (page && stays(page)) return 'ask';
   if (r.kind === 'merge') return 'go';

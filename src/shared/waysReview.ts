@@ -1,4 +1,5 @@
 import {
+  type Against,
   canMerge,
   momentProposed,
   type Staged,
@@ -46,6 +47,8 @@ export type ReviewRow = {
   weekly: boolean;
   /** Whose agent took this route by itself, in work that was accepted; null for one a person asked for. */
   own: 'person' | 'bot' | null;
+  /** The rules of repositories that say the opposite; none for most. */
+  against: Against[];
 };
 type Work = { work: string; title: string };
 type Way = Pick<
@@ -133,6 +136,7 @@ export function reviewRows(
         byReviewer: !!root.byReviewer,
         weekly: false,
         own: root.own ? (root.ownBy ?? 'person') : null,
+        against: root.against ?? [],
       };
       rows.set(key, row);
       row.ids.push(w.id);

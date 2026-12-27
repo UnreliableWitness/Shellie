@@ -31,7 +31,7 @@ import {
   isLocalCommand,
   isLocalRun,
 } from './localWork';
-import type { ShownRule } from './shownRules';
+import { ruleHash, type ShownRule } from './shownRules';
 import { hasRealValue, isReadCommand, isReadRun } from './outsideReads';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
@@ -586,6 +586,7 @@ function besideRules(
             repo: rule.repo,
             file: rule.file,
             quote: words,
+            rule: ruleHash(rule.text),
           },
         ]
       : [],

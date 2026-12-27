@@ -1469,12 +1469,13 @@ export type Channels = {
    * brain, `way` with the words the person made of one (of the way itself, not of one that repeats it), and those to
    * drop. How many pages were made or seen again, and how many were changed; `left`: how many of
    * those to keep still wait (a page that cannot be read now, a second change of one page, a repeat of a way that waits,
-   * a merge whose pages changed so that it cannot be done).
+   * a merge whose pages changed so that it cannot be done). `pin`: it goes in as a rule on this project, as a person
+   * said it is right and the rule of a repository that says the opposite is not.
    */
   'brain:ways:accept': {
     args: [
       brainId: string,
-      keep: { id: string; way?: WayWords }[],
+      keep: { id: string; way?: WayWords; pin?: true }[],
       drop: string[],
     ];
     result: { ways: number; changes: number; left: number };

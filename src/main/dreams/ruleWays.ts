@@ -6,7 +6,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
-import { withoutHidden, type WayPageRow } from '../../shared/ways';
+import {
+  withoutHidden,
+  type SettledPair,
+  type WayPageRow,
+} from '../../shared/ways';
 import { madeFrom, madeFromLine } from '../brain/ways/ruleFiles';
 import { configFlags, GitError, type GitClient } from '../services/GitClient';
 
@@ -22,11 +26,29 @@ export type RuleWay = Pick<
 > & {
   /** The rule this repo has of it, by its path, when the way changed since: that file is to follow. */
   ruleFile?: string;
+  /** The files here with a rule that says the opposite, which a person found wrong beside this way. */
+  against?: string[];
 };
 
-/** The ways a rule may be made from: pinned, and with steps that can be read. */
-export const pinnedWays = (ways: readonly WayPageRow[]): RuleWay[] =>
-  ways.filter((w) => w.state === 'pinned' && !w.loose && w.steps.length > 0);
+/**
+ * The ways a rule may be made from: pinned, and with steps that can be read. `settled`: what a person said of a way
+ * beside a rule of this repository.
+ */
+export const pinnedWays = (
+  ways: readonly WayPageRow[],
+  repoId = '',
+  settled: readonly SettledPair[] = [],
+): RuleWay[] =>
+  ways
+    .filter((w) => w.state === 'pinned' && !w.loose && w.steps.length > 0)
+    .map((w) => {
+      const against = settled.flatMap((p) =>
+        p.page === w.page && p.repoId === repoId && p.answer === 'way'
+          ? p.file
+          : [],
+      );
+      return against.length ? { ...w, against: [...new Set(against)] } : w;
+    });
 
 /** The pages among `ways` that a file in the allowed folders of the worktree names, with those files, by path. */
 async function named(
@@ -150,6 +172,12 @@ export async function writeRuleWays(
       ...(w.ruleFile
         ? [
             `It is a rule here already, in \`${w.ruleFile}\`. The way changed since: bring that file in line with it.`,
+            '',
+          ]
+        : []),
+      ...(w.against
+        ? [
+            `A person chose it over a rule here that says something else, in ${w.against.map((f) => `\`${f}\``).join(', ')}: change that rule, when the file is in the allowed folders.`,
             '',
           ]
         : []),

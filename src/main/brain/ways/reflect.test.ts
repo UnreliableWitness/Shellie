@@ -555,6 +555,7 @@ describe('reflectAnswer', () => {
       limits: 1,
       notWhen: 1,
       notWanted: 0,
+      isRule: 0,
     });
     const six = Array.from({ length: 6 }, (_, i) => row(`wiki/way-${i}.md`));
     const sharper = six.map((w) => ({ page: w.page, when: 'it is late' }));

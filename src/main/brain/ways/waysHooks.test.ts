@@ -2285,8 +2285,41 @@ describe('beside the rules of the repository', () => {
         repo: 'shop-r1',
         file: '.apm/instructions/api.md',
         quote: AGAINST,
+        rule: expect.stringMatching(/^[0-9a-f]{64}$/),
       },
     ]);
+  });
+
+  it('asks about one clash once, until the rule has other words', async () => {
+    await have(NO_API);
+    const change = way({
+      known: ASK,
+      rules: [against()],
+      steps: [{ ...way().steps[0], do: 'Ask it twice, then write the code.' }],
+    });
+    const t = await learn([repo('r1', AGAINST)], change);
+    const [found] = staged(t);
+    expect(found.against).toHaveLength(1);
+    const { rule } = found.against![0];
+    const pair = {
+      page: ASK,
+      repoId: 'r1',
+      file: '.apm/instructions/api.md',
+      rule,
+    };
+    const again = async (n: number, text = AGAINST) => {
+      const u = await learn([repo('r1', text)], change, { work: `item-${n}` });
+      return staged(u).slice(1);
+    };
+    await t.queue.settlePairs('b1', [{ ...pair, answer: 'rule' }]);
+    expect(await again(20)).toEqual([]);
+    await t.queue.settlePairs('b1', [{ ...pair, answer: 'both' }]);
+    const [asked] = await again(21);
+    expect(asked.steps).toHaveLength(1);
+    expect(asked).not.toHaveProperty('against');
+    expect(
+      (await again(22, `${AGAINST} Always.`)).at(-1)?.against,
+    ).toHaveLength(1);
   });
 
   it('still counts a way as seen again that a rule says too', async () => {

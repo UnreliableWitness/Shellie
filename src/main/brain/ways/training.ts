@@ -96,7 +96,11 @@ const WordsSchema = z.object({
   example: z.string().nullable().optional(),
 });
 const KeepSchema = z.array(
-  z.object({ id: z.string(), way: z.unknown().optional() }),
+  z.object({
+    id: z.string(),
+    way: z.unknown().optional(),
+    pin: z.literal(true).optional(),
+  }),
 );
 
 /** How long git may take in one folder: one on a drive that is gone would hold up the survey for good. */
@@ -581,7 +585,7 @@ export function createWaysActions(
      */
     accept: async (
       b: AboutBrain,
-      keep: { id: string; way?: WayWords }[],
+      keep: { id: string; way?: WayWords; pin?: true }[],
       drop: string[],
       /** Nobody said yes: the words are no person's, a page with a person's stays, and what is done is kept to be taken back. */
       byItself = false,
@@ -592,6 +596,7 @@ export function createWaysActions(
       const kept = new Map(
         asked.map((k) => [k.id, k.way === undefined ? null : sentWords(k.way)]),
       );
+      const pins = new Set(asked.flatMap((k) => (k.pin ? k.id : [])));
       await d.queue.load();
       const install = await d.installId();
       const at = d.now();
@@ -626,7 +631,10 @@ export function createWaysActions(
         /** The ids to keep that wait on. */
         const left = new Set<string>();
         /** Page -> its new words: those of the first given. */
-        const changes = new Map<string, { words: WayWords; agents: boolean }>();
+        const changes = new Map<
+          string,
+          { words: WayWords; agents: boolean; pin: boolean }
+        >();
         const change = (page: string, sent: WayWords | null, w: StagedWay) => {
           // Nor does an agent's own route change a way that was pinned since.
           if (changes.has(page) || ((w.own || byItself) && pinned.has(page)))
@@ -635,6 +643,7 @@ export function createWaysActions(
             changes.set(page, {
               words: sent ?? w,
               agents: byItself || isAgents(sent, w),
+              pin: pins.has(w.id),
             });
         };
         for (const [id, sent] of kept) {
@@ -692,17 +701,29 @@ export function createWaysActions(
             const setBy =
               sent && !isAgents(sent, w) ? { setBy: 'person' as const } : {};
             const example = sent?.example;
+            const set = pins.has(w.id) ? { set: 'pinned' as const } : {};
             return [
-              { known, key, when, steps, ends, moment, example, ...setBy },
+              {
+                known,
+                key,
+                when,
+                steps,
+                ends,
+                moment,
+                example,
+                ...setBy,
+                ...set,
+              },
             ];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
-        for (const [page, { words, agents }] of changes)
+        for (const [page, { words, agents, pin }] of changes)
           await saveWay(d.git, b.path, page, words, {
             today,
             at: at.toISOString(),
             agents,
+            pin,
           });
         const written = await keepLearnedMany(d.git, b.path, {
           install,
@@ -720,6 +741,13 @@ export function createWaysActions(
             }),
           ),
         );
+        // The brain had its words already: that page becomes the rule.
+        const had = new Map(all.map((w) => [w.page, w]));
+        for (const id of pins) {
+          const page = became.get(stagedKey(id));
+          if (page && had.has(page) && had.get(page)?.state !== 'pinned')
+            await setWay(d.git, b.path, page, 'pinned');
+        }
         // Last: a page that goes takes no more sightings.
         const merged = new Set<string>();
         for (const id of kept.keys()) {
@@ -754,8 +782,28 @@ export function createWaysActions(
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length)
           return { counts: null, looks: [], left: left.size };
+        // Each clash a person answered is not asked again.
+        await d.queue.settlePairs(
+          b.id,
+          cleared.flatMap((id) => {
+            const w = byId.get(id);
+            const page = w?.known ?? became.get(stagedKey(id));
+            if (!w?.against || !page || !isWayPath(page)) return [];
+            const answer = !kept.has(id)
+              ? 'rule'
+              : pins.has(id)
+                ? 'way'
+                : 'both';
+            return w.against.map(({ repoId, file, rule }) => ({
+              page,
+              repoId,
+              file,
+              rule,
+              answer,
+            }));
+          }),
+        );
         if (byItself) {
-          const had = new Map(all.map((w) => [w.page, w]));
           const done = cleared.flatMap((id): Done[] => {
             const w = byId.get(id);
             if (!w || !kept.has(id) || momentProposed(w)) return [];

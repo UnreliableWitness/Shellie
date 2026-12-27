@@ -17,6 +17,8 @@ import {
   WayDoneSchema,
   WayStepSchema,
   whenKey,
+  SettledPairSchema,
+  type SettledPair,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
@@ -169,6 +171,11 @@ const FileSchema = z.object({
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
   /** Brain id -> the findings of Shellie's own reviewer a way was proposed from (`AskedFinding.key`): never again from those. */
   findings: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /** Brain id -> what a person said of a way beside a rule of a repository, the newest last. */
+  settled: z
+    .record(z.string(), z.array(SettledPairSchema))
+    .default({})
+    .catch({}),
   /** Brain id -> what Shellie put in without a yes, the newest last. */
   byItself: z.record(z.string(), z.array(DoneSchema)).default({}).catch({}),
   /** Brain id -> how many of those were new ways since they were last looked at together. */
@@ -189,6 +196,9 @@ const MAX_UNREAD = 3;
 
 /** So many left out proposals are remembered per brain. */
 const MAX_LEFT_OUT = 200;
+
+/** So many answers about a way and a rule are remembered per brain. */
+const MAX_SETTLED = 500;
 
 /** So much work that was not to be learned from is remembered. */
 const MAX_NOT_ASKED = 200;
@@ -431,6 +441,7 @@ export class WaysQueue {
       leftOut: {},
       notWanted: {},
       findings: {},
+      settled: {},
       byItself: {},
       unmerged: {},
       held: [],
@@ -891,6 +902,30 @@ export class WaysQueue {
   /** The `when` of the newest new ways a person left out on this computer (`WAY_FIGURES.leftOut`), the newest last. */
   notWanted(brainId: string): string[] {
     return this.store.value.notWanted[brainId] ?? [];
+  }
+
+  /** What a person said of ways beside the rules of the repositories. */
+  settledPairs(brainId: string): SettledPair[] {
+    return this.store.value.settled[brainId] ?? [];
+  }
+
+  /** Keeps what a person said of these; of one pair the last answer. */
+  async settlePairs(
+    brainId: string,
+    pairs: readonly SettledPair[],
+  ): Promise<void> {
+    if (!pairs.length) return;
+    const isPair = (a: SettledPair) => (b: SettledPair) =>
+      a.page === b.page &&
+      a.repoId === b.repoId &&
+      a.file === b.file &&
+      a.rule === b.rule;
+    await this.change((f) => {
+      const others = (f.settled[brainId] ?? []).filter(
+        (p) => !pairs.some(isPair(p)),
+      );
+      f.settled[brainId] = [...others, ...pairs].slice(-MAX_SETTLED);
+    });
   }
 
   /** New ways may be proposed again for what a person left out. */

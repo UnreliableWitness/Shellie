@@ -3656,7 +3656,13 @@ async function boot(): Promise<void> {
         brainOf: dreamBrainOf,
         pinnedWays: async (repoId) => {
           const b = dreamBrainOf(repoId);
-          return b ? pinnedWays(await readWayPages(b.dir)) : [];
+          return b
+            ? pinnedWays(
+                await readWayPages(b.dir),
+                repoId,
+                waysQueue.settledPairs(b.id),
+              )
+            : [];
         },
         // A keep of the repository switches its folder: no dream starts in it meanwhile.
         repoHeld: (repoId) => fetchQueue?.keeping(repoId) ?? false,

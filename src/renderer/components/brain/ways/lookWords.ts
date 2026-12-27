@@ -29,13 +29,17 @@ const KINDS: Record<ReviewRow['kind'], string> = {
 
 /** What a proposal is, in a few words. */
 export const kindOf = (r: ReviewRow): string =>
-  r.own
-    ? OWN[r.own][0]
-    : r.kind === 'new' && r.reviews.length && !r.tasks.length
-      ? r.byReviewer
-        ? "From Shellie's own reviews"
-        : 'From a review'
-      : KINDS[r.kind];
+  r.against.length
+    ? r.kind === 'change'
+      ? 'A change that goes against a rule'
+      : 'A way that goes against a rule'
+    : r.own
+      ? OWN[r.own][0]
+      : r.kind === 'new' && r.reviews.length && !r.tasks.length
+        ? r.byReviewer
+          ? "From Shellie's own reviews"
+          : 'From a review'
+        : KINDS[r.kind];
 
 /** Where a proposal comes from; what its number of tasks counts stands behind a `?` after it. Empty when not known. */
 export function fromLine(r: ReviewRow): string {
@@ -79,6 +83,8 @@ export function fromLine(r: ReviewRow): string {
 
 /** What keeping it does, and what leaving it out does. */
 export const keepLine = (r: ReviewRow): string => {
+  if (r.against.length)
+    return `${r.against.length === 1 ? 'A rule of the repository says' : 'Rules of the repositories say'} the opposite. Say which of them is right.`;
   switch (r.kind) {
     case 'new':
       return 'Keep it and agents get it as an idea for similar work. Leave it out and Shellie does not propose it for this situation again.';

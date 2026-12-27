@@ -14,6 +14,8 @@ export type LookState = {
   drafts: ReadonlyMap<string, WayDraft>;
   /** What was made of the words of ways that wait, by staged way. */
   words: ReadonlyMap<string, WayWords>;
+  /** The rows whose way a person said is right beside a rule that says the opposite. */
+  pins: ReadonlySet<string>;
   /** The rows that were sent, to keep or to drop, until they are off the list. */
   sent: ReadonlySet<string>;
   /** Where the person is: the key of the row they look at, or `END`; null until the look opened. */
@@ -26,6 +28,7 @@ const EMPTY: LookState = {
   ticks: new Map(),
   drafts: new Map(),
   words: new Map(),
+  pins: new Set(),
   sent: new Set(),
   at: null,
 };
@@ -118,6 +121,7 @@ export function settled(
   if (!rows.length && !opened?.size) opened = null;
   else if (!opened && rows.length && shown) opened = firstTicks(rows);
   const sent = [...was.sent].filter(stays);
+  const pins = [...was.pins].filter(stays);
   let ticks = only(was.ticks, stays);
   const undone = rows.filter((r) => r.lost && ticks.get(r.key) === true);
   if (undone.length)
@@ -129,6 +133,7 @@ export function settled(
     ticks,
     drafts: only(was.drafts, (key) => isWayPath(key) || stays(key)),
     words: only(was.words, stays),
+    pins: pins.length === was.pins.size ? was.pins : new Set(pins),
     sent: sent.length === was.sent.size ? was.sent : new Set(sent),
   };
   return next.at === was.at &&
@@ -136,6 +141,7 @@ export function settled(
     next.ticks === was.ticks &&
     next.drafts === was.drafts &&
     next.words === was.words &&
+    next.pins === was.pins &&
     next.sent === was.sent
     ? was
     : next;

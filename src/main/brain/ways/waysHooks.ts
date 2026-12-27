@@ -40,6 +40,8 @@ import {
   type WayRow,
   type WaysView,
   type WayUse,
+  type SettledPair,
+  type Against,
 } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
 import { LESSON_LIMITS } from '../../../shared/lessons';
@@ -305,6 +307,30 @@ export type LessonsOf = {
   } | null>;
 };
 
+/**
+ * A change of a page without the rules a person answered about before: that is asked once. When the rule was right the
+ * change goes, and the way was only seen.
+ */
+function besideSettled(
+  w: LearnedWay,
+  settled: readonly SettledPair[],
+): LearnedWay {
+  if (!w.against || w.known === null) return w;
+  const answerTo = (a: Against) =>
+    settled.find(
+      (p) =>
+        p.page === w.known &&
+        p.repoId === a.repoId &&
+        p.file === a.file &&
+        p.rule === a.rule,
+    )?.answer;
+  if (w.against.some((a) => answerTo(a) === 'rule'))
+    return { known: w.known, when: '', steps: [], ends: '' };
+  const { against, ...rest } = w;
+  const left = against.filter((a) => answerTo(a) === undefined);
+  return left.length ? { ...rest, against: left } : rest;
+}
+
 export function createWaysHooks(d: {
   git: Pick<GitClient, 'run'>;
   brainDir: (brainId: string) => string;
@@ -510,7 +536,9 @@ export function createWaysHooks(d: {
     const intoOf = liveIntoOf(dir);
     const again = new Map<string, LearnedWay>();
     const look: LearnedWay[] = [];
-    for (const w of ways) {
+    const settled = d.queue.settledPairs(brainId);
+    for (const found of ways) {
+      const w = besideSettled(found, settled);
       if (w.known === null || waiting.has(w.known)) {
         look.push(w);
         continue;

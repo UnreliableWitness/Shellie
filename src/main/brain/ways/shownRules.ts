@@ -3,6 +3,7 @@
  * rule there says already, or says the opposite of. Those closest to the work, up to `RULES_MAX`: every job pays for
  * every word.
  */
+import { createHash } from 'node:crypto';
 import { withoutHidden } from '../../../shared/ways';
 import { rankPages, rankWords } from '../rank';
 import type { RuleFile } from './ruleFiles';
@@ -25,6 +26,10 @@ type RulesText = {
 export const RULES_MAX = 16_000;
 /** A longer file is shown by its sections, or it would never fit. */
 const SECTIONS_FROM = 4_000;
+
+/** A rule's text by what tells it from another, whatever its lines. */
+export const ruleHash = (text: string): string =>
+  createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex');
 
 /** The text a reader sees, line by line. */
 const seen = (text: string): string =>
