@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handedBack, type Build } from '../../../shared/botBuild';
+import { handedBack, personHas, type Build } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -536,6 +536,24 @@ describe('BuildStore', () => {
         expect(steer.until).not.toBeNull();
       },
     );
+
+    it('one that an older Shellie ended is with nobody, and one in a take over still is', async () => {
+      await (await open()).save(aBuild());
+      const kept = JSON.parse(await fs.readFile(file(), 'utf8')) as object;
+      const read = async (over: Partial<Build>) => {
+        const builds = [aBuild({ steers: [aSteer()], ...over })];
+        await fs.writeFile(file(), JSON.stringify({ ...kept, builds }));
+        return (await open()).get('b1')!;
+      };
+      const endedAt = '2026-12-27T10:00:00.000Z';
+      for (const state of ['opened', 'taken-over', 'let-go'] as const)
+        expect((await read({ state, endedAt })).steers).toEqual([
+          aSteer({ until: endedAt, told: true }),
+        ]);
+      // One that changes its open pull request is not `opened` while somebody has it.
+      for (const state of ['waiting', 'ready', 'stuck'] as const)
+        expect(personHas(await read({ state, endedAt }))).toEqual(aSteer());
+    });
 
     it('not while another one is going, and not one that ended', async () => {
       const s = await open();

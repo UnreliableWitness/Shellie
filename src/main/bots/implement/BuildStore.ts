@@ -45,8 +45,12 @@ const FileSchema = z.looseObject({
 });
 type BuildFile = z.infer<typeof FileSchema>;
 
-const readBuild = (raw: unknown): Build | null =>
-  BuildSchema.safeParse(raw).data ?? null;
+function readBuild(raw: unknown): Build | null {
+  const b = BuildSchema.safeParse(raw).data;
+  if (!b) return null;
+  // An older Shellie ends a build and knows nothing of a person who has it.
+  return isEnded(b) ? steerOver(b, b.endedAt ?? b.startedAt) : b;
+}
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (raw: unknown): Fields =>
