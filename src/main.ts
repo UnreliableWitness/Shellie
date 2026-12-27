@@ -66,6 +66,7 @@ import {
   agentReady,
   brainTaskId,
   findingsReady,
+  rulesReady,
   projectReady,
   type Brain,
   lessonsReady,
@@ -133,6 +134,7 @@ import { LessonStore } from './main/brain/lessons/LessonStore';
 import { lessonsAsk } from './main/brain/lessons/lessonPages';
 import { readWayPages } from './main/brain/ways/store';
 import { findingsOf } from './main/brain/ways/findings';
+import { rulesAt } from './main/brain/ways/ruleFiles';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -1953,6 +1955,20 @@ async function boot(): Promise<void> {
               r.connectionId && isIts(r.connectionId) ? r.id : [],
             ),
         };
+      },
+      rules: async (id, repoIds) => {
+        const b = brains.get(id);
+        if (!b || !rulesReady(b)) return [];
+        return Promise.all(
+          repos
+            .list()
+            .filter((r) => repoIds.includes(r.id))
+            .map(async (r) => ({
+              repoId: r.id,
+              repo: r.name,
+              rules: await rulesAt(git, r.path, await configBase(r.path)),
+            })),
+        );
       },
       lessons: {
         store: lessonStore,

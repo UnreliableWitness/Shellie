@@ -368,6 +368,10 @@ export const momentsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
 export const FINDINGS_TEMPLATES = 30;
 export const findingsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= FINDINGS_TEMPLATES;
+/** From this version on a look back is shown the rules of the repositories, and says which way one says already. */
+export const RULES_TEMPLATES = 32;
+export const rulesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= RULES_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

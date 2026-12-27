@@ -24,6 +24,7 @@ import {
 import { waysPrompt } from './waysAnswer';
 import { LessonStore } from '../lessons/LessonStore';
 import { createWaysHooks, WAYS_NO_ANSWER } from './waysHooks';
+import type { RepoRules } from './shownRules';
 import { WaysQueue, type ReviewWork, type WorkToLearn } from './WaysQueue';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -2079,6 +2080,7 @@ describe('what a job tells, from skills 26 on', () => {
     limits: 0,
     notWhen: 0,
     notWanted: 0,
+    isRule: 0,
     staged: 0,
     seenAgain: 0,
     own: 0,
@@ -2180,6 +2182,183 @@ describe('what a job tells, from skills 26 on', () => {
     await t.hooks.learn(work());
     await t.done(1);
     expect(t.ended[0].status).toBe('done');
+  });
+});
+
+describe('beside the rules of the repository', () => {
+  const RULE = 'Call a new API once and keep its answer before you write code.';
+  const AGAINST = 'Never call a system from here: write against a stub.';
+  const repo = (repoId: string, text: string): RepoRules => ({
+    repoId,
+    repo: `shop-${repoId}`,
+    rules: [{ file: '.apm/instructions/api.md', text: `# APIs\n\n${text}\n` }],
+  });
+  type Said = { id: string; says: string; quote: string };
+  const names = (...rules: Said[]) => way({ rules });
+  const same = (id = 'R1', quote = RULE): Said => ({ id, says: 'same', quote });
+  const against = (id = 'R1', quote = AGAINST): Said => ({
+    id,
+    says: 'against',
+    quote,
+  });
+  const learn = async (
+    rules: RepoRules[],
+    entry: unknown,
+    o: Partial<WorkToLearn> = {},
+  ) => {
+    const t = setup(() => answer([entry]), {
+      hooks: { rules: async () => rules },
+    });
+    await t.hooks.learn(work(o));
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    return t;
+  };
+  const staged = (t: { queue: WaysQueue }) =>
+    t.queue.staged('b1').flatMap((s) => s.ways);
+
+  it('shows the agent the rules, and nothing when they cannot be read', async () => {
+    const t = await learn([repo('r1', RULE)], way());
+    expect(given(t.calls[0].input)).toMatchObject({
+      rules: [
+        {
+          id: 'R1',
+          repo: 'shop-r1',
+          file: '.apm/instructions/api.md',
+          text: `# APIs\n\n${RULE}`,
+        },
+      ],
+    });
+    expect(staged(t)[0]).not.toHaveProperty('against');
+    const u = setup(() => answer([way()]), {
+      hooks: { rules: () => Promise.reject(new Error('no git')) },
+    });
+    await u.hooks.learn(work({ work: 'item-8' }));
+    await u.done(1);
+    expect(given(u.calls[0].input)).not.toHaveProperty('rules');
+    expect(u.ended[0].status).toBe('done');
+  });
+
+  it('keeps no way that a rule says already', async () => {
+    expect(staged(await learn([repo('r1', RULE)], names(same())))).toEqual([]);
+  });
+
+  it('keeps it when another repository of the work has no such rule', async () => {
+    const two = { repoIds: ['r1', 'r2'] };
+    const rules = [repo('r1', RULE), repo('r2', 'Use tabs, not spaces.')];
+    expect(staged(await learn(rules, names(same()), two))).toHaveLength(1);
+  });
+
+  it('keeps none that both repositories say', async () => {
+    const rules = [repo('r1', RULE), repo('r2', RULE)];
+    const t = await learn(rules, names(same('R1'), same('R2')), {
+      repoIds: ['r1', 'r2'],
+    });
+    expect(staged(t)).toEqual([]);
+  });
+
+  it.each([
+    ['a rule it was not given', same('R9')],
+    ['words the rule does not have', same('R1', 'Call every API two times.')],
+    ['words too few to tell', same('R1', 'Call a')],
+    ['no quote', { id: 'R1', says: 'same', quote: '' }],
+    ['another verdict', { ...same(), says: 'near' }],
+  ])('does not go by %s', async (_what, said) => {
+    const t = await learn([repo('r1', RULE)], names(said));
+    expect(staged(t)).toHaveLength(1);
+    expect(staged(t)[0]).not.toHaveProperty('against');
+  });
+
+  it('says of a way which rule says the opposite', async () => {
+    const t = await learn(
+      [repo('r1', AGAINST)],
+      names(
+        against(
+          'R1',
+          'Never call a system   from here:\nwrite against a stub.',
+        ),
+      ),
+    );
+    expect(staged(t)[0].against).toEqual([
+      {
+        repoId: 'r1',
+        repo: 'shop-r1',
+        file: '.apm/instructions/api.md',
+        quote: AGAINST,
+      },
+    ]);
+  });
+
+  it('still counts a way as seen again that a rule says too', async () => {
+    await have(NO_API);
+    const t = await learn(
+      [repo('r1', RULE)],
+      way({ known: ASK, steps: [], rules: [same()] }),
+    );
+    expect(t.ended[0].result).toBe('1 way seen again.');
+    // A changed route of it that the rule says is no change to ask about.
+    const u = await learn(
+      [repo('r1', RULE)],
+      way({
+        known: ASK,
+        rules: [same()],
+        steps: [
+          { ...way().steps[0], do: 'Ask it twice, then write the code.' },
+        ],
+      }),
+      { work: 'item-9' },
+    );
+    expect(u.ended[0].result).toBe('1 way seen again.');
+  });
+
+  it('takes no words of a rule as what a step rests on', async () => {
+    const t = await learn(
+      [repo('r1', 'Run `make stub` first.')],
+      way({
+        steps: [
+          {
+            do: 'Run `make stub` first.',
+            needs: '',
+            outside: false,
+            lines: [1],
+          },
+        ],
+      }),
+    );
+    expect(staged(t)).toEqual([]);
+  });
+
+  it('shows them for a review too, and not for a bot that is asked for no way', async () => {
+    const rules = vi.fn(async () => [repo('r1', RULE)]);
+    const t = setup(() => answer([]), {
+      hooks: {
+        rules,
+        comments: async () => ({
+          comments: [{ text: 'Put the column at the end.', file: null }],
+          repoIds: ['r1'],
+        }),
+      },
+    });
+    const review: ReviewWork = {
+      brainId: 'b1',
+      work: 'item-7',
+      title: 'Orders import',
+      taskId: 't1',
+      buildId: null,
+      by: 'person',
+      since: '2026-12-20T09:00:00.000Z',
+    };
+    await t.queue.unwatch({ ...review }, review);
+    t.hooks.startReviews();
+    await t.done(1);
+    expect(given(t.calls[0].input)).toHaveProperty('rules');
+    await have(NO_API);
+    rules.mockClear();
+    const u = setup(() => '```json\n{"used":[]}\n```', { hooks: { rules } });
+    await u.hooks.learn(work({ by: 'bot', given: [{ page: ASK, steps: 1 }] }));
+    await u.done(1);
+    expect(given(u.calls[0].input)).not.toHaveProperty('rules');
+    expect(rules).not.toHaveBeenCalled();
   });
 });
 

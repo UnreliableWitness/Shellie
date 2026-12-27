@@ -67,6 +67,7 @@ import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import { knownWays, type KnownWay } from './knownWays';
 import { givenSeen } from './momentFiles';
+import { shownRules, type RepoRules } from './shownRules';
 import { lessonsAnswer } from '../lessons/lessonsAnswer';
 import type { LessonStore } from '../lessons/LessonStore';
 import {
@@ -103,6 +104,7 @@ import {
   type Dropped,
   type DropReason,
   type LearnedWay,
+  type RulesShown,
   type UsedWay,
 } from './waysAnswer';
 import {
@@ -260,6 +262,8 @@ type Prepared = Run & {
   unshown: ReadonlySet<string>;
   /** The lines of the digest or the comments, as the agent was given them. */
   lines: DigestLine[];
+  /** The rules it was shown of the work's repositories. */
+  rules: RulesShown;
 };
 /** A run on a piece of work's sessions, as the work was read. */
 type SessionRun = Prepared & {
@@ -337,6 +341,11 @@ export function createWaysHooks(d: {
   byItself?: (brainId: string) => boolean;
   /** Whether the brain's skills say at which moment a way helps (`momentsReady`); absent: not so. */
   momentsReady?: (brainId: string) => boolean;
+  /**
+   * The rules these repositories have for their agents, on their main branch (`rulesAt`); none for a brain whose skills
+   * do not know them (`rulesReady`); absent: none.
+   */
+  rules?: (brainId: string, repoIds: string[]) => Promise<RepoRules[]>;
   /**
    * What the work taught, found in the same read (`lessons/`): the titles the brain has, the repositories' pages, and
    * where they wait for a yes. Null for a brain whose skills do not know them; absent: none is asked for.
@@ -821,6 +830,25 @@ export function createWaysHooks(d: {
     ),
   });
 
+  /** The rules of the work's repositories, as the agent is shown them and as its answer is checked. */
+  const rulesOf = async (
+    brainId: string,
+    repoIds: string[],
+    texts: string[],
+    mask: (s: string) => string,
+  ): Promise<{ text: object; rules: RulesShown }> => {
+    const found = await (
+      repoIds.length && d.rules
+        ? d.rules(brainId, repoIds)
+        : Promise.resolve<RepoRules[]>([])
+    ).catch((e: unknown) => {
+      console.error('[brain] rules were not read', errorMessage(e));
+      return [];
+    });
+    const { text, byId } = shownRules(found, texts, mask);
+    return { text, rules: { byId, repoIds } };
+  };
+
   /** Reads what the work's reviewers wrote now, and prepares the run on it; the text is in memory only. */
   const reviewPrompt = async (
     job: BrainJob,
@@ -862,8 +890,15 @@ export function createWaysHooks(d: {
       title,
       ...lines.map((l) => l.text),
     ]);
+    const beside = await rulesOf(
+      brainId,
+      found.repoIds,
+      [title, ...lines.map((l) => l.text)],
+      mask,
+    );
     before.set(brainId, {
       mode: 'review',
+      rules: beside.rules,
       jobId: job.id,
       work,
       title,
@@ -875,6 +910,7 @@ export function createWaysHooks(d: {
     return waysPrompt({
       work: { title },
       ...told.text,
+      ...beside.text,
       ...notWantedText(brainId),
       only: 'review',
       review: lines.map((l) => `[${l.n}] **${l.who}:** ${l.text}`).join('\n'),
@@ -992,6 +1028,13 @@ export function createWaysHooks(d: {
       }));
       const told = knownWays(known, given, () => [title, digest.text]);
       const item = own ? await itemOf(work) : [];
+      // Only where a way can come of it.
+      const beside = await rulesOf(
+        job.brainId,
+        (bot && !own) || onlyLessons ? [] : work.repoIds,
+        [title, digest.text],
+        mask,
+      );
       if (asked) await d.lessons?.store.load();
       const leftOut = d.lessons?.store.leftOut(job.brainId) ?? [];
       const knownLessons = [
@@ -1025,6 +1068,7 @@ export function createWaysHooks(d: {
             .flatMap((t) => (t.who === 'Developer' ? [t.text] : [])),
         ],
         lines: digest.lines,
+        rules: beside.rules,
         rights,
       });
       return waysPrompt({
@@ -1032,6 +1076,7 @@ export function createWaysHooks(d: {
         // Before the known ways, which point to them.
         ...(given.length ? { given } : {}),
         ...told.text,
+        ...beside.text,
         // A bot's work teaches no way but its own route.
         ...(bot ? { only: 'used' } : {}),
         ...(onlyLessons ? { only: 'lessons' } : {}),
@@ -1099,7 +1144,12 @@ export function createWaysHooks(d: {
         dropped: Dropped;
       } | null;
       if (b.mode === 'review') {
-        const found = reviewAnswer(raw, { known, lines, notWanted });
+        const found = reviewAnswer(raw, {
+          known,
+          lines,
+          notWanted,
+          rules: b.rules,
+        });
         read = found && { ...found, used: [] };
       } else {
         const given = new Map([...b.given].map(([page, g]) => [page, g.shown]));
@@ -1112,7 +1162,8 @@ export function createWaysHooks(d: {
               )
             : [],
         );
-        const mine = { known, lines, notWanted, own, about, pinned };
+        const { rules } = b;
+        const mine = { known, lines, notWanted, own, about, pinned, rules };
         if (b.work.by === 'bot') {
           // Of the ways it names only its own routes are read, and only when it was asked for them.
           const used = usedAnswer(raw, { given, lines });

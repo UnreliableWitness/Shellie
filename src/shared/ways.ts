@@ -566,6 +566,16 @@ export const canMerge = (
   );
 };
 
+/** A rule of a repository that says the opposite of a way, in the rule's own words. */
+const AgainstSchema = z.object({
+  repoId: z.string(),
+  repo: z.string(),
+  /** By its path in the repository. */
+  file: z.string(),
+  quote: z.string(),
+});
+export type Against = z.infer<typeof AgainstSchema>;
+
 const StagedWaySchema = z.object({
   id: z.string(),
   /**
@@ -593,6 +603,8 @@ const StagedWaySchema = z.object({
    * that page.
    */
   moment: WayMomentSchema.optional().catch(undefined),
+  /** The rules of the work's repositories that say the opposite: a person says which of them is right. */
+  against: z.array(AgainstSchema).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** The moment the weekly look proposes for a page; null for any other staged way. */
