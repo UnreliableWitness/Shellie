@@ -765,6 +765,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     projects: () => Object.keys(d.settings.get().bots.projects),
     settingsOf,
     connectionOf,
+    canShow: (project) =>
+      getView(project).then(
+        () => true,
+        () => false,
+      ),
     botsOf: async (project) => (await pagesOf(project)).bots,
     update,
   });

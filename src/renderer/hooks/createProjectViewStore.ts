@@ -21,10 +21,13 @@ export function createProjectViewStore<V>(options: {
   changed: readonly (keyof Events)[];
   /** Installed with the first consumer of any project, removed with the last. */
   onFirstConsumer?: (patch: PatchView<V>) => () => void;
-}): (project: string | null) => {
+}): ((project: string | null) => {
   view: V | null;
   failed: boolean;
   retry: () => void;
+}) & {
+  /** Reads a project's view again, for what no event tells; what is shown stays until then. */
+  reread: (project: string) => void;
 } {
   const EMPTY: State<V> = { view: null, failed: false };
 
@@ -101,11 +104,15 @@ export function createProjectViewStore<V>(options: {
       clearTimeout(x.timer);
       // Always a new fetch, as one under way may answer with a view from before the change; but after that one, so
       // slow reads do not pile up.
-      x.timer = setTimeout(() => {
-        if (x.loading > 0) x.again = true;
-        else load(id);
-      }, DEBOUNCE_MS);
+      x.timer = setTimeout(() => reread(id), DEBOUNCE_MS);
     }
+  };
+
+  const reread = (project: string) => {
+    const x = entries.get(project);
+    if (!x || x.subs.size === 0) return;
+    if (x.loading > 0) x.again = true;
+    else load(project);
   };
 
   const patch: PatchView<V> = (project, fn) => {
@@ -146,7 +153,7 @@ export function createProjectViewStore<V>(options: {
    * The view of `project`: fetched on mount and again after a change. `view` is null while loading, when the first
    * load failed (`failed`), and when there is no project; `retry` loads again.
    */
-  return function useProjectView(project) {
+  const useProjectView = (project: string | null) => {
     const subscribe = useMemo(
       () => (project === null ? noProject : subscribeTo(project)),
       [project],
@@ -166,4 +173,5 @@ export function createProjectViewStore<V>(options: {
     }, [project]);
     return { ...s, retry };
   };
+  return Object.assign(useProjectView, { reread });
 }

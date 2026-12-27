@@ -8,7 +8,10 @@ import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import {
   holdsLane,
   isUnbilled,
+  directionsOwed,
+  steersOf,
   type Build,
+  type Steer,
   type TestOutcome,
 } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
@@ -43,6 +46,8 @@ import type { BuildTeller, Came, MaskPart } from './buildLive';
 import {
   buildOnPrompt,
   buildPrompt,
+  directionFirstPrompt,
+  directionPrompt,
   lookPrompt,
   nextRoundPrompt,
   reviewPrompt,
@@ -69,7 +74,13 @@ import {
   type PipelineSteps,
 } from './pipeline';
 import { followSetup, setupOverdue } from './setupWatch';
-import { putBack, setAside, tidiedFiles, tidyLeft } from './tidyBack';
+import {
+  putBack,
+  setAside,
+  sinceLeft,
+  tidiedFiles,
+  tidyLeft,
+} from './tidyBack';
 
 export type StepsDeps = {
   builds: Pick<BuildStore, 'save' | 'get'>;
@@ -441,7 +452,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
   /** A call in the builder's session, or in one that takes its place. */
   const builderCall = (
     b: Build,
-    what: 'understand' | 'agent' | 'tidy',
+    what: 'understand' | 'direction' | 'agent' | 'tidy',
     ask: { resume: string | null; timeLeftMs: number },
     texts: { prompt: string; out: string },
     heard: Heard,
@@ -475,6 +486,33 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         )
       : null;
 
+  /** The times a person steered it, without secrets: with those that are asked about, whatever they did then. */
+  const steersTold = async (b: Build): Promise<Steer[]> => {
+    const known = new Set([...directionsOwed(b), ...steersOf(b)]);
+    const all = (b.steers ?? []).filter((s) => known.has(s));
+    if (all.length === 0) return [];
+    await leaks.prepare(b.taskId ?? '');
+    const mask = maskOf(b);
+    return all.map((s) => ({
+      ...s,
+      note: s.note && mask(s.note),
+      direction: s.direction && mask(s.direction),
+      commits: s.commits.map(mask),
+      files: s.files.map(mask),
+    }));
+  };
+
+  /** What it found before it builds, or only the plan it made after a hand back. */
+  const foundOf = ({ understanding: u }: Build) =>
+    u && (u.cause || u.plan.length > 0) ? u : null;
+  /** Whether it has a plan for what it builds now: of the last hand back, else of when it looked for the cause. */
+  const hasPlan = (b: Build): boolean => {
+    const asked = b.steers?.findLast((s) => s.told && s.askedMs !== undefined);
+    return asked
+      ? asked.refused === null
+      : b.understanding?.came === 'understood';
+  };
+
   /** What a new session of the builder is told of the build, whatever it is to do. */
   const toldNew = async (b: Build, task: Task, out: string) => {
     const places = await placesOf(b);
@@ -494,6 +532,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       ],
       baseline: b.baseline,
       looked: b.looked?.found ?? null,
+      steers: await steersTold(b),
     };
   };
 
@@ -760,9 +799,41 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       return builderCall(b, 'understand', ask, { prompt, out }, heard, signal);
     },
 
+    direct: async (b, ask, heard, signal) => {
+      const out = path.join(buildDir(d.root, b.id), 'build', 'out');
+      const last = ask.last ?? undefined;
+      const refused = ask.refused ?? undefined;
+      const { cutOff, replies } = ask;
+      let prompt: string;
+      if (ask.resume === null)
+        prompt = directionFirstPrompt({
+          ...(await toldNew(b, taskOf(b), out)),
+          understood: foundOf(b),
+          halfDone: cutOff,
+          last,
+          refused,
+          replies,
+          asks: openAsked(b)?.asks,
+        });
+      else {
+        const steers = directionsOwed({ steers: await steersTold(b) });
+        if (steers.length === 0) throw new Error('Nobody steered this build.');
+        prompt = directionPrompt({
+          out,
+          steers,
+          ideas: b.ideas ?? [],
+          last,
+          refused,
+          cutOff,
+          replies,
+        });
+      }
+      return builderCall(b, 'direction', ask, { prompt, out }, heard, signal);
+    },
+
     build: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');
-      const { criteria, ideas = [], understanding } = b;
+      const { criteria, ideas = [] } = b;
       const asks = openAsked(b)?.asks;
       const last = ask.last ?? undefined;
       const refused = ask.refused ?? undefined;
@@ -773,8 +844,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           out,
           criteria,
           ideas,
-          understood: understanding?.came === 'understood',
+          understood: hasPlan(b),
           cutOff,
+          asks,
+          steers: await steersTold(b),
         });
       else if (ask.resume !== null)
         prompt = nextRoundPrompt({
@@ -786,12 +859,12 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           cutOff,
           replies,
           asks,
+          steers: await steersTold(b),
         });
       else
         prompt = buildPrompt({
           ...(await toldNew(b, taskOf(b), out)),
-          understood:
-            understanding?.came === 'understood' ? understanding : null,
+          understood: foundOf(b),
           halfDone: cutOff,
           last,
           refused,
@@ -835,6 +908,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
               : null,
           cutOff: ask.cutOff,
           minutes: Math.max(1, Math.floor(ask.timeLeftMs / 60_000)),
+          steers: await steersTold(b),
         });
         return builderCall(b, 'tidy', ask, { prompt, out }, heard, signal);
       },
@@ -859,6 +933,9 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       aside: async (b, signal) => setAside(await checkDeps(b), b, signal),
       back: async (b, signal) => putBack(await checkDeps(b), b, signal),
     },
+
+    since: async (b, left, signal) =>
+      sinceLeft(await checkDeps(b), b, left, signal),
 
     reviewWorld: async (b) => {
       const changedFiles: Record<string, string[]> = {};
@@ -925,6 +1002,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         checks: b.rounds.at(-1)?.checks ?? [],
         rounds: b.rounds,
         asks: openAsked(b)?.asks,
+        steers: await steersTold(b),
       });
       return during(
         b,

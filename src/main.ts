@@ -1,5 +1,5 @@
 import { agentClock, AgentRunStore } from './main/time/AgentRuns';
-import { buildOfRecords } from './main/budget/buildSessions';
+import { buildOfRecords, practisedRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
@@ -2519,6 +2519,13 @@ async function boot(): Promise<void> {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
         return taskServices.openOpencode(taskId, session, model);
       },
+      closeAgentTab: async (taskId, session, also) => {
+        if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
+        return taskServices.closeAgentTab(taskId, session, also);
+      },
+      wroteSince: async (taskId, session, at) =>
+        taskServices?.wroteSince(taskId, session, at) ?? null,
+      tabWorking: (id) => tabActivity.view(id)?.state === 'working',
       work: (work) => broadcast('bot:work', work),
       buildLive: (change) => broadcast('build:live', change),
       onItems: (items) => broadcast('bot:onItems', items),
@@ -3074,6 +3081,12 @@ async function boot(): Promise<void> {
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
       buildOf: buildRequests,
+      practised: () =>
+        practisedRecords({
+          tasks: store.state.tasks,
+          builds: buildStore?.ofAllProjects() ?? [],
+          ...ledger.lookup(),
+        }),
       lineBots: async (id) => {
         const b = projectBrain(id);
         return {

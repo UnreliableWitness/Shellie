@@ -8,7 +8,13 @@ import { setTidy } from '../../brain/ways/beforeReview';
 import { botModelPriced } from '../limit';
 import { readDayLimit, type DayLimit } from '../../../shared/dayLimit';
 import { isDeepStrictEqual } from 'node:util';
-import { isOpenBuild, type Build } from '../../../shared/botBuild';
+import {
+  BUILD_LIMITS,
+  isEnded,
+  isOpenBuild,
+  personHas,
+  type Build,
+} from '../../../shared/botBuild';
 import {
   BUILD_LIMIT_EUR,
   BUILD_LIMIT_MAX,
@@ -34,10 +40,12 @@ import {
   elsewhere,
   FOLLOW_MS,
   hiding,
+  isKept,
   lastSession,
   taskWork,
   type BotWork,
   type BuildAct,
+  type BuildActed,
   type BuildFacts,
   type BuildingView,
   type BuildTakenOver,
@@ -48,6 +56,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Handlers } from '../../../shared/ipc';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
+import { serial } from '../../async';
 import { callingWindow } from '../../ipc/callingWindow';
 import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
@@ -87,6 +96,10 @@ export type BuildHandlerNeeds = {
   sessionExists?: (id: string) => boolean;
   openClaude?: TaskServices['openClaude'];
   openOpencode?: TaskServices['openOpencode'];
+  closeAgentTab?: TaskServices['closeAgentTab'];
+  wroteSince?: TaskServices['wroteSince'];
+  /** Whether the agent in this tab works now. */
+  tabWorking?: (terminalId: string) => boolean;
   /** What the Implementer does in tasks changed. */
   work?: (work: BotWork) => void;
   /** What changed in a build that a window follows. */
@@ -106,6 +119,8 @@ type Deps = BuildHandlerNeeds & {
   /** Throws for a project that is not in Shellie. */
   connectionOf: (project: string) => Connection;
   connection: (project: string) => Connection | null;
+  /** Whether a page can show the project's builds: the view the pages ask for can be made. */
+  canShow: (project: string) => Promise<boolean>;
   botsOf: (project: string) => Promise<BotPage[]>;
   update: (
     project: string,
@@ -130,8 +145,29 @@ export function createBuildHandlers(d: Deps) {
       if (f.until <= d.now()) followed.delete(key);
     return [...followed.values()].some((f) => f.buildId === buildId);
   };
-  /** The take overs that go on, so that a double press opens one tab. */
-  const taking = new Map<string, Promise<BuildTakenOver>>();
+  /** What a person asked of who has a build and is not done, so that a double press does it once. */
+  const pressed = new Map<string, Promise<unknown>>();
+  const turns = new Map<string, ReturnType<typeof serial>>();
+  /**
+   * Taking over, handing back and keeping of one build wait for each other: a tab that opens while the build is handed
+   * back would be a second agent in the bot's conversation.
+   */
+  const inTurn = <T>(
+    act: BuildAct,
+    project: string,
+    buildId: string,
+    run: () => Promise<T>,
+  ): Promise<T> => {
+    const build = `${project} ${buildId}`;
+    const key = `${act} ${build}`;
+    const going = pressed.get(key) as Promise<T> | undefined;
+    if (going) return going;
+    const turn = turns.get(build) ?? serial();
+    turns.set(build, turn);
+    const did = turn(run).finally(() => pressed.delete(key));
+    pressed.set(key, did);
+    return did;
+  };
 
   const find = (project: string, id: string): Build | null =>
     d
@@ -160,10 +196,22 @@ export function createBuildHandlers(d: Deps) {
     ...(d.folders?.() ?? []),
   ];
 
+  /** The terminals that were opened for the person who has it. */
+  const tabsOf = (b: Build): string[] =>
+    (personHas(b)?.tabs ?? []).map((t) => t.id);
+  /** Asked for what still can get a tab: it looks on the disk. */
+  const isSessionGone = (b: Build): boolean => {
+    const session = lastSession(b);
+    if (session === null || !d.sessionExists) return false;
+    return (isOpenBuild(b) || isKept(b)) && !d.sessionExists(session);
+  };
+
   const factsOf = (lane: Lane, b: Build): BuildFacts => {
     const now = lane.state();
     const isCurrent = now.current?.id === b.id;
     const task = taskOf(b);
+    const session = lastSession(b);
+    const tabs = tabsOf(b);
     const owed = now.owed.find((o) => o.id === b.id);
     return {
       going: isCurrent && now.going,
@@ -189,10 +237,20 @@ export function createBuildHandlers(d: Deps) {
       holdsRepository: now.resting.some(
         (r) => r.until === null && r.build === b.id,
       ),
+      working:
+        (session !== null || tabs.length > 0) &&
+        (task?.terminals.some(
+          (t) =>
+            ((session !== null && t.sessionId === session) ||
+              tabs.includes(t.id)) &&
+            d.tabWorking?.(t.id) === true,
+        ) ??
+          false),
+      forgotten: now.forgotten.includes(b.id),
     };
   };
   const viewOf = (lane: Lane, b: Build): BuildView =>
-    buildView(b, factsOf(lane, b));
+    buildView(b, { ...factsOf(lane, b), sessionGone: isSessionGone(b) });
 
   const viewsOf = (project: string): BuildView[] => {
     const lane = d.lane();
@@ -300,7 +358,9 @@ export function createBuildHandlers(d: Deps) {
         itemTitle: b.item.title,
         going: state.going,
         waits:
-          b.project === project ? waits : elsewhere(waits, b, name, state.wait),
+          b.project === project
+            ? waits
+            : elsewhere(waits, b, name, state.wait, factsOf(lane, b)),
       },
       resting: state.resting
         .filter((r) => r.project === project)
@@ -361,14 +421,17 @@ export function createBuildHandlers(d: Deps) {
     if (!lane) return no(unreadWords() ?? BOT_REFUSALS.notStarted);
     const b = lane.all(project).find((x) => x.id === buildId);
     // A task is to be had back also when its project's connection is gone.
-    if (!b || !['takeOver', 'openTab', 'letGo'].includes(what))
+    if (!b || !['takeOver', 'openTab', 'keep', 'letGo'].includes(what))
       d.connectionOf(project);
     if (!b) return no(BUILD_REFUSALS.gone);
     const facts = factsOf(lane, b);
     // A press after the one that opened them gets what that one did.
     const isAgain = what === 'openPulls' && b.state === 'opened';
     const why = isAgain ? null : buildRefusal(what, b, facts);
-    if (why !== null) return no(why);
+    // Without a page there is no Take over to press first, and the task is to be had back all the same.
+    const isUnseen =
+      why === BUILD_REFUSALS.notTaken && !(await d.canShow(project));
+    if (why !== null && !isUnseen) return no(why);
     try {
       const r = await run(lane, b);
       return r.ok ? r : { ...r, reason: hiding(facts.folders)(r.reason) };
@@ -457,13 +520,19 @@ export function createBuildHandlers(d: Deps) {
   ): Promise<BuildTakenOver> => {
     const goesOn = session !== null && d.sessionExists?.(session) === true;
     const taken = { ok: true as const, taskId };
-    // No conversation of the bot to go on in: the one the first press began is the one to show.
+    const now = find(b.project, b.id) ?? b;
+    const has = personHas(now);
+    // No conversation of the bot to go on in: the one the first press began is the one to show, and none that the
+    // person opened for themselves. A build that was kept before that was remembered has the last one of its agent.
+    const ids = (has ?? now.steers?.at(-1))?.tabs?.map((t) => t.id);
     const there =
       isAgain && !goesOn
-        ? taskOf(b)?.terminals.findLast((t) => t.kind === b.agent)
+        ? taskOf(b)?.terminals.findLast((t) =>
+            ids || has ? ids?.includes(t.id) : t.kind === b.agent,
+          )
         : undefined;
     if (there)
-      return { ...taken, terminalId: there.id, goesOn, tabError: null };
+      return { ...taken, terminalId: there.id, goesOn: true, tabError: null };
     try {
       if (!d.openClaude || !d.openOpencode)
         throw new Error(BOT_REFUSALS.notStarted);
@@ -471,6 +540,7 @@ export function createBuildHandlers(d: Deps) {
         b.agent === 'opencode'
           ? await d.openOpencode(taskId, goesOn ? session : null, b.model)
           : await d.openClaude(taskId, goesOn ? session : null);
+      if (has) await d.lane()?.tabOpened(b.id, { id: tab.id, own: !goesOn });
       return { ...taken, terminalId: tab.id, goesOn, tabError: null };
     } catch (e) {
       return {
@@ -482,32 +552,103 @@ export function createBuildHandlers(d: Deps) {
     }
   };
 
-  /** Pressed again on a build that was taken over, it shows the task's tab. */
-  const takeOver = (
+  /** For a while (`takeOver`) or for good (`keep`). On a build that was kept, both show the task's tab. */
+  const take = (
     project: string,
     buildId: string,
+    what: 'takeOver' | 'keep',
   ): Promise<BuildTakenOver> => {
-    const isTaken = find(project, buildId)?.state === 'taken-over';
-    return act<BuildTakenOver>(
-      project,
-      buildId,
-      isTaken ? 'openTab' : 'takeOver',
-      async (lane, b) => {
-        const r = isTaken
-          ? no(BUILD_REFUSALS.gone)
-          : await lane.takeOver(buildId);
-        if (r.ok) {
-          const shown = await showTab(b, r.taskId, r.session, false);
-          return shown.ok && r.note ? { ...shown, note: r.note } : shown;
-        }
-        // It is the person's already, maybe since the lane was asked.
-        const now = find(project, buildId);
-        const facts = now && factsOf(lane, now);
-        return now && facts?.task && !buildRefusal('openTab', now, facts)
-          ? showTab(now, facts.task.id, lastSession(now), true)
-          : r;
-      },
-    );
+    const hadSince = () => {
+      const b = find(project, buildId);
+      return (b && personHas(b)?.from) ?? null;
+    };
+    const had = hadSince();
+    return inTurn(what, project, buildId, async () => {
+      const at = find(project, buildId);
+      // It was handed back while this press waited.
+      if (at && !isEnded(at) && had !== null && hadSince() !== had)
+        return no(BUILD_REFUSALS.notYours);
+      const isTaken = at !== null && isKept(at);
+      return act<BuildTakenOver>(
+        project,
+        buildId,
+        isTaken ? 'openTab' : what,
+        async (lane, b) => {
+          if (isTaken)
+            return showTab(b, taskOf(b)?.id ?? '', lastSession(b), true);
+          const r: Awaited<ReturnType<Lane['keep']>> =
+            await lane[what](buildId);
+          if (r.ok) {
+            const isAgain = personHas(b) !== null;
+            const shown = await showTab(b, r.taskId, r.session, isAgain);
+            return shown.ok && r.note ? { ...shown, note: r.note } : shown;
+          }
+          // It is the person's already, maybe since the lane was asked. One they have for a while is not kept yet.
+          const now = find(project, buildId);
+          const facts = now && factsOf(lane, now);
+          const isTheirs = now && facts && (what === 'takeOver' || isKept(now));
+          return isTheirs && facts.task && !buildRefusal('openTab', now, facts)
+            ? showTab(now, facts.task.id, lastSession(now), true)
+            : r;
+        },
+      );
+    });
+  };
+
+  const handBack = async (
+    project: string,
+    buildId: string,
+    given: string,
+  ): Promise<BuildActed & { asWas?: boolean }> => {
+    const note = typeof given === 'string' ? given.trim() : '';
+    if (note.length > BUILD_LIMITS.note) return no(BUILD_REFUSALS.note);
+    return act(project, buildId, 'handBack', async (lane, b) => {
+      const taskId = taskOf(b)?.id;
+      const session = lastSession(b);
+      const has = personHas(b);
+      const since = has?.from;
+      const tabs = tabsOf(b);
+      // In a conversation of its own the bot does not hear what was said, so it never counts as nothing.
+      const isOwn = has?.tabs?.some((t) => t.own) === true;
+      const wrote = async () =>
+        taskId && !isOwn && session && since && d.wroteSince
+          ? d.wroteSince(taskId, session, Date.parse(since)).catch(() => null)
+          : null;
+      return lane.handBack(buildId, {
+        note: note || null,
+        wrote,
+        closeTabs: async () => {
+          if (!taskId || (!session && tabs.length === 0)) return;
+          if (!d.closeAgentTab) throw new Error(BOT_REFUSALS.notStarted);
+          await d.closeAgentTab(taskId, session, tabs);
+        },
+      });
+    });
+  };
+
+  const uncommitted = async (
+    project: string,
+    buildId: string,
+  ): Promise<number | null> => {
+    const b = find(project, buildId);
+    const task = b && personHas(b) ? taskOf(b) : null;
+    if (!task) return null;
+    try {
+      const files = await Promise.all(
+        activeWorkspaces(task).map(async (w) => {
+          const out = await d.git.run(w.worktreePath, [
+            '--no-optional-locks',
+            'status',
+            '--porcelain=v1',
+            '--untracked-files=all',
+          ]);
+          return out.split('\n').filter((l) => l.trim() !== '').length;
+        }),
+      );
+      return files.reduce((n, x) => n + x, 0);
+    } catch {
+      return null;
+    }
   };
 
   /** Throws for a bot that is not there, or that does not build. */
@@ -641,14 +782,13 @@ export function createBuildHandlers(d: Deps) {
           : r;
       }),
 
-    'build:takeOver': (project, buildId) => {
-      const key = `${project} ${buildId}`;
-      const going = taking.get(key);
-      if (going) return going;
-      const took = takeOver(project, buildId).finally(() => taking.delete(key));
-      taking.set(key, took);
-      return took;
-    },
+    'build:takeOver': (project, buildId) => take(project, buildId, 'takeOver'),
+    'build:keep': (project, buildId) => take(project, buildId, 'keep'),
+    'build:handBack': (project, buildId, note) =>
+      inTurn('handBack', project, buildId, () =>
+        handBack(project, buildId, note),
+      ),
+    'build:uncommitted': uncommitted,
 
     'build:stop': async (project, buildId) => {
       const r = await act(project, buildId, 'stop', (lane) =>
@@ -657,7 +797,7 @@ export function createBuildHandlers(d: Deps) {
       if (r.ok) return r;
       // A second press: it stands still already.
       const b = find(project, buildId);
-      return b?.state === 'waiting' && b.waitsFor === 'person'
+      return b?.state === 'waiting' && b.waitsFor === 'person' && !personHas(b)
         ? { ok: true }
         : r;
     },
@@ -715,6 +855,9 @@ export const BUILD_CHANNELS = [
   'build:askedSeen',
   'build:openPulls',
   'build:takeOver',
+  'build:handBack',
+  'build:keep',
+  'build:uncommitted',
   'build:stop',
   'build:goOn',
   'build:tryAgain',

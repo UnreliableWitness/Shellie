@@ -39,6 +39,8 @@ export type ReportNames = {
   taskOf?: (recordId: string) => string | null;
   /** The build of a bot that a task's record was for; absent: none is known. */
   buildOf?: BuildOf;
+  /** Whether it was made in the conversation of a build that costs nothing yet (`practisedRecords`); absent: never. */
+  practised?: (r: CostRecord) => boolean;
 };
 
 const LEVELS: CostGroupBy[] = ['customer', 'project', 'workItem', 'task'];
@@ -324,7 +326,7 @@ export function costReport(
   const use = noUse();
   for (const r of records) {
     if (r.at < q.from || r.at >= q.to) continue;
-    seeUse(use, r);
+    seeUse(use, r, names.practised);
     if (r.billable) billableEur += r.costEur ?? 0;
     else ownWorkEur += r.costEur ?? 0;
     if (q.billableOnly && !r.billable) continue;

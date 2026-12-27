@@ -19,7 +19,7 @@ import {
 } from '../../test-helpers/buildFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BuildSteps } from './BuildSteps';
-import { counted, quietWords } from './liveWords';
+import { counted, lastOfAgent, quietWords } from './liveWords';
 import { COUNT_MS, useChangedCounts } from './useBuildLive';
 
 const P = 'c1';
@@ -130,6 +130,9 @@ describe('what goes on now', () => {
     expect(quietWords({ ...now, spoken: false }, 0)).toMatch(
       /After 10 min without a word/,
     );
+    expect(quietWords({ ...now, what: 'direction' }, 0)).toMatch(
+      /After 10 min without a word/,
+    );
     // Making a worktree has a time of its own; what comes before it has that of the whole setup.
     expect(quietWords({ ...now, what: 'worktree', quietMs: 300_000 }, 0)).toBe(
       'Nothing new for 3 min. Git may take 5 min; then Shellie ends it and the build fails.',
@@ -137,6 +140,13 @@ describe('what goes on now', () => {
     expect(quietWords({ ...now, what: 'worktree', quietMs: null }, 0)).toBe(
       'Nothing new for 3 min. It may take 60 min; then Shellie ends it and the build fails.',
     );
+  });
+
+  it('has that also while it takes in what a person decided', () => {
+    const { lines, now } = liveSamples(0).firstRound.live;
+    const last = lastOfAgent(lines, now!);
+    expect(last.did).not.toBeNull();
+    expect(lastOfAgent(lines, { ...now!, what: 'direction' })).toEqual(last);
   });
 
   it('has what the agent did and said last', async () => {

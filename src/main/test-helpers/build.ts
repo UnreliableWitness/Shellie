@@ -5,6 +5,7 @@ import type {
   CheckOutcome,
   Finding,
   ReviewReport,
+  Steer,
   TestOutcome,
   Understanding,
 } from '../../shared/botBuild';
@@ -63,6 +64,22 @@ export const aTidy = (
   free: false,
   files: 0,
   aside: [],
+  ...over,
+});
+
+/** A person has the build, which was cut off for it. */
+export const aSteer = (over: Partial<Steer> = {}): Steer => ({
+  from: '2026-12-23T10:00:00.000Z',
+  until: null,
+  was: { state: 'waiting', waitsFor: 'restart', reason: null },
+  left: null,
+  note: null,
+  commits: [],
+  files: [],
+  changed: false,
+  told: false,
+  refused: null,
+  direction: null,
   ...over,
 });
 

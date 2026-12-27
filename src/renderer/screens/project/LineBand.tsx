@@ -37,6 +37,8 @@ function stepWords(i: LineItem): string | null {
     s.answers > 0 && `${plural(s.answers, 'question')} answered`,
     s.triedAgain && 'tried again',
     s.tookOver && 'taken over',
+    s.steered > 0 &&
+      (s.steered === 1 ? 'steered' : `steered ${s.steered} times`),
     s.changes && `${plural(s.changes, 'change')} asked`,
   ]
     .filter(Boolean)
@@ -211,6 +213,8 @@ export function LineBand({ connection }: { connection: Connection }) {
             {LINE_DAYS.items} days. Hours and euros are of what ran on this
             computer, all of it, billable or not; person hours and agent hours
             are never added together. Work of colleagues shows without figures.
+            Steered: a person took over a build of the bot for a while, said or
+            changed something, and handed it back.
           </HelpTip>
         </span>
       }

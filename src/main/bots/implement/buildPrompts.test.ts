@@ -1,7 +1,8 @@
 import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { TestOutcome } from '../../../shared/botBuild';
+import type { Ask } from '../../../shared/botAsked';
+import type { Steer, TestOutcome } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -9,6 +10,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTest,
   anUnderstanding,
 } from '../../test-helpers/build';
@@ -16,6 +18,8 @@ import { REPOSITORY_FIRST } from '../../../shared/ways';
 import {
   buildOnPrompt,
   buildPrompt,
+  directionFirstPrompt,
+  directionPrompt,
   nextRoundPrompt,
   reviewPrompt,
   tidyPrompt,
@@ -537,4 +541,304 @@ describe('what the agent is told to tidy up', () => {
     expect(p).toContain('`/task/task.md`');
     expect(p).toContain('You were cut off in the middle of this.');
   });
+});
+
+describe('a person who steered it', () => {
+  const TO_BUILDER =
+    'A person of the team took over for a while and gave the work back to you. What they said and changed goes before your earlier plan, the approach, what an earlier review found and what done means. What they changed is part of this work now: build on it, commit what belongs to it, and do not undo it. Name a file of theirs in `leftAlone` only when it clearly has nothing to do with this work.';
+  const TO_REVIEWER =
+    'A person of the team steered this work while it was built, and decided this. Look whether it was done well. Where it differs from what done means, their direction goes first: that is no reason to say that a criterion is not met.';
+  const steer = aSteer({
+    until: '2026-12-23T10:12:00.000Z',
+    note: 'Use the old exporter.\nNot ```` this one.',
+    commits: ['shop-api: Take the old exporter back'],
+    files: ['shop-api/src/export.ts'],
+    changed: true,
+  });
+  const told = { ...steer, told: true, direction: 'The old exporter stays.' };
+  const direct = (o: Partial<Parameters<typeof directionPrompt>[0]> = {}) =>
+    directionPrompt({ out: '/out', steers: [steer], ideas: [], ...o });
+
+  it('is asked about before it builds: what they decided, and a new plan', () => {
+    const p = direct({ last: failing });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).toContain(
+      'Their own words:\n\n````text\nUse the old exporter.\nNot ` ` ` ` this one.\n````',
+    );
+    expect(p).toContain('shop-api: Take the old exporter back');
+    expect(p).toContain('shop-api/src/export.ts');
+    expect(p).toContain('r1-1 · shop-api/src/basket.ts line 12');
+    expect(p).toContain('Write no code yet');
+    expect(p).toContain('"result": "steered"');
+    expect(p).toContain('"result": "stuck"');
+    expect(p).toContain(REPORT);
+    expect(p).not.toMatch(/undefined|cut off|did not take/);
+  });
+
+  it('is asked about when they only talked', () => {
+    const p = direct({ steers: [aSteer({ until: 'x' })] });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).not.toContain('Their own words');
+    expect(p).not.toContain('````');
+  });
+
+  it('is to be said with what no longer holds of the item, also when that is built already', () => {
+    expect(direct()).toContain(
+      'Begin with what they decided that differs from the work item, from what done means or from your earlier plan, and say which part of it no longer holds, also when it is built already.',
+    );
+  });
+
+  it('is no reason to be stuck when they said and changed nothing', () => {
+    const p = direct({ steers: [aSteer({ until: 'x' })] });
+    expect(p).toContain('What they said to you, if anything,');
+    expect(p).toContain('That is no reason to write `stuck`.');
+  });
+
+  it('is asked about once for all the times that were not written down yet', () => {
+    const p = direct({
+      steers: [aSteer({ until: 'x', note: 'Keep the header.' }), steer],
+    });
+    expect(p).toContain('Keep the header.');
+    expect(p).toContain('Use the old exporter.');
+    expect(p.split('## What you do now')).toHaveLength(2);
+  });
+
+  const IN_ORDER =
+    'They took over more than once: what stands above is in that order, the oldest first, and where two times differ the later one goes.';
+  const FOR_ALL =
+    '`direction` covers every time that has no "What they decided" above.';
+  it('is told that there were several times, that the last one goes, and to cover them all', () => {
+    const p = direct({ steers: [{ ...steer, note: 'First.' }, steer] });
+    expect(p).toContain(`${IN_ORDER} ${FOR_ALL}`);
+    expect(direct()).not.toContain('more than once');
+  });
+
+  it('is told the same in a new session, that knows of the earlier ones too', () => {
+    const first = (steers: Steer[]) =>
+      directionFirstPrompt({
+        job: 'Work.',
+        out: '/out',
+        itemFile: '/task/task.md',
+        brain: null,
+        criteria,
+        approach: null,
+        repositories: [],
+        baseline: [],
+        steers,
+      });
+    expect(first([told, steer])).toContain(`${IN_ORDER} ${FOR_ALL}`);
+    expect(first([steer])).not.toContain('more than once');
+  });
+
+  it('is asked about again with why, and with what was answered', () => {
+    const p = direct({
+      refused: 'The report has no plan.',
+      cutOff: true,
+      replies: ['The empty basket.'],
+    });
+    expect(p).toContain('did not take your report: The report has no plan.');
+    expect(p).toContain('You were cut off');
+    expect(p).toContain('The empty basket.');
+  });
+
+  it('is told to a new session that is asked, with all of the work', () => {
+    const p = directionFirstPrompt({
+      job: 'Work as we do here.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [{ name: 'shop-api', path: '/task/shop-api' }],
+      baseline: [],
+      halfDone: true,
+      last: failing,
+      understood: anUnderstanding(),
+      steers: [steer],
+    });
+    for (const part of [
+      TO_BUILDER,
+      'You are the Implementer bot',
+      '1. The total is right.',
+      '## This was begun before',
+      '## What was found before',
+      'r1-1 · shop-api',
+      'Do not push',
+      'Write no code yet',
+      '"result": "steered"',
+    ])
+      expect(p).toContain(part);
+    expect(p).not.toContain('"result": "done"');
+  });
+
+  it('is told to every later new session of the builder', () => {
+    const steers = [
+      told,
+      { ...told, note: null, direction: 'No new columns.' },
+    ];
+    const first = understandPrompt({
+      job: 'Work.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [],
+      baseline: [],
+      steers,
+    });
+    for (const p of [build({ steers }), first]) {
+      expect(p.split(TO_BUILDER)).toHaveLength(2);
+      expect(p).toContain('````text\nThe old exporter stays.\n````');
+      expect(p).toContain('````text\nNo new columns.\n````');
+      expect(p).toContain('shop-api/src/export.ts');
+    }
+    expect(build({ steers: [] })).toBe(build());
+  });
+
+  describe('may commit what they changed', () => {
+    const FIRST =
+      'What the person changed while they had this work is part of it, and this goes before the next rule: commit what belongs to this work, never undo it, and name a file of theirs in `leftAlone` only when it clearly has nothing to do with this work.';
+    const input: BuildPromptInput = {
+      job: 'Work.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [],
+      baseline: [],
+      halfDone: true,
+    };
+    const on = {
+      out: '/out',
+      criteria,
+      ideas: [],
+      understood: true,
+      cutOff: false,
+    };
+    const dirty = aRound({
+      checks: [
+        aCheck({ what: 'clean', state: 'failed', says: 'Not committed: a.ts' }),
+      ],
+    });
+    const tidying = {
+      out: '/out',
+      repositories: [],
+      fresh: null,
+      cutOff: false,
+      minutes: 20,
+      rules: [TIDY_WAY_GIVEN],
+    };
+    type With = { steers?: (typeof told)[] };
+    it.each<[string, (o: With) => string]>([
+      ['as it begins to build', (o) => buildOnPrompt({ ...on, ...o })],
+      ['in the next round', (o) => next({ last: dirty, ...o })],
+      ['in a new session', (o) => build({ last: dirty, halfDone: true, ...o })],
+      [
+        'as it looks for the cause',
+        (o) => understandPrompt({ ...input, ...o }),
+      ],
+      [
+        'in a new session that is asked for the direction',
+        (o) => directionFirstPrompt({ ...input, last: dirty, ...o }),
+      ],
+      ['as it tidies up', (o) => tidyPrompt({ ...tidying, ...o })],
+    ])('%s', (_, prompt) => {
+      const p = prompt({ steers: [told] });
+      expect(p).toContain(
+        `- ${FIRST} The files they changed (when there are many, not all are here): \`shop-api/src/export.ts\`.\n- A person may have changed or committed something in this folder.`,
+      );
+      // No other sentence says the opposite.
+      if (p.includes('`leftAlone` names every file'))
+        expect(p).toContain(
+          'Of what the person changed while they had this work, name only what clearly has nothing to do with it.',
+        );
+      if (p.includes('Commit your own changes only'))
+        expect(p).toContain(
+          'What the person changed while they had this work is yours to commit too.',
+        );
+      if (p.includes("the rest is a person's"))
+        expect(p).toContain(
+          "the rest is a person's, and what they changed while they had this work is yours to commit too",
+        );
+      expect(prompt({ steers: [] })).toBe(prompt({}));
+      expect(prompt({})).not.toContain('while they had this work');
+    });
+    it('and says nothing of files when they changed none', () => {
+      const p = buildOnPrompt({ ...on, steers: [{ ...told, files: [] }] });
+      expect(p).toContain(FIRST);
+      expect(p).not.toContain('nothing to do with this work. The files');
+    });
+    it('and hears so while the direction is asked, of what the check found', () => {
+      expect(direct({ last: dirty })).toContain('is yours to commit too.');
+    });
+  });
+
+  it('is told to a new session that tidies up', () => {
+    const tidy = (fresh: Parameters<typeof tidyPrompt>[0]['fresh']) =>
+      tidyPrompt({
+        out: '/out',
+        repositories: [],
+        fresh,
+        cutOff: false,
+        minutes: 20,
+        rules: [TIDY_WAY_GIVEN],
+        steers: [told],
+      });
+    const p = tidy({ itemFile: '/task/task.md', brain: null });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).toContain('The old exporter stays.');
+    expect(tidy(null)).not.toContain(TO_BUILDER);
+  });
+
+  it('gives a new session the plan of one that never found the cause', () => {
+    const p = build({ understood: anUnderstanding({ cause: null, saw: [] }) });
+    expect(p).toContain('1. Keep the code.');
+    expect(p).not.toContain('looked for the cause');
+  });
+
+  it('is told to the reviewer, whose prompt is else as it was', () => {
+    const p = review({ steers: [told] });
+    expect(p).toContain(TO_REVIEWER);
+    expect(p).toContain('````text\nThe old exporter stays.\n````');
+    expect(p).toContain('Their own words:');
+    // The diff has what they changed.
+    expect(p).not.toContain('shop-api/src/export.ts');
+    const only = { ...told, note: null, direction: null };
+    for (const steers of [undefined, [], [only]])
+      expect(review({ steers })).toBe(review());
+  });
+
+  it('does not take the comments on the pull request away', () => {
+    const ask: Ask = {
+      id: '1',
+      repositoryId: 'r1',
+      pull: 3,
+      thread: 1,
+      text: 'Rename the column.',
+      file: null,
+      line: null,
+      earlier: [],
+      said: false,
+    };
+    const on = {
+      out: '/out',
+      criteria,
+      ideas: [],
+      understood: true,
+      cutOff: false,
+    };
+    const p = buildOnPrompt({ ...on, asks: [ask] });
+    expect(p).toContain('Rename the column.');
+    expect(p).toContain('"asked": [{ "ask": 1');
+    expect(buildOnPrompt({ ...on, asks: [] })).toBe(buildOnPrompt(on));
+  });
+});
+
+it('tells a reviewer this when nobody steered or asked', () => {
+  // Windows writes the path of the report file with its own slashes.
+  expect(
+    review().replaceAll('\\out\\report.json', '/out/report.json'),
+  ).toMatchSnapshot();
 });

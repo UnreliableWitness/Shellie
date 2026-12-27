@@ -732,6 +732,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         const pulls = tracker(project)?.pulls;
         return place && pulls ? { place, pulls } : null;
       },
+      activeAt: (taskId) => b.services.activeAt(taskId),
       opensItself: async (build) => {
         const answers = settingsOf(build.project).opens[build.bot] ?? [];
         const kind = kindOf(build.item.type, sizeOf(build.itemTags ?? []));

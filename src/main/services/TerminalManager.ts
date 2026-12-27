@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ColorScheme } from '../../shared/theme';
-import { withTimeout } from '../async';
+import { sleep, withTimeout } from '../async';
+import { processAlive } from '../terminalHost/pidFile';
 import { killGroup, killTree, ownGroupSpawn } from '../platform';
 import type { Platform } from '../platform/Platform';
 import type {
@@ -28,6 +29,10 @@ type Entry = {
   options: SpawnOptions;
   proc: PtyProcess;
   exited: boolean;
+  /** The terminal host went away while it ran: it counts as exited, but its process may be there still. */
+  lost: boolean;
+  /** The process id the host listed, for one that was taken over from an earlier Shellie. */
+  listedPid?: number;
   buffer: string;
   /** The program turned on colour scheme reports (DEC private mode 2031), so a scheme change is pushed to it. */
   schemeReports: boolean;
@@ -69,6 +74,8 @@ export const schemeReport = (s: ColorScheme): string =>
  * than a terminal host of v1.225 and v1.226 waits for an exit code (3 s), which it does for a killed one too.
  */
 const KILL_WAIT_MS = 5000;
+/** How often the process of a terminal that was lost with its host is looked at. */
+const LOOK_MS = 100;
 /** How long a held-back tail waits for the next chunk before it is shown anyway. */
 const FLUSH_MS = 50;
 
@@ -106,6 +113,8 @@ export class TerminalManager extends EventEmitter<{
   restart: [id: string];
 }> {
   private readonly entries = new Map<string, Entry>();
+  /** Terminals that were closed and whose process was not seen to exit, one that was lost with its host included. */
+  private readonly leaving = new Set<Entry>();
   /** The last size the view gave each terminal, kept over kill so a respawn starts at it, not 120x30 (#162). */
   private readonly sizes = new Map<
     string,
@@ -186,6 +195,7 @@ export class TerminalManager extends EventEmitter<{
       options,
       proc,
       exited: false,
+      lost: false,
       buffer: '',
       schemeReports: false,
       tail: '',
@@ -231,6 +241,8 @@ export class TerminalManager extends EventEmitter<{
       options,
       proc,
       exited: t.exited,
+      lost: false,
+      listedPid: t.pid,
       buffer: '',
       schemeReports: false,
       tail: '',
@@ -292,8 +304,9 @@ export class TerminalManager extends EventEmitter<{
         this.deliver(e, this.filtered(e, data, false));
       },
       exit: (exitCode, hostLost = false) => {
-        exitResolve();
         const e = entry();
+        if (hostLost) e.lost = true;
+        exitResolve();
         if (this.entries.get(id) !== e) return;
         if (e.carry) this.deliver(e, this.filtered(e, '', true));
         e.exited = true;
@@ -393,6 +406,12 @@ export class TerminalManager extends EventEmitter<{
     } catch {
       // Already gone; the exit (or the timeout) settles the wait.
     }
+    if (!e.exited || e.lost) {
+      this.leaving.add(e);
+      void e.exit.then(() => {
+        if (!e.lost) this.leaving.delete(e);
+      });
+    }
     if (e.exited) return Promise.resolve(true);
     return withTimeout(
       e.exit.then(() => true),
@@ -444,6 +463,55 @@ export class TerminalManager extends EventEmitter<{
         () => false,
       )
     );
+  }
+
+  /**
+   * Ends a terminal as `end` does, and waits until its process is really gone; so too for one that was killed before
+   * and is there still. False when it still is after `ms`, or when that cannot be told: it can be asked again. True for
+   * one that is not there.
+   */
+  endFully(id: string, ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    const gone = async (): Promise<boolean> => {
+      await this.end(id);
+      const seen = await Promise.all(
+        [...this.leaving]
+          .filter((e) => e.options.id === id)
+          .map(async (e) => {
+            if (e.lost) return this.lostGone(e, until);
+            const { pid } = e.proc;
+            // Not seen to exit, so the pid is still its own.
+            await new Promise<void>((resolve) =>
+              this.killTreeOf(pid, () => undefined, resolve),
+            );
+            if (ownGroupSpawn && pid && this.leaving.has(e))
+              killGroup(
+                pid,
+                () => undefined,
+                () => undefined,
+              );
+            await e.exit;
+            return e.lost ? this.lostGone(e, until) : true;
+          }),
+      );
+      return !seen.includes(false);
+    };
+    return withTimeout(gone(), ms, () => false);
+  }
+
+  /**
+   * Whether the process of a terminal that was lost with its host is gone, or goes before `until`. It is only looked
+   * at, never killed: nobody saw it since, so its pid may be another's by now.
+   */
+  private async lostGone(e: Entry, until: number): Promise<boolean> {
+    const pid = e.proc.pid ?? e.listedPid;
+    if (!pid) return false;
+    while (processAlive(pid)) {
+      if (Date.now() >= until) return false;
+      await sleep(LOOK_MS);
+    }
+    this.leaving.delete(e);
+    return true;
   }
 
   /** Spawns the terminal again with its options; rejects as spawn does. */

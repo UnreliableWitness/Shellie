@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build } from '../../../shared/botBuild';
+import {
+  again,
+  backAsWas,
+  handedBack,
+  steerOver,
+  type Build,
+  type Steer,
+} from '../../../shared/botBuild';
 import {
   LIVE_LINES,
   type BuildLiveChange,
@@ -12,7 +19,9 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
+  anUnderstanding,
 } from '../../test-helpers/build';
 import { LeakMatcher } from '../../secrets/LeakMatcher';
 import { createBuildLive, marksOf, type MaskPart } from './buildLive';
@@ -431,6 +440,122 @@ describe('what a save of the build says', () => {
     ],
   ])('%s', (_what, was, now, says) => {
     expect(marksOf(at(was), at(now)).map((m) => m.text)).toEqual(says);
+  });
+
+  it('says of a tidying up that a hand back cut off that it was stopped, not that it went well', () => {
+    const was = at({
+      state: 'waiting',
+      step: 'review',
+      rounds: [round],
+      tidy: aTidy({ at: 'back', came: 'tests' }),
+    });
+    const now = handedBack(
+      was,
+      { note: null, commits: [], files: [], changed: false },
+      'now',
+    );
+    const mark = marksOf(was, now).find((m) => m.text.startsWith('Tid'));
+    expect(mark).toMatchObject({
+      text: 'Tidying up was stopped before it was done',
+      tone: 'warn',
+    });
+  });
+
+  it('says why what the builder wrote down of a person was not taken', () => {
+    const steer = aSteer({ until: 'x' });
+    const refused = 'The report has no plan.';
+    const [was, now] = [null, refused].map((r) =>
+      at({ rounds: [round], steers: [{ ...steer, refused: r }] }),
+    );
+    expect(marksOf(was, now)).toEqual([
+      { text: `The builder’s report was not taken: ${refused}`, tone: 'warn' },
+    ]);
+    expect(marksOf(now, now)).toEqual([]);
+  });
+
+  it.each<[string, Partial<Steer>, string, 'good' | 'warn']>([
+    [
+      'a direction',
+      { direction: 'The old one.' },
+      'It wrote down what you decided',
+      'good',
+    ],
+    ['nothing decided', {}, 'It read what you did, and goes on', 'good'],
+    [
+      'no report',
+      { refused: 'No report.' },
+      'It could not write down what you decided, so it goes on with your own words',
+      'warn',
+    ],
+  ])('says what asking for the direction came to: %s', (_, end, text, tone) => {
+    const steer = aSteer({ until: 'x' });
+    const was = at({ rounds: [round], steers: [steer] });
+    const now = {
+      ...was,
+      steers: [{ ...steer, told: true, ...end }],
+      understanding: anUnderstanding(),
+    };
+    expect(marksOf(was, now)).toEqual([{ text, tone }]);
+  });
+  describe('of a person who had it for a while', () => {
+    const says = (was: Build, now: Build) =>
+      marksOf(was, now).map((m) => m.text);
+    const states: [string, Partial<Build>][] = [
+      ['going', { state: 'waiting', waitsFor: 'restart' }],
+      ['stuck', { state: 'stuck', stuck: { reason: 'No.', question: null } }],
+      ['ready', { state: 'ready' }],
+    ];
+    /** As `takeOver` saves it. */
+    const taken = (b: Build): Build => ({
+      ...b,
+      ...(b.state === 'waiting' && {
+        waitsFor: 'person',
+        reason: 'You have it.',
+      }),
+      steers: [
+        aSteer({
+          was: {
+            state: b.state as Steer['was']['state'],
+            waitsFor: b.waitsFor,
+            reason: b.reason,
+          },
+        }),
+      ],
+    });
+    it.each(states)('taken over, handed back, and as it was: %s', (_, over) => {
+      const before = at({ rounds: [round], ...over });
+      const has = taken(before);
+      expect(says(before, has)).toEqual(['You took it over for a while']);
+      const back = handedBack(
+        has,
+        { note: null, commits: [], files: [], changed: true },
+        'now',
+      );
+      expect(says(has, back)).toEqual(['You handed it back']);
+      expect(says(has, backAsWas(has, 'now'))).toEqual([
+        'You handed it back as it was',
+      ]);
+    });
+    it('taken over when a crash had left it as running', () => {
+      const has = { ...taken(at({ state: 'waiting' })), rounds: [round] };
+      expect(says(at({ rounds: [round] }), has)).toEqual([
+        'You took it over for a while',
+      ]);
+    });
+    it('kept, let go of, and tried again after it', () => {
+      const has = taken(at({ rounds: [round], state: 'ready' }));
+      const over = (state: 'taken-over' | 'let-go') =>
+        steerOver({ ...has, state }, 'now');
+      expect(says(has, over('taken-over'))).toEqual(['A person took it over']);
+      expect(says(has, over('let-go'))).toEqual(['The bot let go of it']);
+      const was = backAsWas(has, 'now');
+      expect(says(was, again(was, []))).toEqual(['A person said to try again']);
+    });
+  });
+  it('says nothing of a direction when the build is given back as it was', () => {
+    const was = at({ rounds: [round], steers: [aSteer()] });
+    const texts = marksOf(was, backAsWas(was, 'x')).map((m) => m.text);
+    expect(texts.join()).not.toMatch(/decided|you did/);
   });
 
   it('ends what went on when the build stops', async () => {

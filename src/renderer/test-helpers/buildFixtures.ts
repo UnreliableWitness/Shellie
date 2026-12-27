@@ -8,6 +8,7 @@ import {
   type BuildView,
   type BuildWait,
   taskWork,
+  YOU_HAVE_IT,
   YOU_STOPPED,
 } from '../../shared/buildView';
 import {
@@ -17,6 +18,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTest,
   anUnderstanding,
 } from '../../main/test-helpers/build';
@@ -608,6 +610,54 @@ const SAMPLES = {
     const { build, facts } = stuck();
     return { build, facts: { ...facts, task: null } };
   },
+  /** A person took it over while it built, and its agent works for them now. */
+  youHaveIt: () => {
+    const { build, facts } = waiting('person', null, YOU_HAVE_IT);
+    return {
+      build: { ...build, steers: [aSteer({ from: AT('14:40') })] },
+      facts: { ...facts, working: true },
+    };
+  },
+  /** Taken over when it was ready, and forgotten: other builds go on. */
+  youHaveReady: () =>
+    sample(
+      {
+        ...READY,
+        steers: [
+          aSteer({
+            from: AT('15:40'),
+            was: { state: 'ready', waitsFor: null, reason: null },
+          }),
+        ],
+      },
+      { forgotten: true },
+    ),
+  /** Handed back once with a word for the bot, and once with only a changed file. */
+  steered: () =>
+    sample({
+      rounds: [
+        { ...OPEN_ROUND, endedAt: AT('14:32') },
+        { ...OPEN_ROUND, startedAt: AT('14:32'), callAt: AT('14:32') },
+      ],
+      roundsBefore: 1,
+      steers: [
+        aSteer({
+          from: AT('14:20'),
+          until: AT('14:32'),
+          told: true,
+          note: 'The export page is not part of this.',
+          direction:
+            'Use the exporter that is there instead of a new one.\nLeave the CSV columns as they are.',
+        }),
+        aSteer({
+          from: AT('14:36'),
+          until: AT('14:38'),
+          told: true,
+          changed: true,
+          files: ['shop-api/export.ts'],
+        }),
+      ],
+    }),
   takenOver: () =>
     sample({
       state: 'taken-over',

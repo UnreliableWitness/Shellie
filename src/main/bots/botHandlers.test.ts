@@ -32,6 +32,7 @@ import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
+import { testTask } from '../test-helpers/task';
 import { aBuild } from '../test-helpers/build';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
@@ -2938,6 +2939,7 @@ describe('the Brain keeper on the screens', () => {
         unreadable: [],
         owed: [],
         resting: [],
+        forgotten: [],
       }),
     };
     const on = h({
@@ -2958,6 +2960,45 @@ describe('the Brain keeper on the screens', () => {
     expect((await on['bot:run'](P, 'im1'))?.build?.id).toBe('b1');
   });
 
+  it('lets a build be kept that nobody took over only when the project cannot be shown', async () => {
+    const build = aBuild({ project: P, state: 'stuck' });
+    const keep = vi.fn(async () => ({ ok: false, reason: 'the lane' }));
+    const lane = {
+      keep,
+      all: () => [build],
+      whyNoOpencode: () => null,
+      state: () => ({
+        current: null,
+        going: false,
+        wait: null,
+        standsStill: false,
+        unreadable: [],
+        owed: [],
+        resting: [],
+        forgotten: [],
+      }),
+    };
+    const on = (over: Partial<BotHandlerDeps> = {}) =>
+      h({
+        builds: {
+          all: () => [build],
+          usedToday: () => ({ tokens: 0, eur: 0 }),
+        },
+        tasks: () => [testTask({ id: 't1', botBuild: build.id })],
+        bots: () => ({ ...scheduler.bots, lane }) as unknown as Bots,
+        ...over,
+      });
+    expect(await on()['build:keep'](P, 'b1')).toMatchObject({
+      reason: 'Take this build over first. Then you can keep it.',
+    });
+    expect(keep).not.toHaveBeenCalled();
+    const gone = on({ connection: () => null });
+    await expect(gone['bot:get'](P)).rejects.toThrow('not in Shellie');
+    expect(await gone['build:keep'](P, 'b1')).toMatchObject({
+      reason: 'the lane',
+    });
+  });
+
   it('shows a build whose run is not kept any more, and tells the lane of a pause at once', async () => {
     const build = aBuild({ project: P, runId: 'gone', state: 'ready' });
     const recheck = vi.fn(async () => undefined);
@@ -2972,6 +3013,7 @@ describe('the Brain keeper on the screens', () => {
         unreadable: [],
         owed: [],
         resting: [],
+        forgotten: [],
       }),
     };
     const on = h({
@@ -4875,7 +4917,7 @@ it('a task says what its bot does by the name the bot has', async () => {
     ...scheduler.bots,
     lane: {
       all: () => [build],
-      state: () => ({ current: null, owed: [], resting: [] }),
+      state: () => ({ current: null, owed: [], resting: [], forgotten: [] }),
     },
   } as unknown as Bots;
   const task = { id: 't1', repoId: 'r1', extraWorkspaces: [] } as never;

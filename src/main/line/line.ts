@@ -1,4 +1,4 @@
-import type { Build } from '../../shared/botBuild';
+import { isHandedBack, steersOf, type Build } from '../../shared/botBuild';
 import { hasTag, IMPLEMENTER_MARKS } from '../../shared/botTags';
 import type { BotItem, BotPr } from '../../shared/botTracker';
 import type { CostReportRow } from '../../shared/costReport';
@@ -89,6 +89,19 @@ type Unit = {
 const prKeyOf = (p: { repoId: string; id: number }) =>
   `${p.repoId.toLowerCase()}#${p.id}`;
 
+/**
+ * Whether a person said to try it again. A hand back gives new rounds too, but for one as it was: only the last of both is
+ * known.
+ */
+const isTriedAgain = (b: Build): boolean =>
+  b.roundsBefore > 0 &&
+  !b.steers?.some(
+    (s) =>
+      isHandedBack(s) &&
+      b.rounds.filter((r) => Date.parse(r.startedAt) < Date.parse(s.until!))
+        .length === b.roundsBefore,
+  );
+
 function stepsOf(
   build: Build,
   runs: LineHere['runs'],
@@ -99,9 +112,10 @@ function stepsOf(
   const last = runs[0];
   return {
     answers: Math.max(0, asked - (last?.implement?.asked ? 1 : 0)),
-    triedAgain: build.roundsBefore > 0,
+    triedAgain: isTriedAgain(build),
     // One a person finished as it was made is used, not taken over.
     tookOver: build.state === 'taken-over' && !build.usedReady,
+    steered: steersOf(build).length,
     changes: changes ?? null,
   };
 }

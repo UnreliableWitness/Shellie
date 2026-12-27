@@ -6,6 +6,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
   aTest,
   anUnderstanding,
@@ -16,6 +17,7 @@ import {
   buildView,
   buildWaits,
   elsewhere,
+  finishWaitsWords,
   hiding,
   taskWork,
   type BuildAct,
@@ -49,9 +51,143 @@ const CAN = {
   letGo: 'canLetGo',
   goOn: 'canGoOn',
   openTab: 'canOpenTab',
+  handBack: 'canHandBack',
+  keep: 'canKeep',
 } as const satisfies Record<BuildAct, keyof BuildView>;
 const ACTS = Object.keys(CAN) as BuildAct[];
 const acts = (v: BuildView): BuildAct[] => ACTS.filter((a) => v[CAN[a]]);
+
+const FROM = aSteer().from;
+
+describe('a build that a person has', () => {
+  const had: Partial<Build> = {
+    state: 'waiting',
+    waitsFor: 'person',
+    reason: 'You have it.',
+    steers: [aSteer()],
+  };
+
+  it('is refused what is the bot’s in the words of the lane, and what needs a person who has it otherwise', () => {
+    const ask = (act: BuildAct, b: Partial<Build>) =>
+      buildRefusal(act, aBuild(b), facts());
+    for (const act of ['stop', 'goOn', 'tryAgain', 'openPulls'] as const)
+      expect(ask(act, had)).toBe(
+        'You have this build. Hand it back or keep it first.',
+      );
+    expect(ask('handBack', { state: 'running' })).toBe(
+      'You do not have this build.',
+    );
+    expect(ask('takeOver', { state: 'running', step: 'task' })).toBe(
+      'The bot is still making this task. You can keep it.',
+    );
+    expect(ask('keep', { state: 'running' })).toBe(
+      'Take this build over first. Then you can keep it.',
+    );
+  });
+
+  it('says since when, whether the agent works, and whether it was forgotten', () => {
+    expect(view(had, { working: true }).has).toEqual({
+      since: FROM,
+      working: true,
+      holdsLane: true,
+      forgotten: false,
+    });
+    expect(
+      view({ state: 'ready', steers: [aSteer()] }, { forgotten: true }).has,
+    ).toEqual({
+      since: FROM,
+      working: false,
+      holdsLane: false,
+      forgotten: true,
+    });
+    expect(view({ state: 'running' })).toMatchObject({ has: null, steers: [] });
+  });
+
+  it('shows on its task that the person has it, whatever it was before', () => {
+    for (const b of [
+      had,
+      { ...had, state: 'ready' },
+      { ...had, state: 'stuck' },
+    ])
+      expect(taskWork(aBuild(b as Partial<Build>), facts())).toMatchObject({
+        state: 'waiting',
+        yours: false,
+        says: 'You have it',
+      });
+    expect(
+      taskWork(aBuild({ ...had, state: 'taken-over' }), facts()),
+    ).toBeNull();
+  });
+
+  it('says what ends the wait, on its own page and on that of another project', () => {
+    const waits = buildWaits(aBuild(had), facts());
+    expect(waits).toEqual({
+      why: 'person',
+      says: 'You have it.',
+      yours: true,
+      holds:
+        'Nothing else is built on this computer until you hand it back or keep it.',
+    });
+    expect(elsewhere(waits, aBuild(had), 'Shop', 'off', facts())?.says).toBe(
+      'You have #7 Item 7 in Shop. Hand it back or keep it there.',
+    );
+  });
+
+  it.each([null, 'done'] as const)(
+    'says that only letting go is left once its task is %s, on both pages and in the row',
+    (how) => {
+      const f = facts({ wait: 'off' });
+      const lost = {
+        ...f,
+        task: how && f.task ? { ...f.task, done: true } : null,
+      };
+      const b = aBuild(had);
+      const waits = buildWaits(b, lost);
+      expect(waits?.holds).toMatch(/until you let it go\.$/);
+      expect(elsewhere(waits, b, 'Shop', 'off', lost)?.says).toBe(
+        'You had #7 Item 7 in Shop, but its task is gone. Let it go there.',
+      );
+      expect(taskWork(b, lost)).toMatchObject({
+        yours: true,
+        says: 'Bot needs you',
+      });
+    },
+  );
+
+  it('gives no reason why Try again must wait', () => {
+    expect(
+      view({ state: 'stuck', steers: [aSteer()] }).tryAgainLater,
+    ).toBeNull();
+  });
+
+  it('lists the times it was steered, without the folders of this computer', () => {
+    const until = '2026-12-23T10:12:00.000Z';
+    const v = view(
+      {
+        steers: [
+          aSteer({
+            until,
+            told: true,
+            direction: 'Use /home/robin/tasks/7/export.ts.',
+            note: 'See /home/robin/tasks/7.',
+          }),
+          aSteer({ until, told: true }),
+          aSteer({ until, told: true, changed: true }),
+        ],
+      },
+      { folders: [{ path: '/home/robin/tasks/7', as: 'shop-api' }] },
+    );
+    expect(v.steers).toEqual([
+      {
+        at: FROM,
+        ms: 12 * 60_000,
+        direction: 'Use shop-api/export.ts.',
+        note: 'See shop-api.',
+      },
+      { at: FROM, ms: 12 * 60_000, direction: null, note: null },
+    ]);
+  });
+});
 
 describe('what a person can do', () => {
   const holding = { laneTaken: true };
@@ -93,6 +229,35 @@ describe('what a person can do', () => {
       ['openPulls', 'takeOver', 'letGo'],
     ],
     ['ready, task gone', { state: 'ready' }, { task: null }, ['letGo']],
+    [
+      'making its task, which is there',
+      { state: 'running', step: 'task' },
+      { ...holding, going: true },
+      ['stop', 'letGo', 'keep'],
+    ],
+    [
+      'a person’s, going before',
+      {
+        state: 'waiting',
+        waitsFor: 'person',
+        reason: 'You have it.',
+        steers: [aSteer()],
+      },
+      holding,
+      ['takeOver', 'letGo', 'openTab', 'handBack', 'keep'],
+    ],
+    [
+      'a person’s, ready before',
+      { state: 'ready', step: 'pull-request', steers: [aSteer()] },
+      {},
+      ['takeOver', 'letGo', 'openTab', 'handBack', 'keep'],
+    ],
+    [
+      'a person’s, task gone',
+      { state: 'stuck', steers: [aSteer()] },
+      { task: null },
+      ['letGo'],
+    ],
     ['stuck, task gone', { state: 'stuck' }, { task: null }, ['letGo']],
     [
       'stuck, task finished',
@@ -238,7 +403,9 @@ describe('why it waits', () => {
   });
   it('is told on another project’s page with its item and project', () => {
     const b = aBuild({ state: 'waiting', waitsFor: 'person' });
-    expect(elsewhere(buildWaits(b, facts()), b, 'Shop', null)).toMatchObject({
+    expect(
+      elsewhere(buildWaits(b, facts()), b, 'Shop', null, facts()),
+    ).toMatchObject({
       says: 'The bot waits for you on #7 Item 7 in Shop. It needs you before it can go on.',
       holds: expect.stringContaining('Nothing else is built'),
     });
@@ -246,7 +413,7 @@ describe('why it waits', () => {
       aBuild({ state: 'waiting', waitsFor: 'limit' }),
       facts(),
     );
-    expect(elsewhere(by, b, 'Shop', null)?.says).toContain(
+    expect(elsewhere(by, b, 'Shop', null, facts())?.says).toContain(
       '#7 Item 7 in Shop has its turn. It waits: ',
     );
   });
@@ -258,18 +425,71 @@ describe('why it waits', () => {
     ['build-limit', 'It waits: Its tokens for today are used up.'],
   ] as const)('says elsewhere what keeps it: %s', (wait, says) => {
     const b = aBuild({ state: 'waiting', step: 'build' });
-    const w = elsewhere(buildWaits(b, facts({ wait })), b, 'Shop', wait);
+    const w = elsewhere(
+      buildWaits(b, facts({ wait })),
+      b,
+      'Shop',
+      wait,
+      facts(),
+    );
     expect(w?.says).toContain(says);
     expect(w?.says).toContain('#7 Item 7');
     expect(w?.says).toContain('Shop');
   });
   it('is the person’s when the bot is back to practising, or the project gone', () => {
-    for (const wait of ['practising', 'no-connection'] as const)
+    for (const [wait, take] of [
+      ['practising', 'take it over'],
+      // Its page cannot be shown: only Keep the task is there.
+      ['no-connection', 'keep the task'],
+    ] as const)
       expect(waits({ step: 'build' }, { wait })).toMatchObject({
         yours: true,
         why: 'person',
-        holds: expect.stringContaining('take it over or let it go'),
+        holds: expect.stringContaining(`${take} or let it go`),
       });
+  });
+  it('names the button there is while the task is made: keep, and not take over', () => {
+    const b = { state: 'waiting', step: 'task' } as const;
+    expect(finishWaitsWords('Implementer', false, true)).toBe(
+      'The Implementer is not done here. Keep the task, or let go of the item, first.',
+    );
+    // A setup that was stopped.
+    expect(
+      waits({ ...b, waitsFor: 'person', reason: 'You stopped it.' })?.holds,
+    ).toBe(
+      'Nothing else is built on this computer until you go on, keep the task or let it go.',
+    );
+    expect(waits(b, { wait: 'practising' })?.holds).toContain(
+      'or you keep the task or let it go.',
+    );
+    const there = (
+      over: Partial<Build>,
+      wait: 'paused' | 'no-connection',
+      f: Partial<BuildFacts> = {},
+    ) => {
+      const x = aBuild({ ...b, ...over });
+      return elsewhere(
+        buildWaits(x, facts({ wait, ...f })),
+        x,
+        'Shop',
+        wait,
+        facts(f),
+      )?.says;
+    };
+    expect(there({}, 'paused')).toBe(
+      'The bot is paused in Shop, with #7 Item 7 begun. Go on, keep the task or let it go there.',
+    );
+    expect(there({}, 'paused', { task: null })).toContain(
+      'begun. Go on or let it go there.',
+    );
+    expect(there({ step: 'build' }, 'paused')).toContain(
+      'Go on, take over or let it go there.',
+    );
+    // No page can show it then, so its task has Keep the task alone.
+    for (const step of ['task', 'build'] as const)
+      expect(there({ step }, 'no-connection')).toContain(
+        'Keep it or let it go in its task.',
+      );
   });
   it('says what a pause holds up, and that it stands still', () => {
     expect(
@@ -534,6 +754,9 @@ describe('the steps', () => {
     expect(over.rounds[0].tidy?.says).toBe(
       'Tidying up broke the tests: back to the version before',
     );
+    expect(
+      view({ ...at, tidy: aTidy({ at: 'over' }) }, going).rounds[0].tidy?.says,
+    ).toBe('Tidying up was stopped before it was done');
     expect(view(at, going).rounds[0].tidy).toBeNull();
   });
 
@@ -749,6 +972,20 @@ it('says how the tab of a take over goes on', () => {
     'The tab starts a new conversation.',
   );
   expect(view({ ...b, state: 'opened' }).tabNote).toBeNull();
+});
+
+it('says that the tab has a conversation of its own when the bot’s is not there, or was not when it opened', () => {
+  const b = { state: 'ready' as const, rounds: [aRound({ session: 's1' })] };
+  const GOES_ON = expect.stringContaining('goes on in the bot’s conversation');
+  const NEW = 'The tab starts a new conversation.';
+  expect(view(b).tabNote).toEqual(GOES_ON);
+  expect(view(b, { sessionGone: true }).tabNote).toBe(NEW);
+  const tabs = (...own: boolean[]) => ({
+    ...b,
+    steers: [aSteer({ tabs: own.map((x, i) => ({ id: `t${i}`, own: x })) })],
+  });
+  expect(view(tabs(false)).tabNote).toEqual(GOES_ON);
+  expect(view(tabs(false, true)).tabNote).toBe(NEW);
 });
 
 it('shows the comment and the tags only of a build that wrote them', () => {

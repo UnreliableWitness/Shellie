@@ -1,14 +1,18 @@
 import type { Looked } from './botLook';
-import { openAsked } from './botAsked';
+import { ASKED_KEPT, openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
   answeredFindings,
+  BUILD_LIMITS,
   failedChecks,
   holdsLane,
+  isOpenBuild,
   isUnderstanding,
   mustFix,
   openTidy,
+  personHas,
   roundsOf,
+  steersOf,
   tidyWords,
   type Build,
   type BuildIdea,
@@ -37,8 +41,12 @@ export type BuildAct =
   | 'tryAgain'
   | 'letGo'
   | 'goOn'
-  /** The task's tab again, after a take over; the call is `build:takeOver`. */
-  | 'openTab';
+  /** The task's tab again, while a person has the build and after they kept it; the call is `build:takeOver`. */
+  | 'openTab'
+  /** The bot goes on with a build that a person took over for a while. */
+  | 'handBack'
+  /** The task is the person's for good. */
+  | 'keep';
 
 /** Why the build that holds the lane does not go on (the lane's `LaneWait`). */
 export type BuildWait =
@@ -82,6 +90,12 @@ export type BuildFacts = {
   standsStill?: boolean;
   /** Its setup failed and nothing is built in its repository until a person does something (`setupFails.ts`). */
   holdsRepository?: boolean;
+  /** The conversation of its last session is not there any more, so a tab begins one of its own. */
+  sessionGone?: boolean;
+  /** The agent in the tab of its conversation works now. */
+  working?: boolean;
+  /** A person has it, and nothing was done in its task for long (`LaneState.forgotten`). */
+  forgotten?: boolean;
 };
 export type Folder = { path: string; as: string };
 
@@ -246,6 +260,26 @@ export type BuildView = {
     /** Why a person is needed. */
     reason: string | null;
   } | null;
+  /** A person took it over for a while, and has it still; null when nobody has. */
+  has: {
+    since: string;
+    /** The agent in the tab of the bot's conversation works now: handing it back stops that. */
+    working: boolean;
+    /** Nothing else is built on this computer meanwhile. */
+    holdsLane: boolean;
+    /** Nothing was done in the task for an hour. */
+    forgotten: boolean;
+  } | null;
+  /** The times a person steered it and handed it back, oldest first. */
+  steers: {
+    /** When they took it over, and for how long they had it. */
+    at: string;
+    ms: number;
+    /** What they decided, as the bot wrote it down; null when that is nothing, or not known (yet). */
+    direction: string | null;
+    /** What they wrote as they handed it back. */
+    note: string | null;
+  }[];
   /** Why it failed or was let go, or for one that is ready why the pull requests were not opened. */
   reason: string | null;
   steps: Record<
@@ -342,9 +376,12 @@ export type BuildView = {
   canTryAgain: boolean;
   canLetGo: boolean;
   canGoOn: boolean;
-  /** "Open the task's tab": it was taken over, and its task is there. The call is `build:takeOver`. */
+  canHandBack: boolean;
+  /** For good: while a person has it, and while the bot still makes its task. */
+  canKeep: boolean;
+  /** "Open the task's tab": a person has it or kept it, and its task is there. The call is `build:takeOver`. */
   canOpenTab: boolean;
-  /** How the tab of Take over or of `canOpenTab` goes on; null when neither is possible. */
+  /** How the tab of Take over, `canKeep` or `canOpenTab` goes on; null when none is possible. */
   tabNote: string | null;
   /** Why Try again is not possible now though the build has ended: another build is going, or its task is gone. */
   tryAgainLater: string | null;
@@ -411,7 +448,7 @@ export type BuildTakenOver =
       taskId: string;
       /** The tab to show; null when it could not be opened, and `tabError` says why. */
       terminalId: string | null;
-      /** The tab goes on in the bot's session; false: it is a new one. */
+      /** The tab goes on in a conversation that is there: the bot's, or the one begun before. False: a new one began. */
       goesOn: boolean;
       tabError: string | null;
       /** What could not be done with it. */
@@ -425,12 +462,23 @@ export const FILES_SHOWN = 20;
 export const FOLLOW_MS = 60_000;
 
 export const YOU_STOPPED = 'You stopped it.';
+/** Why a build waits that a person took over for a while. */
+export const YOU_HAVE_IT = 'You have it.';
 
-/** Why a person cannot finish the task of a build that goes on; one that waits is not called working. */
-export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
-  isWorking
-    ? `The ${bot} is working here. Take the task over first, or wait until it is done.`
-    : `The ${bot} is not done here. Take the task over, or let go of the item, first.`;
+/**
+ * Why a person cannot finish the task of a build that goes on; one that waits is not called working. `isMaking`: the bot
+ * still makes the task, which can be kept then and not be taken over.
+ */
+export const finishWaitsWords = (
+  bot: string,
+  isWorking: boolean,
+  isMaking = false,
+): string => {
+  const first = isMaking ? 'Keep the task' : 'Take the task over';
+  return isWorking
+    ? `The ${bot} is working here. ${first} first, or wait until it is done.`
+    : `The ${bot} is not done here. ${first}, or let go of the item, first.`;
+};
 
 /** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */
 export const BUILD_REFUSALS = {
@@ -438,6 +486,11 @@ export const BUILD_REFUSALS = {
   gone: 'This build is no longer there.',
   limit: 'Use between 1 and 200 million tokens, or between €1 and €500.',
   bot: 'Only the Implementer builds.',
+  has: 'You have this build. Hand it back or keep it first.',
+  notYours: 'You do not have this build.',
+  making: 'The bot is still making this task. You can keep it.',
+  notTaken: 'Take this build over first. Then you can keep it.',
+  note: `Keep the note under ${BUILD_LIMITS.note} characters.`,
   noRecord: 'The bot has no record for this kind of work that allows it.',
 } as const;
 
@@ -452,14 +505,20 @@ const lostTask = (
   f: Pick<BuildFacts, 'task'>,
 ): boolean => b.step !== 'task' && !openTask(f);
 
+/** The person kept its task for good, also when it is over for the bot because its pull requests are open. */
+export const isKept = (b: Pick<Build, 'state' | 'asked'>): boolean =>
+  b.state === 'taken-over' ||
+  (b.state === 'opened' && b.asked?.at(-1)?.reason === ASKED_KEPT);
+
 /** Why the action is not possible with the build as it is now, in plain words; null when it is. */
 export function buildRefusal(
   act: BuildAct,
-  b: Pick<Build, 'state' | 'waitsFor' | 'step'>,
+  b: Pick<Build, 'state' | 'waitsFor' | 'step' | 'steers' | 'asked'>,
   f: Pick<BuildFacts, 'laneTaken' | 'task'>,
 ): string | null {
+  const has = personHas(b) !== null;
   if (act === 'openTab') {
-    if (b.state !== 'taken-over') return 'This build was not taken over.';
+    if (!isKept(b) && !has) return 'This build was not taken over.';
     if (!f.task) return 'Its task is gone.';
     return f.task.done ? 'Its task was finished.' : null;
   }
@@ -471,6 +530,8 @@ export function buildRefusal(
     case 'let-go':
       return 'The bot has let go of this item already.';
   }
+  if (has && ['openPulls', 'stop', 'tryAgain', 'goOn'].includes(act))
+    return BUILD_REFUSALS.has;
   const holds = holdsLane(b);
   const isYours = b.state === 'waiting' && b.waitsFor === 'person';
   switch (act) {
@@ -481,9 +542,16 @@ export function buildRefusal(
           : 'This build did not come to a pull request.';
       return openTask(f) ? null : 'Its task is gone.';
     case 'takeOver':
-      return openTask(f) && b.state !== 'failed'
-        ? null
-        : 'There is no task to take over.';
+    case 'keep':
+      if (!openTask(f) || b.state === 'failed')
+        return 'There is no task to take over.';
+      // Before the first round there is no conversation to steer.
+      if (act === 'takeOver')
+        return b.step === 'task' ? BUILD_REFUSALS.making : null;
+      return has || b.step === 'task' ? null : BUILD_REFUSALS.notTaken;
+    case 'handBack':
+      if (!has) return BUILD_REFUSALS.notYours;
+      return lostTask(b, f) ? TASK_GONE : null;
     case 'stop':
       if (!holds) return 'The bot is not working on this build.';
       return isYours ? 'This build waits for you already.' : null;
@@ -611,20 +679,43 @@ export function hiding(folders: Folder[]): (text: string) => string {
   return (text) => rules.reduce((t, r) => t.replace(r.at, () => r.as), text);
 }
 
-const holdsWords = (
+/** The button that gives the person the task, in a list after "go on": none without a task. */
+const takeWords = (
   b: Pick<Build, 'step'>,
   f: Pick<BuildFacts, 'task'>,
-): string =>
-  lostTask(b, f)
-    ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
-    : `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? 'take it over or ' : ''}let it go.`;
+): string => {
+  if (!openTask(f)) return '';
+  return b.step === 'task' ? ', keep the task' : ', take over';
+};
+
+const holdsWords = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task' | 'wait'>,
+): string => {
+  if (lostTask(b, f))
+    return 'Its task is gone. Nothing else is built on this computer until you let it go.';
+  // While its task is made it can only be kept, and so it is when no page can show it.
+  const take =
+    b.step === 'task' || f.wait === 'no-connection'
+      ? 'keep the task or '
+      : 'take it over or ';
+  return `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? take : ''}let it go.`;
+};
 
 /** Why the build does not go on now; null when it does, or has ended. */
 export function buildWaits(
-  b: Pick<Build, 'state' | 'waitsFor' | 'reason' | 'step'>,
+  b: Pick<Build, 'state' | 'waitsFor' | 'reason' | 'step' | 'steers'>,
   f: Pick<BuildFacts, 'going' | 'wait' | 'folders' | 'task' | 'standsStill'>,
 ): BuildWaits | null {
   if (!holdsLane(b) || f.going) return null;
+  if (personHas(b) && !lostTask(b, f))
+    return {
+      why: 'person',
+      says: YOU_HAVE_IT,
+      yours: true,
+      holds:
+        'Nothing else is built on this computer until you hand it back or keep it.',
+    };
   const reason = b.reason === null ? null : hiding(f.folders)(b.reason);
   if (b.state === 'waiting' && b.waitsFor === 'person')
     return {
@@ -633,7 +724,7 @@ export function buildWaits(
       yours: true,
       holds: lostTask(b, f)
         ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
-        : `Nothing else is built on this computer until you go on${openTask(f) ? ', take over' : ''} or let it go.`,
+        : `Nothing else is built on this computer until you go on${takeWords(b, f)} or let it go.`,
     };
   if (f.wait !== null && YOURS.includes(f.wait))
     return {
@@ -685,19 +776,24 @@ const STANDS: Partial<Record<BuildWait, string>> = {
 /** The same on the page of another project, which shows nothing else of the build: which one, where and why. */
 export function elsewhere(
   waits: BuildWaits | null,
-  b: Pick<Build, 'item' | 'step'>,
+  b: Pick<Build, 'item' | 'step' | 'steers'>,
   project: string,
   wait: BuildWait | null,
+  f: Pick<BuildFacts, 'task'>,
 ): BuildWaits | null {
   if (!waits) return null;
   const item = `#${b.item.itemId} ${b.item.title}`;
   const half = b.step === 'task' ? 'begun' : 'half built';
   const says = (): string => {
+    if (personHas(b))
+      return lostTask(b, f)
+        ? `You had ${item} in ${project}, but its task is gone. Let it go there.`
+        : `You have ${item} in ${project}. Hand it back or keep it there.`;
     if (wait === 'no-connection')
-      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Take it over or let it go in its task.`;
+      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Keep it or let it go in its task.`;
     const stands = wait && STANDS[wait];
     if (stands)
-      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on, take over or let it go there.`;
+      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on${takeWords(b, f)} or let it go there.`;
     if (waits.yours)
       return `The bot waits for you on ${item} in ${project}. ${waits.says}`;
     return `This computer builds one item at a time, and ${item} in ${project} has its turn. It waits: ${waits.says}`;
@@ -709,9 +805,13 @@ export function elsewhere(
 export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
   b.rounds.findLast((r) => r.session)?.session ?? null;
 
-const tabNote = (b: Build): string =>
-  lastSession(b) === null
-    ? 'The tab starts a new conversation.'
+/** `tabNote` of a build without a conversation to go on in: the bot does not hear what is said in the tab. */
+export const NEW_CONVERSATION = 'The tab starts a new conversation.';
+const tabNote = (b: Build, f: Pick<BuildFacts, 'sessionGone'>): string =>
+  lastSession(b) === null ||
+  f.sessionGone === true ||
+  personHas(b)?.tabs?.at(-1)?.own === true
+    ? NEW_CONVERSATION
     : `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)})${b.agent === 'opencode' ? ' and your own OpenCode settings' : ''}.`;
 
 /** Where the step the build is at stands. */
@@ -921,7 +1021,8 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
   const nameOf = (w: { repoId: string; name: string }) =>
     b.baseline.find((t) => t.repoId === w.repoId)?.repo ?? w.name;
   const can = (act: BuildAct) => buildRefusal(act, b, f) === null;
-  const isDone = !holdsLane(b) && buildRefusal('letGo', b, f) === null;
+  const has = personHas(b);
+  const isDone = !has && !holdsLane(b) && buildRefusal('letGo', b, f) === null;
 
   return {
     id: b.id,
@@ -938,6 +1039,18 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     practising: b.practising,
     state: b.state,
     waits,
+    has: has && {
+      since: has.from,
+      working: f.working === true,
+      holdsLane: holdsLane(b),
+      forgotten: f.forgotten === true,
+    },
+    steers: steersOf(b).map((s) => ({
+      at: s.from,
+      ms: Math.max(0, Date.parse(s.until ?? s.from) - Date.parse(s.from)),
+      direction: hidden(s.direction),
+      note: hidden(s.note),
+    })),
     reason: holdsLane(b) ? null : hidden(b.reason),
     asked: asked
       ? {
@@ -1108,8 +1221,11 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
     canTryAgain: can('tryAgain'),
     canLetGo: can('letGo'),
     canGoOn: can('goOn'),
+    canHandBack: can('handBack'),
+    canKeep: can('keep'),
     canOpenTab: can('openTab'),
-    tabNote: can('takeOver') || can('openTab') ? tabNote(b) : null,
+    tabNote:
+      can('takeOver') || can('keep') || can('openTab') ? tabNote(b, f) : null,
     tryAgainLater: isDone ? buildRefusal('tryAgain', b, f) : null,
   };
 }
@@ -1126,6 +1242,8 @@ const WAITING_WORDS: Record<BuildWaits['why'], string> = {
 /** What the task's row says of the build in it; null when the bot has nothing to do with the task any more. */
 export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
   const of = { project: b.project, buildId: b.id };
+  if (personHas(b) && isOpenBuild(b) && !lostTask(b, f))
+    return { ...of, state: 'waiting', yours: false, says: 'You have it' };
   if (b.state === 'ready')
     return {
       ...of,

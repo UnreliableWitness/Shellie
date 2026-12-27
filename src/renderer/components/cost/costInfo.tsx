@@ -57,8 +57,8 @@ export const NOT_LINKED_INFO = (
 
 export const KIND_INFO: Record<CostKind, string> = {
   person:
-    'what the agents used in tasks that people started and steered, in the task’s tabs.',
-  bot: 'runs a bot made by itself on a work item, a pull request or a failed build, and the builds of the Implementer. A run is counted once, however many requests it made, and so is a build. Tries, questions to a bot and a build nobody used yet are own work and not counted.',
+    'what the agents used in tasks that people started and steered, in the task’s tabs, and in a build of the Implementer while a person had it.',
+  bot: 'runs a bot made by itself on a work item, a pull request or a failed build, and the builds of the Implementer, but for the time a person had one. A run is counted once, however many requests it made, and so is a build. Tries, questions to a bot and a build nobody used yet are own work and not counted.',
   dream:
     'an agent exploring a project’s repo by itself while nobody works on it. Billable, and counted under the project.',
   brain:
@@ -124,7 +124,9 @@ export const TIME_INFO = (
     <p>
       With <b>Billable only</b> on, a task whose AI use is all marked not
       billable is left out with its hours, and so is a run whose cost is own
-      work.
+      work. A build of the Implementer that nobody used yet is different: its AI
+      use is left out, but the hours of the person and of the agents in their
+      tabs count.
     </p>
   </>
 );
@@ -152,7 +154,9 @@ export const EXPORTS_INFO = (
       the time each agent was working. They are never added together, and
       OpenCode&rsquo;s hours are an estimate. A task&rsquo;s hours are only
       known while it still exists. With Billable only on, a task whose AI use is
-      all marked not billable is left out with its hours.
+      all marked not billable is left out with its hours. A build of the
+      Implementer that nobody used yet is different: its AI use is left out, but
+      the hours of the person and of the agents in their tabs count.
     </p>
   </>
 );

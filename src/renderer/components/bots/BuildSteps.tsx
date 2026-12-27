@@ -163,28 +163,34 @@ const BEFORE: Record<BuildTestView['result'], string> = {
   'not-run': 'The tests were not run.',
 };
 
-/** What it found before it built, what shows that, and its plan. */
+/** What it found before it built, what shows that, and its plan; the plan alone when that came with a direction. */
 function UnderstoodDetails({ b }: { b: BuildView }) {
   const u = b.understanding;
-  if (!u?.cause) return null;
+  if (!u) return null;
   return (
     <>
-      <p className="build-says">{u.cause}</p>
-      <section aria-label="What it ran and saw" className="build-part">
-        <h4>What it ran and saw</h4>
-        <EvidenceList of={u.saw} />
-      </section>
-      <section aria-label="Its plan" className="build-part">
-        <h4>Its plan</h4>
-        <ol className="build-list">
-          {u.plan.map((p, i) => (
-            <li key={i}>
-              <span>{p.do}</span>
-              <IdeaOf idea={p.idea} />
-            </li>
-          ))}
-        </ol>
-      </section>
+      {u.cause && (
+        <>
+          <p className="build-says">{u.cause}</p>
+          <section aria-label="What it ran and saw" className="build-part">
+            <h4>What it ran and saw</h4>
+            <EvidenceList of={u.saw} />
+          </section>
+        </>
+      )}
+      {u.plan.length > 0 && (
+        <section aria-label="Its plan" className="build-part">
+          <h4>Its plan</h4>
+          <ol className="build-list">
+            {u.plan.map((p, i) => (
+              <li key={i}>
+                <span>{p.do}</span>
+                <IdeaOf idea={p.idea} />
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
     </>
   );
 }
@@ -429,7 +435,7 @@ export function BuildSteps({
     clear,
     task: b.steps.task === 'done' ? <TaskDetails b={b} /> : null,
     understand:
-      b.looked || b.understanding?.cause ? (
+      b.looked || b.understanding?.cause || b.understanding?.plan.length ? (
         <>
           <BuildLooked b={b} />
           <UnderstoodDetails b={b} />

@@ -24,6 +24,7 @@ import {
   usedWords,
 } from './buildWords';
 import { Rail } from './ImplementResult';
+import { Steered } from './PersonHasIt';
 import { useBuildActs, useNow } from './useBuild';
 
 function Used({ b }: { b: BuildView }) {
@@ -145,7 +146,9 @@ export function BuildPage({
   onActed: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const acts = useBuildActs(project, b, heading, onActed);
+  const acts = useBuildActs(project, b, () => heading.current?.focus(), {
+    onActed,
+  });
   const { bot } = view;
   const limit = building?.limits[b.bot];
   const isDone = b.state === 'ready' || b.state === 'opened';
@@ -177,11 +180,12 @@ export function BuildPage({
             .filter(Boolean)
             .join(' · ')}
         </p>
-        <BuildOutcome b={b} acts={acts} heading={heading} />
+        <BuildOutcome project={project} b={b} acts={acts} heading={heading} />
         <BuildAsked project={project} b={b} onActed={onActed} />
         <BuildAside b={b} />
         <div className="bot-cols build-cols">
           <div className="bot-main">
+            <Steered b={b} />
             <BuildSteps
               project={project}
               b={b}

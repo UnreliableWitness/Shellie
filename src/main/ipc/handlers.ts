@@ -384,6 +384,7 @@ import {
   terminalWorkspace,
 } from '../tasks/agentLaunch';
 import { hasIgnoredWork } from '../tasks/ignoredWork';
+import { createAgentTabs } from '../tasks/agentTabs';
 import { itemKeyOf } from '../tasks/itemKeyOf';
 import { agentTerminal, withoutSetupTab } from '../tasks/setupPlan';
 import { createTaskOps, setWorkspace } from '../tasks/taskOps';
@@ -659,6 +660,8 @@ export type Services = {
   ledgerLookup?: () => RecordLookup;
   /** Which records were a build's, for the cost report; a new one per report. */
   buildOf?: () => BuildOf;
+  /** Which records were made in a build that costs nothing yet (`practisedRecords`), as `buildOf`. */
+  practised?: () => NonNullable<ReportNames['practised']>;
   /** What the project's bots did here, for its line; absent: nothing. */
   lineBots?: (
     connectionId: string,
@@ -712,7 +715,10 @@ export type Services = {
     since: number,
   ) => { id: string; updatedAt: number } | null;
   /** One OpenCode session's turns from `since` (epoch ms) on (main); none when absent. */
-  opencodeTurnsSince?: (sessionId: string, since: number) => Turn[];
+  opencodeTurnsSince?: (
+    sessionId: string,
+    since: number,
+  ) => (Turn & { at?: number | null })[];
   /** Where Claude Code saved a session id's transcript (default: looks in ~/.claude/projects). */
   claudeSessionFile?: (sessionId: string) => string | null;
   /** Runs a command with stdin and a time limit (default: runWithInput); tests stub Claude Code's print mode. */
@@ -1910,6 +1916,26 @@ export function createHandlers(s: Services): Handlers {
     leakWatch.forget(id);
   };
 
+  const conversations = createAgentTabs({
+    terminals: s.terminals,
+    activity: s.tabActivity,
+    tabsOf: (taskId) =>
+      s.store.state.tasks.find((t) => t.id === taskId)?.terminals ?? null,
+    tabGone: async (id) => {
+      s.runs?.tabGone(id);
+      await stopTab(id);
+    },
+    remove: (taskId, ids) =>
+      updateTerminals(taskId, (list) =>
+        list.filter((t) => !ids.includes(t.id)),
+      ),
+    claudeFile: (session) => sessionFile(session),
+    opencodeExists: (session) => s.opencodeSessionExists?.(session) ?? null,
+    opencodeTurns: (session, since) =>
+      s.opencodeTurnsSince?.(session, since) ?? null,
+    activeIntervals: (taskId) => s.time.activeIntervals(taskId),
+  });
+
   /**
    * Spawns at once (no await), so a caller holding a task claim keeps it only for the spawn itself. The returned
    * promise rejects when the terminal host could not start the process; callers await it after the claim.
@@ -1922,6 +1948,8 @@ export function createHandlers(s: Services): Handlers {
     extraEnv: Record<string, string> = {},
     opencodeModel?: string,
   ): Promise<void> => {
+    if (conversations.isClosed(def.id)) throw new Error('This tab was closed');
+    conversations.note(task.id, def);
     const spawnEnvironment = task.environment;
     let started: Promise<void>;
     try {
@@ -2175,6 +2203,7 @@ export function createHandlers(s: Services): Handlers {
     dreams: s.dreamNames?.() ?? {},
     ...s.ledgerLookup?.(),
     ...(s.buildOf && { buildOf: s.buildOf() }),
+    ...(s.practised && { practised: s.practised() }),
   });
   /** The hours of the agents Shellie started without a tab, in the query's period. */
   const costRuns = async (q: CostReportQuery) =>
@@ -3520,6 +3549,9 @@ export function createHandlers(s: Services): Handlers {
         session,
         session === null ? undefined : model,
       ),
+    closeAgentTab: conversations.closeAgentTab,
+    wroteSince: conversations.wroteSince,
+    activeAt: conversations.activeAt,
     commandsFor,
     testsEnv: (repo) =>
       secretsEnv(
@@ -5061,6 +5093,7 @@ export function createHandlers(s: Services): Handlers {
         t.terminals.some((x) => x.id === id),
       );
       const def = owner?.terminals.find((x) => x.id === id);
+      if (owner && def) conversations.note(owner.id, def);
       if (owner)
         await updateTerminals(owner.id, (list) =>
           list.filter((x) => x.id !== id),

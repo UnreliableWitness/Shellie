@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BuildState } from '../../../shared/botBuild';
-import type { BuildView } from '../../../shared/buildView';
+import { NEW_CONVERSATION, type BuildView } from '../../../shared/buildView';
 import {
   BUILD_SAMPLES,
   sampleBuild,
@@ -16,12 +16,15 @@ import {
   criterionRow,
   finishWaits,
   finishWaitsWords,
+  handBackWords,
+  keepWords,
   leftOpenLines,
   letGoWords,
   millions,
   minutesShort,
   minutesWords,
   pullsToOpen,
+  steeredWhen,
   type BuildButton,
 } from './buildWords';
 
@@ -41,14 +44,27 @@ describe('where a build stands', () => {
       [],
       ['task', 'takeOver', 'stop'],
     ],
-    settingUp: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
-    settingUpAgain: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
-    testingBefore: ['Making the task', null, [], ['task', 'takeOver', 'stop']],
+    settingUp: ['Making the task', null, [], ['task', 'keep', 'stop']],
+    settingUpAgain: ['Making the task', null, [], ['task', 'keep', 'stop']],
+    testingBefore: ['Making the task', null, [], ['task', 'keep', 'stop']],
     checking: ['Building', null, [], ['task', 'takeOver', 'stop']],
     tidying: ['Building', null, [], ['task', 'takeOver', 'stop']],
     tidiedBack: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
     reviewing: ['Reviewing', null, [], ['task', 'takeOver', 'stop']],
     secondTry: ['Building', null, [], ['task', 'takeOver', 'stop']],
+    steered: ['Building', null, [], ['task', 'takeOver', 'stop']],
+    youHaveIt: [
+      'You have #1423',
+      'handBack',
+      ['keep', 'openTab'],
+      ['task', 'letGo'],
+    ],
+    youHaveReady: [
+      'You have #1423',
+      'handBack',
+      ['keep', 'openTab'],
+      ['task', 'letGo'],
+    ],
     ready: [
       'Built and reviewed. Open the pull request?',
       'openPulls',
@@ -172,6 +188,8 @@ describe('where a build stands', () => {
       canLetGo: false,
       canGoOn: false,
       canOpenTab: false,
+      canHandBack: false,
+      canKeep: false,
       taskId: null,
     };
     for (const name of BUILD_SAMPLES)
@@ -271,15 +289,112 @@ describe('where a build stands', () => {
     expect(says(null)).not.toContain('task');
   });
 
-  it('says what Take over does with a build that practised, and only then', () => {
+  it('says what keeping the task costs with a build that practises, and nothing of the kind of Take over', () => {
     const says = 'counts for the customer from then on';
-    expect(buildHead(sampleBuild('practising')).note).toContain(says);
+    // Take over is for a while now: it marks nothing and makes nothing count.
+    expect(buildHead(sampleBuild('practising')).note).toBeNull();
     expect(
       buildHead(sampleBuild('building', { practising: true })).note,
-    ).toContain(says);
-    expect(buildHead(sampleBuild('ready')).note).toBeNull();
+    ).toBeNull();
+    expect(buildHead(sampleBuild('settingUp', { practising: true })).note).toBe(
+      `Keep the task marks the item as yours, so no bot builds it, and what this build cost ${says}.`,
+    );
+    expect(buildHead(sampleBuild('settingUp')).note).toBeNull();
     expect(buildHead(sampleBuild('practising')).words.join(' ')).toContain(
-      'until you open the pull request or take it over',
+      'until you open the pull request or keep the task.',
+    );
+  });
+
+  it('says that you have it, what waits, and whose hours count', () => {
+    const own =
+      'Your own hours count for the customer now; what the bot did counts once it is used.';
+    expect(buildHead(sampleBuild('youHaveIt')).words).toEqual([
+      'The bot waits.',
+      'Nothing else is built on this computer.',
+    ]);
+    expect(buildHead(sampleBuild('youHaveReady')).words).toEqual([
+      'The bot waits.',
+    ]);
+    expect(
+      buildHead(sampleBuild('youHaveIt', { practising: true })).words,
+    ).toContain(own);
+    expect(buildHead(sampleBuild('youHaveIt')).note).toContain(
+      'goes on in the bot’s conversation',
+    );
+  });
+
+  it('says what a stuck one that you have was stuck on', () => {
+    const stuck = sampleBuild('stuck');
+    const b = {
+      ...sampleBuild('youHaveReady'),
+      state: stuck.state,
+      stuck: stuck.stuck,
+    };
+    expect(buildHead(b)).toMatchObject({
+      head: 'You have #1423',
+      question: stuck.stuck!.question,
+    });
+    expect(buildHead(b).words).toContain(stuck.stuck!.reason);
+  });
+
+  it('says that its task is gone when it is, also while you have it', () => {
+    const b = sampleBuild('youHaveReady', {
+      taskId: null,
+      canHandBack: false,
+      canKeep: false,
+      canOpenTab: false,
+    });
+    expect(buildHead(b).head).toBe('Built, but its task is gone');
+    expect(buildButtons(b).top).toEqual(['letGo']);
+  });
+
+  it('names the buttons of a build you have', () => {
+    const b = sampleBuild('youHaveIt');
+    expect(
+      (['handBack', 'keep', 'openTab'] as const).map((x) => buttonWords(b, x)),
+    ).toEqual(['Hand back', 'Keep it', 'Open the terminal']);
+    expect(buttonWords(sampleBuild('settingUp'), 'keep')).toBe('Keep the task');
+    expect(buttonWords(sampleBuild('takenOver'), 'openTab')).toBe(
+      'Open the task’s tab',
+    );
+  });
+
+  it('says what keeping it means, by the build', () => {
+    const b = sampleBuild('youHaveIt');
+    const done =
+      'The bot is done with it and the task is yours. It counts as taken over.';
+    const costs =
+      'The item is marked as yours, so no bot builds it, and what this build cost counts for the customer from now on.';
+    expect(keepWords(b)).toEqual([done]);
+    expect(keepWords({ ...b, practising: true })).toEqual([done, costs]);
+    expect(
+      keepWords({
+        ...b,
+        asked: { state: 'working', round: 1, comments: 2, reason: null },
+      }),
+    ).toEqual([
+      'The bot is done with it and the task is yours. The pull request stays as it is now, and the bot leaves it alone.',
+    ]);
+  });
+
+  it('says that the bot hears nothing of a conversation of your own', () => {
+    const b = sampleBuild('youHaveIt');
+    expect(handBackWords(b)).toBe(
+      'It goes on in the same conversation, with what you said and changed there.',
+    );
+    expect(handBackWords({ ...b, tabNote: NEW_CONVERSATION })).toBe(
+      'It sees what you changed, but not what you said in the terminal, as that is a conversation of its own. Write that below.',
+    );
+  });
+
+  it('says when it was steered and for how long', () => {
+    const at = new Date(2026, 11, 23, 14, 20);
+    const s = { at: at.toISOString(), ms: 12 * 60_000 };
+    expect(steeredWhen(s, new Date(2026, 11, 23, 18))).toBe(
+      'You steered it · 14:20, for 12 min',
+    );
+    expect(steeredWhen(s, new Date(2026, 11, 24, 9))).toBe(
+      'You steered it · yesterday 14:20, for 12 min',
     );
   });
 
@@ -302,7 +417,7 @@ describe('Finish', () => {
     const b = sampleBuild(name);
     const work = sampleWork(name)[BUILD_TASK];
     expect(finishWaits(work, b)).toBe(
-      b.state === 'running' || b.state === 'waiting',
+      b.state === 'running' || b.state === 'waiting' || b.has !== null,
     );
   });
   it('goes by the task’s own sign until the build is read', () => {
@@ -314,14 +429,47 @@ describe('Finish', () => {
     const says = (b: Parameters<typeof finishWaitsWords>[1]) =>
       finishWaitsWords('Implementer', b);
     expect(says(sampleBuild('building'))).toContain('is working here.');
-    expect(says(null)).toContain('is working here.');
+    expect(says(null)).toContain('is working here. Take the task over first');
+    expect(says(sampleBuild('building'))).toContain('Take the task over first');
+    // Its button then is Keep the task.
+    expect(says(sampleBuild('settingUp'))).toBe(
+      'The Implementer is working here. Keep the task first, or wait until it is done.',
+    );
     expect(says(sampleBuild('stopped'))).toBe(
       'The Implementer is not done here. Take the task over, or let go of the item, first.',
     );
+    expect(says({ ...sampleBuild('stopped'), canKeep: true })).toBe(
+      'The Implementer is not done here. Keep the task, or let go of the item, first.',
+    );
+    for (const name of ['youHaveIt', 'youHaveReady'] as const)
+      expect(says(sampleBuild(name))).toBe(
+        'You have this build. Hand it back or keep it first.',
+      );
   });
 });
 
 describe('the steps', () => {
+  it('says of a steered build what its plan is, whatever the first look came to', () => {
+    const b = sampleBuild('ready');
+    const says = (over: Partial<NonNullable<BuildView['understanding']>>) =>
+      buildStepRows({
+        ...b,
+        understanding: { ...b.understanding!, cause: null, saw: [], ...over },
+      }).find((r) => r.key === 'understand')!.says;
+    expect(says({})).toBe('Its plan after you handed it back');
+    expect(says({ plan: [] })).toBe(
+      'It went on to build after you handed it back',
+    );
+    expect(says({ came: 'time' })).toBe(
+      'Not done in its time, so it went on to build · it has a plan since you handed it back',
+    );
+    expect(says({ came: 'refused' })).toBe(
+      'It did not say what it found, so it went on to build · it has a plan since you handed it back',
+    );
+    expect(says({ came: 'time', plan: [] })).toBe(
+      'Not done in its time, so it went on to build',
+    );
+  });
   it('says how far a build that runs is', () => {
     expect(
       buildStepRows(sampleBuild('building')).map((r) => [

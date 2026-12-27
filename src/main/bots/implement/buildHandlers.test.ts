@@ -20,9 +20,10 @@ import {
   BUILD_REFUSALS,
   FOLLOW_MS,
   type BotWork,
+  NEW_CONVERSATION,
 } from '../../../shared/buildView';
-import type { Connection, Repo } from '../../../shared/types';
-import { aBuild, aRound } from '../../test-helpers/build';
+import type { Connection, Repo, Workspace } from '../../../shared/types';
+import { aBuild, aRound, aSteer } from '../../test-helpers/build';
 import { testTask } from '../../test-helpers/task';
 import { BUILDS_SHOWN, createBuildHandlers } from './buildHandlers';
 import { inWindow } from '../../ipc/callingWindow';
@@ -42,7 +43,10 @@ let works: BotWork[];
 let lines: BuildLiveChange[];
 let botsDir: string;
 let logs: Record<string, string>;
-let lane: Record<(typeof ACTS)[number] | 'stopBuild', ReturnType<typeof vi.fn>>;
+let lane: Record<
+  (typeof ACTS)[number] | 'stopBuild' | 'handBack' | 'keep' | 'tabOpened',
+  ReturnType<typeof vi.fn>
+>;
 
 const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
   createBuildHandlers({
@@ -91,6 +95,7 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
       return { id: P, project: 'Shop' } as Connection;
     },
     connection: () => ({ id: P, project: 'Shop' }) as Connection,
+    canShow: async (project) => project === P,
     botsOf: async () => [
       page('implementer', 'implementer'),
       page('triage', 'triage'),
@@ -127,6 +132,7 @@ beforeEach(() => {
     unreadable: [],
     owed: [],
     resting: [],
+    forgotten: [],
   };
   all = { projects: {} };
   clock = 0;
@@ -142,11 +148,14 @@ beforeEach(() => {
       order.push('agent ended');
       return { ok: true, taskId: 't1', session: 'kept' };
     }),
+    keep: vi.fn(async () => ({ ok: true, taskId: 't1', session: null })),
+    handBack: vi.fn(async () => ({ ok: true, asWas: false })),
     stop: vi.fn(ok),
     stopBuild: vi.fn(ok),
     tryAgain: vi.fn(ok),
     letGo: vi.fn(async () => ({ ok: true, taskStays: false })),
     goOn: vi.fn(ok),
+    tabOpened: vi.fn(async () => undefined),
   };
 });
 
@@ -378,7 +387,7 @@ describe('Take over', () => {
     const m = make({ tasks: () => [{ ...TASK, terminals: [tab] }] });
     expect(await m.handlers['build:takeOver'](P, 'b1')).toMatchObject({
       terminalId: 'tab9',
-      goesOn: false,
+      goesOn: true,
     });
     expect(order).toEqual([]);
     expect(await make().handlers['build:takeOver'](P, 'b1')).toMatchObject({
@@ -417,6 +426,55 @@ describe('Take over', () => {
     });
   });
 
+  it('is not possible while the bot still makes the task: then it can only be kept', async () => {
+    given({ state: 'running', step: 'task' }, true);
+    const { handlers } = make();
+    expect(await handlers['build:takeOver'](P, 'b1')).toEqual({
+      ok: false,
+      reason: 'The bot is still making this task. You can keep it.',
+    });
+    expect(lane.takeOver).not.toHaveBeenCalled();
+    expect(await handlers['build:keep'](P, 'b1')).toMatchObject({
+      ok: true,
+      goesOn: false,
+    });
+    expect(lane.keep).toHaveBeenCalledWith('b1');
+  });
+
+  it('is kept at once when no page can show the build, and only then', async () => {
+    const taken = { ok: true, taskId: 't1', terminalId: 'tab1' };
+    const no = { ok: false, reason: BUILD_REFUSALS.notTaken };
+    // Its project is not in Shellie any more.
+    given({ project: 'c2', state: 'running' }, true);
+    expect(await make().handlers['build:keep']('c2', 'b1')).toMatchObject(
+      taken,
+    );
+    // It is, and cannot be read.
+    given({ state: 'stuck' });
+    const unread = make({ canShow: async () => false });
+    expect(await unread.handlers['build:keep'](P, 'b1')).toMatchObject(taken);
+    expect(lane.keep).toHaveBeenCalledTimes(2);
+    // A press from before a hand back, on a build that goes on.
+    given({ state: 'running' }, true);
+    expect(await make().handlers['build:keep'](P, 'b1')).toEqual(no);
+    expect(lane.keep).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not kept without a page either when it has no task, or is over', async () => {
+    const canShow = async () => false;
+    given({ state: 'stuck' });
+    expect(
+      await make({ canShow, tasks: () => [] }).handlers['build:keep'](P, 'b1'),
+    ).toMatchObject({ ok: false });
+    for (const state of ['failed', 'let-go', 'opened'] as const) {
+      given({ state });
+      expect(
+        await make({ canShow }).handlers['build:keep'](P, 'b1'),
+      ).toMatchObject({ ok: false });
+    }
+    expect(lane.keep).not.toHaveBeenCalled();
+  });
+
   it('opens a new conversation when that session is gone', async () => {
     given({ state: 'stuck' });
     lane.takeOver.mockResolvedValue({
@@ -445,6 +503,365 @@ describe('Take over', () => {
       terminalId: null,
       tabError: 'No folder shop-api',
     });
+  });
+});
+
+describe('a build a person has', () => {
+  const FROM = '2026-12-27T14:20:00.000Z';
+  const steer = aSteer({
+    from: FROM,
+    was: { state: 'ready', waitsFor: null, reason: null },
+  });
+  const had = (over: Partial<Build> = {}) =>
+    given({
+      state: 'ready',
+      taskId: 't1',
+      rounds: [aRound({ session: 'kept' })],
+      steers: [steer],
+      ...over,
+    });
+  const NO_MORE = { ok: false, reason: 'You do not have this build.' };
+
+  it('goes back with the trimmed note, and looks what was written and closes the tab when the lane says so', async () => {
+    had();
+    const { handlers } = make({
+      wroteSince: async (...a) => {
+        order.push(`wrote ${a.join(' ')}`);
+        return false;
+      },
+      closeAgentTab: async (...a) => void order.push(`closed ${a.join(' ')}`),
+    });
+    lane.handBack.mockImplementation(async (_id, o) => {
+      order.push('lane');
+      expect(await o.wrote()).toBe(false);
+      await o.closeTabs();
+      expect(await o.wrote()).toBe(false);
+      return { ok: true, asWas: true };
+    });
+    expect(await handlers['build:handBack'](P, 'b1', '  Use it. \n')).toEqual({
+      ok: true,
+      asWas: true,
+    });
+    expect(lane.handBack).toHaveBeenCalledWith('b1', {
+      note: 'Use it.',
+      wrote: expect.any(Function),
+      closeTabs: expect.any(Function),
+    });
+    const looked = `wrote t1 kept ${Date.parse(FROM)}`;
+    expect(order).toEqual(['lane', looked, 'closed t1 kept ', looked]);
+    await handlers['build:handBack'](P, 'b1', ' \n ');
+    expect(lane.handBack.mock.lastCall?.[1].note).toBeNull();
+  });
+
+  describe('without a conversation of the bot to go on in', () => {
+    /** A tab of the person's own, and the one Take over opened. */
+    const TABS = [
+      { id: 'mine', kind: 'claude' as const, label: 'Claude Code' },
+      { id: 'its', kind: 'claude' as const, label: 'Claude Code' },
+      { id: 'mine2', kind: 'claude' as const, label: 'Claude Code' },
+    ];
+    const own = aSteer({ from: FROM, tabs: [{ id: 'its', own: true }] });
+    const withTabs = (over: Parameters<typeof make>[0] = {}) =>
+      make({ tasks: () => [{ ...TASK, terminals: TABS }], ...over });
+
+    it('the tab that Take over opens is remembered as one of its own', async () => {
+      given({ state: 'running', rounds: [] }, true);
+      lane.takeOver.mockImplementation(async () => {
+        had({ rounds: [] });
+        return { ok: true, taskId: 't1', session: null };
+      });
+      const { handlers } = make();
+      expect(await handlers['build:takeOver'](P, 'b1')).toMatchObject({
+        terminalId: 'tab1',
+        goesOn: false,
+      });
+      expect(lane.tabOpened).toHaveBeenCalledWith('b1', {
+        id: 'tab1',
+        own: true,
+      });
+    });
+
+    it('shows that tab again, never one of the person’s, and opens another when it is closed', async () => {
+      had({ rounds: [], steers: [own] });
+      lane.takeOver.mockResolvedValue({
+        ok: true,
+        taskId: 't1',
+        session: null,
+      });
+      expect(
+        await withTabs().handlers['build:takeOver'](P, 'b1'),
+      ).toMatchObject({ terminalId: 'its', goesOn: true });
+      const closed = [{ ...TASK, terminals: [TABS[0]!] }];
+      expect(
+        await withTabs({ tasks: () => closed }).handlers['build:takeOver'](
+          P,
+          'b1',
+        ),
+      ).toMatchObject({ terminalId: 'tab1', goesOn: false });
+      expect(order).toEqual(['tab null']);
+    });
+
+    it.each([
+      ['there never was one', [], null],
+      ['it is gone', [aRound({ session: 'lost' })], 'lost'],
+    ])(
+      'its tab is closed, seen to work, and never taken for untouched: %s',
+      async (_, rounds, session) => {
+        had({ rounds, steers: [own] });
+        const closeAgentTab = vi.fn(async () => undefined);
+        const working = new Set(['mine', 'mine2']);
+        const { handlers, viewsOf } = withTabs({
+          closeAgentTab,
+          wroteSince: async () => false,
+          tabWorking: (id) => working.has(id),
+        });
+        expect(viewsOf(P)[0]).toMatchObject({
+          tabNote: NEW_CONVERSATION,
+          has: { working: false },
+        });
+        working.add('its');
+        expect(viewsOf(P)[0]?.has?.working).toBe(true);
+        lane.handBack.mockImplementation(async (_id, o) => {
+          expect(await o.wrote()).toBeNull();
+          await o.closeTabs();
+          return { ok: true, asWas: false };
+        });
+        expect(await handlers['build:handBack'](P, 'b1', '')).toMatchObject({
+          ok: true,
+        });
+        expect(closeAgentTab).toHaveBeenCalledExactlyOnceWith('t1', session, [
+          'its',
+        ]);
+      },
+    );
+  });
+
+  it('refuses a note that is too long, before anything is asked', async () => {
+    had();
+    const { handlers } = make();
+    expect(await handlers['build:handBack'](P, 'b1', 'x'.repeat(2001))).toEqual(
+      { ok: false, reason: 'Keep the note under 2000 characters.' },
+    );
+    expect(lane.handBack).not.toHaveBeenCalled();
+    expect(
+      await handlers['build:handBack'](P, 'b1', ` ${'x'.repeat(2000)} `),
+    ).toMatchObject({ ok: true });
+  });
+
+  it('cannot tell what was written without a session, or when looking fails', async () => {
+    const { handlers } = make({
+      wroteSince: async () => {
+        throw new Error('locked');
+      },
+    });
+    had();
+    await handlers['build:handBack'](P, 'b1', '');
+    expect(await lane.handBack.mock.lastCall?.[1].wrote()).toBeNull();
+    had({ rounds: [] });
+    await handlers['build:handBack'](P, 'b1', '');
+    expect(await lane.handBack.mock.lastCall?.[1].wrote()).toBeNull();
+  });
+
+  it('pressed twice it goes back once, and both hear the same', async () => {
+    had();
+    const { handlers } = make();
+    const [a, b] = await Promise.all([
+      handlers['build:handBack'](P, 'b1', 'x'),
+      handlers['build:handBack'](P, 'b1', 'x'),
+    ]);
+    expect(a).toEqual({ ok: true, asWas: false });
+    expect(b).toBe(a);
+    expect(lane.handBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not taken over again, and gets no tab, by a press during the hand back', async () => {
+    had();
+    let done = () => {};
+    lane.handBack.mockImplementation(async () => {
+      await new Promise<void>((r) => (done = r));
+      given({ state: 'running', steers: [{ ...steer, until: FROM }] });
+      return { ok: true, asWas: false };
+    });
+    const { handlers } = make();
+    const back = handlers['build:handBack'](P, 'b1', '');
+    await vi.waitFor(() => expect(lane.handBack).toHaveBeenCalled());
+    const again = handlers['build:takeOver'](P, 'b1');
+    const keep = handlers['build:keep'](P, 'b1');
+    done();
+    expect(await back).toMatchObject({ ok: true });
+    expect(await again).toEqual(NO_MORE);
+    expect(await keep).toEqual(NO_MORE);
+    expect(order).toEqual([]);
+    expect(lane.takeOver).not.toHaveBeenCalled();
+    expect(lane.keep).not.toHaveBeenCalled();
+  });
+
+  it('goes back only after the tab that a press before it opens is there', async () => {
+    given({ state: 'running', rounds: [aRound({ session: 'kept' })] }, true);
+    lane.takeOver.mockImplementation(async () => {
+      had();
+      return { ok: true, taskId: 't1', session: 'kept' };
+    });
+    const { handlers } = make({
+      openClaude: async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        order.push('tab');
+        return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
+      },
+    });
+    lane.handBack.mockImplementation(async () => {
+      order.push('back');
+      return { ok: true, asWas: true };
+    });
+    const took = handlers['build:takeOver'](P, 'b1');
+    const back = handlers['build:handBack'](P, 'b1', '');
+    expect(await took).toMatchObject({ ok: true });
+    expect(await back).toMatchObject({ ok: true });
+    expect(order).toEqual(['tab', 'back']);
+  });
+
+  it('is kept for good, with its tab, and pressed again shows that', async () => {
+    had();
+    lane.keep.mockImplementation(async () => {
+      had({ state: 'taken-over', steers: [{ ...steer, until: FROM }] });
+      return { ok: true, taskId: 't1', session: 'kept', note: 'Not said.' };
+    });
+    const { handlers } = make();
+    const kept = {
+      ok: true,
+      taskId: 't1',
+      terminalId: 'tab1',
+      goesOn: true,
+      tabError: null,
+    };
+    expect(await handlers['build:keep'](P, 'b1')).toEqual({
+      ...kept,
+      note: 'Not said.',
+    });
+    expect(await handlers['build:keep'](P, 'b1')).toEqual(kept);
+    expect(lane.keep).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why it was not kept, and the person still has it, without a tab', async () => {
+    const b = had();
+    const no = { ok: false, reason: 'The disk is full.' };
+    lane.keep.mockResolvedValue(no);
+    expect(await make().handlers['build:keep'](P, 'b1')).toEqual(no);
+    expect(builds).toEqual([b]);
+    expect(order).toEqual([]);
+  });
+
+  it('is kept while it changes its open pull request, and pressed again shows the tab', async () => {
+    const round = {
+      at: FROM,
+      asks: [],
+      end: null,
+      reason: null,
+      tries: 0,
+      seen: false,
+      taken: false,
+    };
+    had({ state: 'waiting', waitsFor: 'person', asked: [round] });
+    const end = (reason: string) =>
+      had({
+        state: 'opened',
+        steers: [{ ...steer, until: FROM }],
+        asked: [{ ...round, end: 'person', reason, seen: true, taken: true }],
+      });
+    lane.keep.mockImplementation(async () => {
+      end('A person took it over.');
+      return { ok: true, taskId: 't1', session: 'kept' };
+    });
+    const { handlers } = make();
+    const kept = {
+      ok: true,
+      taskId: 't1',
+      terminalId: 'tab1',
+      goesOn: true,
+      tabError: null,
+    };
+    expect(await handlers['build:keep'](P, 'b1')).toEqual(kept);
+    expect(await handlers['build:keep'](P, 'b1')).toEqual(kept);
+    expect(lane.keep).toHaveBeenCalledTimes(1);
+    expect(
+      await make({ tasks: () => [] }).handlers['build:keep'](P, 'b1'),
+    ).toEqual({ ok: false, reason: 'Its task is gone.' });
+    // One that was let go of was not kept.
+    end('A person stopped it.');
+    expect(await handlers['build:keep'](P, 'b1')).toEqual({
+      ok: false,
+      reason: 'Its pull requests are open already.',
+    });
+  });
+
+  it('is not stopped, also not by a press that is fine on one that waits', async () => {
+    had({ state: 'waiting', waitsFor: 'person', reason: 'You have it.' });
+    expect(await make().handlers['build:stop'](P, 'b1')).toEqual({
+      ok: false,
+      reason: BUILD_REFUSALS.has,
+    });
+  });
+
+  it('tells whether the agent in its tab works, and that it was forgotten', () => {
+    had();
+    const tab = {
+      id: 'tab9',
+      kind: 'claude' as const,
+      label: 'Claude Code',
+      sessionId: 'kept',
+    };
+    const m = make({
+      tasks: () => [
+        { ...TASK, terminals: [tab, { ...tab, id: 'x', sessionId: 'other' }] },
+      ],
+      tabWorking: (id) => id === busy,
+    });
+    let busy = 'x';
+    expect(m.viewsOf(P)[0].has).toMatchObject({
+      working: false,
+      forgotten: false,
+    });
+    busy = 'tab9';
+    state.forgotten = ['b1'];
+    expect(m.viewsOf(P)[0].has).toMatchObject({
+      working: true,
+      forgotten: true,
+    });
+  });
+
+  it('counts what is not committed over all its worktrees, and says null when git cannot tell', async () => {
+    had();
+    const asked: string[] = [];
+    let fails = false;
+    const web = {
+      id: 'web',
+      repoId: 'r2',
+      branch: 'feature/1-x',
+      worktreePath: `${WT}-web`,
+      baseRef: 'origin/main',
+      source: 'use' as const,
+    };
+    const m = make({
+      tasks: () => [testTask({ ...TASK, extraWorkspaces: [web as Workspace] })],
+      git: {
+        run: async (cwd) => {
+          asked.push(cwd);
+          if (fails) throw new Error('no git');
+          return cwd === WT ? ' M a.ts\n?? b.ts\n' : ' D c.ts\n';
+        },
+      },
+    });
+    const count = (project = P) =>
+      m.handlers['build:uncommitted'](project, 'b1');
+    expect(await count()).toBe(3);
+    expect(asked).toEqual([WT, `${WT}-web`]);
+    fails = true;
+    expect(await count()).toBeNull();
+    fails = false;
+    expect(await count('c2')).toBeNull();
+    given({ state: 'ready' });
+    expect(await count()).toBeNull();
+    expect(asked).toHaveLength(4);
   });
 });
 

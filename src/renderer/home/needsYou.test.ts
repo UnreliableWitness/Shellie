@@ -295,6 +295,14 @@ describe('needsYou', () => {
           runId: 'run1',
         },
         {
+          key: 'build:3',
+          text: 'You still have #5',
+          holds: 'Nothing else is built',
+          project: 'c1',
+          runId: 'run3',
+          taskId: 't3',
+        },
+        {
           key: 'fix:2',
           text: 'CI fixer · a fix is ready',
           holds: null,
@@ -322,6 +330,7 @@ describe('needsYou', () => {
         { kind: 'brain', brainId: 'b1', focus: 'project', repoId: 'api' },
       ],
       ['bot:build:1', true, { kind: 'bot-run', runId: 'run1' }],
+      ['bot:build:3', true, { kind: 'task', taskId: 't3' }],
       ['limit:b1', true, { kind: 'brain', brainId: 'b1', focus: 'drop' }],
       ['limit:bots', true, { kind: 'cost', tab: 'limits' }],
       ['computer', false, { kind: 'computer', ids: 'git' }],
@@ -333,7 +342,7 @@ describe('needsYou', () => {
     expect(rows[0].text).toBe(
       '7 Export: an agent asks to run test with Production secrets',
     );
-    expect(rows[8].text).toBe(
+    expect(rows[9].text).toBe(
       '2 kept proposals for api on a branch without a task',
     );
   });

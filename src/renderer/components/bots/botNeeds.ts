@@ -9,7 +9,7 @@ import { plural } from '../../../shared/text';
 import { kindName } from '../../../shared/botRecord';
 import { recordWords } from './cockpit/OpensItself';
 import { buildsForYou, buildWaitsWords } from './buildHere';
-import { holdsRepositoryWords } from './buildWords';
+import { holdsRepositoryWords, youHave } from './buildWords';
 import {
   implementSaid,
   inSentence,
@@ -33,6 +33,8 @@ export type BotNeed = {
   holds: string | null;
   /** The run whose page is where it is read and answered. */
   runId?: string;
+  /** The task to go to instead of that page. */
+  taskId?: string;
   /** The bot on whose own page it is answered. */
   botId?: string;
   /** Answered in the brain, on its Dreams tab. */
@@ -116,18 +118,22 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
     ...buildsForYou(view).map((b): BotNeed => {
       const name = card(b.bot)?.bot.name ?? implementer.name;
       const { text, sub } = buildWaitsWords(b);
+      const isYours = youHave(b);
       return {
         key: `build:${b.id}`,
         creature: card(b.bot)?.creature ?? implementer.creature,
         name,
         tone: 'warn',
-        text: `${name} · ${text}`,
+        // It is the person's now, so it does not begin with the bot.
+        text: isYours ? text : `${name} · ${text}`,
         sub,
-        holds:
-          b.holdsRepository !== null
+        holds: isYours
+          ? (sub ?? null)
+          : b.holdsRepository !== null
             ? holdsRepositoryWords(b.holdsRepository)
             : (b.waits?.holds ?? null),
         runId: b.runId,
+        ...(isYours && b.taskId ? { taskId: b.taskId } : {}),
       };
     }),
     ...view.builds

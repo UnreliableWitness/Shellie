@@ -31,6 +31,13 @@ describe('what the page says of building here', () => {
       });
     expect(lines(off(v))).toHaveLength(1);
   });
+  it('says calmly that you have the build', () => {
+    expect(lines(buildingView('youHaveIt'))[0]).toEqual({
+      tone: 'calm',
+      text: 'You have #1423 Discount is lost when the basket is edited. The bot waits, and nothing else is built on this computer.',
+      runId: 'im1',
+    });
+  });
   it('says nothing of a build elsewhere while the bot is off here', () => {
     const v = buildingView('waitsOff');
     const current = { ...v.building!.current!, here: false };

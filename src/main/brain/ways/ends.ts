@@ -15,10 +15,10 @@
  * may well come after the merge, so the time a route was held does not tell an old one. Nor does one without a date, which
  * could not be told from the next: the route waits on, and goes after `NO_PULL_DAYS`. Work that was given no ways is
  * watched for that alone, and nothing is written of it. But of a bot's work the end is always written, with the type of
- * its item: it is the bot's record (`kindRecords`).
+ * its item: it is the bot's record (`kindRecords`). A build that a person steered ends as one of which a change was asked.
  */
 import { sizeOf } from '../../../shared/botTags';
-import { isEnded, type Build } from '../../../shared/botBuild';
+import { isEnded, steersOf, type Build } from '../../../shared/botBuild';
 import {
   reviewReady,
   signalsReady,
@@ -430,7 +430,8 @@ export function createEndsPass(d: {
         ageOf(w.since) >= NO_PULL_DAYS * DAY_MS
         ? 'stop'
         : 'wait';
-    let end: WayEnd = 'good';
+    const isSteered = isBots && !!build && steersOf(build).length > 0;
+    let end: WayEnd = isSteered ? 'mixed' : 'good';
     let mergedAt: string | null = null;
     let byPerson = true;
     // Of the pull requests that were merged: one closed without merging does not say. Not known when one of them is not.

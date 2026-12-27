@@ -23,7 +23,13 @@ import { testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
 import { checkRound, isAsChecked, type CheckDeps } from './check';
 import { advance, type PipelineSteps } from './pipeline';
-import { putBack, setAside, tidiedFiles, tidyLeft } from './tidyBack';
+import {
+  putBack,
+  setAside,
+  sinceLeft,
+  tidiedFiles,
+  tidyLeft,
+} from './tidyBack';
 
 const BRANCH = 'fix/7-basket';
 const signal = new AbortController().signal;
@@ -702,4 +708,103 @@ it('leaves a repository that the agent made inside this one', async () => {
   await ended();
   expect(build.tidy?.left).toBeNull();
   expect(await back()).toBe(false);
+});
+
+describe('what a person did since the take over', () => {
+  const NOTHING = { problem: null, same: true, commits: [], files: [] };
+  const since = (left: Awaited<ReturnType<typeof tidyLeft>>) =>
+    sinceLeft(deps, build, left, signal);
+  const now = () => tidyLeft(deps, build, signal);
+
+  it('is nothing when the task is as it was, also with half-done work of the bot in it', async () => {
+    write('basket.ts', 'half\n');
+    const left = await now();
+    expect(await since(left)).toEqual(NOTHING);
+  });
+
+  it('is their commits, and the files that are not committed and not as they were', async () => {
+    write('basket.ts', 'half\n');
+    write('half.ts', 'half\n');
+    const left = await now();
+    commitFile(worktree, 'mine.ts', 'mine\n', 'Mine');
+    write('half.ts', 'by a person\n');
+    write('new.ts', 'by a person\n');
+    expect(await since(left)).toEqual({
+      problem: null,
+      same: false,
+      commits: ['shop-api: Mine'],
+      files: ['shop-api/half.ts', 'shop-api/new.ts'],
+    });
+  });
+
+  it('is an amended commit of the bot too', async () => {
+    const left = await now();
+    git(worktree, 'commit', '-q', '--amend', '-m', 'Better');
+    expect(await since(left)).toMatchObject({
+      same: false,
+      commits: ['shop-api: Better'],
+    });
+  });
+
+  it('leaves out what came in from the base branch, by a merge and by a rebase', async () => {
+    const left = await now();
+    commitFile(clone, 'other.ts', 'x\n', 'Of a colleague');
+    git(worktree, 'merge', '-q', '-m', 'Merge main', 'main');
+    expect((await since(left)).commits).toEqual(['shop-api: Merge main']);
+    git(worktree, 'reset', '-q', '--hard', kept);
+    git(worktree, 'rebase', '-q', 'main');
+    commitFile(worktree, 'mine.ts', 'mine\n', 'Mine');
+    const { commits, same } = await since(left);
+    expect(same).toBe(false);
+    expect(commits).toHaveLength(3);
+    expect(commits[0]).toBe('shop-api: Mine');
+    expect(commits).not.toContain('shop-api: Of a colleague');
+  });
+
+  it('is not known without what was there, or when that commit is gone: then all of the task counts', async () => {
+    expect(await since(null)).toMatchObject({ problem: null, same: false });
+    expect((await since(null)).commits).toHaveLength(2);
+    const [left] = (await now())!;
+    const { commits, same } = await since([{ ...left, head: 'f'.repeat(40) }]);
+    expect(same).toBe(false);
+    expect(commits).toHaveLength(2);
+  });
+
+  it('is not known for what cannot be compared', async () => {
+    const [left] = (await now())!;
+    write('basket.ts', 'half\n');
+    const [dirty] = (await now())!;
+    const files = dirty.files.map((f) => ({ ...f, content: null }));
+    expect(await since([{ ...left, files }])).toMatchObject({
+      same: false,
+      files: ['shop-api/basket.ts'],
+    });
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      'another branch',
+      () => git(worktree, 'switch', '-q', '-c', 'mine'),
+      'shop-api: The worktree is on the branch mine, not on the task',
+    ],
+    [
+      'a repository inside',
+      () => git(worktree, 'init', '-q', 'inner'),
+      'shop-api: There is another git repository inside this one',
+    ],
+    [
+      'no folder',
+      () => rmSync(worktree, { recursive: true, force: true }),
+      'The task’s folder is gone',
+    ],
+  ])('says what is wrong with %s', async (_, does, says) => {
+    const left = await now();
+    does();
+    expect(await since(left)).toEqual({
+      problem: expect.stringContaining(says),
+      same: false,
+      commits: [],
+      files: [],
+    });
+  });
 });

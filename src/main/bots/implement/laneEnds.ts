@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import type { Build } from '../../../shared/botBuild';
+import { personHas, type Build } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import type { Task } from '../../../shared/types';
 import {
@@ -67,6 +67,11 @@ export function createLaneEnds(d: {
   now: () => number;
 }) {
   const owed = new Map<string, Owed>();
+  /** What is still to be done waits until the person hands the build back or ends it. */
+  const isPersons = (id: string): boolean => {
+    const b = d.builds.get(id);
+    return b !== null && personHas(b) !== null;
+  };
 
   /**
    * Takes the bot's own task away when there is nothing in it; else it stays, an ordinary task of the person. What
@@ -144,16 +149,23 @@ export function createLaneEnds(d: {
     },
     /** Tries again what is still to be done and waited long enough, but for the builds `skip` names. */
     pay: (skip: (id: string) => boolean): Promise<void> =>
-      pay((o) => d.now() - o.at >= OWED_RETRY_MS && !skip(o.build.id)),
+      pay(
+        (o) =>
+          d.now() - o.at >= OWED_RETRY_MS &&
+          !isPersons(o.build.id) &&
+          !skip(o.build.id),
+      ),
     /** The same for one project, at once: its connection is about to go. */
     payFor: async (project: string): Promise<void> => {
       await paying;
-      await pay((o) => o.build.project === project);
+      await pay((o) => o.build.project === project && !isPersons(o.build.id));
     },
-    /** A build of the project that may not say on its item yet that it is stuck. */
+    /** A build of the project that may not say on its item yet that it is stuck, or not while a person has it. */
     silentIn: (project: string): Build | null =>
-      [...owed.values()].find((o) => o.silent && o.build.project === project)
-        ?.build ?? null,
+      [...owed.values()].find(
+        (o) =>
+          (o.silent || isPersons(o.build.id)) && o.build.project === project,
+      )?.build ?? null,
     /** The build goes on again: what its last end still had to do on the item would now take it from the build. */
     forget: async (id: string): Promise<void> => {
       await paying;
@@ -161,7 +173,10 @@ export function createLaneEnds(d: {
     },
     owes: (id: string): boolean => owed.has(id),
     owesIn: (project: string): boolean =>
-      [...owed.values()].some((o) => !o.silent && o.build.project === project),
+      [...owed.values()].some(
+        (o) =>
+          !o.silent && o.build.project === project && !isPersons(o.build.id),
+      ),
     list: () =>
       [...owed.values()].map((o) => ({
         id: o.build.id,

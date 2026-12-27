@@ -7,6 +7,7 @@ import {
 import { aBuild, aDone, aFinding, FOUND } from '../../test-helpers/build';
 import {
   readBuildReport,
+  readDirection,
   readReview,
   readTidyReport,
   readUnderstanding,
@@ -802,5 +803,49 @@ describe('the report of what is going on', () => {
       tried: 'All.',
       question: null,
     });
+  });
+});
+
+describe('what a person decided, as the builder writes it down', () => {
+  const STEERED = {
+    result: 'steered',
+    direction: 'Use the old exporter.\nNo new columns.',
+    plan: [{ do: 'Take it back.', idea: null }],
+  };
+  const read = (over: object = {}) =>
+    readDirection(JSON.stringify({ ...STEERED, ...over }), []);
+
+  it('has their direction, line by line, and the new plan', () => {
+    expect(read()).toEqual(STEERED);
+    expect(read({ direction: null })).toEqual({ ...STEERED, direction: null });
+    expect(read({ direction: ' ' })).toMatchObject({ direction: null });
+    const long = read({ direction: 'x'.repeat(700) });
+    expect(long).toMatchObject({ direction: expect.stringMatching(/^x+…$/) });
+    expect('direction' in long && long.direction).toHaveLength(600);
+  });
+  it('is cut at the end of a word when it is too long', () => {
+    expect(read({ direction: 'exporter '.repeat(80) })).toMatchObject({
+      direction: `${'exporter '.repeat(66).trim()}…`,
+    });
+    expect(read({ direction: `${'x'.repeat(598)}\nNo more.` })).toMatchObject({
+      direction: `${'x'.repeat(598)}…`,
+    });
+  });
+  it.each([
+    [{ plan: undefined }, 'The report has no plan.'],
+    [{ plan: [] }, 'The report has no plan.'],
+    [
+      { direction: undefined },
+      'The report does not say what the person decided.',
+    ],
+    [{ result: 'done' }, 'The report says neither steered nor stuck.'],
+    [{ result: 'stuck' }, 'The report says stuck without a reason.'],
+  ])('is refused when it says too little: %j', (over, failed) => {
+    expect(read(over)).toEqual({ failed });
+  });
+  it('may be a question', () => {
+    expect(
+      read({ result: 'stuck', reason: 'Two ways.', question: 'Which?' }),
+    ).toMatchObject({ result: 'stuck', question: 'Which?' });
   });
 });

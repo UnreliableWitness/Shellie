@@ -3,7 +3,9 @@ import type { BuildView } from '../../../shared/buildView';
 import { api } from '../../api';
 import { plural } from '../../format';
 import { ConfirmBar } from '../ui';
+import { ActButton } from './ActButton';
 import { Refused } from './BotBits';
+import { HadFor, HadTip, HasQuestion } from './PersonHasIt';
 import { BotComment } from './BotComment';
 import { BuildRoute, EvidenceList, RouteTip } from './BuildRoute';
 import {
@@ -14,50 +16,9 @@ import {
   criterionRow,
   leftOpenLines,
   letGoWords,
-  type BuildButton,
+  youHave,
 } from './buildWords';
-import {
-  openOfTask,
-  useChangedFiles,
-  type ActPlace,
-  type BuildActs,
-} from './useBuild';
-
-function ActButton({
-  b,
-  acts,
-  button,
-  place,
-  isMain = false,
-}: {
-  b: BuildView;
-  acts: BuildActs;
-  button: BuildButton;
-  place: ActPlace;
-  isMain?: boolean;
-}) {
-  const className = isMain ? 'btn btn-primary' : 'btn';
-  if (button === 'task' || button === 'changes')
-    return (
-      <button
-        type="button"
-        className={className}
-        onClick={() => b.taskId && openOfTask(b.taskId, button)}
-      >
-        {buttonWords(b, button)}
-      </button>
-    );
-  return (
-    <button
-      type="button"
-      className={className}
-      disabled={acts.busy !== null || (button === 'letGo' && acts.asking)}
-      onClick={() => acts.press(button, place)}
-    >
-      {acts.busy === button ? BUSY_WORDS[button] : buttonWords(b, button)}
-    </button>
-  );
-}
+import { useChangedFiles, type BuildActs } from './useBuild';
 
 /** The buttons at the top of the page; in the task itself there is no button that opens it. */
 export const BuildTopButtons = ({
@@ -82,7 +43,7 @@ export const BuildTopSays = ({
   acts: BuildActs;
 }) => (
   <>
-    {acts.asking && (
+    {acts.asking === 'letGo' && (
       <ConfirmBar
         message={`Let go of #${b.item.itemId}?`}
         details={letGoWords(b).map((says) => (
@@ -94,8 +55,8 @@ export const BuildTopSays = ({
           acts.busy === 'letGo' ? BUSY_WORDS.letGo : buttonWords(b, 'letGo')
         }
         busy={acts.busy !== null}
-        onConfirm={acts.confirmLetGo}
-        onCancel={acts.cancelLetGo}
+        onConfirm={acts.confirm}
+        onCancel={acts.cancel}
       />
     )}
     <Refused why={acts.refused?.place === 'top' ? acts.refused.why : null} />
@@ -104,10 +65,12 @@ export const BuildTopSays = ({
 
 /** Where the build stands and the one thing to do about it. */
 export function BuildOutcome({
+  project,
   b,
   acts,
   heading,
 }: {
+  project: string;
   b: BuildView;
   acts: BuildActs;
   /** Gets the focus after an action; the task's Bot view gives it to its own title. */
@@ -118,6 +81,8 @@ export function BuildOutcome({
   // A refusal is often kept as the build's reason too: it is said once, where the button is.
   const refused = acts.refused?.why ?? null;
   const card = acts.refused?.place === 'card' ? refused : null;
+  const isYours = youHave(b);
+  const isAsked = acts.asking === 'handBack' || acts.asking === 'keep';
   return (
     <section aria-label="Where it stands" className="card bot-state">
       <div className={`bot-line is-${tone}`}>
@@ -125,6 +90,11 @@ export function BuildOutcome({
         <div className="bot-line-words">
           <h2 ref={heading} tabIndex={-1}>
             {head}
+            {isYours && (
+              <>
+                <HadFor b={b} /> <HadTip />
+              </>
+            )}
           </h2>
           {[...new Set(words)]
             .filter((w) => w !== refused)
@@ -164,7 +134,8 @@ export function BuildOutcome({
             </ul>
           )}
           {(main || beside.length > 0) && (
-            <div className="actions actions-start">
+            // Kept while it asks: the button gets the focus back.
+            <div className="actions actions-start" hidden={isAsked}>
               {main && (
                 <ActButton
                   b={b}
@@ -179,6 +150,7 @@ export function BuildOutcome({
               ))}
             </div>
           )}
+          <HasQuestion project={project} b={b} acts={acts} />
           <Refused why={card} />
           {note && <p className="muted small">{note}</p>}
           {b.tryAgainLater &&

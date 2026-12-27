@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   again,
   goOn,
+  handedBack,
   holdsLane,
+  owesDirection,
   type Build,
   type BuildIdea,
 } from '../../../shared/botBuild';
@@ -15,6 +17,7 @@ import {
   aDone,
   aFinding,
   aRound,
+  aSteer,
   anUnderstanding,
   aTest,
   FOUND,
@@ -23,6 +26,7 @@ import { BuildStore } from './BuildStore';
 import {
   advance,
   BUILD_ROUND_MS,
+  DIRECTION_MS,
   TIDY_MS,
   type AgentEnd,
   type BuildAsk,
@@ -58,6 +62,12 @@ const FIX = {
   file: 'src/basket.ts',
   line: 12,
   says: 'An empty basket throws.',
+};
+const PLAN = [{ do: 'Take the old exporter back.', idea: null }];
+const STEERED = {
+  result: 'steered',
+  direction: 'The old exporter stays.',
+  plan: PLAN,
 };
 const NO_REPORT: AgentEnd = { end: 'report', text: '' };
 const RED = aCheck({ state: 'failed', says: 'The tests fail.' });
@@ -96,6 +106,7 @@ function world(plan: {
   start?: Build;
   /** With it the build has still to look for the cause. */
   understand?: Plan<AgentEnd>;
+  direct?: Plan<AgentEnd>;
   build?: Plan<AgentEnd>;
   review?: Plan<AgentEnd>;
   check?: Plan<Awaited<ReturnType<PipelineSteps['check']>>>;
@@ -115,6 +126,7 @@ function world(plan: {
     log: [] as string[],
     asks: [] as BuildAsk[],
     looks: [] as UnderstandAsk[],
+    directs: [] as Parameters<PipelineSteps['direct']>[1][],
     tidyAsks: [] as TidyAsk[],
     saves: [] as Build[],
   };
@@ -167,6 +179,12 @@ function world(plan: {
       await speak('understand', heard);
       return turn('understand', plan.understand ?? [], signal);
     },
+    direct: async (_, ask, heard, signal) => {
+      w.log.push('direct');
+      w.directs.push(ask);
+      await speak('direct', heard);
+      return turn('direct', plan.direct ?? [], signal);
+    },
     build: async (_, ask, heard, signal) => {
       w.log.push('build');
       w.asks.push(ask);
@@ -177,6 +195,7 @@ function world(plan: {
       w.log.push('check');
       return turn('check', plan.check ?? [[aCheck()]], signal);
     },
+    since: () => Promise.reject(new Error('Nobody has it.')),
     unchanged: async () => true,
     reviewWorld: async () => ({
       changedFiles: { 'shop-api': ['src/basket.ts'] },
@@ -1482,6 +1501,13 @@ describe('a run that is cut off at any moment', () => {
             return said(FOUND);
           }),
         ),
+      direct: (b, _ask, heard, signal) =>
+        at(() =>
+          agent('direct', heard, signal, () => {
+            expect(lastOf(b).workedMs).toBe(0);
+            return b.steers?.[0].refused === null ? NO_REPORT : said(STEERED);
+          }),
+        ),
       build: (b, ask, heard, signal) => {
         const round = lastOf(b);
         const again = round.refused !== null;
@@ -1502,6 +1528,7 @@ describe('a run that is cut off at any moment', () => {
             ? [RED]
             : [aCheck({ test: aTest({ commit: head }) })],
         ),
+      since: () => Promise.reject(new Error('Nobody has it.')),
       unchanged: (b, signal) =>
         stoppable(
           signal,
@@ -1598,11 +1625,19 @@ describe('a run that is cut off at any moment', () => {
     return again(b, ['The first total.']);
   };
 
+  const steeredBuild = async () =>
+    handedBack(
+      { ...(await stuckBuild()), steers: [aSteer()] },
+      { note: 'Not this.', commits: [], files: [], changed: true },
+      'x',
+    );
+
   it.each<[string, Last, Build['state'], () => Promise<Build> | Build, number]>(
     [
       ['with a clean last review', 'clean', 'ready', () => aBuild(NEW), 3],
       ['to three rounds used up', 'must-fix', 'stuck', () => aBuild(NEW), 3],
       ['after Try again', 'must-fix', 'ready', stuckBuild, 4],
+      ['after a hand back', 'must-fix', 'ready', steeredBuild, 4],
     ],
   )('ends as it would have, %s', async (_, last, state, begin, rounds) => {
     const start = await begin();
@@ -1645,7 +1680,7 @@ describe('a run that is cut off at any moment', () => {
       const next = w.asked[asksBefore];
       const open = atCut.rounds.at(-1);
       // Cut while it still looked for the cause, it began to build after that.
-      const built = atCut.understanding?.at === 'over';
+      const built = atCut.understanding?.at === 'over' && !owesDirection(atCut);
       if (
         next &&
         built &&
@@ -1831,6 +1866,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
           };
         },
         ideas: async () => IDEAS,
+        direct: () => Promise.reject(new Error('Nobody steered it.')),
         understand: async (b, _ask, heard) => {
           begins('a builder');
           expect(
@@ -1900,6 +1936,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
             }),
           ];
         },
+        since: () => Promise.reject(new Error('Nobody has it.')),
         // The look is at one moment, and nothing happens between it and its answer.
         unchanged: async (b) =>
           !dirty &&
@@ -2581,5 +2618,316 @@ describe('before the first change it looks for the cause', () => {
     });
     expect((await w.go()).state).toBe('ready');
     expect(w.asks[1]).toMatchObject({ begins: false, resume: null });
+  });
+});
+
+describe('after a hand back it first writes down what the person decided', () => {
+  const DID = {
+    note: 'Not the new one.',
+    commits: ['shop-api: Take it back'],
+    files: [],
+    changed: true,
+  };
+  const failedRound = aRound({
+    session: 's1',
+    endedAt: 'x',
+    report: aDone(),
+    checks: [RED],
+  });
+  /** Taken over in its second round, and handed back. */
+  const back = (over: Partial<Build> = {}) =>
+    handedBack(
+      aBuild({
+        ideas: IDEAS,
+        understanding: anUnderstanding(),
+        rounds: [failedRound, aRound({ session: 's1' })],
+        steers: [aSteer()],
+        ...over,
+      }),
+      DID,
+      '2026-12-23T10:12:00.000Z',
+    );
+
+  it('in the same conversation, before it builds', async () => {
+    const w = world({ start: back(), direct: [said(STEERED)] });
+    const b = await w.go();
+    expect(b.state).toBe('ready');
+    expect(w.log).toEqual(['baseline', 'direct', 'build', 'check', 'review']);
+    expect(w.directs[0]).toMatchObject({
+      resume: 's1',
+      refused: null,
+      cutOff: false,
+      replies: [],
+      timeLeftMs: DIRECTION_MS,
+    });
+    expect(w.asks[0]).toMatchObject({
+      begins: true,
+      resume: 'direct0',
+      cutOff: false,
+    });
+    expect(b.steers).toEqual([
+      expect.objectContaining({
+        ...DID,
+        told: true,
+        refused: null,
+        direction: 'The old exporter stays.',
+      }),
+    ]);
+    expect(b.understanding).toEqual(anUnderstanding({ round: 3, plan: PLAN }));
+    // What it used is the round's, as of any call.
+    expect(b.rounds[2].tokens).toBe(30);
+  });
+
+  it('with what the round before it left to do', async () => {
+    const start = back({ rounds: [failedRound] });
+    const w = world({ start, direct: [said(STEERED)] });
+    await w.go();
+    expect(w.directs[0].last?.checks).toEqual([RED]);
+  });
+
+  it('and nothing is a good answer', async () => {
+    const w = world({
+      start: back(),
+      direct: [said({ ...STEERED, direction: null })],
+    });
+    expect(await w.go()).toMatchObject({
+      state: 'ready',
+      steers: [{ told: true, direction: null }],
+      understanding: { came: 'understood', plan: PLAN },
+    });
+    expect(w.directs).toHaveLength(1);
+  });
+
+  it('is asked once more for a report it cannot take, then builds', async () => {
+    const w = world({ start: back(), direct: [NO_REPORT] });
+    const b = await w.go();
+    expect(w.log.slice(1, 4)).toEqual(['direct', 'direct', 'build']);
+    expect(w.directs[1]).toMatchObject({
+      resume: 'direct0',
+      refused: 'There is no report.',
+      last: null,
+    });
+    expect(b).toMatchObject({
+      state: 'ready',
+      steers: [{ told: true, direction: null, refused: 'There is no report.' }],
+      // The cause was found before: that stays so.
+      understanding: { at: 'over', came: 'understood', round: 3 },
+    });
+    expect(b.understanding?.cause).toBe(FOUND.cause);
+    expect(w.asks[0]).toMatchObject({ begins: true, refused: null });
+  });
+
+  it('builds when its time is over', async () => {
+    const w = world({ start: back(), direct: [{ end: 'timeout' }] });
+    expect(await w.go()).toMatchObject({
+      state: 'ready',
+      steers: [
+        {
+          told: true,
+          direction: null,
+          refused: 'It was not done in its time.',
+        },
+      ],
+      understanding: { at: 'over', came: 'understood', round: 3 },
+      rounds: [{}, {}, { understandMs: DIRECTION_MS, workedMs: 0 }],
+    });
+    expect(w.log.slice(1, 3)).toEqual(['direct', 'build']);
+  });
+
+  it('has all of its time again after Try again, also when limits made it stuck', async () => {
+    let now = 0;
+    const full = (): AgentEnd => {
+      now += 4 * 60_000;
+      return { end: 'limit', unused: true };
+    };
+    const w = world({
+      start: back(),
+      direct: [full, full, said(STEERED)],
+      over: { now: () => now },
+    });
+    expect((await w.go()).waitsFor).toBe('limit');
+    const b = await w.go();
+    expect(w.directs[1].timeLeftMs).toBe(DIRECTION_MS - 4 * 60_000);
+    expect(b).toMatchObject({ state: 'stuck', steers: [{ told: false }] });
+    w.end('running');
+    expect((await w.go(undefined, again(b, []))).state).toBe('ready');
+    expect(w.directs[2].timeLeftMs).toBe(DIRECTION_MS);
+  });
+
+  it.each<[string, AgentEnd, string]>([
+    ['with a plan', said(STEERED), 'understood'],
+    ['without', { end: 'timeout' }, 'time'],
+  ])(
+    'fills in what looking came to only when that is not known, %s',
+    async (_, end, came) => {
+      const go = async (was: 'refused' | null) =>
+        (
+          await world({
+            start: back({ understanding: anUnderstanding({ came: was }) }),
+            direct: [end],
+          }).go()
+        ).understanding?.came;
+      expect(await go(null)).toBe(came);
+      expect(await go('refused')).toBe('refused');
+    },
+  );
+
+  it('waits after a failure and asks again in the same round', async () => {
+    const w = world({
+      start: back(),
+      direct: [{ end: 'failed', reason: 'No sign in.' }, said(STEERED)],
+    });
+    expect(await w.go()).toMatchObject({
+      state: 'waiting',
+      waitsFor: 'computer',
+      reason: 'No sign in.',
+      steers: [{ told: false }],
+    });
+    const b = await w.go();
+    expect(b).toMatchObject({ state: 'ready', steers: [{ told: true }] });
+    expect(b.rounds).toHaveLength(3);
+    expect(w.directs).toHaveLength(2);
+  });
+
+  it.each<[string, AgentEnd]>([
+    ['limit', { end: 'limit', unused: false }],
+    ['limit', { end: 'no-room' }],
+  ])('waits for a %s', async (waitsFor, end) => {
+    const w = world({ start: back(), direct: [end, said(STEERED)] });
+    expect(await w.go()).toMatchObject({ state: 'waiting', waitsFor });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.directs[1]).toMatchObject({ resume: 'direct0', cutOff: true });
+  });
+
+  it('asks again in the same round after a restart in the middle', async () => {
+    const c = new AbortController();
+    const w = world({
+      start: back(),
+      direct: [
+        () => {
+          c.abort('restart');
+          return NO_REPORT;
+        },
+        said(STEERED),
+      ],
+    });
+    expect(await w.go(c.signal)).toMatchObject({
+      waitsFor: 'restart',
+      steers: [{ told: false, refused: null }],
+    });
+    const b = await w.go();
+    expect(b.rounds).toHaveLength(3);
+    expect(w.directs[1]).toMatchObject({ resume: 'direct0', cutOff: true });
+    expect(b.steers?.[0].direction).toBe('The old exporter stays.');
+  });
+
+  it('can be stuck on it, and asks again with what was answered', async () => {
+    const w = world({
+      start: back(),
+      direct: [
+        said({ result: 'stuck', reason: 'Two ways.', question: 'Which?' }),
+        said(STEERED),
+      ],
+    });
+    const b = await w.go();
+    expect(b).toMatchObject({
+      state: 'stuck',
+      stuck: { reason: 'Two ways.', question: 'Which?' },
+      steers: [{ told: false }],
+    });
+    expect(w.log).not.toContain('build');
+    w.end('running');
+    const on = await w.go(undefined, again(b, ['The first.']));
+    expect(on.state).toBe('ready');
+    expect(w.directs[1]).toMatchObject({
+      replies: ['The first.'],
+      timeLeftMs: DIRECTION_MS,
+    });
+  });
+
+  it('begins a new session when the conversation is gone', async () => {
+    const w = world({
+      start: back(),
+      direct: [{ end: 'session-gone' }, said(STEERED)],
+    });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.directs[1]).toMatchObject({ resume: null, cutOff: true });
+    // The round that was cut off has no findings; the one before it does.
+    expect(w.directs[1].last?.checks).toEqual([RED]);
+    expect(w.asks[0]).toMatchObject({ begins: true, resume: 'direct1' });
+  });
+
+  it.each<[string, AgentEnd]>([
+    ['with a plan', said(STEERED)],
+    ['without', { end: 'timeout' }],
+  ])(
+    'does not look for the cause after it, %s, when it was taken over in that',
+    async (_, end) => {
+      const run = vi.fn();
+      for (const understanding of [
+        undefined,
+        anUnderstanding({ at: 'working', came: null, cause: null, saw: [] }),
+      ]) {
+        const w = world({
+          start: back({ rounds: [aRound()], understanding, ideas: undefined }),
+          understand: [said(FOUND)],
+          direct: [end],
+          over: { look: { wanted: async () => true, run } },
+        });
+        const b = await w.go();
+        expect(w.log).toEqual([
+          'baseline',
+          'direct',
+          'build',
+          'check',
+          'review',
+        ]);
+        expect(b.understanding).toMatchObject({ at: 'over', cause: null });
+        expect(b.ideas).toEqual(IDEAS);
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is asked once for two times: when a person took it over again before it was written down', async () => {
+    const b = back();
+    const older = aSteer({ from: 'a', until: 'b', note: 'First.' });
+    const w = world({
+      start: { ...b, steers: [older, ...b.steers!] },
+      direct: [said(STEERED)],
+    });
+    const on = await w.go();
+    expect(w.log.slice(1, 3)).toEqual(['direct', 'build']);
+    expect(on.steers).toMatchObject([
+      { note: 'First.', told: true, direction: null, askedMs: 0 },
+      { note: DID.note, told: true, direction: 'The old exporter stays.' },
+    ]);
+  });
+
+  it.each<[string, AgentEnd, string, number]>([
+    ['is refused twice', NO_REPORT, 'There is no report.', 2],
+    ['times out', { end: 'timeout' }, 'It was not done in its time.', 1],
+  ])('closes both times when the asking %s', async (_, end, refused, asked) => {
+    const b = back();
+    const older = aSteer({ from: 'a', until: 'b', note: 'First.' });
+    const w = world({
+      start: { ...b, steers: [older, ...b.steers!] },
+      direct: [end],
+    });
+    const on = await w.go();
+    expect(on.state).toBe('ready');
+    expect(w.directs).toHaveLength(asked);
+    expect(on.steers).toMatchObject([
+      { note: 'First.', told: true, direction: null, refused: null },
+      { note: DID.note, told: true, direction: null, refused },
+    ]);
+  });
+
+  it('is not asked of a build that was given back as it was', async () => {
+    const w = world({
+      start: aBuild({ steers: [aSteer({ until: 'x', told: true })] }),
+    });
+    expect((await w.go()).state).toBe('ready');
+    expect(w.log).toEqual(['build', 'check', 'review']);
   });
 });

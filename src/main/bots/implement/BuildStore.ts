@@ -10,6 +10,8 @@ import {
   holdsLane,
   isEnded,
   isOpenBuild,
+  personHas,
+  steerOver,
   type Build,
   type BuildRound,
 } from '../../../shared/botBuild';
@@ -43,8 +45,12 @@ const FileSchema = z.looseObject({
 });
 type BuildFile = z.infer<typeof FileSchema>;
 
-const readBuild = (raw: unknown): Build | null =>
-  BuildSchema.safeParse(raw).data ?? null;
+function readBuild(raw: unknown): Build | null {
+  const b = BuildSchema.safeParse(raw).data;
+  if (!b) return null;
+  // An older Shellie ends a build and knows nothing of a person who has it.
+  return isEnded(b) ? steerOver(b, b.endedAt ?? b.startedAt) : b;
+}
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (raw: unknown): Fields =>
@@ -308,6 +314,20 @@ export class BuildStore {
   }
 
   /**
+   * The bot goes on with a build that a person had (`handedBack`). It throws when nobody has it, as at a second press,
+   * and when another one holds the lane: a build that was stuck or ready did not keep it.
+   */
+  handBack(id: string, make: (was: Build) => Build): Promise<Build> {
+    return this.change(id, (was) => {
+      if (!was) throw new Error('This build is no longer there.');
+      if (isEnded(was)) throw new Error('This build has ended.');
+      if (!personHas(was)) throw new Error('This build is with nobody.');
+      if ((this.current()?.id ?? id) !== id) throw new Error(ANOTHER);
+      return { next: make(was) };
+    });
+  }
+
+  /**
    * Takes away a build of which nothing was made yet: its item could not be taken after all. One that is not there is
    * fine. It throws for a build with a task or a round.
    */
@@ -337,7 +357,14 @@ export class BuildStore {
       const was = at < 0 ? null : readBuild(raw);
       if (at >= 0 && !was)
         throw new Error('This Shellie cannot read this build.');
-      box.made = make(was);
+      const made = make(was);
+      // One that is over is with nobody any more, whatever ended it.
+      box.made = isEnded(made.next)
+        ? {
+            ...made,
+            next: steerOver(made.next, new Date(this.now()).toISOString()),
+          }
+        : made;
       box.was = was;
       const { next } = box.made;
       const now = usedIn(next.rounds);

@@ -77,6 +77,7 @@ const defaults: FakeHandlers = {
   'bot:work': () => ({}),
   'bot:onItems': () => [],
   'bot:startable': () => [],
+  'build:uncommitted': () => null,
   'build:log': () => ({
     seq: 0,
     now: null,

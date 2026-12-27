@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build } from '../../../shared/botBuild';
+import { handedBack, personHas, type Build } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -10,6 +10,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
   aTest,
 } from '../../test-helpers/build';
@@ -494,5 +495,79 @@ describe('BuildStore', () => {
       await s.save(aBuild({ id: state, state: 'failed' }));
       expect((await s.save(aBuild({ id: state, state }))).state).toBe(state);
     }
+  });
+
+  describe('hands a build back to the bot', () => {
+    const back = (b: Build) =>
+      handedBack(
+        b,
+        { note: 'n', commits: [], files: [], changed: false },
+        'now',
+      );
+
+    it.each(['stuck', 'ready', 'waiting'] as const)(
+      'that was %s, once',
+      async (state) => {
+        const s = await open();
+        const build = aBuild({ state, steers: [aSteer()] });
+        await s.save(build);
+        if (state !== 'waiting')
+          await expect(s.save({ ...build, state: 'running' })).rejects.toThrow(
+            'This build has stopped.',
+          );
+        expect(await s.handBack('b1', back)).toEqual(back(build));
+        expect((await open()).current()).toEqual(back(build));
+        // Pressed twice.
+        await expect(s.handBack('b1', back)).rejects.toThrow(
+          'This build is with nobody.',
+        );
+        await expect(s.handBack('b9', back)).rejects.toThrow('no longer there');
+      },
+    );
+
+    it.each(['opened', 'taken-over', 'let-go'] as const)(
+      'one that ends as %s is with nobody, whoever ended it',
+      async (state) => {
+        const s = await open();
+        const build = aBuild({ state: 'ready', steers: [aSteer()] });
+        await s.save(build);
+        const [steer] = (await s.save({ ...build, state })).steers!;
+        expect(steer).toMatchObject({ told: true, direction: null });
+        expect(steer.until).not.toBeNull();
+      },
+    );
+
+    it('one that an older Shellie ended is with nobody, and one in a take over still is', async () => {
+      await (await open()).save(aBuild());
+      const kept = JSON.parse(await fs.readFile(file(), 'utf8')) as object;
+      const read = async (over: Partial<Build>) => {
+        const builds = [aBuild({ steers: [aSteer()], ...over })];
+        await fs.writeFile(file(), JSON.stringify({ ...kept, builds }));
+        return (await open()).get('b1')!;
+      };
+      const endedAt = '2026-12-27T10:00:00.000Z';
+      for (const state of ['opened', 'taken-over', 'let-go'] as const)
+        expect((await read({ state, endedAt })).steers).toEqual([
+          aSteer({ until: endedAt, told: true }),
+        ]);
+      // One that changes its open pull request is not `opened` while somebody has it.
+      for (const state of ['waiting', 'ready', 'stuck'] as const)
+        expect(personHas(await read({ state, endedAt }))).toEqual(aSteer());
+    });
+
+    it('not while another one is going, and not one that ended', async () => {
+      const s = await open();
+      const build = aBuild({ state: 'stuck', steers: [aSteer()] });
+      await s.save(build);
+      await s.save(aBuild({ id: 'b2' }));
+      await expect(s.handBack('b1', back)).rejects.toThrow(
+        'Another build is going on this computer.',
+      );
+      expect(s.get('b1')).toEqual(build);
+      await s.save({ ...build, state: 'let-go' });
+      await expect(s.handBack('b1', back)).rejects.toThrow(
+        'This build has ended.',
+      );
+    });
   });
 });

@@ -157,7 +157,7 @@ export function workItemsCsv(
   const use = noUse();
   for (const r of records) {
     if (r.at < q.from || r.at >= q.to) continue;
-    seeUse(use, r);
+    seeUse(use, r, names.practised);
     if (q.billableOnly && !r.billable) continue;
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;

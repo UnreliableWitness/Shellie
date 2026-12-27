@@ -10,7 +10,7 @@ import type { BotCard, BotsView } from '../../../shared/botView';
 import type { BuildView } from '../../../shared/buildView';
 import { hhmm } from '../../format';
 import type { BotLine } from './botWords';
-import { holdsRepositoryWords } from './buildWords';
+import { holdsRepositoryWords, youHave } from './buildWords';
 
 /**
  * What the Implementer's page and the lists say of building on this computer: whether it may, with what, what it is at,
@@ -82,10 +82,13 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
   const now = building.current;
   if (now) {
     const what = `#${now.itemId} ${now.itemTitle}`;
-    const runId = v.builds.find((b) => b.id === now.id)?.runId;
+    const b = v.builds.find((x) => x.id === now.id);
+    const runId = b?.runId;
+    const isYours = b !== undefined && youHave(b);
     out.push({
-      tone:
-        now.waits?.yours || now.waits?.standsStill
+      tone: isYours
+        ? 'calm'
+        : now.waits?.yours || now.waits?.standsStill
           ? 'warn'
           : now.going
             ? 'work'
@@ -93,9 +96,11 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
       text: !now.here
         ? (now.waits?.says ??
           `This computer builds one item at a time, and ${what} in ${now.project} has its turn.`)
-        : now.waits
-          ? `The build of ${what} waits. ${now.waits.says}`
-          : `Building ${what}.`,
+        : isYours
+          ? `You have ${what}. The bot waits, and nothing else is built on this computer.`
+          : now.waits
+            ? `The build of ${what} waits. ${now.waits.says}`
+            : `Building ${what}.`,
       ...(now.here && runId ? { runId } : {}),
     });
   }
@@ -130,21 +135,30 @@ export function buildLines(v: BotsView, card: BotCard): BuildLine[] {
 
 /**
  * The builds that go nowhere until the person does something: done, stuck, or stopped for them; one that waits for a
- * bot that is off, gone or long paused; and one whose setup failed so often that its repository waits too.
+ * bot that is off, gone or long paused; and one whose setup failed so often that its repository waits too. One they
+ * have themselves only when they forgot it.
  */
 export const buildsForYou = (v: BotsView): BuildView[] =>
-  v.builds.filter(
-    (b) =>
-      b.state === 'ready' ||
-      b.state === 'stuck' ||
-      b.waits?.yours ||
-      b.waits?.standsStill ||
-      b.holdsRepository !== null,
+  v.builds.filter((b) =>
+    youHave(b)
+      ? b.has?.forgotten
+      : b.state === 'ready' ||
+        b.state === 'stuck' ||
+        b.waits?.yours ||
+        b.waits?.standsStill ||
+        b.holdsRepository !== null,
   );
 
 /** Such a build in a row: what it is, and what it waits for. */
 export function buildWaitsWords(b: BuildView): { text: string; sub?: string } {
   const on = `${b.item.repo ?? ''}#${b.item.itemId} ${b.item.title}`;
+  if (youHave(b))
+    return {
+      text: `You still have ${on}`,
+      sub: b.has?.holdsLane
+        ? 'Nothing else is built until you hand it back or keep it.'
+        : undefined,
+    };
   if (b.state === 'stuck')
     return {
       text: `stuck on ${on}`,
@@ -172,6 +186,6 @@ export function buildWaitsWords(b: BuildView): { text: string; sub?: string } {
   return {
     text: `built ${on}`,
     // Here it is read whole, however long the title is.
-    sub: `Open the pull request?${b.practising ? ' The bot is practising: nothing leaves this computer until you open it or take it over.' : ''}`,
+    sub: `Open the pull request?${b.practising ? ' The bot is practising: nothing leaves this computer until you open it or keep the task.' : ''}`,
   };
 }
