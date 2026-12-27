@@ -1,5 +1,5 @@
 import { plural } from '../../../../shared/text';
-import type { ReviewRow } from './reviewRows';
+import type { ReviewRow } from '../../../../shared/waysReview';
 
 /** "A", "A" and "B", "A", "B" and "C": the titles of work, as names. */
 const named = (works: { title: string }[]): string => {

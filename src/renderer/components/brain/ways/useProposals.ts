@@ -4,10 +4,9 @@ import { END, isDecided, settled, updateLook, useLook } from './lookStore';
 import {
   lookOrder,
   reviewRows,
-  rowStates,
   type ReviewRow,
-  type Ticks,
-} from './reviewRows';
+} from '../../../../shared/waysReview';
+import { rowStates, type Ticks } from './reviewRows';
 
 const NO_TICKS: Ticks = new Map();
 const NOTHING = { rows: [] as ReviewRow[], removed: [] as string[] };

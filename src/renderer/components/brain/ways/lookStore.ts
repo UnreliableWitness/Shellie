@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { isWayPath, type WayWords } from '../../../../shared/ways';
-import { firstTicks, type ReviewRow, type Ticks } from './reviewRows';
+import type { ReviewRow } from '../../../../shared/waysReview';
+import { firstTicks, type Ticks } from './reviewRows';
 import { changeDraft, type WayDraft } from './wayWords';
 
 /** What a person did on a brain's Ways of working tab and did not send yet. */
