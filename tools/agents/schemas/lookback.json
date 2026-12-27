@@ -1,0 +1,81 @@
+{
+  "type": "object",
+  "description": "What the finished work teaches: changes to the learned rules. An empty list is a fine answer.",
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "three or four plain sentences for the owner: what went well, what keeps going wrong, whether earlier learned rules helped, what you left out"
+    },
+    "changes": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["add", "remove"]
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "repository",
+              "triage",
+              "implement",
+              "review",
+              "fix",
+              "verify",
+              "health",
+              "simplify",
+              "performance",
+              "product",
+              "gardener",
+              "lookback"
+            ],
+            "description": "whose rule it is; repository: it holds for the code, whoever works on it"
+          },
+          "id": {
+            "type": "integer",
+            "description": "remove: the number of the rule, 3 for L3"
+          },
+          "text": {
+            "type": "string",
+            "description": "add: the rule itself, one or two sentences, at most 400 characters: when it applies and what to do. No links or markup"
+          },
+          "why": {
+            "type": "string",
+            "description": "what happened that this would have prevented, or why the rule goes, in plain words"
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "add: the issues and pull requests it rests on"
+          },
+          "case": {
+            "type": "object",
+            "description": "add, for triage, implement and review: one past case to try the rule on",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["triage", "implement", "review"]
+              },
+              "number": {
+                "type": "integer",
+                "description": "triage: the issue; implement and review: the pull request"
+              },
+              "expect": {
+                "type": "string",
+                "description": "what a good answer would contain that the real one missed, concrete enough to check without knowing the rule"
+              }
+            },
+            "required": ["kind", "number", "expect"]
+          }
+        },
+        "required": ["action", "agent", "why"]
+      }
+    }
+  },
+  "required": ["summary", "changes"]
+}

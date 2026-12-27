@@ -111,6 +111,23 @@ export const LABELS = [
     description: 'Opened by the gardener agent',
   },
   {
+    name: 'source:performance',
+    color: 'bfdadc',
+    description: 'Opened by the weekly agent: something gets slower or heavier',
+  },
+  {
+    name: 'source:product',
+    color: 'bfdadc',
+    description:
+      'Opened by the weekly agent from how the app is used; the owner decides',
+  },
+  {
+    name: 'agent:learned',
+    color: '5319e7',
+    description:
+      'Rules the agents want to learn from past work: only the owner merges it',
+  },
+  {
     name: 'source:app',
     color: 'bfdadc',
     description: 'Reported from inside Shellie',

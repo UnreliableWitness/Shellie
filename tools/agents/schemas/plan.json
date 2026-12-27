@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "approach": {
+      "type": "string",
+      "description": "the change you would make and where, with file:line"
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "the situations the change has to handle"
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "the tests you would write"
+    },
+    "risks": {
+      "type": "string",
+      "description": "what could go wrong or come back"
+    }
+  },
+  "required": ["approach", "cases", "tests", "risks"]
+}

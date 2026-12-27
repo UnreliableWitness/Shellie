@@ -26,6 +26,12 @@ models:
   simplify: claude-opus-5-5
   garden: claude-sonnet-5-5
   verify: claude-opus-5-5 # since 2026-12-17
+  # the weekly run (since 2026-12-27)
+  lookback: claude-opus-5-5
+  performance: claude-opus-5-5
+  product: claude-sonnet-5-5
+  safety: claude-opus-5-5
+  judge: claude-sonnet-5-5 # compares two answers when a learned rule is tried on past work
 maxTurns: # --max-turns per run
   triage: 30
   implement: 150
@@ -35,8 +41,18 @@ maxTurns: # --max-turns per run
   simplify: 40
   garden: 30
   verify: 80 # since 2026-12-17
+  lookback: 40
+  performance: 40
+  product: 30
+  safety: 60
+  judge: 5
 maxIssuesPerDay: # the nightly agent's two passes (since 2026-11-10)
   health: 3
   simplify: 2
-maxIssuesPerWeek:
+maxIssuesPerWeek: # the weekly run (since 2026-12-27)
   gardener: 2
+  performance: 2
+  product: 1 # always waits for the owner's agent:go
+maxSafetyFindings: 5 # new ones a week, private: Security › Code scanning, never an issue
+maxLearnedPerWeek: 3 # rules the look back may propose in its one pull request, which only the owner merges
+maxLearnedPerAgent: 8 # rules one agent may have in all; a full list has to drop one first

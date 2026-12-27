@@ -1,0 +1,78 @@
+{
+  "type": "object",
+  "description": "Security weaknesses found, most serious first. An empty list is a fine answer.",
+  "properties": {
+    "looked": {
+      "type": "string",
+      "description": "one sentence: which code you read, naming no weakness"
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "a stable kebab-case name for the kind of weakness, such as path-traversal or unescaped-html"
+          },
+          "file": {
+            "type": "string",
+            "description": "path in the repository"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["critical", "high", "medium", "low"]
+          },
+          "title": {
+            "type": "string",
+            "description": "the weakness in under 100 characters"
+          },
+          "problem": {
+            "type": "string",
+            "description": "what is wrong, with the path from untrusted input to harm"
+          },
+          "scenario": {
+            "type": "string",
+            "description": "who can do what, step by step, and what they gain"
+          },
+          "suggestion": {
+            "type": "string",
+            "description": "the change you would make"
+          }
+        },
+        "required": [
+          "rule",
+          "file",
+          "line",
+          "severity",
+          "title",
+          "problem",
+          "scenario",
+          "suggestion"
+        ]
+      }
+    },
+    "known": {
+      "type": "array",
+      "description": "one entry per open alert you were given",
+      "items": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "still": {
+            "type": "boolean",
+            "description": "true unless you read the code and the weakness is gone"
+          }
+        },
+        "required": ["number", "still"]
+      }
+    }
+  },
+  "required": ["looked", "findings", "known"]
+}

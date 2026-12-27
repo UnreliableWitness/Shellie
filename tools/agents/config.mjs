@@ -31,6 +31,11 @@ const DEFAULTS = {
     simplify: 'claude-opus-5-5',
     garden: 'claude-sonnet-5-5',
     verify: 'claude-opus-5-5',
+    lookback: 'claude-opus-5-5',
+    performance: 'claude-opus-5-5',
+    product: 'claude-sonnet-5-5',
+    safety: 'claude-opus-5-5',
+    judge: 'claude-sonnet-5-5',
   },
   maxTurns: {
     triage: 30,
@@ -41,9 +46,18 @@ const DEFAULTS = {
     simplify: 40,
     garden: 30,
     verify: 80,
+    lookback: 40,
+    performance: 40,
+    product: 30,
+    safety: 60,
+    judge: 5,
   },
   maxIssuesPerDay: { health: 3, simplify: 2 },
-  maxIssuesPerWeek: { gardener: 2 },
+  maxIssuesPerWeek: { gardener: 2, performance: 2, product: 1 },
+  maxSafetyFindings: 5,
+  // the weekly look back: rules it may propose in one pull request, and how many one agent may have in all
+  maxLearnedPerWeek: 3,
+  maxLearnedPerAgent: 8,
 };
 
 /**
