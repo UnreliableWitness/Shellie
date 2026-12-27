@@ -368,31 +368,25 @@ describe('Hand back', () => {
     else expect(question().queryByText(/not committed/)).toBeNull();
   });
 
+  // The window cannot tell a build that goes on from one that was stopped and still is.
   it.each([
+    ['one that goes on, or was stopped', had()],
+    ['a ready one', had({ state: 'ready', waits: null }, { holdsLane: false })],
     [
-      'the bot goes on',
-      had(),
-      'Nothing was changed, so the bot goes on where it was.',
-    ],
-    [
-      'a ready build waits for a person as before',
-      had({ state: 'ready', waits: null }, { holdsLane: false }),
-      'Nothing was changed, so the build is as it was.',
-    ],
-    [
-      'a stuck build is stuck as before',
+      'a stuck one',
       had(
         { state: 'stuck', stuck: sampleBuild('stuck').stuck, waits: null },
         { holdsLane: false },
       ),
-      'Nothing was changed, so the build is as it was.',
     ],
-  ])('says so when nothing was changed: %s', async (_, b, says) => {
+  ])('says so when nothing was changed: %s', async (_, b) => {
     await show(b, { 'build:handBack': () => ({ ok: true, asWas: true }) });
     await press('Hand back');
     await press('Hand back');
     await waitFor(() =>
-      expect(useStore.getState().notices.at(-1)?.message).toBe(says),
+      expect(useStore.getState().notices.at(-1)?.message).toBe(
+        'Nothing was changed, so the build is as it was.',
+      ),
     );
   });
 
