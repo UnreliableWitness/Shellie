@@ -236,7 +236,7 @@ async function claudeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
             const e = claudeLineOf(line);
             if (e) {
               meter.add(e);
-              d.onUsed?.(o.project, usedOf(meter.byModel()), false);
+              d.onUsed?.(o.project, usedOf(meter.requests()), false);
             }
           }
           o.onLine?.(line);
@@ -244,11 +244,11 @@ async function claudeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
       },
     );
   } catch (e) {
-    d.onUsed?.(o.project, usedOf(meter.byModel()), true);
+    d.onUsed?.(o.project, usedOf(meter.requests()), true);
     throw e;
   }
   const r = claudeRunOf(stdout);
-  d.onUsed?.(o.project, usedOf(r.byModel), true);
+  d.onUsed?.(o.project, usedOf(r.requests, r.byModel), true);
   // Never the program's own words: they can hold the sessions'.
   if (r.failed) throw new DreamFailed('Claude Code stopped');
   await placeStaged(o);

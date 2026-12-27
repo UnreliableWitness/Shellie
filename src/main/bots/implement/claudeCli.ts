@@ -19,6 +19,7 @@ import {
 import {
   claudeLineOf,
   messageMeter,
+  SYNTHETIC,
   rulePaths,
   tokensFrom,
   usedOf,
@@ -27,7 +28,6 @@ import {
 import { obj, saidIn } from '../report';
 import {
   lastReport,
-  mostOf,
   pushNowhere,
   PUSHES,
   rows,
@@ -156,9 +156,6 @@ function reviewSettings(o: {
   };
 }
 
-/** The model of a message Claude Code wrote itself, as at a limit: it used nothing and has no price. */
-const SYNTHETIC = '<synthetic>';
-
 /** What an agent's output says as it comes. */
 function listener(kind: ReportKind, resumed: boolean): Listener {
   const meter = messageMeter();
@@ -217,7 +214,7 @@ function listener(kind: ReportKind, resumed: boolean): Listener {
     /** Its last word was that it waits for a command in the background. */
     leftRunning: () =>
       turnDue || (heard.result?.failed === null && background > 0),
-    used: () => usedOf(mostOf(meter.byModel(), told)),
+    used: () => usedOf(meter.requests(), told),
     take(line: string): void {
       const e = claudeLineOf(line);
       if (!e) return;
@@ -236,7 +233,7 @@ function listener(kind: ReportKind, resumed: boolean): Listener {
       const content = rows(e.message?.content);
       if (e.type === 'assistant') {
         const real = e.message?.model !== SYNTHETIC;
-        if (real) meter.add(e);
+        meter.add(e);
         // The agent only goes on when every tool it called has answered.
         if (main && e.message?.id !== message) {
           message = e.message?.id;

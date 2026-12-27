@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
 import { tokensOf, type BudgetTokens } from '../../shared/budget';
-import { priceDreamEur } from '../dreams/limit';
 import { folderPaths } from '../paths';
 import type { Platform } from '../platform/Platform';
+import { eurOf, sizeOf, withTold, type Sized } from '../pricing/requests';
 import type { runWithInput } from '../services/prSummary';
 import { BotCallFailed, botProcess } from './opencodeBot';
 
@@ -150,34 +150,33 @@ export const claudeLineOf = (raw: string): ClaudeLine | null => {
   }
 };
 
+/** The model of a message Claude Code wrote itself, as at a limit: it used nothing and has no price. */
+export const SYNTHETIC = '<synthetic>';
+
 /**
- * What the messages a run printed used, by model. A message is printed once per piece of its content, each time
- * with its use so far: the last one counts.
+ * What the messages a run printed used, each message one request. A message is printed once per piece of its
+ * content, each time with its use so far: the last one counts.
  */
 export function messageMeter() {
-  const messages = new Map<string, { model: string; t: BudgetTokens }>();
+  const messages = new Map<string, Sized>();
   return {
     add(e: ClaudeLine): void {
       if (
         e.type === 'assistant' &&
         typeof e.message?.id === 'string' &&
         typeof e.message.model === 'string' &&
+        e.message.model !== SYNTHETIC &&
         e.message.usage
-      )
+      ) {
+        const t = tokensFrom(e.message.usage);
         messages.set(e.message.id, {
           model: e.message.model,
-          t: tokensFrom(e.message.usage),
+          t,
+          size: sizeOf(t),
         });
-    },
-    byModel(): Record<string, BudgetTokens> {
-      const byModel: Record<string, BudgetTokens> = {};
-      for (const { model, t } of messages.values()) {
-        const sum = (byModel[model] ??= tokensFrom({}));
-        for (const k of Object.keys(t) as (keyof BudgetTokens)[])
-          sum[k] += t[k];
       }
-      return byModel;
     },
+    requests: (): Sized[] => [...messages.values()],
   };
 }
 
@@ -187,6 +186,9 @@ export function messageMeter() {
  */
 export function claudeRunOf(stdout: string): {
   sessionId: string | null;
+  /** The requests its messages tell of. */
+  requests: Sized[];
+  /** What the result says each model used; empty without one. */
   byModel: Record<string, BudgetTokens>;
   /** Null when the run ended well; without a result line it did not. */
   failed: string | null;
@@ -215,24 +217,23 @@ export function claudeRunOf(stdout: string): {
   }
   return {
     sessionId,
-    byModel: Object.keys(result).length > 0 ? result : meter.byModel(),
+    requests: meter.requests(),
+    byModel: result,
     failed,
   };
 }
 
-/** What the models of a run used together, priced as the ledger prices a record. */
-export function usedOf(byModel: Record<string, BudgetTokens>): {
-  tokens: number;
-  eur: number | null;
-} {
-  let tokens = 0;
-  let eur: number | null = 0;
-  for (const [model, t] of Object.entries(byModel)) {
-    tokens += tokensOf(t);
-    const p = priceDreamEur(model, t);
-    eur = eur === null || p === null ? null : eur + p;
-  }
-  return { tokens, eur };
+/** What a run used, every request priced as the ledger prices a record. `told`: what its result says, by model. */
+export function usedOf(
+  requests: Sized[],
+  told: Record<string, BudgetTokens> = {},
+): { tokens: number; eur: number | null } {
+  const all = withTold(requests, told);
+  return {
+    // A part that was spread is no whole number.
+    tokens: Math.round(all.reduce((n, r) => n + tokensOf(r.t), 0)),
+    eur: eurOf(all),
+  };
 }
 
 /**
@@ -305,18 +306,18 @@ export async function claudeBotCall(
           const e = claudeLineOf(line);
           if (e) {
             meter.add(e);
-            d.onUsing?.(usedOf(meter.byModel()));
+            d.onUsing?.(usedOf(meter.requests()));
           }
         }
         o.onLine?.(line);
       },
     });
   } catch (e) {
-    d.onUsed?.(usedOf(meter.byModel()));
+    d.onUsed?.(usedOf(meter.requests()));
     throw e;
   }
   const r = claudeRunOf(stdout);
-  d.onUsed?.(usedOf(r.byModel));
+  d.onUsed?.(usedOf(r.requests, r.byModel));
   if (r.failed) throw new BotCallFailed(r.failed);
   return {
     sessionId: r.sessionId,

@@ -220,15 +220,3 @@ export function lastReport(text: string, kind: ReportKind): string | null {
 }
 
 export type ByModel = Record<string, BudgetTokens>;
-
-/** Two counts of the same use, each of which can miss a part: the most of either. */
-export function mostOf(a: ByModel, b: ByModel): ByModel {
-  const all = { ...a };
-  for (const [model, t] of Object.entries(b)) {
-    const most = { ...(all[model] ?? t) };
-    for (const k of Object.keys(t) as (keyof BudgetTokens)[])
-      most[k] = Math.max(most[k], t[k]);
-    all[model] = most;
-  }
-  return all;
-}

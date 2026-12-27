@@ -1,11 +1,16 @@
 import { OWN_WORK_SHARE } from '../../shared/brain';
-import { dayKey, type BudgetTokens } from '../../shared/budget';
+import { dayKey } from '../../shared/budget';
 import { addUsed, usedOf, type Used } from '../../shared/dayLimit';
 import type { DreamLimit, DreamsWith, DreamUsage } from '../../shared/dreams';
 import { priceBook } from '../pricing/priceBook';
 import type { OpenCodeReader } from '../budget/openCode';
-import { priceRecord } from '../ledger/price';
 import { selectRate } from '../pricing/RateTable';
+import {
+  eurOf,
+  modelOf,
+  priceEur as defaultPrice,
+  type PriceEur,
+} from '../pricing/requests';
 import { dreamTitlePrefix } from './opencodeDream';
 
 /** The local calendar day of `now`: its key and [since, until) in epoch ms. */
@@ -28,22 +33,17 @@ export function dayWindow(now: number): {
 /** What a project's dreams used in the local day of `now`; the tokens are counted the way the ledger counts them. */
 export function usageToday(
   reader: Pick<OpenCodeReader, 'dreamTokens'>,
-  priceEur: (model: string, t: BudgetTokens) => number | null,
+  priceEur: PriceEur,
   now: number,
   project: string,
 ): DreamUsage {
   const w = dayWindow(now);
-  const { tokens, byModel } = reader.dreamTokens(
+  const { tokens, requests } = reader.dreamTokens(
     w.since,
     w.until,
     dreamTitlePrefix(project),
   );
-  let eur: number | null = 0;
-  for (const [model, t] of Object.entries(byModel)) {
-    const p = priceEur(model, t);
-    eur = eur === null || p === null ? null : eur + p;
-  }
-  return { day: w.day, tokens, eur };
+  return { day: w.day, tokens, eur: eurOf(requests, priceEur) };
 }
 
 /** True when no more may be spent in the window the usage was measured for. A euro limit that cannot be measured stops dreaming. */
@@ -51,16 +51,6 @@ export function overLimit(limit: DreamLimit, usage: DreamUsage): boolean {
   if (limit.kind === 'none') return false;
   if (limit.kind === 'tokens') return usage.tokens >= limit.perDay;
   return usage.eur === null || usage.eur >= limit.perDay;
-}
-
-/** The model id without its provider (`anthropic/claude-sonnet-5-5` is priced as `claude-sonnet-5-5`), as the ledger prices a record. */
-const modelOf = (model: string) => model.slice(model.indexOf('/') + 1);
-
-/** The ledger's price in EUR for a `provider/model`, from the same price book (the person's own prices included); null without a rate. */
-export function priceDreamEur(model: string, t: BudgetTokens): number | null {
-  return (
-    priceRecord(priceBook.rates(), modelOf(model), false, t)?.costEur ?? null
-  );
 }
 
 /** Whether the model has a rate, official or the person's own; a euro limit is offered only then. */
@@ -78,7 +68,7 @@ const START_SHARE = 0.5;
  */
 export function limitChecks(deps: {
   reader: Pick<OpenCodeReader, 'dreamTokens'>;
-  priceEur?: (model: string, t: BudgetTokens) => number | null;
+  priceEur?: PriceEur;
   /** The brain the project dreams for; null without one. */
   dreamsWith: (project: string) => DreamsWith | null;
   /** The projects the brain is the brain of: the dreams of all of them count. */
@@ -89,7 +79,7 @@ export function limitChecks(deps: {
   reported: (project: string, day: string) => Used;
   now: () => number;
 }) {
-  const price = deps.priceEur ?? priceDreamEur;
+  const price = deps.priceEur ?? defaultPrice;
   /** What the Claude Code run under way used so far, by project: one dream runs at a time, an ask may run beside it. */
   const running = new Map<string, Used>();
   /** What the project's dreams used in the local day of `t`. */
