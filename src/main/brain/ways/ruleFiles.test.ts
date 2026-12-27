@@ -56,30 +56,61 @@ describe('rulesIn', () => {
 
 describe('ruledBy', () => {
   const page = 'wiki/way-a.md';
+  const AS_OF = '2026-12-20T10:00:00.000Z';
+  const way = (changed: string | null = null) => [{ page, changed }];
 
   it('gives the rule file that names a way, when every checkout has one', async () => {
     const a = await put('a', '.apm/instructions/tests.md', from(page));
     await put('b', 'AGENTS.md', from(page));
-    expect(await ruledBy([of('a'), of('b')], [page])).toEqual(
-      new Map([[page, a]]),
+    expect(await ruledBy([of('a'), of('b')], way())).toEqual(
+      new Map([[page, { file: a, behind: false }]]),
     );
   });
 
   it('gives none when one of the checkouts lacks it, or there is no checkout', async () => {
     await put('a', 'AGENTS.md', from(page));
     await put('b', 'AGENTS.md', 'Nothing of it.');
-    expect(await ruledBy([of('a'), of('b')], [page])).toEqual(new Map());
-    expect(await ruledBy([], [page])).toEqual(new Map());
+    expect(await ruledBy([of('a'), of('b')], way())).toEqual(new Map());
+    expect(await ruledBy([], way())).toEqual(new Map());
   });
 
   it('takes no longer name for the page', async () => {
     await put('a', 'AGENTS.md', from('wiki/way-a.md.bak'));
     await put('a', 'CLAUDE.md', from('wiki/way-aa.md'));
-    expect(await ruledBy([of('a')], [page])).toEqual(new Map());
+    expect(await ruledBy([of('a')], way())).toEqual(new Map());
   });
 
   it('counts only the line that says where a rule comes from', async () => {
     await put('a', 'AGENTS.md', `Unlike ${page}, mock every call.`);
-    expect(await ruledBy([of('a')], [page])).toEqual(new Map());
+    expect(await ruledBy([of('a')], way())).toEqual(new Map());
+  });
+
+  it('says when the way changed after the words of its rule', async () => {
+    const file = await put('a', 'AGENTS.md', from(`${page}, as of ${AS_OF}`));
+    const behind = async (changed: string) =>
+      (await ruledBy([of('a')], way(changed))).get(page);
+    expect(await behind('2026-12-19T10:00:00.000Z')).toEqual({
+      file,
+      behind: false,
+    });
+    expect(await behind('2026-12-21T10:00:00.000Z')).toEqual({
+      file,
+      behind: true,
+    });
+  });
+
+  it('takes a rule that does not say from when it is as behind a changed way', async () => {
+    const file = await put('a', 'AGENTS.md', from(page));
+    expect(
+      (await ruledBy([of('a')], way('2026-12-21T10:00:00.000Z'))).get(page),
+    ).toEqual({ file, behind: true });
+  });
+
+  it('names one that is behind also when another checkout has none', async () => {
+    const file = await put('a', 'AGENTS.md', from(page));
+    await put('b', 'AGENTS.md', 'Nothing of it.');
+    expect(
+      await ruledBy([of('b'), of('a')], way('2026-12-21T10:00:00.000Z')),
+    ).toEqual(new Map([[page, { file, behind: true }]]));
   });
 });

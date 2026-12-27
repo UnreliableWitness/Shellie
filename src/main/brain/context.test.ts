@@ -294,6 +294,34 @@ describe('brain context', () => {
       expect(both.md).not.toContain(said);
     });
 
+    it('gives the steps of a way that changed after its rule, and says that they go first', async () => {
+      await fs.writeFile(
+        path.join(dir, 'brain', 'wiki', 'way-export.md'),
+        "---\ntitle: Try it\nset: pinned\ntype: shellieWay\nwhen: an export changes\nchanged: '2026-12-21T10:00:00.000Z'\nexample: AGENTS.md\n---\n\n1. Run it twice.\n",
+      );
+      const shop = path.join(dir, 'shop');
+      await fs.mkdir(shop);
+      const rule = path.join(shop, 'AGENTS.md');
+      const asOf = (at: string) =>
+        fs.writeFile(
+          rule,
+          `Run it once.\n\nFrom the project's brain: wiki/way-export.md, as of ${at}\n`,
+        );
+      const taskMd = '# Task\n\nFix the invoice export\n';
+      await asOf('2026-12-20T10:00:00.000Z');
+      const old = (await run(taskMd, true, [shop])).md;
+      expect(old).toContain('1. Run it twice.');
+      expect(old).toContain(
+        `The repository's rule made from this, \`${rule}\`, is older than these words: go by these.`,
+      );
+      await asOf('2026-12-22T10:00:00.000Z');
+      const { md } = await run(taskMd, true, [shop]);
+      expect(md).not.toContain('Run it twice');
+      expect(md).toContain('This is a rule of the repository');
+      // The example a person gave it stays.
+      expect(md).toContain('A good example here');
+    });
+
     it('says once that the rules of the repository go first, and only beside ways', async () => {
       const taskMd = '# Task\n\nFix the invoice export\n';
       expect((await run(taskMd)).md).not.toContain(REPOSITORY_FIRST);

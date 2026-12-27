@@ -70,37 +70,58 @@ export async function rulesIn(dir: string): Promise<RuleFile[]> {
   return read.flat();
 }
 
-/** The pages a rule says it was made from: its line `From the project's brain: wiki/way-….md`. */
-export const waysNamed = (text: string): string[] =>
-  [
-    ...text.matchAll(
-      /From the project['’]s brain:[\s`*_]*(wiki\/way-[^\s`*]+?\.md)(?=[\s`*_.,)]*$)/gm,
-    ),
-  ].map((m) => m[1]);
+const MADE_FROM =
+  /From the project['’]s brain:[\s`*_]*(wiki\/way-[^\s`*,]+?\.md)[`*_]*(?:, as of ([\dT:.Z-]+?))?[\s`*_.)]*$/gm;
+
+/** The last line of a rule made from a way: its page, and the moment whose words it has. */
+export const madeFromLine = (page: string, asOf: string): string =>
+  `From the project's brain: ${page}, as of ${asOf}`;
+
+/** The ways a rule says it was made from (`madeFromLine`); `asOf` in ms, null when it does not say, as those before 2026-12-27. */
+export const madeFrom = (
+  text: string,
+): { page: string; asOf: number | null }[] =>
+  [...text.matchAll(MADE_FROM)].map(([, page, at]) => {
+    const asOf = Date.parse(at ?? '');
+    return { page, asOf: Number.isNaN(asOf) ? null : asOf };
+  });
+
+/** The repository's rule of a way: the full path of its file, and whether the way changed since. */
+export type RuledWay = { file: string; behind: boolean };
 
 /**
- * The ways that are a rule already where the work is done: page to the full path of the file, in the first checkout. Only
- * a way that has its rule in each of the checkouts: elsewhere an agent would miss it.
+ * The ways that are a rule already where the work is done, by page. One that is behind is given whatever the other
+ * checkouts have; else only a way that has its rule in each of them: elsewhere an agent would miss it.
  */
 export async function ruledBy(
   dirs: readonly string[],
-  pages: readonly string[],
-): Promise<Map<string, string>> {
-  if (!pages.length) return new Map();
+  ways: readonly { page: string; changed: string | null }[],
+): Promise<Map<string, RuledWay>> {
+  if (!ways.length) return new Map();
   const each = await Promise.all(
     dirs.map(async (dir) => {
-      const files = new Map<string, string>();
+      const files = new Map<string, { file: string; asOf: number | null }>();
       for (const { file, text } of await rulesIn(dir))
-        for (const page of waysNamed(text))
+        for (const { page, asOf } of madeFrom(text))
           if (!files.has(page))
-            files.set(page, path.join(dir, ...file.split('/')));
+            files.set(page, {
+              file: path.join(dir, ...file.split('/')),
+              asOf,
+            });
       return files;
     }),
   );
   return new Map(
-    pages.flatMap((page) => {
-      const at = each[0]?.get(page);
-      return at && each.every((files) => files.has(page)) ? [[page, at]] : [];
+    ways.flatMap(({ page, changed }): [string, RuledWay][] => {
+      const rules = each.flatMap((files) => files.get(page) ?? []);
+      const old =
+        changed === null
+          ? undefined
+          : rules.find((r) => r.asOf === null || r.asOf < Date.parse(changed));
+      if (old) return [[page, { file: old.file, behind: true }]];
+      return rules.length && rules.length === dirs.length
+        ? [[page, { file: rules[0].file, behind: false }]]
+        : [];
     }),
   );
 }

@@ -102,6 +102,10 @@ describe('new rules', () => {
   });
   it('say that a way with a rule here changes that file', () => {
     expect(proposePrompt(ways)).toContain('"It is a rule here already"');
+    // The old words it takes out are no source it contradicts.
+    expect(checkPrompt(ways)).toContain(
+      'is meant to say something else than the lines it takes out',
+    );
   });
   it('are not asked for without pinned ways', () => {
     expect(proposePrompt(o)).toContain('Propose nothing new');

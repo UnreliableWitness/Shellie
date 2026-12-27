@@ -307,14 +307,11 @@ export async function relatedFor(
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
     const dirs = o.bot ? [] : (o.dirs ?? []);
-    const ruled = await ruledBy(
-      dirs,
-      allWays.map((w) => w.page),
-    );
+    const ruled = await ruledBy(dirs, allWays);
     const examples = async (of: GivenWay[]) =>
       (await withExamples(of, allWays, dirs)).map((w) => {
-        const ruleFile = ruled.get(w.page);
-        return ruleFile && !ruleFile.includes('`') ? { ...w, ruleFile } : w;
+        const rule = ruled.get(w.page);
+        return rule && !rule.file.includes('`') ? { ...w, rule } : w;
       });
     const given = await examples(waysFor(allWays, texts, o));
     return {

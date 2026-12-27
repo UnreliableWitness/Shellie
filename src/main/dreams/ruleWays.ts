@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
 import { withoutHidden, type WayPageRow } from '../../shared/ways';
+import { madeFrom, madeFromLine } from '../brain/ways/ruleFiles';
 import { configFlags, GitError, type GitClient } from '../services/GitClient';
 
 /** The file in a dream's data folder that holds them. */
@@ -27,20 +28,24 @@ export type RuleWay = Pick<
 export const pinnedWays = (ways: readonly WayPageRow[]): RuleWay[] =>
   ways.filter((w) => w.state === 'pinned' && !w.loose && w.steps.length > 0);
 
-/** The pages among `ways` that a file in the allowed folders of the worktree names, with that file: their rule. */
+/** The pages among `ways` that a file in the allowed folders of the worktree names, with those files, by path. */
 async function named(
   git: Pick<GitClient, 'run'>,
   worktree: string,
   folders: string[],
   ways: readonly RuleWay[],
   config: string[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, string[]>> {
   if (ways.length === 0 || folders.length === 0) return new Map();
   const out = await git
     .run(worktree, [
       ...configFlags(config),
       '--literal-pathspecs',
       'grep',
+      // The person's own settings add these.
+      '--no-line-number',
+      '--no-column',
+      '--no-color',
       '-zoF',
       ...ways.flatMap((w) => ['-e', w.page]),
       '--',
@@ -51,12 +56,34 @@ async function named(
       if (e instanceof GitError && e.code === 1) return '';
       throw e;
     });
-  const files = new Map<string, string>();
+  const files = new Map<string, string[]>();
   for (const line of out.split('\n')) {
-    const [file, page] = line.split('\0');
-    if (page && !files.has(page.trim())) files.set(page.trim(), file);
+    const [file, page] = line.split('\0').map((x) => x.trim());
+    if (page) files.set(page, [...(files.get(page) ?? []), file]);
   }
   return files;
+}
+
+/** The rule made from the way among these files, and from when its words are; null when they only mention it. */
+async function ruleOf(
+  git: Pick<GitClient, 'run'>,
+  worktree: string,
+  files: readonly string[],
+  page: string,
+  config: string[],
+): Promise<{ file: string; asOf: number | null } | null> {
+  for (const file of files) {
+    const text = await fs
+      .readFile(path.join(worktree, ...file.split('/')), 'utf8')
+      .catch(() => '');
+    const from = madeFrom(text).find((x) => x.page === page);
+    if (from)
+      return {
+        file,
+        asOf: from.asOf ?? (await committedAt(git, worktree, file, config)),
+      };
+  }
+  return null;
 }
 
 /** When a file of the worktree was last committed, in ms; null when git does not say. */
@@ -96,12 +123,12 @@ export async function waysForRules(
   const there = await named(git, o.worktree, o.folders, o.ways, o.config);
   const changed: RuleWay[] = [];
   for (const w of o.ways) {
-    const ruleFile = there.get(w.page);
-    if (!ruleFile || !w.changed) continue;
+    const files = there.get(w.page);
+    if (!files || !w.changed) continue;
     if (o.state.ruledChanges[w.page] === w.changed) continue;
-    const at = await committedAt(git, o.worktree, ruleFile, o.config);
-    if (at !== null && Date.parse(w.changed) > at)
-      changed.push({ ...w, ruleFile });
+    const rule = await ruleOf(git, o.worktree, files, w.page, o.config);
+    if (rule && rule.asOf !== null && Date.parse(w.changed) > rule.asOf)
+      changed.push({ ...w, ruleFile: rule.file });
   }
   const fresh = o.ways.filter(
     (w) => !there.has(w.page) && !o.state.ruledWays.includes(w.page),
@@ -109,10 +136,11 @@ export async function waysForRules(
   return [...changed, ...fresh].slice(0, MAX_RULE_WAYS);
 }
 
-/** Writes the ways for the agent to read; no file when there are none. */
+/** Writes the ways for the agent to read, as they are at `asOf`; no file when there are none. */
 export async function writeRuleWays(
   dataDir: string,
   ways: readonly RuleWay[],
+  asOf: string,
 ): Promise<void> {
   if (ways.length === 0) return;
   const text = ways.map((w) =>
@@ -132,6 +160,8 @@ export async function writeRuleWays(
           `${i + 1}. ${withoutHidden(s.do)}${s.needs ? ` (needs: ${withoutHidden(s.needs)})` : ''}`,
       ),
       ...(w.ends ? ['', `It ends well when: ${withoutHidden(w.ends)}`] : []),
+      '',
+      `The last line of its file: ${madeFromLine(w.page, asOf)}`,
       '',
     ].join('\n'),
   );

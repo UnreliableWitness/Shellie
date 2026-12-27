@@ -32,7 +32,7 @@ export const WAY_TYPE = 'shellieWay';
 
 /** What an agent that gets ways is told of a repository's own rules (`isRuleFile`). */
 export const REPOSITORY_FIRST =
-  "The repository's own rules and skills go before these for its code. Where one says the opposite, follow the repository's and say so in a line.";
+  "The repository's own rules and skills go before these for its code. Where one says the opposite, follow the repository's and say so in a line, unless it is said here that the rule is older.";
 
 /**
  * Whether a brain-relative path has the name of a way's page, which the agents are denied. A brain's own page can have

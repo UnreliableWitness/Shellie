@@ -1039,6 +1039,12 @@ describe('new rules', () => {
     expect(readFileSync(path.join(dataDir, 'ways.md'), 'utf8')).toContain(
       `## ${PAGE}\n\nWhen money is shown:\n\n1. Use the helper.`,
     );
+    // From when its words are: what is changed after is told from it.
+    expect(readFileSync(path.join(dataDir, 'ways.md'), 'utf8')).toMatch(
+      new RegExp(
+        `The last line of its file: From the project's brain: ${PAGE}, as of \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z\\n`,
+      ),
+    );
     expect(store.repo('r1').ruledWays).toEqual([PAGE]);
   });
 
@@ -1093,10 +1099,15 @@ describe('new rules', () => {
   describe('of a way that changed after its rule', () => {
     const RULE = '.apm/rules/there.md';
     const THERE = 'wiki/way-there.md';
-    const text = (words: string) =>
-      `${words}\n\nFrom the project's brain: ${THERE}\n`;
-    const commitRule = (at: string) => {
-      writeFileSync(path.join(repo, ...RULE.split('/')), text('Old.'));
+    const text = (words: string, asOf = '') =>
+      `${words}\n\nFrom the project's brain: ${THERE}${asOf}\n`;
+    const commitRule = (at: string, asOf = '') => {
+      writeFileSync(path.join(repo, ...RULE.split('/')), text('Old.', asOf));
+      // It only mentions the way: not its rule, though it comes first.
+      writeFileSync(
+        path.join(repo, '.apm', 'rules', 'about.md'),
+        `Unlike ${THERE}, do not.\n`,
+      );
       git(repo, 'add', '.');
       execFileSync('git', ['commit', '-q', '-m', 'a rule from a way'], {
         cwd: repo,
@@ -1143,6 +1154,23 @@ describe('new rules', () => {
       await store.setResult('r1', null);
       expect((await ask(changed)).outcome).toBe('nothing');
       expect((await ask('2026-12-22T10:00:00.000Z')).outcome).toBe('proposed');
+    });
+
+    it('sees it also when the rule was merged later, by what the rule says', async () => {
+      commitRule('2026-12-23T10:00:00Z', ', as of 2026-12-20T10:00:00.000Z');
+      expect((await ask('2026-12-21T10:00:00.000Z')).outcome).toBe('proposed');
+    });
+
+    it('sees it with git settings that change what grep prints', async () => {
+      commitRule('2026-12-20T10:00:00Z');
+      git(repo, 'config', 'grep.lineNumber', 'true');
+      git(repo, 'config', 'grep.column', 'true');
+      git(repo, 'config', 'color.ui', 'always');
+      expect((await ask('2026-12-21T10:00:00.000Z')).outcome).toBe('proposed');
+      const { dataDir } = store.repo('r1').result!;
+      expect(readFileSync(path.join(dataDir, 'ways.md'), 'utf8')).toContain(
+        `It is a rule here already, in \`${RULE}\`.`,
+      );
     });
 
     it('leaves a rule alone that is newer than the way', async () => {

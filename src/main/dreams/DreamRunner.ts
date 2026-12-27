@@ -425,7 +425,7 @@ export class DreamRunner {
             state: d.store.repo(m.repo.id),
             config,
           });
-    await writeRuleWays(m.dataDir, ways);
+    await writeRuleWays(m.dataDir, ways, new Date(m.startedAt).toISOString());
     const brainConfig = brainGitConfig(config);
     const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
