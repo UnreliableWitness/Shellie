@@ -1,6 +1,7 @@
 import { withoutCopied } from '../look/keptOut';
-import { steersOf, type Build } from '../../../shared/botBuild';
+import { BUILD_LIMITS, steersOf, type Build } from '../../../shared/botBuild';
 import { plain } from '../../../shared/botComment';
+import { clipWords } from '../../../shared/text';
 import { PR_DESCRIPTION_MAX } from '../../services/azureRepos';
 
 /**
@@ -79,7 +80,8 @@ export function pullBody(
     {
       keep: 2,
       text: direction
-        ? `${STEERED}${plain(direction, PART - STEERED.length)}`
+        ? // One line: a line break of theirs could begin a heading or a list. As text only it can be longer than it was.
+          `${STEERED}${clipWords(plain(direction, Infinity), BUILD_LIMITS.direction)}`
         : '',
     },
     { keep: 1, text: `## Done means\n${criteria.join('\n')}` },

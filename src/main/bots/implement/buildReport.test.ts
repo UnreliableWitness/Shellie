@@ -823,6 +823,14 @@ describe('what a person decided, as the builder writes it down', () => {
     expect(long).toMatchObject({ direction: expect.stringMatching(/^x+…$/) });
     expect('direction' in long && long.direction).toHaveLength(600);
   });
+  it('is cut at the end of a word when it is too long', () => {
+    expect(read({ direction: 'exporter '.repeat(80) })).toMatchObject({
+      direction: `${'exporter '.repeat(66).trim()}…`,
+    });
+    expect(read({ direction: `${'x'.repeat(598)}\nNo more.` })).toMatchObject({
+      direction: `${'x'.repeat(598)}…`,
+    });
+  });
   it.each([
     [{ plan: undefined }, 'The report has no plan.'],
     [{ plan: [] }, 'The report has no plan.'],

@@ -8,6 +8,8 @@ import {
   aRound,
   aSteer,
 } from '../../test-helpers/build';
+import type { Build } from '../../../shared/botBuild';
+import { CLEAR_LIMITS } from '../../../shared/botImplement';
 import { PR_DESCRIPTION_MAX, prDescription } from '../../services/azureRepos';
 import { pullBody } from './pullBody';
 
@@ -122,13 +124,59 @@ describe('the text of a build’s pull request', () => {
     expect(text).not.toMatch(/NOTE|new exporter/);
   });
 
-  it('keeps that to one line of 260 characters, as text only', () => {
-    const direction = `See https://bad.example and @someone ${'word '.repeat(110)}`;
-    const line = pullBody(aBuild({ steers: [aSteer({ ...over, direction })] }))
+  const steeredLine = (direction: string, over2: Partial<Build> = {}) =>
+    pullBody(aBuild({ steers: [aSteer({ ...over, direction })], ...over2 }), {
+      changedSince: true,
+    })
       .split('\n')
       .find((l) => l.startsWith('Steered by a person: '));
-    expect(line).toHaveLength(260);
+
+  it('has all of a long direction, also beside as many criteria as there can be', () => {
+    const direction = `${'word '.repeat(119)}end.`;
+    expect(direction).toHaveLength(599);
+    const long = 'x'.repeat(300);
+    const criteria = Array.from({ length: CLEAR_LIMITS.criteria }, () => ({
+      ...aBuild().criteria[0],
+      text: long,
+    }));
+    const each = criteria.map((_, i) => ({ criterion: i + 1 }));
+    const [met] = aReview().criteria;
+    expect(
+      steeredLine(direction, {
+        criteria,
+        byItself: true,
+        rounds: [
+          aRound({
+            report: aDone({
+              criteria: each.map((c) => ({ ...c, did: 'Done.', proof: long })),
+            }),
+            review: {
+              ...aReview(),
+              criteria: each.map((c) => ({ ...met, ...c, says: long })),
+            },
+          }),
+        ],
+      }),
+    ).toBe(`Steered by a person: ${direction}`);
+  });
+
+  it('cuts it at the end of a word when it is longer as text only', () => {
+    const line = steeredLine(
+      `See https://bad.example and @someone ${'snake_case '.repeat(51)}`,
+    )!;
+    expect(line).toMatch(/ snake\\_case…$/);
+    expect(line.length).toBeLessThanOrEqual(621);
     expect(line).not.toMatch(/https:|@/);
+  });
+
+  it('keeps it on one line, whatever its lines begin with', () => {
+    expect(
+      steeredLine(
+        'Not the new one:\n\n## Why\n- It is slow.\n\n1. Use the old.',
+      ),
+    ).toBe(
+      'Steered by a person: Not the new one: # # Why - It is slow. 1. Use the old.',
+    );
   });
 
   it.each([

@@ -20,6 +20,16 @@ export const clip = (s: string, max: number): string =>
     ? s
     : `${s.slice(0, max - 1).trimEnd()}${String.fromCharCode(0x2026)}`;
 
+/** The same, cut at the end of a word; in the middle of one only when that word alone is too long. */
+export const clipWords = (s: string, max: number): string => {
+  if (s.length <= max) return s;
+  // One more than fits: a word that ends right there is whole.
+  const whole = s.slice(0, max).replace(/\s+\S*$/, '');
+  return whole.length < max && whole.trim() !== ''
+    ? `${whole}${String.fromCharCode(0x2026)}`
+    : clip(s, max);
+};
+
 /** `s` on one line: every run of whitespace (line breaks included) one space, trimmed. */
 export const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 

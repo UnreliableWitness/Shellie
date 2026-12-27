@@ -11,7 +11,7 @@ import {
   type Understanding,
   type ReviewReport,
 } from '../../../shared/botBuild';
-import { clip, oneLine } from '../../../shared/text';
+import { clip, clipWords, oneLine } from '../../../shared/text';
 import { obj, text } from '../report';
 
 /** Why a report was not taken, in plain words. */
@@ -208,7 +208,7 @@ export function readDirection(
   if (plan.length === 0) return { failed: 'The report has no plan.' };
   return {
     result: 'steered',
-    direction: direction && clip(direction, BUILD_LIMITS.direction),
+    direction: direction && clipWords(direction, BUILD_LIMITS.direction),
     plan,
   };
 }
