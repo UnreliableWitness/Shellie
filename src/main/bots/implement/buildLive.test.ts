@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build } from '../../../shared/botBuild';
+import { handedBack, type Build } from '../../../shared/botBuild';
 import {
   LIVE_LINES,
   type BuildLiveChange,
@@ -431,6 +431,25 @@ describe('what a save of the build says', () => {
     ],
   ])('%s', (_what, was, now, says) => {
     expect(marksOf(at(was), at(now)).map((m) => m.text)).toEqual(says);
+  });
+
+  it('says of a tidying up that a hand back cut off that it was stopped, not that it went well', () => {
+    const was = at({
+      state: 'waiting',
+      step: 'review',
+      rounds: [round],
+      tidy: aTidy({ at: 'back', came: 'tests' }),
+    });
+    const now = handedBack(
+      was,
+      { note: null, commits: [], files: [], changed: false },
+      'now',
+    );
+    const mark = marksOf(was, now).find((m) => m.text.startsWith('Tid'));
+    expect(mark).toMatchObject({
+      text: 'Tidying up was stopped before it was done',
+      tone: 'warn',
+    });
   });
 
   it('ends what went on when the build stops', async () => {

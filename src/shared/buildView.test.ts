@@ -534,6 +534,9 @@ describe('the steps', () => {
     expect(over.rounds[0].tidy?.says).toBe(
       'Tidying up broke the tests: back to the version before',
     );
+    expect(
+      view({ ...at, tidy: aTidy({ at: 'over' }) }, going).rounds[0].tidy?.says,
+    ).toBe('Tidying up was stopped before it was done');
     expect(view(at, going).rounds[0].tidy).toBeNull();
   });
 

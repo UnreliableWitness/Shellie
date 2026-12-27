@@ -344,7 +344,7 @@ const TidySchema = z.object({
   round: count,
   /** `working`: the agent. `check`: Shellie's own check of it. `back`: to what was checked before. */
   at: z.enum(['working', 'check', 'back', 'over']),
-  /** What it came to; known from `back` on. All but the first two go back. */
+  /** What it came to; known from `back` on. All but the first two go back. Null and `over`: a hand back cut it off. */
   came: z
     .enum(['tidied', 'nothing', 'tests', 'check', 'time', 'limit', 'failed'])
     .nullable(),
@@ -618,8 +618,10 @@ export function tidyWords(t: Pick<Tidy, 'came' | 'files' | 'stayed'>): string {
       return `Tidying up stopped at a limit: ${back}`;
     case 'failed':
       return `Tidying up did not work: ${back}`;
-    default:
+    case 'nothing':
       return 'Tidied up: nothing to change';
+    case null:
+      return 'Tidying up was stopped before it was done';
   }
 }
 
@@ -706,7 +708,8 @@ export const steerOver = (b: Build, at: string): Build =>
 
 /**
  * A build as a person hands it back: new rounds in the same task, as after Try again, that begin with what they decided.
- * A tidying up that was under way is over, for what it was of has changed.
+ * A tidying up that was under way is over and came to nothing: whether it was put back is not known. What was kept in
+ * git before that stays named, for a person to get back.
  */
 export function handedBack(
   b: Build,
@@ -718,7 +721,10 @@ export function handedBack(
   return {
     ...next,
     rounds: b.rounds.map((r) => ({ ...r, endedAt: r.endedAt ?? at })),
-    ...(b.tidy && { tidy: { ...b.tidy, at: 'over' } }),
+    ...(b.tidy &&
+      b.tidy.at !== 'over' && {
+        tidy: { ...b.tidy, at: 'over', came: null },
+      }),
   };
 }
 

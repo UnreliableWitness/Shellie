@@ -24,11 +24,13 @@ import {
   personHas,
   steerOver,
   steersOf,
+  tidyWords,
   uncheckedHere,
   uncommitted,
   type Build,
   type BuildState,
   type CheckOutcome,
+  type Tidy,
 } from './botBuild';
 
 describe('a build', () => {
@@ -362,6 +364,69 @@ describe('a build a person took over for a while', () => {
       stuck: null,
       endedAt: null,
     });
+  });
+
+  it('is built, checked and reviewed again when it was ready', () => {
+    const b = taken(
+      aBuild({ state: 'ready', step: 'pull-request', rounds: [aRound()] }),
+    );
+    expect(handedBack(b, nothing, AT)).toMatchObject({
+      state: 'running',
+      step: 'build',
+      roundsBefore: 1,
+    });
+  });
+
+  const kept = {
+    repo: 'shop-api',
+    repoId: 'r1',
+    ref: 'refs/shellie/aside/b1/r1',
+    commit: 'c9',
+    files: ['a.ts'],
+    gone: [],
+    more: 0,
+    loose: 0,
+  };
+  const inTidy = (tidy: Tidy) =>
+    taken(
+      aBuild({
+        state: 'waiting',
+        waitsFor: 'restart',
+        step: 'review',
+        rounds: [aRound()],
+        tidy,
+      }),
+      HAS,
+    );
+  it.each<[string, Partial<Tidy>]>([
+    ['while the agent works', { at: 'working' }],
+    ['while it is checked', { at: 'check' }],
+    ['before anything is put back', { at: 'back', came: 'tests' }],
+    // What was kept in git stays there, so a person can still get it back.
+    ['while it is put back', { at: 'back', came: 'time', aside: [kept] }],
+  ])('says of a tidying up only that it was stopped: %s', (_, over) => {
+    const tidy = aTidy(over);
+    const back = handedBack(inTidy(tidy), nothing, AT);
+    expect(back.tidy).toEqual({ ...tidy, at: 'over', came: null });
+    expect(tidyWords(back.tidy!)).toBe(
+      'Tidying up was stopped before it was done',
+    );
+  });
+
+  it.each<Partial<Tidy>>([
+    { came: 'tidied', files: 2 },
+    { came: 'nothing' },
+    { came: 'tests', aside: [kept] },
+    { came: 'limit', stayed: 'somebody worked here', free: true },
+  ])('keeps what a tidying up that was over came to: %o', (over) => {
+    const tidy = aTidy({ at: 'over', ...over });
+    expect(handedBack(inTidy(tidy), nothing, AT).tidy).toEqual(tidy);
+  });
+
+  it('says that there was nothing to tidy only when that was found', () => {
+    expect(tidyWords(aTidy({ came: 'nothing' }))).toBe(
+      'Tidied up: nothing to change',
+    );
   });
 
   it.each<[string, Build, Partial<Build>]>([
