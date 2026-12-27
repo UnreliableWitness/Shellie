@@ -173,6 +173,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     };
     const order: string[] = [];
     const events: Record<string, unknown>[] = [];
+    const steered: Record<string, unknown>[] = [];
     const billable = vi.fn(async () => undefined);
     const logRemoved = vi.fn(async (_b: { id: string }) => undefined);
     const removeTask = vi.fn(async (t: Task) => {
@@ -373,7 +374,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       usage: { setBillable: billable },
       root: path.join(root, 'builds'),
       endMarked,
-      event: (_n, props) => events.push(props),
+      event: (n, props) => (n === 'bot.steered' ? steered : events).push(props),
       changed,
       now,
       every: (ms, fn) => {
@@ -420,6 +421,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       flags,
       order,
       events,
+      steered,
       logRemoved,
       billable,
       addHours,
@@ -1563,6 +1565,32 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       expect(world.tags()).toContain('implementer-checked');
     });
 
+    it('costs nothing through a take over and a hand back, and all of it once a person keeps it', async () => {
+      const s = await practised();
+      expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+      s.k.now += 5 * MIN;
+      // A conversation the person began: it is billable by itself.
+      s.k.tasks[0].terminals = [
+        { id: 'x1', kind: 'claude', sessionId: 'mine' } as never,
+      ];
+      const used = s.builds.usedToday('implementer');
+      expect(used.tokens).toBeGreaterThan(0);
+      const handed = back({ note: 'Use the old one.' });
+      expect(await s.lane.handBack('b1', handed)).toMatchObject({
+        asWas: false,
+      });
+      await until(() => s.state() === 'ready' && !s.lane.busy());
+      isFree(s);
+      expect(s.builds.get('b1')?.practising).toBe(true);
+      expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+      const before = s.builds.usedToday('implementer');
+      s.k.now += 5 * MIN;
+      expect(s.builds.usedToday('implementer')).toEqual(before);
+      isFree(s);
+      expect(await s.lane.keep('b1')).toMatchObject({ ok: true });
+      isPaid(s);
+    });
+
     it('counts when Finish opened a pull request, and not when it opened none', async () => {
       const s = await practised();
       s.k.tasks[0].status = 'done';
@@ -2473,6 +2501,77 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         expect(one(s).roundsBefore).toBe(1);
       },
     );
+
+    describe('is counted', () => {
+      const FROM = {
+        building: 'going',
+        'in review': 'going',
+        'tidying up': 'going',
+        limit: 'going',
+        stuck: 'stuck',
+        ready: 'ready',
+      } as const;
+      const live = (row: Row, outcome: string, ms?: number) => ({
+        outcome,
+        from: FROM[row],
+        mode: 'live',
+        ...(ms === undefined ? {} : { ms }),
+      });
+
+      it.each(ROWS)('%s: taken once, and handed back', async (row) => {
+        const { s } = await taken(row);
+        await s.lane.takeOver('b1');
+        s.k.now += 12 * MIN;
+        s.flags.since = CHANGED;
+        const note = 'SECRET';
+        expect(await s.lane.handBack('b1', back({ note }))).toMatchObject({
+          ok: true,
+        });
+        expect(s.steered).toEqual([
+          live(row, 'taken'),
+          live(row, 'back', 12 * MIN),
+        ]);
+      });
+
+      it('handed back as it was, and not when that is refused', async () => {
+        const { s } = await taken('ready');
+        s.k.now += MIN;
+        s.flags.since = { ...AS_IT_WAS, problem: 'No branch.' } as never;
+        expect(await s.lane.handBack('b1', back())).toMatchObject({
+          ok: false,
+        });
+        s.flags.since = AS_IT_WAS;
+        await s.lane.handBack('b1', back());
+        expect(s.steered).toEqual([
+          live('ready', 'taken'),
+          live('ready', 'as-was', MIN),
+        ]);
+      });
+
+      it('kept, with the mode it had', async () => {
+        const { s } = await at('ready');
+        await s.builds.save({ ...one(s), practising: true });
+        await s.lane.takeOver('b1');
+        s.k.now += MIN;
+        await s.lane.keep('b1');
+        expect(s.steered).toEqual([
+          { ...live('ready', 'taken'), mode: 'practice' },
+          { ...live('ready', 'kept', MIN), mode: 'practice' },
+        ]);
+      });
+
+      it('not when it is let go of, or kept by a person who did not have it', async () => {
+        const { s } = await taken('ready');
+        await s.lane.letGo('b1');
+        expect(s.steered).toEqual([live('ready', 'taken')]);
+        await s.lane.quit();
+        fs.rmSync(path.join(root, 'bots'), { recursive: true });
+        world.retag(CLEAR);
+        const { s: other } = await at('ready');
+        await other.lane.keep('b1');
+        expect(other.steered).toEqual([]);
+      });
+    });
 
     it('keeps no more of a note, the commits and the files than there is room for', async () => {
       const { s } = await taken('ready');

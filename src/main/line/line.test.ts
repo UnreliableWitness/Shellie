@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { Build } from '../../shared/botBuild';
 import type { BotItem, BotPr } from '../../shared/botTracker';
 import type { CostReportRow } from '../../shared/costReport';
-import { lineSummary } from '../../shared/line';
+import { lineSummary, steppedIn } from '../../shared/line';
 import type { Task } from '../../shared/types';
-import { aBuild } from '../test-helpers/build';
+import { aBuild, aRound, aSteer } from '../test-helpers/build';
 import { buildLine, tookKey, type LineHere, type LineRead } from './line';
 
 const item = (id: number, over: Partial<BotItem> = {}): BotItem => ({
@@ -212,9 +213,62 @@ describe('buildLine', () => {
         personSeconds: null,
         parts: [{ label: 'Bot: Implementer', costEur: 2, agentSeconds: 3600 }],
       },
-      steps: { answers: 1, triedAgain: true, tookOver: false, changes: 2 },
+      steps: {
+        answers: 1,
+        triedAgain: true,
+        tookOver: false,
+        steered: 0,
+        changes: 2,
+      },
     });
     expect(lineSummary(v.items)).toEqual({ merged: 1, byBot: 1, stepped: 1 });
+  });
+
+  describe('of a build a person had for a while', () => {
+    const stepsWith = (over: Partial<Build>) => {
+      const v = buildLine(
+        read(),
+        here({
+          tasks: [task('t1', '7')],
+          builds: [aBuild({ state: 'ready', ...over })],
+        }),
+      );
+      return v.items[0].steps;
+    };
+    const [AT, NEXT] = ['2026-12-23T10:00:00.000Z', '2026-12-23T11:00:00.000Z'];
+    const steered = aSteer({ until: AT, told: true, direction: 'The old.' });
+    const round = aRound();
+    const later = aRound({ startedAt: NEXT });
+
+    it('counts the times they steered it, and does not call that tried again', () => {
+      const steps = stepsWith({
+        steers: [steered, aSteer({ until: AT, told: true }), steered],
+        rounds: [round, later],
+        roundsBefore: 1,
+      });
+      expect(steps).toMatchObject({
+        steered: 2,
+        triedAgain: false,
+        tookOver: false,
+      });
+      expect(steppedIn(steps)).toBe(true);
+    });
+
+    it('also says that it was tried again after that', () => {
+      expect(
+        stepsWith({
+          steers: [steered],
+          rounds: [round, later, later],
+          roundsBefore: 2,
+        }),
+      ).toMatchObject({ steered: 1, triedAgain: true });
+    });
+
+    it('nobody stepped in when it was handed back as it was', () => {
+      const steps = stepsWith({ steers: [aSteer({ until: AT, told: true })] });
+      expect(steps).toMatchObject({ steered: 0 });
+      expect(steppedIn(steps)).toBe(false);
+    });
   });
 
   it('a practice build does not make a person’s work the bot’s', () => {

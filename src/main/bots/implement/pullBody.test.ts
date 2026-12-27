@@ -6,6 +6,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
 } from '../../test-helpers/build';
 import { PR_DESCRIPTION_MAX, prDescription } from '../../services/azureRepos';
 import { pullBody } from './pullBody';
@@ -97,6 +98,46 @@ describe('the text of a build’s pull request', () => {
         aBuild({ rounds: [aRound({ report: aDone({ evidence: [] }) })] }),
       ),
     ).not.toContain('What was run');
+  });
+
+  const over = { until: 'x', told: true };
+  it('names the last direction a person gave, under the summary, and never their note', () => {
+    const text = pullBody(
+      aBuild({
+        rounds: [aRound({ report: aDone() })],
+        steers: [
+          aSteer({ ...over, direction: 'The new exporter.' }),
+          aSteer({
+            ...over,
+            direction: 'The old exporter.\nKeep the columns.',
+            note: 'NOTE for you',
+          }),
+          aSteer({ ...over, note: 'NOTE again' }),
+        ],
+      }),
+    );
+    expect(text).toContain(
+      'The basket keeps its code.\n\nSteered by a person: The old exporter. Keep the columns.\n\n## Done means',
+    );
+    expect(text).not.toMatch(/NOTE|new exporter/);
+  });
+
+  it('keeps that to one line of 260 characters, as text only', () => {
+    const direction = `See https://bad.example and @someone ${'word '.repeat(110)}`;
+    const line = pullBody(aBuild({ steers: [aSteer({ ...over, direction })] }))
+      .split('\n')
+      .find((l) => l.startsWith('Steered by a person: '));
+    expect(line).toHaveLength(260);
+    expect(line).not.toMatch(/https:|@/);
+  });
+
+  it.each([
+    ['nobody steered it', undefined],
+    ['they only wrote a note', [aSteer({ ...over, note: 'NOTE' })]],
+    ['a person still has it', [aSteer()]],
+  ])('names no direction when %s', (_, steers) => {
+    const text = pullBody(aBuild({ steers }));
+    expect(text).not.toMatch(/Steered|NOTE/);
   });
 
   it('takes what an agent wrote as text only', () => {

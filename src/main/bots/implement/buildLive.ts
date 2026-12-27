@@ -3,9 +3,11 @@ import {
   directionOver,
   failedChecks,
   holdsLane,
+  isEnded,
   mustFix,
   openTidy,
   owesDirection,
+  personHas,
   roundsOf,
   tidyWords,
   type Build,
@@ -503,9 +505,20 @@ export function marksOf(was: Build, now: Build): Mark[] {
   const say = (text: string, tone?: Tone) =>
     marks.push(tone ? { text, tone } : { text });
   const round = now.rounds.length - now.roundsBefore;
-  if (was.state === 'waiting' && now.state === 'running') say('It goes on');
-  if (!holdsLane(was) && now.state === 'running')
-    say('A person said to try again');
+  const had = personHas(was);
+  const isTaken = !had && personHas(now) !== null;
+  const back =
+    had && !personHas(now) && !isEnded(now)
+      ? now.steers?.[was.steers?.indexOf(had) ?? -1]
+      : undefined;
+  if (isTaken) say('You took it over for a while');
+  // Only what is given back as it was needs no direction any more.
+  if (back)
+    say(back.told ? 'You handed it back as it was' : 'You handed it back');
+  else if (now.state === 'running') {
+    if (was.state === 'waiting') say('It goes on');
+    if (!holdsLane(was)) say('A person said to try again');
+  }
   if (now.rounds.length > was.rounds.length)
     say(`Round ${round} of at most ${roundsOf(now)} begins`);
   const [a, b] = [was.rounds.at(now.rounds.length - 1), now.rounds.at(-1)];
@@ -578,7 +591,7 @@ export function marksOf(was: Build, now: Build): Mark[] {
     if (b.reviewRefused && b.reviewRefused !== a.reviewRefused)
       say(`The review was not taken: ${b.reviewRefused}`, 'warn');
   }
-  if (was.state !== now.state) {
+  if (was.state !== now.state && !isTaken) {
     const why = now.reason ? `: ${now.reason}` : '';
     switch (now.state) {
       case 'waiting':

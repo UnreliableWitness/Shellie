@@ -704,7 +704,7 @@ describe('a person who steered it', () => {
       // No other sentence says the opposite.
       if (p.includes('`leftAlone` names every file'))
         expect(p).toContain(
-          'This is not about what the person changed while they had this work.',
+          'Of what the person changed while they had this work, name only what clearly has nothing to do with it.',
         );
       if (p.includes('Commit your own changes only'))
         expect(p).toContain(

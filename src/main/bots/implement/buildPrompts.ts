@@ -175,7 +175,7 @@ function notYours(steers: Steer[] = []): string {
 - ${NOT_YOURS}`;
 }
 const leftAlone = (steers: Steer[] = []): string =>
-  `- ${LEFT_ALONE}${steers.length > 0 ? ' This is not about what the person changed while they had this work.' : ''}`;
+  `- ${LEFT_ALONE}${steers.length > 0 ? ' Of what the person changed while they had this work, name only what clearly has nothing to do with it.' : ''}`;
 
 /** What of them is the reviewer's: what they changed is in the diff. */
 const decidedOnly = (steers: Steer[] = []): Steer[] =>

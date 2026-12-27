@@ -1,5 +1,5 @@
 import { agentClock, AgentRunStore } from './main/time/AgentRuns';
-import { buildOfRecords } from './main/budget/buildSessions';
+import { buildOfRecords, practisedRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
@@ -3081,6 +3081,12 @@ async function boot(): Promise<void> {
       ledgerReady: () => ledger.ready(),
       ledgerLookup: () => ledger.lookup(),
       buildOf: buildRequests,
+      practised: () =>
+        practisedRecords({
+          tasks: store.state.tasks,
+          builds: buildStore?.ofAllProjects() ?? [],
+          ...ledger.lookup(),
+        }),
       lineBots: async (id) => {
         const b = projectBrain(id);
         return {

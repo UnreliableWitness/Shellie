@@ -49,7 +49,13 @@ const show = (over: Partial<LineView> = {}) => {
               },
             ],
           },
-          steps: { answers: 1, triedAgain: false, tookOver: false, changes: 0 },
+          steps: {
+            answers: 1,
+            triedAgain: false,
+            tookOver: false,
+            steered: 0,
+            changes: 0,
+          },
         }),
         item({ number: '#2', title: 'Old', stage: 'merged', by: 'bot' }),
       ],
@@ -100,6 +106,32 @@ describe('LineBand', () => {
       kind: 'bot-run',
       runId: 'r1',
     });
+  });
+
+  it.each([
+    [1, 'steered'],
+    [2, 'steered 2 times'],
+  ])('says that a person steered it (%i)', async (steered, words) => {
+    const steps = {
+      answers: 0,
+      triedAgain: false,
+      tookOver: false,
+      steered,
+      changes: 0,
+    };
+    show({ items: [item({ number: '#9', by: 'bot', steps })] });
+    const row = await screen.findByRole('listitem');
+    expect(within(row).getByText(words)).toBeInTheDocument();
+  });
+
+  it('says in its information what steered is', async () => {
+    show();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /From item to merged/ }),
+    );
+    expect(
+      screen.getByText(/Steered: a person took over a build of the bot/),
+    ).toBeInTheDocument();
   });
 
   it('shows the items of the stage that is pressed, and all that goes on when it is pressed again', async () => {

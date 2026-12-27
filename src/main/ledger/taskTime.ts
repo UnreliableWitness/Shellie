@@ -29,9 +29,17 @@ export type TaskUse = { used: Set<string>; billable: Set<string> };
 
 export const noUse = (): TaskUse => ({ used: new Set(), billable: new Set() });
 
-/** Notes a record of the period (billable or not) on its task. */
-export const seeUse = (use: TaskUse, r: CostRecord): void => {
+/**
+ * Notes a record of the period (billable or not) on its task. `practised`: what a build used that costs nothing yet
+ * does not make its task own work, so the hours of a person who worked there count at once (owner, 2026-12-27).
+ */
+export const seeUse = (
+  use: TaskUse,
+  r: CostRecord,
+  practised?: (r: CostRecord) => boolean,
+): void => {
   if (r.attribution.level !== 'task') return;
+  if (!r.billable && practised?.(r)) return;
   use.used.add(r.attribution.taskId);
   if (r.billable) use.billable.add(r.attribution.taskId);
 };

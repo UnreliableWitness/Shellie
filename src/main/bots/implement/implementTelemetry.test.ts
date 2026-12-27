@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ImplementResult } from '../../../shared/botImplement';
 import type { BotRun } from '../BotStore';
 import {
@@ -11,7 +11,7 @@ import {
   aTidy,
   anUnderstanding,
 } from '../../test-helpers/build';
-import { checkProps, stepCounter } from './implementTelemetry';
+import { checkProps, countSteered, stepCounter } from './implementTelemetry';
 
 const said = (
   result: ImplementResult['result'],
@@ -183,5 +183,59 @@ describe('stepCounter', () => {
       rounds: [{ ...r, tokens: 45, review: aReview() }],
     });
     expect(sent).toMatchObject([{ step: 'review', ms: 2000, tokens: 5 }]);
+  });
+});
+
+describe('countSteered', () => {
+  const steer = (state: 'waiting' | 'stuck' | 'ready') =>
+    aSteer({
+      from: '2026-12-23T10:00:00.000Z',
+      was: { state, waitsFor: null, reason: 'SECRET reason' },
+      note: 'SECRET note',
+      direction: 'SECRET direction',
+      commits: ['SECRET: commit'],
+      files: ['SECRET/file'],
+    });
+  const now = Date.parse('2026-12-23T10:12:00.000Z');
+
+  it.each([
+    ['taken', 'waiting', 'going', false, 'live'],
+    ['back', 'stuck', 'stuck', false, 'live'],
+    ['as-was', 'ready', 'ready', true, 'practice'],
+    ['kept', 'waiting', 'going', true, 'practice'],
+  ] as const)(
+    'says %s, of a build that was %s, and none of its words',
+    (outcome, state, from, practising, mode) => {
+      const event = vi.fn();
+      const s = steer(state);
+      countSteered(
+        { event, now: () => now },
+        aBuild({ practising }),
+        s,
+        outcome,
+      );
+      expect(event.mock.calls).toEqual([
+        [
+          'bot.steered',
+          {
+            outcome,
+            from,
+            mode,
+            ...(outcome === 'taken' ? {} : { ms: 720_000 }),
+          },
+        ],
+      ]);
+      expect(JSON.stringify(event.mock.calls)).not.toContain('SECRET');
+    },
+  );
+
+  it('never stops what the person does', () => {
+    const event = () => {
+      throw new Error('no client');
+    };
+    const o = { event, now: () => now };
+    expect(() =>
+      countSteered(o, aBuild(), steer('ready'), 'back'),
+    ).not.toThrow();
   });
 });

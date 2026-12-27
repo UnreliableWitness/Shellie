@@ -12,7 +12,8 @@ import {
   type WorkFigures,
 } from '../../../shared/ways';
 import { GitClient } from '../../services/GitClient';
-import { aBuild } from '../../test-helpers/build';
+import { kindRecords } from '../../../shared/botRecord';
+import { aBuild, aSteer } from '../../test-helpers/build';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { testTask } from '../../test-helpers/task';
 import type { PullEnd } from '../../trackers/Tracker';
@@ -268,6 +269,60 @@ describe('the record of a bot', () => {
     expect(t.end.mock.calls[0]?.[2]).toBe('bad');
   });
 
+  const steered = aSteer({ until: SINCE, told: true, direction: 'The old.' });
+  const asWas = aSteer({ until: SINCE, told: true });
+  const endOf = (
+    over: Partial<Build>,
+    pulls: Record<number, PullEnd> = { 1: merged },
+  ) =>
+    outcome({
+      task: mine,
+      build: { ...built, ...over },
+      pulls,
+      use: 'gone',
+      signals: true,
+    });
+
+  it.each<[string, Partial<Build>, PullEnd, WayEnd]>([
+    ['steered and merged', { steers: [steered] }, merged, 'mixed'],
+    ['steered and closed', { steers: [steered] }, abandoned, 'bad'],
+    ['handed back as it was', { steers: [asWas] }, merged, 'good'],
+    [
+      'steered, and finished by a person when it was ready',
+      { steers: [steered], state: 'taken-over', usedReady: true },
+      merged,
+      'mixed',
+    ],
+    ['kept', { steers: [asWas], state: 'taken-over' }, merged, 'bad'],
+    [
+      'kept while it changed its open pull request',
+      { steers: [asWas] },
+      merged,
+      'good',
+    ],
+  ])('says how a build ended that was %s', async (_, over, pullEnd, end) => {
+    expect(await endOf(over, { 1: pullEnd })).toBe(end);
+  });
+
+  it.each([
+    [1, 'ready'],
+    [2, 'building'],
+  ])(
+    'with %i of the last five steered the kind of work is %s',
+    async (n, state) => {
+      const uses: WayUse[] = [];
+      for (let i = 0; i < 5; i += 1)
+        uses.push({
+          ...USE,
+          work: `item-${i}`,
+          type: 'Bug',
+          size: 's',
+          end: (await endOf({ steers: i < n ? [steered] : [] })) as WayEnd,
+        });
+      expect(kindRecords(uses, [])).toMatchObject([{ state }]);
+    },
+  );
+
   it('is not made of a person’s work without ways', async () => {
     expect(
       await outcome({
@@ -449,6 +504,17 @@ describe('how work ended', () => {
       'ready when a person finished its task, that is gone',
       { build: USED, task: null },
       'stopped',
+    ],
+    [
+      "steered, where only the person's session followed ways",
+      {
+        build: {
+          state: 'taken-over',
+          steers: [aSteer({ until: SINCE, told: true, changed: true })],
+        },
+        use: { by: 'person' },
+      },
+      'good',
     ],
     [
       'opened, by its own pull requests',

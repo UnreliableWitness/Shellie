@@ -1,5 +1,5 @@
 /**
- * The Implementer's event (`docs/telemetry.md`): enums and counts only. No item, repository, bot, model, reason or any
+ * The Implementer's events (`docs/telemetry.md`): enums and counts only. No item, repository, bot, model, reason or any
  * text of a check ever goes in it.
  */
 
@@ -12,6 +12,7 @@ import {
   mustFix,
   openTidy,
   type Build,
+  type Steer,
 } from '../../../shared/botBuild';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { BotRun } from '../BotStore';
@@ -86,6 +87,30 @@ function finished(
       outcome: mustFix(b.review).length > 0 ? 'findings' : 'ok',
     };
   return null;
+}
+
+/**
+ * `bot.steered`: a person took a build over for a while (`taken`), or that time is over. `b` is the build as they had it:
+ * one they keep stops practising.
+ */
+export function countSteered(
+  d: { event?: ImplementEvent; now: () => number },
+  b: Pick<Build, 'practising'>,
+  s: Pick<Steer, 'from' | 'was'>,
+  outcome: 'taken' | 'back' | 'as-was' | 'kept',
+): void {
+  try {
+    d.event?.('bot.steered', {
+      outcome,
+      from: s.was.state === 'waiting' ? 'going' : s.was.state,
+      mode: b.practising ? 'practice' : 'live',
+      ...(outcome === 'taken'
+        ? {}
+        : { ms: Math.max(0, d.now() - Date.parse(s.from)) }),
+    });
+  } catch {
+    /* counting never stops what a person does */
+  }
 }
 
 const tokensOf = (b: Build): number =>

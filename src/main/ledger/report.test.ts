@@ -9,8 +9,8 @@ import { budgetView } from '../../shared/budgetView';
 import type { CostReportRow } from '../../shared/costReport';
 import type { PeriodTime } from '../../shared/time';
 import { costReport, kindOf, reportCsv, requestsCsv } from './report';
-import { buildOfRecords } from '../budget/buildSessions';
-import { aBuild, aRound } from '../test-helpers/build';
+import { buildOfRecords, practisedRecords } from '../budget/buildSessions';
+import { aBuild, aRound, aSteer } from '../test-helpers/build';
 import type { AgentRun } from '../time/AgentRuns';
 import { runWork } from './runHours';
 import { workItemsCsv, type WorkItemTask } from './workItemsCsv';
@@ -1077,6 +1077,61 @@ describe('the hours of runs', () => {
       expect(column('unattended hours')).toBe('2.60');
     },
   );
+
+  describe('of a build that practises, which a person had for a while', () => {
+    const rounds = [aRound({ session: 'builder', reviewSession: 'reviewer' })];
+    const steers = [
+      aSteer({
+        from: '2026-11-12T09:00:00.000Z',
+        until: '2026-11-12T11:00:00.000Z',
+        told: true,
+        changed: true,
+      }),
+    ];
+    const both = (own: CostRecord[] = [], practising = true) => {
+      const of = {
+        tasks: [],
+        builds: [aBuild({ practising, rounds, steers })],
+        sessionOf,
+      };
+      const free = ledger
+        .filter((x) => ['builder', 'reviewer'].includes(sessionOf(x.id) ?? ''))
+        .map((x) => ({ ...x, billable: false }));
+      const all = [...free, ...own];
+      const named = {
+        ...known,
+        buildOf: buildOfRecords(of),
+        practised: practisedRecords(of),
+      };
+      const q = { ...nov, groupBy: 'workItem' as const, billableOnly: true };
+      const csv = workItemsCsv(all, q, named, [mine]).split('\n');
+      const head = csv[0].split(',');
+      const total = csv.at(-1)!.split(',');
+      return {
+        page: costReport(all, q, named, [mine]).totals,
+        hours: total[head.indexOf('Claude Code hours')],
+      };
+    };
+
+    it('the hours of the person and of their tab count at once, the AI cost there does not', () => {
+      const { page, hours } = both();
+      expect(page.costEur).toBe(0);
+      expect(page.time).toEqual(mine.time);
+      expect(hours).toBe('1.00');
+    });
+
+    it('a conversation the person began counts with its cost', () => {
+      const { page } = both([s('mine', r(t1, 6))]);
+      expect(page.costEur).toBe(6);
+      expect(page.time).toEqual(mine.time);
+    });
+
+    it('work the person marked as not billable stays own work', () => {
+      const own = [s('mine', r(t1, 6, { billable: false }))];
+      expect(both(own).page.time).toBeNull();
+      expect(both([], false).page.time).toBeNull();
+    });
+  });
 
   it('know a build by the build itself too, until it ended', () => {
     const buildOf = buildOfRecords({

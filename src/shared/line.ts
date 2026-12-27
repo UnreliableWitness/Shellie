@@ -31,6 +31,8 @@ export type LineSteps = {
   answers: number;
   triedAgain: boolean;
   tookOver: boolean;
+  /** How often a person had it for a while and steered it (`steersOf`). */
+  steered: number;
   /** How often a change was asked in review; null when not known. */
   changes: number | null;
 };
@@ -76,7 +78,11 @@ export type LineView = {
 
 export const steppedIn = (s: LineSteps | null): boolean =>
   s !== null &&
-  (s.answers > 0 || s.triedAgain || s.tookOver || (s.changes ?? 0) > 0);
+  (s.answers > 0 ||
+    s.triedAgain ||
+    s.tookOver ||
+    s.steered > 0 ||
+    (s.changes ?? 0) > 0);
 
 /** Of the merged work, how much the bot built and on how much of that a person stepped in. */
 export function lineSummary(items: readonly LineItem[]): {

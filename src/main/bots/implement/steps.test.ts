@@ -40,6 +40,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 function setUp() {
   const phase = vi.fn();
   const prepare = vi.fn(async () => undefined);
+  const setBillable = vi.fn(async () => undefined);
   const run = vi.fn(async (_call: BuildAgentCall) => ({
     end: 'report',
     text: '',
@@ -48,6 +49,7 @@ function setUp() {
     services: {
       leaks: { prepare, mask },
       launch: { brainToRead: () => false },
+      ops: { mutateTask: async () => undefined },
     },
     tasks: () => [testTask({ id: 't1' })],
     repos: () => [{ id: 'r1', name: 'shop-api', path: '/shop-api' }],
@@ -75,8 +77,9 @@ function setUp() {
     live: { phase, came: () => undefined, agent: () => undefined },
     root,
     agent: { run },
+    usage: { setBillable },
   } as unknown as StepsDeps);
-  return { steps, phase, prepare, run };
+  return { steps, phase, prepare, run, setBillable };
 }
 
 const ASK: DirectionAsk = {
@@ -204,6 +207,22 @@ it.each([
         'The files they changed (when there are many, not all are here): `shop-api/[KEY].ts`.',
       );
     }
+  },
+);
+
+it.each([
+  [true, [['t1', 's1', false]]],
+  [false, []],
+])(
+  'goes on in the conversation a person steered, which costs nothing while practising (%s)',
+  async (practising, calls) => {
+    const w = setUp();
+    w.run.mockImplementation(async (call) => {
+      await call.heard.session('s1');
+      return { end: 'report', text: '' };
+    });
+    await w.steps.direct(steeredBuild({ practising }), ASK, HEARD, signal);
+    expect(w.setBillable.mock.calls).toEqual(calls);
   },
 );
 

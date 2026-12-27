@@ -22,6 +22,7 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
 import { isUnsettled } from './handOver';
+import { countSteered } from './implementTelemetry';
 import { isHeld, repliesTo, takeAgain } from './item';
 import type { LaneCore } from './lane';
 import { openPulls, type OpenedPulls } from './openPulls';
@@ -173,7 +174,7 @@ export function createLaneActs(core: LaneCore) {
           };
           const from = nowAt();
           const left = await d.steps.tidy.left(b, new AbortController().signal);
-          await builds.save({
+          const kept = await builds.save({
             ...b,
             ...(holds && {
               state: 'waiting',
@@ -204,6 +205,8 @@ export function createLaneActs(core: LaneCore) {
               },
             ],
           });
+          const now = personHas(kept);
+          if (now) countSteered(d, b, now, 'taken');
           return taken;
         },
         // Before the first round there is no conversation, and the tests before the change need untouched code.
@@ -247,6 +250,7 @@ export function createLaneActs(core: LaneCore) {
             did = await closed();
             if (did.same && (await o.wrote()) === false) {
               await builds.save(backAsWas(b, nowAt()));
+              countSteered(d, b, has, 'as-was');
               // After a restart nothing else knows that its item may not say yet that it is stuck.
               if (isLoose) core.doubt(b.project);
               if (holdsLane(b)) core.proceed(id);
@@ -278,6 +282,7 @@ export function createLaneActs(core: LaneCore) {
               nowAt(),
             ),
           );
+          countSteered(d, b, has, 'back');
         } catch (e) {
           await back();
           return no(errorMessage(e));
@@ -304,8 +309,10 @@ export function createLaneActs(core: LaneCore) {
           const task = taskOf(b);
           if (!task || b.state === 'failed') return no(NO_TASK);
           const session = lastSession(b);
+          const has = personHas(b);
           if (openAsked(b)) {
             await core.askedToPerson(b, ASKED_KEPT);
+            if (has) countSteered(d, b, has, 'kept');
             return { ok: true as const, taskId: task.id, session };
           }
           const kept = await over(
@@ -313,6 +320,7 @@ export function createLaneActs(core: LaneCore) {
             'taken-over',
             'A person took it over.',
           );
+          if (has) countSteered(d, b, has, 'kept');
           await end({ ...kept, taskId: task.id }, 'takenOver');
           return {
             ok: true as const,

@@ -660,6 +660,8 @@ export type Services = {
   ledgerLookup?: () => RecordLookup;
   /** Which records were a build's, for the cost report; a new one per report. */
   buildOf?: () => BuildOf;
+  /** Which records were made in a build that costs nothing yet (`practisedRecords`), as `buildOf`. */
+  practised?: () => NonNullable<ReportNames['practised']>;
   /** What the project's bots did here, for its line; absent: nothing. */
   lineBots?: (
     connectionId: string,
@@ -2201,6 +2203,7 @@ export function createHandlers(s: Services): Handlers {
     dreams: s.dreamNames?.() ?? {},
     ...s.ledgerLookup?.(),
     ...(s.buildOf && { buildOf: s.buildOf() }),
+    ...(s.practised && { practised: s.practised() }),
   });
   /** The hours of the agents Shellie started without a tab, in the query's period. */
   const costRuns = async (q: CostReportQuery) =>
