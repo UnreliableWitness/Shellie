@@ -301,7 +301,7 @@ describe('where a build stands', () => {
     );
     expect(buildHead(sampleBuild('settingUp')).note).toBeNull();
     expect(buildHead(sampleBuild('practising')).words.join(' ')).toContain(
-      'until you open the pull request or take it over',
+      'until you open the pull request or keep the task.',
     );
   });
 
@@ -437,6 +437,9 @@ describe('Finish', () => {
     );
     expect(says(sampleBuild('stopped'))).toBe(
       'The Implementer is not done here. Take the task over, or let go of the item, first.',
+    );
+    expect(says({ ...sampleBuild('stopped'), canKeep: true })).toBe(
+      'The Implementer is not done here. Keep the task, or let go of the item, first.',
     );
     for (const name of ['youHaveIt', 'youHaveReady'] as const)
       expect(says(sampleBuild(name))).toBe(

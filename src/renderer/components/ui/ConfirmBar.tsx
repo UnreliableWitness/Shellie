@@ -10,7 +10,7 @@ import {
 /**
  * An in-page confirmation for an action that cannot be undone: the question, the action and Cancel.
  * Cancel has the focus, so Enter never confirms by accident; Escape cancels too. Focus goes back to
- * where it was when the bar closes, if that element is still on the page.
+ * where it was when the bar closes, if that element is still on the page and nothing else took it meanwhile.
  *
  * Also for a question that is no warning (`calm`), and one with a field of its own, which then has the focus first.
  */
@@ -51,7 +51,9 @@ export function ConfirmBar({
     const before = document.activeElement as HTMLElement | null;
     (field?.current ?? cancel.current)?.focus();
     return () => {
-      if (before?.isConnected) before.focus();
+      // What had it in the bar went with it; else the person, or the next question, has it elsewhere.
+      if (before?.isConnected && document.activeElement === document.body)
+        before.focus();
     };
     // Only as it opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps

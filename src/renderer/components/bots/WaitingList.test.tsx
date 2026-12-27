@@ -111,7 +111,7 @@ describe('the builds', () => {
   it('asks for the pull request in a line of its own, which a long title cannot push out', () => {
     expect(rows('ready')[0].sub).toBe('Open the pull request?');
     expect(rows('practising')[0].sub).toMatch(
-      /^Open the pull request\? The bot is practising/,
+      /^Open the pull request\? The bot is practising: .* until you open it or keep the task\.$/,
     );
   });
   it('gives the reason of a setup that failed, and what ends it', () => {

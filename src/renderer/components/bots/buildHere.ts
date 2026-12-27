@@ -186,6 +186,6 @@ export function buildWaitsWords(b: BuildView): { text: string; sub?: string } {
   return {
     text: `built ${on}`,
     // Here it is read whole, however long the title is.
-    sub: `Open the pull request?${b.practising ? ' The bot is practising: nothing leaves this computer until you open it or take it over.' : ''}`,
+    sub: `Open the pull request?${b.practising ? ' The bot is practising: nothing leaves this computer until you open it or keep the task.' : ''}`,
   };
 }

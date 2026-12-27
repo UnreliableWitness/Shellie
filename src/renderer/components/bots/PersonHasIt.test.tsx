@@ -4,21 +4,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BuildView } from '../../../shared/buildView';
 import type { TerminalDef } from '../../../shared/types';
 import { Shell } from '../../App';
+import type { Terminal } from '@xterm/xterm';
 import { useStore } from '../../store';
+import { registerTerminal } from '../../terminalRegistry';
+import { implementerCard, implementRun } from '../../test-helpers/botFixtures';
 import { HadFor } from './PersonHasIt';
 import {
   BUILD_TASK,
   sampleBuild,
   sampleWork,
 } from '../../test-helpers/buildFixtures';
-import { buildTaskHandlers, showBuildTask } from '../../test-helpers/buildTask';
+import {
+  buildTask,
+  buildTaskHandlers,
+  showBuildTask,
+} from '../../test-helpers/buildTask';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
 import '../../test-helpers/pagesFirst';
 
+const drawn = vi.hoisted(() => ({ terminals: 0 }));
 vi.mock('../TerminalView', () => ({
-  TerminalView: ({ terminalId }: { terminalId: string }) => (
-    <div data-testid={`term-${terminalId}`} />
-  ),
+  TerminalView: ({ terminalId }: { terminalId: string }) => {
+    drawn.terminals++;
+    return <div data-testid={`term-${terminalId}`} />;
+  },
 }));
 
 const agentTab: TerminalDef = {
@@ -62,7 +71,7 @@ const show = async (b: BuildView, extra: FakeHandlers = {}, tab = 'a1') => {
     'build:handBack': () => ({ ok: true }),
     ...extra,
   });
-  const drawn = render(<Shell />);
+  const page = render(<Shell />);
   const called = (channel: string) =>
     api.calls.filter((c) => c.channel === channel).map((c) => c.args);
   /** The build is another by now, and the windows hear it. */
@@ -73,8 +82,26 @@ const show = async (b: BuildView, extra: FakeHandlers = {}, tab = 'a1') => {
   const bar = within(
     await screen.findByRole('region', { name: 'You have this build' }),
   );
-  return { ...api, ...drawn, now, called, becomes, bar };
+  /** The bot's own tab is closed, as main does before it hands back. */
+  const closes = () =>
+    act(() =>
+      useStore.getState().setTasks([{ ...buildTask, terminals: [shellTab] }]),
+    );
+  return { ...api, ...page, now, called, becomes, closes, bar };
 };
+/** A call that answers when the test says so. */
+const later = <T,>(answer: T) => {
+  let done: (x: T) => void = () => undefined;
+  return {
+    call: () => new Promise<T>((r) => (done = r)),
+    answers: () => act(async () => done(answer)),
+  };
+};
+const isOn = (name: string) =>
+  expect(screen.getByRole('tab', { name })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 const press = (name: string) =>
   userEvent.click(screen.getByRole('button', { name }));
 const noteField = () => screen.getByLabelText('Anything else it should know?');
@@ -204,7 +231,7 @@ describe('the bar of a build that you have', () => {
 
 describe('Hand back', () => {
   it('asks for a word, counts the files, and gives the note along', async () => {
-    const { called, becomes } = await show(had());
+    const { called, becomes, closes } = await show(had());
     await press('Hand back');
     expect(
       question().getByText(/^Hand #1423 back to the Implementer\?/),
@@ -234,6 +261,7 @@ describe('Hand back', () => {
         ['c1', 'b1423', 'Not the export page.'],
       ]),
     );
+    closes();
     becomes(sampleBuild('steered'));
     await noBar();
     // From the terminal, which is gone, to what the bot does; its title has the focus.
@@ -246,6 +274,85 @@ describe('Hand back', () => {
       screen.getByRole('region', { name: 'Where you steered it' }),
     ).toHaveTextContent(/Use the exporter that is there/);
     expect(useStore.getState().notices).toEqual([]);
+  });
+
+  it('gives the focus to what the bot does also when its tab goes before the answer', async () => {
+    const back = later({ ok: true as const });
+    const { becomes, closes } = await show(had(), {
+      'build:handBack': back.call,
+    });
+    await press('Hand back');
+    await press('Hand back');
+    closes();
+    becomes(sampleBuild('steered'));
+    await noBar();
+    await back.answers();
+    isOn('Bot');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
+  it.each(['zsh', 'Changes'])(
+    'leaves a person who went to %s there, with the focus',
+    async (name) => {
+      const back = later({ ok: true as const });
+      const { becomes, closes } = await show(had(), {
+        'build:handBack': back.call,
+      });
+      await press('Hand back');
+      await press('Hand back');
+      await userEvent.click(screen.getByRole('tab', { name }));
+      closes();
+      await back.answers();
+      becomes(sampleBuild('steered'));
+      await noBar();
+      isOn(name);
+      expect(screen.getByRole('tab', { name })).toHaveFocus();
+    },
+  );
+
+  it('keeps what was typed for the page of the run too, until it was sent', async () => {
+    const b = had();
+    await show(b, {
+      'bot:run': () => ({
+        run: implementRun({ result: 'clear' }),
+        bot: implementerCard().bot,
+        itemUrl: null,
+        build: b,
+      }),
+      'bot:log': () => ({
+        log: '',
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+    });
+    await press('Hand back');
+    await userEvent.type(noteField(), 'For both{Escape}');
+    act(() => useStore.getState().go({ kind: 'bot-run', runId: 'im1' }));
+    const card = within(
+      await screen.findByRole('region', { name: 'Where it stands' }),
+    );
+    await userEvent.click(card.getByRole('button', { name: 'Hand back' }));
+    const field = card.getByLabelText('Anything else it should know?');
+    expect(field).toHaveValue('For both');
+    await userEvent.type(field, ', and more{Escape}');
+    act(() => useStore.getState().openTask(BUILD_TASK));
+    await press('Hand back');
+    expect(noteField()).toHaveValue('For both, and more');
+    await press('Hand back');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await press('Hand back');
+    expect(noteField()).toHaveValue('');
+  });
+
+  it('draws the question alone while a person types', async () => {
+    await show(had());
+    await press('Hand back');
+    await question().findByText(/2 files are not committed/);
+    await act(async () => {});
+    const before = drawn.terminals;
+    await userEvent.type(noteField(), 'Not the export page.');
+    expect(drawn.terminals).toBe(before);
   });
 
   it.each([
@@ -376,6 +483,62 @@ describe('Keep it', () => {
     );
   });
 
+  const kept = {
+    ok: true as const,
+    taskId: BUILD_TASK,
+    terminalId: 'a1',
+    goesOn: true,
+    tabError: null,
+  };
+  it.each(['before', 'after'] as const)(
+    'gives the focus to its terminal when the bar goes %s the answer',
+    async (when) => {
+      const focus = vi.fn();
+      const off = registerTerminal('a1', { focus } as unknown as Terminal);
+      const keep = later(kept);
+      const { becomes } = await show(had(), { 'build:keep': keep.call });
+      const gone = async () => {
+        act(() => useStore.getState().setBotWork({}));
+        becomes(sampleBuild('takenOver'));
+        await noBar();
+      };
+      await press('Keep it');
+      await press('Keep it');
+      if (when === 'before') await gone();
+      await keep.answers();
+      if (when === 'after') await gone();
+      isOn('Claude Code');
+      expect(screen.getByRole('tab', { name: 'Claude Code' })).toHaveFocus();
+      expect(focus).toHaveBeenCalled();
+      off();
+    },
+  );
+
+  it.each([
+    ['opens its terminal from the Bot tab', null, 'Claude Code'],
+    ['but not for who went elsewhere', 'Usage', 'Usage'],
+  ] as const)(
+    '%s, also when the Bot tab goes before the answer',
+    async (_what, to, on) => {
+      act(() =>
+        useStore
+          .getState()
+          .setTasks([{ ...buildTask, terminals: [shellTab, agentTab] }]),
+      );
+      const keep = later(kept);
+      const { becomes } = await show(had(), { 'build:keep': keep.call }, 'bot');
+      await press('Keep it');
+      await press('Keep it');
+      if (to) await userEvent.click(screen.getByRole('tab', { name: to }));
+      act(() => useStore.getState().setBotWork({}));
+      becomes(sampleBuild('takenOver'));
+      await noBar();
+      await keep.answers();
+      isOn(on);
+      if (to) expect(screen.getByRole('tab', { name: to })).toHaveFocus();
+    },
+  );
+
   it('says what it costs while it practises', async () => {
     await show(had({ practising: true }));
     await press('Keep it');
@@ -386,6 +549,14 @@ describe('Keep it', () => {
 });
 
 describe('two questions', () => {
+  it('give the focus back to the button of the last one', async () => {
+    await show(had(), {}, 'bot');
+    await press('Let it go');
+    await press('Keep it');
+    await userEvent.click(question().getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Keep it' })).toHaveFocus();
+  });
+
   it('are never open at once', async () => {
     await show(had(), {}, 'bot');
     await press('Hand back');

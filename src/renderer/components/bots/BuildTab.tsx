@@ -1,4 +1,4 @@
-import { useId, useRef, type RefObject } from 'react';
+import { useEffect, useId, useRef, type RefObject } from 'react';
 import type { BotCreature } from '../../../shared/bots';
 import type { TaskView } from '../../../shared/types';
 import { useStore } from '../../store';
@@ -43,6 +43,18 @@ export function BuildTab({
   acts: BuildActs;
   title: RefObject<HTMLHeadingElement | null>;
 }) {
+  // A page that could be read again takes the button away that had the focus.
+  const isUnread = of.build === null;
+  const wasUnread = useRef(false);
+  useEffect(() => {
+    if (
+      wasUnread.current &&
+      !isUnread &&
+      document.activeElement === document.body
+    )
+      title.current?.focus();
+    wasUnread.current = isUnread && of.failed;
+  }, [isUnread, of.failed, title]);
   if (of.build === null || of.project === null)
     return (
       <div className="page-body build-body build-tab">
@@ -94,7 +106,7 @@ function Unread({
   const acts = useBuildActs(
     project,
     { ...NO_BUILD, id, canLetGo: true, item: { itemId } },
-    title,
+    () => title.current?.focus(),
   );
   return (
     <section aria-label="End the build" className="card bot-state">

@@ -88,7 +88,7 @@ const WAITING_HEADS = {
 } as const;
 
 const PRACTISING =
-  'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request or take it over.';
+  'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request or keep the task.';
 const KEPT_COUNTS =
   'as yours, so no bot builds it, and what this build cost counts for the customer';
 /** What `Keep the task` costs. Take over is for a while, and marks and counts nothing. */

@@ -1,5 +1,6 @@
 import type { TaskView } from '../../shared/types';
 import type { BuildView } from '../../shared/buildView';
+import { useBuildNotes } from '../components/bots/buildNotes';
 import { useStore } from '../store';
 import { botsView, implementerCard } from './botFixtures';
 import {
@@ -66,6 +67,7 @@ export const buildTask: TaskView = {
 /** The app on the page of that task. */
 export const showBuildTask = (over: Partial<TaskView> = {}): void => {
   localStorage.clear();
+  useBuildNotes.setState({ notes: {} });
   useStore.setState({
     repos: [],
     tasks: [{ ...buildTask, ...over }],

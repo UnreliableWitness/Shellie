@@ -146,7 +146,9 @@ export function BuildPage({
   onActed: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const acts = useBuildActs(project, b, heading, { onActed });
+  const acts = useBuildActs(project, b, () => heading.current?.focus(), {
+    onActed,
+  });
   const { bot } = view;
   const limit = building?.limits[b.bot];
   const isDone = b.state === 'ready' || b.state === 'opened';

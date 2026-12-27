@@ -17,6 +17,7 @@ import {
   buildView,
   buildWaits,
   elsewhere,
+  finishWaitsWords,
   hiding,
   taskWork,
   type BuildAct,
@@ -436,12 +437,59 @@ describe('why it waits', () => {
     expect(w?.says).toContain('Shop');
   });
   it('is the person’s when the bot is back to practising, or the project gone', () => {
-    for (const wait of ['practising', 'no-connection'] as const)
+    for (const [wait, take] of [
+      ['practising', 'take it over'],
+      // Its page cannot be shown: only Keep the task is there.
+      ['no-connection', 'keep the task'],
+    ] as const)
       expect(waits({ step: 'build' }, { wait })).toMatchObject({
         yours: true,
         why: 'person',
-        holds: expect.stringContaining('take it over or let it go'),
+        holds: expect.stringContaining(`${take} or let it go`),
       });
+  });
+  it('names the button there is while the task is made: keep, and not take over', () => {
+    const b = { state: 'waiting', step: 'task' } as const;
+    expect(finishWaitsWords('Implementer', false, true)).toBe(
+      'The Implementer is not done here. Keep the task, or let go of the item, first.',
+    );
+    // A setup that was stopped.
+    expect(
+      waits({ ...b, waitsFor: 'person', reason: 'You stopped it.' })?.holds,
+    ).toBe(
+      'Nothing else is built on this computer until you go on, keep the task or let it go.',
+    );
+    expect(waits(b, { wait: 'practising' })?.holds).toContain(
+      'or you keep the task or let it go.',
+    );
+    const there = (
+      over: Partial<Build>,
+      wait: 'paused' | 'no-connection',
+      f: Partial<BuildFacts> = {},
+    ) => {
+      const x = aBuild({ ...b, ...over });
+      return elsewhere(
+        buildWaits(x, facts({ wait, ...f })),
+        x,
+        'Shop',
+        wait,
+        facts(f),
+      )?.says;
+    };
+    expect(there({}, 'paused')).toBe(
+      'The bot is paused in Shop, with #7 Item 7 begun. Go on, keep the task or let it go there.',
+    );
+    expect(there({}, 'paused', { task: null })).toContain(
+      'begun. Go on or let it go there.',
+    );
+    expect(there({ step: 'build' }, 'paused')).toContain(
+      'Go on, take over or let it go there.',
+    );
+    // No page can show it then, so its task has Keep the task alone.
+    for (const step of ['task', 'build'] as const)
+      expect(there({ step }, 'no-connection')).toContain(
+        'Keep it or let it go in its task.',
+      );
   });
   it('says what a pause holds up, and that it stands still', () => {
     expect(

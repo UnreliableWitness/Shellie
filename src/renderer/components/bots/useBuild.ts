@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type BuildAct, type BuildView } from '../../../shared/buildView';
+import {
+  BUILD_REFUSALS,
+  type BuildAct,
+  type BuildView,
+} from '../../../shared/buildView';
+import { useLatest } from '../../hooks/useLatest';
 import type { BotCreature } from '../../../shared/bots';
 import type { Task } from '../../../shared/types';
 import { api } from '../../api';
 import { BOT_TAB, useStore, useTaskConnectionId } from '../../store';
 import { finishWaits, isHandedOver } from './buildWords';
 import { botError } from './useBotActions';
-import { useBotsState } from './useBots';
+import { buildNote, keepBuildNote } from './buildNotes';
+import { rereadBots, useBotsState } from './useBots';
 import { useChangedCounts } from './useBuildLive';
 
 type OfTask = Pick<Task, 'id' | 'repoId' | 'connectionId' | 'botBuild'>;
@@ -77,9 +83,6 @@ export type BuildActs = {
   refused: { place: ActPlace; why: string } | null;
   /** The question that is open: one at a time. */
   asking: BuildQuestion | null;
-  /** What the person wrote for the bot; it stays when the question is put away. */
-  note: string;
-  setNote: (note: string) => void;
   press: (act: BuildAct, place: ActPlace) => void;
   confirm: () => void;
   cancel: () => void;
@@ -102,21 +105,35 @@ export const NO_BUILD: Acted = {
   item: { itemId: 0 },
 };
 
+/** Whether the person is at something else by now: neither on the button they pressed nor in its question. */
+const isElsewhere = (pressed: HTMLElement | null): boolean => {
+  const now = document.activeElement;
+  return (
+    now !== null &&
+    now !== document.body &&
+    now !== pressed &&
+    now.closest('[role="alertdialog"]') === null
+  );
+};
+
 /**
- * What a person does with a build, one thing at a time. After one that went through, `focus` gets the focus, for the
- * button that had it is often gone; after one that was refused the button gets it back.
+ * What a person does with a build, one thing at a time. After one that went through, `land` gives the focus to what is
+ * there then, for the button that had it is often gone; after one that was refused the button gets it back.
  */
 export function useBuildActs(
   project: string,
   b: Acted,
-  focus: React.RefObject<HTMLElement | null>,
+  land: () => void,
   {
     onActed,
     at = '',
     isOther = false,
   }: {
     onActed?: (act: BuildAct) => void;
-    /** Where the person is, for one that stays mounted: no tab opens for who went elsewhere meanwhile. */
+    /**
+     * Where the person chose to be, for one that stays mounted: no tab opens for who went elsewhere meanwhile. A page
+     * that goes by itself is no such choice.
+     */
     at?: string | null;
     /** Another question of the page is open, so none of these is. */
     isOther?: boolean;
@@ -128,10 +145,10 @@ export function useBuildActs(
     what: BuildQuestion;
     place: ActPlace;
   } | null>(null);
-  const [written, setWritten] = useState({ since: '', text: '' });
   const [settled, setSettled] = useState<{ to: HTMLElement | null } | null>(
     null,
   );
+  const landing = useLatest(land);
   const isRunning = useRef(false);
   const place = useRef<string | null>(at);
   useEffect(() => {
@@ -141,9 +158,9 @@ export function useBuildActs(
     };
   }, [at]);
   useEffect(() => {
-    if (settled)
-      (settled.to?.isConnected ? settled.to : focus.current)?.focus();
-  }, [settled, focus]);
+    if (settled?.to?.isConnected) settled.to.focus();
+    else if (settled) landing.current();
+  }, [settled, landing]);
 
   // What was refused, or asked, was about the build as it was.
   useEffect(() => setRefused(null), [b.state, b.waits?.why]);
@@ -191,6 +208,7 @@ export function useBuildActs(
       return null;
     }
     if (act === 'handBack') {
+      const note = buildNote(project, b);
       const r = await api().invoke('build:handBack', project, b.id, note);
       if (!r.ok) return r.reason;
       if (r.asWas)
@@ -217,10 +235,6 @@ export function useBuildActs(
     return r.ok ? null : r.reason;
   };
 
-  // Of this time alone: what was written for an earlier one was about that.
-  const since = b.has?.since ?? '';
-  const note = written.since === since ? written.text : '';
-
   const run = async (act: BuildAct, place: ActPlace, isAsked = false) => {
     if (isRunning.current) return;
     isRunning.current = true;
@@ -229,12 +243,16 @@ export function useBuildActs(
     setRefused(null);
     const why = await call(act).catch(botError);
     isRunning.current = false;
+    const isGone = isElsewhere(pressed);
     setBusy(null);
     setAsking(null);
     setRefused(why === null ? null : { place, why });
     // The bar that asked gives the focus back to its own button by itself.
-    if (why === null || !isAsked)
+    if (why === null ? !isGone : !isAsked)
       setSettled({ to: why === null ? null : pressed });
+    if (why === null && act === 'handBack') keepBuildNote(project, b, '');
+    // The page did not know yet that nobody has it, or could not be read: it shows Take over then.
+    if (why === BUILD_REFUSALS.notTaken) rereadBots(project);
     if (why === null) onActed?.(act);
   };
 
@@ -242,8 +260,6 @@ export function useBuildActs(
     busy,
     refused,
     asking,
-    note,
-    setNote: (text) => setWritten({ since, text }),
     press: (act, place) => {
       const isAsked =
         act === 'letGo' || act === 'handBack' || (act === 'keep' && !!b.has);

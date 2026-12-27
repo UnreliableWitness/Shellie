@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BUILD_REFUSALS } from '../../../shared/buildView';
 import { Shell } from '../../App';
 import { FinishScreen } from '../../screens/FinishScreen';
 import { useStore } from '../../store';
@@ -263,6 +264,28 @@ describe('the Bot view of a task', () => {
       ]),
     );
     expect(calls.map((c) => c.channel)).not.toContain('build:takeOver');
+  });
+
+  it('shows the build when it can be read again as the task is kept', async () => {
+    let isBroken = true;
+    const { calls } = show('building', {
+      'bot:get': () => {
+        if (isBroken) throw new Error('no');
+        return botsView({
+          bots: [implementerCard()],
+          builds: [sampleBuild('building')],
+        });
+      },
+      'build:keep': () => ({ ok: false, reason: BUILD_REFUSALS.notTaken }),
+    });
+    const keep = await screen.findByRole('button', { name: 'Keep the task' });
+    isBroken = false;
+    await userEvent.click(keep);
+    expect(
+      await screen.findByRole('button', { name: 'Take over' }),
+    ).toBeEnabled();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    expect(calls.filter((c) => c.channel === 'build:keep')).toHaveLength(1);
   });
 
   it('is loading while the build is not in the list yet', async () => {

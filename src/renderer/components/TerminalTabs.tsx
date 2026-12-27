@@ -36,6 +36,7 @@ import { plural } from '../format';
 import { useTaskBrain } from '../hooks/useBrains';
 import { useGitSummary } from '../hooks/useGitSummary';
 import { useRepoConfig } from '../hooks/useRepoConfig';
+import { focusTerminal } from '../terminalRegistry';
 import { holdWatch } from '../review/holdWatch';
 import { useChangeCount } from '../review/useReview';
 import { BuildTab } from './bots/BuildTab';
@@ -341,19 +342,32 @@ export const TerminalTabs = memo(function TerminalTabs({
   const setTab = useStore((s) => s.setTab);
   // The bar above the tabs and the Bot view have the same build and one question between them.
   const botTitle = useRef<HTMLHeadingElement>(null);
+  const chosen = useStore((s) => s.tabByTask[task.id]) ?? '';
+  const tablist = useRef<HTMLDivElement>(null);
   const botActs = useBuildActs(
     bot.project ?? '',
     bot.build ?? NO_BUILD,
-    botTitle,
-    {
-      at: visible ? active : null,
-      isOther: discarding,
-      // The tab they sat in is gone: what the bot does now is on its own view.
-      onActed: (act) => {
-        if (act === 'handBack') setTab(task.id, BOT_TAB);
-      },
+    () => {
+      if (!visible) return;
+      if (active === BOT_TAB) return botTitle.current?.focus();
+      // The terminal takes it from its tab.
+      tablist.current
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.focus();
+      focusTerminal(active);
     },
+    { at: visible ? chosen : null, isOther: discarding },
   );
+  // The tab of a build that was handed back goes, and what the bot does shows by itself. It had the focus.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const was = wasActive.current;
+    wasActive.current = active;
+    if (!visible || active !== BOT_TAB || was in VIEW_TABS) return;
+    const isGone = !task.terminals.some((t) => t.id === was);
+    if (isGone && document.activeElement === document.body)
+      botTitle.current?.focus();
+  }, [visible, active, task.terminals]);
   // A bot's task opens on its Bot view without a choice. Once seen it is the choice: when the bot is done, as after its
   // pull request was opened there, the person stays where they are.
   const isBotSeen = visible && active === BOT_TAB;
@@ -701,6 +715,7 @@ export const TerminalTabs = memo(function TerminalTabs({
         <div className="tabs">
           {/* The terminals scroll in their own row; the view tabs after it always stay in sight. */}
           <div
+            ref={tablist}
             role="tablist"
             aria-label="Terminals"
             className="tabrow-all"

@@ -17,11 +17,13 @@ import {
 } from '../../test-helpers/buildFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../../test-helpers/project';
+import { useBuildNotes } from './buildNotes';
 import { buildButtons, buildHead, buttonWords } from './buildWords';
 
 const P = PROJECT_ID;
 
 beforeEach(() => {
+  useBuildNotes.setState({ notes: {} });
   useStore.setState({
     screen: { kind: 'bot-run', runId: 'im1' },
     previous: null,
@@ -323,6 +325,16 @@ describe('what a person does', () => {
 });
 
 describe('a build that you have, on its page', () => {
+  it('says what its minutes are', async () => {
+    await open(sampleBuild('youHaveIt'));
+    expect(
+      within(screen.getByRole('region', { name: 'Where it stands' })).getByRole(
+        'button',
+        { name: 'Help: How long you have it' },
+      ),
+    ).toBeVisible();
+  });
+
   it('is handed back with a note, and the title gets the focus', async () => {
     const { called, now, emit } = await open(sampleBuild('youHaveIt'), {
       'build:uncommitted': () => 0,

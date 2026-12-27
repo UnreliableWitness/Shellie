@@ -471,10 +471,12 @@ export const finishWaitsWords = (
   bot: string,
   isWorking: boolean,
   isMaking = false,
-): string =>
-  isWorking
-    ? `The ${bot} is working here. ${isMaking ? 'Keep the task' : 'Take the task over'} first, or wait until it is done.`
-    : `The ${bot} is not done here. Take the task over, or let go of the item, first.`;
+): string => {
+  const first = isMaking ? 'Keep the task' : 'Take the task over';
+  return isWorking
+    ? `The ${bot} is working here. ${first} first, or wait until it is done.`
+    : `The ${bot} is not done here. ${first}, or let go of the item, first.`;
+};
 
 /** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */
 export const BUILD_REFUSALS = {
@@ -675,13 +677,28 @@ export function hiding(folders: Folder[]): (text: string) => string {
   return (text) => rules.reduce((t, r) => t.replace(r.at, () => r.as), text);
 }
 
-const holdsWords = (
+/** The button that gives the person the task, in a list after "go on": none without a task. */
+const takeWords = (
   b: Pick<Build, 'step'>,
   f: Pick<BuildFacts, 'task'>,
-): string =>
-  lostTask(b, f)
-    ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
-    : `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? 'take it over or ' : ''}let it go.`;
+): string => {
+  if (!openTask(f)) return '';
+  return b.step === 'task' ? ', keep the task' : ', take over';
+};
+
+const holdsWords = (
+  b: Pick<Build, 'step'>,
+  f: Pick<BuildFacts, 'task' | 'wait'>,
+): string => {
+  if (lostTask(b, f))
+    return 'Its task is gone. Nothing else is built on this computer until you let it go.';
+  // While its task is made it can only be kept, and so it is when no page can show it.
+  const take =
+    b.step === 'task' || f.wait === 'no-connection'
+      ? 'keep the task or '
+      : 'take it over or ';
+  return `Nothing else is built on this computer until it goes on, or you ${openTask(f) ? take : ''}let it go.`;
+};
 
 /** Why the build does not go on now; null when it does, or has ended. */
 export function buildWaits(
@@ -705,7 +722,7 @@ export function buildWaits(
       yours: true,
       holds: lostTask(b, f)
         ? 'Its task is gone. Nothing else is built on this computer until you let it go.'
-        : `Nothing else is built on this computer until you go on${openTask(f) ? ', take over' : ''} or let it go.`,
+        : `Nothing else is built on this computer until you go on${takeWords(b, f)} or let it go.`,
     };
   if (f.wait !== null && YOURS.includes(f.wait))
     return {
@@ -771,10 +788,10 @@ export function elsewhere(
         ? `You had ${item} in ${project}, but its task is gone. Let it go there.`
         : `You have ${item} in ${project}. Hand it back or keep it there.`;
     if (wait === 'no-connection')
-      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Take it over or let it go in its task.`;
+      return `The bot has ${item} ${half}, and its project is not in Shellie any more. Keep it or let it go in its task.`;
     const stands = wait && STANDS[wait];
     if (stands)
-      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on, take over or let it go there.`;
+      return `The bot ${stands} in ${project}, with ${item} ${half}. Go on${takeWords(b, f)} or let it go there.`;
     if (waits.yours)
       return `The bot waits for you on ${item} in ${project}. ${waits.says}`;
     return `This computer builds one item at a time, and ${item} in ${project} has its turn. It waits: ${waits.says}`;

@@ -16,6 +16,7 @@ import {
   steeredWhen,
   youHave,
 } from './buildWords';
+import { keepBuildNote, useBuildNote } from './buildNotes';
 import { rereadBots } from './useBots';
 import { useNow, type BuildActs } from './useBuild';
 
@@ -60,6 +61,8 @@ function useUncommitted(
 
 function HandBackQuestion({ project, b, acts }: Of) {
   const field = useRef<HTMLTextAreaElement>(null);
+  // Read here alone: a letter draws this question again, and not the page around it.
+  const note = useBuildNote(project, b);
   // Which agents of the task work now. The view says whether that is the one in the bot's conversation, as it was when
   // the view was made.
   const working = useStore((s) =>
@@ -89,8 +92,8 @@ function HandBackQuestion({ project, b, acts }: Of) {
           rows={2}
           maxLength={BUILD_LIMITS.note}
           readOnly={isBusy}
-          value={acts.note}
-          onChange={(e) => acts.setNote(e.target.value)}
+          value={note}
+          onChange={(e) => keepBuildNote(project, b, e.target.value)}
         />
       </label>
       <span className="has-notes" role="status">
