@@ -368,14 +368,31 @@ describe('Hand back', () => {
     else expect(question().queryByText(/not committed/)).toBeNull();
   });
 
-  it('says so when nothing was changed', async () => {
-    await show(had(), { 'build:handBack': () => ({ ok: true, asWas: true }) });
+  it.each([
+    [
+      'the bot goes on',
+      had(),
+      'Nothing was changed, so the bot goes on where it was.',
+    ],
+    [
+      'a ready build waits for a person as before',
+      had({ state: 'ready', waits: null }, { holdsLane: false }),
+      'Nothing was changed, so the build is as it was.',
+    ],
+    [
+      'a stuck build is stuck as before',
+      had(
+        { state: 'stuck', stuck: sampleBuild('stuck').stuck, waits: null },
+        { holdsLane: false },
+      ),
+      'Nothing was changed, so the build is as it was.',
+    ],
+  ])('says so when nothing was changed: %s', async (_, b, says) => {
+    await show(b, { 'build:handBack': () => ({ ok: true, asWas: true }) });
     await press('Hand back');
     await press('Hand back');
     await waitFor(() =>
-      expect(useStore.getState().notices.at(-1)?.message).toBe(
-        'Nothing was changed, so the bot goes on where it was.',
-      ),
+      expect(useStore.getState().notices.at(-1)?.message).toBe(says),
     );
   });
 

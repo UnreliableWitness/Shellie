@@ -212,7 +212,13 @@ export function useBuildActs(
       const r = await api().invoke('build:handBack', project, b.id, note);
       if (!r.ok) return r.reason;
       if (r.asWas)
-        notify('info', 'Nothing was changed, so the bot goes on where it was.');
+        notify(
+          'info',
+          // A stuck or ready build waits for a person, as it did before.
+          b.state === 'stuck' || b.state === 'ready'
+            ? 'Nothing was changed, so the build is as it was.'
+            : 'Nothing was changed, so the bot goes on where it was.',
+        );
       if (r.note) notify('info', r.note);
       return null;
     }
