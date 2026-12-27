@@ -206,7 +206,7 @@ export function claudeRunOf(stdout: string): {
     if (e.type !== 'result') continue;
     result = {};
     for (const [model, u] of Object.entries(e.modelUsage ?? {}))
-      result[model] = tokensFrom(u);
+      if (model !== SYNTHETIC) result[model] = tokensFrom(u);
     failed =
       e.is_error === true || e.subtype !== 'success'
         ? `${NAME} stopped${typeof e.result === 'string' && e.result ? `: ${e.result.slice(0, 200)}` : ''}`

@@ -663,6 +663,34 @@ describe('what it used', () => {
     expect(x.heard.used.at(-1)).toMatchObject({ tokens: 35 });
   });
 
+  it('has the price of small requests when all of them are small', async () => {
+    const usedOf = async (reads: number[]) => {
+      const x = make([
+        ...reads.map((read, i): Act => {
+          const m = says(`m${i}`, [], 0);
+          m.message.model = 'claude-haiku-5-5';
+          m.message.usage = { cache_read_input_tokens: read } as never;
+          return { say: m };
+        }),
+        written(),
+        {
+          say: result({
+            usage: {
+              cache_read_input_tokens: reads.reduce((n, r) => n + r, 0),
+            },
+          }),
+        },
+      ]);
+      await x.call({ resume: 'old-1' });
+      return x.heard.used.at(-1) as { tokens: number; eur: number };
+    };
+    const one = await usedOf([60_000]);
+    // Together over 100K of input, where a request costs five times as much on this model.
+    const three = await usedOf([60_000, 60_000, 60_000]);
+    expect(three.tokens).toBe(180_000);
+    expect(three.eur).toBeCloseTo(3 * one.eur, 6);
+  });
+
   it('adds up the results of a session that goes on', async () => {
     const usage = { input_tokens: 5, output_tokens: 30 };
     const x = make([

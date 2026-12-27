@@ -928,6 +928,22 @@ describe('OpenCodeReader dream reads', () => {
     });
   });
 
+  it('dreamTokens keeps large requests apart from small ones, as they have another price', () => {
+    const { file, session, message, close } = makeDb();
+    session('ses_d1', 'Shellie dream: propose');
+    const haiku = { provider: 'anthropic', model: 'claude-haiku-5-5' };
+    // 12,028 of input each: ten of them are over 100K together, and none is by itself.
+    for (let i = 0; i < 10; i++)
+      message('ses_d1', 1000 + i, { ...haiku, output: 1 });
+    message('ses_d1', 1100, { ...haiku, output: 5, cacheRead: 150_000 });
+    close();
+    const { requests } = new OpenCodeReader(file).dreamTokens(1000, 2000);
+    expect(requests.map((r) => [r.size > 100_000, r.t.outputTokens])).toEqual([
+      [false, 10],
+      [true, 5],
+    ]);
+  });
+
   it('dreamTokens answers the same window of unchanged files from its memo, as a copy', () => {
     const { file, session, message, close } = makeDb();
     session('ses_d1', 'Shellie dream: propose');

@@ -319,7 +319,49 @@ describe('what a run costs', () => {
     expect(used.tokens).toBe(1010);
   });
 
+  it('a model that the result has under two names is counted once for each', () => {
+    const used = costOf(
+      said('m1', 1000, 300),
+      result({
+        modelUsage: {
+          [`${HAIKU}[1m]`]: { cacheReadInputTokens: 600, outputTokens: 1000 },
+          [HAIKU]: { cacheReadInputTokens: 400, outputTokens: 800 },
+        },
+      }),
+    );
+    expect(used.tokens).toBe(2800);
+  });
+
+  it('counts cache writes once when only the messages say how long they are kept', () => {
+    const used = costOf(
+      {
+        type: 'assistant',
+        message: {
+          id: 'm1',
+          model: HAIKU,
+          usage: {
+            cache_creation_input_tokens: 5000,
+            cache_creation: { ephemeral_1h_input_tokens: 5000 },
+          },
+        },
+      },
+      result({ modelUsage: { [HAIKU]: { cacheCreationInputTokens: 6000 } } }),
+    );
+    expect(used.tokens).toBe(6000);
+  });
+
   it('a message Claude Code wrote itself costs nothing', () => {
+    expect(
+      costOf(
+        said('m1', 1000, 10),
+        result({
+          modelUsage: {
+            [HAIKU]: { cacheReadInputTokens: 1000, outputTokens: 10 },
+            '<synthetic>': { outputTokens: 0 },
+          },
+        }),
+      ).eur,
+    ).toBeGreaterThan(0);
     expect(
       costOf(said('m1', 1000, 10), said('m2', 0, 0, '<synthetic>')).eur,
     ).toBeGreaterThan(0);

@@ -75,6 +75,9 @@ export function byTier() {
   };
 }
 
+const writesOf = (t: BudgetTokens) =>
+  t.cacheWrite5mTokens + t.cacheWrite1hTokens;
+
 /**
  * The requests of a run with what only its result tells: the messages can miss a part, mostly of the output. Nobody
  * says which request it was of, so it is spread evenly over those of its model. A model that no message named (a
@@ -84,18 +87,33 @@ export function withTold(
   requests: Sized[],
   told: Record<string, BudgetTokens>,
 ): Sized[] {
-  const all = [...requests];
+  // One model can have two names in a result, as with `[1m]` behind it.
+  const byName = new Map<string, { model: string; t: BudgetTokens }>();
   for (const [model, t] of Object.entries(told)) {
     const name = normalizeModel(model);
+    let sum = byName.get(name);
+    if (!sum) byName.set(name, (sum = { model, t: noTokens() }));
+    for (const k of KINDS) sum.t[k] += t[k];
+  }
+  const all = [...requests];
+  for (const [name, { model, t }] of byName) {
     const own = requests.filter((r) => normalizeModel(r.model) === name);
+    const known = noTokens();
+    for (const r of own) for (const k of KINDS) known[k] += r.t[k];
     const rest = noTokens();
-    for (const k of KINDS)
-      rest[k] = Math.max(0, t[k] - own.reduce((n, r) => n + r.t[k], 0));
+    for (const k of KINDS) rest[k] = Math.max(0, t[k] - known[k]);
+    // A result may not say how long its cache writes are kept, and the messages do: together they are never more.
+    const writes = Math.max(0, writesOf(t) - writesOf(known));
+    rest.cacheWrite1hTokens = Math.min(rest.cacheWrite1hTokens, writes);
+    rest.cacheWrite5mTokens = Math.min(
+      rest.cacheWrite5mTokens,
+      writes - rest.cacheWrite1hTokens,
+    );
+    if (KINDS.every((k) => rest[k] === 0)) continue;
     if (own.length === 0) {
       all.push({ model, t: rest, size: 0 });
       continue;
     }
-    if (KINDS.every((k) => rest[k] === 0)) continue;
     const share = noTokens();
     for (const k of KINDS) share[k] = rest[k] / own.length;
     for (const r of own) all.push({ model: r.model, t: share, size: r.size });

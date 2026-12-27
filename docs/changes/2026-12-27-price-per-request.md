@@ -1,7 +1,7 @@
 # A run is priced request by request
 
-Some models cost more per token when a request is large: Claude Haiku 5.5 five times as much over 100K of input, most
-GPT models up to twice as much over 200K or 272K. Shellie added up everything a run used and priced the sum as one
+Some models cost more per token when a request is large: Claude Haiku 5.5 five times as much over 100K of input, many
+GPT and Grok models up to twice as much over 200K or 272K. Shellie added up everything a run used and priced the sum as one
 request, so a long run of small requests got the price of a large one.
 
 ## What was wrong
@@ -12,6 +12,9 @@ request, so a long run of small requests got the price of a large one.
 
 A bot or a dream could so stop for the day too early. The Cost page and the export were right: the ledger prices each
 request by itself. Limits in tokens were right too.
+
+- A bot or dream with Claude Code that hit the subscription's limit had no price at all when it ended without a result,
+  and a limit in euros then stopped the rest of the day.
 
 ## How it works
 
