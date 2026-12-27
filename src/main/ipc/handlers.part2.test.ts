@@ -194,12 +194,15 @@ describe('handlers: Claude Code sessions', () => {
     expect(await open('ses_1')).toEqual(tab);
     // The model is in the conversation from then on, and the person may have chosen another.
     await hx.h['terminals:restart'](tab.id);
+    // A new conversation is with the bot's model too, not the person's own, which can be a paid one.
     const fresh = await open(null);
     expect(fresh.sessionId).toBeUndefined();
+    await hx.h['terminals:restart'](fresh.id);
     expect(calls).toEqual([
       ['--session', 'ses_1', '-m', 'lab/m1'],
       ['--session', 'ses_1'],
-      [],
+      ['-m', 'lab/m1'],
+      ['-m', 'lab/m1'],
     ]);
   });
 

@@ -3545,7 +3545,12 @@ export function createHandlers(s: Services): Handlers {
       tabOf(taskId, session) ??
       openTab(
         taskId,
-        { kind: 'opencode', label: AGENTS.opencode.tab },
+        {
+          kind: 'opencode',
+          label: AGENTS.opencode.tab,
+          // Kept with the tab, so a new conversation that nobody has written in yet has it after a restart too.
+          ...(session === null ? { model } : {}),
+        },
         session,
         session === null ? undefined : model,
       ),
